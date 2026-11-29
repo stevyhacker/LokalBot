@@ -1053,9 +1053,14 @@ private struct SpeechRuntimeStatusView: View {
             Image(systemName: status?.modelReady == true ? "checkmark.circle.fill" : "waveform")
                 .foregroundStyle(status?.modelReady == true ? .green : .secondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text(status?.message ?? "Checking Speech Runtime…")
-                    .font(.scaled(.callout))
-                Text("127.0.0.1:8477 · Parakeet Ultra")
+                if let status {
+                    Text(verbatim: status.message)
+                        .font(.scaled(.callout))
+                } else {
+                    Text("Checking…")
+                        .font(.scaled(.callout))
+                }
+                Text(verbatim: "127.0.0.1:8477 · Parakeet Ultra")
                     .font(.scaled(.caption)).foregroundStyle(.secondary)
             }
         }
