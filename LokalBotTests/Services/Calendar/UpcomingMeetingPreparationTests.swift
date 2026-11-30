@@ -648,6 +648,172 @@ final class UpcomingMeetingPreparationTests: XCTestCase {
         XCTAssertFalse(evidence.promptContext.contains("Them 1"))
     }
 
+    func testPromptNeverIncludesRawAttendeeEmailsSupportsMixedListsAndInvalidatesSignature() {
+        let mixed = event(
+            id: "mixed",
+            title: "Sync",
+            startsIn: 600,
+            duration: 1_800,
+            participants: ["Maya Chen"],
+            identities: [
+                CalendarParticipantIdentity(name: "Maya Chen", emailAddress: "maya@ether.example")!,
+                CalendarParticipantIdentity(name: nil, emailAddress: "seongyeon@ether.example")!,
+                CalendarParticipantIdentity(name: nil, emailAddress: "ana42@example.com")!,
+            ])
+        let mixedEvidence = UpcomingMeetingEvidence(
+            event: mixed, relatedMeetings: [], decisions: [], commitments: [], projects: [])
+        XCTAssertTrue(mixedEvidence.promptContext.contains("Participants: Maya Chen, Seongyeon"))
+        XCTAssertFalse(mixedEvidence.promptContext.contains("ana42@example.com"))
+        XCTAssertFalse(mixedEvidence.promptContext.contains("seongyeon@ether.example"))
+
+        let emailOnlyA = UpcomingMeetingEvidence(
+            event: event(
+                id: "same-occurrence",
+                title: "Catch-up",
+                startsIn: 600,
+                duration: 1_800,
+                identities: [CalendarParticipantIdentity(name: nil, emailAddress: "seongyeon@ether.example")!]),
+            relatedMeetings: [], decisions: [], commitments: [], projects: [])
+        let emailOnlyB = UpcomingMeetingEvidence(
+            event: event(
+                id: "same-occurrence",
+                title: "Catch-up",
+                startsIn: 600,
+                duration: 1_800,
+                identities: [CalendarParticipantIdentity(name: nil, emailAddress: "maya@ether.example")!]),
+            relatedMeetings: [], decisions: [], commitments: [], projects: [])
+        XCTAssertNotEqual(emailOnlyA.signature, emailOnlyB.signature)
+    }
+
+    func testExactTitleGroupCallScopesSummaryOutcomesAndProjectsWithoutFullNameCollision() throws {
+        let group = [
+            CalendarParticipantIdentity(name: "Alice Chen", emailAddress: "alice.chen@employer.example")!,
+            CalendarParticipantIdentity(name: "Alice Smith", emailAddress: "alice.smith@employer.example")!,
+            CalendarParticipantIdentity(name: "Bob", emailAddress: "bob@employer.example")!,
+            CalendarParticipantIdentity(name: "Carol", emailAddress: "carol@employer.example")!,
+            CalendarParticipantIdentity(name: "Dave", emailAddress: "dave@employer.example")!,
+        ]
+        _ = try meeting(
+            title: "Atlas Review",
+            calendarTitle: "Atlas Review",
+            daysAgo: 3,
+            participants: [],
+            identities: group,
+            summary: """
+                ## TL;DR
+                - Alice Chen confirmed the inference cache sizing.
+                - Bob reviewed Payroll migration milestones.
+                """,
+            outcomes: MeetingOutcomes(
+                actionItems: [
+                    .init(text: "Share benchmark numbers", owner: "Alice Smith"),
+                    .init(text: "Send inference cache notes", owner: "Alice Chen"),
+                ],
+                decisions: [
+                    "Bob owns the Payroll rollout.",
+                    "Alice Chen keeps the cache size at 4 GB.",
+                ]))
+        let memory = DreamMemory(
+            updatedAt: now,
+            activeProjects: [
+                .init(name: "Payroll", status: "Q4 tax update", lastActiveDay: "2033-05-17"),
+                .init(name: "Atlas migration", status: "Database cutover", lastActiveDay: "2033-05-17"),
+            ])
+
+        let oneOnOne = event(
+            id: "alice-chen-1on1",
+            title: "Atlas Review",
+            startsIn: 1_200,
+            duration: 1_800,
+            participants: ["Alice Chen"],
+            identities: [CalendarParticipantIdentity(name: "Alice Chen", emailAddress: "alice.chen@employer.example")!])
+        let evidence = UpcomingMeetingPreparationCompiler.compile(
+            event: oneOnOne,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: memory,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertEqual(evidence.decisions.map(\.text), ["Alice Chen keeps the cache size at 4 GB."])
+        XCTAssertEqual(evidence.commitments.map(\.text), ["Send inference cache notes"])
+        XCTAssertFalse(evidence.relatedMeetings.first?.summary.contains("Payroll") ?? true)
+        XCTAssertTrue(evidence.projects.isEmpty)
+    }
+
+    func testReversedDecisionsOwnerInferenceMultiAttendeeGuardAndRecencyCutoff() throws {
+        _ = try meeting(
+            title: "Old Jordan Call",
+            daysAgo: 120,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: "Jordan", emailAddress: "jordan.b@acme.example")!],
+            summary: "Old discussion.",
+            outcomes: MeetingOutcomes(decisions: ["Use legacy protocol."]))
+        let oldJordanCheck = UpcomingMeetingPreparationCompiler.compile(
+            event: event(
+                id: "jordan-new",
+                title: "Intro",
+                startsIn: 1_200,
+                duration: 1_800,
+                participants: ["Jordan"],
+                identities: [CalendarParticipantIdentity(name: "Jordan", emailAddress: "jordan.a@acme.example")!]),
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: nil,
+            now: now,
+            selfNames: ["Stevan"])
+        XCTAssertTrue(oldJordanCheck.relatedMeetings.isEmpty)
+
+        _ = try meeting(
+            title: "Billing policy",
+            daysAgo: 4,
+            participants: [],
+            identities: [
+                CalendarParticipantIdentity(name: "Maya", emailAddress: "maya@billing.example")!,
+                CalendarParticipantIdentity(name: nil, emailAddress: "ops42@billing.example")!,
+            ],
+            summary: "Reviewed enterprise billing rollout.",
+            outcomes: MeetingOutcomes(
+                actionItems: [.init(text: "Update enterprise billing flag", owner: "Them 1")],
+                decisions: [
+                    "Enable automatic billing for enterprise customers in production",
+                    "Do not enable automatic billing for enterprise customers in production",
+                ]))
+        let billingEvidence = UpcomingMeetingPreparationCompiler.compile(
+            event: event(
+                id: "billing-next",
+                title: "Billing policy",
+                startsIn: 1_200,
+                duration: 1_800,
+                participants: ["Maya"],
+                identities: [CalendarParticipantIdentity(name: "Maya", emailAddress: "maya@billing.example")!]),
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: DreamMemory(
+                updatedAt: now,
+                activeProjects: [
+                    .init(name: "Atlas migration", status: "Cutover", lastActiveDay: "2033-05-17"),
+                ]),
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertEqual(billingEvidence.decisions.count, 2)
+        XCTAssertNil(billingEvidence.commitments.first?.owner)
+
+        let reducedProjectCheck = UpcomingMeetingPreparationCompiler.compile(
+            event: event(id: "atlas-payroll", title: "Atlas payroll review", startsIn: 1_200, duration: 1_800),
+            meetings: [],
+            storageRoot: root,
+            memory: DreamMemory(
+                updatedAt: now,
+                activeProjects: [
+                    .init(name: "Atlas migration", status: "Cutover", lastActiveDay: "2033-05-17"),
+                ]),
+            now: now,
+            selfNames: ["Stevan"])
+        XCTAssertTrue(reducedProjectCheck.projects.isEmpty)
+    }
+
     private func event(
         id: String,
         title: String,

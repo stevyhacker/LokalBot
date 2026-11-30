@@ -747,3 +747,268 @@ fn compiler_filters_narrative_non_decisions_deduplicates_and_cleans_owners() {
     assert!(!evidence.fallback_brief().contains("Speaker 1"));
     assert!(!evidence.prompt_context().contains("Them 1"));
 }
+
+#[test]
+fn prompt_omits_raw_emails_keeps_mixed_attendees_and_updates_signature() {
+    let mut mixed = event("mixed", "Sync", 600, 1_800, &["Maya Chen"]);
+    mixed.participant_identities = vec![
+        CalendarParticipantIdentity::new("1", Some("Maya Chen"), Some("maya@ether.example"))
+            .unwrap(),
+        CalendarParticipantIdentity::new("2", None, Some("seongyeon@ether.example")).unwrap(),
+        CalendarParticipantIdentity::new("3", None, Some("ana42@example.com")).unwrap(),
+    ];
+    let mixed_evidence = empty_evidence(mixed);
+    let context = mixed_evidence.prompt_context();
+    assert!(
+        context.contains("Participants: Maya Chen, Seongyeon"),
+        "{context}"
+    );
+    assert!(!context.contains("ana42@example.com"), "{context}");
+    assert!(!context.contains("seongyeon@ether.example"), "{context}");
+
+    let mut a = event("same", "Catch-up", 600, 1_800, &[]);
+    a.participant_identities =
+        vec![CalendarParticipantIdentity::new("1", None, Some("seongyeon@ether.example")).unwrap()];
+    let mut b = event("same", "Catch-up", 600, 1_800, &[]);
+    b.participant_identities =
+        vec![CalendarParticipantIdentity::new("1", None, Some("maya@ether.example")).unwrap()];
+    assert_ne!(empty_evidence(a).signature(), empty_evidence(b).signature());
+}
+
+#[test]
+fn review_edge_cases_group_scoping_reversed_decisions_and_project_corroboration() {
+    let (_dir, library) = library();
+
+    let started = now() - chrono::Duration::days(3);
+    let mut group_meeting = library
+        .create_meeting("Atlas Review", "Zoom", started)
+        .unwrap();
+    group_meeting.ended_at = Some(started + chrono::Duration::seconds(1_800));
+    group_meeting.calendar_title = Some("Atlas Review".into());
+    group_meeting.calendar_participant_identities = Some(vec![
+        CalendarParticipantIdentity::new(
+            "1",
+            Some("Alice Chen"),
+            Some("alice.chen@employer.example"),
+        )
+        .unwrap(),
+        CalendarParticipantIdentity::new(
+            "2",
+            Some("Alice Smith"),
+            Some("alice.smith@employer.example"),
+        )
+        .unwrap(),
+        CalendarParticipantIdentity::new("3", Some("Bob"), Some("bob@employer.example")).unwrap(),
+        CalendarParticipantIdentity::new("4", Some("Carol"), Some("carol@employer.example"))
+            .unwrap(),
+        CalendarParticipantIdentity::new("5", Some("Dave"), Some("dave@employer.example")).unwrap(),
+    ]);
+    library.save_meeting(&group_meeting).unwrap();
+    library
+        .save_summary(
+            &group_meeting,
+            "## TL;DR\n- Alice Chen confirmed inference cache sizing.\n- Bob reviewed Payroll migration milestones.",
+        )
+        .unwrap();
+    library
+        .save_outcomes(
+            &group_meeting,
+            &outcomes(
+                vec![
+                    ActionItem::new(
+                        "Share benchmark numbers",
+                        Some("Alice Smith"),
+                        None,
+                        None,
+                        3,
+                        Vec::new(),
+                        None,
+                    ),
+                    ActionItem::new(
+                        "Send inference cache notes",
+                        Some("Alice Chen"),
+                        None,
+                        None,
+                        3,
+                        Vec::new(),
+                        None,
+                    ),
+                ],
+                &[
+                    "Bob owns the Payroll rollout.",
+                    "Alice Chen keeps the cache size at 4 GB.",
+                ],
+            ),
+        )
+        .unwrap();
+
+    let revision = lokalbot_core::evidence::read_state(library.paths().root())
+        .unwrap()
+        .revision;
+    write_memory(
+        &library,
+        serde_json::json!([
+            {
+                "name": "Payroll",
+                "status": "Q4 tax update",
+                "lastActiveDay": "2033-05-17",
+                "evidence": [],
+                "provenance": {
+                    "revision": revision,
+                    "sources": [{"kind": "screenDay", "id": "2033-05-17", "dayKey": "2033-05-17"}],
+                }
+            },
+            {
+                "name": "Atlas migration",
+                "status": "Database cutover",
+                "lastActiveDay": "2033-05-17",
+                "evidence": [],
+                "provenance": {
+                    "revision": revision,
+                    "sources": [{"kind": "screenDay", "id": "2033-05-17", "dayKey": "2033-05-17"}],
+                }
+            }
+        ]),
+    );
+
+    let mut alice_one_on_one = event("a1", "Atlas Review", 1_200, 1_800, &["Alice Chen"]);
+    alice_one_on_one.participant_identities = vec![
+        CalendarParticipantIdentity::new(
+            "1",
+            Some("Alice Chen"),
+            Some("alice.chen@employer.example"),
+        )
+        .unwrap(),
+    ];
+    let focused = compile_for_user(
+        &alice_one_on_one,
+        &library,
+        now(),
+        false,
+        &["Stevan".into()],
+        &[],
+    );
+    assert_eq!(focused.decisions.len(), 1);
+    assert_eq!(
+        focused.decisions[0].text,
+        "Alice Chen keeps the cache size at 4 GB."
+    );
+    assert_eq!(focused.commitments.len(), 1);
+    assert_eq!(focused.commitments[0].text, "Send inference cache notes");
+    assert!(!focused.related_meetings[0].summary.contains("Payroll"));
+    assert!(focused.projects.is_empty());
+
+    let mut billing = library
+        .create_meeting("Billing policy", "Zoom", now() - chrono::Duration::days(4))
+        .unwrap();
+    billing.ended_at = Some(billing.started_at + chrono::Duration::seconds(1_800));
+    billing.calendar_participant_identities = Some(vec![
+        CalendarParticipantIdentity::new("1", Some("Maya"), Some("maya@billing.example")).unwrap(),
+        CalendarParticipantIdentity::new("2", None, Some("ops42@billing.example")).unwrap(),
+    ]);
+    library.save_meeting(&billing).unwrap();
+    library
+        .save_outcomes(
+            &billing,
+            &outcomes(
+                vec![ActionItem::new(
+                    "Update enterprise billing flag",
+                    Some("Them 1"),
+                    None,
+                    None,
+                    3,
+                    Vec::new(),
+                    None,
+                )],
+                &[
+                    "Enable automatic billing for enterprise customers in production",
+                    "Do not enable automatic billing for enterprise customers in production",
+                ],
+            ),
+        )
+        .unwrap();
+
+    let mut billing_next = event("b1", "Billing policy", 1_200, 1_800, &["Maya"]);
+    billing_next.participant_identities = vec![
+        CalendarParticipantIdentity::new("1", Some("Maya"), Some("maya@billing.example")).unwrap(),
+    ];
+    let billing_evidence = compile_for_user(
+        &billing_next,
+        &library,
+        now(),
+        false,
+        &["Stevan".into()],
+        &[],
+    );
+    assert_eq!(billing_evidence.decisions.len(), 2);
+    assert_eq!(billing_evidence.commitments[0].owner, None);
+
+    let (_isolated_dir, isolated_library) = self::library();
+    let isolated_revision = lokalbot_core::evidence::read_state(isolated_library.paths().root())
+        .unwrap()
+        .revision;
+    write_memory(
+        &isolated_library,
+        serde_json::json!([{
+            "name": "Atlas migration",
+            "status": "Database cutover",
+            "lastActiveDay": "2033-05-17",
+            "evidence": [],
+            "provenance": {
+                "revision": isolated_revision,
+                "sources": [{"kind": "screenDay", "id": "2033-05-17", "dayKey": "2033-05-17"}],
+            }
+        }]),
+    );
+    let reduced = compile_for_user(
+        &event("p1", "Atlas payroll review", 1_200, 1_800, &[]),
+        &isolated_library,
+        now(),
+        false,
+        &["Stevan".into()],
+        &[],
+    );
+    assert!(reduced.projects.is_empty());
+
+    let mut old_jordan = library
+        .create_meeting(
+            "Old Jordan Call",
+            "Zoom",
+            now() - chrono::Duration::days(120),
+        )
+        .unwrap();
+    old_jordan.ended_at = Some(old_jordan.started_at + chrono::Duration::seconds(1_800));
+    old_jordan.calendar_participant_identities = Some(vec![
+        CalendarParticipantIdentity::new("j1", Some("Jordan"), Some("jordan.b@acme.example"))
+            .unwrap(),
+    ]);
+    library.save_meeting(&old_jordan).unwrap();
+    let mut new_jordan = event("j2", "Intro", 1_200, 1_800, &["Jordan"]);
+    new_jordan.participant_identities = vec![
+        CalendarParticipantIdentity::new("j2", Some("Jordan"), Some("jordan.a@acme.example"))
+            .unwrap(),
+    ];
+    let jordan_evidence =
+        compile_for_user(&new_jordan, &library, now(), false, &["Stevan".into()], &[]);
+    assert!(jordan_evidence.related_meetings.is_empty());
+
+    let mut settings = lokalbot_core::settings::Settings::load(&library.paths().settings_file());
+    settings.calendar_my_email_addresses = "me@self.example".into();
+    settings.save(&library.paths().settings_file()).unwrap();
+    let mut self_prior = library
+        .create_meeting("Other call", "Zoom", now() - chrono::Duration::days(2))
+        .unwrap();
+    self_prior.ended_at = Some(self_prior.started_at + chrono::Duration::seconds(1_800));
+    self_prior.calendar_participant_identities = Some(vec![
+        CalendarParticipantIdentity::new("me", None, Some("me@self.example")).unwrap(),
+        CalendarParticipantIdentity::new("o", None, Some("other@foo.example")).unwrap(),
+    ]);
+    library.save_meeting(&self_prior).unwrap();
+    let mut self_upcoming = event("s1", "Brand new call", 1_200, 1_800, &[]);
+    self_upcoming.participant_identities = vec![
+        CalendarParticipantIdentity::new("me", None, Some("me@self.example")).unwrap(),
+        CalendarParticipantIdentity::new("n", None, Some("new@bar.example")).unwrap(),
+    ];
+    let self_filtered = compile(&self_upcoming, &library, now(), false);
+    assert!(self_filtered.related_meetings.is_empty());
+}

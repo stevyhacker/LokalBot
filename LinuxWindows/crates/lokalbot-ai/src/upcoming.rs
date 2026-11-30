@@ -249,6 +249,46 @@ const EMPTY_OUTCOME_PHRASES: &[&str] = &[
     "tbd",
 ];
 
+const POLARITY_TOKENS: &[&str] = &[
+    "approve",
+    "approved",
+    "block",
+    "blocked",
+    "cancel",
+    "canceled",
+    "cancelled",
+    "cannot",
+    "cant",
+    "defer",
+    "deferred",
+    "delay",
+    "delayed",
+    "disable",
+    "disabled",
+    "dont",
+    "drop",
+    "dropped",
+    "enable",
+    "enabled",
+    "keep",
+    "never",
+    "no",
+    "not",
+    "pause",
+    "paused",
+    "postpone",
+    "postponed",
+    "reject",
+    "rejected",
+    "remove",
+    "removed",
+    "ship",
+    "stop",
+    "stopped",
+    "without",
+    "wont",
+];
+
 static LEADING_MARKER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*(?:[-*•]|\d+[.)])\s+").expect("valid regex"));
 static CHECKBOX_PREFIX: LazyLock<Regex> =
@@ -331,6 +371,18 @@ impl UpcomingEvidence {
             .iter()
             .map(|m| format!("{}{}", m.meeting_id, m.summary))
             .collect();
+        let decisions: Vec<String> = self
+            .decisions
+            .iter()
+            .map(|d| {
+                [
+                    d.text.as_str(),
+                    d.meeting_title.as_str(),
+                    &d.meeting_date.timestamp().to_string(),
+                ]
+                .join("\u{1e}")
+            })
+            .collect();
         let commitments: Vec<String> = self
             .commitments
             .iter()
@@ -340,6 +392,8 @@ impl UpcomingEvidence {
                     c.owner.as_deref().unwrap_or_default(),
                     if c.is_for_user { "true" } else { "false" },
                     c.due.as_deref().unwrap_or_default(),
+                    c.meeting_title.as_str(),
+                    &c.meeting_date.timestamp().to_string(),
                     &c.source_meeting_count.to_string(),
                 ]
                 .join("\u{1e}")
@@ -350,13 +404,12 @@ impl UpcomingEvidence {
             .iter()
             .map(|p| format!("{}{}{}", p.name, p.status, p.last_active_day))
             .collect();
-        let decisions: Vec<&str> = self.decisions.iter().map(|d| d.text.as_str()).collect();
         [
             self.event.external_id.clone(),
             self.event.title.clone(),
             self.event.start.timestamp().to_string(),
             self.event.end.timestamp().to_string(),
-            self.event.participant_names.join("|"),
+            self.prompt_participant_labels().join("|"),
             meetings.join("|"),
             decisions.join("|"),
             commitments.join("|"),
@@ -473,26 +526,30 @@ impl UpcomingEvidence {
     }
 
     fn prompt_participant_labels(&self) -> Vec<String> {
-        if !self.event.participant_names.is_empty() {
-            return self.event.participant_names.clone();
-        }
         let mut seen = HashSet::new();
-        self.event
-            .resolved_participant_identities()
-            .into_iter()
-            .filter_map(|identity| {
-                let label = identity
-                    .name
-                    .clone()
-                    .or_else(|| name_from_address(&identity))
-                    .or(identity.email_address)?;
-                let clean = label.trim().to_string();
-                if clean.is_empty() || !seen.insert(clean.to_lowercase()) {
-                    return None;
-                }
-                Some(clean)
-            })
-            .collect()
+        let mut labels = Vec::new();
+        for identity in self.event.resolved_participant_identities() {
+            let Some(candidate) = identity
+                .name
+                .clone()
+                .or_else(|| name_from_address(&identity))
+            else {
+                continue;
+            };
+            let clean = candidate.trim().to_string();
+            if clean.is_empty() || is_placeholder(&clean) || !seen.insert(clean.to_lowercase()) {
+                continue;
+            }
+            labels.push(clean);
+        }
+        for name in &self.event.participant_names {
+            let clean = name.trim().to_string();
+            if clean.is_empty() || is_placeholder(&clean) || !seen.insert(clean.to_lowercase()) {
+                continue;
+            }
+            labels.push(clean);
+        }
+        labels
     }
 
     fn outcome_sections(&self) -> Vec<String> {
@@ -598,9 +655,11 @@ struct ScoredMeeting<'a> {
     meeting: &'a Meeting,
     applied_names: AppliedNames,
     prior_named_participants: Vec<String>,
+    prior_other_count: usize,
     exact_title: bool,
     shared_external_org_domain: bool,
     requires_attendee_focus: bool,
+    scoped_project_text: String,
 }
 
 pub fn compile(
@@ -610,7 +669,15 @@ pub fn compile(
     include_agenda: bool,
 ) -> UpcomingEvidence {
     let self_names = library.self_names();
-    compile_for_user(event, library, now, include_agenda, &self_names, &[])
+    let self_addresses = library.self_addresses();
+    compile_for_user(
+        event,
+        library,
+        now,
+        include_agenda,
+        &self_names,
+        &self_addresses,
+    )
 }
 
 pub fn compile_for_user(
@@ -756,13 +823,10 @@ fn compile_with(
                     if !prior_explicit_names.contains(*name) {
                         return false;
                     }
-                    if name.contains(' ')
+                    name.contains(' ')
                         || event_addresses.is_empty()
                         || prior_addresses.is_empty()
-                    {
-                        return true;
-                    }
-                    email_matches > 0 || shared_external_domain
+                        || email_matches > 0
                 })
                 .count();
             let direct_participant_matches = email_matches.max(name_matches);
@@ -809,10 +873,8 @@ fn compile_with(
                 return None;
             }
 
-            let requires_attendee_focus = event_other_count > 0
-                && event_other_count <= 2
-                && prior_other_count > 4
-                && !exact_title;
+            let requires_attendee_focus =
+                event_other_count > 0 && event_other_count <= 2 && prior_other_count > 4;
 
             let mut score: i64 = 0;
             if direct_participant_matches > 0 {
@@ -839,6 +901,7 @@ fn compile_with(
                 score += 4;
             }
 
+            let scoped_project_text = format!("{}\n{summary}", meeting.title);
             Some(ScoredMeeting {
                 related: RelatedMeeting {
                     meeting_id: meeting.id,
@@ -851,9 +914,11 @@ fn compile_with(
                 meeting,
                 applied_names: applied,
                 prior_named_participants: prior_named_list,
+                prior_other_count,
                 exact_title,
                 shared_external_org_domain: shared_external_org_match,
                 requires_attendee_focus,
+                scoped_project_text,
             })
         })
         .collect();
@@ -879,12 +944,19 @@ fn compile_with(
     let mut action_references: Vec<ActionReference> = Vec::new();
     let mut single_other_by_meeting: HashMap<Uuid, String> = HashMap::new();
 
-    for candidate in candidates {
+    for mut candidate in candidates {
         if kept.len() >= MAXIMUM_RELATED_MEETINGS {
             break;
         }
         let meeting = candidate.meeting;
         let projection = library.outcome_projection(meeting).ok().flatten();
+        let all_names: Vec<String> = candidate
+            .prior_named_participants
+            .iter()
+            .chain(event_focus_names.iter())
+            .cloned()
+            .collect();
+        let ambiguous_firsts = ambiguous_first_names(&all_names);
 
         let mut meeting_decisions = Vec::new();
         let mut meeting_actions = Vec::new();
@@ -905,6 +977,7 @@ fn compile_with(
                         &clean,
                         &candidate.applied_names,
                         &event_focus_names,
+                        &ambiguous_firsts,
                     )
                 {
                     continue;
@@ -927,7 +1000,7 @@ fn compile_with(
             }
             for reference in projection.action_references() {
                 if candidate.requires_attendee_focus
-                    && !action_involves_attendee(&reference, &event_focus_names)
+                    && !action_involves_attendee(&reference, &event_focus_names, &ambiguous_firsts)
                 {
                     continue;
                 }
@@ -935,15 +1008,33 @@ fn compile_with(
             }
         }
 
-        if candidate.requires_attendee_focus
-            && meeting_decisions.is_empty()
-            && meeting_actions.is_empty()
-            && !mentions_any_name(&candidate.related.summary, &event_focus_names)
-        {
-            continue;
+        if candidate.requires_attendee_focus {
+            let focused_summary = attendee_scoped_summary(
+                &candidate.related.summary,
+                &event_focus_names,
+                &ambiguous_firsts,
+            );
+            if meeting_decisions.is_empty()
+                && meeting_actions.is_empty()
+                && focused_summary.is_empty()
+            {
+                continue;
+            }
+            let mut scoped_parts: Vec<&str> = Vec::new();
+            if !focused_summary.is_empty() {
+                scoped_parts.push(&focused_summary);
+            }
+            for decision in &meeting_decisions {
+                scoped_parts.push(&decision.text);
+            }
+            for action in &meeting_actions {
+                scoped_parts.push(&action.text);
+            }
+            candidate.scoped_project_text = scoped_parts.join("\n");
+            candidate.related.summary = focused_summary;
         }
 
-        if candidate.prior_named_participants.len() == 1 {
+        if candidate.prior_other_count == 1 && candidate.prior_named_participants.len() == 1 {
             single_other_by_meeting
                 .insert(meeting.id, candidate.prior_named_participants[0].clone());
         }
@@ -1370,13 +1461,49 @@ fn event_focus_terms(
     result
 }
 
+fn ambiguous_first_names(names: &[String]) -> HashSet<String> {
+    let mut full_names_by_first: HashMap<String, HashSet<String>> = HashMap::new();
+    for raw in names {
+        let key = normalized_phrase(&cleaned_name(raw));
+        let parts: Vec<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
+        if parts.len() >= 2 && parts[0].chars().count() >= 3 {
+            full_names_by_first
+                .entry(parts[0].to_string())
+                .or_default()
+                .insert(key);
+        }
+    }
+    full_names_by_first
+        .into_iter()
+        .filter_map(|(first, set)| (set.len() >= 2).then_some(first))
+        .collect()
+}
+
+fn attendee_scoped_summary(
+    summary: &str,
+    focus_names: &[String],
+    ambiguous_firsts: &HashSet<String>,
+) -> String {
+    let kept: Vec<&str> = summary
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with('#')
+                && mentions_any_name(line, focus_names, ambiguous_firsts)
+        })
+        .collect();
+    sanitize(&kept.join("\n"), Some(1_600))
+}
+
 fn decision_involves_attendee(
     decision: &Decision,
     clean_text: &str,
     applied: &AppliedNames,
     focus_names: &[String],
+    ambiguous_firsts: &HashSet<String>,
 ) -> bool {
-    if mentions_any_name(clean_text, focus_names) {
+    if mentions_any_name(clean_text, focus_names, ambiguous_firsts) {
         return true;
     }
     let Some(attribution) = &decision.attribution else {
@@ -1388,11 +1515,15 @@ fn decision_involves_attendee(
     let Some(speaker) = applied.name_for_speaker(&attribution.speaker_label) else {
         return false;
     };
-    matches_any_focus_name(speaker, focus_names)
+    matches_any_focus_name(speaker, focus_names, ambiguous_firsts)
 }
 
-fn action_involves_attendee(reference: &ActionReference, focus_names: &[String]) -> bool {
-    if mentions_any_name(&reference.text, focus_names) {
+fn action_involves_attendee(
+    reference: &ActionReference,
+    focus_names: &[String],
+    ambiguous_firsts: &HashSet<String>,
+) -> bool {
+    if mentions_any_name(&reference.text, focus_names, ambiguous_firsts) {
         return true;
     }
     if reference.is_for_user {
@@ -1401,31 +1532,63 @@ fn action_involves_attendee(reference: &ActionReference, focus_names: &[String])
     reference
         .owner
         .as_deref()
-        .is_some_and(|owner| matches_any_focus_name(owner, focus_names))
+        .is_some_and(|owner| matches_any_focus_name(owner, focus_names, ambiguous_firsts))
 }
 
-fn mentions_any_name(text: &str, names: &[String]) -> bool {
-    names
-        .iter()
-        .any(|name| mentions(text, name) || is_named(name, text))
+fn mentions_any_name(text: &str, names: &[String], ambiguous_firsts: &HashSet<String>) -> bool {
+    let padded = format!(" {} ", normalized_phrase(text));
+    names.iter().any(|name| {
+        let full = normalized_phrase(&cleaned_name(name));
+        if full.is_empty() {
+            return false;
+        }
+        if padded.contains(&format!(" {full} ")) {
+            return true;
+        }
+        let parts: Vec<&str> = full.split(' ').filter(|w| !w.is_empty()).collect();
+        if parts.len() >= 2 && ambiguous_firsts.contains(parts[0]) {
+            return false;
+        }
+        mentions(text, name) || is_named(name, text)
+    })
 }
 
-fn matches_any_focus_name(candidate: &str, focus_names: &[String]) -> bool {
+fn matches_any_focus_name(
+    candidate: &str,
+    focus_names: &[String],
+    ambiguous_firsts: &HashSet<String>,
+) -> bool {
     let key = normalized_phrase(&cleaned_name(candidate));
     if key.is_empty() {
         return false;
     }
-    let candidate_first = key.split(' ').next();
-    focus_names.iter().any(|focus| {
-        let focus_key = normalized_phrase(focus);
-        if focus_key == key {
-            return true;
+    let candidate_words: Vec<&str> = key.split(' ').filter(|w| !w.is_empty()).collect();
+    let focus_keys: Vec<String> = focus_names
+        .iter()
+        .map(|f| normalized_phrase(&cleaned_name(f)))
+        .filter(|k| !k.is_empty())
+        .collect();
+    if focus_keys.iter().any(|k| k == &key) {
+        return true;
+    }
+    if candidate_words.len() >= 2 {
+        let first = candidate_words[0];
+        if first.chars().count() < 3 || ambiguous_firsts.contains(first) {
+            return false;
         }
-        let focus_first = focus_key.split(' ').next();
-        focus_first.is_some()
-            && focus_first == candidate_first
-            && focus_first.is_some_and(|w| w.chars().count() >= 3)
-    })
+        return focus_keys.iter().any(|k| !k.contains(' ') && k == first);
+    }
+    if candidate_words.len() != 1
+        || candidate_words[0].chars().count() < 3
+        || ambiguous_firsts.contains(candidate_words[0])
+    {
+        return false;
+    }
+    let first_matches = focus_keys
+        .iter()
+        .filter(|k| k.split(' ').next() == Some(candidate_words[0]))
+        .count();
+    first_matches == 1
 }
 
 fn sanitized_commitment_owner(
@@ -1488,11 +1651,37 @@ fn is_non_decision_narrative(text: &str) -> bool {
 fn is_duplicate_text(candidate: &str, existing: &[&str]) -> bool {
     let normalized_candidate = normalized_phrase(candidate);
     let candidate_tokens = raw_words(candidate, 1);
+    let candidate_polarity: HashSet<&str> = candidate_tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|t| POLARITY_TOKENS.contains(t))
+        .collect();
+    let candidate_identifiers: HashSet<&str> = candidate_tokens
+        .iter()
+        .map(String::as_str)
+        .filter(|t| t.chars().any(char::is_numeric))
+        .collect();
     existing.iter().any(|prior| {
         if normalized_phrase(prior) == normalized_candidate {
             return true;
         }
         let prior_tokens = raw_words(prior, 1);
+        let prior_polarity: HashSet<&str> = prior_tokens
+            .iter()
+            .map(String::as_str)
+            .filter(|t| POLARITY_TOKENS.contains(t))
+            .collect();
+        if prior_polarity != candidate_polarity {
+            return false;
+        }
+        let prior_identifiers: HashSet<&str> = prior_tokens
+            .iter()
+            .map(String::as_str)
+            .filter(|t| t.chars().any(char::is_numeric))
+            .collect();
+        if prior_identifiers != candidate_identifiers {
+            return false;
+        }
         let union = prior_tokens.union(&candidate_tokens).count();
         if union == 0 {
             return false;
@@ -1547,18 +1736,20 @@ fn project_context(
             c.related.participant_matches > 0 || c.exact_title || c.shared_external_org_domain
         })
         .map(|item| {
-            let mut words = raw_words(
-                &format!("{}\n{}", item.related.title, item.related.summary),
-                3,
-            );
-            let prior_addresses: HashSet<String> = resolved_meeting_identities(item.meeting)
-                .into_iter()
-                .filter(|id| !self_identity.matches_identity(id))
-                .filter_map(|id| id.email_address.as_deref().map(str::to_lowercase))
-                .collect();
-            let prior_domains =
-                external_org_domains(&prior_addresses, &self_identity.domains, colleague_domains);
-            words.extend(external_domain_stems(&prior_domains));
+            let mut words = raw_words(&item.scoped_project_text, 3);
+            if !item.requires_attendee_focus {
+                let prior_addresses: HashSet<String> = resolved_meeting_identities(item.meeting)
+                    .into_iter()
+                    .filter(|id| !self_identity.matches_identity(id))
+                    .filter_map(|id| id.email_address.as_deref().map(str::to_lowercase))
+                    .collect();
+                let prior_domains = external_org_domains(
+                    &prior_addresses,
+                    &self_identity.domains,
+                    colleague_domains,
+                );
+                words.extend(external_domain_stems(&prior_domains));
+            }
             words
         })
         .collect();
@@ -1591,9 +1782,17 @@ fn project_context(
                 ));
             }
 
+            let corroborators: HashSet<String> =
+                all_terms.difference(&distinctive).cloned().collect();
             let direct_hits: Vec<&String> = distinctive.intersection(event_terms).collect();
             let direct_qualifies = match distinctive.len() {
-                1 => direct_hits.len() == 1,
+                1 => {
+                    if all_terms.len() == 1 {
+                        direct_hits.len() == 1
+                    } else {
+                        direct_hits.len() == 1 && !corroborators.is_disjoint(raw_event_title_words)
+                    }
+                }
                 2 => {
                     direct_hits.len() == 2
                         || (direct_hits.len() == 1
@@ -1607,8 +1806,14 @@ fn project_context(
             let mut best_contextual_hits = 0usize;
             for meeting_words in &per_meeting_terms {
                 let hits = distinctive.intersection(meeting_words).count();
-                let qualifies = if distinctive.len() <= 2 {
-                    hits == distinctive.len()
+                let qualifies = if distinctive.len() == 1 {
+                    if all_terms.len() == 1 {
+                        hits == 1
+                    } else {
+                        hits == 1 && !corroborators.is_disjoint(meeting_words)
+                    }
+                } else if distinctive.len() == 2 {
+                    hits == 2
                 } else {
                     hits >= 2 && hits * 5 >= distinctive.len() * 3
                 };

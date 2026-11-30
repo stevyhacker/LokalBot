@@ -78,9 +78,18 @@ struct UpcomingMeetingEvidence: Equatable, Sendable {
 
     var signature: String {
         let meetingParts = relatedMeetings.map { $0.meeting.id.uuidString + $0.summary }
+        let decisionParts = decisions.map { decision in
+            ContentFingerprint.fields([
+                decision.text,
+                decision.meetingTitle,
+                String(decision.meetingDate.timeIntervalSinceReferenceDate),
+            ])
+        }
         let commitmentParts: [String] = commitments.map { commitment in
             let fields = [commitment.text, commitment.owner ?? "", String(commitment.isForUser),
                           commitment.due ?? "",
+                          commitment.meetingTitle,
+                          String(commitment.meetingDate.timeIntervalSinceReferenceDate),
                           String(commitment.sourceMeetingCount)]
             return ContentFingerprint.fields(fields)
         }
@@ -91,9 +100,9 @@ struct UpcomingMeetingEvidence: Equatable, Sendable {
             event.title,
             String(event.startDate.timeIntervalSinceReferenceDate),
             String(event.endDate.timeIntervalSinceReferenceDate),
-            event.participantNames.joined(separator: "|"),
+            promptParticipantLabels.joined(separator: "|"),
             meetingParts.joined(separator: "|"),
-            decisions.map(\.text).joined(separator: "|"),
+            decisionParts.joined(separator: "|"),
             commitmentParts.joined(separator: "|"),
             projectParts.joined(separator: "|"),
             agenda ?? "",
@@ -183,13 +192,22 @@ struct UpcomingMeetingEvidence: Equatable, Sendable {
     }
 
     private var promptParticipantLabels: [String] {
-        if !event.participantNames.isEmpty { return event.participantNames }
         var seen: Set<String> = []
-        return event.resolvedParticipantIdentities.compactMap { identity -> String? in
-            let label = identity.name ?? PeopleDirectory.nameFromAddress(identity) ?? identity.emailAddress
-            guard let clean = nonEmpty(label), seen.insert(clean.lowercased()).inserted else { return nil }
-            return clean
+        var labels: [String] = []
+        for identity in event.resolvedParticipantIdentities {
+            let candidate = identity.name ?? PeopleDirectory.nameFromAddress(identity)
+            guard let clean = nonEmpty(candidate),
+                  !PeopleDirectory.isPlaceholder(clean),
+                  seen.insert(clean.lowercased()).inserted else { continue }
+            labels.append(clean)
         }
+        for name in event.participantNames {
+            guard let clean = nonEmpty(name),
+                  !PeopleDirectory.isPlaceholder(clean),
+                  seen.insert(clean.lowercased()).inserted else { continue }
+            labels.append(clean)
+        }
+        return labels
     }
 
     private var outcomeSections: [String] {
@@ -370,6 +388,14 @@ enum UpcomingMeetingPreparationCompiler {
         "no decisions made", "no action items", "nothing", "tbd",
     ]
 
+    private static let polarityTokens: Set<String> = [
+        "approve", "approved", "block", "blocked", "cancel", "canceled", "cancelled", "cannot",
+        "cant", "defer", "deferred", "delay", "delayed", "disable", "disabled", "dont", "drop",
+        "dropped", "enable", "enabled", "keep", "never", "no", "not", "pause", "paused",
+        "postpone", "postponed", "reject", "rejected", "remove", "removed", "ship", "stop",
+        "stopped", "without", "wont",
+    ]
+
     private struct SelfIdentity {
         let addresses: Set<String>
         let domains: Set<String>
@@ -396,9 +422,11 @@ enum UpcomingMeetingPreparationCompiler {
         let related: UpcomingMeetingRelatedMeeting
         let appliedNames: MeetingAppliedSpeakerNames
         let priorNamedParticipants: [String]
+        let priorOtherCount: Int
         let exactTitle: Bool
         let sharedExternalOrgDomain: Bool
         let requiresAttendeeFocus: Bool
+        let scopedProjectText: String
     }
 
     static func compile(
@@ -482,10 +510,7 @@ enum UpcomingMeetingPreparationCompiler {
             let sharedExternalDomain = !eventExternalDomains.isDisjoint(with: priorExternalDomains)
             let nameMatches = eventExplicitNames.filter { name in
                 guard priorExplicitNames.contains(name) else { return false }
-                if name.contains(" ") || eventAddresses.isEmpty || priorAddresses.isEmpty {
-                    return true
-                }
-                return emailMatches > 0 || sharedExternalDomain
+                return name.contains(" ") || eventAddresses.isEmpty || priorAddresses.isEmpty || emailMatches > 0
             }.count
             let directParticipantMatches = max(emailMatches, nameMatches)
 
@@ -521,8 +546,7 @@ enum UpcomingMeetingPreparationCompiler {
                 || (!disjointKnownParticipants && strongTitleMatch)
             guard qualifies else { return nil }
 
-            let requiresAttendeeFocus = eventOtherCount > 0 && eventOtherCount <= 2
-                && priorOtherCount > 4 && !exactTitle
+            let requiresAttendeeFocus = eventOtherCount > 0 && eventOtherCount <= 2 && priorOtherCount > 4
 
             var score = 0
             if directParticipantMatches > 0 {
@@ -552,9 +576,11 @@ enum UpcomingMeetingPreparationCompiler {
                     relevanceScore: score),
                 appliedNames: applied,
                 priorNamedParticipants: priorNamedList,
+                priorOtherCount: priorOtherCount,
                 exactTitle: exactTitle,
                 sharedExternalOrgDomain: sharedExternalOrgMatch,
-                requiresAttendeeFocus: requiresAttendeeFocus)
+                requiresAttendeeFocus: requiresAttendeeFocus,
+                scopedProjectText: meeting.title + "\n" + summary)
         }
 
         if candidates.contains(where: { $0.related.participantMatches > 0 || $0.sharedExternalOrgDomain }) {
@@ -579,7 +605,7 @@ enum UpcomingMeetingPreparationCompiler {
             guard keptCandidates.count < maximumRelatedMeetings else { break }
             let meeting = candidate.related.meeting
             let projection = MeetingOutcomeProjection.load(for: meeting, root: storageRoot)
-                .flatMap { $0.isArchived ? nil : $0 }
+            let ambiguousFirsts = ambiguousFirstNames(in: candidate.priorNamedParticipants + eventFocusNames)
 
             var meetingDecisions: [UpcomingMeetingReference] = []
             var meetingActions: [OutcomeActionReference] = []
@@ -594,7 +620,8 @@ enum UpcomingMeetingPreparationCompiler {
                         record,
                         cleanText: clean,
                         applied: candidate.appliedNames,
-                        focusNames: eventFocusNames) {
+                        focusNames: eventFocusNames,
+                        ambiguousFirstNames: ambiguousFirsts) {
                         continue
                     }
                     meetingDecisions.append(UpcomingMeetingReference(
@@ -602,22 +629,51 @@ enum UpcomingMeetingPreparationCompiler {
                 }
                 for reference in projection.actionReferences {
                     if candidate.requiresAttendeeFocus,
-                       !actionInvolvesAttendee(reference, focusNames: eventFocusNames) {
+                       !actionInvolvesAttendee(
+                        reference,
+                        focusNames: eventFocusNames,
+                        ambiguousFirstNames: ambiguousFirsts) {
                         continue
                     }
                     meetingActions.append(reference)
                 }
             }
 
-            if candidate.requiresAttendeeFocus,
-               meetingDecisions.isEmpty,
-               meetingActions.isEmpty,
-               !mentionsAnyName(candidate.related.summary, names: eventFocusNames) {
-                continue
+            let effectiveCandidate: ScoredMeeting
+            if candidate.requiresAttendeeFocus {
+                let focusedSummary = attendeeScopedSummary(
+                    candidate.related.summary,
+                    focusNames: eventFocusNames,
+                    ambiguousFirstNames: ambiguousFirsts)
+                if meetingDecisions.isEmpty, meetingActions.isEmpty, focusedSummary.isEmpty {
+                    continue
+                }
+                let scopedText = ([focusedSummary]
+                    + meetingDecisions.map(\.text)
+                    + meetingActions.map(\.text))
+                    .filter { !$0.isEmpty }
+                    .joined(separator: "\n")
+                effectiveCandidate = ScoredMeeting(
+                    related: UpcomingMeetingRelatedMeeting(
+                        meeting: meeting,
+                        summary: focusedSummary,
+                        participantMatches: candidate.related.participantMatches,
+                        relevanceScore: candidate.related.relevanceScore),
+                    appliedNames: candidate.appliedNames,
+                    priorNamedParticipants: candidate.priorNamedParticipants,
+                    priorOtherCount: candidate.priorOtherCount,
+                    exactTitle: candidate.exactTitle,
+                    sharedExternalOrgDomain: candidate.sharedExternalOrgDomain,
+                    requiresAttendeeFocus: true,
+                    scopedProjectText: scopedText)
+            } else {
+                effectiveCandidate = candidate
             }
 
-            keptCandidates.append(candidate)
-            if candidate.priorNamedParticipants.count == 1, let sole = candidate.priorNamedParticipants.first {
+            keptCandidates.append(effectiveCandidate)
+            if effectiveCandidate.priorOtherCount == 1,
+               effectiveCandidate.priorNamedParticipants.count == 1,
+               let sole = effectiveCandidate.priorNamedParticipants.first {
                 singleOtherNameByMeeting[meeting.id] = sole
             }
             for decision in meetingDecisions where !isDuplicateText(decision.text, in: decisions.map(\.text)) {
@@ -905,44 +961,99 @@ enum UpcomingMeetingPreparationCompiler {
         return result
     }
 
+    private static func ambiguousFirstNames(in names: [String]) -> Set<String> {
+        var fullNamesByFirst: [String: Set<String>] = [:]
+        for raw in names {
+            let key = normalizedPhrase(PeopleDirectory.cleanedName(raw))
+            let parts = key.split(separator: " ")
+            guard parts.count >= 2, let first = parts.first, first.count >= 3 else { continue }
+            fullNamesByFirst[String(first), default: []].insert(key)
+        }
+        return Set(fullNamesByFirst.compactMap { $0.value.count >= 2 ? $0.key : nil })
+    }
+
+    private static func attendeeScopedSummary(
+        _ summary: String,
+        focusNames: [String],
+        ambiguousFirstNames: Set<String>
+    ) -> String {
+        let kept = summary.components(separatedBy: .newlines).compactMap { rawLine -> String? in
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty, !line.hasPrefix("#") else { return nil }
+            return mentionsAnyName(line, names: focusNames, ambiguousFirstNames: ambiguousFirstNames)
+                ? line : nil
+        }
+        return PromptContextSanitizer.sanitize(kept.joined(separator: "\n"), maxCharacters: 1_600)
+    }
+
     private static func decisionInvolvesAttendee(
         _ decision: MeetingOutcomes.Decision,
         cleanText: String,
         applied: MeetingAppliedSpeakerNames,
-        focusNames: [String]
+        focusNames: [String],
+        ambiguousFirstNames: Set<String>
     ) -> Bool {
-        if mentionsAnyName(cleanText, names: focusNames) { return true }
+        if mentionsAnyName(cleanText, names: focusNames, ambiguousFirstNames: ambiguousFirstNames) {
+            return true
+        }
         guard let attribution = decision.attribution,
               attribution.identity != .user,
               let speaker = applied.name(forSpeaker: attribution.speakerLabel) else { return false }
-        return matchesAnyFocusName(speaker, focusNames: focusNames)
+        return matchesAnyFocusName(speaker, focusNames: focusNames, ambiguousFirstNames: ambiguousFirstNames)
     }
 
     private static func actionInvolvesAttendee(
         _ reference: OutcomeActionReference,
-        focusNames: [String]
+        focusNames: [String],
+        ambiguousFirstNames: Set<String>
     ) -> Bool {
-        if mentionsAnyName(reference.text, names: focusNames) { return true }
+        if mentionsAnyName(reference.text, names: focusNames, ambiguousFirstNames: ambiguousFirstNames) {
+            return true
+        }
         guard !reference.isForUser, let owner = reference.owner else { return false }
-        return matchesAnyFocusName(owner, focusNames: focusNames)
+        return matchesAnyFocusName(owner, focusNames: focusNames, ambiguousFirstNames: ambiguousFirstNames)
     }
 
-    private static func mentionsAnyName(_ text: String, names: [String]) -> Bool {
-        names.contains { name in
-            PeopleDirectory.mentions(text, name: name) || PeopleDirectory.isNamed(name, in: text)
+    private static func mentionsAnyName(
+        _ text: String,
+        names: [String],
+        ambiguousFirstNames: Set<String>
+    ) -> Bool {
+        let padded = " " + normalizedPhrase(text) + " "
+        return names.contains { name in
+            let full = normalizedPhrase(PeopleDirectory.cleanedName(name))
+            guard !full.isEmpty else { return false }
+            if padded.contains(" " + full + " ") { return true }
+            let parts = full.split(separator: " ")
+            if parts.count >= 2, let first = parts.first.map(String.init), ambiguousFirstNames.contains(first) {
+                return false
+            }
+            return PeopleDirectory.mentions(text, name: name) || PeopleDirectory.isNamed(name, in: text)
         }
     }
 
-    private static func matchesAnyFocusName(_ candidate: String, focusNames: [String]) -> Bool {
+    private static func matchesAnyFocusName(
+        _ candidate: String,
+        focusNames: [String],
+        ambiguousFirstNames: Set<String>
+    ) -> Bool {
         let key = normalizedPhrase(PeopleDirectory.cleanedName(candidate))
         guard !key.isEmpty else { return false }
-        return focusNames.contains { focus in
-            let focusKey = normalizedPhrase(focus)
-            if focusKey == key { return true }
-            let focusFirst = focusKey.split(separator: " ").first.map(String.init)
-            let candidateFirst = key.split(separator: " ").first.map(String.init)
-            return focusFirst != nil && focusFirst == candidateFirst && (focusFirst?.count ?? 0) >= 3
+        let candidateWords = key.split(separator: " ").map(String.init)
+        let focusKeys = focusNames.map { normalizedPhrase(PeopleDirectory.cleanedName($0)) }.filter { !$0.isEmpty }
+        if focusKeys.contains(key) { return true }
+        if candidateWords.count >= 2 {
+            let first = candidateWords[0]
+            guard first.count >= 3, !ambiguousFirstNames.contains(first) else { return false }
+            return focusKeys.contains { !$0.contains(" ") && $0 == first }
         }
+        guard candidateWords.count == 1,
+              candidateWords[0].count >= 3,
+              !ambiguousFirstNames.contains(candidateWords[0]) else { return false }
+        let firstMatches = focusKeys.filter {
+            $0.split(separator: " ").first.map(String.init) == candidateWords[0]
+        }
+        return firstMatches.count == 1
     }
 
     private static func sanitizedCommitmentOwner(
@@ -997,9 +1108,17 @@ enum UpcomingMeetingPreparationCompiler {
 
     private static func isDuplicateText(_ candidate: String, in existing: [String]) -> Bool {
         let normalizedCandidate = normalizedPhrase(candidate)
+        let candidateTokens = OutcomeTextSimilarity.tokens(candidate)
+        let candidatePolarity = candidateTokens.intersection(polarityTokens)
+        let candidateIdentifiers = OutcomeTextSimilarity.identifierTokens(candidate)
         return existing.contains { prior in
-            normalizedPhrase(prior) == normalizedCandidate
-                || OutcomeTextSimilarity.isSimilar(prior, candidate, threshold: 0.72)
+            if normalizedPhrase(prior) == normalizedCandidate { return true }
+            let priorTokens = OutcomeTextSimilarity.tokens(prior)
+            guard priorTokens.intersection(polarityTokens) == candidatePolarity,
+                  OutcomeTextSimilarity.identifierTokens(prior) == candidateIdentifiers else {
+                return false
+            }
+            return OutcomeTextSimilarity.isSimilar(prior, candidate, threshold: 0.72)
         }
     }
 
@@ -1017,15 +1136,17 @@ enum UpcomingMeetingPreparationCompiler {
             $0.related.participantMatches > 0 || $0.exactTitle || $0.sharedExternalOrgDomain
         }
         let perMeetingTerms: [Set<String>] = strongRelated.map { item in
-            var words = rawWords(item.related.meeting.title + "\n" + item.related.summary, minimumLength: 3)
-            let priorAddresses = Set(item.related.meeting.resolvedCalendarParticipantIdentities
-                .filter { !selfIdentity.matches($0) }
-                .compactMap { $0.emailAddress?.lowercased() })
-            let priorDomains = externalOrgDomains(
-                of: priorAddresses,
-                selfDomains: selfIdentity.domains,
-                colleagueDomains: colleagueDomains)
-            words.formUnion(externalDomainStems(of: priorDomains))
+            var words = rawWords(item.scopedProjectText, minimumLength: 3)
+            if !item.requiresAttendeeFocus {
+                let priorAddresses = Set(item.related.meeting.resolvedCalendarParticipantIdentities
+                    .filter { !selfIdentity.matches($0) }
+                    .compactMap { $0.emailAddress?.lowercased() })
+                let priorDomains = externalOrgDomains(
+                    of: priorAddresses,
+                    selfDomains: selfIdentity.domains,
+                    colleagueDomains: colleagueDomains)
+                words.formUnion(externalDomainStems(of: priorDomains))
+            }
             return words
         }
 
@@ -1041,11 +1162,17 @@ enum UpcomingMeetingPreparationCompiler {
                 return (allTerms.count * 60 + (project.pinned ? 5 : 0), project)
             }
 
+            let corroborators = allTerms.subtracting(distinctive)
             let directHits = distinctive.intersection(eventTerms)
             let directQualifies: Bool
             switch distinctive.count {
             case 1:
-                directQualifies = directHits.count == 1
+                if allTerms.count == 1 {
+                    directQualifies = directHits.count == 1
+                } else {
+                    directQualifies = directHits.count == 1
+                        && !corroborators.isDisjoint(with: rawEventTitleWords)
+                }
             case 2:
                 directQualifies = directHits.count == 2
                     || (directHits.count == 1
@@ -1058,8 +1185,14 @@ enum UpcomingMeetingPreparationCompiler {
             for meetingWords in perMeetingTerms {
                 let hits = distinctive.intersection(meetingWords).count
                 let qualifies: Bool
-                if distinctive.count <= 2 {
-                    qualifies = hits == distinctive.count
+                if distinctive.count == 1 {
+                    if allTerms.count == 1 {
+                        qualifies = hits == 1
+                    } else {
+                        qualifies = hits == 1 && !corroborators.isDisjoint(with: meetingWords)
+                    }
+                } else if distinctive.count == 2 {
+                    qualifies = hits == 2
                 } else {
                     qualifies = hits >= 2 && hits * 5 >= distinctive.count * 3
                 }

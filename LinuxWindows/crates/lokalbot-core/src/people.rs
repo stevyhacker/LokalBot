@@ -1389,6 +1389,15 @@ impl Library {
             .collect()
     }
 
+    pub fn self_addresses(&self) -> Vec<String> {
+        let settings = crate::settings::Settings::load(&self.paths().settings_file());
+        settings
+            .calendar_my_email_addresses
+            .split([',', ';', ' ', '\n'])
+            .filter_map(CalendarParticipantIdentity::normalized_email_address)
+            .collect()
+    }
+
     pub fn people_curation(&self) -> Result<PeopleCuration> {
         Ok(
             crate::library::read_json(&self.paths().people_dir().join("curation.json"))?
