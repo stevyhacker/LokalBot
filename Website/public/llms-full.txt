@@ -1040,7 +1040,7 @@ Check LokalBot's requirements on Mac, Windows and Linux (alpha): OS versions, ha
 - **Q: Can I move my library between a Mac and a PC?** Yes. The Mac, Windows, and Linux apps use the same library format, so a library recorded on one opens on the others. It lives in ~/Library/Application Support/me.dotenv.LokalBot on a Mac, %LOCALAPPDATA%\LokalBot on Windows, and ~/.local/share/LokalBot on Linux.
 
 ### Granola and Otter alternatives for Linux and Windows (https://www.lokalbot.com/granola-otter-alternatives-linux-windows)
-Granola has no Linux app and caps free Windows history at 30 days. Compare bot-free local note takers for Linux and Windows: LokalBot, OpenWhispr, Meetily.
+Granola has no Linux app and Otter is browser-only. 5 meeting note takers for Linux and Windows, compared on local transcription and free limits.
 - **Q: Does Granola work on Linux?** No. Granola ships apps for Mac, Windows, iPhone, and Android. Its web app can view and edit notes but cannot record or transcribe meetings on Linux.
 - **Q: What is the best free local Granola alternative for Windows with no 30-day history limit?** LokalBot (GPLv3, alpha) records Teams, Zoom, and Meet audio locally on Windows 10 and 11 with no bot, runs Qwen3-ASR and Qwen3.5 4B LokalBot v4 on Vulkan, CUDA, or CPU, and keeps unlimited meeting history on your disk with no 30-day cutoff.
 - **Q: Which open-source apps transcribe locally on Linux?** LokalBot (.deb, .rpm, Arch, .tar.gz) and OpenWhispr (select on-device models during setup) both transcribe locally on Linux. Meetily transcribes locally too, built from source on Linux. Anarlog's Linux beta uses a cloud provider or self-hosted server for transcription. Screenpipe transcribes locally under a source-available commercial license.
