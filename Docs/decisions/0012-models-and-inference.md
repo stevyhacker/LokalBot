@@ -535,9 +535,15 @@ Where: `LokalBot/Services/ModelSetup/ModelCheckController.swift` (`ModelCheckCon
 
 ### Apple Intelligence is reached only through `FoundationModelAvailability`
 
-FoundationModels ships only in the macOS 26 SDK while LokalBot deploys to macOS 15.0, so every framework reference sits behind `#if canImport(FoundationModels)` and `if #available(macOS 26.0, *)`. Views and engines ask this type instead of touching FoundationModels symbols, and on older systems `current()` reports the supported-OS requirement.
+FoundationModels ships only in the macOS 26 SDK while LokalBot deploys to macOS 15.0, so every framework reference sits behind `#if canImport(FoundationModels)` and availability checks (`macOS 26.0` for availability and supported languages, `macOS 27.0` for dynamic `contextSize` and `LanguageModelError`). Views and engines ask `FoundationModelAvailability` for availability, context size, and supported language codes instead of touching `SystemLanguageModel` directly, and on older systems `current()` reports the supported-OS requirement.
 
-Where: `LokalBot/Services/ModelSetup/FoundationModelAvailability.swift` (`FoundationModelAvailability`).
+Where: `LokalBot/Services/ModelSetup/FoundationModelAvailability.swift` (`FoundationModelAvailability`), `LokalBot/Engines/AppleIntelligenceEngine.swift` (`AppleIntelligenceEngine`).
+
+### Apple Intelligence keeps plain JSON prompting instead of `DynamicGenerationSchema(arrayOf:)`
+
+`AppleIntelligenceEngine` intentionally inherits `TextEngine`'s plain-JSON path for structured outputs rather than compiling JSON schemas into `DynamicGenerationSchema(arrayOf:)`. In the 2026-11-30 evaluation of `AFM 3 Core Advanced` on macOS 27.2.1, `DynamicGenerationSchema(arrayOf:)` strongly biased against empty arrays. `Memory120` English clean-empty collapsed to 1/44 compared to 5/12 in a plain-JSON probe, and `DayDigest` populated `other_tasks` on 45/45 segments with 37 duplicates and 13 noise lines. Plain JSON already returned 12/12 valid JSON and beat guided decoding on `SparkX26` extraction (10/12 vs 9/12 factual). Any future adoption of `DynamicGenerationSchema` must confirm that empty-array restraint survives on optional-array tasks.
+
+Where: `LokalBot/Engines/AppleIntelligenceEngine.swift` (`AppleIntelligenceEngine`), `LokalBot/Engines/TextEngine.swift` (`TextEngine.generate(system:prompt:context:schema:)`).
 
 ## Consequences
 
