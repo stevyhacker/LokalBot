@@ -499,7 +499,9 @@ enum ReviewDeskFollowUpScanner {
     }
 
     private static func extractJSONObject(_ raw: String) -> String {
-        guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}") else {
+        guard let start = raw.firstIndex(of: "{"),
+              let end = raw.lastIndex(of: "}"),
+              start <= end else {
             return raw
         }
         return String(raw[start...end])

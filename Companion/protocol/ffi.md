@@ -94,6 +94,9 @@ status() -> SyncStatus                  // { paired, last_sync_at?, last_address
 // changes from the phone
 set_action_status(meeting_id, action_id, status: string)   // queues an action.setStatus op and applies it to the local copy as pending
 submit_review_op(op_type: string, dedup_key: string, op_json: string)   // queues a review.* op (upsertAnnotation, deleteAnnotation, setStatus, updateFollowUp, queueAgentHandoff) for the next sync
+failed_review_ops() -> [ReviewOpFailure]                   // rejected or unmatched review.* ops retained locally until retried or discarded
+retry_failed_review_op(op_id: string)                      // moves a failed review.* op back onto the send queue with a fresh opId
+discard_failed_review_op(op_id: string)                    // removes a retained failed review.* op once the user discards it
 
 // recordings (see below)
 begin_recording(title: string?) -> RecordingInfo      // the row and where the recorder writes; needs a paired Mac

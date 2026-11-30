@@ -671,13 +671,18 @@ final class AppState: ObservableObject {
         gate: AgentNotesAccessGate(root: storage.rootURL))
     private(set) lazy var reviewDeskAccess = ReviewDeskAccessManager(
         gate: ReviewDeskAccessGate(root: storage.rootURL),
+        featureEnabled: { [weak self] in self?.settings.reviewDeskEnabled ?? false },
         onError: { [weak self] message in self?.lastError = message })
     private(set) lazy var reviewDeskSubmitAccess = ReviewDeskSubmitAccessManager(
         gate: ReviewDeskSubmitGate(root: storage.rootURL),
+        featureEnabled: { [weak self] in self?.settings.reviewDeskEnabled ?? false },
         onError: { [weak self] message in self?.lastError = message })
     private(set) lazy var reviewDesk: ReviewDeskController = {
         let controller = ReviewDeskController(root: storage.rootURL)
         controller.onError = { [weak self] message in self?.lastError = message }
+        reviewDeskObserver = controller.objectWillChange.sink { [weak self] in
+            self?.objectWillChange.send()
+        }
         controller.onLibraryChanged = { [weak self] in
             guard let self else { return }
             self.companionReviewDeskDidChange()
@@ -1181,7 +1186,12 @@ final class AppState: ObservableObject {
             opApplier: CompanionOpApplier(
                 outcomes: outcomeIndex,
                 meetings: { [weak self] in self?.meetings ?? [] },
-                reviewDesk: { [weak self] in self?.reviewDesk }),
+                reviewDesk: { [weak self] in
+                    guard let self, self.settings.reviewDeskEnabled, self.settings.companionShareReviewDesk else {
+                        return nil
+                    }
+                    return self.reviewDesk
+                }),
             askResponder: CompanionAskResponder(dependencies: .init(
                 settings: { [store = settingsStore] in store.current },
                 makeEngine: { [weak self] in
@@ -1270,6 +1280,7 @@ final class AppState: ObservableObject {
     private var calendarObserver: AnyCancellable?
     private var modelRolesObserver: AnyCancellable?
     private var navigationHandoffObserver: AnyCancellable?
+    private var reviewDeskObserver: AnyCancellable?
     private var interactive = false
     var isInteractiveLaunch: Bool { interactive }
     private var terminationCleanupTask: Task<Bool, Never>?

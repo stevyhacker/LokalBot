@@ -16,10 +16,18 @@ struct ReviewPaginationResult: Equatable, Sendable {
 }
 
 enum ReviewDeskPaginator {
+    private struct MappedChar {
+        var char: Character
+        var start: Int
+        var end: Int
+    }
+
     private struct ParsedBlock {
         var id: String
         var kind: ReviewLayoutLineKind
         var text: String
+        var charStarts: [Int]
+        var charEnds: [Int]
         var prefix: String?
         var indentLevel: Int
         var sourceStart: Int
@@ -30,11 +38,17 @@ enum ReviewDeskPaginator {
     }
 
     static func parseFrontMatter(_ markdown: String) -> ReviewFrontMatter {
+        parseFrontMatterWithOffset(markdown).frontMatter
+    }
+
+    private static func parseFrontMatterWithOffset(
+        _ markdown: String
+    ) -> (frontMatter: ReviewFrontMatter, bodyStartOffset: Int) {
         let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalized.components(separatedBy: "\n")
         guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else {
-            return ReviewFrontMatter(body: normalized)
+            return (ReviewFrontMatter(body: normalized), 0)
         }
         var endIndex: Int?
         for idx in 1..<lines.count {
@@ -44,7 +58,7 @@ enum ReviewDeskPaginator {
             }
         }
         guard let endIndex else {
-            return ReviewFrontMatter(body: normalized)
+            return (ReviewFrontMatter(body: normalized), 0)
         }
         var title: String?
         var kind: ReviewDocumentKind?
@@ -74,14 +88,21 @@ enum ReviewDeskPaginator {
             default: break
             }
         }
-        let body = lines[(endIndex + 1)...].joined(separator: "\n")
-            .trimmingCharacters(in: .newlines)
-        return ReviewFrontMatter(
+        var afterDelimiterOffset = 0
+        for idx in 0...endIndex {
+            afterDelimiterOffset += lines[idx].count + 1
+        }
+        afterDelimiterOffset = min(afterDelimiterOffset, normalized.count)
+        let joinedAfter = lines[(endIndex + 1)...].joined(separator: "\n")
+        let leadingNewlines = joinedAfter.prefix(while: { $0.isNewline }).count
+        let body = joinedAfter.trimmingCharacters(in: .newlines)
+        let frontMatter = ReviewFrontMatter(
             title: title,
             kind: kind,
             project: project,
             source: source,
             body: body)
+        return (frontMatter, min(normalized.count, afterDelimiterOffset + leadingNewlines))
     }
 
     static func inferTitle(from frontMatter: ReviewFrontMatter, fallback: String) -> String {
@@ -110,14 +131,15 @@ enum ReviewDeskPaginator {
         preset: ReviewPagePreset = .a5,
         enforcePlanBudget: Bool = false
     ) -> ReviewPaginationResult {
-        let frontMatter = parseFrontMatter(markdown)
+        let extracted = parseFrontMatterWithOffset(markdown)
+        let frontMatter = extracted.frontMatter
         let title = inferTitle(from: frontMatter, fallback: fallbackTitle)
         let canonicalBody = frontMatter.body
         let hashInput = "\(ReviewDeskPlanTemplate.layoutVersion)|\(preset.rawValue)|\(canonicalBody)"
         let revisionHash = ReviewDeskPlanTemplate.sha256Hex(hashInput)
         let shortHash = ReviewDeskPlanTemplate.shortHash(revisionHash)
 
-        let blocks = parseBlocks(canonicalBody)
+        let blocks = parseBlocks(canonicalBody, baseOffset: extracted.bodyStartOffset)
         let allPages = layOutBlocks(blocks, preset: preset)
         let laidOutCount = max(1, allPages.count)
 
@@ -301,31 +323,50 @@ enum ReviewDeskPaginator {
             excerpt)
     }
 
-    private static func parseBlocks(_ markdown: String) -> [ParsedBlock] {
+    private static func parseBlocks(_ markdown: String, baseOffset: Int = 0) -> [ParsedBlock] {
         let rawLines = markdown.components(separatedBy: "\n")
         var blocks: [ParsedBlock] = []
-        var offset = 0
+        var offset = baseOffset
         var blockCounter = 0
         var inCodeFence = false
-        var codeBuffer: [String] = []
-        var codeStartOffset = 0
-        var paragraphBuffer: [String] = []
-        var paragraphStartOffset = 0
+        var codeBuffer: [(text: String, startOffset: Int)] = []
+        var paragraphBuffer: [(text: String, startOffset: Int)] = []
+
+        func mappedChars(for text: Substring, startingAt startOffset: Int) -> [MappedChar] {
+            var out: [MappedChar] = []
+            out.reserveCapacity(text.count)
+            var pos = startOffset
+            for ch in text {
+                out.append(MappedChar(char: ch, start: pos, end: pos + 1))
+                pos += 1
+            }
+            return out
+        }
 
         func flushParagraph() {
             guard !paragraphBuffer.isEmpty else { return }
-            let joined = paragraphBuffer.joined(separator: " ")
-            let cleaned = stripInlineMarkdown(joined)
-            let endOffset = paragraphStartOffset + joined.count
+            var combined: [MappedChar] = []
+            for (idx, line) in paragraphBuffer.enumerated() {
+                if idx > 0 {
+                    let prevEnd = combined.last?.end ?? line.startOffset
+                    combined.append(MappedChar(char: " ", start: prevEnd, end: max(prevEnd, line.startOffset)))
+                }
+                combined.append(contentsOf: mappedChars(for: line.text[...], startingAt: line.startOffset))
+            }
+            let cleaned = stripInlineMarkdownMapped(combined)
+            let blockStart = cleaned.charStarts.first ?? combined.first?.start ?? paragraphBuffer[0].startOffset
+            let blockEnd = cleaned.charEnds.last ?? combined.last?.end ?? blockStart
             blockCounter += 1
             blocks.append(ParsedBlock(
                 id: "b\(blockCounter)",
                 kind: .body,
                 text: cleaned.text,
+                charStarts: cleaned.charStarts,
+                charEnds: cleaned.charEnds,
                 prefix: nil,
                 indentLevel: 0,
-                sourceStart: paragraphStartOffset,
-                sourceEnd: endOffset,
+                sourceStart: blockStart,
+                sourceEnd: blockEnd,
                 isBold: cleaned.isBold,
                 isItalic: cleaned.isItalic,
                 isCode: false))
@@ -334,26 +375,29 @@ enum ReviewDeskPaginator {
 
         func flushCode() {
             guard !codeBuffer.isEmpty else { return }
-            for codeLine in codeBuffer {
+            for entry in codeBuffer {
+                let mapped = mappedChars(for: entry.text[...], startingAt: entry.startOffset)
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .code,
-                    text: codeLine,
+                    text: entry.text,
+                    charStarts: mapped.map(\.start),
+                    charEnds: mapped.map(\.end),
                     prefix: nil,
                     indentLevel: 1,
-                    sourceStart: codeStartOffset,
-                    sourceEnd: codeStartOffset + codeLine.count,
+                    sourceStart: entry.startOffset,
+                    sourceEnd: entry.startOffset + entry.text.count,
                     isBold: false,
                     isItalic: false,
                     isCode: true))
-                codeStartOffset += codeLine.count + 1
             }
             codeBuffer.removeAll()
         }
 
         for raw in rawLines {
             let lineLen = raw.count
+            let leadingWS = raw.prefix(while: { $0 == " " || $0 == "\t" }).count
             let trimmed = raw.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {
                 flushParagraph()
@@ -362,14 +406,13 @@ enum ReviewDeskPaginator {
                     inCodeFence = false
                 } else {
                     inCodeFence = true
-                    codeStartOffset = offset + lineLen + 1
                 }
                 offset += lineLen + 1
                 continue
             }
 
             if inCodeFence {
-                codeBuffer.append(raw)
+                codeBuffer.append((raw, offset))
                 offset += lineLen + 1
                 continue
             }
@@ -387,6 +430,8 @@ enum ReviewDeskPaginator {
                     id: "b\(blockCounter)",
                     kind: .rule,
                     text: "",
+                    charStarts: [],
+                    charEnds: [],
                     prefix: nil,
                     indentLevel: 0,
                     sourceStart: offset,
@@ -400,16 +445,19 @@ enum ReviewDeskPaginator {
 
             if trimmed.hasPrefix("### ") {
                 flushParagraph()
-                let content = stripInlineMarkdown(String(trimmed.dropFirst(4)))
+                let content = stripInlineMarkdownMapped(
+                    mappedChars(for: trimmed.dropFirst(4), startingAt: offset + leadingWS + 4))
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .h3,
                     text: content.text,
+                    charStarts: content.charStarts,
+                    charEnds: content.charEnds,
                     prefix: nil,
                     indentLevel: 0,
-                    sourceStart: offset,
-                    sourceEnd: offset + lineLen,
+                    sourceStart: content.charStarts.first ?? (offset + leadingWS + 4),
+                    sourceEnd: content.charEnds.last ?? (offset + lineLen),
                     isBold: true,
                     isItalic: false,
                     isCode: false))
@@ -419,16 +467,19 @@ enum ReviewDeskPaginator {
 
             if trimmed.hasPrefix("## ") {
                 flushParagraph()
-                let content = stripInlineMarkdown(String(trimmed.dropFirst(3)))
+                let content = stripInlineMarkdownMapped(
+                    mappedChars(for: trimmed.dropFirst(3), startingAt: offset + leadingWS + 3))
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .h2,
                     text: content.text,
+                    charStarts: content.charStarts,
+                    charEnds: content.charEnds,
                     prefix: nil,
                     indentLevel: 0,
-                    sourceStart: offset,
-                    sourceEnd: offset + lineLen,
+                    sourceStart: content.charStarts.first ?? (offset + leadingWS + 3),
+                    sourceEnd: content.charEnds.last ?? (offset + lineLen),
                     isBold: true,
                     isItalic: false,
                     isCode: false))
@@ -438,16 +489,19 @@ enum ReviewDeskPaginator {
 
             if trimmed.hasPrefix("# ") {
                 flushParagraph()
-                let content = stripInlineMarkdown(String(trimmed.dropFirst(2)))
+                let content = stripInlineMarkdownMapped(
+                    mappedChars(for: trimmed.dropFirst(2), startingAt: offset + leadingWS + 2))
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .h1,
                     text: content.text,
+                    charStarts: content.charStarts,
+                    charEnds: content.charEnds,
                     prefix: nil,
                     indentLevel: 0,
-                    sourceStart: offset,
-                    sourceEnd: offset + lineLen,
+                    sourceStart: content.charStarts.first ?? (offset + leadingWS + 2),
+                    sourceEnd: content.charEnds.last ?? (offset + lineLen),
                     isBold: true,
                     isItalic: false,
                     isCode: false))
@@ -457,16 +511,19 @@ enum ReviewDeskPaginator {
 
             if trimmed.hasPrefix("> ") {
                 flushParagraph()
-                let content = stripInlineMarkdown(String(trimmed.dropFirst(2)))
+                let content = stripInlineMarkdownMapped(
+                    mappedChars(for: trimmed.dropFirst(2), startingAt: offset + leadingWS + 2))
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .quote,
                     text: content.text,
+                    charStarts: content.charStarts,
+                    charEnds: content.charEnds,
                     prefix: nil,
                     indentLevel: 1,
-                    sourceStart: offset,
-                    sourceEnd: offset + lineLen,
+                    sourceStart: content.charStarts.first ?? (offset + leadingWS + 2),
+                    sourceEnd: content.charEnds.last ?? (offset + lineLen),
                     isBold: false,
                     isItalic: true,
                     isCode: false))
@@ -477,16 +534,19 @@ enum ReviewDeskPaginator {
             if let checkbox = parseCheckbox(trimmed) {
                 flushParagraph()
                 let leadingSpaces = raw.prefix(while: { $0 == " " }).count
-                let content = stripInlineMarkdown(checkbox.text)
+                let content = stripInlineMarkdownMapped(
+                    mappedChars(for: checkbox.text[...], startingAt: offset + leadingWS + 6))
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .bullet,
                     text: content.text,
+                    charStarts: content.charStarts,
+                    charEnds: content.charEnds,
                     prefix: checkbox.checked ? "☑" : "☐",
                     indentLevel: min(3, leadingSpaces / 2),
-                    sourceStart: offset,
-                    sourceEnd: offset + lineLen,
+                    sourceStart: content.charStarts.first ?? (offset + leadingWS + 6),
+                    sourceEnd: content.charEnds.last ?? (offset + lineLen),
                     isBold: content.isBold,
                     isItalic: content.isItalic,
                     isCode: false))
@@ -497,16 +557,19 @@ enum ReviewDeskPaginator {
             if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
                 flushParagraph()
                 let leadingSpaces = raw.prefix(while: { $0 == " " }).count
-                let content = stripInlineMarkdown(String(trimmed.dropFirst(2)))
+                let content = stripInlineMarkdownMapped(
+                    mappedChars(for: trimmed.dropFirst(2), startingAt: offset + leadingWS + 2))
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .bullet,
                     text: content.text,
+                    charStarts: content.charStarts,
+                    charEnds: content.charEnds,
                     prefix: "•",
                     indentLevel: min(3, leadingSpaces / 2),
-                    sourceStart: offset,
-                    sourceEnd: offset + lineLen,
+                    sourceStart: content.charStarts.first ?? (offset + leadingWS + 2),
+                    sourceEnd: content.charEnds.last ?? (offset + lineLen),
                     isBold: content.isBold,
                     isItalic: content.isItalic,
                     isCode: false))
@@ -517,16 +580,20 @@ enum ReviewDeskPaginator {
             if let numbered = parseNumberedList(trimmed) {
                 flushParagraph()
                 let leadingSpaces = raw.prefix(while: { $0 == " " }).count
-                let content = stripInlineMarkdown(numbered.text)
+                let prefixLen = numbered.marker.count + 1
+                let content = stripInlineMarkdownMapped(
+                    mappedChars(for: numbered.text[...], startingAt: offset + leadingWS + prefixLen))
                 blockCounter += 1
                 blocks.append(ParsedBlock(
                     id: "b\(blockCounter)",
                     kind: .numbered,
                     text: content.text,
+                    charStarts: content.charStarts,
+                    charEnds: content.charEnds,
                     prefix: numbered.marker,
                     indentLevel: min(3, leadingSpaces / 2),
-                    sourceStart: offset,
-                    sourceEnd: offset + lineLen,
+                    sourceStart: content.charStarts.first ?? (offset + leadingWS + prefixLen),
+                    sourceEnd: content.charEnds.last ?? (offset + lineLen),
                     isBold: content.isBold,
                     isItalic: content.isItalic,
                     isCode: false))
@@ -534,10 +601,7 @@ enum ReviewDeskPaginator {
                 continue
             }
 
-            if paragraphBuffer.isEmpty {
-                paragraphStartOffset = offset
-            }
-            paragraphBuffer.append(trimmed)
+            paragraphBuffer.append((trimmed, offset + leadingWS))
             offset += lineLen + 1
         }
         flushParagraph()
@@ -570,25 +634,68 @@ enum ReviewDeskPaginator {
         return ("\(digits).", text)
     }
 
-    private static func stripInlineMarkdown(_ text: String) -> (text: String, isBold: Bool, isItalic: Bool) {
-        var result = text
-        let allBold = result.hasPrefix("**") && result.hasSuffix("**") && result.count > 4
-        let allItalic = !allBold && result.hasPrefix("*") && result.hasSuffix("*") && result.count > 2
-        result = result.replacingOccurrences(of: "**", with: "")
-        result = result.replacingOccurrences(of: "__", with: "")
-        result = result.replacingOccurrences(of: "`", with: "")
-        if result.contains("[") && result.contains("](") {
-            result = stripMarkdownLinks(result)
+    private static func stripInlineMarkdownMapped(
+        _ chars: [MappedChar]
+    ) -> (text: String, charStarts: [Int], charEnds: [Int], isBold: Bool, isItalic: Bool) {
+        let raw = String(chars.map(\.char))
+        let allBold = raw.hasPrefix("**") && raw.hasSuffix("**") && raw.count > 4
+        let allItalic = !allBold && raw.hasPrefix("*") && raw.hasSuffix("*") && raw.count > 2
+        var text = ""
+        text.reserveCapacity(chars.count)
+        var starts: [Int] = []
+        starts.reserveCapacity(chars.count)
+        var ends: [Int] = []
+        ends.reserveCapacity(chars.count)
+
+        var idx = 0
+        while idx < chars.count {
+            let ch = chars[idx].char
+            if idx + 1 < chars.count && ((ch == "*" && chars[idx + 1].char == "*") || (ch == "_" && chars[idx + 1].char == "_")) {
+                idx += 2
+                continue
+            }
+            if ch == "`" {
+                idx += 1
+                continue
+            }
+            if ch == "[", let link = matchMarkdownLink(in: chars, from: idx) {
+                for labelIdx in link.labelRange {
+                    text.append(chars[labelIdx].char)
+                    starts.append(chars[labelIdx].start)
+                    ends.append(chars[labelIdx].end)
+                }
+                idx = link.nextIndex
+                continue
+            }
+            text.append(ch)
+            starts.append(chars[idx].start)
+            ends.append(chars[idx].end)
+            idx += 1
         }
-        return (result, allBold, allItalic)
+        return (text, starts, ends, allBold, allItalic)
     }
 
-    private static func stripMarkdownLinks(_ input: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\([^)]+\)"#) else {
-            return input
+    private static func matchMarkdownLink(
+        in chars: [MappedChar],
+        from openBracket: Int
+    ) -> (labelRange: Range<Int>, nextIndex: Int)? {
+        var idx = openBracket + 1
+        while idx < chars.count && chars[idx].char != "]" {
+            if chars[idx].char == "[" { return nil }
+            idx += 1
         }
-        let range = NSRange(input.startIndex..., in: input)
-        return regex.stringByReplacingMatches(in: input, range: range, withTemplate: "$1")
+        guard idx > openBracket + 1, idx + 1 < chars.count, chars[idx].char == "]", chars[idx + 1].char == "(" else {
+            return nil
+        }
+        let closeBracket = idx
+        var urlIdx = closeBracket + 2
+        while urlIdx < chars.count && chars[urlIdx].char != ")" {
+            urlIdx += 1
+        }
+        guard urlIdx > closeBracket + 2, urlIdx < chars.count, chars[urlIdx].char == ")" else {
+            return nil
+        }
+        return ((openBracket + 1)..<closeBracket, urlIdx + 1)
     }
 
     static func font(for kind: ReviewLayoutLineKind, bold: Bool, italic: Bool) -> CTFont {
@@ -709,15 +816,25 @@ enum ReviewDeskPaginator {
             let ctFont = font(for: block.kind, bold: block.isBold, italic: block.isItalic)
             let wrapped = wrapText(block.text, font: ctFont, maxWidth: lineWidth)
 
-            var lineCharCursor = block.sourceStart
-            for (lineIndex, segment) in wrapped.enumerated() {
+            for (lineIndex, wrappedSeg) in wrapped.enumerated() {
                 if cursorY + spec.lineHeight > contentBottom && !currentLines.isEmpty {
                     finishPage()
                 }
-                if currentLines.isEmpty {
-                    pageStartOffset = lineCharCursor
+                let segmentStart: Int
+                let segmentEnd: Int
+                let range = wrappedSeg.charRange
+                if !range.isEmpty,
+                   range.lowerBound < block.charStarts.count,
+                   range.upperBound - 1 < block.charEnds.count {
+                    segmentStart = block.charStarts[range.lowerBound]
+                    segmentEnd = block.charEnds[range.upperBound - 1]
+                } else {
+                    segmentStart = block.sourceStart
+                    segmentEnd = block.sourceEnd
                 }
-                let segmentEnd = min(block.sourceEnd, lineCharCursor + segment.count)
+                if currentLines.isEmpty {
+                    pageStartOffset = segmentStart
+                }
                 let rect = ReviewNormalizedRect(
                     x: (margin + indentPts) / pageW,
                     y: cursorY / pageH,
@@ -726,22 +843,21 @@ enum ReviewDeskPaginator {
                 currentLines.append(ReviewLayoutLine(
                     blockID: block.id,
                     kind: block.kind,
-                    text: segment,
+                    text: wrappedSeg.text,
                     prefix: lineIndex == 0 ? block.prefix : nil,
                     indentLevel: block.indentLevel,
-                    startOffset: lineCharCursor,
+                    startOffset: segmentStart,
                     endOffset: segmentEnd,
                     rect: rect,
                     isBold: block.isBold,
                     isItalic: block.isItalic,
                     isCode: block.isCode))
                 if lineIndex == 0, let prefix = block.prefix {
-                    currentPlainParts.append("\(prefix) \(segment)")
+                    currentPlainParts.append("\(prefix) \(wrappedSeg.text)")
                 } else {
-                    currentPlainParts.append(segment)
+                    currentPlainParts.append(wrappedSeg.text)
                 }
                 cursorY += spec.lineHeight
-                lineCharCursor = segmentEnd + 1
                 pageEndOffset = max(pageEndOffset, segmentEnd)
             }
             cursorY += spec.spaceAfter
@@ -753,8 +869,12 @@ enum ReviewDeskPaginator {
         return pages
     }
 
-    private static func wrapText(_ text: String, font: CTFont, maxWidth: Double) -> [String] {
-        guard !text.isEmpty else { return [""] }
+    private static func wrapText(
+        _ text: String,
+        font: CTFont,
+        maxWidth: Double
+    ) -> [(text: String, charRange: Range<Int>)] {
+        guard !text.isEmpty else { return [("", 0..<0)] }
         let attrs: [CFString: Any] = [kCTFontAttributeName: font]
         let attrString = CFAttributedStringCreate(
             kCFAllocatorDefault,
@@ -763,16 +883,45 @@ enum ReviewDeskPaginator {
         let typesetter = CTTypesetterCreateWithAttributedString(attrString)
         let nsText = text as NSString
         let totalLength = nsText.length
+
+        var utf16ToChar = Array(repeating: text.count, count: totalLength + 1)
+        var charIndex = 0
+        var utf16Index = 0
+        for ch in text {
+            let units = ch.utf16.count
+            for step in 0..<units where utf16Index + step <= totalLength {
+                utf16ToChar[utf16Index + step] = charIndex
+            }
+            utf16Index += units
+            charIndex += 1
+        }
+        utf16ToChar[totalLength] = charIndex
+
+        let chars = Array(text)
         var start = 0
-        var result: [String] = []
+        var result: [(text: String, charRange: Range<Int>)] = []
         while start < totalLength {
             let count = CTTypesetterSuggestLineBreak(typesetter, start, maxWidth)
             let safeCount = max(1, count)
-            let range = NSRange(location: start, length: min(safeCount, totalLength - start))
-            let chunk = nsText.substring(with: range).trimmingCharacters(in: .newlines)
-            result.append(chunk)
-            start += range.length
+            let length = min(safeCount, totalLength - start)
+            let charStart = utf16ToChar[start]
+            var charEnd = utf16ToChar[start + length]
+            if charEnd <= charStart && charStart < chars.count {
+                charEnd = charStart + 1
+            }
+            var trimmedEnd = charEnd
+            while trimmedEnd > charStart && chars[trimmedEnd - 1].isNewline {
+                trimmedEnd -= 1
+            }
+            var spanEnd = trimmedEnd
+            while spanEnd > charStart && (chars[spanEnd - 1] == " " || chars[spanEnd - 1] == "\t") {
+                spanEnd -= 1
+            }
+            let effectiveEnd = spanEnd > charStart ? spanEnd : trimmedEnd
+            let chunk = String(chars[charStart..<effectiveEnd])
+            result.append((chunk, charStart..<effectiveEnd))
+            start += length
         }
-        return result.isEmpty ? [text] : result
+        return result.isEmpty ? [(text, 0..<chars.count)] : result
     }
 }

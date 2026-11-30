@@ -311,8 +311,9 @@ public struct ReviewDocument: Codable, Sendable, Hashable, Identifiable {
 
     public var statusLabel: String {
         switch status {
-        case "open": "Open"
+        case "open", "ready": "Ready"
         case "reviewed": "Reviewed"
+        case "handedOff": "Handed off"
         case "archived": "Archived"
         default: status.capitalized
         }
@@ -502,6 +503,72 @@ public struct ReviewQueueAgentHandoffOp: Codable, Sendable, Equatable {
         self.followUpId = followUpId
         self.agent = agent
         self.at = at
+    }
+}
+
+public struct ReviewOpFailure: Codable, Sendable, Hashable, Identifiable {
+    public var opId: String
+    public var opType: String
+    public var dedupKey: String
+    public var bodyJson: String
+    public var result: String
+    public var message: String?
+    public var failedAt: String
+
+    public var id: String { opId }
+
+    public init(
+        opId: String,
+        opType: String,
+        dedupKey: String,
+        bodyJson: String,
+        result: String,
+        message: String? = nil,
+        failedAt: String = ""
+    ) {
+        self.opId = opId
+        self.opType = opType
+        self.dedupKey = dedupKey
+        self.bodyJson = bodyJson
+        self.result = result
+        self.message = message
+        self.failedAt = failedAt
+    }
+
+    public var displayMessage: String {
+        if let message = message?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty {
+            return message
+        }
+        return "Change could not be applied on your Mac (\(result))."
+    }
+
+    public var failedUpsertOp: ReviewUpsertAnnotationOp? {
+        guard opType == ReviewUpsertAnnotationOp.typeName else { return nil }
+        return try? CompanionJSON.decode(ReviewUpsertAnnotationOp.self, from: bodyJson)
+    }
+
+    public var targetDocumentID: String? {
+        switch opType {
+        case ReviewUpsertAnnotationOp.typeName:
+            return (try? CompanionJSON.decode(ReviewUpsertAnnotationOp.self, from: bodyJson))?.documentId
+        case ReviewDeleteAnnotationOp.typeName:
+            return (try? CompanionJSON.decode(ReviewDeleteAnnotationOp.self, from: bodyJson))?.documentId
+        case ReviewSetStatusOp.typeName:
+            return (try? CompanionJSON.decode(ReviewSetStatusOp.self, from: bodyJson))?.documentId
+        default:
+            return nil
+        }
+    }
+
+    public var targetFollowUpID: String? {
+        switch opType {
+        case ReviewUpdateFollowUpOp.typeName:
+            return (try? CompanionJSON.decode(ReviewUpdateFollowUpOp.self, from: bodyJson))?.followUpId
+        case ReviewQueueAgentHandoffOp.typeName:
+            return (try? CompanionJSON.decode(ReviewQueueAgentHandoffOp.self, from: bodyJson))?.followUpId
+        default:
+            return nil
+        }
     }
 }
 

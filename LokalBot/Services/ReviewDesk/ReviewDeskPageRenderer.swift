@@ -97,8 +97,14 @@ enum ReviewDeskPageRenderer {
         inkMode: ReviewInkExportMode = .flattened,
         pdfSourceData: Data? = nil
     ) throws -> Data {
+        let matchingAnnotations = annotations.filter { $0.revisionHash == revision.revisionHash }
+        let shouldReflow = preset != nil
+            && preset != revision.pagePreset
+            && revision.pdfRelativePath == nil
+            && matchingAnnotations.isEmpty
+            && inkMode == .flattened
         let effectiveRevision: ReviewRevision
-        if let preset, preset != revision.pagePreset, revision.pdfRelativePath == nil {
+        if shouldReflow, let preset {
             let repaginated = ReviewDeskPaginator.paginateMarkdown(
                 revision.sourceMarkdown,
                 fallbackTitle: document.title,
@@ -132,12 +138,22 @@ enum ReviewDeskPageRenderer {
 
         let firstPage = effectiveRevision.pages[0]
         var initialMediaBox = CGRect(x: 0, y: 0, width: firstPage.widthPoints, height: firstPage.heightPoints)
-        let pdfInfo: [CFString: Any] = [
-            kCGPDFContextTitle: document.title,
-            kCGPDFContextCreator: "LokalBot Review Desk",
-            kCGPDFContextSubject: "\(Self.hashAttributePrefix)\(revision.revisionHash)",
-            kCGPDFContextKeywords: "\(revision.shortHash), \(document.id)",
-        ]
+        let pdfInfo: [CFString: Any]
+        if shouldReflow {
+            pdfInfo = [
+                kCGPDFContextTitle: document.title,
+                kCGPDFContextCreator: "LokalBot Review Desk",
+                kCGPDFContextSubject: "LokalBot Review Desk (reflowed)",
+                kCGPDFContextKeywords: document.id,
+            ]
+        } else {
+            pdfInfo = [
+                kCGPDFContextTitle: document.title,
+                kCGPDFContextCreator: "LokalBot Review Desk",
+                kCGPDFContextSubject: "\(Self.hashAttributePrefix)\(revision.revisionHash)",
+                kCGPDFContextKeywords: "\(revision.shortHash), \(document.id)",
+            ]
+        }
         guard let ctx = CGContext(consumer: consumer, mediaBox: &initialMediaBox, pdfInfo as CFDictionary) else {
             throw ReviewPDFError.renderFailed
         }
@@ -150,9 +166,9 @@ enum ReviewDeskPageRenderer {
                 kCGPDFContextMediaBox: boxData as CFData,
             ]
             ctx.beginPDFPage(pageInfo as CFDictionary)
-            let pageAnnotations = annotations.filter {
-                $0.revisionHash == revision.revisionHash && $0.pageIndex == index
-            }
+            let pageAnnotations = shouldReflow
+                ? []
+                : matchingAnnotations.filter { $0.pageIndex == index }
             drawPage(
                 in: ctx,
                 page: page,
@@ -299,6 +315,25 @@ enum ReviewDeskPageRenderer {
             matchedBy: matchedBy)
     }
 
+    private static func extractKeywords(from pdf: PDFDocument) -> [String] {
+        guard let raw = pdf.documentAttributes?[PDFDocumentAttribute.keywordsAttribute] else {
+            return []
+        }
+        if let list = raw as? [String] {
+            return list
+                .flatMap { $0.split(separator: ",").map(String.init) }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        if let text = raw as? String {
+            return text
+                .split(separator: ",")
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        return []
+    }
+
     private static func matchRevision(
         url: URL,
         pdf: PDFDocument,
@@ -307,24 +342,52 @@ enum ReviewDeskPageRenderer {
         if let subject = pdf.documentAttributes?[PDFDocumentAttribute.subjectAttribute] as? String,
            let range = subject.range(of: Self.hashAttributePrefix) {
             let hash = String(subject[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if let hit = knownRevisions.first(where: { $0.revision.revisionHash == hash || $0.revision.shortHash == hash }) {
+            let keywords = extractKeywords(from: pdf)
+            let documentIDCandidates = keywords.filter { candidate in
+                candidate.caseInsensitiveCompare(hash) != .orderedSame
+                    && !hash.lowercased().hasPrefix(candidate.lowercased())
+            }
+            if !documentIDCandidates.isEmpty {
+                let exactMatches = knownRevisions.filter { pair in
+                    pair.revision.revisionHash == hash && documentIDCandidates.contains(pair.document.id)
+                }
+                if exactMatches.count == 1, let hit = exactMatches.first {
+                    return (hit.document, hit.revision, "pdf-metadata")
+                }
+                return nil
+            }
+            let fullHashMatches = knownRevisions.filter { $0.revision.revisionHash == hash }
+            if fullHashMatches.count == 1, let hit = fullHashMatches.first {
                 return (hit.document, hit.revision, "pdf-metadata")
             }
+            return nil
         }
 
         let fileStem = url.deletingPathExtension().lastPathComponent.lowercased()
-        for pair in knownRevisions {
+        let filenameMatches = knownRevisions.filter { pair in
             let short = pair.revision.shortHash.lowercased()
-            if fileStem.hasSuffix("-\(short)") || fileStem.hasSuffix("_\(short)") || fileStem == short {
-                return (pair.document, pair.revision, "filename")
-            }
+            return fileStem.hasSuffix("-\(short)") || fileStem.hasSuffix("_\(short)") || fileStem == short
+        }
+        if filenameMatches.count == 1, let hit = filenameMatches.first {
+            return (hit.document, hit.revision, "filename")
+        }
+        if filenameMatches.count > 1 {
+            return nil
         }
 
+        var footerMatches: [(document: ReviewDocument, revision: ReviewRevision)] = []
+        var seenPairs: Set<String> = []
         for pageIndex in 0..<pdf.pageCount {
             guard let text = pdf.page(at: pageIndex)?.string?.lowercased() else { continue }
             for pair in knownRevisions where text.contains(pair.revision.shortHash.lowercased()) {
-                return (pair.document, pair.revision, "footer-text")
+                let key = "\(pair.document.id)|\(pair.revision.revisionHash)"
+                if seenPairs.insert(key).inserted {
+                    footerMatches.append(pair)
+                }
             }
+        }
+        if footerMatches.count == 1, let hit = footerMatches.first {
+            return (hit.document, hit.revision, "footer-text")
         }
         return nil
     }
@@ -577,6 +640,7 @@ enum ReviewDeskPageRenderer {
         let pageW = page.widthPoints
         let pageH = page.heightPoints
         var noteIndex = 0
+        var noteLegendEntries: [(index: Int, text: String)] = []
 
         for ann in annotations {
             switch ann.kind {
@@ -640,10 +704,87 @@ enum ReviewDeskPageRenderer {
                     color: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
                     in: ctx)
                 ctx.restoreGState()
+                if let body = ann.effectiveNoteText?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+                    noteLegendEntries.append((noteIndex, body))
+                }
             case .importedPDF:
                 break
             }
         }
+
+        if !noteLegendEntries.isEmpty {
+            drawTypedNoteLegend(in: ctx, page: page, entries: noteLegendEntries, style: style)
+        }
+    }
+
+    private static func drawTypedNoteLegend(
+        in ctx: CGContext,
+        page: ReviewRenderedPage,
+        entries: [(index: Int, text: String)],
+        style: ReviewExportStyle
+    ) {
+        let margin = page.marginPoints
+        let boxWidth = max(120.0, page.widthPoints - margin * 2.0)
+        let innerPadding = 6.0
+        let textWidth = max(80.0, boxWidth - innerPadding * 2.0)
+        let legendFont = CTFontCreateWithName("Helvetica" as CFString, 7.5, nil)
+        let lineHeight = 10.0
+
+        var wrappedLines: [String] = []
+        for entry in entries {
+            let normalized = entry.text
+                .replacingOccurrences(of: "\r\n", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+            let prefixed = "[\(entry.index)] \(normalized)"
+            wrappedLines.append(contentsOf: wrapLegendText(prefixed, font: legendFont, maxWidth: textWidth))
+        }
+        guard !wrappedLines.isEmpty else { return }
+
+        let boxHeight = Double(wrappedLines.count) * lineHeight + innerPadding * 2.0
+        let boxBottom = margin * 0.62 + 16.0
+        let boxRect = CGRect(x: margin, y: boxBottom, width: boxWidth, height: boxHeight)
+
+        ctx.saveGState()
+        if style == .screen {
+            ctx.setFillColor(red: 0.99, green: 0.98, blue: 0.95, alpha: 0.94)
+            ctx.setStrokeColor(red: 0.08, green: 0.46, blue: 0.46, alpha: 0.45)
+        } else {
+            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.96)
+            ctx.setStrokeColor(red: 0.25, green: 0.25, blue: 0.25, alpha: 0.8)
+        }
+        ctx.setLineWidth(0.6)
+        ctx.fill(boxRect)
+        ctx.stroke(boxRect)
+
+        let textColor: CGColor = style == .screen
+            ? CGColor(red: 0.14, green: 0.14, blue: 0.14, alpha: 1.0)
+            : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
+
+        var y = boxBottom + boxHeight - innerPadding - lineHeight + 2.0
+        for line in wrappedLines {
+            drawString(line, at: CGPoint(x: margin + innerPadding, y: y), font: legendFont, color: textColor, in: ctx)
+            y -= lineHeight
+        }
+        ctx.restoreGState()
+    }
+
+    private static func wrapLegendText(_ text: String, font: CTFont, maxWidth: Double) -> [String] {
+        guard !text.isEmpty else { return [] }
+        let attrs: [CFString: Any] = [kCTFontAttributeName: font]
+        let attrString = CFAttributedStringCreate(kCFAllocatorDefault, text as CFString, attrs as CFDictionary)!
+        let typesetter = CTTypesetterCreateWithAttributedString(attrString)
+        let nsText = text as NSString
+        let totalLength = nsText.length
+        var start = 0
+        var lines: [String] = []
+        while start < totalLength {
+            let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, maxWidth))
+            let range = NSRange(location: start, length: min(count, totalLength - start))
+            let piece = nsText.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piece.isEmpty { lines.append(piece) }
+            start += range.length
+        }
+        return lines.isEmpty ? [text] : lines
     }
 
     private static func drawString(

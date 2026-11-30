@@ -274,6 +274,12 @@ final class CompanionHost: ObservableObject {
     }
 
     fileprivate func applyOp(_ json: String) -> (CompanionOpApplier.Outcome, CompanionPublisher?) {
+        if CompanionOpApplier.isReviewOp(json), running?.sharing.dataClasses.reviewDesk != true {
+            let rejected = CompanionOpApplier.Outcome(
+                result: .init(status: .rejected, message: "Review Desk sharing is turned off on your Mac."),
+                isReviewDesk: true)
+            return (rejected, nil)
+        }
         let outcome = opApplier.apply(json)
         return (outcome, outcome.result.status == .applied ? running?.publisher : nil)
     }

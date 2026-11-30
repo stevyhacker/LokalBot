@@ -57,6 +57,33 @@ struct ReviewDeskList: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             statusHeader
+            if !model.failedOps.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(model.failedOps) { failure in
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                            Text(failure.displayMessage)
+                                .font(LBTokens.Typography.caption)
+                                .lineLimit(2)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button("Retry") {
+                                Task { await model.retryFailedOp(failure, session: session) }
+                            }
+                            .font(LBTokens.Typography.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                            Button("Discard", role: .destructive) {
+                                Task { await model.discardFailedOp(failure, session: session) }
+                            }
+                            .font(LBTokens.Typography.caption)
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.12))
+            }
             filterBar
             Divider()
             listBody

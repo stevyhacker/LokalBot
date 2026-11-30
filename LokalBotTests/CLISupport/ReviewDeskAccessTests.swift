@@ -184,4 +184,59 @@ final class ReviewDeskAccessTests: XCTestCase {
         XCTAssertFalse(submitResp.contains("\"isError\":true"), submitResp)
         XCTAssertTrue(submitResp.contains("MCP Plan"))
     }
+
+    @MainActor
+    func testTurningReviewDeskOffRevokesExternalReadAndSubmitAccess() throws {
+        var featureOn = true
+        let readGate = ReviewDeskAccessGate(root: root)
+        let submitGate = ReviewDeskSubmitGate(root: root)
+        let readManager = ReviewDeskAccessManager(gate: readGate, featureEnabled: { featureOn })
+        let submitManager = ReviewDeskSubmitAccessManager(gate: submitGate, featureEnabled: { featureOn })
+
+        readManager.setEnabled(true)
+        submitManager.setEnabled(true)
+        try submitGate.setAgentGrant(id: "claude-code", label: "Claude Code", allowed: true)
+        XCTAssertTrue(readGate.isEnabled)
+        XCTAssertTrue(submitGate.isEnabled)
+
+        let store = ReviewDeskStore(root: root)
+        let outcome = try store.upsertMarkdownDocument(
+            title: "Sensitive Plan",
+            markdown: "# Sensitive Plan\n\nPrivate details.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude-code:sensitive",
+            sourceLabel: "Claude Code")
+        let allowedRead = ReviewDeskTools.getDoc(root: root, id: outcome.document.id)
+        XCTAssertFalse(allowedRead.isError)
+
+        featureOn = false
+        readManager.setEnabled(false)
+        submitManager.setEnabled(false)
+        XCTAssertFalse(readGate.isEnabled)
+        XCTAssertFalse(submitGate.isEnabled)
+
+        let blockedRead = ReviewDeskTools.getDoc(root: root, id: outcome.document.id)
+        XCTAssertTrue(blockedRead.isError)
+        XCTAssertTrue(blockedRead.text.contains("review_desk_access_disabled"))
+
+        let blockedSubmit = ReviewDeskTools.submitDoc(
+            root: root,
+            rawAgentID: "claude-code",
+            markdown: "# Another plan\n\nBody.")
+        XCTAssertTrue(blockedSubmit.isError)
+        XCTAssertTrue(blockedSubmit.text.contains("review_submit_disabled"))
+
+        readManager.setEnabled(true)
+        submitManager.setEnabled(true)
+        XCTAssertFalse(readGate.isEnabled)
+        XCTAssertFalse(submitGate.isEnabled)
+
+        try readGate.enable()
+        try submitGate.setEnabled(true)
+        readManager.start()
+        submitManager.start()
+        XCTAssertFalse(readGate.isEnabled)
+        XCTAssertFalse(submitGate.isEnabled)
+    }
 }

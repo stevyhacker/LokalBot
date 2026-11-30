@@ -26,6 +26,7 @@ public final class CompanionSession {
     public private(set) var uploadProgress: [String: Double] = [:]
     var askingIDs: Set<String> = []
     private var answeringQueued = false
+    private var pendingFollowUpUpdates: [String: (status: String?, note: String?)] = [:]
 
     public var discoverAddresses: @MainActor () async -> [String] = { [] }
     public var onQueuedAnswer: @MainActor (AskRequest, AskResult) -> Void = { _, _ in }
@@ -71,7 +72,11 @@ public final class CompanionSession {
         manifest = try? await store.manifest()
         let reviewDocs = (try? await store.reviewDocuments()) ?? []
         let reviewFollowUps = (try? await store.reviewFollowUps()) ?? []
-        hasReviewDeskContent = (manifest?.dataClasses.reviewDesk ?? false) || !reviewDocs.isEmpty || !reviewFollowUps.isEmpty
+        let failedReviewOps = (try? await store.failedReviewOps()) ?? []
+        hasReviewDeskContent = (manifest?.dataClasses.reviewDesk ?? false)
+            || !reviewDocs.isEmpty
+            || !reviewFollowUps.isEmpty
+            || !failedReviewOps.isEmpty
         recordings = (try? await store.recordings()) ?? []
         if status.paired {
             mode = .paired
@@ -95,6 +100,7 @@ public final class CompanionSession {
         var synced = false
         do {
             _ = try await store.sync(extraAddresses: addresses)
+            pendingFollowUpUpdates.removeAll()
             macUnreachable = false
             lastSyncError = nil
             await refresh()
@@ -212,9 +218,13 @@ public final class CompanionSession {
     }
 
     public func updateReviewFollowUp(id: String, status: String? = nil, note: String? = nil) async throws {
-        let op = ReviewUpdateFollowUpOp(followUpId: id, status: status, note: note)
+        let previous = pendingFollowUpUpdates[id]
+        let mergedStatus = status ?? previous?.status
+        let mergedNote = note ?? previous?.note
+        let op = ReviewUpdateFollowUpOp(followUpId: id, status: mergedStatus, note: mergedNote)
         let json = try CompanionJSON.encodeString(op)
         try await store.submitReviewOp(type: ReviewUpdateFollowUpOp.typeName, dedupKey: id, json: json)
+        pendingFollowUpUpdates[id] = (status: mergedStatus, note: mergedNote)
         revision += 1
         if mode == .paired {
             Task { await syncNow() }
@@ -229,6 +239,19 @@ public final class CompanionSession {
         if mode == .paired {
             Task { await syncNow() }
         }
+    }
+
+    public func retryFailedReviewOp(opID: String) async throws {
+        try await store.retryFailedReviewOp(opID: opID)
+        revision += 1
+        if mode == .paired {
+            Task { await syncNow() }
+        }
+    }
+
+    public func discardFailedReviewOp(opID: String) async throws {
+        try await store.discardFailedReviewOp(opID: opID)
+        revision += 1
     }
 
     public func pair(payload: String) async throws -> PairedMac {
@@ -248,6 +271,7 @@ public final class CompanionSession {
 
     public func removeThisDevice() async {
         try? await store.unpair()
+        pendingFollowUpUpdates.removeAll()
         macUnreachable = false
         lastSyncError = nil
         await refresh()

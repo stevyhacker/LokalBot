@@ -22,6 +22,7 @@ public actor FixtureStore: CompanionStore {
     private var records: [String: [String: (version: Int, body: RecordBody)]] = [:]
     private var pendingActions: Set<String> = []
     private var pendingReviewOps: Set<String> = []
+    private var failedReviewOpItems: [ReviewOpFailure] = []
     private var queue: [AskRequest] = []
     private var history: [AskExchange] = []
     private var syncStatus: SyncStatus
@@ -305,6 +306,26 @@ public actor FixtureStore: CompanionStore {
         if configuration.keepsChangesPending {
             pendingReviewOps.insert("\(type):\(dedupKey)")
         }
+        failedReviewOpItems.removeAll { $0.opType == type && $0.dedupKey == dedupKey }
+    }
+
+    public func recordFailedReviewOp(_ failure: ReviewOpFailure) {
+        failedReviewOpItems.removeAll { $0.opId == failure.opId || ($0.opType == failure.opType && $0.dedupKey == failure.dedupKey) }
+        failedReviewOpItems.insert(failure, at: 0)
+    }
+
+    public func failedReviewOps() -> [ReviewOpFailure] {
+        failedReviewOpItems
+    }
+
+    public func retryFailedReviewOp(opID: String) throws {
+        guard let index = failedReviewOpItems.firstIndex(where: { $0.opId == opID }) else { return }
+        let failure = failedReviewOpItems.remove(at: index)
+        try submitReviewOp(type: failure.opType, dedupKey: failure.dedupKey, json: failure.bodyJson)
+    }
+
+    public func discardFailedReviewOp(opID: String) {
+        failedReviewOpItems.removeAll { $0.opId == opID }
     }
 
     private static func actionKey(_ meetingID: String, _ actionID: String) -> String { "\(meetingID)/\(actionID)" }
@@ -487,6 +508,7 @@ public actor FixtureStore: CompanionStore {
         records = [:]
         pendingActions = []
         pendingReviewOps = []
+        failedReviewOpItems = []
         queue = []
         history = []
         syncStatus = .unpaired

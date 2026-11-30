@@ -126,4 +126,68 @@ struct ReviewDeskTests {
         let unrelated = URL(string: "lokalbot://meetings/123")!
         #expect(ReviewDeskDeepLink.parse(unrelated) == nil)
     }
+
+    @Test func offlineFollowUpUpdatesPreserveBothNoteAndStatus() async throws {
+        let store = FixtureStore(
+            envelopes: try ReviewDeskSampleFixture.demoEnvelopes(),
+            configuration: .init(keepsChangesPending: true, pairedStatus: SyncStatus(paired: true, macName: "Mac"), macReachable: false)
+        )
+        let session = await CompanionSession(store: store)
+        await session.start()
+
+        try await session.updateReviewFollowUp(
+            id: ReviewDeskSampleFixture.demoFollowUpID,
+            status: nil,
+            note: "Confirmed offline"
+        )
+        try await session.updateReviewFollowUp(
+            id: ReviewDeskSampleFixture.demoFollowUpID,
+            status: "dismissed",
+            note: nil
+        )
+        let item = try #require(await store.reviewFollowUp(id: ReviewDeskSampleFixture.demoFollowUpID))
+        #expect(item.note == "Confirmed offline")
+        #expect(item.status == "dismissed")
+    }
+
+    @Test func failedReviewOpsSurfaceOnDocumentModelUntilRetriedOrDiscarded() async throws {
+        let store = FixtureStore(
+            envelopes: try ReviewDeskSampleFixture.demoEnvelopes(),
+            configuration: .init(pairedStatus: SyncStatus(paired: true, macName: "Mac"))
+        )
+        let failedOp = ReviewUpsertAnnotationOp(
+            opId: "failed-op-1",
+            documentId: ReviewDeskSampleFixture.demoDocumentID,
+            revisionHash: ReviewDeskSampleFixture.demoRevisionHash,
+            annotation: ReviewAnnotation(
+                id: "ann-failed",
+                revisionHash: ReviewDeskSampleFixture.demoRevisionHash,
+                pageIndex: 0,
+                kind: "typedNote",
+                typedText: "Keep until retried"
+            )
+        )
+        let bodyJson = try CompanionJSON.encodeString(failedOp)
+        await store.recordFailedReviewOp(ReviewOpFailure(
+            opId: "failed-op-1",
+            opType: ReviewUpsertAnnotationOp.typeName,
+            dedupKey: "\(ReviewDeskSampleFixture.demoDocumentID):ann-failed",
+            bodyJson: bodyJson,
+            result: "rejected",
+            message: "Review Desk sharing is turned off on your Mac."
+        ))
+
+        let session = await CompanionSession(store: store)
+        await session.start()
+        let model = await ReviewDocumentModel(documentID: ReviewDeskSampleFixture.demoDocumentID)
+        await model.load(session)
+        #expect(await model.failedOps.count == 1)
+        #expect(await model.failedOps.first?.displayMessage == "Review Desk sharing is turned off on your Mac.")
+
+        let failure = try #require(await model.failedOps.first)
+        await model.retryFailedOp(failure, session: session)
+        #expect(await model.failedOps.isEmpty)
+        let doc = try #require(await store.reviewDocument(id: ReviewDeskSampleFixture.demoDocumentID))
+        #expect(doc.annotations.contains { $0.id == "ann-failed" })
+    }
 }

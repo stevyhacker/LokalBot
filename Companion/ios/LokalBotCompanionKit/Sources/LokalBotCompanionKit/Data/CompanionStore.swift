@@ -21,6 +21,9 @@ public protocol CompanionStore: Sendable {
 
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws
     func submitReviewOp(type: String, dedupKey: String, json: String) async throws
+    func failedReviewOps() async throws -> [ReviewOpFailure]
+    func retryFailedReviewOp(opID: String) async throws
+    func discardFailedReviewOp(opID: String) async throws
 
     func ask(_ request: AskRequest, extraAddresses: [String],
              onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult

@@ -7,6 +7,8 @@ extension AppState {
             reviewDesk.startWatching()
         } else {
             reviewDesk.stopWatching()
+            reviewDeskAccess.setEnabled(false)
+            reviewDeskSubmitAccess.setEnabled(false)
             if navSection == .reviewDesk {
                 navSection = .today
             }

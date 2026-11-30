@@ -17,6 +17,8 @@ final class ReviewDeskController: ObservableObject {
     let store: ReviewDeskStore
     var onLibraryChanged: (() -> Void)?
     var onError: ((String) -> Void)?
+    var agentRoute: (ActionAgentHandoff) -> ActionAgentHandoff.Route? = { ActionAgentAvailability.route(for: $0) }
+    var openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
 
     private var watcher: DispatchSourceFileSystemObject?
     private var idleScanTask: Task<Void, Never>?
@@ -378,9 +380,7 @@ final class ReviewDeskController: ObservableObject {
             let result = try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
                 url: url,
                 knownRevisions: known)
-            for ann in result.importedAnnotations {
-                _ = try store.upsertAnnotation(ann)
-            }
+            _ = try store.upsertAnnotationsBatch(result.importedAnnotations)
             reload()
             onLibraryChanged?()
             selectedDocumentID = result.documentID
@@ -403,14 +403,17 @@ final class ReviewDeskController: ObservableObject {
     }
 
     func handOffFollowUp(_ item: ReviewFollowUp, to agent: ActionAgentHandoff) -> Bool {
-        guard let route = ActionAgentAvailability.route(for: agent) else {
+        guard let route = agentRoute(agent) else {
             onError?("\(agent.rawValue) is not installed on this Mac.")
             return false
         }
         let prompt = Self.followUpHandoffPrompt(item)
         let clipped = String(prompt.prefix(ActionAgentHandoff.promptCharacterLimit))
         guard let url = route.url(prompt: clipped) else { return false }
-        NSWorkspace.shared.open(url)
+        guard openURL(url) else {
+            onError?("Could not open \(agent.rawValue).")
+            return false
+        }
         do {
             _ = try store.updateFollowUp(id: item.id, handedOffTo: agent.rawValue)
             reload()

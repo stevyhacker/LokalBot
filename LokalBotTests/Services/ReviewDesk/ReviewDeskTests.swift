@@ -398,4 +398,172 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(floodReport.added.count, ReviewFollowUp.maxNewItemsPerScan)
         XCTAssertEqual(floodReport.cappedCount, 4)
     }
+
+    func testPaginatorPreservesSourceOffsetsThroughMarkdownCleanupAndWrapping() throws {
+        let headingMD = "# Ship"
+        let headingLayout = ReviewDeskPaginator.paginateMarkdown(headingMD, fallbackTitle: "Ship", preset: .a5)
+        let headingLine = try XCTUnwrap(headingLayout.pages.first?.lines.first)
+        XCTAssertEqual(headingLine.text, "Ship")
+        XCTAssertEqual(headingLine.startOffset, 2)
+        XCTAssertEqual(headingLine.endOffset, 6)
+        let headingSlice = String(Array(headingMD)[headingLine.startOffset..<headingLine.endOffset])
+        XCTAssertEqual(headingSlice, "Ship")
+
+        let inlineMD = "Check **bold** and [docs](https://example.com) now."
+        let inlineLayout = ReviewDeskPaginator.paginateMarkdown(inlineMD, fallbackTitle: "Inline", preset: .a5)
+        let inlineLine = try XCTUnwrap(inlineLayout.pages.first?.lines.first)
+        XCTAssertEqual(inlineLine.text, "Check bold and docs now.")
+        XCTAssertEqual(inlineLine.startOffset, 0)
+        XCTAssertEqual(inlineLine.endOffset, inlineMD.count)
+    }
+
+    func testAnnotationConflictRejectionAtomicBatchAndFollowUpEvidenceRefresh() throws {
+        let first = try store.upsertMarkdownDocument(
+            title: "Plan A",
+            markdown: "# Plan A\n\nRevision one.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/plan-a.md",
+            sourceLabel: "plan-a.md")
+        let second = try store.upsertMarkdownDocument(
+            title: "Plan A",
+            markdown: "# Plan A\n\nRevision two.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/plan-a.md",
+            sourceLabel: "plan-a.md")
+
+        let annA = ReviewAnnotation(
+            id: "shared-ann-id",
+            documentID: first.document.id,
+            revisionHash: first.revision.revisionHash,
+            pageIndex: 0,
+            kind: .typedNote,
+            typedText: "Original on rev A")
+        _ = try store.upsertAnnotation(annA)
+
+        var updatedA = annA
+        updatedA.typedText = "Edited on rev A"
+        _ = try store.upsertAnnotation(updatedA)
+        XCTAssertEqual(
+            try store.annotations(documentID: first.document.id, revisionHash: first.revision.revisionHash).first?.typedText,
+            "Edited on rev A")
+
+        let conflictingB = ReviewAnnotation(
+            id: "shared-ann-id",
+            documentID: second.document.id,
+            revisionHash: second.revision.revisionHash,
+            pageIndex: 0,
+            kind: .typedNote,
+            typedText: "Should conflict")
+        XCTAssertThrowsError(try store.upsertAnnotation(conflictingB)) { error in
+            guard case ReviewDeskStoreError.annotationConflict = error else {
+                XCTFail("Expected annotationConflict, got \(error)")
+                return
+            }
+        }
+        XCTAssertEqual(
+            try store.annotations(documentID: first.document.id, revisionHash: first.revision.revisionHash).first?.typedText,
+            "Edited on rev A")
+
+        let validBatchItem = ReviewAnnotation(
+            id: "batch-item-1",
+            documentID: second.document.id,
+            revisionHash: second.revision.revisionHash,
+            pageIndex: 0,
+            kind: .typedNote,
+            typedText: "First batch item")
+        XCTAssertThrowsError(try store.upsertAnnotationsBatch([validBatchItem, conflictingB]))
+        XCTAssertTrue(try store.annotations(documentID: second.document.id, revisionHash: second.revision.revisionHash).isEmpty)
+
+        let initialFU = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: first.document.id,
+            sourceHash: "hash-v1",
+            sourceLabel: "Plan A",
+            kind: .missed,
+            title: "Verify rollback script",
+            reason: "Old reason from revision 1",
+            excerpt: "A very long original excerpt from revision one that should be replaced on reopen.",
+            confidence: 0.85)
+        let added = try store.upsertFollowUps([initialFU])
+        let storedID = try XCTUnwrap(added.added.first?.id)
+        _ = try store.updateFollowUp(id: storedID, status: .dismissed, note: .some("Keep my note"))
+
+        let reopenedCandidate = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: first.document.id,
+            sourceHash: "hash-v2",
+            sourceLabel: "Plan A",
+            kind: .missed,
+            title: "Verify rollback script",
+            reason: "New reason from revision 2",
+            excerpt: "Short rev2 excerpt",
+            confidence: 0.88)
+        _ = try store.upsertFollowUps([reopenedCandidate])
+        let refreshed = try XCTUnwrap(try store.followUp(id: storedID))
+        XCTAssertEqual(refreshed.status, .open)
+        XCTAssertEqual(refreshed.sourceHash, "hash-v2")
+        XCTAssertEqual(refreshed.reason, "New reason from revision 2")
+        XCTAssertEqual(refreshed.excerpt, "Short rev2 excerpt")
+        XCTAssertEqual(refreshed.note, "Keep my note")
+    }
+
+    func testPDFExportIncludesTypedNoteLegendDisambiguatesIdenticalDocsAndPreservesAnnotatedLayout() throws {
+        let sharedMD = "# Shared Plan\n\nConfirm the rollback plan before rollout."
+        let docA = try store.upsertMarkdownDocument(
+            title: "Shared Plan",
+            markdown: sharedMD,
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/shared-a.md",
+            sourceLabel: "shared-a.md",
+            preset: .a5)
+        let docB = try store.upsertMarkdownDocument(
+            title: "Shared Plan",
+            markdown: sharedMD,
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/shared-b.md",
+            sourceLabel: "shared-b.md",
+            preset: .a5)
+        XCTAssertEqual(docA.revision.revisionHash, docB.revision.revisionHash)
+
+        let typedNote = ReviewAnnotation(
+            documentID: docB.document.id,
+            revisionHash: docB.revision.revisionHash,
+            pageIndex: 0,
+            kind: .typedNote,
+            rect: ReviewNormalizedRect(x: 0.80, y: 0.20, width: 0.05, height: 0.04),
+            typedText: "Confirm the rollback plan")
+        _ = try store.upsertAnnotation(typedNote)
+
+        let flattened = try ReviewDeskPageRenderer.exportPDF(
+            document: docB.document,
+            revision: docB.revision,
+            annotations: [typedNote],
+            preset: .eink10,
+            style: .screen,
+            inkMode: .flattened)
+        let flattenedPDF = try XCTUnwrap(PDFDocument(data: flattened))
+        let pageText = flattenedPDF.page(at: 0)?.string ?? ""
+        XCTAssertTrue(pageText.contains("Confirm the rollback plan"), pageText)
+        let box = try XCTUnwrap(flattenedPDF.page(at: 0)?.bounds(for: .mediaBox))
+        XCTAssertEqual(Double(box.width), ReviewPagePreset.a5.widthPoints, accuracy: 1.0)
+
+        let layeredURL = root.appendingPathComponent("doc-b-layered.pdf")
+        let layeredData = try ReviewDeskPageRenderer.exportPDF(
+            document: docB.document,
+            revision: docB.revision,
+            annotations: [typedNote],
+            preset: .a5,
+            style: .screen,
+            inkMode: .layered)
+        try layeredData.write(to: layeredURL)
+        let imported = try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
+            url: layeredURL,
+            knownRevisions: [(docA.document, docA.revision), (docB.document, docB.revision)])
+        XCTAssertEqual(imported.documentID, docB.document.id)
+        XCTAssertEqual(imported.revisionHash, docB.revision.revisionHash)
+    }
 }

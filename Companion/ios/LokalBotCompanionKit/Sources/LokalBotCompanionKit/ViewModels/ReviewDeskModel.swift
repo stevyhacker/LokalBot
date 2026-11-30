@@ -17,6 +17,7 @@ public final class ReviewDeskModel {
     public var searchText = ""
     public private(set) var documents: [ReviewDocument] = []
     public private(set) var followUps: [ReviewFollowUp] = []
+    public private(set) var failedOps: [ReviewOpFailure] = []
     public private(set) var loaded = false
 
     public init() {}
@@ -24,15 +25,26 @@ public final class ReviewDeskModel {
     public func load(_ session: CompanionSession) async {
         documents = (try? await session.store.reviewDocuments()) ?? []
         followUps = (try? await session.store.reviewFollowUps()) ?? []
+        failedOps = (try? await session.store.failedReviewOps()) ?? []
         loaded = true
     }
 
+    public func retryFailedOp(_ failure: ReviewOpFailure, session: CompanionSession) async {
+        try? await session.retryFailedReviewOp(opID: failure.opId)
+        await load(session)
+    }
+
+    public func discardFailedOp(_ failure: ReviewOpFailure, session: CompanionSession) async {
+        try? await session.discardFailedReviewOp(opID: failure.opId)
+        await load(session)
+    }
+
     public var plansAwaitingSignOff: Int {
-        documents.filter { $0.kind == "plan" && $0.status == "open" }.count
+        documents.filter { $0.kind == "plan" && ($0.status == "open" || $0.status == "ready") }.count
     }
 
     public var resultsToCheck: Int {
-        documents.filter { $0.kind == "result" && $0.status == "open" }.count
+        documents.filter { $0.kind == "result" && ($0.status == "open" || $0.status == "ready") }.count
     }
 
     public var openFollowUpsCount: Int {
@@ -89,6 +101,7 @@ public final class ReviewDocumentModel {
     public var selectedRevisionHash: String?
     public var pageIndex = 0
     public private(set) var document: ReviewDocument?
+    public private(set) var failedOps: [ReviewOpFailure] = []
     public private(set) var loaded = false
     public var errorMessage: String?
 
@@ -100,6 +113,9 @@ public final class ReviewDocumentModel {
 
     public func load(_ session: CompanionSession) async {
         document = try? await session.store.reviewDocument(id: documentID)
+        failedOps = ((try? await session.store.failedReviewOps()) ?? []).filter {
+            $0.targetDocumentID == documentID
+        }
         loaded = true
         guard let document else { return }
         if let selected = selectedRevisionHash,
@@ -180,12 +196,33 @@ public final class ReviewDocumentModel {
             errorMessage = error.localizedDescription
         }
     }
+
+    public func retryFailedOp(_ failure: ReviewOpFailure, session: CompanionSession) async {
+        do {
+            try await session.retryFailedReviewOp(opID: failure.opId)
+            errorMessage = nil
+            await load(session)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func discardFailedOp(_ failure: ReviewOpFailure, session: CompanionSession) async {
+        do {
+            try await session.discardFailedReviewOp(opID: failure.opId)
+            errorMessage = nil
+            await load(session)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
 }
 
 @MainActor @Observable
 public final class ReviewFollowUpModel {
     public let followUpID: String
     public private(set) var item: ReviewFollowUp?
+    public private(set) var failedOps: [ReviewOpFailure] = []
     public private(set) var loaded = false
     public var noteDraft = ""
     public var errorMessage: String?
@@ -196,10 +233,33 @@ public final class ReviewFollowUpModel {
 
     public func load(_ session: CompanionSession) async {
         item = try? await session.store.reviewFollowUp(id: followUpID)
+        failedOps = ((try? await session.store.failedReviewOps()) ?? []).filter {
+            $0.targetFollowUpID == followUpID
+        }
         if let item, noteDraft.isEmpty {
             noteDraft = item.note ?? ""
         }
         loaded = true
+    }
+
+    public func retryFailedOp(_ failure: ReviewOpFailure, session: CompanionSession) async {
+        do {
+            try await session.retryFailedReviewOp(opID: failure.opId)
+            errorMessage = nil
+            await load(session)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func discardFailedOp(_ failure: ReviewOpFailure, session: CompanionSession) async {
+        do {
+            try await session.discardFailedReviewOp(opID: failure.opId)
+            errorMessage = nil
+            await load(session)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     public func saveNote(session: CompanionSession) async {

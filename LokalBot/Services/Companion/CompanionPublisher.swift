@@ -168,12 +168,13 @@ final class CompanionPublisher: @unchecked Sendable {
         let activity = ActivityStore(databaseURL: context.activityDatabaseURL, readOnly: true)
         let builder = CompanionRecordBuilder(library: loaded, activity: activity)
         var report = Report()
-        let records = builder.allRecords()
+        let records = builder.nonReviewRecords()
         publish(records, into: &report)
-        for kind in CompanionRecordKind.reconciled {
+        for kind in CompanionRecordKind.reconciled where kind != .reviewDocument && kind != .reviewFollowUp {
             let wanted = Set(records.filter { $0.kind == kind }.map(\.key))
             withdraw(kind: kind, keeping: wanted, into: &report)
         }
+        reconcileReviewDesk(with: builder, into: &report)
         publishManifest()
         return report
     }
@@ -216,13 +217,28 @@ final class CompanionPublisher: @unchecked Sendable {
             withdraw(kind: .project, keeping: Set(projects.map(\.key)), into: &report)
         }
         if work.reviewDesk {
-            let reviewDocs = builder.reviewDocumentRecords()
-            let followUps = builder.reviewFollowUpRecords()
-            publish(reviewDocs + followUps, into: &report)
-            withdraw(kind: .reviewDocument, keeping: Set(reviewDocs.map(\.key)), into: &report)
-            withdraw(kind: .reviewFollowUp, keeping: Set(followUps.map(\.key)), into: &report)
+            reconcileReviewDesk(with: builder, into: &report)
         }
         return report
+    }
+
+    private func reconcileReviewDesk(with builder: CompanionRecordBuilder, into report: inout Report) {
+        do {
+            let reviewDocs = try builder.reviewDocumentRecords()
+            publish(reviewDocs, into: &report)
+            withdraw(kind: .reviewDocument, keeping: Set(reviewDocs.map(\.key)), into: &report)
+        } catch {
+            report.failed += 1
+            lokalbotLog("companion review document build failed: \(error.localizedDescription)")
+        }
+        do {
+            let followUps = try builder.reviewFollowUpRecords()
+            publish(followUps, into: &report)
+            withdraw(kind: .reviewFollowUp, keeping: Set(followUps.map(\.key)), into: &report)
+        } catch {
+            report.failed += 1
+            lokalbotLog("companion review follow-up build failed: \(error.localizedDescription)")
+        }
     }
 
     private func publishManifest() {

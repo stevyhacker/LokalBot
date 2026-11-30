@@ -5,6 +5,7 @@ enum ReviewDeskStoreError: LocalizedError, Equatable {
     case database(String)
     case documentNotFound(String)
     case revisionNotFound(documentID: String, revisionHash: String)
+    case annotationConflict(id: String)
     case followUpNotFound(String)
     case invalidInput(String)
 
@@ -14,6 +15,8 @@ enum ReviewDeskStoreError: LocalizedError, Equatable {
         case .documentNotFound(let id): "Review Desk document not found: \(id)"
         case .revisionNotFound(let doc, let hash):
             "Revision \(hash) not found on document \(doc); annotations are never moved onto a different revision."
+        case .annotationConflict(let id):
+            "Annotation \(id) already belongs to a different document or revision."
         case .followUpNotFound(let id): "Follow-up not found: \(id)"
         case .invalidInput(let message): message
         }
@@ -202,6 +205,18 @@ final class ReviewDeskStore: @unchecked Sendable {
             let message = errorPtr.map { String(cString: $0) } ?? "SQLite error \(rc)"
             if let errorPtr { sqlite3_free(errorPtr) }
             throw ReviewDeskStoreError.database(message)
+        }
+    }
+
+    private func inTransactionLocked<T>(_ db: OpaquePointer, _ body: () throws -> T) throws -> T {
+        try execute(db, sql: "BEGIN IMMEDIATE;")
+        do {
+            let result = try body()
+            try execute(db, sql: "COMMIT;")
+            return result
+        } catch {
+            try? execute(db, sql: "ROLLBACK;")
+            throw error
         }
     }
 
@@ -431,60 +446,62 @@ final class ReviewDeskStore: @unchecked Sendable {
                 updatedAt: now,
                 archivedAt: existingRev == nil ? nil : existing?.archivedAt)
 
-            try runStatement(db, sql: """
-                INSERT INTO documents (
-                    id, title, kind, source_kind, source_id, source_label, source_deep_link,
-                    project_name, status, current_revision_hash, created_at, updated_at, archived_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-                ON CONFLICT(id) DO UPDATE SET
-                    title = excluded.title,
-                    kind = excluded.kind,
-                    source_label = excluded.source_label,
-                    source_deep_link = excluded.source_deep_link,
-                    project_name = excluded.project_name,
-                    status = excluded.status,
-                    current_revision_hash = excluded.current_revision_hash,
-                    updated_at = excluded.updated_at,
-                    archived_at = excluded.archived_at
-                """, params: [
-                    .text(doc.id),
-                    .text(doc.title),
-                    .text(doc.kind.rawValue),
-                    .text(doc.sourceKind.rawValue),
-                    .text(doc.sourceID),
-                    .text(doc.sourceLabel),
-                    .optionalText(doc.sourceDeepLink),
-                    .optionalText(doc.projectName),
-                    .text(doc.status.rawValue),
-                    .text(doc.currentRevisionHash),
-                    .double(doc.createdAt.timeIntervalSince1970),
-                    .double(doc.updatedAt.timeIntervalSince1970),
-                    .optionalDouble(doc.archivedAt?.timeIntervalSince1970),
-                ])
-
-            if existingRev == nil {
-                let pagesData = try JSONEncoder().encode(revision.pages)
-                let pagesJSON = String(decoding: pagesData, as: UTF8.self)
+            try inTransactionLocked(db) {
                 try runStatement(db, sql: """
-                    INSERT INTO revisions (
-                        document_id, revision_hash, short_hash, source_markdown, pdf_relative_path,
-                        page_preset, pages_json, laid_out_page_count, truncated, remainder_hash,
-                        over_one_page_warning, created_at
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                    INSERT INTO documents (
+                        id, title, kind, source_kind, source_id, source_label, source_deep_link,
+                        project_name, status, current_revision_hash, created_at, updated_at, archived_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                    ON CONFLICT(id) DO UPDATE SET
+                        title = excluded.title,
+                        kind = excluded.kind,
+                        source_label = excluded.source_label,
+                        source_deep_link = excluded.source_deep_link,
+                        project_name = excluded.project_name,
+                        status = excluded.status,
+                        current_revision_hash = excluded.current_revision_hash,
+                        updated_at = excluded.updated_at,
+                        archived_at = excluded.archived_at
                     """, params: [
-                        .text(revision.documentID),
-                        .text(revision.revisionHash),
-                        .text(revision.shortHash),
-                        .text(revision.sourceMarkdown),
-                        .optionalText(revision.pdfRelativePath),
-                        .text(revision.pagePreset.rawValue),
-                        .text(pagesJSON),
-                        .int(revision.laidOutPageCount),
-                        .int(revision.truncated ? 1 : 0),
-                        .optionalText(revision.remainderHash),
-                        .int(revision.overOnePageWarning ? 1 : 0),
-                        .double(revision.createdAt.timeIntervalSince1970),
+                        .text(doc.id),
+                        .text(doc.title),
+                        .text(doc.kind.rawValue),
+                        .text(doc.sourceKind.rawValue),
+                        .text(doc.sourceID),
+                        .text(doc.sourceLabel),
+                        .optionalText(doc.sourceDeepLink),
+                        .optionalText(doc.projectName),
+                        .text(doc.status.rawValue),
+                        .text(doc.currentRevisionHash),
+                        .double(doc.createdAt.timeIntervalSince1970),
+                        .double(doc.updatedAt.timeIntervalSince1970),
+                        .optionalDouble(doc.archivedAt?.timeIntervalSince1970),
                     ])
+
+                if existingRev == nil {
+                    let pagesData = try JSONEncoder().encode(revision.pages)
+                    let pagesJSON = String(decoding: pagesData, as: UTF8.self)
+                    try runStatement(db, sql: """
+                        INSERT INTO revisions (
+                            document_id, revision_hash, short_hash, source_markdown, pdf_relative_path,
+                            page_preset, pages_json, laid_out_page_count, truncated, remainder_hash,
+                            over_one_page_warning, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                        """, params: [
+                            .text(revision.documentID),
+                            .text(revision.revisionHash),
+                            .text(revision.shortHash),
+                            .text(revision.sourceMarkdown),
+                            .optionalText(revision.pdfRelativePath),
+                            .text(revision.pagePreset.rawValue),
+                            .text(pagesJSON),
+                            .int(revision.laidOutPageCount),
+                            .int(revision.truncated ? 1 : 0),
+                            .optionalText(revision.remainderHash),
+                            .int(revision.overOnePageWarning ? 1 : 0),
+                            .double(revision.createdAt.timeIntervalSince1970),
+                        ])
+                }
             }
 
             return ReviewUpsertOutcome(
@@ -657,65 +674,97 @@ final class ReviewDeskStore: @unchecked Sendable {
 
     func upsertAnnotation(_ annotation: ReviewAnnotation) throws -> ReviewAnnotation {
         try withDatabase { db in
-            guard try revisionLocked(
-                db,
-                documentID: annotation.documentID,
-                revisionHash: annotation.revisionHash) != nil else {
-                throw ReviewDeskStoreError.revisionNotFound(
-                    documentID: annotation.documentID,
-                    revisionHash: annotation.revisionHash)
+            try inTransactionLocked(db) {
+                try upsertAnnotationLocked(db, annotation: annotation)
             }
-            let encoder = JSONEncoder()
-            let rectJSON = try annotation.rect.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
-            let strokesJSON = String(decoding: try encoder.encode(annotation.strokes), as: UTF8.self)
-            let rangeJSON = try annotation.textRange.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
-
-            try runStatement(db, sql: """
-                INSERT INTO annotations (
-                    id, document_id, revision_hash, page_index, kind, rect_json, strokes_json,
-                    pencil_kit_data_base64, text_range_json, excerpt, typed_text, transcribed_text,
-                    transcription_accepted, created_at, updated_at, source_device
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
-                ON CONFLICT(id) DO UPDATE SET
-                    page_index = excluded.page_index,
-                    kind = excluded.kind,
-                    rect_json = excluded.rect_json,
-                    strokes_json = excluded.strokes_json,
-                    pencil_kit_data_base64 = excluded.pencil_kit_data_base64,
-                    text_range_json = excluded.text_range_json,
-                    excerpt = excluded.excerpt,
-                    typed_text = excluded.typed_text,
-                    transcribed_text = excluded.transcribed_text,
-                    transcription_accepted = excluded.transcription_accepted,
-                    updated_at = excluded.updated_at,
-                    source_device = excluded.source_device
-                """, params: [
-                    .text(annotation.id),
-                    .text(annotation.documentID),
-                    .text(annotation.revisionHash),
-                    .int(annotation.pageIndex),
-                    .text(annotation.kind.rawValue),
-                    .optionalText(rectJSON),
-                    .text(strokesJSON),
-                    .optionalText(annotation.pencilKitDataBase64),
-                    .optionalText(rangeJSON),
-                    .optionalText(annotation.excerpt),
-                    .optionalText(annotation.typedText),
-                    .optionalText(annotation.transcribedText),
-                    .int(annotation.transcriptionAccepted ? 1 : 0),
-                    .double(annotation.createdAt.timeIntervalSince1970),
-                    .double(annotation.updatedAt.timeIntervalSince1970),
-                    .optionalText(annotation.sourceDevice),
-                ])
-
-            try runStatement(db, sql: """
-                UPDATE documents SET updated_at = ?1 WHERE id = ?2
-                """, params: [
-                    .double(annotation.updatedAt.timeIntervalSince1970),
-                    .text(annotation.documentID),
-                ])
-            return annotation
         }
+    }
+
+    func upsertAnnotationsBatch(_ annotations: [ReviewAnnotation]) throws -> [ReviewAnnotation] {
+        guard !annotations.isEmpty else { return [] }
+        return try withDatabase { db in
+            try inTransactionLocked(db) {
+                var saved: [ReviewAnnotation] = []
+                saved.reserveCapacity(annotations.count)
+                for annotation in annotations {
+                    saved.append(try upsertAnnotationLocked(db, annotation: annotation))
+                }
+                return saved
+            }
+        }
+    }
+
+    private func upsertAnnotationLocked(
+        _ db: OpaquePointer,
+        annotation: ReviewAnnotation
+    ) throws -> ReviewAnnotation {
+        guard try revisionLocked(
+            db,
+            documentID: annotation.documentID,
+            revisionHash: annotation.revisionHash) != nil else {
+            throw ReviewDeskStoreError.revisionNotFound(
+                documentID: annotation.documentID,
+                revisionHash: annotation.revisionHash)
+        }
+        let existingOwner = try query(db, sql: """
+            SELECT document_id, revision_hash FROM annotations WHERE id = ?1 LIMIT 1
+            """, params: [.text(annotation.id)]) { stmt in
+                (Self.text(stmt, 0), Self.text(stmt, 1))
+            }.first
+        if let (existingDocID, existingRevHash) = existingOwner,
+           existingDocID != annotation.documentID || existingRevHash != annotation.revisionHash {
+            throw ReviewDeskStoreError.annotationConflict(id: annotation.id)
+        }
+        let encoder = JSONEncoder()
+        let rectJSON = try annotation.rect.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
+        let strokesJSON = String(decoding: try encoder.encode(annotation.strokes), as: UTF8.self)
+        let rangeJSON = try annotation.textRange.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
+
+        try runStatement(db, sql: """
+            INSERT INTO annotations (
+                id, document_id, revision_hash, page_index, kind, rect_json, strokes_json,
+                pencil_kit_data_base64, text_range_json, excerpt, typed_text, transcribed_text,
+                transcription_accepted, created_at, updated_at, source_device
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            ON CONFLICT(id) DO UPDATE SET
+                page_index = excluded.page_index,
+                kind = excluded.kind,
+                rect_json = excluded.rect_json,
+                strokes_json = excluded.strokes_json,
+                pencil_kit_data_base64 = excluded.pencil_kit_data_base64,
+                text_range_json = excluded.text_range_json,
+                excerpt = excluded.excerpt,
+                typed_text = excluded.typed_text,
+                transcribed_text = excluded.transcribed_text,
+                transcription_accepted = excluded.transcription_accepted,
+                updated_at = excluded.updated_at,
+                source_device = excluded.source_device
+            """, params: [
+                .text(annotation.id),
+                .text(annotation.documentID),
+                .text(annotation.revisionHash),
+                .int(annotation.pageIndex),
+                .text(annotation.kind.rawValue),
+                .optionalText(rectJSON),
+                .text(strokesJSON),
+                .optionalText(annotation.pencilKitDataBase64),
+                .optionalText(rangeJSON),
+                .optionalText(annotation.excerpt),
+                .optionalText(annotation.typedText),
+                .optionalText(annotation.transcribedText),
+                .int(annotation.transcriptionAccepted ? 1 : 0),
+                .double(annotation.createdAt.timeIntervalSince1970),
+                .double(annotation.updatedAt.timeIntervalSince1970),
+                .optionalText(annotation.sourceDevice),
+            ])
+
+        try runStatement(db, sql: """
+            UPDATE documents SET updated_at = ?1 WHERE id = ?2
+            """, params: [
+                .double(annotation.updatedAt.timeIntervalSince1970),
+                .text(annotation.documentID),
+            ])
+        return annotation
     }
 
     func deleteAnnotation(id: String) throws {
@@ -822,9 +871,13 @@ final class ReviewDeskStore: @unchecked Sendable {
                         current.status = .open
                         current.dismissedSourceHash = nil
                     }
+                    let sourceChanged = current.sourceHash != raw.sourceHash
                     current.sourceHash = raw.sourceHash
                     current.confidence = max(current.confidence, raw.confidence)
-                    if raw.excerpt.count > current.excerpt.count {
+                    if sourceChanged {
+                        current.excerpt = raw.excerpt
+                        current.reason = raw.reason
+                    } else if raw.excerpt.count > current.excerpt.count {
                         current.excerpt = raw.excerpt
                     }
                     current.updatedAt = now

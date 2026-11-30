@@ -198,3 +198,152 @@ fn submit_review_op_rejects_invalid_json_and_unpaired_client() {
         Err(SyncError::NotPaired(_))
     ));
 }
+
+#[test]
+fn rejected_review_annotation_is_retained_until_retried_or_discarded() {
+    let host = Host::empty();
+    let initial = sample_review_doc("doc-1", "1111aaaa2222bbbb", "2026-10-30T09:00:00.000Z");
+    host.server
+        .publish("reviewDocument".into(), "doc-1".into(), initial.to_string())
+        .unwrap();
+
+    let allow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let allow_in_delegate = allow.clone();
+    host.delegate.on_op(move |_server, _op| {
+        if allow_in_delegate.load(std::sync::atomic::Ordering::SeqCst) {
+            OpOutcome {
+                status: "applied".into(),
+                message: None,
+            }
+        } else {
+            OpOutcome {
+                status: "rejected".into(),
+                message: Some("Review Desk sharing is turned off on your Mac.".into()),
+            }
+        }
+    });
+
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+
+    let annotation_op = json!({
+        "opId": "op-ann-1",
+        "documentId": "doc-1",
+        "revisionHash": "1111aaaa2222bbbb",
+        "annotation": {
+            "id": "ann-1",
+            "revisionHash": "1111aaaa2222bbbb",
+            "pageIndex": 0,
+            "kind": "typedNote",
+            "typedText": "Keep this note safe"
+        },
+        "at": "2026-10-30T10:00:00.000Z"
+    });
+    phone
+        .client
+        .submit_review_op(
+            "review.upsertAnnotation".into(),
+            "doc-1:ann-1".into(),
+            annotation_op.to_string(),
+        )
+        .unwrap();
+
+    let report = phone.client.sync(vec![]).unwrap();
+    assert_eq!(report.ops_applied, 0);
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+
+    let failures = phone.client.failed_review_ops().unwrap();
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].op_id, "op-ann-1");
+    assert_eq!(failures[0].op_type, "review.upsertAnnotation");
+    assert_eq!(failures[0].result, "rejected");
+    assert_eq!(
+        failures[0].message.as_deref(),
+        Some("Review Desk sharing is turned off on your Mac.")
+    );
+    let retained: Value = serde_json::from_str(&failures[0].body_json).unwrap();
+    assert_eq!(retained["annotation"]["typedText"], "Keep this note safe");
+
+    allow.store(true, std::sync::atomic::Ordering::SeqCst);
+    phone
+        .client
+        .retry_failed_review_op("op-ann-1".into())
+        .unwrap();
+    assert!(phone.client.failed_review_ops().unwrap().is_empty());
+    assert_eq!(phone.client.status().unwrap().pending_ops, 1);
+
+    let retry_report = phone.client.sync(vec![]).unwrap();
+    assert_eq!(retry_report.ops_applied, 1);
+    assert!(phone.client.failed_review_ops().unwrap().is_empty());
+
+    allow.store(false, std::sync::atomic::Ordering::SeqCst);
+    phone
+        .client
+        .submit_review_op(
+            "review.upsertAnnotation".into(),
+            "doc-1:ann-2".into(),
+            json!({
+                "opId": "op-ann-2",
+                "documentId": "doc-1",
+                "revisionHash": "1111aaaa2222bbbb",
+                "annotation": { "id": "ann-2", "revisionHash": "1111aaaa2222bbbb", "pageIndex": 0, "kind": "typedNote", "typedText": "Discard me" }
+            })
+            .to_string(),
+        )
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    assert_eq!(phone.client.failed_review_ops().unwrap().len(), 1);
+    phone
+        .client
+        .discard_failed_review_op("op-ann-2".into())
+        .unwrap();
+    assert!(phone.client.failed_review_ops().unwrap().is_empty());
+}
+
+#[test]
+fn offline_follow_up_updates_merge_note_and_status() {
+    let host = Host::empty();
+    let fu = sample_follow_up("fu-1", "2026-10-30T12:00:00.000Z");
+    host.server
+        .publish("reviewFollowUp".into(), "fu-1".into(), fu.to_string())
+        .unwrap();
+    host.delegate.on_op(|_server, _op| OpOutcome {
+        status: "applied".into(),
+        message: None,
+    });
+
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+
+    phone
+        .client
+        .submit_review_op(
+            "review.updateFollowUp".into(),
+            "fu-1".into(),
+            json!({
+                "followUpId": "fu-1",
+                "note": "Checked on staging"
+            })
+            .to_string(),
+        )
+        .unwrap();
+    phone
+        .client
+        .submit_review_op(
+            "review.updateFollowUp".into(),
+            "fu-1".into(),
+            json!({
+                "followUpId": "fu-1",
+                "status": "dismissed"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+    let report = phone.client.sync(vec![]).unwrap();
+    assert_eq!(report.ops_applied, 1);
+    let sent = host.delegate.ops.lock();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["status"], "dismissed");
+    assert_eq!(sent[0]["note"], "Checked on staging");
+}

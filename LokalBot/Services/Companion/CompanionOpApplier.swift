@@ -51,6 +51,13 @@ final class CompanionOpApplier {
         var isReviewDesk: Bool = false
     }
 
+    static func isReviewOp(_ json: String) -> Bool {
+        guard let envelope = try? JSONDecoder().decode(CompanionOpEnvelope.self, from: Data(json.utf8)) else {
+            return false
+        }
+        return envelope.type.hasPrefix("review.")
+    }
+
     func apply(_ json: String) -> Outcome {
         let data = Data(json.utf8)
         guard let envelope = try? JSONDecoder().decode(CompanionOpEnvelope.self, from: data) else {
@@ -129,12 +136,13 @@ final class CompanionOpApplier {
                 result: .init(status: .unmatched, message: "That revision no longer exists on your Mac; ink was not moved onto another hash."),
                 isReviewDesk: true)
         }
+        let kind = ReviewAnnotationKind(rawValue: ann.kind) ?? (ann.kind == "note" ? .typedNote : .ink)
         let mapped = ReviewAnnotation(
             id: ann.id,
             documentID: op.documentId,
             revisionHash: op.revisionHash,
             pageIndex: ann.pageIndex,
-            kind: ReviewAnnotationKind(rawValue: ann.kind) ?? .ink,
+            kind: kind,
             rect: ann.rect.map { ReviewNormalizedRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).clamped },
             strokes: ann.strokes.map { stroke in
                 ReviewInkStroke(
@@ -185,7 +193,7 @@ final class CompanionOpApplier {
             return Outcome(result: .init(status: .rejected, message: "Review Desk is unavailable on this Mac."), isReviewDesk: true)
         }
         guard let op = try? JSONDecoder().decode(CompanionReviewSetStatusOp.self, from: data),
-              let status = ReviewDocumentStatus(rawValue: op.status) else {
+              let status = ReviewDocumentStatus(rawValue: op.status) ?? (op.status == "open" ? .ready : nil) else {
             return Outcome(result: .init(status: .rejected, message: "The Review Desk status change could not be read."), isReviewDesk: true)
         }
         do {
@@ -226,7 +234,11 @@ final class CompanionOpApplier {
             return Outcome(result: .init(status: .unmatched, message: "That follow-up is no longer on your Mac."), isReviewDesk: true)
         }
         let agent: ActionAgentHandoff = op.agent.lowercased().contains("codex") ? .codex : .claudeCode
-        _ = controller.handOffFollowUp(item, to: agent)
+        guard controller.handOffFollowUp(item, to: agent) else {
+            return Outcome(
+                result: .init(status: .rejected, message: "Could not hand off this follow-up on your Mac."),
+                isReviewDesk: true)
+        }
         return Outcome(result: .init(status: .applied), isReviewDesk: true)
     }
 

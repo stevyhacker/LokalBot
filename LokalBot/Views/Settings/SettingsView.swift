@@ -1490,6 +1490,7 @@ private struct AgentReadAccessRows: View {
             }
             box(.reviewDesk, "Review Desk",
                 help: "Read Review Desk plans, results, annotations, transcriptions, rendered ink page images, and open follow-ups.")
+                .disabled(!app.settings.reviewDeskEnabled)
                 .accessibilityIdentifier("settings.reviewDeskAccess")
                 .settingTarget("settings.reviewDeskAccess", selected: focusedSettingID)
         }

@@ -31,6 +31,13 @@ struct CompanionRecordBuilder {
     private var root: URL { library.root }
 
     func allRecords() -> [CompanionRecord] {
+        var records = nonReviewRecords()
+        records += (try? reviewDocumentRecords()) ?? []
+        records += (try? reviewFollowUpRecords()) ?? []
+        return records
+    }
+
+    func nonReviewRecords() -> [CompanionRecord] {
         var records: [CompanionRecord] = []
         for meeting in library.meetings {
             records += meetingRecords(for: meeting)
@@ -38,20 +45,18 @@ struct CompanionRecordBuilder {
         records += dayKeys().compactMap(dayRecord(forKey:))
         records += personRecords()
         records += projectRecords()
-        records += reviewDocumentRecords()
-        records += reviewFollowUpRecords()
         return records
     }
 
-    func reviewDocumentRecords() -> [CompanionRecord] {
+    func reviewDocumentRecords() throws -> [CompanionRecord] {
         guard classes.reviewDesk else { return [] }
         let store = ReviewDeskStore(root: root)
-        guard store.databaseExists,
-              let docs = try? store.listDocumentRecords(includeArchived: true) else { return [] }
-        return docs.compactMap { rec -> CompanionRecord? in
+        guard store.databaseExists else { return [] }
+        let docs = try store.listDocumentRecords(includeArchived: true)
+        return try docs.compactMap { rec -> CompanionRecord? in
             let doc = rec.document
-            let revisions = (try? store.allRevisions(documentID: doc.id)) ?? [rec.currentRevision]
-            let anns = (try? store.allAnnotations(documentID: doc.id)) ?? []
+            let revisions = try store.allRevisions(documentID: doc.id)
+            let anns = try store.allAnnotations(documentID: doc.id)
             let meetingID = doc.sourceKind == .meeting ? doc.sourceID.lowercased() : nil
             let projectID = doc.sourceKind == .project ? doc.sourceID : nil
             let body = CompanionReviewDocumentBody(
@@ -75,11 +80,11 @@ struct CompanionRecordBuilder {
         }
     }
 
-    func reviewFollowUpRecords() -> [CompanionRecord] {
+    func reviewFollowUpRecords() throws -> [CompanionRecord] {
         guard classes.reviewDesk else { return [] }
         let store = ReviewDeskStore(root: root)
-        guard store.databaseExists,
-              let items = try? store.listFollowUps() else { return [] }
+        guard store.databaseExists else { return [] }
+        let items = try store.listFollowUps()
         return items.filter { $0.confidence >= ReviewFollowUp.minimumConfidence }.compactMap { item -> CompanionRecord? in
             let docID = (item.sourceKind == .plan || item.sourceKind == .result) ? item.sourceID : nil
             let meetingID = item.sourceKind == .meeting ? item.sourceID.lowercased() : nil

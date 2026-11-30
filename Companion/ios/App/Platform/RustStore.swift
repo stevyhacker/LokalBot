@@ -130,13 +130,23 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     }
 
     func reviewDocuments() async throws -> [ReviewDocument] {
-        let docs = try await read { Self.decodeAll(ReviewDocument.self, try $0.reviewDocuments()) }
-        return docs.map { applyOptimisticOps(to: $0) }
+        let (docs, failures) = try await read {
+            (
+                Self.decodeAll(ReviewDocument.self, try $0.reviewDocuments()),
+                try $0.failedReviewOps().map(Self.convertedFailure)
+            )
+        }
+        return docs.map { applyPendingAndFailedOps(to: $0, failures: failures) }
     }
 
     func reviewDocument(id: String) async throws -> ReviewDocument? {
-        let doc = try await read { Self.decode(ReviewDocument.self, try $0.reviewDocument(id: id)) }
-        return doc.map { applyOptimisticOps(to: $0) }
+        let (doc, failures) = try await read {
+            (
+                Self.decode(ReviewDocument.self, try $0.reviewDocument(id: id)),
+                try $0.failedReviewOps().map(Self.convertedFailure)
+            )
+        }
+        return doc.map { applyPendingAndFailedOps(to: $0, failures: failures) }
     }
 
     func reviewFollowUps() async throws -> [ReviewFollowUp] {
@@ -147,6 +157,29 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     func reviewFollowUp(id: String) async throws -> ReviewFollowUp? {
         let item = try await read { Self.decode(ReviewFollowUp.self, try $0.reviewFollowUp(id: id)) }
         return item.map { applyOptimisticOps(to: $0) }
+    }
+
+    func failedReviewOps() async throws -> [LokalBotCompanionKit.ReviewOpFailure] {
+        try await read { try $0.failedReviewOps().map(Self.convertedFailure) }
+    }
+
+    func retryFailedReviewOp(opID: String) async throws {
+        try await read { try $0.retryFailedReviewOp(opId: opID) }
+    }
+
+    func discardFailedReviewOp(opID: String) async throws {
+        try await read { try $0.discardFailedReviewOp(opId: opID) }
+    }
+
+    private static func convertedFailure(_ raw: LokalBotSync.ReviewOpFailure) -> LokalBotCompanionKit.ReviewOpFailure {
+        LokalBotCompanionKit.ReviewOpFailure(
+            opId: raw.opId,
+            opType: raw.opType,
+            dedupKey: raw.dedupKey,
+            bodyJson: raw.bodyJson,
+            result: raw.result,
+            message: raw.message,
+            failedAt: raw.failedAt)
     }
 
     func search(_ query: String, limit: Int) async throws -> [LokalBotCompanionKit.SearchHit] {
@@ -167,6 +200,27 @@ final class RustStore: CompanionStore, @unchecked Sendable {
         overlayLock.withLock {
             optimisticReviewOps.append((type, json))
         }
+    }
+
+    private func applyPendingAndFailedOps(
+        to doc: ReviewDocument,
+        failures: [LokalBotCompanionKit.ReviewOpFailure]
+    ) -> ReviewDocument {
+        var doc = doc
+        for failure in failures.reversed() {
+            if let op = failure.failedUpsertOp,
+               op.documentId == doc.id,
+               doc.revisions.contains(where: { $0.revisionHash == op.revisionHash }) {
+                var ann = op.annotation
+                ann.revisionHash = op.revisionHash
+                if let idx = doc.annotations.firstIndex(where: { $0.id == ann.id }) {
+                    doc.annotations[idx] = ann
+                } else {
+                    doc.annotations.append(ann)
+                }
+            }
+        }
+        return applyOptimisticOps(to: doc)
     }
 
     private func applyOptimisticOps(to doc: ReviewDocument) -> ReviewDocument {

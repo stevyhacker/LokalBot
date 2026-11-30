@@ -30,6 +30,7 @@ struct ReviewDeskReaderScreen: View {
     @State private var transcriptionDraft = ""
     @State private var isTranscribing = false
     @State private var canvasSize: CGSize = .zero
+    @State private var loadedCanvasKey: String?
 
     init(documentID: String, revisionHash: String?) {
         self.documentID = documentID
@@ -55,10 +56,10 @@ struct ReviewDeskReaderScreen: View {
         .toolbar { readerToolbar }
         .task(id: session.revision) {
             await model.load(session)
-            reloadCanvasDrawing()
+            reloadCanvasDrawing(resetHistory: false)
         }
-        .onChange(of: model.selectedRevisionHash) { reloadCanvasDrawing() }
-        .onChange(of: model.pageIndex) { reloadCanvasDrawing() }
+        .onChange(of: model.selectedRevisionHash) { reloadCanvasDrawing(resetHistory: true) }
+        .onChange(of: model.pageIndex) { reloadCanvasDrawing(resetHistory: true) }
         .sheet(isPresented: $showingNoteEditor) { noteEditorSheet }
         .sheet(item: $editingTranscriptionAnnotation) { ann in
             transcriptionSheet(annotation: ann)
@@ -69,6 +70,10 @@ struct ReviewDeskReaderScreen: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 headerBar(document: document, revision: revision)
+                if !model.failedOps.isEmpty {
+                    Divider()
+                    failedOpsBanner
+                }
                 Divider()
                 readerToolBar(revision: revision)
                 Divider()
@@ -248,11 +253,11 @@ struct ReviewDeskReaderScreen: View {
                     }
                     .onAppear {
                         canvasSize = size
-                        reloadCanvasDrawing()
+                        reloadCanvasDrawing(resetHistory: false)
                     }
                     .onChange(of: size) { _, newSize in
                         canvasSize = newSize
-                        reloadCanvasDrawing()
+                        reloadCanvasDrawing(resetHistory: false)
                     }
                 }
                 .aspectRatio(page.aspectRatio, contentMode: .fit)
@@ -286,7 +291,7 @@ struct ReviewDeskReaderScreen: View {
     }
 
     private func notePinOverlay(size: CGSize) -> some View {
-        ForEach(model.currentPageAnnotations.filter { $0.kind == "note" }) { ann in
+        ForEach(model.currentPageAnnotations.filter { $0.kind == "typedNote" || $0.kind == "note" }) { ann in
             if let rect = ann.rect {
                 Button {
                     editingTranscriptionAnnotation = ann
@@ -408,9 +413,9 @@ struct ReviewDeskReaderScreen: View {
                     } label: {
                         Label("Archive", systemImage: "archivebox")
                     }
-                    if doc.status != "open" {
+                    if doc.status != "open" && doc.status != "ready" {
                         Button {
-                            Task { await model.setStatus("open", session: session) }
+                            Task { await model.setStatus("ready", session: session) }
                         } label: {
                             Label("Reopen", systemImage: "arrow.uturn.left")
                         }
@@ -444,7 +449,7 @@ struct ReviewDeskReaderScreen: View {
                         let ann = ReviewAnnotation(
                             revisionHash: rev.revisionHash,
                             pageIndex: model.pageIndex,
-                            kind: "note",
+                            kind: "typedNote",
                             rect: ReviewRect(x: draftNotePoint.x, y: draftNotePoint.y, width: 0.05, height: 0.04),
                             excerpt: excerpt,
                             typedText: text,
@@ -508,14 +513,50 @@ struct ReviewDeskReaderScreen: View {
         .presentationDetents([.medium])
     }
 
-    private func reloadCanvasDrawing() {
-        undoStack = []
-        redoStack = []
+    private var failedOpsBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(model.failedOps) { failure in
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(failure.displayMessage)
+                        .font(LBTokens.Typography.caption)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Retry") {
+                        Task { await model.retryFailedOp(failure, session: session) }
+                    }
+                    .font(LBTokens.Typography.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    Button("Discard", role: .destructive) {
+                        Task { await model.discardFailedOp(failure, session: session) }
+                    }
+                    .font(LBTokens.Typography.caption)
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.12))
+    }
+
+    private func reloadCanvasDrawing(resetHistory: Bool) {
+        let key = "\(documentID)|\(model.selectedRevisionHash ?? "")|\(model.pageIndex)"
+        if resetHistory || loadedCanvasKey != key {
+            undoStack = []
+            redoStack = []
+            loadedCanvasKey = key
+        }
+        guard let page = model.activePage else {
+            drawing = PKDrawing()
+            return
+        }
         if let existing = currentInkAnnotation(),
            let b64 = existing.pencilKitDataBase64,
            let data = Data(base64Encoded: b64),
            let loaded = try? PKDrawing(data: data) {
-            drawing = loaded
+            drawing = Self.displayDrawing(from: loaded, annotation: existing, canvasSize: canvasSize, page: page)
         } else {
             drawing = PKDrawing()
         }
@@ -526,45 +567,51 @@ struct ReviewDeskReaderScreen: View {
     }
 
     private func commitPencilDrawing(_ newDrawing: PKDrawing, size: CGSize, revision: ReviewRevision) {
-        guard size.width > 0, size.height > 0 else { return }
-        undoStack.append(drawing)
+        guard size.width > 0, size.height > 0, let page = model.activePage else { return }
+        undoStack.append(Self.canonicalDrawing(from: drawing, canvasSize: size, page: page))
         redoStack.removeAll()
         drawing = newDrawing
-        saveDrawing(newDrawing, size: size, revision: revision)
+        let canonical = Self.canonicalDrawing(from: newDrawing, canvasSize: size, page: page)
+        saveCanonicalDrawing(canonical, page: page, revision: revision)
     }
 
     private func undoDrawing() {
-        guard let previous = undoStack.popLast(), let rev = model.activeRevision else { return }
-        redoStack.append(drawing)
-        drawing = previous
-        saveDrawing(previous, size: canvasSize, revision: rev)
+        guard let previousCanonical = undoStack.popLast(),
+              let rev = model.activeRevision,
+              let page = model.activePage else { return }
+        redoStack.append(Self.canonicalDrawing(from: drawing, canvasSize: canvasSize, page: page))
+        drawing = Self.displayFromCanonical(previousCanonical, canvasSize: canvasSize, page: page)
+        saveCanonicalDrawing(previousCanonical, page: page, revision: rev)
     }
 
     private func redoDrawing() {
-        guard let next = redoStack.popLast(), let rev = model.activeRevision else { return }
-        undoStack.append(drawing)
-        drawing = next
-        saveDrawing(next, size: canvasSize, revision: rev)
+        guard let nextCanonical = redoStack.popLast(),
+              let rev = model.activeRevision,
+              let page = model.activePage else { return }
+        undoStack.append(Self.canonicalDrawing(from: drawing, canvasSize: canvasSize, page: page))
+        drawing = Self.displayFromCanonical(nextCanonical, canvasSize: canvasSize, page: page)
+        saveCanonicalDrawing(nextCanonical, page: page, revision: rev)
     }
 
-    private func saveDrawing(_ drawing: PKDrawing, size: CGSize, revision: ReviewRevision) {
-        guard size.width > 0, size.height > 0 else { return }
+    private func saveCanonicalDrawing(_ canonical: PKDrawing, page: ReviewPage, revision: ReviewRevision) {
+        guard page.widthPoints > 0, page.heightPoints > 0 else { return }
+        let pageSize = CGSize(width: page.widthPoints, height: page.heightPoints)
         let existing = currentInkAnnotation()
-        if drawing.strokes.isEmpty {
+        if canonical.strokes.isEmpty {
             if let existing {
                 Task { await model.deleteAnnotation(id: existing.id, session: session) }
             }
             return
         }
-        let strokes = Self.normalizedStrokes(from: drawing, canvasSize: size)
-        let bounds = drawing.bounds
+        let strokes = Self.normalizedStrokes(from: canonical, canvasSize: pageSize)
+        let bounds = canonical.bounds
         let rect = ReviewRect(
-            x: max(0, min(1, bounds.origin.x / size.width)),
-            y: max(0, min(1, bounds.origin.y / size.height)),
-            width: max(0.01, min(1, bounds.width / size.width)),
-            height: max(0.01, min(1, bounds.height / size.height))
+            x: max(0, min(1, bounds.origin.x / pageSize.width)),
+            y: max(0, min(1, bounds.origin.y / pageSize.height)),
+            width: max(0.01, min(1, bounds.width / pageSize.width)),
+            height: max(0.01, min(1, bounds.height / pageSize.height))
         )
-        let b64 = drawing.dataRepresentation().base64EncodedString()
+        let b64 = canonical.dataRepresentation().base64EncodedString()
         let excerpt = nearestLineText(at: ReviewPoint(x: rect.x, y: rect.y))
         var ann = existing ?? ReviewAnnotation(
             revisionHash: revision.revisionHash,
@@ -579,15 +626,61 @@ struct ReviewDeskReaderScreen: View {
         Task { await model.saveAnnotation(ann, session: session) }
     }
 
+    private static func canonicalDrawing(from display: PKDrawing, canvasSize: CGSize, page: ReviewPage) -> PKDrawing {
+        guard canvasSize.width > 0, canvasSize.height > 0, page.widthPoints > 0, page.heightPoints > 0 else {
+            return display
+        }
+        return display.transformed(using: CGAffineTransform(
+            scaleX: page.widthPoints / canvasSize.width,
+            y: page.heightPoints / canvasSize.height))
+    }
+
+    private static func displayFromCanonical(_ canonical: PKDrawing, canvasSize: CGSize, page: ReviewPage) -> PKDrawing {
+        guard canvasSize.width > 0, canvasSize.height > 0, page.widthPoints > 0, page.heightPoints > 0 else {
+            return canonical
+        }
+        return canonical.transformed(using: CGAffineTransform(
+            scaleX: canvasSize.width / page.widthPoints,
+            y: canvasSize.height / page.heightPoints))
+    }
+
+    private static func displayDrawing(
+        from stored: PKDrawing,
+        annotation: ReviewAnnotation,
+        canvasSize: CGSize,
+        page: ReviewPage
+    ) -> PKDrawing {
+        guard canvasSize.width > 0, canvasSize.height > 0, page.widthPoints > 0, page.heightPoints > 0 else {
+            return stored
+        }
+        var sourceWidth = page.widthPoints
+        var sourceHeight = page.heightPoints
+        if let rect = annotation.rect, rect.width > 0.02, rect.height > 0.02, !stored.bounds.isEmpty {
+            let expectedWidth = stored.bounds.width / page.widthPoints
+            let expectedHeight = stored.bounds.height / page.heightPoints
+            let widthDrift = abs(expectedWidth - rect.width) / rect.width
+            let heightDrift = abs(expectedHeight - rect.height) / rect.height
+            if widthDrift > 0.08 || heightDrift > 0.08 {
+                sourceWidth = stored.bounds.width / rect.width
+                sourceHeight = stored.bounds.height / rect.height
+            }
+        }
+        guard sourceWidth > 0, sourceHeight > 0 else { return stored }
+        return stored.transformed(using: CGAffineTransform(
+            scaleX: canvasSize.width / sourceWidth,
+            y: canvasSize.height / sourceHeight))
+    }
+
     private func transcribeCurrentPageInk(revision: ReviewRevision) async {
         guard !drawing.strokes.isEmpty else { return }
+        guard let targetID = currentInkAnnotation()?.id else { return }
         isTranscribing = true
         defer { isTranscribing = false }
         let bounds = drawing.bounds.insetBy(dx: -16, dy: -16)
         let image = drawing.image(from: bounds, scale: 2.0)
         guard let cgImage = image.cgImage else { return }
         let recognized = await Self.recognizeHandwriting(cgImage: cgImage)
-        guard let existing = currentInkAnnotation() else { return }
+        guard let existing = model.activeAnnotations.first(where: { $0.id == targetID }) else { return }
         var updated = existing
         updated.transcribedText = recognized
         updated.transcriptionAccepted = false

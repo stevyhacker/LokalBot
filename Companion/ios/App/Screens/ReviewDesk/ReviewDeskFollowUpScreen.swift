@@ -18,6 +18,29 @@ struct ReviewDeskFollowUpScreen: View {
             if let item = model.item {
                 VStack(alignment: .leading, spacing: LBTokens.Spacing.sectionSpacing) {
                     header(item)
+                    if !model.failedOps.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(model.failedOps) { failure in
+                                HStack(alignment: .center, spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .foregroundStyle(.orange)
+                                    Text(failure.displayMessage)
+                                        .font(LBTokens.Typography.caption)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Button("Retry") {
+                                        Task { await model.retryFailedOp(failure, session: session) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    Button("Discard", role: .destructive) {
+                                        Task { await model.discardFailedOp(failure, session: session) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    }
                     WorkspaceSection("Why It Was Flagged", icon: "exclamationmark.bubble") {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(item.reason)

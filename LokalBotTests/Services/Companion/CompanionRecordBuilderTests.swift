@@ -301,4 +301,34 @@ final class CompanionRecordBuilderTests: XCTestCase {
             }
         }
     }
+
+    func testReviewDeskReadErrorThrowsAndDoesNotReturnEmptySnapshot() throws {
+        let store = ReviewDeskStore(root: fixture.root)
+        try FileManager.default.createDirectory(at: store.directoryURL, withIntermediateDirectories: true)
+        try Data("not a valid sqlite database".utf8).write(to: store.databaseURL)
+
+        var sharing = CompanionSharing()
+        sharing.dataClasses.reviewDesk = true
+        let library = CompanionLibrary.load(
+            root: fixture.root,
+            activityDatabaseURL: fixture.activityDatabaseURL,
+            scope: sharing.recordScope,
+            now: fixture.now,
+            calendar: fixture.calendar)
+        let builder = CompanionRecordBuilder(library: library, activity: nil)
+        XCTAssertThrowsError(try builder.reviewDocumentRecords())
+        XCTAssertThrowsError(try builder.reviewFollowUpRecords())
+
+        var disabledSharing = CompanionSharing()
+        disabledSharing.dataClasses.reviewDesk = false
+        let disabledLibrary = CompanionLibrary.load(
+            root: fixture.root,
+            activityDatabaseURL: fixture.activityDatabaseURL,
+            scope: disabledSharing.recordScope,
+            now: fixture.now,
+            calendar: fixture.calendar)
+        let disabledBuilder = CompanionRecordBuilder(library: disabledLibrary, activity: nil)
+        XCTAssertTrue(try disabledBuilder.reviewDocumentRecords().isEmpty)
+        XCTAssertTrue(try disabledBuilder.reviewFollowUpRecords().isEmpty)
+    }
 }

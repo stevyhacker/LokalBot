@@ -191,6 +191,12 @@ final class CompanionOpApplierTests: XCTestCase {
                 updatedAt: now)
         ])
         let followUp = try XCTUnwrap(report.added.first)
+        var openedURLs: [URL] = []
+        reviewController.agentRoute = { _ in .codexApp }
+        reviewController.openURL = { url in
+            openedURLs.append(url)
+            return true
+        }
         let handoffOp = try CompanionJSON.encode(CompanionReviewQueueAgentHandoffOp(
             type: CompanionReviewQueueAgentHandoffOp.typeName,
             opId: UUID().uuidString,
@@ -198,7 +204,19 @@ final class CompanionOpApplierTests: XCTestCase {
             agent: "codex",
             at: CompanionJSON.instant(Date())))
         XCTAssertEqual(reviewApplier.apply(handoffOp).result.status, .applied)
+        XCTAssertEqual(openedURLs.count, 1)
         let updatedFollowUp = try XCTUnwrap(try reviewController.store.followUp(id: followUp.id))
         XCTAssertNotNil(updatedFollowUp.handedOffTo)
+
+        reviewController.openURL = { _ in false }
+        let failedOutcome = reviewApplier.apply(handoffOp)
+        XCTAssertEqual(failedOutcome.result.status, .rejected)
+        XCTAssertTrue(CompanionOpApplier.isReviewOp(handoffOp))
+
+        let disabledApplier = CompanionOpApplier(
+            outcomes: outcomes,
+            meetings: { [unowned self] in self.meetings },
+            reviewDesk: { nil })
+        XCTAssertEqual(disabledApplier.apply(handoffOp).result.status, .rejected)
     }
 }
