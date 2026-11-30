@@ -12,7 +12,7 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     private let uploads = DispatchQueue(label: "me.dotenv.LokalBot.companion.uploads", qos: .utility)
     private let asking = DispatchQueue(label: "me.dotenv.LokalBot.companion.ask", qos: .userInitiated, attributes: .concurrent)
     private let overlayLock = NSLock()
-    private var optimisticReviewOps: [(type: String, json: String)] = []
+    private var optimisticReviewOps: [(type: String, dedupKey: String, json: String)] = []
 
     init(client: SyncClient, deviceName: String, unpaired: UnpairedRecordingsVault) {
         self.client = client
@@ -164,11 +164,27 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     }
 
     func retryFailedReviewOp(opID: String) async throws {
-        let failure = try await read { try $0.failedReviewOps().first { $0.opId == opID } }
-        try await read { try $0.retryFailedReviewOp(opId: opID) }
-        if let failure {
+        let outcome: (failure: LokalBotCompanionKit.ReviewOpFailure, requeued: Bool)? = try await read { client in
+            let failure = try client.failedReviewOps().first { $0.opId == opID }.map(Self.convertedFailure)
+            let pendingBefore = try client.status().pendingOps
+            try client.retryFailedReviewOp(opId: opID)
+            let pendingAfter = try client.status().pendingOps
+            guard let failure else { return nil }
+            return (failure, pendingAfter > pendingBefore)
+        }
+        if let outcome {
             overlayLock.withLock {
-                optimisticReviewOps.append((failure.opType, failure.bodyJson))
+                if outcome.failure.opType == ReviewUpdateFollowUpOp.typeName {
+                    optimisticReviewOps.insert(
+                        (outcome.failure.opType, outcome.failure.dedupKey, outcome.failure.bodyJson),
+                        at: 0)
+                } else if outcome.requeued {
+                    let hasNewerQueued = optimisticReviewOps.contains { $0.dedupKey == outcome.failure.dedupKey }
+                    if !hasNewerQueued {
+                        optimisticReviewOps.append(
+                            (outcome.failure.opType, outcome.failure.dedupKey, outcome.failure.bodyJson))
+                    }
+                }
             }
         }
     }
@@ -204,7 +220,7 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     func submitReviewOp(type: String, dedupKey: String, json: String) async throws {
         try await read { try $0.submitReviewOp(opType: type, dedupKey: dedupKey, opJson: json) }
         overlayLock.withLock {
-            optimisticReviewOps.append((type, json))
+            optimisticReviewOps.append((type, dedupKey, json))
         }
     }
 

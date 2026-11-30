@@ -611,8 +611,29 @@ final class ReviewDeskTests: XCTestCase {
             style: .einkPrint,
             inkMode: .flattened,
             folderURL: exportDir)
-        XCTAssertTrue(reflowedURL.lastPathComponent.hasSuffix("-eink10-reflowed.pdf"), reflowedURL.lastPathComponent)
-        XCTAssertFalse(reflowedURL.lastPathComponent.contains(doc.revision.shortHash))
+        XCTAssertTrue(
+            reflowedURL.lastPathComponent.hasSuffix("-eink10-\(doc.revision.shortHash)-reflowed.pdf"),
+            reflowedURL.lastPathComponent)
+
+        let docV2 = try store.upsertMarkdownDocument(
+            title: "Reflow Check",
+            markdown: "# Reflow Check\n\nUpdated paragraph content for revision two.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/reflow.md",
+            sourceLabel: "reflow.md",
+            preset: .a5)
+        let reflowedV2URL = try ReviewDeskPageRenderer.exportPDFToFolder(
+            document: docV2.document,
+            revision: docV2.revision,
+            annotations: [],
+            preset: .eink10,
+            style: .einkPrint,
+            inkMode: .flattened,
+            folderURL: exportDir)
+        XCTAssertNotEqual(reflowedURL.lastPathComponent, reflowedV2URL.lastPathComponent)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reflowedURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reflowedV2URL.path))
 
         let reflowedPDF = try XCTUnwrap(PDFDocument(url: reflowedURL))
         let reflowedText = reflowedPDF.page(at: 0)?.string ?? ""
@@ -665,5 +686,93 @@ final class ReviewDeskTests: XCTestCase {
         let startIdx = withFrontMatter.index(withFrontMatter.startIndex, offsetBy: headingLine.startOffset)
         let endIdx = withFrontMatter.index(withFrontMatter.startIndex, offsetBy: headingLine.endOffset)
         XCTAssertEqual(String(withFrontMatter[startIdx..<endIdx]), "Ship")
+    }
+
+    @MainActor
+    func testAppendixPageMarkupIsNeverSilentlyDroppedOrReplacedByPlaceholderOnImport() throws {
+        let doc = try store.upsertMarkdownDocument(
+            title: "Appendix Import Check",
+            markdown: "# Appendix Import Check\n\nMain body line.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/appendix-import.md",
+            sourceLabel: "appendix-import.md",
+            preset: .a5)
+        let note = ReviewAnnotation(
+            documentID: doc.document.id,
+            revisionHash: doc.revision.revisionHash,
+            pageIndex: 0,
+            kind: .typedNote,
+            rect: ReviewNormalizedRect(x: 0.75, y: 0.20, width: 0.05, height: 0.04),
+            typedText: "Check retry handling")
+        let flattenedData = try ReviewDeskPageRenderer.exportPDF(
+            document: doc.document,
+            revision: doc.revision,
+            annotations: [note],
+            preset: .a5,
+            style: .screen,
+            inkMode: .flattened)
+        let known = try store.allRevisionsAcrossLibrary()
+
+        let untouchedURL = root.appendingPathComponent("flattened-with-appendix.pdf")
+        try flattenedData.write(to: untouchedURL)
+        XCTAssertThrowsError(try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
+            url: untouchedURL,
+            knownRevisions: known)
+        ) { error in
+            XCTAssertEqual(error as? ReviewPDFError, .unmappedAppendixPages(skippedPages: 1))
+        }
+
+        let appendixOnlyPDF = try XCTUnwrap(PDFDocument(data: flattenedData))
+        let appendixPage = try XCTUnwrap(appendixOnlyPDF.page(at: 1))
+        let appendixNote = PDFAnnotation(bounds: CGRect(x: 40, y: 200, width: 140, height: 30), forType: .freeText, withProperties: nil)
+        appendixNote.contents = "Comment written on notes page"
+        appendixPage.addAnnotation(appendixNote)
+        let appendixOnlyURL = root.appendingPathComponent("appendix-only-markup.pdf")
+        XCTAssertTrue(appendixOnlyPDF.write(to: appendixOnlyURL))
+        XCTAssertThrowsError(try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
+            url: appendixOnlyURL,
+            knownRevisions: known)
+        ) { error in
+            XCTAssertEqual(
+                error as? ReviewPDFError,
+                .unmappedAppendixMarkup(skippedPages: 1, skippedAnnotations: 1))
+        }
+
+        let mixedPDF = try XCTUnwrap(PDFDocument(data: flattenedData))
+        let bodyPage = try XCTUnwrap(mixedPDF.page(at: 0))
+        let bodyNote = PDFAnnotation(bounds: CGRect(x: 40, y: 250, width: 140, height: 30), forType: .freeText, withProperties: nil)
+        bodyNote.contents = "Comment on main page"
+        bodyPage.addAnnotation(bodyNote)
+        let mixedAppendixPage = try XCTUnwrap(mixedPDF.page(at: 1))
+        let mixedAppendixNote = PDFAnnotation(bounds: CGRect(x: 40, y: 200, width: 140, height: 30), forType: .freeText, withProperties: nil)
+        mixedAppendixNote.contents = "Comment on appendix page"
+        mixedAppendixPage.addAnnotation(mixedAppendixNote)
+        let mixedURL = root.appendingPathComponent("mixed-body-and-appendix.pdf")
+        XCTAssertTrue(mixedPDF.write(to: mixedURL))
+
+        let extracted = try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
+            url: mixedURL,
+            knownRevisions: known)
+        XCTAssertEqual(extracted.importedAnnotations.count, 1)
+        XCTAssertEqual(extracted.skippedPageCount, 1)
+        XCTAssertEqual(extracted.skippedAnnotationCount, 1)
+        XCTAssertFalse(extracted.usedPlaceholder)
+
+        var controllerErrors: [String] = []
+        let controller = ReviewDeskController(store: store)
+        controller.onError = { controllerErrors.append($0) }
+        controller.importAnnotatedPDF(url: appendixOnlyURL)
+        XCTAssertEqual(controllerErrors.count, 1)
+        XCTAssertTrue(try store.annotations(documentID: doc.document.id, revisionHash: doc.revision.revisionHash).isEmpty)
+
+        controllerErrors.removeAll()
+        controller.importAnnotatedPDF(url: mixedURL)
+        XCTAssertEqual(controllerErrors.count, 1)
+        XCTAssertTrue(controllerErrors[0].contains("skipped 1 annotation(s) on 1 appendix"))
+        XCTAssertNil(controller.lastActionNotice)
+        let savedAfterMixed = try store.annotations(documentID: doc.document.id, revisionHash: doc.revision.revisionHash)
+        XCTAssertEqual(savedAfterMixed.count, 1)
+        XCTAssertEqual(savedAfterMixed[0].typedText, "Comment on main page")
     }
 }

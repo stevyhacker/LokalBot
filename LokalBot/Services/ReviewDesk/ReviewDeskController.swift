@@ -386,7 +386,17 @@ final class ReviewDeskController: ObservableObject {
             selectedDocumentID = result.documentID
             selectedRevisionHash = result.revisionHash
             selectedFollowUpID = nil
-            lastActionNotice = "Imported \(result.importedAnnotations.count) annotation(s) onto revision \(ReviewDeskPlanTemplate.shortHash(result.revisionHash))."
+            let shortHash = ReviewDeskPlanTemplate.shortHash(result.revisionHash)
+            if result.skippedAnnotationCount > 0 {
+                lastActionNotice = nil
+                onError?("Imported \(result.importedAnnotations.count) annotation(s) onto revision \(shortHash), but skipped \(result.skippedAnnotationCount) annotation(s) on \(result.skippedPageCount) appendix or extra page(s) that could not be mapped to this revision.")
+            } else if result.skippedPageCount > 0 {
+                lastActionNotice = "Imported \(result.importedAnnotations.count) annotation(s) onto revision \(shortHash). Skipped \(result.skippedPageCount) appendix or extra page(s)."
+            } else if result.usedPlaceholder {
+                lastActionNotice = "Linked annotated PDF \(url.lastPathComponent) to revision \(shortHash) (no individual PDF annotations found)."
+            } else {
+                lastActionNotice = "Imported \(result.importedAnnotations.count) annotation(s) onto revision \(shortHash)."
+            }
         } catch {
             onError?(error.localizedDescription)
         }

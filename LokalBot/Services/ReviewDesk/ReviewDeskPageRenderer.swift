@@ -15,6 +15,8 @@ enum ReviewPDFError: LocalizedError, Equatable {
     case renderFailed
     case invalidPDF
     case revisionHashNotMatched(String)
+    case unmappedAppendixMarkup(skippedPages: Int, skippedAnnotations: Int)
+    case unmappedAppendixPages(skippedPages: Int)
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +25,10 @@ enum ReviewPDFError: LocalizedError, Equatable {
         case .invalidPDF: "The selected file is not a valid PDF."
         case .revisionHashNotMatched(let detail):
             "Could not match this annotated PDF to any existing revision hash (\(detail)). Annotations are never attached onto a different revision."
+        case .unmappedAppendixMarkup(let skippedPages, let skippedAnnotations):
+            "Skipped \(skippedAnnotations) annotation(s) on \(skippedPages) appendix or extra page(s) that could not be mapped to this revision. No annotations were imported."
+        case .unmappedAppendixPages(let skippedPages):
+            "Found no extractable annotations on the revision pages, and skipped \(skippedPages) appendix or extra page(s) that could not be mapped to this revision. No annotations were imported."
         }
     }
 }
@@ -32,6 +38,9 @@ struct ReviewImportedPDFResult: Equatable, Sendable {
     var revisionHash: String
     var importedAnnotations: [ReviewAnnotation]
     var matchedBy: String
+    var skippedPageCount: Int = 0
+    var skippedAnnotationCount: Int = 0
+    var usedPlaceholder: Bool = false
 }
 
 enum ReviewDeskPageRenderer {
@@ -252,7 +261,7 @@ enum ReviewDeskPageRenderer {
         try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
         let slug = sanitizeFileName(document.title)
         let fileName = isReflowed
-            ? "\(slug)-\((preset ?? revision.pagePreset).rawValue)-reflowed.pdf"
+            ? "\(slug)-\((preset ?? revision.pagePreset).rawValue)-\(revision.shortHash)-reflowed.pdf"
             : "\(slug)-\(revision.shortHash).pdf"
         let fileURL = folderURL.appendingPathComponent(fileName)
         try data.write(to: fileURL, options: .atomic)
@@ -337,7 +346,42 @@ enum ReviewDeskPageRenderer {
             }
         }
 
+        let extraPageCount = max(0, pdf.pageCount - rev.pages.count)
+        var skippedAnnotationCount = 0
+        if extraPageCount > 0 {
+            for extraIndex in rev.pages.count..<pdf.pageCount {
+                guard let extraPage = pdf.page(at: extraIndex) else { continue }
+                let bounds = extraPage.bounds(for: .mediaBox)
+                let pageW = max(1.0, Double(bounds.width))
+                let pageH = max(1.0, Double(bounds.height))
+                for pdfAnn in extraPage.annotations {
+                    let rawType = (pdfAnn.type ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+                    if rawType == "ink" {
+                        if !extractInkStrokes(from: pdfAnn, pageW: pageW, pageH: pageH).isEmpty {
+                            skippedAnnotationCount += 1
+                        }
+                    } else if rawType == "highlight" {
+                        skippedAnnotationCount += 1
+                    } else if rawType == "text" || rawType == "freetext" || rawType == "popup" {
+                        if nonEmpty(pdfAnn.contents) != nil {
+                            skippedAnnotationCount += 1
+                        }
+                    }
+                }
+            }
+        }
+
+        var usedPlaceholder = false
         if extracted.isEmpty {
+            if skippedAnnotationCount > 0 {
+                throw ReviewPDFError.unmappedAppendixMarkup(
+                    skippedPages: extraPageCount,
+                    skippedAnnotations: skippedAnnotationCount)
+            }
+            if extraPageCount > 0 {
+                throw ReviewPDFError.unmappedAppendixPages(skippedPages: extraPageCount)
+            }
+            usedPlaceholder = true
             extracted.append(ReviewAnnotation(
                 documentID: doc.id,
                 revisionHash: rev.revisionHash,
@@ -354,7 +398,10 @@ enum ReviewDeskPageRenderer {
             documentID: doc.id,
             revisionHash: rev.revisionHash,
             importedAnnotations: extracted,
-            matchedBy: matchedBy)
+            matchedBy: matchedBy,
+            skippedPageCount: extraPageCount,
+            skippedAnnotationCount: skippedAnnotationCount,
+            usedPlaceholder: usedPlaceholder)
     }
 
     private static func extractKeywords(from pdf: PDFDocument) -> [String] {
