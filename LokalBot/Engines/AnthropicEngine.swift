@@ -160,6 +160,7 @@ struct AnthropicEngine: TextEngine {
     var checkpointIdentity: String { "\(displayName)|\(baseURL.host ?? "")|messages" }
     var accountsForGenerationRequests: Bool { true }
     var structuredOutputEnumLimit: Int? { 500 }
+    var supportsVision: Bool { true }
 
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
         try await message(system: system, prompt: prompt, context: context, schema: nil, options: nil)
@@ -233,7 +234,8 @@ struct AnthropicEngine: TextEngine {
         var body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens(requested: options?.maxTokens, effort: effort, streaming: streaming),
-            "messages": [["role": "user", "content": Self.userContent(prompt: prompt, context: context)]],
+            "messages": [["role": "user", "content": Self.userContent(
+                prompt: prompt, context: context, images: options?.images ?? [])]],
         ]
         if !system.isEmpty {
             body["system"] = [["type": "text", "text": system, "cache_control": Self.cacheBreakpoint]]
@@ -255,13 +257,26 @@ struct AnthropicEngine: TextEngine {
 
     static var cacheBreakpoint: [String: Any] { ["type": "ephemeral"] }
 
-    static func userContent(prompt: String, context: [String]) -> [[String: Any]] {
+    static func userContent(prompt: String, context: [String], images: [ImageAttachment] = []) -> [[String: Any]] {
         var blocks: [[String: Any]] = []
         for text in context where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             blocks.append(["type": "text", "text": text])
         }
         if !blocks.isEmpty {
             blocks[blocks.count - 1]["cache_control"] = cacheBreakpoint
+        }
+        for image in images {
+            if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                blocks.append(["type": "text", "text": label])
+            }
+            blocks.append([
+                "type": "image",
+                "source": [
+                    "type": "base64",
+                    "media_type": image.mimeType,
+                    "data": image.data.base64EncodedString(),
+                ],
+            ])
         }
         if blocks.isEmpty || !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             blocks.append(["type": "text", "text": prompt])

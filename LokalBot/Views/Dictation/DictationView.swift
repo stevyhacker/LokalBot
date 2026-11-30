@@ -63,6 +63,7 @@ struct DictationSettingsSections: View {
                             ?? (candidate == app.settings.quickRecallShortcut ? .usedByAsk : nil)
                             ?? (candidate == app.settings.selectionActionsShortcut ? .usedBySelectionActions : nil)
                             ?? (candidate == app.settings.windowHandoffShortcut ? .usedByWindowHandoff : nil)
+                            ?? (candidate == app.settings.shadowShortcut ? .usedByShadow : nil)
                     },
                     onRecordingChanged: { app.setShortcutRecording($0) })
             } label: {

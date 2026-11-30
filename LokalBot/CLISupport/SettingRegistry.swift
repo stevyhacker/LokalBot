@@ -269,6 +269,26 @@ enum SettingRegistry {
         entry("windowHandoffShortcut", .ask, "Hand off shortcut", .structured,
               aliases: "hand off handoff hotkey keyboard key combination",
               summary: "Key combination that hands off the focused window, as a key code and modifier flags."),
+        entry("shadowEnabled", .ask, "Enable Shadow Mode shortcut", .bool, .consent,
+              aliases: "shadow mode cursor voice screen vision assistant pointer global hotkey",
+              summary: "Register a global voice shortcut that inspects the cursor position, screen, and Accessibility labels on demand."),
+        entry("shadowShortcut", .ask, "Shadow Mode shortcut", .structured,
+              aliases: "shadow mode hotkey keyboard key combination",
+              summary: "Key combination that triggers Shadow Mode, as a key code and modifier flags."),
+        entry("shadowTriggerMode", .ask, "Shadow Mode start and stop",
+              .choice([
+                  .init("pushToTalk", stored: "Push to talk"),
+                  .init("toggle", stored: "Toggle"),
+                  .init("tapOrHold", stored: "Tap or hold"),
+              ]),
+              aliases: "shadow mode push to talk toggle tap hold",
+              summary: "How the Shadow Mode shortcut starts and stops listening."),
+        entry("shadowSpeakReplies", .ask, "Speak Shadow Mode replies", .bool,
+              aliases: "shadow mode kokoro voice speech read aloud",
+              summary: "Read Shadow Mode answers aloud with Kokoro 82M on this Mac."),
+        entry("shadowAllowMemoryTools", .ask, "Use LokalBot memory in Shadow Mode", .bool, .consent,
+              aliases: "shadow mode memory meetings screen files agent notes personal context",
+              summary: "Allow Shadow Mode to make narrow read-only queries into enabled LokalBot memory sources when asked."),
     ]
 
     private static let recording: [SettingSpec] = [

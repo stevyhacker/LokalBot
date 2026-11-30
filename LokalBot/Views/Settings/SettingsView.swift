@@ -232,7 +232,7 @@ struct SettingsView: View {
         case .email:
             EmailSettingsSection(email: app.email, focusedSettingID: app.focusedSettingID)
         case .ask:
-            askAnywhereSection; selectionActionsSection; windowHandoffSection; askAnswersSection; askSourcesSection
+            askAnywhereSection; shadowModeSection; selectionActionsSection; windowHandoffSection; askAnswersSection; askSourcesSection
         case .personalContext:
             PersonalContextSettings(personalModel: app.personalModel, access: app.agentReadAccess)
         case .daily:
@@ -367,7 +367,8 @@ struct SettingsView: View {
                                 QuickRecallHotKeyController.problem(
                                     for: candidate, dictationShortcut: app.settings.dictationShortcut,
                                     selectionActionsShortcut: app.settings.selectionActionsShortcut,
-                                    windowHandoffShortcut: app.settings.windowHandoffShortcut)
+                                    windowHandoffShortcut: app.settings.windowHandoffShortcut,
+                                    shadowShortcut: app.settings.shadowShortcut)
                             },
                             onRecordingChanged: { app.setShortcutRecording($0) })
                     }
@@ -396,7 +397,8 @@ struct SettingsView: View {
                                 QuickRecallHotKeyController.problem(
                                     for: candidate, dictationShortcut: app.settings.dictationShortcut,
                                     askShortcut: app.settings.quickRecallShortcut,
-                                    windowHandoffShortcut: app.settings.windowHandoffShortcut)
+                                    windowHandoffShortcut: app.settings.windowHandoffShortcut,
+                                    shadowShortcut: app.settings.shadowShortcut)
                             },
                             onRecordingChanged: { app.setShortcutRecording($0) })
                     }
@@ -421,12 +423,76 @@ struct SettingsView: View {
                                 QuickRecallHotKeyController.problem(
                                     for: candidate, dictationShortcut: app.settings.dictationShortcut,
                                     askShortcut: app.settings.quickRecallShortcut,
-                                    selectionActionsShortcut: app.settings.selectionActionsShortcut)
+                                    selectionActionsShortcut: app.settings.selectionActionsShortcut,
+                                    shadowShortcut: app.settings.shadowShortcut)
                             },
                             onRecordingChanged: { app.setShortcutRecording($0) })
                     }
                     .settingTarget("settings.windowHandoffShortcut", selected: app.focusedSettingID)
                 }
+    }
+
+    private var shadowModeSection: some View {
+        Section("Shadow Mode") {
+            Toggle(isOn: $app.settings.shadowEnabled) {
+                SettingsLabel(
+                    "Enable Shadow Mode shortcut",
+                    help: "Hold or press \(app.settings.shadowShortcut.displayLabel) anywhere to ask about what is under your cursor by voice. "
+                        + "LokalBot captures your cursor position, the screen around it, and Accessibility labels only when you press the shortcut, "
+                        + "blacks out excluded apps and private windows, keeps screenshots in memory only, and can highlight controls or prepare an Agent Mode handoff.")
+            }
+            .accessibilityLabel("Enable Shadow Mode shortcut")
+            .accessibilityIdentifier("settings.shadowEnabled")
+            .settingTarget("settings.shadowEnabled", selected: app.focusedSettingID)
+
+            LabeledContent("Shadow Mode shortcut") {
+                ShortcutRecorder(
+                    shortcut: $app.settings.shadowShortcut,
+                    defaultShortcut: .shadowDefault,
+                    accessibilityIdentifier: "settings.shadowShortcut",
+                    changeHelp: "Change the Shadow Mode shortcut",
+                    validate: { candidate in
+                        candidate.problem
+                            ?? (candidate == app.settings.dictationShortcut ? .usedByDictation : nil)
+                            ?? (candidate == app.settings.quickRecallShortcut ? .usedByAsk : nil)
+                            ?? (candidate == app.settings.selectionActionsShortcut ? .usedBySelectionActions : nil)
+                            ?? (candidate == app.settings.windowHandoffShortcut ? .usedByWindowHandoff : nil)
+                    },
+                    onRecordingChanged: { app.setShortcutRecording($0) })
+            }
+            .settingTarget("settings.shadowShortcut", selected: app.focusedSettingID)
+
+            Picker("Start and stop", selection: $app.settings.shadowTriggerMode) {
+                ForEach(DictationTriggerMode.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
+            }
+            .settingTarget("settings.shadowTriggerMode", selected: app.focusedSettingID)
+
+            Toggle(isOn: $app.settings.shadowSpeakReplies) {
+                SettingsLabel(
+                    "Speak replies aloud",
+                    help: "Read Shadow Mode answers aloud with Kokoro 82M on this Mac. Press Esc to stop speaking.")
+            }
+            .settingTarget("settings.shadowSpeakReplies", selected: app.focusedSettingID)
+
+            Toggle(isOn: $app.settings.shadowAllowMemoryTools) {
+                SettingsLabel(
+                    "Allow read-only memory lookups",
+                    help: "Let Shadow Mode search your meetings, screen memory, files, coding agent notes, and personal context only when your question asks for them. Uses your existing per-source grants.")
+            }
+            .settingTarget("settings.shadowAllowMemoryTools", selected: app.focusedSettingID)
+
+            if app.settings.summarizerBackend == .builtIn,
+               let entry = ModelCatalog.entry(
+                   id: app.settings.builtInModelID,
+                   custom: app.settings.customBuiltInModels),
+               let projector = entry.visionProjector {
+                ShadowVisionProjectorRow(entry: entry, projector: projector, storage: app.storage) {
+                    app.prepareShadowVisionProjector()
+                } onRemove: {
+                    app.removeShadowVisionProjector()
+                }
+            }
+        }
     }
 
     private var askAnswersSection: some View {
@@ -1499,5 +1565,55 @@ private struct AgentReadAccessRows: View {
         .toggleStyle(.checkbox)
         .disabled(access.isTicked(kind) && !access.canUntick(kind))
         .padding(.leading, 20)
+    }
+}
+
+private struct ShadowVisionProjectorRow: View {
+    let entry: ModelCatalog.Entry
+    let projector: ModelCatalog.VisionProjector
+    let storage: StorageManager
+    let onDownload: () -> Void
+    let onRemove: () -> Void
+    @ObservedObject private var downloads = ModelDownloadManager.shared
+
+    private var isDownloaded: Bool {
+        ModelCatalog.localVisionProjectorURL(for: entry, storage: storage) != nil
+    }
+
+    var body: some View {
+        LabeledContent {
+            if let fraction = downloads.progress[projector.id] {
+                HStack(spacing: 8) {
+                    ProgressView(value: fraction)
+                        .frame(width: 90)
+                    Button("Cancel") {
+                        downloads.cancel(id: projector.id)
+                    }
+                    .controlSize(.small)
+                }
+            } else if isDownloaded {
+                HStack(spacing: 8) {
+                    Text("Ready")
+                        .settingsSecondary()
+                    Button("Remove", role: .destructive) {
+                        onRemove()
+                    }
+                    .controlSize(.small)
+                }
+            } else {
+                Button("Download") {
+                    onDownload()
+                }
+                .controlSize(.small)
+            }
+        } label: {
+            SettingsLabel(
+                "Local vision projector",
+                help: "Optional vision projector for \(entry.displayName) (\(SettingsStatus.size(projector.sizeBytes))) so local Shadow Mode can inspect screenshots directly on this Mac. Without it, Shadow Mode uses Accessibility labels and on-device OCR.")
+        }
+        if let error = downloads.errors[projector.id] {
+            Text(verbatim: error)
+                .workspaceTextRole(.warning)
+        }
     }
 }

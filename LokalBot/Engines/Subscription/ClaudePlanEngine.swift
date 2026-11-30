@@ -42,6 +42,7 @@ struct ClaudePlanEngine: TextEngine {
     var checkpointIdentity: String { "\(displayName)|claude-plan|claude-code" }
     var accountsForGenerationRequests: Bool { true }
     var structuredOutputEnumLimit: Int? { 500 }
+    var supportsVision: Bool { true }
 
     var traits: (support: ReasoningSupport, thinksByDefault: Bool) {
         let name = model.lowercased()
@@ -95,10 +96,11 @@ struct ClaudePlanEngine: TextEngine {
     }
 
     func arguments(structured: Bool, options: TextGenerationOptions?, streaming: Bool) -> [String] {
+        let usesStreamInput = structured || !(options?.images.isEmpty ?? true)
         var arguments = ["-p"]
-        if structured { arguments += ["--input-format", "stream-json"] }
-        arguments += ["--output-format", streaming || structured ? "stream-json" : "json"]
-        if streaming || structured { arguments.append("--verbose") }
+        if usesStreamInput { arguments += ["--input-format", "stream-json"] }
+        arguments += ["--output-format", streaming || usesStreamInput ? "stream-json" : "json"]
+        if streaming || usesStreamInput { arguments.append("--verbose") }
         if streaming { arguments.append("--include-partial-messages") }
         arguments += [
             "--no-session-persistence",
@@ -120,19 +122,43 @@ struct ClaudePlanEngine: TextEngine {
         return Data(parts.joined(separator: "\n\n").utf8)
     }
 
-    static func structuredInput(prompt: String, context: [String], schema: [String: Any]) throws -> Data {
+    static func structuredInput(prompt: String, context: [String], schema: [String: Any],
+                                images: [ImageAttachment] = []) throws -> Data {
+        try streamInput(prompt: prompt, context: context, schema: schema, images: images)
+    }
+
+    static func streamInput(prompt: String, context: [String], schema: [String: Any]?,
+                            images: [ImageAttachment] = []) throws -> Data {
         let text = String(decoding: input(prompt: prompt, context: context), as: UTF8.self)
-        let initialize: [String: Any] = [
-            "type": "control_request",
-            "request_id": "lokalbot-schema",
-            "request": ["subtype": "initialize", "jsonSchema": schema] as [String: Any],
-        ]
-        let message: [String: Any] = [
+        var lines: [[String: Any]] = []
+        if let schema {
+            lines.append([
+                "type": "control_request",
+                "request_id": "lokalbot-schema",
+                "request": ["subtype": "initialize", "jsonSchema": schema] as [String: Any],
+            ])
+        }
+        var content: [[String: Any]] = []
+        for image in images {
+            if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                content.append(["type": "text", "text": label])
+            }
+            content.append([
+                "type": "image",
+                "source": [
+                    "type": "base64",
+                    "media_type": image.mimeType,
+                    "data": image.data.base64EncodedString(),
+                ],
+            ])
+        }
+        content.append(["type": "text", "text": text])
+        lines.append([
             "type": "user",
-            "message": ["role": "user", "content": [["type": "text", "text": text]]] as [String: Any],
-        ]
+            "message": ["role": "user", "content": content] as [String: Any],
+        ])
         var data = Data()
-        for line in [initialize, message] {
+        for line in lines {
             data.append(try JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]))
             data.append(0x0A)
         }
@@ -229,9 +255,12 @@ struct ClaudePlanEngine: TextEngine {
                          schema: [String: Any]?, options: TextGenerationOptions?,
                          onPartial: (@MainActor (String) -> Void)?) async throws -> String {
         let streaming = onPartial != nil
+        let images = options?.images ?? []
+        let usesStreamInput = schema != nil || !images.isEmpty
         let arguments = arguments(structured: schema != nil, options: options, streaming: streaming)
-        let input = try schema.map { try Self.structuredInput(prompt: prompt, context: context, schema: $0) }
-            ?? Self.input(prompt: prompt, context: context)
+        let input = usesStreamInput
+            ? try Self.streamInput(prompt: prompt, context: context, schema: schema, images: images)
+            : Self.input(prompt: prompt, context: context)
         let systemPrompt = system.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? Self.fallbackSystemPrompt : system
         let budget = MeetingGenerationBudget.current
@@ -253,7 +282,7 @@ struct ClaudePlanEngine: TextEngine {
                 partials?.finish()
                 throw error
             }
-            let reply = try Self.reply(from: output, streaming: streaming || schema != nil,
+            let reply = try Self.reply(from: output, streaming: streaming || usesStreamInput,
                                        wantsStructured: schema != nil)
             metric.inputTokens = reply.inputTokens
             metric.outputTokens = reply.outputTokens

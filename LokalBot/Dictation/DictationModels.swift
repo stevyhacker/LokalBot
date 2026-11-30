@@ -493,6 +493,7 @@ struct DictationShortcut: Equatable, Sendable {
     static let quickRecallDefault = DictationShortcut(keyCode: 49, modifiers: [.maskControl, .maskShift])
     static let selectionActionsDefault = DictationShortcut(keyCode: 13, modifiers: [.maskControl, .maskShift])
     static let windowHandoffDefault = DictationShortcut(keyCode: 4, modifiers: [.maskControl, .maskShift])
+    static let shadowDefault = DictationShortcut(keyCode: 1, modifiers: [.maskControl, .maskShift])
 
     var isModifierOnly: Bool { keyCode == nil }
 
@@ -522,6 +523,7 @@ struct DictationShortcut: Equatable, Sendable {
         case usedByAsk
         case usedBySelectionActions
         case usedByWindowHandoff
+        case usedByShadow
         case usedBySystem
         case unavailable
 
@@ -545,6 +547,8 @@ struct DictationShortcut: Equatable, Sendable {
                 "Selection actions already use this shortcut. Choose another."
             case .usedByWindowHandoff:
                 "Hand off already uses this shortcut. Choose another."
+            case .usedByShadow:
+                "Shadow Mode already uses this shortcut. Choose another."
             case .usedBySystem:
                 "macOS already uses this shortcut. Choose another."
             case .unavailable:

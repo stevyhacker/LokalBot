@@ -1,0 +1,481 @@
+import AppKit
+import Combine
+import SwiftUI
+
+enum ShadowOverlayGeometry {
+    static let cardWidth: CGFloat = 340
+    static let listeningCardSize = CGSize(width: 220, height: 54)
+    static let statusCardSize = CGSize(width: 260, height: 58)
+    static let answerCardMaxHeight: CGFloat = 360
+    static let cursorOffset = CGPoint(x: 18, y: 18)
+    static let screenMargin: CGFloat = 14
+
+    static func cardOrigin(
+        near cursorAppKitPoint: CGPoint,
+        cardSize: CGSize,
+        visibleFrame: CGRect
+    ) -> CGPoint {
+        var originX = cursorAppKitPoint.x + cursorOffset.x
+        var originY = cursorAppKitPoint.y - cardSize.height - cursorOffset.y
+        if originX + cardSize.width + screenMargin > visibleFrame.maxX {
+            originX = cursorAppKitPoint.x - cardSize.width - cursorOffset.x
+        }
+        if originY < visibleFrame.minY + screenMargin {
+            originY = cursorAppKitPoint.y + cursorOffset.y
+        }
+        let clampedX = max(
+            visibleFrame.minX + screenMargin,
+            min(visibleFrame.maxX - cardSize.width - screenMargin, originX))
+        let clampedY = max(
+            visibleFrame.minY + screenMargin,
+            min(visibleFrame.maxY - cardSize.height - screenMargin, originY))
+        return CGPoint(x: clampedX.rounded(), y: clampedY.rounded())
+    }
+}
+
+@MainActor
+final class ShadowOverlayController {
+    private let settingsStore: SettingsStore
+    private weak var coordinator: ShadowCoordinator?
+    private var changeObserver: AnyCancellable?
+    private var cardPanel: NSPanel?
+    private var cardHostingView: NSHostingView<AnyView>?
+    private var highlightPanel: NSPanel?
+    private var highlightDismissTask: Task<Void, Never>?
+    private var globalClickMonitor: Any?
+    private var workspaceObserver: NSObjectProtocol?
+    private var syncScheduled = false
+
+    private static let highlightAutoHideSeconds: Double = 8
+
+    init(settingsStore: SettingsStore) {
+        self.settingsStore = settingsStore
+    }
+
+    func bind(to coordinator: ShadowCoordinator) {
+        guard self.coordinator !== coordinator else { return }
+        self.coordinator = coordinator
+        changeObserver = coordinator.objectWillChange.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.scheduleSync() }
+        }
+        sync()
+    }
+
+    func scheduleSync() {
+        guard !syncScheduled else { return }
+        syncScheduled = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.syncScheduled = false
+            self.sync()
+        }
+    }
+
+    func sync() {
+        guard let coordinator else {
+            hideAll()
+            return
+        }
+        switch coordinator.phase {
+        case .idle:
+            hideAll()
+        case .listening, .transcribing, .thinking, .failed:
+            hideHighlights()
+            showCard(for: coordinator)
+        case .answered(let response):
+            showCard(for: coordinator)
+            if response.highlights.isEmpty {
+                hideHighlights()
+            } else {
+                showHighlights(response.highlights, capture: coordinator.activeCapture)
+            }
+        }
+    }
+
+    private func showCard(for coordinator: ShadowCoordinator) {
+        let panel = cardPanel ?? makeCardPanel(for: coordinator)
+        let cursorPoint = coordinator.activeCapture?.cursorAppKitPoint ?? NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(cursorPoint) } ?? NSScreen.main ?? NSScreen.screens.first
+        let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = cardSize(for: coordinator.phase)
+        let origin = ShadowOverlayGeometry.cardOrigin(
+            near: cursorPoint,
+            cardSize: size,
+            visibleFrame: visibleFrame)
+        panel.setFrame(CGRect(origin: origin, size: size), display: true, animate: false)
+        cardHostingView?.frame = CGRect(origin: .zero, size: size)
+        panel.orderFrontRegardless()
+    }
+
+    private func cardSize(for phase: ShadowPhase) -> CGSize {
+        switch phase {
+        case .idle:
+            .zero
+        case .listening:
+            ShadowOverlayGeometry.listeningCardSize
+        case .transcribing, .thinking:
+            ShadowOverlayGeometry.statusCardSize
+        case .failed:
+            CGSize(width: ShadowOverlayGeometry.cardWidth, height: 112)
+        case .answered(let response):
+            estimatedAnswerSize(response)
+        }
+    }
+
+    private func estimatedAnswerSize(_ response: ShadowResponse) -> CGSize {
+        let bodyChars = response.spoken.count + (response.display?.count ?? 0)
+        var height: CGFloat = 112 + CGFloat(min(bodyChars, 600)) * 0.28
+        if !response.sources.isEmpty { height += 36 }
+        if response.handoff != nil { height += 54 }
+        return CGSize(
+            width: ShadowOverlayGeometry.cardWidth,
+            height: min(ShadowOverlayGeometry.answerCardMaxHeight, max(132, height.rounded())))
+    }
+
+    private func makeCardPanel(for coordinator: ShadowCoordinator) -> NSPanel {
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: ShadowOverlayGeometry.listeningCardSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.isMovable = false
+        panel.level = .floating
+        panel.sharingType = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+
+        let root = ShadowCardRootView(coordinator: coordinator)
+            .appLanguageRoot(settingsStore)
+        let hosting = NSHostingView(rootView: AnyView(root))
+        hosting.sizingOptions = []
+        panel.contentView = hosting
+        cardPanel = panel
+        cardHostingView = hosting
+        return panel
+    }
+
+    private func showHighlights(_ highlights: [ShadowHighlight], capture: ShadowCapture?) {
+        let displayRect: CGRect
+        if let capture {
+            displayRect = capture.geometry.appKitRect(fromCGRect: capture.geometry.displayFrame)
+        } else {
+            displayRect = (NSScreen.main ?? NSScreen.screens.first)?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        }
+        let panel = highlightPanel ?? makeHighlightPanel(frame: displayRect)
+        panel.setFrame(displayRect, display: true, animate: false)
+        let localHighlights = highlights.map { item -> ShadowHighlight in
+            var copy = item
+            copy.appKitRect = CGRect(
+                x: item.appKitRect.minX - displayRect.minX,
+                y: displayRect.height - (item.appKitRect.maxY - displayRect.minY),
+                width: item.appKitRect.width,
+                height: item.appKitRect.height)
+            return copy
+        }
+        let hosting = NSHostingView(rootView: ShadowHighlightCanvasView(
+            highlights: localHighlights,
+            canvasSize: displayRect.size))
+        hosting.frame = CGRect(origin: .zero, size: displayRect.size)
+        panel.contentView = hosting
+        panel.orderFrontRegardless()
+        installHighlightDismissMonitors()
+    }
+
+    private func makeHighlightPanel(frame: CGRect) -> NSPanel {
+        let panel = NSPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.sharingType = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        highlightPanel = panel
+        return panel
+    }
+
+    private func installHighlightDismissMonitors() {
+        highlightDismissTask?.cancel()
+        highlightDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.highlightAutoHideSeconds))
+            guard let self, !Task.isCancelled else { return }
+            self.hideHighlights()
+        }
+        if globalClickMonitor == nil {
+            globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                Task { @MainActor in self?.hideHighlights() }
+            }
+        }
+        if workspaceObserver == nil {
+            workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in self?.hideHighlights() }
+            }
+        }
+    }
+
+    private func hideHighlights() {
+        highlightDismissTask?.cancel()
+        highlightDismissTask = nil
+        if let globalClickMonitor {
+            NSEvent.removeMonitor(globalClickMonitor)
+            self.globalClickMonitor = nil
+        }
+        if let workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+            self.workspaceObserver = nil
+        }
+        highlightPanel?.orderOut(nil)
+    }
+
+    private func hideAll() {
+        hideHighlights()
+        cardPanel?.orderOut(nil)
+    }
+}
+
+private struct ShadowCardRootView: View {
+    @ObservedObject var coordinator: ShadowCoordinator
+
+    var body: some View {
+        Group {
+            switch coordinator.phase {
+            case .idle:
+                EmptyView()
+            case .listening:
+                listeningPill
+            case .transcribing:
+                statusPill("Transcribing…")
+            case .thinking(let status):
+                statusPill(status)
+            case .answered(let response):
+                answerCard(response)
+            case .failed(let message):
+                errorCard(message)
+            }
+        }
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+    }
+
+    private var listeningPill: some View {
+        HStack(spacing: 10) {
+            Circle()
+                .fill(Color.red)
+                .frame(width: 9, height: 9)
+            Text("Listening…")
+                .font(.system(size: 13, weight: .semibold))
+            Spacer(minLength: 4)
+            Button { coordinator.cancel() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func statusPill(_ status: String) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.small)
+            Text(verbatim: status)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button { coordinator.cancel() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func errorCard(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Shadow Mode", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.orange)
+                Spacer()
+                Button { coordinator.dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            Text(verbatim: message)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func answerCard(_ response: ShadowResponse) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Label("Shadow Mode", systemImage: "sparkles")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                if response.usedVision {
+                    Text("Vision")
+                        .font(.system(size: 10, weight: .medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
+                if !response.toolsUsed.isEmpty {
+                    Text("Memory")
+                        .font(.system(size: 10, weight: .medium))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.16), in: Capsule())
+                }
+                Spacer()
+                if coordinator.isSpeaking {
+                    Button { coordinator.stopSpeech() } label: {
+                        Image(systemName: "speaker.slash.fill")
+                            .font(.system(size: 12))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Stop speaking")
+                }
+                Button {
+                    SelectionDelivery.copy(response.display ?? response.spoken)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Copy")
+                Button { coordinator.dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Close")
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(verbatim: response.spoken)
+                        .font(.system(size: 13))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let display = response.display, display != response.spoken {
+                        Divider()
+                        Text(verbatim: display)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if !response.sources.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(response.sources) { source in
+                            Button {
+                                coordinator.openCitation(source)
+                            } label: {
+                                Text(verbatim: source.title)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(Color.primary.opacity(0.08), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
+            if let handoff = response.handoff {
+                Divider()
+                HStack(spacing: 8) {
+                    Button {
+                        coordinator.handOffProposal(handoff)
+                    } label: {
+                        Label("Send to Agent Mode", systemImage: "arrow.up.forward.app")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    Spacer()
+                }
+            }
+
+            if let notice = coordinator.handoffNotice {
+                Text(verbatim: notice)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct ShadowHighlightCanvasView: View {
+    let highlights: [ShadowHighlight]
+    let canvasSize: CGSize
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(highlights) { highlight in
+                let rect = highlight.appKitRect
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.accentColor.opacity(0.12)))
+                        .frame(width: max(20, rect.width), height: max(20, rect.height))
+                        .position(x: rect.midX, y: rect.midY)
+
+                    if !highlight.label.isEmpty {
+                        Text(verbatim: highlight.label)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.accentColor, in: Capsule())
+                            .position(
+                                x: min(max(60, rect.midX), canvasSize.width - 60),
+                                y: max(18, rect.minY - 16))
+                    }
+                }
+            }
+        }
+        .frame(width: canvasSize.width, height: canvasSize.height)
+    }
+}

@@ -8,6 +8,7 @@ protocol TextEngine {
     var handlesTransientRetries: Bool { get }
     var structuredOutputEnumLimit: Int? { get }
     var maxConcurrentRequests: Int { get }
+    var supportsVision: Bool { get }
     func tokenCount(_ text: String) async throws -> Int?
     func generate(system: String, prompt: String, context: [String]) async throws -> String
     func generate(system: String, prompt: String, context: [String],
@@ -30,18 +31,37 @@ protocol TextEngine {
     func reasoningAllowance(for options: TextGenerationOptions?) -> Int
 }
 
+struct ImageAttachment: Equatable, Sendable {
+    var data: Data
+    var mimeType: String
+    var label: String?
+
+    init(data: Data, mimeType: String = "image/jpeg", label: String? = nil) {
+        self.data = data
+        self.mimeType = mimeType
+        self.label = label
+    }
+
+    var dataURI: String {
+        "data:\(mimeType);base64,\(data.base64EncodedString())"
+    }
+}
+
 struct TextGenerationOptions: Equatable, Sendable {
     var maxTokens: Int?
     var reasoning: TaskReasoning
     var temperature: Double?
     var keepsTruncatedReply: Bool
+    var images: [ImageAttachment]
 
     init(maxTokens: Int? = nil, reasoning: TaskReasoning = .modelDefault,
-         temperature: Double? = nil, keepsTruncatedReply: Bool = false) {
+         temperature: Double? = nil, keepsTruncatedReply: Bool = false,
+         images: [ImageAttachment] = []) {
         self.maxTokens = maxTokens
         self.reasoning = reasoning
         self.temperature = temperature
         self.keepsTruncatedReply = keepsTruncatedReply
+        self.images = images
     }
 }
 
@@ -307,6 +327,7 @@ extension TextEngine {
     var handlesTransientRetries: Bool { false }
     var structuredOutputEnumLimit: Int? { nil }
     var maxConcurrentRequests: Int { 1 }
+    var supportsVision: Bool { false }
     func tokenCount(_ text: String) async throws -> Int? { nil }
     func reasoningAllowance(for options: TextGenerationOptions?) -> Int { 0 }
     func generate(system: String, prompt: String, context: [String],
@@ -344,10 +365,12 @@ struct OllamaEngine: TextEngine {
     var model: String
     var reasoningLevel: ThinkReasoningLevel = .automatic
     var reasoningSupport: ReasoningSupport?
+    var visionSupported: Bool?
 
     var displayName: String { "Ollama — \(model)" }
     var checkpointIdentity: String { "\(displayName)|\(baseURL.scheme ?? "")|\(baseURL.host ?? "")|\(baseURL.port ?? 0)|\(baseURL.path)" }
     var accountsForGenerationRequests: Bool { true }
+    var supportsVision: Bool { visionSupported ?? Self.knownSupportsVision(model) }
 
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
         try await chat(system: system, prompt: prompt, context: context, schema: nil, options: nil)
@@ -451,12 +474,23 @@ struct OllamaEngine: TextEngine {
                          schema: [String: Any]?, options: TextGenerationOptions?,
                          requestLevel: ThinkReasoningLevel? = nil,
                          reasoningAllowance: Int = 0) -> [String: Any] {
+        let images = options?.images ?? []
+        let labels = images.compactMap { image -> String? in
+            guard let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !label.isEmpty else { return nil }
+            return label
+        }
+        let content = labels.isEmpty ? user : (labels + [user]).joined(separator: "\n\n")
+        var userMessage: [String: Any] = ["role": "user", "content": content]
+        if !images.isEmpty {
+            userMessage["images"] = images.map { $0.data.base64EncodedString() }
+        }
         var body: [String: Any] = [
             "model": model,
             "stream": false,
             "messages": [
                 ["role": "system", "content": system],
-                ["role": "user", "content": user],
+                userMessage,
             ],
         ]
         if let schema { body["format"] = schema }
@@ -478,6 +512,30 @@ struct OllamaEngine: TextEngine {
         return body
     }
 
+    static func knownSupportsVision(_ model: String) -> Bool {
+        let lower = model.lowercased()
+        let markers = [
+            "qwen3.5", "qwen3.6", "qwen2.5vl", "qwen2-vl", "qwen-vl",
+            "gemma4", "gemma-4", "gemma3", "gemma-3",
+            "llava", "bakllava", "minicpm-v", "pixtral", "moondream",
+            "llama3.2-vision", "llama4", "vision", "vl",
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
+    static func modelCapabilities(baseURL: URL, model: String) async -> [String]? {
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/show"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 3
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model])
+        guard let (data, response) = try? await llmSession.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let capabilities = json["capabilities"] as? [String] else { return nil }
+        return capabilities
+    }
+
     static func listModels(baseURL: URL) async -> [String] {
         var request = URLRequest(url: baseURL.appendingPathComponent("api/tags"))
         request.timeoutInterval = 3
@@ -488,16 +546,13 @@ struct OllamaEngine: TextEngine {
     }
 
     static func reasoningSupport(baseURL: URL, model: String) async -> ReasoningSupport? {
-        var request = URLRequest(url: baseURL.appendingPathComponent("api/show"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.timeoutInterval = 3
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model])
-        guard let (data, response) = try? await llmSession.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let capabilities = json["capabilities"] as? [String] else { return nil }
+        guard let capabilities = await modelCapabilities(baseURL: baseURL, model: model) else { return nil }
         return reasoningSupport(model: model, capabilities: capabilities)
+    }
+
+    static func visionSupport(baseURL: URL, model: String) async -> Bool? {
+        guard let capabilities = await modelCapabilities(baseURL: baseURL, model: model) else { return nil }
+        return capabilities.contains("vision")
     }
 
     static func reasoningSupport(model: String, capabilities: [String]) -> ReasoningSupport {
@@ -517,10 +572,18 @@ struct OpenAICompatibleEngine: TextEngine {
     var reasoningLevel: ThinkReasoningLevel = .automatic
     var reasoningSupport: ReasoningSupport?
     var displayNameOverride: String?
+    var visionSupported: Bool?
 
     var displayName: String { displayNameOverride ?? "OpenAI-compatible — \(model)" }
     var checkpointIdentity: String { "\(displayName)|\(baseURL.scheme ?? "")|\(baseURL.host ?? "")|\(baseURL.port ?? 0)|\(baseURL.path)|\(chatDialect)" }
     var accountsForGenerationRequests: Bool { true }
+    var supportsVision: Bool {
+        if let visionSupported { return visionSupported }
+        switch chatDialect {
+        case .llamaServer: return false
+        case .openAI, .openRouter, .generic: return true
+        }
+    }
     var minimumStructuredOutputTokens: Int {
         reasoningCompatibility(options: .init(reasoning: .off)) == .effort ? 2_048 : 512
     }
@@ -806,11 +869,26 @@ struct OpenAICompatibleEngine: TextEngine {
         }
 
         let user = (context + [prompt]).joined(separator: "\n\n")
+        let images = options?.images ?? []
+        let userContent: Any
+        if images.isEmpty {
+            userContent = user
+        } else {
+            var parts: [[String: Any]] = []
+            for image in images {
+                if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                    parts.append(["type": "text", "text": label])
+                }
+                parts.append(["type": "image_url", "image_url": ["url": image.dataURI]])
+            }
+            parts.append(["type": "text", "text": user])
+            userContent = parts
+        }
         var body: [String: Any] = [
             "model": model,
             "messages": [
                 ["role": "system", "content": system],
-                ["role": "user", "content": user],
+                ["role": "user", "content": userContent],
             ],
         ]
         if let schema {

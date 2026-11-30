@@ -2688,3 +2688,12 @@
 "App and window titles" = "App 與視窗標題";
 "Copy recap for Slack / Email" = "複製適用於 Slack / 電子郵件的摘要";
 "Export as HTML…" = "匯出為 HTML…";
+"Shadow Mode" = "影子模式";
+"Listening…" = "正在聆聽…";
+"Send to Agent Mode" = "傳送到智慧體模式";
+"Vision" = "視覺";
+"Enable Shadow Mode shortcut" = "啟用影子模式快速鍵";
+"Shadow Mode shortcut" = "影子模式快速鍵";
+"Speak replies aloud" = "朗讀回覆";
+"Allow read-only memory lookups" = "允許唯讀記憶查詢";
+"Local vision projector" = "本機視覺投影器";

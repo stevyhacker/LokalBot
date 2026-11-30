@@ -5,6 +5,7 @@ struct LeasedTextEngine: TextEngine {
     let broker: InferenceBroker
     let role: InferenceRole
     let modelURL: URL
+    var projectorURL: URL?
     let priority: InferencePriority
     let purpose: String
 
@@ -14,6 +15,7 @@ struct LeasedTextEngine: TextEngine {
     var handlesTransientRetries: Bool { true }
     var structuredOutputEnumLimit: Int? { base.structuredOutputEnumLimit }
     var maxConcurrentRequests: Int { base.maxConcurrentRequests }
+    var supportsVision: Bool { base.supportsVision }
 
     func reasoningAllowance(for options: TextGenerationOptions?) -> Int {
         base.reasoningAllowance(for: options)
@@ -108,6 +110,7 @@ struct LeasedTextEngine: TextEngine {
         try await broker.withLease(
             role,
             model: modelURL,
+            projector: projectorURL,
             priority: priority,
             purpose: purpose
         ) {

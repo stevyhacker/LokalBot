@@ -80,6 +80,7 @@ actor LlamaServer {
     private var process: Process?
     private var processStartedAt: Date?
     private var loadedModelPath: String?
+    private var loadedProjectorPath: String?
     private var loadedAuthenticationToken: String?
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
@@ -124,42 +125,57 @@ actor LlamaServer {
 
 
     func ensureRunning(modelAt url: URL) async throws {
+        try await ensureRunning(modelAt: url, projectorAt: nil)
+    }
+
+    func ensureRunning(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
         while true {
-            if let process, process.isRunning, loadedModelPath == url.path,
-               await healthy(), await healthyServingExpectedConfiguration(modelAt: url) {
-                await registerResidency(modelAt: url)
+            if let process, process.isRunning,
+               loadedModelPath == url.path,
+               loadedProjectorPath == projectorURL?.path,
+               await healthy(),
+               await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
+                await registerResidency(modelAt: url, projectorAt: projectorURL)
                 return
             }
             try await startup.run { [weak self] in
                 guard let self else {
                     throw ServerError.failedToStart("server was released during startup")
                 }
-                try await self.ensureRunningOnce(modelAt: url)
+                try await self.ensureRunningOnce(modelAt: url, projectorAt: projectorURL)
             }
-            guard loadedModelPath == url.path else { continue }
-            await registerResidency(modelAt: url)
+            guard loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path else { continue }
+            await registerResidency(modelAt: url, projectorAt: projectorURL)
             return
         }
     }
 
-    private func ensureRunningOnce(modelAt url: URL) async throws {
-        if let process, process.isRunning, loadedModelPath == url.path,
-           await healthy(), await healthyServingExpectedConfiguration(modelAt: url) {
+    private func ensureRunningOnce(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
+        if let process, process.isRunning,
+           loadedModelPath == url.path,
+           loadedProjectorPath == projectorURL?.path,
+           await healthy(),
+           await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
             return
         }
-        try await start(modelAt: url)
+        try await start(modelAt: url, projectorAt: projectorURL)
+    }
+
+    private func effectiveExtraArgs(projectorAt projectorURL: URL?) -> [String] {
+        guard let projectorURL, !extraArgs.contains("--mmproj") else { return extraArgs }
+        return extraArgs + ["--mmproj", projectorURL.path]
     }
 
     private nonisolated var residencyID: String { role?.residencyID ?? "llama-server:\(port)" }
 
-    private func registerResidency(modelAt url: URL) async {
-        let identity = activeProcessIdentity(modelAt: url)
+    private func registerResidency(modelAt url: URL, projectorAt projectorURL: URL?) async {
+        let identity = activeProcessIdentity(modelAt: url, projectorAt: projectorURL)
         let generation = UUID()
         residencyGeneration = generation
         await ModelResidency.shared.register(
             id: residencyID,
             label: url.lastPathComponent,
-            bytes: estimatedResidentBytes(modelAt: url),
+            bytes: estimatedResidentBytes(modelAt: url, projectorAt: projectorURL),
             processIdentifier: identity?.processIdentifier,
             processStartTime: identity?.startTime,
             generation: generation,
@@ -167,10 +183,12 @@ actor LlamaServer {
     }
 
     private func activeProcessIdentity(
-        modelAt url: URL
+        modelAt url: URL,
+        projectorAt projectorURL: URL?
     ) -> SystemResourceSampler.ProcessIdentity? {
         if let process, process.isRunning,
            loadedModelPath == url.path,
+           loadedProjectorPath == projectorURL?.path,
            let usage = SystemResourceSampler.processUsage(for: process.processIdentifier) {
             return usage.identity
         }
@@ -179,7 +197,7 @@ actor LlamaServer {
               marker.port == port,
               marker.modelPath == url.path,
               marker.contextTokens == Optional(contextTokens),
-              marker.extraArgs == Optional(extraArgs),
+              marker.extraArgs == Optional(effectiveExtraArgs(projectorAt: projectorURL)),
               kill(marker.pid, 0) == 0,
               Self.processPath(for: marker.pid) == marker.binaryPath,
               let usage = SystemResourceSampler.processUsage(for: marker.pid)
@@ -187,7 +205,7 @@ actor LlamaServer {
         return usage.identity
     }
 
-    private func start(modelAt url: URL) async throws {
+    private func start(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
         await stop()
         ownershipLock = try LocalRuntimeOwnershipLock.acquire(
             at: pidMarkerURL.appendingPathExtension("owner-lock"))
@@ -205,9 +223,10 @@ actor LlamaServer {
             throw ServerError.failedToStart(
                 "port \(port) is already in use. Close the other LokalBot instance or local server and try again")
         }
+        let launchExtraArgs = effectiveExtraArgs(projectorAt: projectorURL)
         let loadReservation = await ModelResidency.shared.willLoad(
             id: residencyID,
-            bytes: estimatedResidentBytes(modelAt: url),
+            bytes: estimatedResidentBytes(modelAt: url, projectorAt: projectorURL),
             currentReservedBytes: { Int64(clamping: ModelRuntimeRegistry.shared.totalEstimatedBytes) })
         do {
             try Task.checkCancellation()
@@ -222,7 +241,7 @@ actor LlamaServer {
                 "--jinja",
                 "--no-webui",
                 "--api-key", authenticationToken,
-            ] + extraArgs
+            ] + launchExtraArgs
             if !environment.isEmpty {
                 process.environment = ProcessInfo.processInfo.environment
                     .merging(environment) { _, added in added }
@@ -248,6 +267,7 @@ actor LlamaServer {
             outputTail = output
             processStartedAt = Date()
             loadedModelPath = url.path
+            loadedProjectorPath = projectorURL?.path
             loadedAuthenticationToken = authenticationToken
             writePidMarker(LocalLlamaServerMarker(
                 pid: process.processIdentifier,
@@ -255,7 +275,7 @@ actor LlamaServer {
                 binaryPath: binary.path,
                 modelPath: url.path,
                 contextTokens: contextTokens,
-                extraArgs: extraArgs,
+                extraArgs: launchExtraArgs,
                 authenticationToken: authenticationToken,
                 ownerID: ownerID,
                 ownerPID: getpid(),
@@ -282,14 +302,15 @@ actor LlamaServer {
         }
     }
 
-    private func estimatedResidentBytes(modelAt url: URL) -> Int64 {
+    private func estimatedResidentBytes(modelAt url: URL, projectorAt projectorURL: URL?) -> Int64 {
         var total = ModelResidency.weightBytes(at: url)
-        if let projectorFlag = extraArgs.firstIndex(of: "--mmproj"),
-           extraArgs.indices.contains(projectorFlag + 1) {
+        let launchExtraArgs = effectiveExtraArgs(projectorAt: projectorURL)
+        if let projectorFlag = launchExtraArgs.firstIndex(of: "--mmproj"),
+           launchExtraArgs.indices.contains(projectorFlag + 1) {
             total = Self.saturatingAdd(
                 total,
                 ModelResidency.weightBytes(
-                    at: URL(fileURLWithPath: extraArgs[projectorFlag + 1])))
+                    at: URL(fileURLWithPath: launchExtraArgs[projectorFlag + 1])))
         }
         return Self.saturatingAdd(total, max(0, runtimeAllowanceBytes))
     }
@@ -314,6 +335,7 @@ actor LlamaServer {
         process = nil
         processStartedAt = nil
         loadedModelPath = nil
+        loadedProjectorPath = nil
         loadedAuthenticationToken = nil
         residencyGeneration = nil
         outputTail = nil
@@ -359,6 +381,7 @@ actor LlamaServer {
         process = nil
         processStartedAt = nil
         loadedModelPath = nil
+        loadedProjectorPath = nil
         loadedAuthenticationToken = nil
         residencyGeneration = nil
         ownershipLock = nil
@@ -490,14 +513,14 @@ actor LlamaServer {
         return Self.servesModel(at: url, names: Self.servedModelNames(from: data))
     }
 
-    private func healthyServingExpectedConfiguration(modelAt url: URL) async -> Bool {
+    private func healthyServingExpectedConfiguration(modelAt url: URL, projectorAt projectorURL: URL?) async -> Bool {
         guard await healthyServing(modelAt: url),
               let marker = readPidMarker(),
               marker.ownerID == ownerID,
               marker.port == port,
               marker.modelPath == url.path,
               marker.contextTokens == Optional(contextTokens),
-              marker.extraArgs == Optional(extraArgs),
+              marker.extraArgs == Optional(effectiveExtraArgs(projectorAt: projectorURL)),
               kill(marker.pid, 0) == 0,
               Self.processPath(for: marker.pid) == marker.binaryPath
         else { return false }
