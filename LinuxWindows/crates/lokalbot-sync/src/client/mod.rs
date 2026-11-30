@@ -369,6 +369,53 @@ impl SyncClient {
         self.store.lock().project(&id)
     }
 
+    pub fn review_documents(&self) -> Result<Vec<String>> {
+        self.store.lock().review_documents()
+    }
+
+    pub fn review_document(&self, id: String) -> Result<Option<String>> {
+        self.store.lock().review_document(&id)
+    }
+
+    pub fn review_follow_ups(&self) -> Result<Vec<String>> {
+        self.store.lock().review_follow_ups()
+    }
+
+    pub fn review_follow_up(&self, id: String) -> Result<Option<String>> {
+        self.store.lock().review_follow_up(&id)
+    }
+
+    pub fn submit_review_op(
+        &self,
+        op_type: String,
+        dedup_key: String,
+        op_json: String,
+    ) -> Result<()> {
+        let mut op: Value = serde_json::from_str(&op_json)
+            .map_err(|e| SyncError::invalid(format!("Invalid review op JSON: {e}")))?;
+        let Some(obj) = op.as_object_mut() else {
+            return Err(SyncError::invalid("Review op must be a JSON object."));
+        };
+        obj.insert("type".into(), Value::String(op_type.clone()));
+        if !obj.contains_key("opId") {
+            obj.insert(
+                "opId".into(),
+                Value::String(uuid::Uuid::new_v4().to_string()),
+            );
+        }
+        if !obj.contains_key("at") {
+            obj.insert("at".into(), Value::String(now_iso()));
+        }
+        let mut store = self.store.lock();
+        if store.is_sample()? {
+            return Ok(());
+        }
+        if store.pairing()?.is_none() {
+            return Err(SyncError::not_paired());
+        }
+        store.queue_review_op(&op_type, &dedup_key, &op, &now_iso())
+    }
+
     pub fn search(&self, query: String, limit: u32) -> Result<Vec<SearchHit>> {
         let limit = if limit == 0 {
             50

@@ -23,6 +23,11 @@ enum ToolErrorCode: String {
     case filesUnavailable = "files_unavailable"
     case agentNotesAccessDisabled = "agent_notes_access_disabled"
     case agentNotesUnavailable = "agent_notes_unavailable"
+    case reviewDeskAccessDisabled = "review_desk_access_disabled"
+    case reviewDocNotFound = "review_doc_not_found"
+    case reviewFollowUpNotFound = "review_follow_up_not_found"
+    case reviewSubmitDisabled = "review_submit_disabled"
+    case reviewSubmitUnauthorized = "review_submit_unauthorized"
     case screenMemoryUnavailable = "screen_memory_unavailable"
     case screenshotNotFound = "screenshot_not_found"
     case appNotRunning = "app_not_running"
@@ -42,8 +47,14 @@ struct CodedCommandError: LocalizedError, Equatable {
 }
 
 struct ToolResult {
+    struct ImageContent: Equatable, Sendable {
+        var data: String
+        var mimeType: String
+    }
+
     var text: String
     var isError: Bool
+    var images: [ImageContent] = []
 
     static func text(_ text: String) -> ToolResult {
         ToolResult(text: text, isError: false)
@@ -54,10 +65,18 @@ struct ToolResult {
     }
 
     var json: JSONValue {
-        .object([
-            "content": .array([
-                .object(["type": "text", "text": .string(text)]),
-            ]),
+        var blocks: [JSONValue] = [
+            .object(["type": "text", "text": .string(text)]),
+        ]
+        for image in images {
+            blocks.append(.object([
+                "type": "image",
+                "data": .string(image.data),
+                "mimeType": .string(image.mimeType),
+            ]))
+        }
+        return .object([
+            "content": .array(blocks),
             "isError": .bool(isError),
         ])
     }
@@ -66,4 +85,11 @@ struct ToolResult {
 protocol LibraryToolProvider {
     var tools: [ToolDefinition] { get }
     func call(name: String, arguments: JSONValue?) async -> ToolResult
+    func call(name: String, arguments: JSONValue?, client: MCPClientIdentity?) async -> ToolResult
+}
+
+extension LibraryToolProvider {
+    func call(name: String, arguments: JSONValue?, client: MCPClientIdentity?) async -> ToolResult {
+        await call(name: name, arguments: arguments)
+    }
 }

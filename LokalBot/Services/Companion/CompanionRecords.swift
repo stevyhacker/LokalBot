@@ -1,9 +1,11 @@
 import Foundation
 
 enum CompanionRecordKind: String, CaseIterable, Sendable {
-    case manifest, meeting, transcript, day, person, project
+    case manifest, meeting, transcript, day, person, project, reviewDocument, reviewFollowUp
 
-    static let reconciled: [Self] = [.meeting, .transcript, .day, .person, .project]
+    static let reconciled: [Self] = [
+        .meeting, .transcript, .day, .person, .project, .reviewDocument, .reviewFollowUp,
+    ]
 }
 
 struct CompanionRecord: Equatable, Sendable {
@@ -264,4 +266,174 @@ struct CompanionAskResult: Codable, Equatable, Sendable {
     var engineLabel: String
     var location: String
     var answeredAt: String
+}
+
+struct CompanionReviewRect: Codable, Equatable, Sendable {
+    var x: Double
+    var y: Double
+    var width: Double
+    var height: Double
+}
+
+struct CompanionReviewPoint: Codable, Equatable, Sendable {
+    var x: Double
+    var y: Double
+}
+
+struct CompanionReviewStroke: Codable, Equatable, Sendable {
+    var id: String
+    var tool: String
+    var color: String
+    var widthNormalized: Double
+    var points: [CompanionReviewPoint]
+}
+
+struct CompanionReviewTextRange: Codable, Equatable, Sendable {
+    var blockId: String
+    var startOffset: Int
+    var endOffset: Int
+}
+
+struct CompanionReviewAnnotation: Codable, Equatable, Sendable {
+    var id: String
+    var revisionHash: String
+    var pageIndex: Int
+    var kind: String
+    var rect: CompanionReviewRect?
+    var strokes: [CompanionReviewStroke]
+    var pencilKitDataBase64: String?
+    var textRange: CompanionReviewTextRange?
+    var excerpt: String?
+    var typedText: String?
+    var transcribedText: String?
+    var transcriptionAccepted: Bool
+    var createdAt: String
+    var updatedAt: String
+    var sourceDevice: String?
+}
+
+struct CompanionReviewLayoutLine: Codable, Equatable, Sendable {
+    var blockId: String
+    var kind: String
+    var text: String
+    var prefix: String?
+    var indentLevel: Int
+    var startOffset: Int
+    var endOffset: Int
+    var rect: CompanionReviewRect
+    var isBold: Bool
+    var isItalic: Bool
+    var isCode: Bool
+}
+
+struct CompanionReviewPage: Codable, Equatable, Sendable {
+    var pageIndex: Int
+    var widthPoints: Double
+    var heightPoints: Double
+    var marginPoints: Double
+    var plainText: String
+    var lines: [CompanionReviewLayoutLine]
+}
+
+struct CompanionReviewRevision: Codable, Equatable, Sendable {
+    var revisionHash: String
+    var shortHash: String
+    var sourceMarkdown: String
+    var pagePreset: String
+    var laidOutPageCount: Int
+    var truncated: Bool
+    var remainderHash: String?
+    var overOnePageWarning: Bool
+    var createdAt: String
+    var pages: [CompanionReviewPage]
+}
+
+struct CompanionReviewDocumentBody: Codable, Equatable, Sendable {
+    var id: String
+    var title: String
+    var kind: String
+    var status: String
+    var sourceKind: String
+    var sourceId: String
+    var sourceLabel: String
+    var sourceMeetingId: String?
+    var sourceProjectId: String?
+    var projectName: String?
+    var currentRevisionHash: String
+    var createdAt: String
+    var updatedAt: String
+    var revisions: [CompanionReviewRevision]
+    var annotations: [CompanionReviewAnnotation]
+}
+
+struct CompanionReviewFollowUpBody: Codable, Equatable, Sendable {
+    var id: String
+    var sourceKind: String
+    var sourceId: String
+    var sourceHash: String
+    var sourceLabel: String
+    var sourceDocumentId: String?
+    var sourceMeetingId: String?
+    var sourceProjectId: String?
+    var kind: String
+    var title: String
+    var reason: String
+    var excerpt: String
+    var confidence: Double
+    var status: String
+    var note: String?
+    var handedOffTo: String?
+    var updatedAt: String
+}
+
+struct CompanionOpEnvelope: Codable, Equatable, Sendable {
+    var type: String
+    var opId: String?
+}
+
+struct CompanionReviewUpsertAnnotationOp: Codable, Equatable, Sendable {
+    static let typeName = "review.upsertAnnotation"
+    var type: String
+    var opId: String?
+    var documentId: String
+    var revisionHash: String
+    var annotation: CompanionReviewAnnotation
+    var at: String?
+}
+
+struct CompanionReviewDeleteAnnotationOp: Codable, Equatable, Sendable {
+    static let typeName = "review.deleteAnnotation"
+    var type: String
+    var opId: String?
+    var documentId: String
+    var annotationId: String
+    var at: String?
+}
+
+struct CompanionReviewSetStatusOp: Codable, Equatable, Sendable {
+    static let typeName = "review.setStatus"
+    var type: String
+    var opId: String?
+    var documentId: String
+    var status: String
+    var at: String?
+}
+
+struct CompanionReviewUpdateFollowUpOp: Codable, Equatable, Sendable {
+    static let typeName = "review.updateFollowUp"
+    var type: String
+    var opId: String?
+    var followUpId: String
+    var status: String?
+    var note: String?
+    var at: String?
+}
+
+struct CompanionReviewQueueAgentHandoffOp: Codable, Equatable, Sendable {
+    static let typeName = "review.queueAgentHandoff"
+    var type: String
+    var opId: String?
+    var followUpId: String
+    var agent: String
+    var at: String?
 }

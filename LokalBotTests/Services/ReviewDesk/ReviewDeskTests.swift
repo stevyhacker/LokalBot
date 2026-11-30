@@ -1,0 +1,401 @@
+import Foundation
+import PDFKit
+import XCTest
+@testable import LokalBot
+
+final class ReviewDeskTests: XCTestCase {
+    private var root: URL!
+    private var store: ReviewDeskStore!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("review-desk-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        store = ReviewDeskStore(root: root)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: root)
+        store = nil
+        root = nil
+    }
+
+    private func makeFollowUp(
+        sourceKind: ReviewFollowUpSourceKind,
+        sourceID: String,
+        sourceHash: String,
+        sourceLabel: String,
+        kind: ReviewFollowUpKind,
+        title: String,
+        reason: String,
+        excerpt: String,
+        confidence: Double
+    ) -> ReviewFollowUp {
+        let now = Date()
+        return ReviewFollowUp(
+            id: UUID().uuidString.lowercased(),
+            dedupKey: ReviewFollowUp.makeDedupKey(sourceID: sourceID, kind: kind, claim: title),
+            sourceKind: sourceKind,
+            sourceID: sourceID,
+            sourceHash: sourceHash,
+            sourceLabel: sourceLabel,
+            sourceDeepLink: nil,
+            kind: kind,
+            title: title,
+            reason: reason,
+            excerpt: excerpt,
+            confidence: confidence,
+            status: .open,
+            dismissedSourceHash: nil,
+            handedOffTo: nil,
+            handedOffAt: nil,
+            note: nil,
+            createdAt: now,
+            updatedAt: now)
+    }
+
+    func testImmutableHashedRevisionsNeverReflowAnnotationsOntoNewHash() throws {
+        let first = try store.upsertMarkdownDocument(
+            title: "Onboarding plan",
+            markdown: "# Onboarding plan\n\n## Goal\nCut onboarding to three steps.",
+            kind: .plan,
+            sourceKind: .meeting,
+            sourceID: "meeting-1",
+            sourceLabel: "Design review",
+            preset: .a5)
+        XCTAssertTrue(first.isNewDocument)
+        XCTAssertTrue(first.isNewRevision)
+
+        let ink = ReviewAnnotation(
+            documentID: first.document.id,
+            revisionHash: first.revision.revisionHash,
+            pageIndex: 0,
+            kind: .ink,
+            rect: ReviewNormalizedRect(x: 0.2, y: 0.25, width: 0.3, height: 0.08),
+            strokes: [
+                ReviewInkStroke(
+                    tool: .pen,
+                    color: .crimson,
+                    widthNormalized: 0.004,
+                    points: [
+                        ReviewNormalizedPoint(x: 0.2, y: 0.26),
+                        ReviewNormalizedPoint(x: 0.48, y: 0.28),
+                    ])
+            ],
+            excerpt: "Cut onboarding to three steps.",
+            typedText: "Keep behind a feature flag.")
+        _ = try store.upsertAnnotation(ink)
+
+        let regenerated = try store.upsertMarkdownDocument(
+            title: "Onboarding plan",
+            markdown: "# Onboarding plan\n\n## Goal\nCut onboarding to three steps and add pilot telemetry.",
+            kind: .plan,
+            sourceKind: .meeting,
+            sourceID: "meeting-1",
+            sourceLabel: "Design review",
+            preset: .a5)
+        XCTAssertFalse(regenerated.isNewDocument)
+        XCTAssertTrue(regenerated.isNewRevision)
+        XCTAssertEqual(regenerated.document.id, first.document.id)
+        XCTAssertNotEqual(regenerated.revision.revisionHash, first.revision.revisionHash)
+
+        let revisions = try store.allRevisions(documentID: first.document.id)
+        XCTAssertEqual(revisions.count, 2)
+        XCTAssertEqual(try store.annotations(documentID: first.document.id, revisionHash: first.revision.revisionHash).count, 1)
+        XCTAssertEqual(try store.annotations(documentID: first.document.id, revisionHash: regenerated.revision.revisionHash).count, 0)
+
+        let wrongHash = ReviewAnnotation(
+            documentID: first.document.id,
+            revisionHash: "deadbeef0000111122223333444455556666777788889999aaaabbbbccccdddd",
+            pageIndex: 0,
+            kind: .typedNote,
+            typedText: "Should never attach")
+        XCTAssertThrowsError(try store.upsertAnnotation(wrongHash)) { error in
+            guard case ReviewDeskStoreError.revisionNotFound = error else {
+                XCTFail("Expected revisionNotFound, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testOnePagePlanBudgetWarnsOverOnePageAndTruncatesAtTwoPages() {
+        let shortPlan = """
+        # Plan: Small change
+
+        ## Goal
+        Keep it on a single page.
+
+        ## Steps
+        1. Add setting toggle.
+        2. Run unit tests.
+        """
+        let shortLayout = ReviewDeskPaginator.paginateMarkdown(
+            shortPlan,
+            fallbackTitle: "Short",
+            preset: .a5,
+            enforcePlanBudget: true)
+        XCTAssertEqual(shortLayout.pages.count, 1)
+        XCTAssertFalse(shortLayout.overOnePageWarning)
+        XCTAssertFalse(shortLayout.truncated)
+        XCTAssertNil(shortLayout.remainderHash)
+
+        let mediumParagraphs = (1...24).map { idx in
+            "## Step \(idx)\nVerify migration boundary \(idx) with deterministic assertions across local SQLite records and sync payloads."
+        }.joined(separator: "\n\n")
+        let mediumLayout = ReviewDeskPaginator.paginateMarkdown(
+            "# Plan: Medium\n\n\(mediumParagraphs)",
+            fallbackTitle: "Medium",
+            preset: .a5,
+            enforcePlanBudget: true)
+        XCTAssertTrue(mediumLayout.overOnePageWarning)
+        XCTAssertLessThanOrEqual(mediumLayout.pages.count, 2)
+
+        let hugeParagraphs = (1...90).map { idx in
+            "## Section \(idx)\nLong detailed implementation step number \(idx) describing data retention, schema validation, rollback verification, and error handling across local storage."
+        }.joined(separator: "\n\n")
+        let longLayout = ReviewDeskPaginator.paginateMarkdown(
+            "# Plan: Oversized\n\n\(hugeParagraphs)",
+            fallbackTitle: "Oversized",
+            preset: .a5,
+            enforcePlanBudget: true)
+        XCTAssertTrue(longLayout.overOnePageWarning)
+        XCTAssertTrue(longLayout.truncated)
+        XCTAssertEqual(longLayout.pages.count, 2)
+        XCTAssertGreaterThan(longLayout.laidOutPageCount, 2)
+        XCTAssertNotNil(longLayout.remainderHash)
+        XCTAssertTrue(longLayout.pages[1].plainText.contains("truncated (remainder"))
+    }
+
+    func testPDFExportLayeredAndFlattenedAndManualAnnotatedImportMatchesHash() throws {
+        let outcome = try store.upsertMarkdownDocument(
+            title: "Pricing rollout",
+            markdown: "# Pricing rollout\n\n## Goal\nKeep three tiers and 15% annual discount.\n\n## Steps\n1. Update legal copy.\n2. Publish new table.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/pricing.md",
+            sourceLabel: "pricing.md",
+            preset: .a5)
+
+        let ink = ReviewAnnotation(
+            documentID: outcome.document.id,
+            revisionHash: outcome.revision.revisionHash,
+            pageIndex: 0,
+            kind: .ink,
+            rect: ReviewNormalizedRect(x: 0.18, y: 0.22, width: 0.35, height: 0.06),
+            strokes: [
+                ReviewInkStroke(
+                    tool: .pen,
+                    color: .cobalt,
+                    widthNormalized: 0.004,
+                    points: [
+                        ReviewNormalizedPoint(x: 0.18, y: 0.24),
+                        ReviewNormalizedPoint(x: 0.50, y: 0.26),
+                    ])
+            ],
+            typedText: "Double-check enterprise tier cap.")
+        _ = try store.upsertAnnotation(ink)
+        let saved = try store.annotations(documentID: outcome.document.id, revisionHash: outcome.revision.revisionHash)
+
+        let flattenedData = try ReviewDeskPageRenderer.exportPDF(
+            document: outcome.document,
+            revision: outcome.revision,
+            annotations: saved,
+            preset: .a5,
+            style: .screen,
+            inkMode: .flattened)
+        let flattenedDoc = try XCTUnwrap(PDFDocument(data: flattenedData))
+        XCTAssertEqual(flattenedDoc.pageCount, outcome.revision.pages.count)
+        let subject = flattenedDoc.documentAttributes?[PDFDocumentAttribute.subjectAttribute] as? String
+        XCTAssertEqual(subject, "\(ReviewDeskPageRenderer.hashAttributePrefix)\(outcome.revision.revisionHash)")
+
+        let exportFolder = root.appendingPathComponent("eink-export", isDirectory: true)
+        let layeredURL = try ReviewDeskPageRenderer.exportPDFToFolder(
+            document: outcome.document,
+            revision: outcome.revision,
+            annotations: saved,
+            preset: .eink10,
+            style: .einkPrint,
+            inkMode: .layered,
+            folderURL: exportFolder)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: layeredURL.path))
+        XCTAssertTrue(layeredURL.lastPathComponent.contains(outcome.revision.shortHash))
+
+        let known = try store.allRevisionsAcrossLibrary()
+        let imported = try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
+            url: layeredURL,
+            knownRevisions: known)
+        XCTAssertEqual(imported.documentID, outcome.document.id)
+        XCTAssertEqual(imported.revisionHash, outcome.revision.revisionHash)
+        XCTAssertFalse(imported.importedAnnotations.isEmpty)
+        XCTAssertTrue(imported.importedAnnotations.allSatisfy { $0.revisionHash == outcome.revision.revisionHash })
+
+        let droppedPDFOutcome = try store.upsertPDFDocument(
+            title: "Dropped PDF",
+            pdfData: flattenedData,
+            sourceID: layeredURL.path,
+            sourceLabel: "dropped.pdf")
+        XCTAssertEqual(droppedPDFOutcome.document.kind, .file)
+        XCTAssertGreaterThan(droppedPDFOutcome.revision.pages.count, 0)
+
+        let unmatchedURL = root.appendingPathComponent("stranger.pdf")
+        let strangerPDF = PDFDocument()
+        let blankPage = PDFPage()
+        strangerPDF.insert(blankPage, at: 0)
+        strangerPDF.write(to: unmatchedURL)
+        XCTAssertThrowsError(
+            try ReviewDeskPageRenderer.extractAnnotatedPDFImport(url: unmatchedURL, knownRevisions: known)
+        ) { error in
+            guard case ReviewPDFError.revisionHashNotMatched = error else {
+                XCTFail("Expected revisionHashNotMatched, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testFeedbackBundleFormatsMarkdownAndRendersPNG() throws {
+        let outcome = try store.upsertMarkdownDocument(
+            title: "Sync architecture",
+            markdown: "# Sync architecture\n\nVerify catch-up cursor moves only on done=true.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude-code:sync",
+            sourceLabel: "Claude Code")
+        let note = ReviewAnnotation(
+            documentID: outcome.document.id,
+            revisionHash: outcome.revision.revisionHash,
+            pageIndex: 0,
+            kind: .typedNote,
+            rect: ReviewNormalizedRect(x: 0.15, y: 0.2, width: 0.4, height: 0.05),
+            excerpt: "Verify catch-up cursor moves only on done=true.",
+            typedText: "Add a regression test for interrupted batches.",
+            sourceDevice: "mac")
+        _ = try store.upsertAnnotation(note)
+
+        let bundle = try ReviewDeskFeedbackFormatter.buildFeedbackBundle(
+            document: outcome.document,
+            revision: outcome.revision,
+            annotations: [note],
+            outputDirectory: root.appendingPathComponent("feedback", isDirectory: true))
+        XCTAssertTrue(bundle.markdown.contains("Sync architecture"))
+        XCTAssertTrue(bundle.markdown.contains(outcome.revision.shortHash))
+        XCTAssertTrue(bundle.markdown.contains("Add a regression test for interrupted batches."))
+        XCTAssertEqual(bundle.pageImages.count, 1)
+        XCTAssertEqual(Array(bundle.pageImages[0].pngData.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+    }
+
+    func testFollowUpScannerDeduplicatesRespectsDismissalCapsAtTenAndGuardsModelPass() async throws {
+        let lightweightSettings = ModelStackPreset.lightweight.patch.applying(to: AppSettings())
+        XCTAssertEqual(
+            ReviewDeskFollowUpScanner.shouldSkipModelPass(
+                settings: lightweightSettings,
+                isRecording: false,
+                hasActivePipelineWork: false,
+                isDictating: false,
+                isCotyping: false),
+            "lightweight_preset")
+
+        let balancedSettings = ModelStackPreset.recommended.patch.applying(to: AppSettings())
+        XCTAssertEqual(
+            ReviewDeskFollowUpScanner.shouldSkipModelPass(
+                settings: balancedSettings,
+                isRecording: true,
+                hasActivePipelineWork: false,
+                isDictating: false,
+                isCotyping: false),
+            "recording")
+        XCTAssertEqual(
+            ReviewDeskFollowUpScanner.shouldSkipModelPass(
+                settings: balancedSettings,
+                isRecording: false,
+                hasActivePipelineWork: true,
+                isDictating: false,
+                isCotyping: false),
+            "transcribing_or_processing")
+        XCTAssertEqual(
+            ReviewDeskFollowUpScanner.shouldSkipModelPass(
+                settings: balancedSettings,
+                isRecording: false,
+                hasActivePipelineWork: false,
+                isDictating: true,
+                isCotyping: false),
+            "dictating")
+        XCTAssertEqual(
+            ReviewDeskFollowUpScanner.shouldSkipModelPass(
+                settings: balancedSettings,
+                isRecording: false,
+                hasActivePipelineWork: false,
+                isDictating: false,
+                isCotyping: true),
+            "cotyping")
+
+        let docOutcome = try store.upsertMarkdownDocument(
+            title: "Migration checklist",
+            markdown: """
+            # Migration checklist
+
+            - [ ] Backfill revision hashes
+            - [ ] Verify rollback test fails without fix
+            TODO: verify export folder permissions
+            FIXME: handle empty PDF pages
+            """,
+            kind: .result,
+            sourceKind: .agentResult,
+            sourceID: "codex:mig",
+            sourceLabel: "Codex")
+        let record = try XCTUnwrap(try store.documentRecord(id: docOutcome.document.id))
+        let input = ReviewFollowUpScanInput(
+            documents: [record],
+            annotationsByDocument: [:],
+            agentSessions: [],
+            agentNotes: [])
+
+        var modelCalls = 0
+        let firstScan = try await ReviewDeskFollowUpScanner.scan(
+            input: input,
+            store: store,
+            modelEvaluator: { _ in
+                modelCalls += 1
+                return []
+            },
+            modelSkipReason: "recording")
+        XCTAssertEqual(modelCalls, 0)
+        XCTAssertFalse(firstScan.usedModelPass)
+        XCTAssertGreaterThanOrEqual(firstScan.report.added.count, 2)
+
+        let secondScan = try await ReviewDeskFollowUpScanner.scan(
+            input: input,
+            store: store,
+            modelEvaluator: nil,
+            modelSkipReason: "recording")
+        XCTAssertEqual(secondScan.report.added.count, 0)
+
+        let firstFollowUp = try XCTUnwrap(try store.listFollowUps().first)
+        _ = try store.updateFollowUp(id: firstFollowUp.id, status: .dismissed)
+        let afterDismiss = try await ReviewDeskFollowUpScanner.scan(
+            input: input,
+            store: store,
+            modelEvaluator: nil,
+            modelSkipReason: "recording")
+        XCTAssertEqual(afterDismiss.report.added.count, 0)
+        XCTAssertEqual(try store.followUp(id: firstFollowUp.id)?.status, .dismissed)
+
+        let floodCandidates = (0..<15).map { idx in
+            makeFollowUp(
+                sourceKind: .session,
+                sourceID: "flood-\(idx)",
+                sourceHash: "hash-\(idx)",
+                sourceLabel: "Session \(idx)",
+                kind: .unfinished,
+                title: "Failing test \(idx)",
+                reason: "Test suite reported failure \(idx).",
+                excerpt: "testCase\(idx) failed",
+                confidence: idx == 0 ? 0.5 : 0.88)
+        }
+        let floodReport = try store.upsertFollowUps(
+            floodCandidates,
+            maxNewPerScan: ReviewFollowUp.maxNewItemsPerScan)
+        XCTAssertEqual(floodReport.skippedLowConfidence, 1)
+        XCTAssertEqual(floodReport.added.count, ReviewFollowUp.maxNewItemsPerScan)
+        XCTAssertEqual(floodReport.cappedCount, 4)
+    }
+}

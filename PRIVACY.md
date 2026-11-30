@@ -53,7 +53,11 @@ LokalBot can store the following under its Application Support directory:
   receive, those devices' public keys, and recordings on their way from them
   (unpaired phones and tablets can also record meetings strictly into their own
   private local storage with zero network transmission until you pair; see
-  [Phones and tablets](#phones-and-tablets)); and
+  [Phones and tablets](#phones-and-tablets));
+- when you turn on the experimental **Review Desk** under Settings → General,
+  Review Desk documents, immutable hashed revisions, ink strokes, notes,
+  handwriting transcriptions, detected follow-ups, and a local log of external
+  agent submissions under `review-desk/` in the library; and
 - preferences, diagnostic logs, and encryption keys.
 
 Fresh installs select activity-only day tracking. Visible text and encrypted
@@ -794,8 +798,11 @@ no shared copy is built.
   time and without the raw activity log, which quotes screen text), the
   Timeline (work sessions, apps, time per project, coding-agent sessions, and
   saved moments, with window titles unless you turn them off), people (display
-  names, open work, decisions, and meetings together), and tracked projects
-  (where they stand, actions, decisions, time, and meetings). You can limit the
+  names, open work, decisions, and meetings together), tracked projects
+  (where they stand, actions, decisions, time, and meetings), and, only while
+  both the experimental Review Desk feature and **Share Review Desk** are on,
+  Review Desk documents (laid-out immutable revisions, ink strokes, PencilKit
+  data, notes, and transcriptions) and follow-ups. You can limit the
   copy to the last 30, 90, or 365 days; older records are removed from your
   devices.
 - **What is never shared.** Calendar attendee email addresses, speaker
@@ -830,7 +837,11 @@ no shared copy is built.
   in memory, never on disk, for up to 24 hours or until LokalBot quits, so the
   device can collect it when it reconnects.
 - **Changes from your devices.** A device can mark an action open, done, or
-  deferred. The Mac applies the change as if you made it in Actions.
+  deferred. The Mac applies the change as if you made it in Actions. While
+  Review Desk sharing is on, a paired iPad or iPhone can also send Review Desk
+  annotations (strictly bound to an existing revision hash), document status
+  changes, follow-up notes or dismissals, and queued agent handoffs (which wait
+  on the device until the next sync with your Mac).
 - **Recordings from your devices.** An iPhone, iPad, or Android device running
   the LokalBot companion app can record a meeting right after install, before
   you pair it with a computer, while browsing the sample library, or after
@@ -1046,11 +1057,12 @@ before recording other people.
 
 ## External-agent access
 
-The bundled `lokalbot-cli` and MCP interface are read-only. They refuse library
+The bundled `lokalbot-cli` and MCP interface are read-only by default. They refuse library
 access until you turn on **Allow external agents to read your LokalBot data**
 under Settings → AI agents. It is off by default. Under it is a
 box for each kind of data: **Meetings**, **Screen memory**, **What I shared
-about myself**, **Files**, and **Agent notes**. Agents can read only the kinds you tick, and
+about myself**, **Files**, **Agent notes**, and (when the experimental Review
+Desk is enabled) **Review Desk**. Agents can read only the kinds you tick, and
 ticking one never grants another. The first time you turn the switch on, only
 Meetings is ticked. The last ticked box can't be unticked; turn the switch off
 instead. Turning the switch off removes every read grant, and LokalBot
@@ -1058,7 +1070,7 @@ remembers which boxes were ticked, and the screen history range, in the
 library's `control/agent-read-choices.json` for the next time. Grants made
 with the separate toggles of earlier versions, or through agent setup, stay as
 they were: the switch shows on while any kind is granted, nothing is added on
-upgrade, and Files and Agent notes start unticked.
+upgrade, and Files, Agent notes, and Review Desk start unticked.
 
 Each kind's grant is its own marker file in the library's private `control/`
 folder, which the CLI and MCP server check even while LokalBot is closed. An
@@ -1115,6 +1127,39 @@ another. Results say that a note is an agent's own record, not a verified
 fact. Nothing is returned while **Read coding agent notes** is off, because
 turning it off deletes the saved copy. Searching never changes the agents'
 files.
+
+**Review Desk (Experimental)** is off by default under Settings → General.
+While it is off, LokalBot hides Review Desk from navigation, runs no follow-up
+scans, and exposes no Review Desk records to phones, tablets, or external
+agents.
+
+- **Local storage:** Review Desk documents, immutable hashed revisions, ink
+  strokes, typed notes, Vision handwriting transcriptions, detected follow-ups,
+  and the local log of external-agent submissions live in `review-desk/` inside
+  your LokalBot library on your Mac.
+- **Handwriting transcription and follow-up detection:** Handwriting-to-text
+  runs strictly on-device with Apple Vision on Mac and iPad, keeping your
+  original ink intact. Follow-up detection uses a local rule pass plus an
+  optional local Think pass (skipped on lightweight presets and whenever
+  recording, transcribing, dictating, or cotyping is active); it never sends
+  your Review Desk documents or coding-agent sessions to any cloud model unless
+  you explicitly configured and approved a remote Think origin.
+- **PDF export and import:** Exporting a PDF writes only to the location or
+  optional export folder you choose. Importing an annotated PDF is strictly
+  manual (LokalBot runs no automatic folder watcher) and attaches imported ink
+  only when the PDF carries a matching revision hash.
+- **External-agent reading:** Reading Review Desk documents, annotations
+  (including rendered page images with ink), and follow-ups via `lokalbot-cli`
+  or MCP requires ticking **Review Desk** under **Allow external agents to read
+  your LokalBot data**. It is off by default and grants no other source.
+- **External-agent submissions:** Submitting a plan or result into Review Desk
+  (`submit_review_doc` / `lokalbot-cli review submit`) is controlled by a
+  separate off-by-default toggle and per-agent allowlist stored in
+  `control/review-desk-submit.json` under Settings → AI agents. It is separate
+  from both read access and **Allow external agents to change LokalBot
+  settings**. Every accepted or rejected submission is logged locally with
+  timestamp, agent identifier, document id, and revision hash. External agents
+  cannot dismiss follow-ups or alter existing ink.
 
 `get_briefing` and `lokalbot-cli brief` give an agent one short overview to
 start a session with. With every grant off they still answer, but say only

@@ -33,23 +33,50 @@ enum CompanionOpMatcher {
 final class CompanionOpApplier {
     private let outcomes: OutcomeIndex
     private let meetings: () -> [Meeting]
+    private let reviewDesk: (() -> ReviewDeskController?)?
 
-    init(outcomes: OutcomeIndex, meetings: @escaping () -> [Meeting]) {
+    init(
+        outcomes: OutcomeIndex,
+        meetings: @escaping () -> [Meeting],
+        reviewDesk: (() -> ReviewDeskController?)? = nil
+    ) {
         self.outcomes = outcomes
         self.meetings = meetings
+        self.reviewDesk = reviewDesk
     }
 
     struct Outcome: Equatable {
         var result: CompanionOpResult
         var meetingID: UUID?
+        var isReviewDesk: Bool = false
     }
 
     func apply(_ json: String) -> Outcome {
-        guard let op = try? JSONDecoder().decode(CompanionSetStatusOp.self, from: Data(json.utf8)) else {
+        let data = Data(json.utf8)
+        guard let envelope = try? JSONDecoder().decode(CompanionOpEnvelope.self, from: data) else {
             return Outcome(result: .init(status: .rejected, message: "The change could not be read."))
         }
-        guard op.type == CompanionSetStatusOp.typeName else {
-            return Outcome(result: .init(status: .rejected, message: "This Mac does not support “\(op.type)” changes."))
+        switch envelope.type {
+        case CompanionSetStatusOp.typeName:
+            return applyActionStatus(data)
+        case CompanionReviewUpsertAnnotationOp.typeName:
+            return applyReviewUpsertAnnotation(data)
+        case CompanionReviewDeleteAnnotationOp.typeName:
+            return applyReviewDeleteAnnotation(data)
+        case CompanionReviewSetStatusOp.typeName:
+            return applyReviewSetStatus(data)
+        case CompanionReviewUpdateFollowUpOp.typeName:
+            return applyReviewUpdateFollowUp(data)
+        case CompanionReviewQueueAgentHandoffOp.typeName:
+            return applyReviewQueueAgentHandoff(data)
+        default:
+            return Outcome(result: .init(status: .rejected, message: "This Mac does not support “\(envelope.type)” changes."))
+        }
+    }
+
+    private func applyActionStatus(_ data: Data) -> Outcome {
+        guard let op = try? JSONDecoder().decode(CompanionSetStatusOp.self, from: data) else {
+            return Outcome(result: .init(status: .rejected, message: "The change could not be read."))
         }
         guard let status = OutcomeStatus(rawValue: op.status) else {
             return Outcome(result: .init(status: .rejected, message: "“\(op.status)” is not an action status."))
@@ -84,5 +111,130 @@ final class CompanionOpApplier {
                            meetingID: meetingID)
         }
         return Outcome(result: .init(status: .applied), meetingID: meetingID)
+    }
+
+    private func applyReviewUpsertAnnotation(_ data: Data) -> Outcome {
+        guard let controller = reviewDesk?() else {
+            return Outcome(result: .init(status: .rejected, message: "Review Desk is unavailable on this Mac."), isReviewDesk: true)
+        }
+        guard let op = try? JSONDecoder().decode(CompanionReviewUpsertAnnotationOp.self, from: data) else {
+            return Outcome(result: .init(status: .rejected, message: "The annotation change could not be read."), isReviewDesk: true)
+        }
+        let ann = op.annotation
+        guard ann.revisionHash == op.revisionHash else {
+            return Outcome(result: .init(status: .unmatched, message: "Annotation revision hash did not match."), isReviewDesk: true)
+        }
+        guard (try? controller.store.revision(documentID: op.documentId, revisionHash: op.revisionHash)) != nil else {
+            return Outcome(
+                result: .init(status: .unmatched, message: "That revision no longer exists on your Mac; ink was not moved onto another hash."),
+                isReviewDesk: true)
+        }
+        let mapped = ReviewAnnotation(
+            id: ann.id,
+            documentID: op.documentId,
+            revisionHash: op.revisionHash,
+            pageIndex: ann.pageIndex,
+            kind: ReviewAnnotationKind(rawValue: ann.kind) ?? .ink,
+            rect: ann.rect.map { ReviewNormalizedRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).clamped },
+            strokes: ann.strokes.map { stroke in
+                ReviewInkStroke(
+                    id: stroke.id,
+                    tool: ReviewInkTool(rawValue: stroke.tool) ?? .pen,
+                    color: ReviewInkColor(rawValue: stroke.color) ?? .ink,
+                    widthNormalized: stroke.widthNormalized,
+                    points: stroke.points.map { ReviewNormalizedPoint(x: $0.x, y: $0.y).clamped })
+            },
+            pencilKitDataBase64: ann.pencilKitDataBase64,
+            textRange: ann.textRange.map {
+                ReviewTextRange(blockID: $0.blockId, startOffset: $0.startOffset, endOffset: $0.endOffset)
+            },
+            excerpt: ann.excerpt,
+            typedText: ann.typedText,
+            transcribedText: ann.transcribedText,
+            transcriptionAccepted: ann.transcriptionAccepted,
+            createdAt: parseISO(ann.createdAt) ?? Date(),
+            updatedAt: parseISO(ann.updatedAt) ?? Date(),
+            sourceDevice: ann.sourceDevice ?? "ipad")
+        do {
+            _ = try controller.store.upsertAnnotation(mapped)
+            controller.reload()
+            return Outcome(result: .init(status: .applied), isReviewDesk: true)
+        } catch {
+            return Outcome(result: .init(status: .unmatched, message: error.localizedDescription), isReviewDesk: true)
+        }
+    }
+
+    private func applyReviewDeleteAnnotation(_ data: Data) -> Outcome {
+        guard let controller = reviewDesk?() else {
+            return Outcome(result: .init(status: .rejected, message: "Review Desk is unavailable on this Mac."), isReviewDesk: true)
+        }
+        guard let op = try? JSONDecoder().decode(CompanionReviewDeleteAnnotationOp.self, from: data) else {
+            return Outcome(result: .init(status: .rejected, message: "The delete change could not be read."), isReviewDesk: true)
+        }
+        do {
+            try controller.store.deleteAnnotation(id: op.annotationId)
+            controller.reload()
+            return Outcome(result: .init(status: .applied), isReviewDesk: true)
+        } catch {
+            return Outcome(result: .init(status: .rejected, message: error.localizedDescription), isReviewDesk: true)
+        }
+    }
+
+    private func applyReviewSetStatus(_ data: Data) -> Outcome {
+        guard let controller = reviewDesk?() else {
+            return Outcome(result: .init(status: .rejected, message: "Review Desk is unavailable on this Mac."), isReviewDesk: true)
+        }
+        guard let op = try? JSONDecoder().decode(CompanionReviewSetStatusOp.self, from: data),
+              let status = ReviewDocumentStatus(rawValue: op.status) else {
+            return Outcome(result: .init(status: .rejected, message: "The Review Desk status change could not be read."), isReviewDesk: true)
+        }
+        do {
+            _ = try controller.store.setDocumentStatus(documentID: op.documentId, status: status)
+            controller.reload()
+            return Outcome(result: .init(status: .applied), isReviewDesk: true)
+        } catch {
+            return Outcome(result: .init(status: .unmatched, message: error.localizedDescription), isReviewDesk: true)
+        }
+    }
+
+    private func applyReviewUpdateFollowUp(_ data: Data) -> Outcome {
+        guard let controller = reviewDesk?() else {
+            return Outcome(result: .init(status: .rejected, message: "Review Desk is unavailable on this Mac."), isReviewDesk: true)
+        }
+        guard let op = try? JSONDecoder().decode(CompanionReviewUpdateFollowUpOp.self, from: data) else {
+            return Outcome(result: .init(status: .rejected, message: "The follow-up update could not be read."), isReviewDesk: true)
+        }
+        let status = op.status.flatMap(ReviewFollowUpStatus.init(rawValue:))
+        do {
+            _ = try controller.store.updateFollowUp(
+                id: op.followUpId,
+                status: status,
+                note: op.note != nil ? .some(op.note) : nil)
+            controller.reload()
+            return Outcome(result: .init(status: .applied), isReviewDesk: true)
+        } catch {
+            return Outcome(result: .init(status: .unmatched, message: error.localizedDescription), isReviewDesk: true)
+        }
+    }
+
+    private func applyReviewQueueAgentHandoff(_ data: Data) -> Outcome {
+        guard let controller = reviewDesk?() else {
+            return Outcome(result: .init(status: .rejected, message: "Review Desk is unavailable on this Mac."), isReviewDesk: true)
+        }
+        guard let op = try? JSONDecoder().decode(CompanionReviewQueueAgentHandoffOp.self, from: data),
+              let item = try? controller.store.followUp(id: op.followUpId) else {
+            return Outcome(result: .init(status: .unmatched, message: "That follow-up is no longer on your Mac."), isReviewDesk: true)
+        }
+        let agent: ActionAgentHandoff = op.agent.lowercased().contains("codex") ? .codex : .claudeCode
+        _ = controller.handOffFollowUp(item, to: agent)
+        return Outcome(result: .init(status: .applied), isReviewDesk: true)
+    }
+
+    private func parseISO(_ raw: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: raw) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: raw)
     }
 }

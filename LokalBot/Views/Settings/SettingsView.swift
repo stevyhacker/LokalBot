@@ -218,7 +218,7 @@ struct SettingsView: View {
         case .overview, .models:
             EmptyView()
         case .general:
-            generalSection; updatesSection; aboutSection
+            generalSection; ExperimentalSettingsSection(); updatesSection; aboutSection
         case .recording:
             meetingsSection; processingSection; summarizationSection; LiveRadarSettingsSection(); MetaMuseSettingsSection(); meetingNoteExportSection
         case .dayMemory:
@@ -1024,6 +1024,9 @@ struct SettingsView: View {
     private var agentAccessSection: some View {
         Section("External agents") {
             AgentReadAccessRows(access: app.agentReadAccess, focusedSettingID: app.focusedSettingID)
+            ReviewDeskSubmitSettingsSection(
+                submitAccess: app.reviewDeskSubmitAccess,
+                focusedSettingID: app.focusedSettingID)
             SettingsControlAccessToggleRow(manager: app.settingsControl)
                 .settingTarget("settings.settingsControlAccess", selected: app.focusedSettingID)
             AgentSettingsChangesList(changes: app.agentSettingsChanges)
@@ -1485,6 +1488,10 @@ private struct AgentReadAccessRows: View {
                 }
                 .padding(.leading, 20)
             }
+            box(.reviewDesk, "Review Desk",
+                help: "Read Review Desk plans, results, annotations, transcriptions, rendered ink page images, and open follow-ups.")
+                .accessibilityIdentifier("settings.reviewDeskAccess")
+                .settingTarget("settings.reviewDeskAccess", selected: focusedSettingID)
         }
         ForEach([access.personalContext.lastError, access.files.lastError, access.agentNotes.lastError]
             .compactMap { $0 }, id: \.self) { error in

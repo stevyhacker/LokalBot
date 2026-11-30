@@ -28,8 +28,9 @@ final class CompanionPublisher: @unchecked Sendable {
         var meetingIDs: Set<UUID> = []
         var dayKeys: Set<String> = []
         var connections = false
+        var reviewDesk = false
 
-        var isEmpty: Bool { !full && meetingIDs.isEmpty && dayKeys.isEmpty && !connections }
+        var isEmpty: Bool { !full && meetingIDs.isEmpty && dayKeys.isEmpty && !connections && !reviewDesk }
     }
 
     private let queue = DispatchQueue(label: "me.dotenv.LokalBot.companion-publisher", qos: .utility)
@@ -90,6 +91,21 @@ final class CompanionPublisher: @unchecked Sendable {
 
     func connectionsChanged() {
         queue.async { [self] in enqueue { $0.connections = true } }
+    }
+
+    func reviewDeskChanged() {
+        queue.async { [self] in enqueue { $0.reviewDesk = true } }
+    }
+
+    @discardableResult
+    func republishReviewDeskNow(timeout: TimeInterval = 30) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        queue.async { [self] in
+            pending.reviewDesk = true
+            _ = drain()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + timeout) == .success
     }
 
     func refreshTodayIfActive(window: TimeInterval = 15 * 60) {
@@ -198,6 +214,13 @@ final class CompanionPublisher: @unchecked Sendable {
             publish(people + projects, into: &report)
             withdraw(kind: .person, keeping: Set(people.map(\.key)), into: &report)
             withdraw(kind: .project, keeping: Set(projects.map(\.key)), into: &report)
+        }
+        if work.reviewDesk {
+            let reviewDocs = builder.reviewDocumentRecords()
+            let followUps = builder.reviewFollowUpRecords()
+            publish(reviewDocs + followUps, into: &report)
+            withdraw(kind: .reviewDocument, keeping: Set(reviewDocs.map(\.key)), into: &report)
+            withdraw(kind: .reviewFollowUp, keeping: Set(followUps.map(\.key)), into: &report)
         }
         return report
     }

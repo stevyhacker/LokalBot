@@ -143,6 +143,9 @@ impl HostStore {
                     .and_then(|body| serde_json::from_str::<Value>(&body).ok())
                     .and_then(|body| str_field(&body, "startedAt").map(str::to_owned))
             }
+            crate::records::REVIEW_DOCUMENT | crate::records::REVIEW_FOLLOW_UP => {
+                str_field(body, "updatedAt").map(str::to_owned)
+            }
             _ => None,
         };
         Ok(derived.unwrap_or_else(|| now.to_owned()))

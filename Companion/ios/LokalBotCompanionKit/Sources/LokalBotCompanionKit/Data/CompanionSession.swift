@@ -15,6 +15,7 @@ public final class CompanionSession {
     public private(set) var status: SyncStatus = .unpaired
     public private(set) var pairedMac: PairedMac?
     public private(set) var manifest: Manifest?
+    public private(set) var hasReviewDeskContent = false
     public private(set) var revision = 0
     public private(set) var isSyncing = false
     public private(set) var macUnreachable = false
@@ -68,6 +69,9 @@ public final class CompanionSession {
         status = (try? await store.status()) ?? .unpaired
         pairedMac = try? await store.pairedMac()
         manifest = try? await store.manifest()
+        let reviewDocs = (try? await store.reviewDocuments()) ?? []
+        let reviewFollowUps = (try? await store.reviewFollowUps()) ?? []
+        hasReviewDeskContent = (manifest?.dataClasses.reviewDesk ?? false) || !reviewDocs.isEmpty || !reviewFollowUps.isEmpty
         recordings = (try? await store.recordings()) ?? []
         if status.paired {
             mode = .paired
@@ -171,6 +175,56 @@ public final class CompanionSession {
 
     public func setActionStatus(_ status: ActionStatus, meetingID: String, actionID: String) async throws {
         try await store.setActionStatus(meetingID: meetingID, actionID: actionID, status: status)
+        revision += 1
+        if mode == .paired {
+            Task { await syncNow() }
+        }
+    }
+
+    public func upsertReviewAnnotation(_ annotation: ReviewAnnotation, documentID: String, revisionHash: String) async throws {
+        let op = ReviewUpsertAnnotationOp(documentId: documentID, revisionHash: revisionHash, annotation: annotation)
+        let json = try CompanionJSON.encodeString(op)
+        try await store.submitReviewOp(type: ReviewUpsertAnnotationOp.typeName, dedupKey: "\(documentID):\(annotation.id)", json: json)
+        revision += 1
+        if mode == .paired {
+            Task { await syncNow() }
+        }
+    }
+
+    public func deleteReviewAnnotation(documentID: String, annotationID: String) async throws {
+        let op = ReviewDeleteAnnotationOp(documentId: documentID, annotationId: annotationID)
+        let json = try CompanionJSON.encodeString(op)
+        try await store.submitReviewOp(type: ReviewDeleteAnnotationOp.typeName, dedupKey: "\(documentID):\(annotationID)", json: json)
+        revision += 1
+        if mode == .paired {
+            Task { await syncNow() }
+        }
+    }
+
+    public func setReviewDocumentStatus(_ status: String, documentID: String) async throws {
+        let op = ReviewSetStatusOp(documentId: documentID, status: status)
+        let json = try CompanionJSON.encodeString(op)
+        try await store.submitReviewOp(type: ReviewSetStatusOp.typeName, dedupKey: documentID, json: json)
+        revision += 1
+        if mode == .paired {
+            Task { await syncNow() }
+        }
+    }
+
+    public func updateReviewFollowUp(id: String, status: String? = nil, note: String? = nil) async throws {
+        let op = ReviewUpdateFollowUpOp(followUpId: id, status: status, note: note)
+        let json = try CompanionJSON.encodeString(op)
+        try await store.submitReviewOp(type: ReviewUpdateFollowUpOp.typeName, dedupKey: id, json: json)
+        revision += 1
+        if mode == .paired {
+            Task { await syncNow() }
+        }
+    }
+
+    public func queueFollowUpAgentHandoff(id: String, agent: String) async throws {
+        let op = ReviewQueueAgentHandoffOp(followUpId: id, agent: agent)
+        let json = try CompanionJSON.encodeString(op)
+        try await store.submitReviewOp(type: ReviewQueueAgentHandoffOp.typeName, dedupKey: id, json: json)
         revision += 1
         if mode == .paired {
             Task { await syncNow() }

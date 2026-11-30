@@ -488,6 +488,28 @@ impl ClientStore {
         Ok(())
     }
 
+    pub fn queue_review_op(
+        &mut self,
+        op_type: &str,
+        dedup_key: &str,
+        op: &Value,
+        now: &str,
+    ) -> Result<()> {
+        let op_id = str_field(op, "opId").unwrap_or_default();
+        let scope_key = format!("review:{op_type}");
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0",
+            params![scope_key, dedup_key],
+        )?;
+        tx.execute(
+            "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![op_id, scope_key, dedup_key, op_type, op.to_string(), now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn take_ops_for_sending(&self) -> Result<Vec<QueuedOp>> {
         let mut statement = self.db.prepare("SELECT op_id, body FROM ops ORDER BY id")?;
         let ops = statement
@@ -534,25 +556,27 @@ impl ClientStore {
         let meeting_version = self.version(MEETING, &meeting_id)?.unwrap_or(0) as i64;
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM ops WHERE op_id = ?1", [op_id])?;
-        tx.execute(
-            "DELETE FROM action_overrides WHERE meeting_id = ?1 AND action_id = ?2 AND op_id = ?3",
-            params![meeting_id, action_id, op_id],
-        )?;
-        if result != "applied" {
+        if !meeting_id.starts_with("review:") {
             tx.execute(
-                "INSERT OR REPLACE INTO action_notes \
-                 (meeting_id, action_id, requested_status, result, message, meeting_version, at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    meeting_id,
-                    action_id,
-                    requested,
-                    result,
-                    message,
-                    meeting_version,
-                    now
-                ],
+                "DELETE FROM action_overrides WHERE meeting_id = ?1 AND action_id = ?2 AND op_id = ?3",
+                params![meeting_id, action_id, op_id],
             )?;
+            if result != "applied" {
+                tx.execute(
+                    "INSERT OR REPLACE INTO action_notes \
+                     (meeting_id, action_id, requested_status, result, message, meeting_version, at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        meeting_id,
+                        action_id,
+                        requested,
+                        result,
+                        message,
+                        meeting_version,
+                        now
+                    ],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())

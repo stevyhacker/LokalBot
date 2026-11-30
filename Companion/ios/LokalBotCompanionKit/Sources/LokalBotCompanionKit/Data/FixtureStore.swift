@@ -21,6 +21,7 @@ public actor FixtureStore: CompanionStore {
     private var configuration: Configuration
     private var records: [String: [String: (version: Int, body: RecordBody)]] = [:]
     private var pendingActions: Set<String> = []
+    private var pendingReviewOps: Set<String> = []
     private var queue: [AskRequest] = []
     private var history: [AskExchange] = []
     private var syncStatus: SyncStatus
@@ -136,6 +137,28 @@ public actor FixtureStore: CompanionStore {
         return nil
     }
 
+    public func reviewDocuments() -> [ReviewDocument] {
+        bodies(.reviewDocument)
+            .compactMap { if case .reviewDocument(let doc) = $0 { doc } else { nil } }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    public func reviewDocument(id: String) -> ReviewDocument? {
+        if case .reviewDocument(let doc)? = records[RecordKind.reviewDocument.rawValue]?[id]?.body { return doc }
+        return nil
+    }
+
+    public func reviewFollowUps() -> [ReviewFollowUp] {
+        bodies(.reviewFollowUp)
+            .compactMap { if case .reviewFollowUp(let item) = $0 { item } else { nil } }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    public func reviewFollowUp(id: String) -> ReviewFollowUp? {
+        if case .reviewFollowUp(let item)? = records[RecordKind.reviewFollowUp.rawValue]?[id]?.body { return item }
+        return nil
+    }
+
     private func currentOpenWork(_ person: Person) -> Person {
         var person = person
         person.openWork = person.openWork.filter { actionStatus($0.meetingId, $0.actionId) ?? .open == .open }
@@ -216,6 +239,72 @@ public actor FixtureStore: CompanionStore {
         meeting.actions[index].status = status
         records[RecordKind.meeting.rawValue]?[meetingID] = (version, .meeting(meeting))
         if configuration.keepsChangesPending { pendingActions.insert(Self.actionKey(meetingID, actionID)) }
+    }
+
+    public func submitReviewOp(type: String, dedupKey: String, json: String) throws {
+        switch type {
+        case ReviewUpsertAnnotationOp.typeName:
+            let op = try CompanionJSON.decode(ReviewUpsertAnnotationOp.self, from: json)
+            guard case .reviewDocument(var doc)? = records[RecordKind.reviewDocument.rawValue]?[op.documentId]?.body,
+                  let version = records[RecordKind.reviewDocument.rawValue]?[op.documentId]?.version else {
+                throw CompanionStoreError.failed("Document not found.")
+            }
+            guard doc.revisions.contains(where: { $0.revisionHash == op.revisionHash }) else {
+                throw CompanionStoreError.failed("Revision hash mismatch.")
+            }
+            var annotation = op.annotation
+            annotation.revisionHash = op.revisionHash
+            if let existing = doc.annotations.firstIndex(where: { $0.id == annotation.id }) {
+                doc.annotations[existing] = annotation
+            } else {
+                doc.annotations.append(annotation)
+            }
+            doc.updatedAt = configuration.now()
+            records[RecordKind.reviewDocument.rawValue]?[op.documentId] = (version, .reviewDocument(doc))
+        case ReviewDeleteAnnotationOp.typeName:
+            let op = try CompanionJSON.decode(ReviewDeleteAnnotationOp.self, from: json)
+            guard case .reviewDocument(var doc)? = records[RecordKind.reviewDocument.rawValue]?[op.documentId]?.body,
+                  let version = records[RecordKind.reviewDocument.rawValue]?[op.documentId]?.version else {
+                throw CompanionStoreError.failed("Document not found.")
+            }
+            doc.annotations.removeAll { $0.id == op.annotationId }
+            doc.updatedAt = configuration.now()
+            records[RecordKind.reviewDocument.rawValue]?[op.documentId] = (version, .reviewDocument(doc))
+        case ReviewSetStatusOp.typeName:
+            let op = try CompanionJSON.decode(ReviewSetStatusOp.self, from: json)
+            guard case .reviewDocument(var doc)? = records[RecordKind.reviewDocument.rawValue]?[op.documentId]?.body,
+                  let version = records[RecordKind.reviewDocument.rawValue]?[op.documentId]?.version else {
+                throw CompanionStoreError.failed("Document not found.")
+            }
+            doc.status = op.status
+            doc.updatedAt = configuration.now()
+            records[RecordKind.reviewDocument.rawValue]?[op.documentId] = (version, .reviewDocument(doc))
+        case ReviewUpdateFollowUpOp.typeName:
+            let op = try CompanionJSON.decode(ReviewUpdateFollowUpOp.self, from: json)
+            guard case .reviewFollowUp(var item)? = records[RecordKind.reviewFollowUp.rawValue]?[op.followUpId]?.body,
+                  let version = records[RecordKind.reviewFollowUp.rawValue]?[op.followUpId]?.version else {
+                throw CompanionStoreError.failed("Follow-up not found.")
+            }
+            if let status = op.status { item.status = status }
+            if let note = op.note { item.note = note }
+            item.updatedAt = configuration.now()
+            records[RecordKind.reviewFollowUp.rawValue]?[op.followUpId] = (version, .reviewFollowUp(item))
+        case ReviewQueueAgentHandoffOp.typeName:
+            let op = try CompanionJSON.decode(ReviewQueueAgentHandoffOp.self, from: json)
+            guard case .reviewFollowUp(var item)? = records[RecordKind.reviewFollowUp.rawValue]?[op.followUpId]?.body,
+                  let version = records[RecordKind.reviewFollowUp.rawValue]?[op.followUpId]?.version else {
+                throw CompanionStoreError.failed("Follow-up not found.")
+            }
+            item.handedOffTo = op.agent
+            item.status = "handedOff"
+            item.updatedAt = configuration.now()
+            records[RecordKind.reviewFollowUp.rawValue]?[op.followUpId] = (version, .reviewFollowUp(item))
+        default:
+            throw CompanionStoreError.failed("Unsupported review operation.")
+        }
+        if configuration.keepsChangesPending {
+            pendingReviewOps.insert("\(type):\(dedupKey)")
+        }
     }
 
     private static func actionKey(_ meetingID: String, _ actionID: String) -> String { "\(meetingID)/\(actionID)" }
@@ -300,8 +389,9 @@ public actor FixtureStore: CompanionStore {
         }
         guard configuration.macReachable else { throw CompanionStoreError.unreachable }
         try await Task.sleep(for: .milliseconds(400))
-        let applied = pendingActions.count
+        let applied = pendingActions.count + pendingReviewOps.count
         pendingActions.removeAll()
+        pendingReviewOps.removeAll()
         syncStatus.lastSyncAt = configuration.now()
         syncStatus.pendingOps = 0
         return SyncReport(opsApplied: applied, cursor: syncStatus.cursor, address: syncStatus.lastAddress, finishedAt: configuration.now())
@@ -396,6 +486,7 @@ public actor FixtureStore: CompanionStore {
         }
         records = [:]
         pendingActions = []
+        pendingReviewOps = []
         queue = []
         history = []
         syncStatus = .unpaired
@@ -404,7 +495,7 @@ public actor FixtureStore: CompanionStore {
 
     public func status() -> SyncStatus {
         var status = syncStatus
-        status.pendingOps = pendingActions.count
+        status.pendingOps = pendingActions.count + pendingReviewOps.count
         return status
     }
 

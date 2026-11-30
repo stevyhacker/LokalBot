@@ -90,6 +90,7 @@ struct ProjectDetailScreen: View {
     @Environment(CompanionSession.self) private var session
     @Environment(AppNavigator.self) private var navigator
     @State private var model: ProjectDetailModel
+    @State private var linkedReviewDoc: ReviewDocument?
 
     init(projectID: String) {
         self.projectID = projectID
@@ -105,6 +106,9 @@ struct ProjectDetailScreen: View {
                         Text(project.name).font(LBTokens.Typography.pageTitle).lineLimit(2)
                     }
                     .accessibilityElement(children: .combine)
+                    if session.hasReviewDeskContent, let linkedReviewDoc {
+                        ReviewDeskSourceBadge(document: linkedReviewDoc)
+                    }
                     if let stands = project.whereItStands, !stands.isEmpty {
                         WorkspaceSection("Where It Stands", icon: "text.alignleft") {
                             MarkdownText(stands).padding(.vertical, 6)
@@ -187,6 +191,14 @@ struct ProjectDetailScreen: View {
             }
         }
         .refreshable { await session.syncNow() }
-        .task(id: session.revision) { await model.load(session) }
+        .task(id: session.revision) {
+            await model.load(session)
+            if session.hasReviewDeskContent {
+                let docs = (try? await session.store.reviewDocuments()) ?? []
+                linkedReviewDoc = docs.first { $0.sourceProjectId == projectID || ($0.sourceKind == "project" && $0.sourceId == projectID) }
+            } else {
+                linkedReviewDoc = nil
+            }
+        }
     }
 }

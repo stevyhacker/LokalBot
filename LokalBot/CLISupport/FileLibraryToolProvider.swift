@@ -235,10 +235,131 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             PersonalContextTool.definition,
             FilesSearchTool.definition,
             AgentNotesSearchTool.definition,
+            ToolDefinition(
+                name: "list_review_docs",
+                description: "List Review Desk documents (plans, results, meeting briefs, project notes, dropped files) "
+                    + "with status, revision hash, and note counts.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "kind": [
+                            "type": "string",
+                            "description": "Filter by kind: all, plan, result, meeting, project, file, session.",
+                        ],
+                        "status": [
+                            "type": "string",
+                            "description": "Filter by status: all, ready, reviewed, archived, handedOff.",
+                        ],
+                        "limit": [
+                            "type": "integer",
+                            "description": "Maximum documents to return (default 30, max 100).",
+                        ],
+                    ],
+                ]),
+            ToolDefinition(
+                name: "get_review_doc",
+                description: "Read one Review Desk document, its current or named revision hash, Markdown body, "
+                    + "paginated pages, and revision history.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "id": ["type": "string", "description": "Review Desk document id."],
+                        "revision": ["type": "string", "description": "Optional full or 7-char revision hash."],
+                    ],
+                    "required": ["id"],
+                ]),
+            ToolDefinition(
+                name: "get_review_annotations",
+                description: "Read all typed margin notes, accepted handwriting transcriptions, highlights, anchors "
+                    + "(page, text range, excerpt, revision hash), and rendered PNG page images of the ink for a "
+                    + "Review Desk revision.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "id": ["type": "string", "description": "Review Desk document id."],
+                        "revision": ["type": "string", "description": "Optional full or 7-char revision hash."],
+                        "include_images": [
+                            "type": "boolean",
+                            "description": "Include rendered PNG page images of annotated pages (default true).",
+                        ],
+                    ],
+                    "required": ["id"],
+                ]),
+            ToolDefinition(
+                name: "list_follow_ups",
+                description: "List open (or filtered) follow-ups Review Desk surfaced from plans, results, and "
+                    + "coding-agent sessions, with reason, confidence score, cited excerpt, and source link. "
+                    + "Check open follow-ups at the start of a session on the user's work.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "status": [
+                            "type": "string",
+                            "description": "Filter by status: open (default), dismissed, handed_off, or all.",
+                        ],
+                        "limit": [
+                            "type": "integer",
+                            "description": "Maximum items to return (default 30, max 100).",
+                        ],
+                    ],
+                ]),
+            ToolDefinition(
+                name: "get_follow_up",
+                description: "Read one Review Desk follow-up item in full, including reason, confidence, cited "
+                    + "excerpt, operator note, and source backlink.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "id": ["type": "string", "description": "Follow-up item id."],
+                    ],
+                    "required": ["id"],
+                ]),
+            ToolDefinition(
+                name: "submit_review_doc",
+                description: "Submit a one-page Markdown plan or result to Review Desk for sign-off or review. "
+                    + "Requires the separate per-agent Review Desk submit grant (off by default). Target one A5 "
+                    + "typographic page using headings: # Title, **Goal.**, **Context.**, **Approach.**, "
+                    + "**Risks / open questions.**, **Done when.**. Exceeding one page returns over_one_page; "
+                    + "content past two pages is truncated with a remainder hash. Identical agent + content hash "
+                    + "is idempotent.",
+                inputSchema: [
+                    "type": "object",
+                    "properties": [
+                        "markdown": [
+                            "type": "string",
+                            "description": "Markdown body (optional YAML front matter: title, kind, project, source).",
+                        ],
+                        "kind": [
+                            "type": "string",
+                            "description": "plan (default) or result.",
+                        ],
+                        "title": [
+                            "type": "string",
+                            "description": "Optional title overriding front matter or H1.",
+                        ],
+                        "project": [
+                            "type": "string",
+                            "description": "Optional project name.",
+                        ],
+                        "source_session_id": [
+                            "type": "string",
+                            "description": "Optional coding-agent session identifier.",
+                        ],
+                        "agent_id": [
+                            "type": "string",
+                            "description": "Optional agent identifier when clientInfo was not sent.",
+                        ],
+                    ],
+                    "required": ["markdown"],
+                ]),
         ]
     }
 
     func call(name: String, arguments: JSONValue?) async -> ToolResult {
+        await call(name: name, arguments: arguments, client: nil)
+    }
+
+    func call(name: String, arguments: JSONValue?, client: MCPClientIdentity?) async -> ToolResult {
         if Self.meetingToolNames.contains(name), !gate.isAuthorized() {
             return .error(.accessDisabled, Self.accessDisabledMessage)
         }
@@ -284,6 +405,60 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             return searchFiles(arguments)
         case AgentNotesSearchTool.name:
             return searchAgentNotes(arguments)
+        case "list_review_docs":
+            return ReviewDeskTools.listDocs(
+                root: gate.root,
+                kind: arguments?["kind"]?.stringValue,
+                status: arguments?["status"]?.stringValue,
+                limit: arguments?["limit"]?.intValue ?? 30)
+        case "get_review_doc":
+            guard let id = arguments?["id"]?.stringValue, !id.isEmpty else {
+                return .error(.invalidArguments, "get_review_doc requires an \"id\" string.")
+            }
+            return ReviewDeskTools.getDoc(
+                root: gate.root,
+                id: id,
+                revisionHash: arguments?["revision"]?.stringValue)
+        case "get_review_annotations":
+            guard let id = arguments?["id"]?.stringValue, !id.isEmpty else {
+                return .error(.invalidArguments, "get_review_annotations requires an \"id\" string.")
+            }
+            let includeImages: Bool
+            if case .bool(let flag) = arguments?["include_images"] {
+                includeImages = flag
+            } else {
+                includeImages = true
+            }
+            return ReviewDeskTools.getAnnotations(
+                root: gate.root,
+                id: id,
+                revisionHash: arguments?["revision"]?.stringValue,
+                includeImages: includeImages)
+        case "list_follow_ups":
+            return ReviewDeskTools.listFollowUps(
+                root: gate.root,
+                status: arguments?["status"]?.stringValue ?? "open",
+                limit: arguments?["limit"]?.intValue ?? 30)
+        case "get_follow_up":
+            guard let id = arguments?["id"]?.stringValue, !id.isEmpty else {
+                return .error(.invalidArguments, "get_follow_up requires an \"id\" string.")
+            }
+            return ReviewDeskTools.getFollowUp(root: gate.root, id: id)
+        case "submit_review_doc":
+            guard let markdown = arguments?["markdown"]?.stringValue else {
+                return .error(.invalidArguments, "submit_review_doc requires a \"markdown\" string.")
+            }
+            let agentID = client?.name ?? arguments?["agent_id"]?.stringValue
+            return ReviewDeskTools.submitDoc(
+                root: gate.root,
+                rawAgentID: agentID,
+                agentLabel: client?.name,
+                markdown: markdown,
+                kindRaw: arguments?["kind"]?.stringValue,
+                title: arguments?["title"]?.stringValue,
+                project: arguments?["project"]?.stringValue,
+                sourceSessionID: arguments?["source_session_id"]?.stringValue,
+                now: now())
         case Briefing.toolName:
             return .text(briefing())
         default:

@@ -159,6 +159,9 @@ struct AppSettings: Codable, Equatable {
     var appTheme: AppTheme = .system
     var appLanguage: AppLanguage = .system
     var textSize: AppTextSize = .standard
+    var reviewDeskEnabled: Bool = false
+    var reviewDeskExportFolder: String = ""
+    var reviewDeskExportPreset: ReviewPagePreset = .a5
 
     var transcriptionModel: TranscriptionModelChoice = TranscriptionModelChoice.recommended
     var graniteSpeechModel = GraniteSpeechModelConfiguration.defaultModel
@@ -363,6 +366,7 @@ struct AppSettings: Codable, Equatable {
     var companionShareWindowTitles: Bool = true
     var companionSharePeople: Bool = true
     var companionShareProjects: Bool = true
+    var companionShareReviewDesk: Bool = false
     var companionHistory: CompanionHistoryWindow = .all
     var companionAnswersQuestions: Bool = true
     var companionAcceptsRecordings: Bool = true
@@ -702,6 +706,9 @@ struct AppSettings: Codable, Equatable {
         case appTheme
         case appLanguage
         case textSize
+        case reviewDeskEnabled
+        case reviewDeskExportFolder
+        case reviewDeskExportPreset
         case transcriptionModel
         case funASRNanoModelDirectory
         case remoteTranscriptionBaseURL
@@ -787,6 +794,7 @@ struct AppSettings: Codable, Equatable {
         case companionShareWindowTitles
         case companionSharePeople
         case companionShareProjects
+        case companionShareReviewDesk
         case companionHistory
         case companionAnswersQuestions
         case companionAcceptsRecordings
@@ -904,6 +912,7 @@ struct AppSettings: Codable, Equatable {
         let env = ProcessInfo.processInfo.environment
         if env["LOKALBOT_COTYPING_DEMO"] == "1" { staged.cotypingEnabled = true }
         if env["LOKALBOT_DICTATION_DEMO"] == "1" { staged.dictationEnabled = true }
+        if env["LOKALBOT_REVIEW_DESK_DEMO"] == "1" { staged.reviewDeskEnabled = true }
         return staged
 #else
         return loaded
@@ -937,6 +946,9 @@ struct AppSettings: Codable, Equatable {
         try c.encode(appTheme, forKey: .appTheme)
         try c.encode(appLanguage, forKey: .appLanguage)
         try c.encode(textSize, forKey: .textSize)
+        try c.encode(reviewDeskEnabled, forKey: .reviewDeskEnabled)
+        try c.encode(reviewDeskExportFolder, forKey: .reviewDeskExportFolder)
+        try c.encode(reviewDeskExportPreset, forKey: .reviewDeskExportPreset)
         try c.encode(transcriptionModel, forKey: .transcriptionModel)
         try c.encode(funASRNanoModelDirectory, forKey: .funASRNanoModelDirectory)
         try c.encode(remoteTranscriptionBaseURL, forKey: .remoteTranscriptionBaseURL)
@@ -1028,6 +1040,7 @@ struct AppSettings: Codable, Equatable {
         try c.encode(companionShareWindowTitles, forKey: .companionShareWindowTitles)
         try c.encode(companionSharePeople, forKey: .companionSharePeople)
         try c.encode(companionShareProjects, forKey: .companionShareProjects)
+        try c.encode(companionShareReviewDesk, forKey: .companionShareReviewDesk)
         try c.encode(companionHistory, forKey: .companionHistory)
         try c.encode(companionAnswersQuestions, forKey: .companionAnswersQuestions)
         try c.encode(companionAcceptsRecordings, forKey: .companionAcceptsRecordings)
@@ -1150,6 +1163,9 @@ struct AppSettings: Codable, Equatable {
         appTheme = decode(.appTheme, defaults.appTheme)
         appLanguage = decode(.appLanguage, defaults.appLanguage)
         textSize = decode(.textSize, defaults.textSize)
+        reviewDeskEnabled = decode(.reviewDeskEnabled, defaults.reviewDeskEnabled)
+        reviewDeskExportFolder = decode(.reviewDeskExportFolder, defaults.reviewDeskExportFolder)
+        reviewDeskExportPreset = decode(.reviewDeskExportPreset, defaults.reviewDeskExportPreset)
         transcriptionModel = decode(.transcriptionModel, defaults.transcriptionModel)
         funASRNanoModelDirectory = decode(.funASRNanoModelDirectory, defaults.funASRNanoModelDirectory)
         remoteTranscriptionBaseURL = decode(.remoteTranscriptionBaseURL, defaults.remoteTranscriptionBaseURL)
@@ -1268,6 +1284,7 @@ struct AppSettings: Codable, Equatable {
         companionShareWindowTitles = decode(.companionShareWindowTitles, defaults.companionShareWindowTitles)
         companionSharePeople = decode(.companionSharePeople, defaults.companionSharePeople)
         companionShareProjects = decode(.companionShareProjects, defaults.companionShareProjects)
+        companionShareReviewDesk = decode(.companionShareReviewDesk, defaults.companionShareReviewDesk)
         companionHistory = decode(.companionHistory, defaults.companionHistory)
         companionAnswersQuestions = decode(.companionAnswersQuestions, defaults.companionAnswersQuestions)
         companionAcceptsRecordings = decode(.companionAcceptsRecordings, defaults.companionAcceptsRecordings)

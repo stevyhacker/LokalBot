@@ -13,9 +13,14 @@ public protocol CompanionStore: Sendable {
     func person(id: String) async throws -> Person?
     func projects() async throws -> [Project]
     func project(id: String) async throws -> Project?
+    func reviewDocuments() async throws -> [ReviewDocument]
+    func reviewDocument(id: String) async throws -> ReviewDocument?
+    func reviewFollowUps() async throws -> [ReviewFollowUp]
+    func reviewFollowUp(id: String) async throws -> ReviewFollowUp?
     func search(_ query: String, limit: Int) async throws -> [SearchHit]
 
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws
+    func submitReviewOp(type: String, dedupKey: String, json: String) async throws
 
     func ask(_ request: AskRequest, extraAddresses: [String],
              onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult

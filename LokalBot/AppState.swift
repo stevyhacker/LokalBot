@@ -7,12 +7,13 @@ import CoreGraphics
 final class AppState: ObservableObject {
 
     enum NavSection: Hashable {
-        case today, actions, timeline, meetings, people, projects, ask, agent
+        case today, actions, reviewDesk, timeline, meetings, people, projects, ask, agent
 
         var symbol: String {
             switch self {
             case .today: "sun.max"
             case .actions: "checkmark.circle"
+            case .reviewDesk: "doc.text.magnifyingglass"
             case .timeline: "calendar.day.timeline.left"
             case .meetings: "waveform.circle"
             case .people: "person.2"
@@ -26,6 +27,7 @@ final class AppState: ObservableObject {
             switch captureName.lowercased() {
             case "today": self = .today
             case "actions": self = .actions
+            case "reviewdesk", "review-desk", "review desk", "review": self = .reviewDesk
             case "timeline", "capture": self = .timeline
             case "meetings": self = .meetings
             case "people": self = .people
@@ -293,6 +295,9 @@ final class AppState: ObservableObject {
                 }
                 if Self.companionChanged(from: oldValue, to: settings) {
                     applyCompanionSetting()
+                }
+                if settings.reviewDeskEnabled != oldValue.reviewDeskEnabled {
+                    applyReviewDeskSetting()
                 }
                 let approved = Set(settings.approvedRemoteInferenceOrigins)
                 if !Set(oldValue.approvedRemoteInferenceOrigins).isSubset(of: approved) {
@@ -664,9 +669,25 @@ final class AppState: ObservableObject {
         })
     private(set) lazy var agentNotesAccess = AgentNotesAccessManager(
         gate: AgentNotesAccessGate(root: storage.rootURL))
+    private(set) lazy var reviewDeskAccess = ReviewDeskAccessManager(
+        gate: ReviewDeskAccessGate(root: storage.rootURL),
+        onError: { [weak self] message in self?.lastError = message })
+    private(set) lazy var reviewDeskSubmitAccess = ReviewDeskSubmitAccessManager(
+        gate: ReviewDeskSubmitGate(root: storage.rootURL),
+        onError: { [weak self] message in self?.lastError = message })
+    private(set) lazy var reviewDesk: ReviewDeskController = {
+        let controller = ReviewDeskController(root: storage.rootURL)
+        controller.onError = { [weak self] message in self?.lastError = message }
+        controller.onLibraryChanged = { [weak self] in
+            guard let self else { return }
+            self.companionReviewDeskDidChange()
+            self.scheduleReviewDeskIdleFollowUpScan()
+        }
+        return controller
+    }()
     private(set) lazy var agentReadAccess = AgentReadAccess(
         meetings: agentAccess, screenMemory: screenMemoryAccess, personalContext: personalContextAccess,
-        files: filesAccess, agentNotes: agentNotesAccess, root: storage.rootURL)
+        files: filesAccess, agentNotes: agentNotesAccess, reviewDesk: reviewDeskAccess, root: storage.rootURL)
     private(set) lazy var settingsControl = SettingsControlAccessManager(
         gate: SettingsControlGate(root: storage.rootURL),
         makeHandler: { [weak self] in
@@ -1157,7 +1178,10 @@ final class AppState: ObservableObject {
             root: storage.rootURL,
             activityDatabaseURL: activityStore.databaseURL,
             factory: CompanionServerFactory.live,
-            opApplier: CompanionOpApplier(outcomes: outcomeIndex, meetings: { [weak self] in self?.meetings ?? [] }),
+            opApplier: CompanionOpApplier(
+                outcomes: outcomeIndex,
+                meetings: { [weak self] in self?.meetings ?? [] },
+                reviewDesk: { [weak self] in self?.reviewDesk }),
             askResponder: CompanionAskResponder(dependencies: .init(
                 settings: { [store = settingsStore] in store.current },
                 makeEngine: { [weak self] in
@@ -1515,6 +1539,9 @@ final class AppState: ObservableObject {
         personalContextAccess.start()
         filesAccess.start()
         agentNotesAccess.start()
+        reviewDeskAccess.start()
+        reviewDeskSubmitAccess.start()
+        applyReviewDeskSetting()
         settingsApprovals.announce = { request in RecordingNotifier.shared.settingsApprovalRequested(request) }
         settingsApprovals.withdraw = { request in RecordingNotifier.shared.withdrawSettingsApproval(request.id) }
         settingsControl.start()
@@ -2917,6 +2944,7 @@ final class AppState: ObservableObject {
                 self.refreshDreamMemory()
                 await self.learnAboutPerson(target: target)
                 await self.rollUpReviews(target: target)
+                await self.runOvernightReviewDeskScan(dayKey: target.dayKey)
             },
             onError: { [weak self] message in
                 self?.lastError = message
