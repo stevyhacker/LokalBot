@@ -496,3 +496,254 @@ fn a_project_from_a_meeting_goes_when_that_meeting_changes() {
         .unwrap();
     assert!(read_projects(&library).is_empty());
 }
+
+fn meeting_with_identities(
+    library: &Library,
+    title: &str,
+    days_ago: i64,
+    emails: &[&str],
+    summary: &str,
+    outcomes: MeetingOutcomes,
+) -> Meeting {
+    let started = now() - chrono::Duration::days(days_ago);
+    let mut meeting = library.create_meeting(title, "Zoom", started).unwrap();
+    meeting.ended_at = Some(started + chrono::Duration::seconds(1_800));
+    meeting.calendar_title = Some(title.to_string());
+    meeting.calendar_participant_identities = Some(
+        emails
+            .iter()
+            .enumerate()
+            .filter_map(|(i, email)| {
+                CalendarParticipantIdentity::new(&format!("id-{i}"), None, Some(email))
+            })
+            .collect(),
+    );
+    library.save_meeting(&meeting).unwrap();
+    library.save_summary(&meeting, summary).unwrap();
+    library.save_outcomes(&meeting, &outcomes).unwrap();
+    meeting
+}
+
+#[test]
+fn self_name_and_other_interviews_do_not_leak_into_new_meeting_prep() {
+    let (_dir, library) = library();
+    meeting_with_identities(
+        &library,
+        "Stevan Bogosavljevic and Jacob Tull",
+        3,
+        &["jacobtull@ether.example"],
+        "Discussed Ether interview process, Solidity architecture, and relocating for the new job.",
+        outcomes(
+            vec![
+                action("Prepare to discuss complex Solidity work", "Tuesday"),
+                ActionItem::new(
+                    "Share the two-page Ether info pack",
+                    Some("Them 1"),
+                    None,
+                    None,
+                    3,
+                    Vec::new(),
+                    None,
+                ),
+            ],
+            &["The Seong Yeon call is set for Tuesday."],
+        ),
+    );
+    meeting_with_identities(
+        &library,
+        "15 min chat with Andrew (Stevan Bogosavljević)",
+        60,
+        &["andrew4104@gmail.com"],
+        "Caught up on tooling and fine-tuning models.",
+        outcomes(
+            Vec::new(),
+            &[
+                "The speaker asks if the other person was present during a meeting in Thailand.",
+                "Setting up a Cloud CI action is recommended.",
+            ],
+        ),
+    );
+    meeting_with_identities(
+        &library,
+        "Stevan Bogosavljevic (LokalBot) & Vedran (LAUNCHub)",
+        19,
+        &["vedran@launchub.example"],
+        "Discussed LokalBot growth, Qwen3.5 fine-tune, and independent income.",
+        outcomes(Vec::new(), &[]),
+    );
+    let revision = lokalbot_core::evidence::read_state(library.paths().root())
+        .unwrap()
+        .revision;
+    let project_json = |name: &str, status: &str| {
+        serde_json::json!({
+            "name": name,
+            "status": status,
+            "lastActiveDay": "2033-05-17",
+            "evidence": [],
+            "provenance": {
+                "revision": revision,
+                "sources": [{"kind": "screenDay", "id": "2033-05-17", "dayKey": "2033-05-17"}],
+            }
+        })
+    };
+    write_memory(
+        &library,
+        serde_json::json!([
+            project_json("Ether interview process", "Technical chat Tuesday"),
+            project_json("LokalBot Qwen3.5-4B fine-tune", "v6 scored"),
+            project_json(
+                "LokalBot growth and independent income planning",
+                "No revised plan"
+            ),
+            project_json("Job search and applications", "Other company applications"),
+        ]),
+    );
+
+    let mut with_email = event(
+        "nathan-email",
+        "Nathan Roll and Stevan Bogosavljević — Fourier on Apple Silicon",
+        1_200,
+        900,
+        &[],
+    );
+    with_email.participant_identities =
+        vec![CalendarParticipantIdentity::new("n1", None, Some("nathan@fourier.example")).unwrap()];
+    let evidence = compile_for_user(&with_email, &library, now(), false, &["Stevan".into()], &[]);
+    assert!(!evidence.has_preparation_context());
+    assert!(evidence.related_meetings.is_empty());
+    assert!(evidence.projects.is_empty());
+
+    let without_email = event(
+        "nathan-solo",
+        "Nathan Roll and Stevan Bogosavljević — Fourier on Apple Silicon",
+        1_200,
+        900,
+        &[],
+    );
+    let solo = compile_for_user(
+        &without_email,
+        &library,
+        now(),
+        false,
+        &["Stevan".into()],
+        &[],
+    );
+    assert!(!solo.has_preparation_context());
+    assert!(solo.related_meetings.is_empty());
+    assert!(solo.projects.is_empty());
+}
+
+#[test]
+fn different_company_interviews_stay_isolated_while_same_company_connects() {
+    let (_dir, library) = library();
+    let ether_intro = meeting_with_identities(
+        &library,
+        "Technical Interview",
+        4,
+        &["jacob@ether.example"],
+        "Talked through Ether smart contracts and scheduled Seong Yeon next.",
+        outcomes(
+            vec![action("Prepare Solidity assembly kata", "Tuesday")],
+            &["Next round is with Seong Yeon on Tuesday."],
+        ),
+    );
+    meeting_with_identities(
+        &library,
+        "Technical Interview",
+        2,
+        &["alex@stripe.example"],
+        "Covered distributed payments API design at Stripe.",
+        outcomes(
+            vec![action("Send Stripe architecture writeup", "Friday")],
+            &["Move forward to Stripe systems round."],
+        ),
+    );
+
+    let mut ether_round_2 = event("ether-2", "Technical Interview", 1_200, 3_600, &[]);
+    ether_round_2.participant_identities = vec![
+        CalendarParticipantIdentity::new("s1", None, Some("seongyeon@ether.example")).unwrap(),
+    ];
+    let ether = compile_for_user(
+        &ether_round_2,
+        &library,
+        now(),
+        false,
+        &["Stevan".into()],
+        &[],
+    );
+    assert_eq!(ether.related_meetings.len(), 1);
+    assert_eq!(ether.related_meetings[0].meeting_id, ether_intro.id);
+    assert_eq!(ether.decisions.len(), 1);
+    assert_eq!(
+        ether.decisions[0].text,
+        "Next round is with Seong Yeon on Tuesday."
+    );
+
+    let mut coinbase = event("coinbase-1", "Technical Interview", 1_200, 3_600, &[]);
+    coinbase.participant_identities =
+        vec![CalendarParticipantIdentity::new("m1", None, Some("maya@coinbase.example")).unwrap()];
+    let isolated = compile_for_user(&coinbase, &library, now(), false, &["Stevan".into()], &[]);
+    assert!(!isolated.has_preparation_context());
+}
+
+#[test]
+fn compiler_filters_narrative_non_decisions_deduplicates_and_cleans_owners() {
+    let (_dir, library) = library();
+    let deferred = action("Deferred cleanup task", "Friday");
+    let deferred_id = deferred.id.clone();
+    let prior = meeting_with_identities(
+        &library,
+        "Atlas checkpoint",
+        5,
+        &["ana@atlas.example"],
+        "## TL;DR\n- Confirmed the staged rollout and next steps for Friday.",
+        outcomes(
+            vec![
+                action("**Me:** Share the rollout checklist [04:12]", "tomorrow"),
+                ActionItem::new(
+                    "Send the vendor pricing sheet",
+                    Some("Them 1"),
+                    None,
+                    None,
+                    3,
+                    Vec::new(),
+                    None,
+                ),
+                deferred,
+            ],
+            &[
+                "The speaker asks if the other person was present during a meeting in Thailand.",
+                "The speaker expresses frustration about the review cycle.",
+                "None",
+                "- Keep the **Atlas rollout** staged [02:10]",
+                "Keep the Atlas rollout staged.",
+            ],
+        ),
+    );
+    library
+        .set_action_status(&prior, &deferred_id, ActionStatus::Deferred)
+        .unwrap();
+
+    let mut upcoming = event("atlas-next", "Atlas checkpoint", 1_200, 1_800, &[]);
+    upcoming.participant_identities =
+        vec![CalendarParticipantIdentity::new("a1", None, Some("ana@atlas.example")).unwrap()];
+    let evidence = compile_for_user(&upcoming, &library, now(), false, &["Stevan".into()], &[]);
+
+    let decisions: Vec<&str> = evidence.decisions.iter().map(|d| d.text.as_str()).collect();
+    assert_eq!(decisions, ["Keep the Atlas rollout staged"]);
+    let commitments: Vec<&str> = evidence
+        .commitments
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect();
+    assert_eq!(
+        commitments,
+        [
+            "Share the rollout checklist",
+            "Send the vendor pricing sheet"
+        ]
+    );
+    assert_eq!(evidence.commitments[1].owner, None);
+    assert!(!evidence.fallback_brief().contains("Speaker 1"));
+    assert!(!evidence.prompt_context().contains("Them 1"));
+}

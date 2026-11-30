@@ -291,4 +291,33 @@ final class TodayAgendaTests: XCTestCase {
                        "The template brief only restates the rows")
         XCTAssertTrue(TodayPreparation.showsBrief(generatedByModel: false, rowCount: 0))
     }
+
+    func testPreparationHidesPlaceholderOwnersSurfacesDueAndUsesSummaryRecap() {
+        let prior = recording("Atlas review", start: at(11, dayOffset: -4))
+        let placeholderCommitment = UpcomingMeetingReference(
+            kind: .commitment, text: "Share the two-page brief", meeting: prior, index: 0,
+            owner: "Them 1", due: "Tuesday")
+        let withPlaceholder = UpcomingMeetingEvidence(
+            event: event("review", start: at(11)),
+            relatedMeetings: [.init(meeting: prior, summary: "", participantMatches: 1, relevanceScore: 1)],
+            decisions: [], commitments: [placeholderCommitment], projects: [])
+
+        let commitmentRows = TodayPreparation.primaryRows(withPlaceholder)
+        XCTAssertEqual(commitmentRows.first?.source, "Atlas review")
+        XCTAssertEqual(commitmentRows.first?.due, "Tuesday")
+
+        let recapOnly = UpcomingMeetingEvidence(
+            event: event("review", start: at(11)),
+            relatedMeetings: [.init(
+                meeting: prior,
+                summary: "## TL;DR\n- Agreed to keep the staged launch for Tuesday [03:12].",
+                participantMatches: 1, relevanceScore: 1)],
+            decisions: [], commitments: [], projects: [])
+
+        let recapRows = TodayPreparation.primaryRows(recapOnly)
+        XCTAssertEqual(recapRows.map(\.kind), [.recentMeeting])
+        XCTAssertEqual(recapRows.first?.text, "Agreed to keep the staged launch for Tuesday.")
+        XCTAssertEqual(recapRows.first?.source, "Atlas review")
+        XCTAssertTrue(recapOnly.fallbackBrief.contains("Agreed to keep the staged launch for Tuesday"))
+    }
 }

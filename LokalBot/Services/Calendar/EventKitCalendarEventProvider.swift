@@ -136,6 +136,7 @@ final class EventKitCalendarEventProvider: ObservableObject, CalendarEventProvid
               let title = event.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty
         else { return nil }
         let participants = participantIdentities(from: event)
+        let currentUser = selfIdentities(from: event)
         return CalendarMeetingCandidate(
             provider: "eventkit",
             externalID: occurrenceID(event, start: start),
@@ -146,6 +147,7 @@ final class EventKitCalendarEventProvider: ObservableObject, CalendarEventProvid
             sourceCalendarTitle: event.calendar?.title,
             participantNames: participants.compactMap(\.name),
             participantIdentities: participants,
+            selfIdentities: currentUser,
             agenda: CalendarAgenda.sanitize(event.notes))
     }
 
@@ -169,6 +171,20 @@ final class EventKitCalendarEventProvider: ObservableObject, CalendarEventProvid
                 emailAddress: CalendarParticipantIdentity.emailAddress(
                     from: participant.url))
         } ?? []
+        return CalendarParticipantIdentity.normalized(identities)
+    }
+
+    private static func selfIdentities(from event: EKEvent) -> [CalendarParticipantIdentity] {
+        var participants = event.attendees?.filter(\.isCurrentUser) ?? []
+        if let organizer = event.organizer, organizer.isCurrentUser {
+            participants.append(organizer)
+        }
+        let identities: [CalendarParticipantIdentity] = participants.compactMap { participant in
+            CalendarParticipantIdentity(
+                name: participant.name,
+                emailAddress: CalendarParticipantIdentity.emailAddress(
+                    from: participant.url))
+        }
         return CalendarParticipantIdentity.normalized(identities)
     }
 

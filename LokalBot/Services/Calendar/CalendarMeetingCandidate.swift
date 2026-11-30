@@ -10,6 +10,7 @@ struct CalendarMeetingCandidate: Equatable, Sendable {
     let sourceCalendarTitle: String?
     var participantNames: [String] = []
     var participantIdentities: [CalendarParticipantIdentity] = []
+    var selfIdentities: [CalendarParticipantIdentity] = []
     var agenda: String?
 
     var resolvedParticipantIdentities: [CalendarParticipantIdentity] {
