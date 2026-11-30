@@ -533,6 +533,7 @@ pub(super) struct PreparationRow {
     pub text: String,
     pub source: Option<String>,
     pub source_is_user: bool,
+    pub due: Option<String>,
     pub date: Option<NaiveDate>,
     pub target: Option<Uuid>,
 }
@@ -541,7 +542,19 @@ fn reference_row(reference: &lokalbot_ai::upcoming::UpcomingReference) -> Prepar
     use lokalbot_ai::upcoming::ReferenceKind;
     let owner = reference.owner.as_deref().map(str::trim).unwrap_or("");
     let commitment = reference.kind == ReferenceKind::Commitment;
-    let by_owner = commitment && !owner.is_empty();
+    let usable_owner =
+        commitment && !owner.is_empty() && !lokalbot_core::people::is_placeholder(owner);
+    let source_is_user = commitment && reference.is_for_user;
+    let due = commitment
+        .then(|| {
+            reference
+                .due
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+        })
+        .flatten()
+        .map(str::to_string);
     PreparationRow {
         id: format!("{:?}-{}", reference.kind, reference.id),
         kind: if commitment {
@@ -550,14 +563,15 @@ fn reference_row(reference: &lokalbot_ai::upcoming::UpcomingReference) -> Prepar
             PreparationKind::Decision
         },
         text: reference.text.clone(),
-        source: if by_owner && reference.is_for_user {
+        source: if source_is_user {
             None
-        } else if by_owner {
+        } else if usable_owner {
             Some(owner.to_string())
         } else {
             Some(reference.meeting_title.clone())
         },
-        source_is_user: by_owner && reference.is_for_user,
+        source_is_user,
+        due,
         date: Some(lokalbot_core::time::local_day(reference.meeting_date)),
         target: Some(reference.meeting_id),
     }
@@ -570,6 +584,7 @@ fn project_row(project: &lokalbot_ai::upcoming::UpcomingProject) -> PreparationR
         text: format!("{} — {}", project.name, project.status),
         source: None,
         source_is_user: false,
+        due: None,
         date: lokalbot_core::dream::day_from_key(&project.last_active_day),
         target: None,
     }
@@ -585,12 +600,14 @@ pub(super) fn preparation_rows(evidence: &UpcomingEvidence) -> Vec<PreparationRo
         && evidence.projects.is_empty()
         && let Some(related) = evidence.related_meetings.first()
     {
+        let recap = recap_line(&related.summary);
         rows.push(PreparationRow {
             id: format!("related-{}", related.meeting_id),
             kind: PreparationKind::RecentMeeting,
-            text: related.title.clone(),
-            source: None,
+            text: recap.clone().unwrap_or_else(|| related.title.clone()),
+            source: recap.map(|_| related.title.clone()),
             source_is_user: false,
+            due: None,
             date: Some(lokalbot_core::time::local_day(related.started_at)),
             target: Some(related.meeting_id),
         });
@@ -1181,6 +1198,34 @@ mod tests {
             "the template brief only restates the rows"
         );
         assert!(shows_brief(false, 0));
+    }
+
+    #[test]
+    fn preparation_hides_placeholder_owners_surfaces_due_and_uses_summary_recap() {
+        let mut with_placeholder = evidence();
+        let mut commitment = reference_of(
+            ReferenceKind::Commitment,
+            "Share the two-page brief",
+            Some("Them 1"),
+            false,
+        );
+        commitment.due = Some("Tuesday".into());
+        with_placeholder.commitments = vec![commitment];
+
+        let rows = preparation_rows(&with_placeholder);
+        assert_eq!(rows[0].source.as_deref(), Some("Design review"));
+        assert_eq!(rows[0].due.as_deref(), Some("Tuesday"));
+
+        let mut recap_only = evidence();
+        recap_only.related_meetings[0].summary =
+            "## TL;DR\n- Agreed to keep the staged launch for Tuesday [03:12].".into();
+        let recap_rows = preparation_rows(&recap_only);
+        assert_eq!(recap_rows[0].kind, PreparationKind::RecentMeeting);
+        assert_eq!(
+            recap_rows[0].text,
+            "Agreed to keep the staged launch for Tuesday."
+        );
+        assert_eq!(recap_rows[0].source.as_deref(), Some("Atlas review"));
     }
 
     #[test]

@@ -53,11 +53,18 @@ fn run(shared: Arc<Shared>, models: Models, jobs: Receiver<Job>) {
             break;
         }
         let settings = shared.settings();
-        let evidence = upcoming::compile(
+        let self_names: Vec<String> =
+            lokalbot_core::people::user_full_name(Some(&settings.cotyping_user_name))
+                .into_iter()
+                .collect();
+        let self_addresses = crate::calendar::my_addresses(&settings);
+        let evidence = upcoming::compile_for_user(
             &job.event,
             &shared.library,
             chrono::Utc::now(),
             settings.use_calendar_agenda,
+            &self_names,
+            &self_addresses,
         );
         let signature = evidence.signature();
         let cached = briefs.lock().written.get(&signature).cloned();
