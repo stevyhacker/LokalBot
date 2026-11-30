@@ -347,3 +347,82 @@ fn offline_follow_up_updates_merge_note_and_status() {
     assert_eq!(sent[0]["status"], "dismissed");
     assert_eq!(sent[0]["note"], "Checked on staging");
 }
+
+#[test]
+fn retrying_failed_follow_up_preserves_newer_queued_fields() {
+    let host = Host::empty();
+    let fu = sample_follow_up("fu-1", "2026-10-30T12:00:00.000Z");
+    host.server
+        .publish("reviewFollowUp".into(), "fu-1".into(), fu.to_string())
+        .unwrap();
+
+    let allow = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let allow_in_delegate = allow.clone();
+    host.delegate.on_op(move |_server, _op| {
+        if allow_in_delegate.load(std::sync::atomic::Ordering::SeqCst) {
+            OpOutcome {
+                status: "applied".into(),
+                message: None,
+            }
+        } else {
+            OpOutcome {
+                status: "rejected".into(),
+                message: Some("temporarily blocked".into()),
+            }
+        }
+    });
+
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+
+    phone
+        .client
+        .submit_review_op(
+            "review.updateFollowUp".into(),
+            "fu-1".into(),
+            json!({
+                "opId": "op-fu-old",
+                "followUpId": "fu-1",
+                "status": "dismissed"
+            })
+            .to_string(),
+        )
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    let failed_id = phone.client.failed_review_ops().unwrap()[0].op_id.clone();
+
+    let db_path = phone.dir.path().join("companion.sqlite");
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute(
+        "INSERT INTO ops (op_id, meeting_id, action_id, status, body, sent, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+        rusqlite::params![
+            "op-fu-newer",
+            "review:review.updateFollowUp",
+            "fu-1",
+            "review.updateFollowUp",
+            json!({
+                "type": "review.updateFollowUp",
+                "opId": "op-fu-newer",
+                "followUpId": "fu-1",
+                "note": "Newer note wins",
+                "at": "2026-10-30T12:05:00.000Z"
+            })
+            .to_string(),
+            "2026-10-30T12:05:00.000Z"
+        ],
+    )
+    .unwrap();
+    drop(conn);
+
+    allow.store(true, std::sync::atomic::Ordering::SeqCst);
+    phone.client.retry_failed_review_op(failed_id).unwrap();
+    host.delegate.ops.lock().clear();
+
+    let report = phone.client.sync(vec![]).unwrap();
+    assert_eq!(report.ops_applied, 1);
+    let sent = host.delegate.ops.lock();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["status"], "dismissed");
+    assert_eq!(sent[0]["note"], "Newer note wins");
+}

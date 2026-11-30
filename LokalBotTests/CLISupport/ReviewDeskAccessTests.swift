@@ -239,4 +239,89 @@ final class ReviewDeskAccessTests: XCTestCase {
         XCTAssertFalse(readGate.isEnabled)
         XCTAssertFalse(submitGate.isEnabled)
     }
+
+    func testFeatureStateDisabledBlocksReadsAndSubmitsEvenWhenControlFilesRemainEnabled() async throws {
+        try readGate.enable()
+        try submitGate.setEnabled(true)
+        try submitGate.setAgentGrant(id: "claude-code", label: "Claude Code", allowed: true)
+        let outcome = try store.upsertMarkdownDocument(
+            title: "Gated Plan",
+            markdown: "# Gated Plan\n\nSecret content.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude-code:gated",
+            sourceLabel: "Claude Code")
+
+        try ReviewDeskFeatureState(root: root).setEnabled(false)
+        XCTAssertTrue(readGate.hasAccessMarker)
+        XCTAssertTrue(submitGate.loadPolicy().enabled)
+        XCTAssertFalse(readGate.isEnabled)
+        XCTAssertFalse(submitGate.isEnabled)
+
+        let blockedRead = ReviewDeskTools.getDoc(root: root, id: outcome.document.id)
+        XCTAssertTrue(blockedRead.isError)
+        XCTAssertTrue(blockedRead.text.contains("review_desk_access_disabled"))
+
+        let blockedSubmit = ReviewDeskTools.submitDoc(
+            root: root,
+            rawAgentID: "claude-code",
+            markdown: "# Blocked\n\nBody.")
+        XCTAssertTrue(blockedSubmit.isError)
+        XCTAssertTrue(blockedSubmit.text.contains("review_submit_disabled"))
+
+        try ReviewDeskFeatureState(root: root).setEnabled(true)
+        let disabledProvider = FileLibraryToolProvider(
+            gate: AgentAccessGate(root: root),
+            reviewDeskEnabled: { false },
+            ask: { _ in .text("unused") })
+        let providerRead = await disabledProvider.call(
+            name: "get_review_doc",
+            arguments: .object(["id": .string(outcome.document.id)]))
+        XCTAssertTrue(providerRead.isError)
+        XCTAssertTrue(providerRead.text.contains("review_desk_access_disabled"))
+
+        let providerSubmit = await disabledProvider.call(
+            name: "submit_review_doc",
+            arguments: .object([
+                "kind": .string("plan"),
+                "title": .string("Blocked"),
+                "markdown": .string("# Blocked\n\nBody."),
+            ]),
+            client: MCPClientIdentity(name: "claude-code", version: "1.0"))
+        XCTAssertTrue(providerSubmit.isError)
+        XCTAssertTrue(providerSubmit.text.contains("review_submit_disabled"))
+    }
+
+    @MainActor
+    func testFailedRevocationReportsErrorAndReflectsDiskState() throws {
+        try readGate.enable()
+        try submitGate.setEnabled(true)
+
+        var readErrors: [String] = []
+        var submitErrors: [String] = []
+        let readManager = ReviewDeskAccessManager(
+            gate: readGate,
+            featureEnabled: { false },
+            onError: { readErrors.append($0) })
+        let submitManager = ReviewDeskSubmitAccessManager(
+            gate: submitGate,
+            featureEnabled: { false },
+            onError: { submitErrors.append($0) })
+        submitManager.reload()
+
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: readGate.accessMarkerURL.path)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: submitGate.policyURL.path)
+        defer {
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: readGate.accessMarkerURL.path)
+            try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: submitGate.policyURL.path)
+        }
+
+        readManager.setEnabled(false)
+        submitManager.setEnabled(false)
+
+        XCTAssertFalse(readErrors.isEmpty)
+        XCTAssertFalse(submitErrors.isEmpty)
+        XCTAssertTrue(readManager.isEnabled)
+        XCTAssertTrue(submitManager.isEnabled)
+    }
 }

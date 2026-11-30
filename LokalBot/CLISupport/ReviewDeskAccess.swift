@@ -5,6 +5,81 @@ struct MCPClientIdentity: Equatable, Hashable, Sendable {
     var version: String?
 }
 
+struct ReviewDeskFeatureState: Sendable {
+    static let fileName = "review-desk-feature.json"
+    static let settingsKey = "lokalbotv3.settings"
+
+    private struct FeaturePayload: Codable {
+        var enabled: Bool
+    }
+
+    private struct SettingsFlagPayload: Decodable {
+        var reviewDeskEnabled: Bool?
+    }
+
+    var root: URL
+
+    init(root: URL = SessionLookup.storageRootURL) {
+        self.root = root
+    }
+
+    var controlDirectory: URL { root.appendingPathComponent("control", isDirectory: true) }
+    var stateURL: URL { controlDirectory.appendingPathComponent(Self.fileName) }
+
+    func setEnabled(_ enabled: Bool) throws {
+        try FileManager.default.createDirectory(
+            at: controlDirectory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: controlDirectory.path)
+        let data = try JSONEncoder().encode(FeaturePayload(enabled: enabled))
+        try data.write(to: stateURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stateURL.path)
+    }
+
+    static func isEnabled(
+        root: URL,
+        defaults: UserDefaults? = nil
+    ) -> Bool {
+        if let explicit = readStateFile(root: root), !explicit {
+            return false
+        }
+        let resolvedDefaults: UserDefaults?
+        if let defaults {
+            resolvedDefaults = defaults
+        } else if root.standardizedFileURL == SessionLookup.storageRootURL.standardizedFileURL {
+            if let suite = UITestRuntime.defaultsSuiteName {
+                resolvedDefaults = UserDefaults(suiteName: suite)
+            } else {
+                resolvedDefaults = UserDefaults(suiteName: AppIdentifiers.bundleID)
+            }
+        } else {
+            resolvedDefaults = nil
+        }
+        if let resolvedDefaults {
+            guard let data = resolvedDefaults.data(forKey: settingsKey),
+                  let decoded = try? JSONDecoder().decode(SettingsFlagPayload.self, from: data) else {
+                return false
+            }
+            return decoded.reviewDeskEnabled == true
+        }
+        return readStateFile(root: root) ?? true
+    }
+
+    private static func readStateFile(root: URL) -> Bool? {
+        let url = root.appendingPathComponent("control", isDirectory: true)
+            .appendingPathComponent(fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return nil
+        }
+        guard let data = try? Data(contentsOf: url),
+              let payload = try? JSONDecoder().decode(FeaturePayload.self, from: data) else {
+            return false
+        }
+        return payload.enabled
+    }
+}
+
 struct ReviewDeskAccessGate: Sendable {
     static let markerName = "review-desk-access-enabled"
 
@@ -17,8 +92,12 @@ struct ReviewDeskAccessGate: Sendable {
     var controlDirectory: URL { root.appendingPathComponent("control", isDirectory: true) }
     var accessMarkerURL: URL { controlDirectory.appendingPathComponent(Self.markerName) }
 
-    var isEnabled: Bool {
+    var hasAccessMarker: Bool {
         FileManager.default.fileExists(atPath: accessMarkerURL.path)
+    }
+
+    var isEnabled: Bool {
+        ReviewDeskFeatureState.isEnabled(root: root) && hasAccessMarker
     }
 
     func enable() throws {
@@ -31,8 +110,9 @@ struct ReviewDeskAccessGate: Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accessMarkerURL.path)
     }
 
-    func disable() {
-        try? FileManager.default.removeItem(at: accessMarkerURL)
+    func disable() throws {
+        guard FileManager.default.fileExists(atPath: accessMarkerURL.path) else { return }
+        try FileManager.default.removeItem(at: accessMarkerURL)
     }
 }
 
@@ -88,7 +168,9 @@ struct ReviewDeskSubmitGate: Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: policyURL.path)
     }
 
-    var isEnabled: Bool { loadPolicy().enabled }
+    var isEnabled: Bool {
+        ReviewDeskFeatureState.isEnabled(root: root) && loadPolicy().enabled
+    }
 
     func setEnabled(_ enabled: Bool) throws {
         var policy = loadPolicy()
@@ -126,7 +208,15 @@ struct ReviewDeskSubmitGate: Sendable {
         try savePolicy(policy)
     }
 
-    func authorize(rawAgentID: String?, displayLabel: String? = nil, now: Date = Date()) -> ReviewDeskSubmitAuthResult {
+    func authorize(
+        rawAgentID: String?,
+        displayLabel: String? = nil,
+        featureEnabled: Bool? = nil,
+        now: Date = Date()
+    ) -> ReviewDeskSubmitAuthResult {
+        guard featureEnabled ?? ReviewDeskFeatureState.isEnabled(root: root) else {
+            return .disabled
+        }
         var policy = loadPolicy()
         guard policy.enabled else { return .disabled }
         let normalized = Self.normalizeAgentID(rawAgentID ?? "")
@@ -204,10 +294,11 @@ enum ReviewDeskTools {
         root: URL,
         kind: String? = nil,
         status: String? = nil,
-        limit: Int = 30
+        limit: Int = 30,
+        featureEnabled: Bool? = nil
     ) -> ToolResult {
         let gate = ReviewDeskAccessGate(root: root)
-        guard gate.isEnabled else {
+        guard featureEnabled ?? ReviewDeskFeatureState.isEnabled(root: root), gate.hasAccessMarker else {
             return .error(.reviewDeskAccessDisabled, readDisabledMessage)
         }
         let kindFilter: ReviewDocumentKind?
@@ -276,10 +367,11 @@ enum ReviewDeskTools {
     static func getDoc(
         root: URL,
         id: String,
-        revisionHash: String? = nil
+        revisionHash: String? = nil,
+        featureEnabled: Bool? = nil
     ) -> ToolResult {
         let gate = ReviewDeskAccessGate(root: root)
-        guard gate.isEnabled else {
+        guard featureEnabled ?? ReviewDeskFeatureState.isEnabled(root: root), gate.hasAccessMarker else {
             return .error(.reviewDeskAccessDisabled, readDisabledMessage)
         }
         let store = ReviewDeskStore(root: root)
@@ -354,10 +446,11 @@ enum ReviewDeskTools {
         id: String,
         revisionHash: String? = nil,
         outputDirectory: URL? = nil,
-        includeImages: Bool = true
+        includeImages: Bool = true,
+        featureEnabled: Bool? = nil
     ) -> ToolResult {
         let gate = ReviewDeskAccessGate(root: root)
-        guard gate.isEnabled else {
+        guard featureEnabled ?? ReviewDeskFeatureState.isEnabled(root: root), gate.hasAccessMarker else {
             return .error(.reviewDeskAccessDisabled, readDisabledMessage)
         }
         let store = ReviewDeskStore(root: root)
@@ -469,10 +562,11 @@ enum ReviewDeskTools {
     static func listFollowUps(
         root: URL,
         status: String? = "open",
-        limit: Int = 30
+        limit: Int = 30,
+        featureEnabled: Bool? = nil
     ) -> ToolResult {
         let gate = ReviewDeskAccessGate(root: root)
-        guard gate.isEnabled else {
+        guard featureEnabled ?? ReviewDeskFeatureState.isEnabled(root: root), gate.hasAccessMarker else {
             return .error(.reviewDeskAccessDisabled, readDisabledMessage)
         }
         let statusFilter: ReviewFollowUpStatus?
@@ -504,9 +598,13 @@ enum ReviewDeskTools {
         }
     }
 
-    static func getFollowUp(root: URL, id: String) -> ToolResult {
+    static func getFollowUp(
+        root: URL,
+        id: String,
+        featureEnabled: Bool? = nil
+    ) -> ToolResult {
         let gate = ReviewDeskAccessGate(root: root)
-        guard gate.isEnabled else {
+        guard featureEnabled ?? ReviewDeskFeatureState.isEnabled(root: root), gate.hasAccessMarker else {
             return .error(.reviewDeskAccessDisabled, readDisabledMessage)
         }
         let store = ReviewDeskStore(root: root)
@@ -529,6 +627,7 @@ enum ReviewDeskTools {
         title: String? = nil,
         project: String? = nil,
         sourceSessionID: String? = nil,
+        featureEnabled: Bool? = nil,
         now: Date = Date()
     ) -> ToolResult {
         let submitGate = ReviewDeskSubmitGate(root: root)
@@ -555,7 +654,11 @@ enum ReviewDeskTools {
             ? title!.trimmingCharacters(in: .whitespacesAndNewlines)
             : ReviewDeskPaginator.inferTitle(from: front, fallback: "Untitled \(resolvedKind.rawValue)")
 
-        let auth = submitGate.authorize(rawAgentID: rawAgentID, displayLabel: agentLabel, now: now)
+        let auth = submitGate.authorize(
+            rawAgentID: rawAgentID,
+            displayLabel: agentLabel,
+            featureEnabled: featureEnabled,
+            now: now)
         switch auth {
         case .disabled:
             let fallbackHash = ReviewDeskPlanTemplate.shortHash(ReviewDeskPlanTemplate.sha256Hex(trimmed))

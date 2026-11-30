@@ -36,6 +36,13 @@ struct ReviewImportedPDFResult: Equatable, Sendable {
 
 enum ReviewDeskPageRenderer {
     static let hashAttributePrefix = "LokalBotReviewHash:"
+    static let reflowedSubjectMarker = "LokalBotReviewReflowed"
+
+    private struct FlattenedNoteEntry {
+        var index: Int
+        var pageNumber: Int
+        var text: String
+    }
 
     static func renderPagePNG(
         revision: ReviewRevision,
@@ -143,7 +150,7 @@ enum ReviewDeskPageRenderer {
             pdfInfo = [
                 kCGPDFContextTitle: document.title,
                 kCGPDFContextCreator: "LokalBot Review Desk",
-                kCGPDFContextSubject: "LokalBot Review Desk (reflowed)",
+                kCGPDFContextSubject: Self.reflowedSubjectMarker,
                 kCGPDFContextKeywords: document.id,
             ]
         } else {
@@ -159,6 +166,8 @@ enum ReviewDeskPageRenderer {
         }
 
         let sourcePDF = pdfSourceData.flatMap { PDFDocument(data: $0) }
+        var globalNoteIndex = 0
+        var collectedNotes: [FlattenedNoteEntry] = []
         for (index, page) in effectiveRevision.pages.enumerated() {
             var box = CGRect(x: 0, y: 0, width: page.widthPoints, height: page.heightPoints)
             let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
@@ -169,6 +178,7 @@ enum ReviewDeskPageRenderer {
             let pageAnnotations = shouldReflow
                 ? []
                 : matchingAnnotations.filter { $0.pageIndex == index }
+            let startNoteIndex = globalNoteIndex
             drawPage(
                 in: ctx,
                 page: page,
@@ -178,8 +188,31 @@ enum ReviewDeskPageRenderer {
                 annotations: pageAnnotations,
                 style: style,
                 includeAnnotations: inkMode == .flattened,
-                pdfDocument: sourcePDF)
+                pdfDocument: sourcePDF,
+                isReflowed: shouldReflow,
+                noteNumberBase: startNoteIndex)
+            if inkMode == .flattened {
+                for ann in pageAnnotations where ann.kind == .typedNote {
+                    globalNoteIndex += 1
+                    if let body = ann.effectiveNoteText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !body.isEmpty {
+                        collectedNotes.append(FlattenedNoteEntry(
+                            index: globalNoteIndex,
+                            pageNumber: index + 1,
+                            text: body))
+                    }
+                }
+            }
             ctx.endPDFPage()
+        }
+        if inkMode == .flattened && !collectedNotes.isEmpty {
+            drawTypedNotesAppendixPages(
+                in: ctx,
+                templatePage: firstPage,
+                documentTitle: document.title,
+                revision: effectiveRevision,
+                notes: collectedNotes,
+                style: style)
         }
         ctx.closePDF()
 
@@ -202,6 +235,12 @@ enum ReviewDeskPageRenderer {
         folderURL: URL,
         pdfSourceData: Data? = nil
     ) throws -> URL {
+        let matchingAnnotations = annotations.filter { $0.revisionHash == revision.revisionHash }
+        let isReflowed = preset != nil
+            && preset != revision.pagePreset
+            && revision.pdfRelativePath == nil
+            && matchingAnnotations.isEmpty
+            && inkMode == .flattened
         let data = try exportPDF(
             document: document,
             revision: revision,
@@ -212,7 +251,10 @@ enum ReviewDeskPageRenderer {
             pdfSourceData: pdfSourceData)
         try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
         let slug = sanitizeFileName(document.title)
-        let fileURL = folderURL.appendingPathComponent("\(slug)-\(revision.shortHash).pdf")
+        let fileName = isReflowed
+            ? "\(slug)-\((preset ?? revision.pagePreset).rawValue)-reflowed.pdf"
+            : "\(slug)-\(revision.shortHash).pdf"
+        let fileURL = folderURL.appendingPathComponent(fileName)
         try data.write(to: fileURL, options: .atomic)
         return fileURL
     }
@@ -339,28 +381,32 @@ enum ReviewDeskPageRenderer {
         pdf: PDFDocument,
         knownRevisions: [(document: ReviewDocument, revision: ReviewRevision)]
     ) -> (ReviewDocument, ReviewRevision, String)? {
-        if let subject = pdf.documentAttributes?[PDFDocumentAttribute.subjectAttribute] as? String,
-           let range = subject.range(of: Self.hashAttributePrefix) {
-            let hash = String(subject[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let keywords = extractKeywords(from: pdf)
-            let documentIDCandidates = keywords.filter { candidate in
-                candidate.caseInsensitiveCompare(hash) != .orderedSame
-                    && !hash.lowercased().hasPrefix(candidate.lowercased())
+        if let subject = pdf.documentAttributes?[PDFDocumentAttribute.subjectAttribute] as? String {
+            if subject.contains(Self.reflowedSubjectMarker) {
+                return nil
             }
-            if !documentIDCandidates.isEmpty {
-                let exactMatches = knownRevisions.filter { pair in
-                    pair.revision.revisionHash == hash && documentIDCandidates.contains(pair.document.id)
+            if let range = subject.range(of: Self.hashAttributePrefix) {
+                let hash = String(subject[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let keywords = extractKeywords(from: pdf)
+                let documentIDCandidates = keywords.filter { candidate in
+                    candidate.caseInsensitiveCompare(hash) != .orderedSame
+                        && !hash.lowercased().hasPrefix(candidate.lowercased())
                 }
-                if exactMatches.count == 1, let hit = exactMatches.first {
+                if !documentIDCandidates.isEmpty {
+                    let exactMatches = knownRevisions.filter { pair in
+                        pair.revision.revisionHash == hash && documentIDCandidates.contains(pair.document.id)
+                    }
+                    if exactMatches.count == 1, let hit = exactMatches.first {
+                        return (hit.document, hit.revision, "pdf-metadata")
+                    }
+                    return nil
+                }
+                let fullHashMatches = knownRevisions.filter { $0.revision.revisionHash == hash }
+                if fullHashMatches.count == 1, let hit = fullHashMatches.first {
                     return (hit.document, hit.revision, "pdf-metadata")
                 }
                 return nil
             }
-            let fullHashMatches = knownRevisions.filter { $0.revision.revisionHash == hash }
-            if fullHashMatches.count == 1, let hit = fullHashMatches.first {
-                return (hit.document, hit.revision, "pdf-metadata")
-            }
-            return nil
         }
 
         let fileStem = url.deletingPathExtension().lastPathComponent.lowercased()
@@ -487,7 +533,9 @@ enum ReviewDeskPageRenderer {
         annotations: [ReviewAnnotation],
         style: ReviewExportStyle,
         includeAnnotations: Bool,
-        pdfDocument: PDFDocument?
+        pdfDocument: PDFDocument?,
+        isReflowed: Bool = false,
+        noteNumberBase: Int = 0
     ) {
         let pageW = page.widthPoints
         let pageH = page.heightPoints
@@ -519,10 +567,16 @@ enum ReviewDeskPageRenderer {
             revision: revision,
             pageNumber: pageNumber,
             totalPages: totalPages,
-            style: style)
+            style: style,
+            isReflowed: isReflowed)
 
         if includeAnnotations {
-            drawAnnotations(in: ctx, page: page, annotations: annotations, style: style)
+            drawAnnotations(
+                in: ctx,
+                page: page,
+                annotations: annotations,
+                style: style,
+                noteNumberBase: noteNumberBase)
         }
         ctx.restoreGState()
     }
@@ -595,7 +649,8 @@ enum ReviewDeskPageRenderer {
         revision: ReviewRevision,
         pageNumber: Int,
         totalPages: Int,
-        style: ReviewExportStyle
+        style: ReviewExportStyle,
+        isReflowed: Bool = false
     ) {
         let pageW = page.widthPoints
         let margin = page.marginPoints
@@ -616,7 +671,9 @@ enum ReviewDeskPageRenderer {
         let footerFont = CTFontCreateWithName("Menlo-Regular" as CFString, 8.0, nil)
         let leftText = "\(pageNumber) / \(totalPages)"
         let rightText: String
-        if let rem = revision.remainderHash {
+        if isReflowed {
+            rightText = "reflowed"
+        } else if let rem = revision.remainderHash {
             rightText = "\(revision.shortHash) · rem \(rem)"
         } else {
             rightText = revision.shortHash
@@ -635,12 +692,12 @@ enum ReviewDeskPageRenderer {
         in ctx: CGContext,
         page: ReviewRenderedPage,
         annotations: [ReviewAnnotation],
-        style: ReviewExportStyle
+        style: ReviewExportStyle,
+        noteNumberBase: Int = 0
     ) {
         let pageW = page.widthPoints
         let pageH = page.heightPoints
-        var noteIndex = 0
-        var noteLegendEntries: [(index: Int, text: String)] = []
+        var noteIndex = noteNumberBase
 
         for ann in annotations {
             switch ann.kind {
@@ -704,68 +761,91 @@ enum ReviewDeskPageRenderer {
                     color: CGColor(red: 1, green: 1, blue: 1, alpha: 1),
                     in: ctx)
                 ctx.restoreGState()
-                if let body = ann.effectiveNoteText?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
-                    noteLegendEntries.append((noteIndex, body))
-                }
             case .importedPDF:
                 break
             }
         }
-
-        if !noteLegendEntries.isEmpty {
-            drawTypedNoteLegend(in: ctx, page: page, entries: noteLegendEntries, style: style)
-        }
     }
 
-    private static func drawTypedNoteLegend(
+    private static func drawTypedNotesAppendixPages(
         in ctx: CGContext,
-        page: ReviewRenderedPage,
-        entries: [(index: Int, text: String)],
+        templatePage: ReviewRenderedPage,
+        documentTitle: String,
+        revision: ReviewRevision,
+        notes: [FlattenedNoteEntry],
         style: ReviewExportStyle
     ) {
-        let margin = page.marginPoints
-        let boxWidth = max(120.0, page.widthPoints - margin * 2.0)
-        let innerPadding = 6.0
-        let textWidth = max(80.0, boxWidth - innerPadding * 2.0)
-        let legendFont = CTFontCreateWithName("Helvetica" as CFString, 7.5, nil)
-        let lineHeight = 10.0
+        let pageW = templatePage.widthPoints
+        let pageH = templatePage.heightPoints
+        let margin = templatePage.marginPoints
+        let textWidth = max(120.0, pageW - margin * 2.0)
+        let headingFont = CTFontCreateWithName("Helvetica-Bold" as CFString, 12.0, nil)
+        let bodyFont = CTFontCreateWithName("Helvetica" as CFString, 9.5, nil)
+        let footerFont = CTFontCreateWithName("Menlo-Regular" as CFString, 8.0, nil)
+        let lineHeight = 13.5
+        let entryGap = 6.0
+        let bottomLimit = margin + 16.0
+        let topStart = pageH - margin - 26.0
 
-        var wrappedLines: [String] = []
-        for entry in entries {
-            let normalized = entry.text
+        var renderedBlocks: [[String]] = []
+        for entry in notes {
+            let cleaned = entry.text
                 .replacingOccurrences(of: "\r\n", with: " ")
                 .replacingOccurrences(of: "\n", with: " ")
-            let prefixed = "[\(entry.index)] \(normalized)"
-            wrappedLines.append(contentsOf: wrapLegendText(prefixed, font: legendFont, maxWidth: textWidth))
+            let text = "[\(entry.index)] (Page \(entry.pageNumber)) \(cleaned)"
+            renderedBlocks.append(wrapLegendText(text, font: bodyFont, maxWidth: textWidth))
         }
-        guard !wrappedLines.isEmpty else { return }
 
-        let boxHeight = Double(wrappedLines.count) * lineHeight + innerPadding * 2.0
-        let boxBottom = margin * 0.62 + 16.0
-        let boxRect = CGRect(x: margin, y: boxBottom, width: boxWidth, height: boxHeight)
-
-        ctx.saveGState()
-        if style == .screen {
-            ctx.setFillColor(red: 0.99, green: 0.98, blue: 0.95, alpha: 0.94)
-            ctx.setStrokeColor(red: 0.08, green: 0.46, blue: 0.46, alpha: 0.45)
-        } else {
-            ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.96)
-            ctx.setStrokeColor(red: 0.25, green: 0.25, blue: 0.25, alpha: 0.8)
+        var pages: [[(line: String, extraGapAfter: Bool)]] = [[]]
+        var cursorY = topStart
+        for block in renderedBlocks {
+            for (idx, line) in block.enumerated() {
+                if cursorY - lineHeight < bottomLimit && !pages[pages.count - 1].isEmpty {
+                    pages.append([])
+                    cursorY = topStart
+                }
+                let isLast = idx == block.count - 1
+                pages[pages.count - 1].append((line, isLast))
+                cursorY -= lineHeight + (isLast ? entryGap : 0.0)
+            }
         }
-        ctx.setLineWidth(0.6)
-        ctx.fill(boxRect)
-        ctx.stroke(boxRect)
 
         let textColor: CGColor = style == .screen
             ? CGColor(red: 0.14, green: 0.14, blue: 0.14, alpha: 1.0)
             : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
+        let mutedColor: CGColor = style == .screen
+            ? CGColor(red: 0.45, green: 0.42, blue: 0.38, alpha: 1.0)
+            : CGColor(red: 0.15, green: 0.15, blue: 0.15, alpha: 1.0)
 
-        var y = boxBottom + boxHeight - innerPadding - lineHeight + 2.0
-        for line in wrappedLines {
-            drawString(line, at: CGPoint(x: margin + innerPadding, y: y), font: legendFont, color: textColor, in: ctx)
-            y -= lineHeight
+        for (appendixIdx, pageLines) in pages.enumerated() {
+            var box = CGRect(x: 0, y: 0, width: pageW, height: pageH)
+            let boxData = Data(bytes: &box, count: MemoryLayout<CGRect>.size)
+            let pageInfo: [CFString: Any] = [kCGPDFContextMediaBox: boxData as CFData]
+            ctx.beginPDFPage(pageInfo as CFDictionary)
+            ctx.saveGState()
+            if style == .screen {
+                ctx.setFillColor(red: 0.980, green: 0.969, blue: 0.941, alpha: 1.0)
+            } else {
+                ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+            }
+            ctx.fill(CGRect(x: 0, y: 0, width: pageW, height: pageH))
+
+            let heading = pages.count > 1
+                ? "Review Notes (\(appendixIdx + 1) / \(pages.count)) — \(documentTitle)"
+                : "Review Notes — \(documentTitle)"
+            drawString(heading, at: CGPoint(x: margin, y: pageH - margin - 6.0), font: headingFont, color: textColor, in: ctx)
+
+            var y = topStart
+            for item in pageLines {
+                drawString(item.line, at: CGPoint(x: margin, y: y), font: bodyFont, color: textColor, in: ctx)
+                y -= lineHeight + (item.extraGapAfter ? entryGap : 0.0)
+            }
+
+            let footerLabel = "Notes \(appendixIdx + 1) / \(pages.count) · \(revision.shortHash)"
+            drawString(footerLabel, at: CGPoint(x: margin, y: margin * 0.62), font: footerFont, color: mutedColor, in: ctx)
+            ctx.restoreGState()
+            ctx.endPDFPage()
         }
-        ctx.restoreGState()
     }
 
     private static func wrapLegendText(_ text: String, font: CTFont, maxWidth: Double) -> [String] {

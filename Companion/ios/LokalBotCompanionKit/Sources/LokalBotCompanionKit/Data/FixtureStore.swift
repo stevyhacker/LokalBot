@@ -319,8 +319,7 @@ public actor FixtureStore: CompanionStore {
     }
 
     public func retryFailedReviewOp(opID: String) throws {
-        guard let index = failedReviewOpItems.firstIndex(where: { $0.opId == opID }) else { return }
-        let failure = failedReviewOpItems.remove(at: index)
+        guard let failure = failedReviewOpItems.first(where: { $0.opId == opID }) else { return }
         try submitReviewOp(type: failure.opType, dedupKey: failure.dedupKey, json: failure.bodyJson)
     }
 

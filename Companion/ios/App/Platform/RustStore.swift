@@ -164,7 +164,13 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     }
 
     func retryFailedReviewOp(opID: String) async throws {
+        let failure = try await read { try $0.failedReviewOps().first { $0.opId == opID } }
         try await read { try $0.retryFailedReviewOp(opId: opID) }
+        if let failure {
+            overlayLock.withLock {
+                optimisticReviewOps.append((failure.opType, failure.bodyJson))
+            }
+        }
     }
 
     func discardFailedReviewOp(opID: String) async throws {

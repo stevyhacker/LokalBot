@@ -684,21 +684,49 @@ impl ClientStore {
         let mut body: Value = serde_json::from_str(&body_raw).map_err(|e| {
             crate::error::SyncError::invalid(format!("Invalid stored review op: {e}"))
         })?;
-        if let Some(obj) = body.as_object_mut() {
-            obj.insert("opId".into(), Value::String(new_op_id.to_owned()));
-            obj.insert("at".into(), Value::String(now.to_owned()));
-        }
         let scope_key = format!("review:{op_type}");
         let tx = self.db.transaction()?;
+        let existing_unsent: Option<String> = tx
+            .query_row(
+                "SELECT body FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0 ORDER BY id DESC LIMIT 1",
+                params![scope_key, dedup_key],
+                |row| row.get(0),
+            )
+            .optional()?;
         tx.execute("DELETE FROM review_op_failures WHERE op_id = ?1", [op_id])?;
-        tx.execute(
-            "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0",
-            params![scope_key, dedup_key],
-        )?;
-        tx.execute(
-            "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![new_op_id, scope_key, dedup_key, op_type, body.to_string(), now],
-        )?;
+        if let Some(newer_raw) = existing_unsent {
+            if op_type == "review.updateFollowUp"
+                && let Ok(Value::Object(newer_obj)) = serde_json::from_str::<Value>(&newer_raw)
+                && let Some(failed_obj) = body.as_object_mut()
+            {
+                for field in ["status", "note"] {
+                    if let Some(newer_val) = newer_obj.get(field)
+                        && !newer_val.is_null()
+                    {
+                        failed_obj.insert(field.into(), newer_val.clone());
+                    }
+                }
+                failed_obj.insert("opId".into(), Value::String(new_op_id.to_owned()));
+                failed_obj.insert("at".into(), Value::String(now.to_owned()));
+                tx.execute(
+                    "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0",
+                    params![scope_key, dedup_key],
+                )?;
+                tx.execute(
+                    "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![new_op_id, scope_key, dedup_key, op_type, body.to_string(), now],
+                )?;
+            }
+        } else {
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("opId".into(), Value::String(new_op_id.to_owned()));
+                obj.insert("at".into(), Value::String(now.to_owned()));
+            }
+            tx.execute(
+                "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![new_op_id, scope_key, dedup_key, op_type, body.to_string(), now],
+            )?;
+        }
         tx.commit()?;
         Ok(true)
     }

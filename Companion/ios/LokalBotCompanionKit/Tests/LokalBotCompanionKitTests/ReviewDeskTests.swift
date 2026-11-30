@@ -190,4 +190,69 @@ struct ReviewDeskTests {
         let doc = try #require(await store.reviewDocument(id: ReviewDeskSampleFixture.demoDocumentID))
         #expect(doc.annotations.contains { $0.id == "ann-failed" })
     }
+
+    @Test func offlineAgentHandoffPreservesHandedOffStatusAcrossSubsequentNoteOnlyEdits() async throws {
+        let store = FixtureStore(
+            envelopes: try ReviewDeskSampleFixture.demoEnvelopes(),
+            configuration: .init(keepsChangesPending: true, pairedStatus: SyncStatus(paired: true, macName: "Mac"), macReachable: false)
+        )
+        let session = await CompanionSession(store: store)
+        await session.start()
+
+        try await session.updateReviewFollowUp(
+            id: ReviewDeskSampleFixture.demoFollowUpID,
+            status: "open",
+            note: nil
+        )
+        try await session.queueFollowUpAgentHandoff(
+            id: ReviewDeskSampleFixture.demoFollowUpID,
+            agent: "claudeCode"
+        )
+        try await session.updateReviewFollowUp(
+            id: ReviewDeskSampleFixture.demoFollowUpID,
+            status: nil,
+            note: "Attach migration rollback check"
+        )
+        let item = try #require(await store.reviewFollowUp(id: ReviewDeskSampleFixture.demoFollowUpID))
+        #expect(item.status == "handedOff")
+        #expect(item.note == "Attach migration rollback check")
+    }
+
+    @Test func retryingInvalidFailedReviewOpRetainsFailure() async throws {
+        let store = FixtureStore(
+            envelopes: try ReviewDeskSampleFixture.demoEnvelopes(),
+            configuration: .init(pairedStatus: SyncStatus(paired: true, macName: "Mac"))
+        )
+        let invalidOp = ReviewUpsertAnnotationOp(
+            opId: "failed-invalid-rev",
+            documentId: ReviewDeskSampleFixture.demoDocumentID,
+            revisionHash: "0000000000000000",
+            annotation: ReviewAnnotation(
+                id: "ann-invalid-rev",
+                revisionHash: "0000000000000000",
+                pageIndex: 0,
+                kind: "typedNote",
+                typedText: "Stale revision"
+            )
+        )
+        let bodyJson = try CompanionJSON.encodeString(invalidOp)
+        await store.recordFailedReviewOp(ReviewOpFailure(
+            opId: "failed-invalid-rev",
+            opType: ReviewUpsertAnnotationOp.typeName,
+            dedupKey: "\(ReviewDeskSampleFixture.demoDocumentID):ann-invalid-rev",
+            bodyJson: bodyJson,
+            result: "unmatched",
+            message: "Revision no longer exists."
+        ))
+
+        let session = await CompanionSession(store: store)
+        await session.start()
+
+        await #expect(throws: CompanionStoreError.self) {
+            try await session.retryFailedReviewOp(opID: "failed-invalid-rev")
+        }
+        let remaining = await store.failedReviewOps()
+        #expect(remaining.count == 1)
+        #expect(remaining.first?.opId == "failed-invalid-rev")
+    }
 }

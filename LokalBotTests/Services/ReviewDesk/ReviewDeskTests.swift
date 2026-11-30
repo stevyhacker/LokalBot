@@ -25,6 +25,7 @@ final class ReviewDeskTests: XCTestCase {
         sourceID: String,
         sourceHash: String,
         sourceLabel: String,
+        sourceDeepLink: String? = nil,
         kind: ReviewFollowUpKind,
         title: String,
         reason: String,
@@ -39,7 +40,7 @@ final class ReviewDeskTests: XCTestCase {
             sourceID: sourceID,
             sourceHash: sourceHash,
             sourceLabel: sourceLabel,
-            sourceDeepLink: nil,
+            sourceDeepLink: sourceDeepLink,
             kind: kind,
             title: title,
             reason: reason,
@@ -481,6 +482,7 @@ final class ReviewDeskTests: XCTestCase {
             sourceID: first.document.id,
             sourceHash: "hash-v1",
             sourceLabel: "Plan A",
+            sourceDeepLink: "lokalbot://review-desk/\(first.document.id)?rev=hash-v1",
             kind: .missed,
             title: "Verify rollback script",
             reason: "Old reason from revision 1",
@@ -495,6 +497,7 @@ final class ReviewDeskTests: XCTestCase {
             sourceID: first.document.id,
             sourceHash: "hash-v2",
             sourceLabel: "Plan A",
+            sourceDeepLink: "lokalbot://review-desk/\(first.document.id)?rev=hash-v2",
             kind: .missed,
             title: "Verify rollback script",
             reason: "New reason from revision 2",
@@ -504,9 +507,25 @@ final class ReviewDeskTests: XCTestCase {
         let refreshed = try XCTUnwrap(try store.followUp(id: storedID))
         XCTAssertEqual(refreshed.status, .open)
         XCTAssertEqual(refreshed.sourceHash, "hash-v2")
+        XCTAssertEqual(refreshed.sourceDeepLink, "lokalbot://review-desk/\(first.document.id)?rev=hash-v2")
         XCTAssertEqual(refreshed.reason, "New reason from revision 2")
         XCTAssertEqual(refreshed.excerpt, "Short rev2 excerpt")
         XCTAssertEqual(refreshed.note, "Keep my note")
+
+        let clearedLinkCandidate = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: first.document.id,
+            sourceHash: "hash-v3",
+            sourceLabel: "Plan A",
+            sourceDeepLink: nil,
+            kind: .missed,
+            title: "Verify rollback script",
+            reason: "Revision 3 reason",
+            excerpt: "Short rev3 excerpt",
+            confidence: 0.89)
+        _ = try store.upsertFollowUps([clearedLinkCandidate])
+        let refreshedV3 = try XCTUnwrap(try store.followUp(id: storedID))
+        XCTAssertNil(refreshedV3.sourceDeepLink)
     }
 
     func testPDFExportIncludesTypedNoteLegendDisambiguatesIdenticalDocsAndPreservesAnnotatedLayout() throws {
@@ -529,13 +548,14 @@ final class ReviewDeskTests: XCTestCase {
             preset: .a5)
         XCTAssertEqual(docA.revision.revisionHash, docB.revision.revisionHash)
 
+        let uniqueNoteText = "Ask Maya for the rollback owner"
         let typedNote = ReviewAnnotation(
             documentID: docB.document.id,
             revisionHash: docB.revision.revisionHash,
             pageIndex: 0,
             kind: .typedNote,
             rect: ReviewNormalizedRect(x: 0.80, y: 0.20, width: 0.05, height: 0.04),
-            typedText: "Confirm the rollback plan")
+            typedText: uniqueNoteText)
         _ = try store.upsertAnnotation(typedNote)
 
         let flattened = try ReviewDeskPageRenderer.exportPDF(
@@ -546,8 +566,13 @@ final class ReviewDeskTests: XCTestCase {
             style: .screen,
             inkMode: .flattened)
         let flattenedPDF = try XCTUnwrap(PDFDocument(data: flattened))
-        let pageText = flattenedPDF.page(at: 0)?.string ?? ""
-        XCTAssertTrue(pageText.contains("Confirm the rollback plan"), pageText)
+        XCTAssertEqual(flattenedPDF.pageCount, 2)
+        let page0Text = flattenedPDF.page(at: 0)?.string ?? ""
+        let appendixText = flattenedPDF.page(at: 1)?.string ?? ""
+        XCTAssertTrue(page0Text.contains("Confirm the rollback plan before rollout."), page0Text)
+        XCTAssertFalse(page0Text.contains(uniqueNoteText), page0Text)
+        XCTAssertTrue(appendixText.contains("Review Notes"), appendixText)
+        XCTAssertTrue(appendixText.contains(uniqueNoteText), appendixText)
         let box = try XCTUnwrap(flattenedPDF.page(at: 0)?.bounds(for: .mediaBox))
         XCTAssertEqual(Double(box.width), ReviewPagePreset.a5.widthPoints, accuracy: 1.0)
 
@@ -565,5 +590,80 @@ final class ReviewDeskTests: XCTestCase {
             knownRevisions: [(docA.document, docA.revision), (docB.document, docB.revision)])
         XCTAssertEqual(imported.documentID, docB.document.id)
         XCTAssertEqual(imported.revisionHash, docB.revision.revisionHash)
+    }
+
+    func testReflowedPDFExportIsRejectedOnImportAndLongNotesPaginateToContinuationPages() throws {
+        let doc = try store.upsertMarkdownDocument(
+            title: "Reflow Check",
+            markdown: "# Reflow Check\n\nParagraph content for export testing.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/reflow.md",
+            sourceLabel: "reflow.md",
+            preset: .a5)
+
+        let exportDir = root.appendingPathComponent("exports", isDirectory: true)
+        let reflowedURL = try ReviewDeskPageRenderer.exportPDFToFolder(
+            document: doc.document,
+            revision: doc.revision,
+            annotations: [],
+            preset: .eink10,
+            style: .einkPrint,
+            inkMode: .flattened,
+            folderURL: exportDir)
+        XCTAssertTrue(reflowedURL.lastPathComponent.hasSuffix("-eink10-reflowed.pdf"), reflowedURL.lastPathComponent)
+        XCTAssertFalse(reflowedURL.lastPathComponent.contains(doc.revision.shortHash))
+
+        let reflowedPDF = try XCTUnwrap(PDFDocument(url: reflowedURL))
+        let reflowedText = reflowedPDF.page(at: 0)?.string ?? ""
+        XCTAssertTrue(reflowedText.contains("reflowed"), reflowedText)
+        XCTAssertFalse(reflowedText.contains(doc.revision.shortHash), reflowedText)
+
+        XCTAssertThrowsError(try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
+            url: reflowedURL,
+            knownRevisions: [(doc.document, doc.revision)]))
+
+        let renamedReflowedURL = exportDir.appendingPathComponent("Reflow-Check-\(doc.revision.shortHash).pdf")
+        try FileManager.default.copyItem(at: reflowedURL, to: renamedReflowedURL)
+        XCTAssertThrowsError(try ReviewDeskPageRenderer.extractAnnotatedPDFImport(
+            url: renamedReflowedURL,
+            knownRevisions: [(doc.document, doc.revision)]))
+
+        let manyNotes = (1...45).map { idx in
+            ReviewAnnotation(
+                documentID: doc.document.id,
+                revisionHash: doc.revision.revisionHash,
+                pageIndex: 0,
+                kind: .typedNote,
+                rect: ReviewNormalizedRect(x: 0.80, y: 0.10, width: 0.04, height: 0.03),
+                typedText: "Overflow note #\(idx) with extra detail to wrap onto appendix pages.")
+        }
+        let multiData = try ReviewDeskPageRenderer.exportPDF(
+            document: doc.document,
+            revision: doc.revision,
+            annotations: manyNotes,
+            preset: .a5,
+            style: .einkPrint,
+            inkMode: .flattened)
+        let multiPDF = try XCTUnwrap(PDFDocument(data: multiData))
+        XCTAssertGreaterThanOrEqual(multiPDF.pageCount, 3)
+        let appendixAllText = (1..<multiPDF.pageCount)
+            .compactMap { multiPDF.page(at: $0)?.string }
+            .joined(separator: "\n")
+        XCTAssertTrue(appendixAllText.contains("Overflow note #1"))
+        XCTAssertTrue(appendixAllText.contains("Overflow note #45"))
+    }
+
+    func testFrontMatterProducesDistinctRevisionHashWithMatchingSourceOffsets() throws {
+        let plain = "# Ship\n\nBody paragraph."
+        let withFrontMatter = "---\ntitle: Ship Plan\n---\n\n# Ship\n\nBody paragraph."
+        let plainPaginated = ReviewDeskPaginator.paginateMarkdown(plain, preset: .a5)
+        let fmPaginated = ReviewDeskPaginator.paginateMarkdown(withFrontMatter, preset: .a5)
+        XCTAssertNotEqual(plainPaginated.revisionHash, fmPaginated.revisionHash)
+
+        let headingLine = try XCTUnwrap(fmPaginated.pages.first?.lines.first { $0.text == "Ship" })
+        let startIdx = withFrontMatter.index(withFrontMatter.startIndex, offsetBy: headingLine.startOffset)
+        let endIdx = withFrontMatter.index(withFrontMatter.startIndex, offsetBy: headingLine.endOffset)
+        XCTAssertEqual(String(withFrontMatter[startIdx..<endIdx]), "Ship")
     }
 }

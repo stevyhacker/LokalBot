@@ -235,6 +235,8 @@ public final class CompanionSession {
         let op = ReviewQueueAgentHandoffOp(followUpId: id, agent: agent)
         let json = try CompanionJSON.encodeString(op)
         try await store.submitReviewOp(type: ReviewQueueAgentHandoffOp.typeName, dedupKey: id, json: json)
+        let previous = pendingFollowUpUpdates[id]
+        pendingFollowUpUpdates[id] = (status: "handedOff", note: previous?.note)
         revision += 1
         if mode == .paired {
             Task { await syncNow() }

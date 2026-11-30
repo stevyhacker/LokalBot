@@ -131,11 +131,13 @@ enum ReviewDeskPaginator {
         preset: ReviewPagePreset = .a5,
         enforcePlanBudget: Bool = false
     ) -> ReviewPaginationResult {
-        let extracted = parseFrontMatterWithOffset(markdown)
+        let normalizedSource = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let extracted = parseFrontMatterWithOffset(normalizedSource)
         let frontMatter = extracted.frontMatter
         let title = inferTitle(from: frontMatter, fallback: fallbackTitle)
         let canonicalBody = frontMatter.body
-        let hashInput = "\(ReviewDeskPlanTemplate.layoutVersion)|\(preset.rawValue)|\(canonicalBody)"
+        let hashInput = "\(ReviewDeskPlanTemplate.layoutVersion)|\(preset.rawValue)|\(normalizedSource)"
         let revisionHash = ReviewDeskPlanTemplate.sha256Hex(hashInput)
         let shortHash = ReviewDeskPlanTemplate.shortHash(revisionHash)
 

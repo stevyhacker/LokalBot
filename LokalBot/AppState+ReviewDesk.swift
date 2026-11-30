@@ -3,6 +3,11 @@ import Foundation
 
 extension AppState {
     func applyReviewDeskSetting() {
+        do {
+            try ReviewDeskFeatureState(root: storage.rootURL).setEnabled(settings.reviewDeskEnabled)
+        } catch {
+            lastError = "Could not update Review Desk feature state: \(error.localizedDescription)"
+        }
         if settings.reviewDeskEnabled {
             reviewDesk.startWatching()
         } else {

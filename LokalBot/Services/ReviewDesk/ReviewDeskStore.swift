@@ -877,6 +877,7 @@ final class ReviewDeskStore: @unchecked Sendable {
                     if sourceChanged {
                         current.excerpt = raw.excerpt
                         current.reason = raw.reason
+                        current.sourceDeepLink = raw.sourceDeepLink
                     } else if raw.excerpt.count > current.excerpt.count {
                         current.excerpt = raw.excerpt
                     }

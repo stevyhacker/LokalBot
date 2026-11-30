@@ -7,6 +7,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
     var filesGate: FilesAccessGate
     var agentNotesGate: AgentNotesAccessGate
     var screenReader: any ScreenMemoryReading
+    var reviewDeskEnabled: (() -> Bool)?
     var now: () -> Date
     var ask: (String) async -> ToolResult
 
@@ -17,6 +18,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         filesGate: FilesAccessGate? = nil,
         agentNotesGate: AgentNotesAccessGate? = nil,
         screenReader: (any ScreenMemoryReading)? = nil,
+        reviewDeskEnabled: (() -> Bool)? = nil,
         now: @escaping () -> Date = Date.init,
         ask: @escaping (String) async -> ToolResult
     ) {
@@ -27,6 +29,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         self.agentNotesGate = agentNotesGate ?? AgentNotesAccessGate(root: gate.root)
         self.screenReader = screenReader ?? SQLiteScreenMemoryReader(
             databaseURL: gate.root.appendingPathComponent("lokalbotv3.sqlite"))
+        self.reviewDeskEnabled = reviewDeskEnabled
         self.now = now
         self.ask = ask
     }
@@ -410,7 +413,8 @@ struct FileLibraryToolProvider: LibraryToolProvider {
                 root: gate.root,
                 kind: arguments?["kind"]?.stringValue,
                 status: arguments?["status"]?.stringValue,
-                limit: arguments?["limit"]?.intValue ?? 30)
+                limit: arguments?["limit"]?.intValue ?? 30,
+                featureEnabled: reviewDeskEnabled?())
         case "get_review_doc":
             guard let id = arguments?["id"]?.stringValue, !id.isEmpty else {
                 return .error(.invalidArguments, "get_review_doc requires an \"id\" string.")
@@ -418,7 +422,8 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             return ReviewDeskTools.getDoc(
                 root: gate.root,
                 id: id,
-                revisionHash: arguments?["revision"]?.stringValue)
+                revisionHash: arguments?["revision"]?.stringValue,
+                featureEnabled: reviewDeskEnabled?())
         case "get_review_annotations":
             guard let id = arguments?["id"]?.stringValue, !id.isEmpty else {
                 return .error(.invalidArguments, "get_review_annotations requires an \"id\" string.")
@@ -433,17 +438,22 @@ struct FileLibraryToolProvider: LibraryToolProvider {
                 root: gate.root,
                 id: id,
                 revisionHash: arguments?["revision"]?.stringValue,
-                includeImages: includeImages)
+                includeImages: includeImages,
+                featureEnabled: reviewDeskEnabled?())
         case "list_follow_ups":
             return ReviewDeskTools.listFollowUps(
                 root: gate.root,
                 status: arguments?["status"]?.stringValue ?? "open",
-                limit: arguments?["limit"]?.intValue ?? 30)
+                limit: arguments?["limit"]?.intValue ?? 30,
+                featureEnabled: reviewDeskEnabled?())
         case "get_follow_up":
             guard let id = arguments?["id"]?.stringValue, !id.isEmpty else {
                 return .error(.invalidArguments, "get_follow_up requires an \"id\" string.")
             }
-            return ReviewDeskTools.getFollowUp(root: gate.root, id: id)
+            return ReviewDeskTools.getFollowUp(
+                root: gate.root,
+                id: id,
+                featureEnabled: reviewDeskEnabled?())
         case "submit_review_doc":
             guard let markdown = arguments?["markdown"]?.stringValue else {
                 return .error(.invalidArguments, "submit_review_doc requires a \"markdown\" string.")
@@ -458,6 +468,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
                 title: arguments?["title"]?.stringValue,
                 project: arguments?["project"]?.stringValue,
                 sourceSessionID: arguments?["source_session_id"]?.stringValue,
+                featureEnabled: reviewDeskEnabled?(),
                 now: now())
         case Briefing.toolName:
             return .text(briefing())

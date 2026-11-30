@@ -20,29 +20,41 @@ final class ReviewDeskAccessManager: ObservableObject {
 
     func start() {
         guard featureEnabled() else {
-            gate.disable()
-            isEnabled = false
+            do {
+                try gate.disable()
+            } catch {
+                onError("Could not revoke Review Desk agent access: \(error.localizedDescription)")
+            }
+            isEnabled = gate.hasAccessMarker
             return
         }
-        isEnabled = gate.isEnabled
+        isEnabled = gate.hasAccessMarker
     }
 
     func setEnabled(_ enabled: Bool) {
         if enabled {
             guard featureEnabled() else {
-                gate.disable()
-                isEnabled = false
+                do {
+                    try gate.disable()
+                } catch {
+                    onError("Could not revoke Review Desk agent access: \(error.localizedDescription)")
+                }
+                isEnabled = gate.hasAccessMarker
                 return
             }
             do {
                 try gate.enable()
-                isEnabled = true
             } catch {
                 onError("Could not enable Review Desk agent access: \(error.localizedDescription)")
             }
+            isEnabled = gate.hasAccessMarker
         } else {
-            gate.disable()
-            isEnabled = false
+            do {
+                try gate.disable()
+            } catch {
+                onError("Could not revoke Review Desk agent access: \(error.localizedDescription)")
+            }
+            isEnabled = gate.hasAccessMarker
         }
     }
 }
@@ -69,8 +81,12 @@ final class ReviewDeskSubmitAccessManager: ObservableObject {
     var agents: [ReviewDeskSubmitAgentGrant] { policy.agents }
 
     func start() {
-        if !featureEnabled(), gate.isEnabled {
-            try? gate.setEnabled(false)
+        if !featureEnabled(), gate.loadPolicy().enabled {
+            do {
+                try gate.setEnabled(false)
+            } catch {
+                onError("Could not revoke Review Desk submit access: \(error.localizedDescription)")
+            }
         }
         reload()
         guard watcher == nil else { return }
