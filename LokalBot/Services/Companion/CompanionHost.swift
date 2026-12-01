@@ -213,6 +213,10 @@ final class CompanionHost: ObservableObject {
         running?.publisher.connectionsChanged()
     }
 
+    func reviewDeskDidChange() {
+        running?.publisher.reviewDeskChanged()
+    }
+
     func refreshDevices() {
         guard let server = running?.server else { return }
         serverQueue.async { [weak self] in
@@ -269,9 +273,15 @@ final class CompanionHost: ObservableObject {
         }
     }
 
-    fileprivate func applyOp(_ json: String) -> (CompanionOpResult, CompanionPublisher?) {
+    fileprivate func applyOp(_ json: String) -> (CompanionOpApplier.Outcome, CompanionPublisher?) {
+        if CompanionOpApplier.isReviewOp(json), running?.sharing.dataClasses.reviewDesk != true {
+            let rejected = CompanionOpApplier.Outcome(
+                result: .init(status: .rejected, message: "Review Desk sharing is turned off on your Mac."),
+                isReviewDesk: true)
+            return (rejected, nil)
+        }
         let outcome = opApplier.apply(json)
-        return (outcome.result, outcome.result.status == .applied ? running?.publisher : nil)
+        return (outcome, outcome.result.status == .applied ? running?.publisher : nil)
     }
 
     fileprivate func answer(_ json: String, output: CompanionAskOutput) {
@@ -308,14 +318,17 @@ final class CompanionHost: ObservableObject {
 
         func applyOp(_ json: String) -> CompanionOpResult {
             let applied = DispatchQueue.main.sync { MainActor.assumeIsolated { host?.applyOp(json) } }
-            guard let (result, publisher) = applied else {
+            guard let (outcome, publisher) = applied else {
                 return CompanionOpResult(status: .rejected, message: "Sharing is turned off on your Mac.")
             }
-            if let publisher, let meetingID = (try? JSONDecoder().decode(
-                CompanionSetStatusOp.self, from: Data(json.utf8))).flatMap({ UUID(uuidString: $0.meetingId) }) {
-                publisher.republishNow(meetingID: meetingID)
+            if let publisher {
+                if outcome.isReviewDesk {
+                    publisher.republishReviewDeskNow()
+                } else if let meetingID = outcome.meetingID {
+                    publisher.republishNow(meetingID: meetingID)
+                }
             }
-            return result
+            return outcome.result
         }
 
         func ask(_ requestJSON: String, output: CompanionAskOutput) {

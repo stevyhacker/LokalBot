@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 final class AgentReadAccess: ObservableObject {
     enum Kind: String, CaseIterable, Codable, Identifiable, Sendable {
-        case meetings, screenMemory, personalContext, files, agentNotes
+        case meetings, screenMemory, personalContext, files, agentNotes, reviewDesk
 
         var id: String { rawValue }
     }
@@ -21,25 +21,30 @@ final class AgentReadAccess: ObservableObject {
     let personalContext: PersonalContextAccessManager
     let files: FilesAccessManager
     let agentNotes: AgentNotesAccessManager
+    let reviewDesk: ReviewDeskAccessManager
     private let choicesURL: URL
     private var remembered: Choices
     private var forwarding: Set<AnyCancellable> = []
 
     init(meetings: AgentAccessManager, screenMemory: ScreenMemoryAccessManager,
          personalContext: PersonalContextAccessManager, files: FilesAccessManager,
-         agentNotes: AgentNotesAccessManager? = nil, root: URL) {
+         agentNotes: AgentNotesAccessManager? = nil,
+         reviewDesk: ReviewDeskAccessManager? = nil, root: URL) {
         self.meetings = meetings
         self.screenMemory = screenMemory
         self.personalContext = personalContext
         self.files = files
         let agentNotes = agentNotes ?? AgentNotesAccessManager(gate: AgentNotesAccessGate(root: root))
         self.agentNotes = agentNotes
+        let reviewDesk = reviewDesk ?? ReviewDeskAccessManager(gate: ReviewDeskAccessGate(root: root))
+        self.reviewDesk = reviewDesk
         choicesURL = root.appendingPathComponent("control", isDirectory: true)
             .appendingPathComponent(Self.choicesFileName)
         remembered = Self.load(from: choicesURL)
         let changes: [ObservableObjectPublisher] = [
             meetings.objectWillChange, screenMemory.objectWillChange,
-            personalContext.objectWillChange, files.objectWillChange, agentNotes.objectWillChange,
+            personalContext.objectWillChange, files.objectWillChange,
+            agentNotes.objectWillChange, reviewDesk.objectWillChange,
         ]
         for change in changes {
             change.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwarding)
@@ -57,6 +62,7 @@ final class AgentReadAccess: ObservableObject {
         case .personalContext: personalContext.isEnabled
         case .files: files.isEnabled
         case .agentNotes: agentNotes.isEnabled
+        case .reviewDesk: reviewDesk.isEnabled
         }
     }
 
@@ -129,6 +135,7 @@ final class AgentReadAccess: ObservableObject {
         case .personalContext: personalContext.setEnabled(on)
         case .files: files.setEnabled(on)
         case .agentNotes: agentNotes.setEnabled(on)
+        case .reviewDesk: reviewDesk.setEnabled(on)
         }
     }
 

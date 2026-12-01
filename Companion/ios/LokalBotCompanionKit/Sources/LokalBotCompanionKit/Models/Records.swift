@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RecordKind: String, Codable, Sendable, CaseIterable {
-    case manifest, meeting, transcript, day, person, project
+    case manifest, meeting, transcript, day, person, project, reviewDocument, reviewFollowUp
 }
 
 public struct RecordEnvelope: Decodable, Sendable {
@@ -34,6 +34,8 @@ public struct RecordEnvelope: Decodable, Sendable {
         case .day: body = .day(try container.decode(DayRecord.self, forKey: .body))
         case .person: body = .person(try container.decode(Person.self, forKey: .body))
         case .project: body = .project(try container.decode(Project.self, forKey: .body))
+        case .reviewDocument: body = .reviewDocument(try container.decode(ReviewDocument.self, forKey: .body))
+        case .reviewFollowUp: body = .reviewFollowUp(try container.decode(ReviewFollowUp.self, forKey: .body))
         case nil: body = .unknown
         }
     }
@@ -46,6 +48,8 @@ public enum RecordBody: Sendable {
     case day(DayRecord)
     case person(Person)
     case project(Project)
+    case reviewDocument(ReviewDocument)
+    case reviewFollowUp(ReviewFollowUp)
     case tombstone
     case unknown
 }
@@ -68,8 +72,21 @@ public struct Manifest: Codable, Sendable, Hashable {
         public var windowTitles = true
         public var people = true
         public var projects = true
+        public var reviewDesk = false
 
         public init() {}
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            meetings = try container.decodeIfPresent(Bool.self, forKey: .meetings) ?? true
+            transcripts = try container.decodeIfPresent(Bool.self, forKey: .transcripts) ?? true
+            digests = try container.decodeIfPresent(Bool.self, forKey: .digests) ?? true
+            timeline = try container.decodeIfPresent(Bool.self, forKey: .timeline) ?? true
+            windowTitles = try container.decodeIfPresent(Bool.self, forKey: .windowTitles) ?? true
+            people = try container.decodeIfPresent(Bool.self, forKey: .people) ?? true
+            projects = try container.decodeIfPresent(Bool.self, forKey: .projects) ?? true
+            reviewDesk = try container.decodeIfPresent(Bool.self, forKey: .reviewDesk) ?? false
+        }
     }
 
     public init(schemaVersion: Int = 1, libraryName: String, macName: String,

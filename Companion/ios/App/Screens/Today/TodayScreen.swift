@@ -5,6 +5,7 @@ struct TodayScreen: View {
     @Environment(CompanionSession.self) private var session
     @Environment(AppNavigator.self) private var navigator
     @State private var model = TodayModel()
+    @State private var reviewDesk = ReviewDeskModel()
 
     private let format = LBFormat.current
 
@@ -28,7 +29,12 @@ struct TodayScreen: View {
                 }
             }
         }
-        .task(id: session.revision) { await model.load(session) }
+        .task(id: session.revision) {
+            await model.load(session)
+            if session.hasReviewDeskContent {
+                await reviewDesk.load(session)
+            }
+        }
     }
 
     private var wide: some View {
@@ -36,6 +42,7 @@ struct TodayScreen: View {
             header
             HStack(alignment: .top, spacing: 28) {
                 VStack(alignment: .leading, spacing: LBTokens.Spacing.sectionSpacing) {
+                    reviewDeskSummary
                     attention
                     meetings
                     time
@@ -51,6 +58,7 @@ struct TodayScreen: View {
     private var narrow: some View {
         VStack(alignment: .leading, spacing: LBTokens.Spacing.sectionSpacing) {
             header
+            reviewDeskSummary
             attention
             digest
             meetings
@@ -64,6 +72,27 @@ struct TodayScreen: View {
                 .font(LBTokens.Typography.secondary)
                 .workspaceSupportingForeground()
             SyncStatusPill(state: session.presentation, pinnedNow: session.referenceDateOverride)
+        }
+    }
+
+    @ViewBuilder private var reviewDeskSummary: some View {
+        let openDocs = reviewDesk.plansAwaitingSignOff + reviewDesk.resultsToCheck
+        let openFollowUps = reviewDesk.openFollowUpsCount
+        if session.hasReviewDeskContent && (openDocs > 0 || openFollowUps > 0) {
+            WorkspaceSection("Review Desk", icon: "doc.text.magnifyingglass") {
+                HStack(spacing: 12) {
+                    Text("\(reviewDesk.plansAwaitingSignOff) plans · \(reviewDesk.resultsToCheck) results · \(openFollowUps) follow-ups")
+                        .font(LBTokens.Typography.secondary)
+                        .foregroundStyle(LBTokens.Palette.supporting)
+                    Spacer(minLength: 8)
+                    Button("Open Review Desk") {
+                        navigator.open(.reviewDesk)
+                    }
+                    .buttonStyle(.workspaceLink)
+                    .font(LBTokens.Typography.secondary)
+                }
+                .padding(.vertical, 6)
+            }
         }
     }
 

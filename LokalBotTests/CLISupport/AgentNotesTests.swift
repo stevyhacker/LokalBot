@@ -191,7 +191,7 @@ final class AgentNotesTests: XCTestCase {
         try FilesAccessGate(root: root).enable()
         try store.apply(scan(release), agents: [.claudeCode])
         let provider = FileLibraryToolProvider(gate: meetings, ask: { _ in .text("") })
-        XCTAssertEqual(provider.tools.last?.name, "search_agent_notes")
+        XCTAssertTrue(provider.tools.contains { $0.name == "search_agent_notes" })
 
         let refused = await provider.call(name: "search_agent_notes", arguments: ["query": "release"])
         XCTAssertTrue(refused.isError)

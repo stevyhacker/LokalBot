@@ -30,6 +30,7 @@ struct LokalBotCLI: AsyncParsableCommand {
             PersonalContextCommand.self,
             SearchFilesCommand.self,
             SearchNotesCommand.self,
+            ReviewCommand.self,
             PathCommand.self,
             ImportCommand.self,
             ReprocessCommand.self,

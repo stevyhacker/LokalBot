@@ -151,6 +151,16 @@ struct TimelineContextPanel: View {
             }
 
             if !tasks.isEmpty {
+                if let firstBurst = session.agentBursts.first {
+                    HStack {
+                        Spacer(minLength: 0)
+                        ReviewDeskSourceBadge(
+                            sourceKind: .agentSession,
+                            sourceID: firstBurst.id) {
+                            app.sendAgentSessionToReviewDesk(firstBurst)
+                        }
+                    }
+                }
                 TimelineAgentPanel(tasks: tasks, sessionTitle: text.title, localize: language.catalog)
             }
 

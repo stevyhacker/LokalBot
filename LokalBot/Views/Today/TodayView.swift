@@ -31,6 +31,18 @@ struct TodayView: View {
         .navigationSubtitle(Date().formatted(date: .complete, time: .omitted))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                if app.settings.reviewDeskEnabled {
+                    Button { app.openReviewDesk() } label: {
+                        let count = app.reviewDesk.summaryCounts.totalAttentionCount
+                        if count > 0 {
+                            Label("Review Desk (\(count))", systemImage: "doc.text.magnifyingglass")
+                        } else {
+                            Label("Review Desk", systemImage: "doc.text.magnifyingglass")
+                        }
+                    }
+                    .labelStyle(.titleAndIcon)
+                    .accessibilityIdentifier("today.reviewDesk")
+                }
                 Button { app.openAsk(dayScope: model.day) } label: {
                     Label("Ask About Today", systemImage: "sparkle.magnifyingglass")
                 }
