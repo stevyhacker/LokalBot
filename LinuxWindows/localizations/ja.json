@@ -421,7 +421,6 @@
   "List server models": "サーバーのモデルを一覧表示",
   "Listen, choose a name, then save. These sources suggest names; attendance does not identify a voice.": "聞いてから名前を選び、保存してください。これらのソースは名前を提案するだけで、出席は声を特定しません。",
   "Listening on port {port}": "ポート{port}で待機中",
-  "Listening…": "聞いています…",
   "Live Meeting Notes": "会議のリアルタイムメモ",
   "Loading meeting…": "会議を読み込み中…",
   "Loading people…": "人をロード中…",

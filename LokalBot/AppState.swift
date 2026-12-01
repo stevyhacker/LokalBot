@@ -263,6 +263,11 @@ final class AppState: ObservableObject {
                     || settings.windowHandoffShortcut != oldValue.windowHandoffShortcut {
                     applyWindowHandoffSetting(replacing: oldValue.windowHandoffShortcut)
                 }
+                if settings.shadowEnabled != oldValue.shadowEnabled
+                    || settings.shadowShortcut != oldValue.shadowShortcut
+                    || settings.shadowTriggerMode != oldValue.shadowTriggerMode {
+                    applyShadowSetting()
+                }
                 if Self.dailyMemoryExportChanged(from: oldValue, to: settings) {
                     applyDailyMemoryExportSetting()
                 }
@@ -297,6 +302,7 @@ final class AppState: ObservableObject {
                 let approved = Set(settings.approvedRemoteInferenceOrigins)
                 if !Set(oldValue.approvedRemoteInferenceOrigins).isSubset(of: approved) {
                     agentSessions.remoteApprovalsDidChange()
+                    shadow.remoteApprovalsDidChange()
                 }
             }
         }
@@ -749,6 +755,66 @@ final class AppState: ObservableObject {
         },
         openPanel: { WindowAccess.shared.open("window-handoff") },
         closePanel: { WindowAccess.shared.close("window-handoff") }))
+    private(set) lazy var shadowMemoryTools = ShadowMemoryTools(
+        libraryTools: libraryTools,
+        meetings: { [weak self] in self?.meetings ?? [] },
+        settings: { [store = settingsStore] in store.current },
+        personalClaims: { [weak self] in self?.personalModel.usableClaims() ?? [] })
+    private lazy var shadowOverlay = ShadowOverlayController(settingsStore: settingsStore)
+    private(set) lazy var shadow: ShadowCoordinator = {
+        let coordinator = ShadowCoordinator(
+            storageRoot: storage.rootURL,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { [store = settingsStore] in store.current },
+                canStart: { [weak self] in
+                    guard let self else { return false }
+                    return !self.recording.isRecording
+                        && !self.recording.isStarting
+                        && !self.dictation.isStarting
+                        && !self.dictation.state.isWorking
+                },
+                capture: { excludedApps, excludedDomains in
+                    await ShadowCapturer.capture(
+                        excludedApps: excludedApps,
+                        excludedDomains: excludedDomains)
+                },
+                makeEngine: { [weak self] config in
+                    guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    return try await self.thinkExecution.makeTextEngine(
+                        config,
+                        priority: .interactive,
+                        purpose: "shadow mode",
+                        prefersVision: true)
+                },
+                tools: { [weak self] in self?.shadowMemoryTools },
+                transcribe: { [weak self] audioURL, config in
+                    guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    return try await self.transcribeShadowAudio(audioURL, config: config)
+                },
+                synthesizeSpeech: { text, config in
+                    try await KokoroSpeechEngine.shared.synthesize(.init(
+                        text: text,
+                        voice: config.speechVoice,
+                        speed: config.speechSpeed,
+                        outputURL: nil))
+                },
+                writeHandoffPackage: { [weak self] capture, brief in
+                    guard let self else { throw CocoaError(.fileWriteUnknown) }
+                    return try WindowHandoffPackage.write(capture, brief: brief, library: self.storage.rootURL)
+                },
+                deliverHandoff: { [weak self] package, target in
+                    guard let self else { return "LokalBot is shutting down." }
+                    return self.deliverWindowHandoff(package, to: target)
+                },
+                openMeeting: { [weak self] meetingID in
+                    self?.openMeeting(meetingID)
+                    WindowAccess.shared.open("main")
+                },
+                onError: { [weak self] message in self?.lastError = message }))
+        coordinator.attachOverlay(shadowOverlay)
+        return coordinator
+    }()
     private let dailyMemoryExportScheduler = DailyMemoryExportScheduler()
     private lazy var meetingNoteExport = MeetingNoteExportScheduler(
         canRun: { [weak self] in self?.pipeline.hasActiveWork == false })
@@ -768,6 +834,7 @@ final class AppState: ObservableObject {
                 && !self.recording.isStarting
                 && !self.dictation.isStarting
                 && !self.dictation.state.isWorking
+                && !self.shadow.phase.isBusy
                 && !cotypingGenerating
                 && !self.pipeline.hasActiveWork
         })
@@ -1527,6 +1594,7 @@ final class AppState: ObservableObject {
         applyQuickRecallSetting()
         applySelectionActionsSetting()
         applyWindowHandoffSetting()
+        applyShadowSetting()
         applyDailyMemoryExportSetting()
         applyMeetingNoteExportSetting()
         applyDayDigestSetting()
@@ -1814,6 +1882,7 @@ final class AppState: ObservableObject {
             selectionActions.stop()
             windowHandoffHotKey.stop()
             windowHandoff.stop()
+            shadow.stop()
             dailyMemoryExportScheduler.stop()
             meetingNoteExport.stop()
             memoryRoutines.stop()
@@ -2509,6 +2578,7 @@ final class AppState: ObservableObject {
 
     func setShortcutRecording(_ recording: Bool) {
         dictation.setShortcutRecording(recording)
+        shadow.setShortcutRecording(recording)
         guard interactive else { return }
         quickRecallHotKey.isSuspended = recording
         selectionActionsHotKey.isSuspended = recording
@@ -2517,6 +2587,7 @@ final class AppState: ObservableObject {
             applyQuickRecallSetting()
             applySelectionActionsSetting()
             applyWindowHandoffSetting()
+            applyShadowSetting()
         }
     }
 

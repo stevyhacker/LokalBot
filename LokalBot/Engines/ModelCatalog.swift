@@ -2,6 +2,28 @@ import Foundation
 
 struct ModelCatalog {
 
+    struct VisionProjector: Codable, Equatable, Hashable, Sendable {
+        let id: String
+        let fileName: String
+        let url: String
+        let sha256: String
+        let sizeBytes: Int64
+        let sizeGB: Double
+
+        var catalogEntry: Entry {
+            Entry(
+                id: id,
+                displayName: fileName,
+                fileName: fileName,
+                url: url,
+                sha256: sha256,
+                sizeBytes: sizeBytes,
+                sizeGB: sizeGB,
+                blurb: "Vision projector",
+                disablesThinking: false)
+        }
+    }
+
     struct Entry: Codable, Identifiable, Hashable {
         let id: String
         let displayName: String
@@ -12,11 +34,13 @@ struct ModelCatalog {
         let sizeGB: Double
         let blurb: String
         let disablesThinking: Bool
+        let visionProjector: VisionProjector?
 
         init(id: String, displayName: String, fileName: String, url: String,
              sha256: String? = nil, sizeBytes: Int64? = nil,
              sizeGB: Double, blurb: String,
-             disablesThinking: Bool) {
+             disablesThinking: Bool,
+             visionProjector: VisionProjector? = nil) {
             self.id = id
             self.displayName = displayName
             self.fileName = fileName
@@ -26,6 +50,7 @@ struct ModelCatalog {
             self.sizeGB = sizeGB
             self.blurb = blurb
             self.disablesThinking = disablesThinking
+            self.visionProjector = visionProjector
         }
 
         var expectedSHA256: String? {
@@ -79,6 +104,14 @@ struct ModelCatalog {
         "ministral-3-3b-instruct-2512",
     ]
 
+    private static let gemma4E4BVisionProjector = VisionProjector(
+        id: "gemma4-e4b-mmproj",
+        fileName: "gemma-4-E4B-it-mmproj-F16.gguf",
+        url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/0720adb23527c2cd5ea01d1db067cd960327fdac/mmproj-F16.gguf",
+        sha256: "ddf46c21d7078e95338cfc22306b19b276a29a5ad089023449dd54d4b6170a51",
+        sizeBytes: 990_372_672,
+        sizeGB: 0.99)
+
     static let entries: [Entry] = [
         Entry(id: compactFallbackID, displayName: "Qwen3.5 0.8B",
               fileName: "Qwen3.5-0.8B-Q4_K_M.gguf",
@@ -86,7 +119,14 @@ struct ModelCatalog {
               sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
               sizeBytes: 532_517_120,
               sizeGB: 0.53, blurb: "Tiny downloadable fallback for short meetings and cotyping.",
-              disablesThinking: true),
+              disablesThinking: true,
+              visionProjector: VisionProjector(
+                  id: "qwen3.5-0.8b-mmproj",
+                  fileName: "Qwen3.5-0.8B-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf",
+                  sha256: "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
+                  sizeBytes: 204_987_232,
+                  sizeGB: 0.20)),
         Entry(id: lightweightCotypingID, displayName: "LFM2.5 1.2B Instruct",
               fileName: "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
               url: "https://huggingface.co/unsloth/LFM2.5-1.2B-Instruct-GGUF/resolve/bf1ebe055f24ddd24f3622d933a63b42606773f3/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
@@ -121,7 +161,14 @@ struct ModelCatalog {
               sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
               sizeBytes: 1_280_835_840,
               sizeGB: 1.28, blurb: "Lightweight multilingual cotyping option. Any Apple Silicon Mac.",
-              disablesThinking: true),
+              disablesThinking: true,
+              visionProjector: VisionProjector(
+                  id: "qwen3.5-2b-mmproj",
+                  fileName: "Qwen3.5-2B-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf",
+                  sha256: "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+                  sizeBytes: 668_227_264,
+                  sizeGB: 0.67)),
         Entry(id: defaultSummarizationID, displayName: "Qwen3.5 4B (LokalBot v4)",
               fileName: "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
               url: "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
@@ -135,7 +182,14 @@ struct ModelCatalog {
               sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
               sizeBytes: 2_740_937_888,
               sizeGB: 2.8, blurb: "Stock Qwen3.5 4B baseline for local summaries and long context. 16 GB Macs.",
-              disablesThinking: true),
+              disablesThinking: true,
+              visionProjector: VisionProjector(
+                  id: "qwen3.5-4b-mmproj",
+                  fileName: "Qwen3.5-4B-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf",
+                  sha256: "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+                  sizeBytes: 672_423_616,
+                  sizeGB: 0.67)),
         Entry(id: "lfm2.5-2.6b", displayName: "LFM2.5 2.6B Reasoning",
               fileName: "LFM2.5-2.6B-Q4_K_M.gguf",
               url: "https://huggingface.co/LiquidAI/LFM2.5-2.6B-GGUF/resolve/b22e29ebf6249a8c9fcdda36914743e9980595c4/LFM2.5-2.6B-Q4_K_M.gguf",
@@ -164,14 +218,16 @@ struct ModelCatalog {
               sha256: "519b9793ed6ce0ff530f1b7c96e848e08e49e7af4d57bb97f76215963a54146d",
               sizeBytes: 4_977_169_568,
               sizeGB: 4.98, blurb: "Legacy edge-optimized option. 16 GB Macs.",
-              disablesThinking: false),
+              disablesThinking: false,
+              visionProjector: gemma4E4BVisionProjector),
         Entry(id: "gemma4-e4b-q5-xl", displayName: "Gemma 4 · E4B",
               fileName: "gemma-4-E4B-it-UD-Q5_K_XL.gguf",
               url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/0720adb23527c2cd5ea01d1db067cd960327fdac/gemma-4-E4B-it-UD-Q5_K_XL.gguf",
               sha256: "5fb55145c335edd0c2e0cdd7505ed1557cd346787449479be65094c6f5b016c6",
               sizeBytes: 6_656_152_736,
               sizeGB: 6.66, blurb: "Higher-capacity cotyping option (Q5 XL quant). 16 GB+ Macs.",
-              disablesThinking: false),
+              disablesThinking: false,
+              visionProjector: gemma4E4BVisionProjector),
         Entry(id: "lfm2.5-8b-a1b", displayName: "LFM2.5 8B (MoE)",
               fileName: "LFM2.5-8B-A1B-Q4_K_M.gguf",
               url: "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/dfd5fdcad7a1c0d31473fb4ca443b8befbacddf0/LFM2.5-8B-A1B-Q4_K_M.gguf",
@@ -185,14 +241,28 @@ struct ModelCatalog {
               sha256: "649d7508507b84638732c4f52c24c8b15843c6dca2f3ff793ae07c14a67ebbb3",
               sizeBytes: 17_730_509_792,
               sizeGB: 17.73, blurb: "Higher-quality long-meeting option; ~3B active. 32 GB+ Macs.",
-              disablesThinking: true),
+              disablesThinking: true,
+              visionProjector: VisionProjector(
+                  id: "qwen3.6-35b-a3b-mmproj",
+                  fileName: "Qwen3.6-35B-A3B-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/mmproj-F16.gguf",
+                  sha256: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f",
+                  sizeBytes: 899_283_680,
+                  sizeGB: 0.90)),
         Entry(id: "qwen3.6-27b", displayName: "Qwen3.6 27B",
               fileName: "Qwen3.6-27B-Q4_K_M.gguf",
               url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/Qwen3.6-27B-Q4_K_M.gguf",
               sha256: "5ed60d0af4650a854b1755bd392f9aef4872643dc25a254bc68043fa638392a0",
               sizeBytes: 16_817_244_384,
               sizeGB: 16.8, blurb: "Maximum-quality dense summaries. Best on 32 GB+ Macs.",
-              disablesThinking: true),
+              disablesThinking: true,
+              visionProjector: VisionProjector(
+                  id: "qwen3.6-27b-mmproj",
+                  fileName: "Qwen3.6-27B-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/mmproj-F16.gguf",
+                  sha256: "eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45",
+                  sizeBytes: 927_607_360,
+                  sizeGB: 0.93)),
         Entry(id: "inkling-2-mini", displayName: "Inkling 2 Mini",
               fileName: "Inkling-2-Mini-IQ4_NL.gguf",
               url: "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/e8a2cecf0e78914f07cc27b9be711a9b2c7561d9/Inkling-2-Mini-IQ4_NL.gguf",
@@ -206,7 +276,14 @@ struct ModelCatalog {
               sha256: "43fec98c5102b1c446b4ddd0a9439f1db3a2e1f2e0b8cd143ce1ea619a9403d6",
               sizeBytes: 7_121_860_000,
               sizeGB: 7.5, blurb: "Multimodal-family summary option for screenshot/slide workflows.",
-              disablesThinking: false),
+              disablesThinking: false,
+              visionProjector: VisionProjector(
+                  id: "gemma4-12b-mmproj",
+                  fileName: "gemma-4-12b-it-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/d997c805aafe035a8024f961c6e1afd6b30d79a5/mmproj-F16.gguf",
+                  sha256: "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e",
+                  sizeBytes: 175_115_840,
+                  sizeGB: 0.18)),
     ]
 
     static func entry(id: String) -> Entry? { entries.first { $0.id == id } }
@@ -240,6 +317,11 @@ struct ModelCatalog {
         let downloaded = storage.rootURL.appendingPathComponent("models/\(entry.fileName)")
         if ModelFileValidator.looksLikeGGUF(downloaded) { return downloaded }
         return nil
+    }
+
+    static func localVisionProjectorURL(for entry: Entry, storage: StorageManager) -> URL? {
+        guard let projector = entry.visionProjector else { return nil }
+        return localURL(for: projector.catalogEntry, storage: storage)
     }
 }
 

@@ -2688,3 +2688,12 @@
 "App and window titles" = "Titoli di app e finestre";
 "Copy recap for Slack / Email" = "Copia riepilogo per Slack / email";
 "Export as HTML…" = "Esporta come HTML…";
+"Shadow Mode" = "Modalità Ombra";
+"Listening…" = "In ascolto…";
+"Send to Agent Mode" = "Invia a Modalità Agente";
+"Vision" = "Visione";
+"Enable Shadow Mode shortcut" = "Attiva la scorciatoia Modalità Ombra";
+"Shadow Mode shortcut" = "Scorciatoia Modalità Ombra";
+"Speak replies aloud" = "Leggi le risposte ad alta voce";
+"Allow read-only memory lookups" = "Consenti ricerche in sola lettura nella memoria";
+"Local vision projector" = "Proiettore visivo locale";

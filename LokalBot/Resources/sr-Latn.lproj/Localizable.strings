@@ -2688,3 +2688,12 @@
 "App and window titles" = "Nazivi aplikacija i prozora";
 "Copy recap for Slack / Email" = "Kopiraj rezime za Slack / imejl";
 "Export as HTML…" = "Izvezi kao HTML…";
+"Shadow Mode" = "Shadow režim";
+"Listening…" = "Slušam…";
+"Send to Agent Mode" = "Pošalji u Režim Agenta";
+"Vision" = "Vizija";
+"Enable Shadow Mode shortcut" = "Uključi prečicu za Shadow režim";
+"Shadow Mode shortcut" = "Prečica za Shadow režim";
+"Speak replies aloud" = "Čitaj odgovore naglas";
+"Allow read-only memory lookups" = "Dozvoli pretragu memorije samo za čitanje";
+"Local vision projector" = "Lokalni vizuelni projektor";

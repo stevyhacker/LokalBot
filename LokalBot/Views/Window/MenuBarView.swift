@@ -288,6 +288,15 @@ private struct MenuBarPanel: View {
             .buttonStyle(MenuBarRowStyle())
             .accessibilityIdentifier("menubar.handoff")
         }
+        if app.settings.shadowEnabled {
+            Button { app.shadow.toggle() } label: {
+                MenuBarRowLabel(title: Text("Shadow Mode"), icon: "sparkles") {
+                    MenuBarShortcutText(label: app.settings.shadowShortcut.displayLabel)
+                }
+            }
+            .buttonStyle(MenuBarRowStyle())
+            .accessibilityIdentifier("menubar.shadow")
+        }
         dictationRow
         LastDictationMenuRow(
             entries: dictation.history.entries,

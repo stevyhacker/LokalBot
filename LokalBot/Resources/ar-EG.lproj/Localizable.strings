@@ -2688,3 +2688,12 @@
 "App and window titles" = "عناوين التطبيقات والنوافذ";
 "Copy recap for Slack / Email" = "نسخ الملخص لـ Slack أو الإيميل";
 "Export as HTML…" = "تصدير كـ HTML…";
+"Shadow Mode" = "وضع الظل";
+"Listening…" = "بيسمع…";
+"Send to Agent Mode" = "ابعت إلى وضع الوكيل";
+"Vision" = "الرؤية";
+"Enable Shadow Mode shortcut" = "تفعيل اختصار وضع الظل";
+"Shadow Mode shortcut" = "اختصار وضع الظل";
+"Speak replies aloud" = "قراءة الردود بصوت مسموع";
+"Allow read-only memory lookups" = "السماح بالبحث للقراءة فقط في الذاكرة";
+"Local vision projector" = "محول الرؤية المحلي";

@@ -206,6 +206,7 @@ struct GatedTextEngine: TextEngine {
     var minimumStructuredOutputTokens: Int { base.minimumStructuredOutputTokens }
     var handlesTransientRetries: Bool { true }
     var structuredOutputEnumLimit: Int? { base.structuredOutputEnumLimit }
+    var supportsVision: Bool { base.supportsVision }
 
     func reasoningAllowance(for options: TextGenerationOptions?) -> Int {
         base.reasoningAllowance(for: options)

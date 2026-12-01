@@ -2688,3 +2688,12 @@
 "App and window titles" = "Majina ya programu na madirisha";
 "Copy recap for Slack / Email" = "Nakili muhtasari kwa Slack / Barua pepe";
 "Export as HTML…" = "Hamisha kama HTML…";
+"Shadow Mode" = "Hali ya Kivuli";
+"Listening…" = "Inasikiliza…";
+"Send to Agent Mode" = "Tuma kwa Hali ya Wakala";
+"Vision" = "Kuona";
+"Enable Shadow Mode shortcut" = "Washa njia ya mkato ya Hali ya Kivuli";
+"Shadow Mode shortcut" = "Njia ya mkato ya Hali ya Kivuli";
+"Speak replies aloud" = "Soma majibu kwa sauti";
+"Allow read-only memory lookups" = "Ruhusu utafutaji wa kumbukumbu wa kusoma tu";
+"Local vision projector" = "Kiprojekta cha kuona cha ndani";

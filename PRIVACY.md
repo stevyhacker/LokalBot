@@ -1223,6 +1223,32 @@ its working folder and the window's text attached; it waits for Send unless
 **Start handoffs automatically** is on. **Copy** puts the brief and the
 folder's location on the clipboard.
 
+**Shadow Mode** is off until you turn on **Enable Shadow Mode shortcut** in
+Settings → Ask. Pressing or holding its shortcut captures your cursor position,
+the UI control under the pointer, the Accessibility controls and text of the
+window under the cursor, and (when Screen Recording is allowed) a display image
+and a 512x512 crop around the cursor. Shadow Mode never runs an always-on
+microphone or wake-word listener; the microphone opens only while you hold or
+toggle the shortcut, and its temporary WAV file is deleted as soon as
+transcription finishes. Excluded apps, password managers, excluded domains,
+private browser windows, and windows with a password field are skipped. When a
+full display image is captured, visible windows belonging to excluded apps or
+private browser windows are painted solid black before encoding. Credentials,
+card numbers, and IBANs are redacted, and pixels are dropped whenever any text
+is redacted. Captured images stay in memory only and are never saved to disk or
+screen memory unless you explicitly click **Send to Agent Mode**, which writes
+an ordinary 7-day `handoffs/` package. Your spoken question and captured
+context go to your configured Think model under its own local or approved-server
+setting (with images attached only when the model supports vision, and otherwise
+Accessibility text and on-device OCR); revoking a remote approval stops an
+active turn immediately. When **Allow read-only memory lookups** is on, the
+model starts with zero library history in its prompt and may make up to three
+narrow read-only calls to the sources you enabled (meetings, screen memory text,
+Files, coding-agent notes, and Personal Context). Spoken answers are synthesized
+locally on this Mac with Kokoro 82M and their temporary audio file is deleted
+when playback stops. Shadow Mode never clicks, types, modifies files, or runs
+commands on its own.
+
 Screen pixels and captured text follow the configured retention window by
 default. A screen moment you explicitly save retains its encrypted pixels,
 captured text, and semantic search vectors (of its text and, with visual
@@ -1758,7 +1784,7 @@ platform differences:
   the computer's host name in it. Windows Firewall may prompt when sharing starts,
   and a firewall can block the port on either system; Settings says what to allow.
 - **Mac-only features.** Email, Live Radar (with screen answers and live
-  answers), fast live text, Follow-through and Hand off are not in the Windows
+  answers), fast live text, Follow-through, Hand off, and Shadow Mode are not in the Windows
   and Linux app yet, so none of their data is collected or sent there.
 - **Network access** is limited to model and runtime downloads you request
   (models from Hugging Face, or HF-Mirror or ModelScope if you choose them,
