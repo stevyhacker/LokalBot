@@ -7,6 +7,10 @@
 
 Shadow Mode is a cursor-aware, voice-driven desktop assistant triggered by a dedicated global shortcut (`⌃⇧ S` by default). It captures cursor position, Accessibility metadata, and optional screen images on demand, runs a bounded read-only Think loop (with optional multimodal image input and pull-only LokalBot memory tools), speaks concise replies with Kokoro 82M, highlights referenced UI elements on screen, and can prepare an Agent Mode handoff without ever executing GUI clicks or shell commands automatically.
 
+![LokalBot Shadow Mode interactive walkthrough](assets/0025-shadow-mode-demo.gif)
+
+[Full 1280x720 30fps MP4](assets/0025-shadow-mode-demo.mp4) (source: [Video/shadow-mode-demo](../../Video/shadow-mode-demo/)).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/0025-shadow-mode-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="assets/0025-shadow-mode-light.png">

@@ -1,0 +1,1028 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1280, height=720" />
+    <title>LokalBot Shadow Mode Demo</title>
+    <script
+      src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"
+      integrity="sha384-sG0Hv1tP1lZCk9KQmrIbY/XNwi+OY84GQqhMscbnsoBFqAz8KNCil1kvfL3Hbbk2"
+      crossorigin="anonymous"
+    ></script>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 1280px;
+        height: 720px;
+        overflow: hidden;
+        background: #0a0f16;
+        font-family: Inter, sans-serif;
+        color: #f1f5f9;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #root {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: radial-gradient(circle at 22% 16%, #132238 0%, #0a0f16 58%, #070b10 100%);
+      }
+
+      .stage {
+        position: absolute;
+        left: 64px;
+        top: 40px;
+        width: 1152px;
+        height: 584px;
+        border-radius: 16px;
+        border: 1px solid #263244;
+        background: #0e141d;
+        overflow: hidden;
+        box-shadow: 0 28px 72px rgba(0, 0, 0, 0.55);
+      }
+
+      /* macOS Menu Bar */
+      .menubar {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        height: 36px;
+        padding: 0 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #141c28;
+        border-bottom: 1px solid #243041;
+        font-size: 13px;
+        color: #9fb0c4;
+        z-index: 4;
+      }
+
+      .mb-left,
+      .mb-right {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .mb-app {
+        font-weight: 700;
+        color: #f8fafc;
+      }
+
+      .mb-mic {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #ff6b6b;
+        opacity: 0;
+      }
+
+      .red-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #ff5555;
+        display: inline-block;
+      }
+
+      .mb-shortcut {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 6px;
+        background: #1d2838;
+        border: 1px solid #334359;
+        color: #e2e8f0;
+      }
+
+      /* Desktop Windows */
+      .win-safari {
+        position: absolute;
+        left: 24px;
+        top: 58px;
+        width: 716px;
+        height: 502px;
+        border-radius: 12px;
+        background: #131a24;
+        border: 1px solid #273447;
+        overflow: hidden;
+      }
+
+      .win-vault {
+        position: absolute;
+        right: 24px;
+        top: 58px;
+        width: 368px;
+        height: 502px;
+        border-radius: 12px;
+        background: #131a24;
+        border: 1px solid #273447;
+        overflow: hidden;
+      }
+
+      .win-bar {
+        height: 38px;
+        padding: 0 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #192230;
+        border-bottom: 1px solid #263345;
+      }
+
+      .dots {
+        display: flex;
+        gap: 6px;
+      }
+
+      .dots span {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #334155;
+      }
+
+      .win-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #f1f5f9;
+      }
+
+      .win-tag {
+        margin-left: auto;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 5px;
+        background: #222e3f;
+        color: #9cb0c7;
+      }
+
+      .win-body {
+        position: relative;
+        padding: 16px 20px;
+        height: 464px;
+      }
+
+      .pr-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 11px 14px;
+        margin-bottom: 10px;
+        border-radius: 10px;
+        background: #192230;
+        border: 1px solid #273447;
+      }
+
+      .pr-row-title {
+        font-size: 14px;
+        font-weight: 700;
+        color: #f8fafc;
+        margin-bottom: 3px;
+      }
+
+      .pr-row-sub {
+        font-size: 12px;
+        color: #9cb0c7;
+      }
+
+      .ax-tag {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 3px 7px;
+        border-radius: 5px;
+        background: #0f1722;
+        border: 1px solid #314258;
+        color: #9cb0c7;
+        opacity: 0;
+      }
+
+      .ax-tag-hover {
+        border-color: #f87171;
+        color: #fca5a5;
+        background: #2b151a;
+      }
+
+      .action-bar {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-top: 26px;
+      }
+
+      .btn-merge,
+      .btn-ready {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px;
+        border-radius: 9px;
+        font-size: 14px;
+        font-weight: 700;
+        background: #1e293b;
+        border: 1px solid #334155;
+        color: #cbd5e1;
+      }
+
+      /* Highlight Rings & Step Badges anchored pixel-exact to each button */
+      .hl-ring-1,
+      .hl-ring-2 {
+        position: absolute;
+        inset: -3px;
+        border-radius: 11px;
+        border: 3px solid #3b82f6;
+        background: rgba(59, 130, 246, 0.16);
+        opacity: 0;
+        pointer-events: none;
+        z-index: 6;
+      }
+
+      .hl-pulse-1 {
+        position: absolute;
+        inset: -6px;
+        border-radius: 13px;
+        border: 2px solid #60a5fa;
+        opacity: 0;
+        pointer-events: none;
+        z-index: 5;
+      }
+
+      .hl-pill-1,
+      .hl-pill-2 {
+        position: absolute;
+        left: 0;
+        top: -31px;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 3px 10px 3px 4px;
+        border-radius: 999px;
+        background: #2563eb;
+        color: #ffffff;
+        font-size: 12px;
+        font-weight: 700;
+        white-space: nowrap;
+        opacity: 0;
+        z-index: 7;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      }
+
+      .step-circle {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        background: #ffffff;
+        color: #0b1f52;
+        font-size: 11px;
+        font-weight: 900;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      /* 512x512 Crop Preview Chip */
+      .crop-chip {
+        position: absolute;
+        left: 20px;
+        bottom: 24px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: #142235;
+        border: 1px dashed #38bdf8;
+        opacity: 0;
+        z-index: 6;
+      }
+
+      .crop-thumb {
+        width: 38px;
+        height: 38px;
+        border-radius: 7px;
+        background: #0d1624;
+        border: 1px solid #334155;
+        position: relative;
+      }
+
+      .crop-reticle-mini {
+        position: absolute;
+        left: 9px;
+        top: 9px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        border: 2px solid #f87171;
+      }
+
+      .crop-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+
+      .crop-sub {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        color: #93c5fd;
+        margin-top: 2px;
+      }
+
+      /* 1Password Vault & Black-Box Mask */
+      .vault-field {
+        padding: 12px 14px;
+        margin-bottom: 12px;
+        border-radius: 8px;
+        background: #192230;
+        border: 1px solid #273447;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 12px;
+        color: #9cb0c7;
+      }
+
+      .vault-mask {
+        position: absolute;
+        inset: 0;
+        background: #05070a;
+        border: 2px solid #ef4444;
+        border-radius: 0 0 11px 11px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-start;
+        padding: 42px 24px;
+        text-align: center;
+        gap: 14px;
+        opacity: 0;
+        z-index: 6;
+      }
+
+      .mask-pill {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        padding: 6px 14px;
+        border-radius: 7px;
+        background: #1f0d10;
+        border: 1.5px solid #ef4444;
+        color: #fca5a5;
+      }
+
+      .mask-desc {
+        font-size: 13px;
+        line-height: 1.5;
+        color: #cbd5e1;
+        max-width: 260px;
+      }
+
+      /* Floating Shadow Mode Panels (positioned cleanly below action buttons) */
+      .float-pill {
+        position: absolute;
+        left: 244px;
+        top: 348px;
+        width: 400px;
+        padding: 14px 18px;
+        border-radius: 14px;
+        background: rgba(20, 28, 40, 0.96);
+        border: 1px solid #384a63;
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+        opacity: 0;
+        z-index: 12;
+      }
+
+      .pill-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 14px;
+        font-weight: 700;
+        color: #f8fafc;
+      }
+
+      .pill-sub {
+        margin-top: 8px;
+        font-size: 13px;
+        line-height: 1.45;
+        color: #cbd5e1;
+      }
+
+      .pill-code {
+        margin-top: 8px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        color: #7dd3fc;
+      }
+
+      .waves {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        margin-left: auto;
+      }
+
+      .waves span {
+        width: 4px;
+        height: 16px;
+        border-radius: 3px;
+        background: #3b82f6;
+      }
+
+      .float-card {
+        position: absolute;
+        left: 244px;
+        top: 334px;
+        width: 472px;
+        padding: 14px 18px;
+        border-radius: 15px;
+        background: rgba(19, 27, 39, 0.98);
+        border: 1px solid #3c506c;
+        box-shadow: 0 22px 52px rgba(0, 0, 0, 0.6);
+        opacity: 0;
+        z-index: 14;
+      }
+
+      .card-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #9cb0c7;
+      }
+
+      .badge {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #233043;
+        color: #e2e8f0;
+      }
+
+      .badge-vision {
+        background: #172d54;
+        color: #93c5fd;
+      }
+
+      .badge-stream {
+        margin-left: auto;
+        background: #103329;
+        color: #6ee7b7;
+      }
+
+      .badge-turn {
+        font-family: "JetBrains Mono", monospace;
+        background: #293548;
+        color: #f8fafc;
+        opacity: 0;
+      }
+
+      .card-body {
+        position: relative;
+        min-height: 58px;
+        margin-bottom: 12px;
+      }
+
+      .card-text {
+        font-size: 14px;
+        line-height: 1.5;
+        color: #f8fafc;
+      }
+
+      .card-text-2 {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #f8fafc;
+        opacity: 0;
+      }
+
+      .card-stream-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 11px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        color: #6ee7b7;
+      }
+
+      .stream-track {
+        flex: 1;
+        height: 4px;
+        border-radius: 3px;
+        background: #1f2b3c;
+        overflow: hidden;
+      }
+
+      .stream-fill {
+        width: 100%;
+        height: 100%;
+        background: #34d399;
+        transform-origin: left center;
+      }
+
+      .card-chips {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      .chip {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: #1e293b;
+        border: 1px solid #334155;
+        color: #e2e8f0;
+      }
+
+      .card-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 11px;
+        border-top: 1px solid #273447;
+      }
+
+      .cta-handoff {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 13px;
+        border-radius: 8px;
+        background: #2563eb;
+        color: #ffffff;
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      .followup-hint {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        color: #9cb0c7;
+      }
+
+      /* Handoff Toast */
+      .handoff-toast {
+        position: absolute;
+        right: 36px;
+        bottom: 34px;
+        width: 348px;
+        padding: 14px 16px;
+        border-radius: 13px;
+        background: #0f2920;
+        border: 1.5px solid #34d399;
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+        opacity: 0;
+        z-index: 16;
+      }
+
+      .toast-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: #a7f3d0;
+        margin-bottom: 5px;
+      }
+
+      .toast-sub {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        line-height: 1.45;
+        color: #e2e8f0;
+      }
+
+      /* Reticle, User Cursor, and Animated Coaching Pointer */
+      .reticle {
+        position: absolute;
+        left: 140px;
+        top: 268px;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        border: 2.5px solid #f87171;
+        box-shadow: 0 0 0 6px rgba(248, 113, 113, 0.2);
+        opacity: 0;
+        z-index: 15;
+      }
+
+      .user-cursor {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 24px;
+        height: 28px;
+        z-index: 20;
+      }
+
+      .coach-pointer {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 34px;
+        height: 36px;
+        opacity: 0;
+        z-index: 18;
+      }
+
+      /* Bottom Story Caption Bar */
+      .caption-bar {
+        position: absolute;
+        left: 64px;
+        bottom: 24px;
+        width: 1152px;
+        height: 54px;
+        padding: 0 22px;
+        border-radius: 12px;
+        background: #131b26;
+        border: 1px solid #263345;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        z-index: 25;
+      }
+
+      .caption-stack {
+        position: relative;
+        width: 920px;
+        height: 26px;
+      }
+
+      .cap {
+        position: absolute;
+        left: 0;
+        top: 2px;
+        font-size: 16px;
+        font-weight: 700;
+        color: #f8fafc;
+        opacity: 0;
+        white-space: nowrap;
+      }
+
+      .progress-wrap {
+        width: 160px;
+        height: 6px;
+        border-radius: 4px;
+        background: #233044;
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        width: 100%;
+        height: 100%;
+        background: #3b82f6;
+        transform-origin: left center;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="14"
+      data-width="1280"
+      data-height="720"
+      data-fps="30"
+    >
+      <div id="scene-main" class="clip" data-start="0" data-duration="14">
+        <div class="stage">
+          <!-- macOS Menu Bar -->
+          <div class="menubar">
+            <div class="mb-left">
+              <span class="mb-app">Xcode</span>
+              <span>File</span>
+              <span>Edit</span>
+              <span>View</span>
+            </div>
+            <div class="mb-right">
+              <span id="mb-mic" class="mb-mic"><span class="red-dot"></span>Mic active</span>
+              <span id="mb-shortcut" class="mb-shortcut">⌃⇧ S</span>
+              <span>LokalBot</span>
+            </div>
+          </div>
+
+          <!-- Left Target Window (unfocused under cursor) -->
+          <div class="win-safari">
+            <div class="win-bar">
+              <div class="dots"><span></span><span></span><span></span></div>
+              <span class="win-title">Safari · PR #644 · stevyhacker/LokalBot</span>
+              <span class="win-tag">Unfocused · Under cursor</span>
+            </div>
+            <div class="win-body">
+              <div class="pr-row">
+                <div>
+                  <div class="pr-row-title">Required macOS UI suite pending</div>
+                  <div class="pr-row-sub">Runs automatically after draft PR is marked ready</div>
+                </div>
+                <span id="ax-e11" class="ax-tag">E11</span>
+              </div>
+
+              <div class="pr-row">
+                <div>
+                  <div class="pr-row-title">Review status: Draft</div>
+                  <div class="pr-row-sub">SwiftLint, comment ratchet, and unit tests passed</div>
+                </div>
+                <span id="ax-e12" class="ax-tag">E12</span>
+              </div>
+
+              <div class="action-bar">
+                <div class="btn-merge">
+                  <span>Merge pull request</span>
+                  <span id="ax-e14" class="ax-tag ax-tag-hover">E14 · HOVER</span>
+                  <div id="hl-pulse-1" class="hl-pulse-1" data-layout-ignore></div>
+                  <div id="hl-ring-1" class="hl-ring-1" data-layout-allow-overlap></div>
+                  <div id="hl-pill-1" class="hl-pill-1" data-layout-allow-overlap>
+                    <span class="step-circle">1</span>
+                    <span>E14 · Merge policy</span>
+                  </div>
+                </div>
+                <div class="btn-ready">
+                  <span>Ready for review</span>
+                  <span id="ax-e15" class="ax-tag">E15</span>
+                  <div id="hl-ring-2" class="hl-ring-2" data-layout-allow-overlap></div>
+                  <div id="hl-pill-2" class="hl-pill-2" data-layout-allow-overlap>
+                    <span class="step-circle">2</span>
+                    <span>E15 · Ready for review</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 512x512 crop preview chip -->
+              <div id="crop-chip" class="crop-chip" data-layout-allow-overlap>
+                <div class="crop-thumb"><div class="crop-reticle-mini"></div></div>
+                <div>
+                  <div class="crop-title">512×512 cursor crop + red reticle</div>
+                  <div class="crop-sub">Sent with display JPEG + 40 AX control frames</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Excluded Neighbor Window -->
+          <div class="win-vault">
+            <div class="win-bar">
+              <div class="dots"><span></span><span></span><span></span></div>
+              <span class="win-title">1Password</span>
+              <span class="win-tag">Excluded app</span>
+            </div>
+            <div class="win-body">
+              <div class="vault-field" data-layout-allow-occlusion>Vault: Personal</div>
+              <div class="vault-field" data-layout-allow-occlusion>API Token: sk-live-••••••••</div>
+              <div class="vault-field" data-layout-allow-occlusion>Recovery: 8F4A-••••••••</div>
+              <div class="vault-field" data-layout-allow-occlusion>SSH Key: id_ed25519</div>
+
+              <div id="vault-mask" class="vault-mask" data-layout-allow-occlusion data-layout-allow-overlap>
+                <span class="mask-pill">MASKED BLACK</span>
+                <div class="mask-desc">Excluded apps and private browser windows are painted solid black before JPEG encoding.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Reticle on cursor -->
+          <div id="reticle" class="reticle" data-layout-ignore></div>
+
+          <!-- Phase 1 Floating Listening Pill -->
+          <div id="pill-listen" class="float-pill" data-layout-allow-overlap data-layout-allow-occlusion>
+            <div class="pill-row">
+              <span class="red-dot"></span>
+              <span id="listen-label">Listening…</span>
+              <div class="waves">
+                <span id="w1"></span>
+                <span id="w2"></span>
+                <span id="w3"></span>
+                <span id="w4"></span>
+              </div>
+            </div>
+            <div class="pill-sub">"Why is merge blocked here, and what did we agree Tuesday?"</div>
+          </div>
+
+          <!-- Phase 3 Floating Memory Tool Pill -->
+          <div id="pill-think" class="float-pill" data-layout-allow-overlap data-layout-allow-occlusion>
+            <div class="pill-row">
+              <span class="badge badge-vision">Vision</span>
+              <span>Checking meetings… (tool 1/3)</span>
+            </div>
+            <div class="pill-code">search_meetings("merge policy") · 0 preloaded history</div>
+          </div>
+
+          <!-- Phase 5 Follow-up Listening Pill -->
+          <div id="pill-followup" class="float-pill" data-layout-allow-overlap data-layout-allow-occlusion>
+            <div class="pill-row">
+              <span class="red-dot"></span>
+              <span>Listening…</span>
+              <span class="badge badge-vision">Follow-up</span>
+            </div>
+            <div class="pill-sub">"Prepare an Agent Mode brief to finish the PR checks."</div>
+          </div>
+
+          <!-- Phase 4/5 Floating Answer Card -->
+          <div id="answer-card" class="float-card" data-layout-allow-overlap data-layout-allow-occlusion>
+            <div class="card-head">
+              <span>Shadow Mode</span>
+              <span class="badge badge-vision">Vision</span>
+              <span class="badge">Memory</span>
+              <span id="badge-turn" class="badge badge-turn">2/4</span>
+              <span class="badge badge-stream">Kokoro stream</span>
+            </div>
+            <div class="card-body">
+              <div id="card-text-1" class="card-text">
+                Merge is blocked because this PR is still a draft. In Tuesday's sync you decided to mark drafts ready before merging.
+              </div>
+              <div id="card-text-2" class="card-text-2">
+                Ready to hand off. Click Send to Agent Mode to run checks, address findings, and mark PR #644 ready.
+              </div>
+            </div>
+            <div class="card-stream-bar">
+              <span>Kokoro 82M</span>
+              <div class="stream-track"><div id="stream-fill" class="stream-fill"></div></div>
+              <span>Sentence prefetch</span>
+            </div>
+            <div class="card-chips">
+              <span class="chip">Sprint Sync · Tue</span>
+              <span class="chip">AX: E14 → E15</span>
+            </div>
+            <div class="card-foot">
+              <span id="cta-handoff" class="cta-handoff">Send to Agent Mode ↗</span>
+              <span class="followup-hint">⌃⇧ S Follow-up</span>
+            </div>
+          </div>
+
+          <!-- Phase 6 Handoff Confirmation Toast -->
+          <div id="handoff-toast" class="handoff-toast" data-layout-allow-overlap data-layout-allow-occlusion>
+            <div class="toast-title">WindowHandoffPackage written to Agent Mode</div>
+            <div class="toast-sub">window-context.json + brief.md · Click only</div>
+          </div>
+
+          <!-- Animated Coaching Pointer -->
+          <div id="coach-pointer" class="coach-pointer" data-layout-ignore>
+            <svg width="34" height="36" viewBox="0 0 34 36" fill="none">
+              <path
+                d="M3 3L3 24L9.2 18.2L13.8 28.2L17.8 26.2L13.2 16.5L22 16.2L3 3Z"
+                fill="#2563EB"
+                stroke="#FFFFFF"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+              <circle cx="24" cy="26" r="8" fill="#2563EB" stroke="#FFFFFF" stroke-width="1.8" />
+            </svg>
+          </div>
+
+          <!-- User Mouse Cursor -->
+          <div id="user-cursor" class="user-cursor" data-layout-ignore>
+            <svg width="24" height="28" viewBox="0 0 24 28" fill="none">
+              <path
+                d="M2 2L2 23L7.5 17.6L11.5 26L14.8 24.4L10.8 16.1L18.8 16L2 2Z"
+                fill="#0F172A"
+                stroke="#FFFFFF"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </div>
+        </div>
+
+        <!-- Bottom Story Caption Strip -->
+        <div class="caption-bar">
+          <div class="caption-stack">
+            <div id="cap-1" class="cap">1. Hold ⌃⇧ S: mic and cursor capture start in parallel</div>
+            <div id="cap-2" class="cap">2. Excluded neighbor windows blacked out before JPEG encode</div>
+            <div id="cap-3" class="cap">3. Multimodal Vision + pull-only memory (0 preloaded, max 3 calls)</div>
+            <div id="cap-4" class="cap">4. Streamed Kokoro 82M voice + animated AX step pointer (1 → 2)</div>
+            <div id="cap-5" class="cap">5. Press ⌃⇧ S again for follow-up turns on the active card (up to 4)</div>
+            <div id="cap-6" class="cap">6. Explicit click writes WindowHandoffPackage, zero auto-clicks</div>
+          </div>
+          <div class="progress-wrap">
+            <div id="progress-fill" class="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // Master progress bar across 14s
+      tl.fromTo("#progress-fill", { scaleX: 0 }, { scaleX: 1, duration: 14, ease: "none" }, 0);
+
+      // Initial cursor position & glide onto Merge pull request button
+      tl.set("#user-cursor", { x: 460, y: 150 }, 0);
+      tl.to("#user-cursor", { x: 156, y: 288, duration: 0.7, ease: "power3.out" }, 0.15);
+
+      // Beat 1 (0.0 - 2.3s): Hold Ctrl+Shift+S -> Listening pill + waveform
+      tl.fromTo("#cap-1", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.25 }, 0.1);
+      tl.to("#cap-1", { opacity: 0, y: -8, duration: 0.22 }, 2.15);
+
+      tl.to("#mb-shortcut", { backgroundColor: "#2563eb", borderColor: "#60a5fa", color: "#ffffff", duration: 0.15 }, 0.75);
+      tl.fromTo("#mb-mic", { opacity: 0 }, { opacity: 1, duration: 0.15 }, 0.75);
+      tl.fromTo("#pill-listen", { opacity: 0, y: 12, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.28, ease: "back.out(1.4)" }, 0.8);
+
+      // Deterministic finite waveform pulse cycles during listening
+      tl.fromTo("#w1", { scaleY: 0.5 }, { scaleY: 1.45, duration: 0.22, repeat: 5, yoyo: true, ease: "sine.inOut" }, 0.85);
+      tl.fromTo("#w2", { scaleY: 1.5 }, { scaleY: 0.55, duration: 0.22, repeat: 5, yoyo: true, ease: "sine.inOut" }, 0.85);
+      tl.fromTo("#w3", { scaleY: 0.6 }, { scaleY: 1.6, duration: 0.22, repeat: 5, yoyo: true, ease: "sine.inOut" }, 0.85);
+      tl.fromTo("#w4", { scaleY: 1.35 }, { scaleY: 0.45, duration: 0.22, repeat: 5, yoyo: true, ease: "sine.inOut" }, 0.85);
+
+      // Beat 2 (2.2 - 4.3s): Privacy mask on 1Password + Red Reticle + AX tags + 512px crop
+      tl.to("#mb-shortcut", { backgroundColor: "#1d2838", borderColor: "#334359", color: "#e2e8f0", duration: 0.18 }, 2.2);
+      tl.to("#mb-mic", { opacity: 0, duration: 0.18 }, 2.2);
+      tl.to("#pill-listen", { opacity: 0, y: -6, duration: 0.22 }, 2.2);
+
+      tl.fromTo("#cap-2", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.25 }, 2.25);
+      tl.to("#cap-2", { opacity: 0, y: -8, duration: 0.22 }, 4.15);
+
+      tl.fromTo("#reticle", { opacity: 0, scale: 1.5 }, { opacity: 1, scale: 1, duration: 0.35, ease: "power3.out" }, 2.3);
+      tl.fromTo(["#ax-e11", "#ax-e12", "#ax-e14", "#ax-e15"], { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.26, stagger: 0.06, ease: "power2.out" }, 2.35);
+      tl.fromTo("#vault-mask", { opacity: 0, scale: 0.98 }, { opacity: 1, scale: 1, duration: 0.32, ease: "power3.out" }, 2.45);
+      tl.fromTo("#crop-chip", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 2.65);
+
+      // Beat 3 (4.2 - 6.2s): Pull-only memory lookup
+      tl.to("#reticle", { opacity: 0, duration: 0.22 }, 4.2);
+      tl.to("#crop-chip", { opacity: 0, y: 6, duration: 0.22 }, 4.2);
+
+      tl.fromTo("#cap-3", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.25 }, 4.25);
+      tl.to("#cap-3", { opacity: 0, y: -8, duration: 0.22 }, 6.1);
+
+      tl.fromTo("#pill-think", { opacity: 0, y: 10, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.28, ease: "power3.out" }, 4.35);
+      tl.to("#pill-think", { opacity: 0, y: -6, duration: 0.22 }, 6.05);
+
+      // Beat 4 (6.2 - 10.2s): Answer Card + Streamed Kokoro bar + Animated AX Step Pointer (1 -> 2)
+      tl.fromTo("#cap-4", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.25 }, 6.2);
+      tl.to("#cap-4", { opacity: 0, y: -8, duration: 0.22 }, 10.05);
+
+      tl.fromTo("#answer-card", { opacity: 0, y: 16, scale: 0.97 }, { opacity: 1, y: 0, scale: 1, duration: 0.36, ease: "power3.out" }, 6.25);
+      tl.fromTo("#stream-fill", { scaleX: 0 }, { scaleX: 1, duration: 3.5, ease: "none" }, 6.35);
+
+      // Step 1 Highlight & Coaching Pointer arrives at Merge button
+      tl.fromTo("#hl-ring-1", { opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.28, ease: "power2.out" }, 6.35);
+      tl.fromTo("#hl-pill-1", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.28, ease: "power2.out" }, 6.4);
+      tl.fromTo("#hl-ring-2", { opacity: 0 }, { opacity: 0.45, duration: 0.28 }, 6.45);
+      tl.fromTo("#hl-pill-2", { opacity: 0 }, { opacity: 0.65, duration: 0.28 }, 6.45);
+
+      tl.fromTo("#coach-pointer", { opacity: 0, x: 332, y: 318 }, { opacity: 1, x: 282, y: 294, duration: 0.48, ease: "power3.out" }, 6.45);
+
+      // Two clean non-overlapping pulse rings around step 1
+      tl.fromTo("#hl-pulse-1", { opacity: 0.7, scale: 1 }, { opacity: 0, scale: 1.07, duration: 0.85, ease: "power2.out" }, 6.75);
+      tl.fromTo("#hl-pulse-1", { opacity: 0.7, scale: 1 }, { opacity: 0, scale: 1.07, duration: 0.85, ease: "power2.out" }, 7.7);
+
+      // Glide coaching pointer to Step 2 (Ready for review)
+      tl.to("#hl-ring-1", { opacity: 0.48, duration: 0.3 }, 8.25);
+      tl.to("#hl-pill-1", { opacity: 0.68, duration: 0.3 }, 8.25);
+      tl.to("#hl-ring-2", { opacity: 1, duration: 0.3 }, 8.25);
+      tl.to("#hl-pill-2", { opacity: 1, duration: 0.3 }, 8.25);
+      tl.to("#coach-pointer", { x: 492, y: 294, duration: 0.52, ease: "power3.inOut" }, 8.25);
+
+      // Beat 5 (10.1 - 12.2s): Press Ctrl+Shift+S again for Follow-up Turn 2/4
+      tl.fromTo("#cap-5", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.25 }, 10.15);
+      tl.to("#cap-5", { opacity: 0, y: -8, duration: 0.22 }, 12.1);
+
+      tl.to(["#hl-ring-1", "#hl-pill-1", "#hl-ring-2", "#hl-pill-2", "#coach-pointer"], { opacity: 0, duration: 0.2 }, 10.15);
+      tl.to("#answer-card", { opacity: 0.25, duration: 0.2 }, 10.15);
+      tl.to("#mb-shortcut", { backgroundColor: "#2563eb", borderColor: "#60a5fa", color: "#ffffff", duration: 0.14 }, 10.2);
+      tl.to("#mb-mic", { opacity: 1, duration: 0.14 }, 10.2);
+      tl.fromTo("#pill-followup", { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.24, ease: "power2.out" }, 10.22);
+
+      tl.to("#mb-shortcut", { backgroundColor: "#1d2838", borderColor: "#334359", color: "#e2e8f0", duration: 0.15 }, 11.2);
+      tl.to("#mb-mic", { opacity: 0, duration: 0.15 }, 11.2);
+      tl.to("#pill-followup", { opacity: 0, y: -6, duration: 0.2 }, 11.2);
+
+      tl.to("#answer-card", { opacity: 1, duration: 0.24 }, 11.3);
+      tl.to("#card-text-1", { opacity: 0, duration: 0.18 }, 11.3);
+      tl.fromTo("#card-text-2", { opacity: 0, y: 6 }, { opacity: 1, y: 0, duration: 0.24 }, 11.38);
+      tl.fromTo("#badge-turn", { opacity: 0, scale: 0.85 }, { opacity: 1, scale: 1, duration: 0.24 }, 11.38);
+
+      // Beat 6 (12.2 - 14.0s): Explicit click on Send to Agent Mode -> WindowHandoffPackage toast
+      tl.fromTo("#cap-6", { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.25 }, 12.2);
+
+      tl.to("#user-cursor", { x: 336, y: 536, duration: 0.5, ease: "power3.inOut" }, 12.2);
+      tl.to("#cta-handoff", { scale: 0.94, duration: 0.1 }, 12.75);
+      tl.to("#cta-handoff", { scale: 1, duration: 0.14 }, 12.85);
+      tl.fromTo("#handoff-toast", { opacity: 0, y: 14, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.32, ease: "back.out(1.3)" }, 12.92);
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>
