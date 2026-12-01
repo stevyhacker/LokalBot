@@ -432,14 +432,28 @@ struct SettingsView: View {
                 }
     }
 
+    private var shadowEnableHelpText: String {
+        let label = app.settings.shadowShortcut.displayLabel
+        return [
+            "Hold or press \(label) anywhere to ask about what is under your cursor by voice.",
+            "LokalBot captures your cursor position, the screen around it, and Accessibility labels only when you press the shortcut,",
+            "blacks out excluded apps and private windows, keeps screenshots in memory only, and can highlight controls or prepare an Agent Mode handoff.",
+        ].joined(separator: " ")
+    }
+
+    private func shadowShortcutProblem(_ candidate: DictationShortcut) -> DictationShortcut.Problem? {
+        if let problem = candidate.problem { return problem }
+        if candidate == app.settings.dictationShortcut { return .usedByDictation }
+        if candidate == app.settings.quickRecallShortcut { return .usedByAsk }
+        if candidate == app.settings.selectionActionsShortcut { return .usedBySelectionActions }
+        if candidate == app.settings.windowHandoffShortcut { return .usedByWindowHandoff }
+        return nil
+    }
+
     private var shadowModeSection: some View {
         Section("Shadow Mode") {
             Toggle(isOn: $app.settings.shadowEnabled) {
-                SettingsLabel(
-                    "Enable Shadow Mode shortcut",
-                    help: "Hold or press \(app.settings.shadowShortcut.displayLabel) anywhere to ask about what is under your cursor by voice. "
-                        + "LokalBot captures your cursor position, the screen around it, and Accessibility labels only when you press the shortcut, "
-                        + "blacks out excluded apps and private windows, keeps screenshots in memory only, and can highlight controls or prepare an Agent Mode handoff.")
+                SettingsLabel("Enable Shadow Mode shortcut", help: shadowEnableHelpText)
             }
             .accessibilityLabel("Enable Shadow Mode shortcut")
             .accessibilityIdentifier("settings.shadowEnabled")
@@ -451,13 +465,7 @@ struct SettingsView: View {
                     defaultShortcut: .shadowDefault,
                     accessibilityIdentifier: "settings.shadowShortcut",
                     changeHelp: "Change the Shadow Mode shortcut",
-                    validate: { candidate in
-                        candidate.problem
-                            ?? (candidate == app.settings.dictationShortcut ? .usedByDictation : nil)
-                            ?? (candidate == app.settings.quickRecallShortcut ? .usedByAsk : nil)
-                            ?? (candidate == app.settings.selectionActionsShortcut ? .usedBySelectionActions : nil)
-                            ?? (candidate == app.settings.windowHandoffShortcut ? .usedByWindowHandoff : nil)
-                    },
+                    validate: shadowShortcutProblem,
                     onRecordingChanged: { app.setShortcutRecording($0) })
             }
             .settingTarget("settings.shadowShortcut", selected: app.focusedSettingID)
