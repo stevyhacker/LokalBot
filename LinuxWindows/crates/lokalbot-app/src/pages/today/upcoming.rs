@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -23,54 +24,92 @@ const PREPARATION_REFRESH: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 pub(super) struct UpcomingState {
-    requested: Option<(String, u64, Instant)>,
+    requested: Option<(Vec<String>, Option<String>, u64, Instant)>,
     preparation_choice: Option<bool>,
     shows_more: bool,
     seen: Option<(String, bool)>,
+    expanded_rows: HashSet<String>,
+    shows_more_rows: HashSet<String>,
 }
 
 impl UpcomingState {
+    pub(super) fn toggle_row(&mut self, event_id: &str) {
+        if !self.expanded_rows.remove(event_id) {
+            self.expanded_rows.insert(event_id.to_string());
+        }
+    }
+
+    pub(super) fn is_row_expanded(&self, event_id: &str) -> bool {
+        self.expanded_rows.contains(event_id)
+    }
+
+    pub(super) fn toggle_row_more(&mut self, event_id: &str) {
+        if !self.shows_more_rows.remove(event_id) {
+            self.shows_more_rows.insert(event_id.to_string());
+        }
+    }
+
     pub(super) fn sync(
         &mut self,
+        preparable: &[CalendarEvent],
         next: Option<&CalendarEvent>,
         recording: bool,
         revision: u64,
         data: &Entity<AppData>,
         cx: &mut Context<TodayPage>,
     ) {
-        let Some(next) = next else {
-            self.requested = None;
-            self.seen = None;
-            return;
-        };
-        let seen = Some((next.external_id.clone(), recording));
-        if self.seen != seen {
-            if self.seen.as_ref().map(|(id, _)| id) != Some(&next.external_id) {
-                self.shows_more = false;
+        if let Some(next) = next {
+            let seen = Some((next.external_id.clone(), recording));
+            if self.seen != seen {
+                if self.seen.as_ref().map(|(id, _)| id) != Some(&next.external_id) {
+                    self.shows_more = false;
+                }
+                self.preparation_choice = None;
+                self.seen = seen;
             }
-            self.preparation_choice = None;
-            self.seen = seen;
+        } else {
+            self.seen = None;
         }
-        let fresh = self.requested.as_ref().is_some_and(|(id, seen, at)| {
-            *id == next.external_id && *seen == revision && at.elapsed() < PREPARATION_REFRESH
-        });
+        if preparable.is_empty() {
+            self.requested = None;
+            return;
+        }
+        let ids: Vec<String> = preparable.iter().map(|e| e.external_id.clone()).collect();
+        let primary_id = next.map(|e| e.external_id.clone());
+        let fresh =
+            self.requested
+                .as_ref()
+                .is_some_and(|(seen_ids, seen_primary, seen_rev, at)| {
+                    *seen_ids == ids
+                        && *seen_primary == primary_id
+                        && *seen_rev == revision
+                        && at.elapsed() < PREPARATION_REFRESH
+                });
         if fresh {
             return;
         }
-        self.requested = Some((next.external_id.clone(), revision, Instant::now()));
+        self.requested = Some((ids, primary_id.clone(), revision, Instant::now()));
         let data = data.clone();
-        let event = next.clone();
+        let events = preparable.to_vec();
         cx.defer(move |cx| {
             data.update(cx, |data, cx| {
-                data.request(
-                    AppEvent::PrepareMeeting {
-                        event: Box::new(event),
-                        generate: false,
-                    },
-                    cx,
-                )
+                data.request(AppEvent::PrepareMeetings { events, primary_id }, cx)
             })
         });
+    }
+}
+
+enum PreparationScope<'a> {
+    Primary { recording: bool },
+    Row(&'a str),
+}
+
+impl PreparationScope<'_> {
+    fn id_prefix(&self) -> String {
+        match self {
+            Self::Primary { .. } => "today".to_string(),
+            Self::Row(event_id) => format!("today-row-{event_id}"),
+        }
     }
 }
 
@@ -85,9 +124,10 @@ impl TodayPage {
         let data = self.data.read(cx);
         let recording = data.recording.is_active();
         let preparation = data
-            .meeting_preparation
-            .clone()
-            .filter(|p| p.event_id == event.external_id && p.evidence.has_preparation_context());
+            .meeting_preparations
+            .get(&event.external_id)
+            .cloned()
+            .filter(|p| p.evidence.has_preparation_context());
 
         let heading = format!(
             "{} · {}",
@@ -178,7 +218,7 @@ impl TodayPage {
                     .when_some(preparation, |this, preparation| {
                         this.child(ui::divider(cx)).child(self.preparation(
                             &preparation,
-                            recording,
+                            PreparationScope::Primary { recording },
                             cx,
                         ))
                     }),
@@ -186,10 +226,22 @@ impl TodayPage {
             .into_any_element()
     }
 
+    pub(super) fn render_row_preparation(
+        &self,
+        preparation: &MeetingPreparation,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.preparation(
+            preparation,
+            PreparationScope::Row(&preparation.event_id),
+            cx,
+        )
+    }
+
     fn preparation(
         &self,
         preparation: &MeetingPreparation,
-        recording: bool,
+        scope: PreparationScope<'_>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lb = cx.lb().clone();
@@ -197,8 +249,19 @@ impl TodayPage {
         let rows = model::preparation_rows(evidence);
         let more = model::more_preparation_rows(evidence);
         let count = rows.len() + more.len();
-        let open = self.upcoming.preparation_choice.unwrap_or(!recording);
-        let shows_more = self.upcoming.shows_more;
+        let prefix = scope.id_prefix();
+        let (open, shows_more, row_id) = match scope {
+            PreparationScope::Primary { recording } => (
+                self.upcoming.preparation_choice.unwrap_or(!recording),
+                self.upcoming.shows_more,
+                None,
+            ),
+            PreparationScope::Row(event_id) => (
+                self.upcoming.expanded_rows.contains(event_id),
+                self.upcoming.shows_more_rows.contains(event_id),
+                Some(event_id.to_string()),
+            ),
+        };
         let generated = preparation.brief.is_some();
         let chevron = if open {
             Ico::ChevronDown
@@ -207,7 +270,8 @@ impl TodayPage {
         } else {
             Ico::ChevronRight
         };
-        let toggle = Button::new("today-before-you-join")
+        let toggle_row_id = row_id.clone();
+        let toggle = Button::new(SharedString::from(format!("{prefix}-before-you-join")))
             .ghost()
             .small()
             .child(
@@ -235,7 +299,11 @@ impl TodayPage {
                     }),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.upcoming.preparation_choice = Some(!open);
+                if let Some(event_id) = toggle_row_id.as_deref() {
+                    this.upcoming.toggle_row(event_id);
+                } else {
+                    this.upcoming.preparation_choice = Some(!open);
+                }
                 cx.notify();
             }));
 
@@ -245,7 +313,9 @@ impl TodayPage {
             .gap(px(8.))
             .child(toggle)
             .child(div().flex_1())
-            .when(open, |this| this.child(self.brief_control(preparation, cx)));
+            .when(open, |this| {
+                this.child(self.brief_control(preparation, &prefix, cx))
+            });
         let mut section = v_flex().w_full().gap(px(9.)).child(header);
         if !open {
             return section.into_any_element();
@@ -277,11 +347,11 @@ impl TodayPage {
         if count > 0 {
             let mut list = v_flex().w_full().gap(px(2.));
             for (index, row) in rows.iter().enumerate() {
-                list = list.child(self.preparation_row(index, row, cx));
+                list = list.child(self.preparation_row(&prefix, index, row, cx));
             }
             if shows_more {
                 for (index, row) in more.iter().enumerate() {
-                    list = list.child(self.preparation_row(rows.len() + index, row, cx));
+                    list = list.child(self.preparation_row(&prefix, rows.len() + index, row, cx));
                 }
             }
             if !more.is_empty() {
@@ -294,15 +364,20 @@ impl TodayPage {
                     ))
                     .into()
                 };
+                let more_row_id = row_id;
                 list = list.child(
                     h_flex().pt(px(3.)).child(
-                        Button::new("today-preparation-more")
+                        Button::new(SharedString::from(format!("{prefix}-preparation-more")))
                             .text()
                             .small()
                             .text_color(lb.accent_text)
                             .label(label)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.upcoming.shows_more = !this.upcoming.shows_more;
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(event_id) = more_row_id.as_deref() {
+                                    this.upcoming.toggle_row_more(event_id);
+                                } else {
+                                    this.upcoming.shows_more = !this.upcoming.shows_more;
+                                }
                                 cx.notify();
                             })),
                     ),
@@ -316,6 +391,7 @@ impl TodayPage {
     fn brief_control(
         &self,
         preparation: &MeetingPreparation,
+        prefix: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let lb = cx.lb().clone();
@@ -331,7 +407,7 @@ impl TodayPage {
         }
         let data = self.data.clone();
         let event = preparation.evidence.event.clone();
-        Button::new("today-write-brief")
+        Button::new(SharedString::from(format!("{prefix}-write-brief")))
             .text()
             .small()
             .text_color(lb.accent_text)
@@ -358,7 +434,13 @@ impl TodayPage {
             .into_any_element()
     }
 
-    fn preparation_row(&self, index: usize, row: &PreparationRow, cx: &App) -> AnyElement {
+    fn preparation_row(
+        &self,
+        prefix: &str,
+        index: usize,
+        row: &PreparationRow,
+        cx: &App,
+    ) -> AnyElement {
         let lb = cx.lb().clone();
         let (label, icon) = match row.kind {
             PreparationKind::Decision => (lokalbot_i18n::tr("Decided"), Ico::Check),
@@ -437,7 +519,7 @@ impl TodayPage {
                         )
                     }),
             );
-        let id = SharedString::from(format!("today-preparation-{index}"));
+        let id = SharedString::from(format!("{prefix}-preparation-{index}"));
         match row.target {
             Some(meeting) => {
                 let data = self.data.clone();

@@ -55,6 +55,10 @@ pub enum Command {
         event: Box<lokalbot_core::calendar::CalendarEvent>,
         generate: bool,
     },
+    PrepareMeetings {
+        events: Vec<lokalbot_core::calendar::CalendarEvent>,
+        primary_id: Option<String>,
+    },
     StartDetectedRecording {
         title: String,
         app_name: String,

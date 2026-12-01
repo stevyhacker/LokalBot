@@ -814,6 +814,58 @@ final class UpcomingMeetingPreparationTests: XCTestCase {
         XCTAssertTrue(reducedProjectCheck.projects.isEmpty)
     }
 
+    func testCompileAllPreparesDistinctEvidenceForEveryUpcomingMeeting() throws {
+        let priorAtlas = try meeting(
+            title: "Atlas review",
+            daysAgo: 3,
+            participants: ["Ana Petrović"],
+            summary: "Ana confirmed the Atlas launch checklist.",
+            outcomes: MeetingOutcomes(
+                actionItems: [.init(text: "Share the Atlas launch checklist", owner: "Me", due: "Friday")],
+                decisions: ["Keep the Atlas launch on Friday."],
+                openQuestions: []))
+        let memory = DreamMemory(
+            updatedAt: now,
+            activeProjects: [
+                .init(name: "Atlas", status: "Ready for launch", lastActiveDay: "2033-05-17"),
+            ])
+        let earlierUnrelated = event(
+            id: "hr-interview",
+            title: "HR Interview",
+            startsIn: 1_800,
+            duration: 1_800)
+        let laterAtlas = event(
+            id: "atlas-followup",
+            title: "Atlas follow-up",
+            startsIn: 10_800,
+            duration: 1_800,
+            participants: ["Ana Petrović"])
+
+        let meetings = loadMeetings()
+        let compiled = UpcomingMeetingPreparationCompiler.compileAll(
+            events: [earlierUnrelated, laterAtlas],
+            meetings: meetings,
+            storageRoot: root,
+            memory: memory,
+            now: now)
+
+        XCTAssertEqual(Set(compiled.keys), ["hr-interview", "atlas-followup"])
+        XCTAssertEqual(compiled["hr-interview"]?.hasPreparationContext, false)
+        XCTAssertEqual(compiled["atlas-followup"]?.hasPreparationContext, true)
+        XCTAssertEqual(compiled["atlas-followup"]?.relatedMeetings.map(\.meeting.id), [priorAtlas.id])
+        XCTAssertEqual(compiled["atlas-followup"]?.decisions.map(\.text), ["Keep the Atlas launch on Friday."])
+        XCTAssertEqual(compiled["atlas-followup"]?.commitments.map(\.text), ["Share the Atlas launch checklist"])
+        XCTAssertEqual(compiled["atlas-followup"]?.projects.map(\.name), ["Atlas"])
+        XCTAssertEqual(
+            compiled["atlas-followup"],
+            UpcomingMeetingPreparationCompiler.compile(
+                event: laterAtlas,
+                meetings: meetings,
+                storageRoot: root,
+                memory: memory,
+                now: now))
+    }
+
     private func event(
         id: String,
         title: String,

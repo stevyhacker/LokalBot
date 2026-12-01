@@ -3,12 +3,15 @@ import SwiftUI
 struct TodayMeetingsSection: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.appTextScale) private var textScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let rows: [TodayAgenda.Row]
     let count: Int
     let recaps: [Meeting.ID: String]
+    @ObservedObject var upcomingMeeting: UpcomingMeetingPreparationModel
     let offersCalendar: Bool
+    @State private var expandedEventIDs: Set<String> = []
 
-    private static let timeColumnWidth: CGFloat = 70
+    fileprivate static let timeColumnWidth: CGFloat = 70
 
     var body: some View {
         SectionPanel(
@@ -63,10 +66,30 @@ struct TodayMeetingsSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("today.meeting.\(entry.id)")
+        } else if let event = entry.event,
+                  let evidence = upcomingMeeting.preparationEvidence(for: event.externalID) {
+            TodayMeetingPreparationRow(
+                entry: entry,
+                evidence: evidence,
+                upcomingMeeting: upcomingMeeting,
+                isExpanded: expandedEventIDs.contains(event.externalID)
+            ) {
+                togglePreparation(for: event.externalID)
+            }
         } else {
             rowContent(entry, recap: nil)
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("today.meeting.\(entry.id)")
+        }
+    }
+
+    private func togglePreparation(for eventID: String) {
+        withAnimation(WorkspaceMotion.animation(.disclosure, reduceMotion: reduceMotion)) {
+            if expandedEventIDs.contains(eventID) {
+                expandedEventIDs.remove(eventID)
+            } else {
+                expandedEventIDs.insert(eventID)
+            }
         }
     }
 
@@ -134,5 +157,57 @@ struct TodayMeetingsSection: View {
                     .offset(y: leads ? -1 : 0)
                     .accessibilityHidden(true)
             }
+    }
+}
+
+private struct TodayMeetingPreparationRow: View {
+    @Environment(\.appTextScale) private var textScale
+    let entry: TodayAgenda.Entry
+    let evidence: UpcomingMeetingEvidence
+    @ObservedObject var upcomingMeeting: UpcomingMeetingPreparationModel
+    let isExpanded: Bool
+    let onToggle: () -> Void
+    @State private var showsMore = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: isExpanded ? 8 : 3) {
+            Button(action: onToggle) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(verbatim: entry.start.formatted(date: .omitted, time: .shortened))
+                        .font(AppFont.scaled(.callout).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(width: TodayMeetingsSection.timeColumnWidth * textScale, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(verbatim: entry.title)
+                            .font(AppFont.scaled(.body).weight(.semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        TodayMeetingStatusText.text(entry.status)
+                            .font(AppFont.scaled(.callout)
+                                .weight(entry.isSoon ? .semibold : .regular)
+                                .monospacedDigit())
+                            .foregroundStyle(entry.isSoon
+                                ? AnyShapeStyle(LBTokens.Palette.accentText)
+                                : AnyShapeStyle(.secondary))
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            TodayPreparationSection(
+                model: upcomingMeeting,
+                evidence: evidence,
+                isOpen: isExpanded,
+                onToggle: onToggle,
+                showsMore: $showsMore,
+                identifierPrefix: "today.meeting.\(entry.id)")
+                .padding(.leading, TodayMeetingsSection.timeColumnWidth * textScale + 12)
+        }
+        .padding(.horizontal, SectionPanelMetric.inset)
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("today.meeting.\(entry.id)")
     }
 }

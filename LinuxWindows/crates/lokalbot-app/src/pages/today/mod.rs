@@ -97,6 +97,7 @@ struct Frame {
     now: DateTime<Utc>,
     live: Option<Meeting>,
     next: Option<CalendarEvent>,
+    preparable: Vec<CalendarEvent>,
     entries: Vec<Entry>,
     calendar_off: bool,
 }
@@ -286,11 +287,13 @@ impl TodayPage {
         let recordings: Vec<&Meeting> = live.iter().chain(data.meetings.iter()).collect();
         let recorded = model::recorded_event_ids(&recordings, &events);
         let next = model::next_meeting(&events, now, &recorded).cloned();
+        let preparable = model::preparable_events(&events, &recorded, now);
         let entries = model::agenda_entries(&recordings, &events, live.as_ref().map(|m| m.id), now);
         Frame {
             now,
             live,
             next,
+            preparable,
             entries,
             calendar_off: !enabled
                 || matches!(
@@ -549,8 +552,14 @@ impl Render for TodayPage {
         let frame = self.frame(cx);
         let next = frame.next.clone();
         let revision = self.data.read(cx).revision;
-        self.upcoming
-            .sync(next.as_ref(), recording, revision, &self.data, cx);
+        self.upcoming.sync(
+            &frame.preparable,
+            next.as_ref(),
+            recording,
+            revision,
+            &self.data,
+            cx,
+        );
 
         let mut cards: Vec<AnyElement> = Vec::new();
         if let Some(upgrade) = self.render_default_model_upgrade(cx) {

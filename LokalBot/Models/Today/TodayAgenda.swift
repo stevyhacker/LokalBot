@@ -29,6 +29,11 @@ enum TodayAgenda {
             if case .recording(let meeting) = source { return meeting }
             return nil
         }
+
+        var event: CalendarMeetingCandidate? {
+            if case .event(let event) = source { return event }
+            return nil
+        }
     }
 
     enum Row: Identifiable, Equatable {
@@ -114,6 +119,19 @@ enum TodayAgenda {
             next.endDate > now else { return nil }
         if let window, next.startDate.timeIntervalSince(now) > window { return nil }
         return next
+    }
+
+    static func preparableEvents(
+        in schedule: [CalendarMeetingCandidate],
+        recordedEventIDs: Set<String> = [],
+        now: Date
+    ) -> [CalendarMeetingCandidate] {
+        var seen: Set<String> = []
+        return schedule.filter { candidate in
+            !recordedEventIDs.contains(candidate.externalID)
+                && candidate.endDate >= now
+                && seen.insert(candidate.externalID).inserted
+        }
     }
 }
 
