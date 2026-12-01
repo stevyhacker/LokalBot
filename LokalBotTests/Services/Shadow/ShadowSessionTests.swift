@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import LokalBot
 
@@ -497,5 +498,44 @@ final class ShadowSessionTests: XCTestCase {
 
         XCTAssertEqual(ShadowOverlayGeometry.highlightAutoHideDuration(for: 1), 8)
         XCTAssertEqual(ShadowOverlayGeometry.highlightAutoHideDuration(for: 3), 12)
+    }
+
+    func testScratchAudioURLOpensInMicRecorderAcrossMacInputSampleRates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let settingsStore = SettingsStore(initialSettings: AppSettings())
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in ScriptedShadowEngine(supportsVision: false, replies: []) },
+                tools: { nil },
+                transcribe: { _, _ in "" },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        for (rate, channels) in [(16_000.0, AVAudioChannelCount(1)), (48_000.0, 1), (48_000.0, 2)] {
+            let url = try coordinator.nextScratchAudioURL()
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(url.pathExtension, "caf")
+            let format = try XCTUnwrap(AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: rate,
+                channels: channels,
+                interleaved: false))
+            XCTAssertNoThrow(
+                try MicRecorder.makeRecordingFile(at: url, recordingFormat: format),
+                "Shadow Mode scratch file \(url.lastPathComponent) must open cleanly at \(Int(rate)) Hz / \(channels)ch")
+        }
     }
 }

@@ -663,7 +663,8 @@ final class MicRecorder {
     }
 
     private static func fileSettings(for url: URL, recordingFormat: AVAudioFormat) -> [String: Any] {
-        if url.pathExtension.lowercased() == "caf" {
+        let ext = url.pathExtension.lowercased()
+        if ext == "caf" || ext == "wav" {
             return [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVSampleRateKey: recordingFormat.sampleRate,
@@ -671,7 +672,7 @@ final class MicRecorder {
                 AVLinearPCMBitDepthKey: 32,
                 AVLinearPCMIsFloatKey: true,
                 AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: !recordingFormat.isInterleaved,
+                AVLinearPCMIsNonInterleaved: ext == "caf" ? !recordingFormat.isInterleaved : false,
             ]
         }
         return [

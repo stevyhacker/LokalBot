@@ -236,7 +236,9 @@ final class ShadowCoordinator: ObservableObject {
             do {
                 let url = try self.nextScratchAudioURL()
                 self.activeAudioURL = url
-                try self.recorder.start(writingTo: url)
+                try await self.startRecorder(writingTo: url)
+            } catch is CancellationError {
+                self.cleanupAudioFile()
             } catch {
                 guard self.generation == session, !Task.isCancelled else { return }
                 self.cleanupAudioFile()
@@ -258,6 +260,7 @@ final class ShadowCoordinator: ObservableObject {
         processTask = Task { [weak self] in
             if let pendingStart { await pendingStart.value }
             guard let self, self.generation == session, !Task.isCancelled else { return }
+            guard case .transcribing = self.phase else { return }
             self.recorder.stop()
             let audioURL = self.activeAudioURL
             defer { self.cleanupAudioFile() }
@@ -564,10 +567,25 @@ final class ShadowCoordinator: ObservableObject {
         processTask = nil
     }
 
-    private func nextScratchAudioURL() throws -> URL {
+    private func startRecorder(writingTo audioURL: URL) async throws {
+        recorder.stop()
+        try? FileManager.default.removeItem(at: audioURL)
+        do {
+            try recorder.start(writingTo: audioURL)
+        } catch {
+            lokalbotLog("shadow recorder start retrying after: \(error.localizedDescription)")
+            recorder.stop()
+            try? FileManager.default.removeItem(at: audioURL)
+            try await Task.sleep(for: .milliseconds(150))
+            try Task.checkCancellation()
+            try recorder.start(writingTo: audioURL)
+        }
+    }
+
+    func nextScratchAudioURL() throws -> URL {
         let dir = storageRoot.appendingPathComponent("tmp/shadow", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("shadow-\(UUID().uuidString).wav")
+        return dir.appendingPathComponent("shadow-\(UUID().uuidString).caf")
     }
 
     private func cleanupAudioFile() {

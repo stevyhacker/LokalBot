@@ -58,4 +58,13 @@ final class MicRecordingFileTests: XCTestCase {
         XCTAssertNoThrow(
             try MicRecorder.makeRecordingFile(at: url, recordingFormat: format(16_000)))
     }
+
+    func testWAVScratchFileOpensAsLinearPCM() throws {
+        for channels in [AVAudioChannelCount(1), 2] {
+            let url = temporaryURL("wav")
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertNoThrow(
+                try MicRecorder.makeRecordingFile(at: url, recordingFormat: format(48_000, channels: channels)))
+        }
+    }
 }
