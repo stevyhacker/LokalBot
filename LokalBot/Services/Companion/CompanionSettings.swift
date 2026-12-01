@@ -45,6 +45,7 @@ struct CompanionSharing: Equatable, Sendable {
         var windowTitles = true
         var people = true
         var projects = true
+        var reviewDesk = false
 
         var sharesTranscripts: Bool { meetings && transcripts }
         var sharesWindowTitles: Bool { timeline && windowTitles }
@@ -57,6 +58,7 @@ struct CompanionSharing: Equatable, Sendable {
         }
 
         static let all = DataClasses()
+        static let allIncludingReviewDesk = DataClasses(reviewDesk: true)
     }
 
     var enabled: Bool
@@ -89,7 +91,8 @@ struct CompanionSharing: Equatable, Sendable {
                 timeline: settings.companionShareTimeline,
                 windowTitles: settings.companionShareWindowTitles,
                 people: settings.companionSharePeople,
-                projects: settings.companionShareProjects),
+                projects: settings.companionShareProjects,
+                reviewDesk: settings.reviewDeskEnabled && settings.companionShareReviewDesk),
             history: settings.companionHistory,
             answersQuestions: settings.companionAnswersQuestions,
             acceptsRecordings: settings.companionAcceptsRecordings,

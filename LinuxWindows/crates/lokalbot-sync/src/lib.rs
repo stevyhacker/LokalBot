@@ -14,8 +14,8 @@ mod wire;
 mod tests;
 
 pub use client::{
-    ActionFilter, AskListener, ClientConfig, PairedMac, RecordingInfo, SearchHit, SyncClient,
-    SyncReport, SyncStatus, UploadListener, UploadReport,
+    ActionFilter, AskListener, ClientConfig, PairedMac, RecordingInfo, ReviewOpFailure, SearchHit,
+    SyncClient, SyncReport, SyncStatus, UploadListener, UploadReport,
 };
 pub use error::SyncError;
 pub use keys::StaticKey;

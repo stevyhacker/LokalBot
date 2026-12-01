@@ -488,6 +488,11 @@ targets:
       # probes the library instance lock before starting the app.
       - path: LokalBot/Support/SettingsSearchRanker.swift
       - path: LokalBot/Support/LibraryInstanceLock.swift
+      - path: LokalBot/Models/ReviewDesk/ReviewDeskModels.swift
+      - path: LokalBot/Services/ReviewDesk/ReviewDeskPaginator.swift
+      - path: LokalBot/Services/ReviewDesk/ReviewDeskStore.swift
+      - path: LokalBot/Services/ReviewDesk/ReviewDeskPageRenderer.swift
+      - path: LokalBot/Services/ReviewDesk/ReviewDeskFeedbackFormatter.swift
     dependencies:
       - package: ArgumentParser
         product: ArgumentParser

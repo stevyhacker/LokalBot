@@ -226,6 +226,8 @@ final class CompanionRecordBuilderTests: XCTestCase {
                 case .day: XCTAssertNoThrow(try decoder.decode(CompanionDayBody.self, from: data), name)
                 case .person: XCTAssertNoThrow(try decoder.decode(CompanionPersonBody.self, from: data), name)
                 case .project: XCTAssertNoThrow(try decoder.decode(CompanionProjectBody.self, from: data), name)
+                case .reviewDocument: XCTAssertNoThrow(try decoder.decode(CompanionReviewDocumentBody.self, from: data), name)
+                case .reviewFollowUp: XCTAssertNoThrow(try decoder.decode(CompanionReviewFollowUpBody.self, from: data), name)
                 case .manifest: XCTFail("the manifest is published on its own")
                 }
                 XCTAssertFalse(record.bodyJSON.contains(":null"), "\(name) \(record.kind.rawValue) has a null field")
@@ -249,5 +251,84 @@ final class CompanionRecordBuilderTests: XCTestCase {
         XCTAssertTrue(standing.contains("Onboarding is on track."))
         XCTAssertTrue(standing.contains("Three steps agreed."))
         XCTAssertTrue((project["meetingIds"] as? [String])?.contains(designKey) == true)
+    }
+
+    func testReviewDeskSharingIsOffByDefaultAndNeverLeaksSecretsWhenOn() throws {
+        let store = ReviewDeskStore(root: fixture.root)
+        let outcome = try store.upsertMarkdownDocument(
+            title: "Plan: Companion Sync",
+            markdown: "# Plan: Companion Sync\n\nShip Review Desk behind an experimental toggle.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude-code:sync",
+            sourceLabel: "Claude Code")
+        let now = Date()
+        _ = try store.upsertFollowUps([
+            ReviewFollowUp(
+                id: UUID().uuidString.lowercased(),
+                dedupKey: ReviewFollowUp.makeDedupKey(sourceID: outcome.document.id, kind: .missed, claim: "Confirm sync scope"),
+                sourceKind: .plan,
+                sourceID: outcome.document.id,
+                sourceHash: outcome.revision.revisionHash,
+                sourceLabel: "Plan: Companion Sync",
+                sourceDeepLink: nil,
+                kind: .missed,
+                title: "Confirm sync scope",
+                reason: "Verify default sharing off.",
+                excerpt: "Ship Review Desk",
+                confidence: 0.88,
+                status: .open,
+                dismissedSourceHash: nil,
+                handedOffTo: nil,
+                handedOffAt: nil,
+                note: nil,
+                createdAt: now,
+                updatedAt: now)
+        ])
+
+        let defaultRecords = fixture.records()
+        XCTAssertFalse(defaultRecords.contains { $0.kind == .reviewDocument || $0.kind == .reviewFollowUp })
+
+        var sharing = CompanionSharing()
+        sharing.dataClasses.reviewDesk = true
+        let withReviewDesk = fixture.records(sharing)
+        XCTAssertTrue(withReviewDesk.contains { $0.kind == .reviewDocument && $0.key == outcome.document.id })
+        XCTAssertTrue(withReviewDesk.contains { $0.kind == .reviewFollowUp })
+        for record in withReviewDesk {
+            for secret in CompanionFixtureLibrary.secrets {
+                XCTAssertFalse(record.bodyJSON.localizedCaseInsensitiveContains(secret),
+                               "\(record.kind.rawValue) \(record.key) leaks “\(secret)”")
+            }
+        }
+    }
+
+    func testReviewDeskReadErrorThrowsAndDoesNotReturnEmptySnapshot() throws {
+        let store = ReviewDeskStore(root: fixture.root)
+        try FileManager.default.createDirectory(at: store.directoryURL, withIntermediateDirectories: true)
+        try Data("not a valid sqlite database".utf8).write(to: store.databaseURL)
+
+        var sharing = CompanionSharing()
+        sharing.dataClasses.reviewDesk = true
+        let library = CompanionLibrary.load(
+            root: fixture.root,
+            activityDatabaseURL: fixture.activityDatabaseURL,
+            scope: sharing.recordScope,
+            now: fixture.now,
+            calendar: fixture.calendar)
+        let builder = CompanionRecordBuilder(library: library, activity: nil)
+        XCTAssertThrowsError(try builder.reviewDocumentRecords())
+        XCTAssertThrowsError(try builder.reviewFollowUpRecords())
+
+        var disabledSharing = CompanionSharing()
+        disabledSharing.dataClasses.reviewDesk = false
+        let disabledLibrary = CompanionLibrary.load(
+            root: fixture.root,
+            activityDatabaseURL: fixture.activityDatabaseURL,
+            scope: disabledSharing.recordScope,
+            now: fixture.now,
+            calendar: fixture.calendar)
+        let disabledBuilder = CompanionRecordBuilder(library: disabledLibrary, activity: nil)
+        XCTAssertTrue(try disabledBuilder.reviewDocumentRecords().isEmpty)
+        XCTAssertTrue(try disabledBuilder.reviewFollowUpRecords().isEmpty)
     }
 }

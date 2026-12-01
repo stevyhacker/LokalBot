@@ -11,6 +11,8 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     private let network = DispatchQueue(label: "me.dotenv.LokalBot.companion.network", qos: .utility)
     private let uploads = DispatchQueue(label: "me.dotenv.LokalBot.companion.uploads", qos: .utility)
     private let asking = DispatchQueue(label: "me.dotenv.LokalBot.companion.ask", qos: .userInitiated, attributes: .concurrent)
+    private let overlayLock = NSLock()
+    private var optimisticReviewOps: [(type: String, dedupKey: String, json: String)] = []
 
     init(client: SyncClient, deviceName: String, unpaired: UnpairedRecordingsVault) {
         self.client = client
@@ -127,6 +129,81 @@ final class RustStore: CompanionStore, @unchecked Sendable {
         try await read { Self.decode(Project.self, try $0.project(id: id)) }
     }
 
+    func reviewDocuments() async throws -> [ReviewDocument] {
+        let (docs, failures) = try await read {
+            (
+                Self.decodeAll(ReviewDocument.self, try $0.reviewDocuments()),
+                try $0.failedReviewOps().map(Self.convertedFailure)
+            )
+        }
+        return docs.map { applyPendingAndFailedOps(to: $0, failures: failures) }
+    }
+
+    func reviewDocument(id: String) async throws -> ReviewDocument? {
+        let (doc, failures) = try await read {
+            (
+                Self.decode(ReviewDocument.self, try $0.reviewDocument(id: id)),
+                try $0.failedReviewOps().map(Self.convertedFailure)
+            )
+        }
+        return doc.map { applyPendingAndFailedOps(to: $0, failures: failures) }
+    }
+
+    func reviewFollowUps() async throws -> [ReviewFollowUp] {
+        let items = try await read { Self.decodeAll(ReviewFollowUp.self, try $0.reviewFollowUps()) }
+        return items.map { applyOptimisticOps(to: $0) }
+    }
+
+    func reviewFollowUp(id: String) async throws -> ReviewFollowUp? {
+        let item = try await read { Self.decode(ReviewFollowUp.self, try $0.reviewFollowUp(id: id)) }
+        return item.map { applyOptimisticOps(to: $0) }
+    }
+
+    func failedReviewOps() async throws -> [LokalBotCompanionKit.ReviewOpFailure] {
+        try await read { try $0.failedReviewOps().map(Self.convertedFailure) }
+    }
+
+    func retryFailedReviewOp(opID: String) async throws {
+        let outcome: (failure: LokalBotCompanionKit.ReviewOpFailure, requeued: Bool)? = try await read { client in
+            let failure = try client.failedReviewOps().first { $0.opId == opID }.map(Self.convertedFailure)
+            let pendingBefore = try client.status().pendingOps
+            try client.retryFailedReviewOp(opId: opID)
+            let pendingAfter = try client.status().pendingOps
+            guard let failure else { return nil }
+            return (failure, pendingAfter > pendingBefore)
+        }
+        if let outcome {
+            overlayLock.withLock {
+                if outcome.failure.opType == ReviewUpdateFollowUpOp.typeName {
+                    optimisticReviewOps.insert(
+                        (outcome.failure.opType, outcome.failure.dedupKey, outcome.failure.bodyJson),
+                        at: 0)
+                } else if outcome.requeued {
+                    let hasNewerQueued = optimisticReviewOps.contains { $0.dedupKey == outcome.failure.dedupKey }
+                    if !hasNewerQueued {
+                        optimisticReviewOps.append(
+                            (outcome.failure.opType, outcome.failure.dedupKey, outcome.failure.bodyJson))
+                    }
+                }
+            }
+        }
+    }
+
+    func discardFailedReviewOp(opID: String) async throws {
+        try await read { try $0.discardFailedReviewOp(opId: opID) }
+    }
+
+    private static func convertedFailure(_ raw: LokalBotSync.ReviewOpFailure) -> LokalBotCompanionKit.ReviewOpFailure {
+        LokalBotCompanionKit.ReviewOpFailure(
+            opId: raw.opId,
+            opType: raw.opType,
+            dedupKey: raw.dedupKey,
+            bodyJson: raw.bodyJson,
+            result: raw.result,
+            message: raw.message,
+            failedAt: raw.failedAt)
+    }
+
     func search(_ query: String, limit: Int) async throws -> [LokalBotCompanionKit.SearchHit] {
         try await read { client in
             try client.search(query: query, limit: Self.limit(limit)).map {
@@ -138,6 +215,94 @@ final class RustStore: CompanionStore, @unchecked Sendable {
 
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws {
         try await read { try $0.setActionStatus(meetingId: meetingID, actionId: actionID, status: status.rawValue) }
+    }
+
+    func submitReviewOp(type: String, dedupKey: String, json: String) async throws {
+        try await read { try $0.submitReviewOp(opType: type, dedupKey: dedupKey, opJson: json) }
+        overlayLock.withLock {
+            optimisticReviewOps.append((type, dedupKey, json))
+        }
+    }
+
+    private func applyPendingAndFailedOps(
+        to doc: ReviewDocument,
+        failures: [LokalBotCompanionKit.ReviewOpFailure]
+    ) -> ReviewDocument {
+        var doc = doc
+        for failure in failures.reversed() {
+            if let op = failure.failedUpsertOp,
+               op.documentId == doc.id,
+               doc.revisions.contains(where: { $0.revisionHash == op.revisionHash }) {
+                var ann = op.annotation
+                ann.revisionHash = op.revisionHash
+                if let idx = doc.annotations.firstIndex(where: { $0.id == ann.id }) {
+                    doc.annotations[idx] = ann
+                } else {
+                    doc.annotations.append(ann)
+                }
+            }
+        }
+        return applyOptimisticOps(to: doc)
+    }
+
+    private func applyOptimisticOps(to doc: ReviewDocument) -> ReviewDocument {
+        let ops = overlayLock.withLock { optimisticReviewOps }
+        guard !ops.isEmpty else { return doc }
+        var doc = doc
+        for entry in ops {
+            switch entry.type {
+            case ReviewUpsertAnnotationOp.typeName:
+                if let op = try? CompanionJSON.decode(ReviewUpsertAnnotationOp.self, from: entry.json),
+                   op.documentId == doc.id,
+                   doc.revisions.contains(where: { $0.revisionHash == op.revisionHash }) {
+                    var ann = op.annotation
+                    ann.revisionHash = op.revisionHash
+                    if let idx = doc.annotations.firstIndex(where: { $0.id == ann.id }) {
+                        doc.annotations[idx] = ann
+                    } else {
+                        doc.annotations.append(ann)
+                    }
+                }
+            case ReviewDeleteAnnotationOp.typeName:
+                if let op = try? CompanionJSON.decode(ReviewDeleteAnnotationOp.self, from: entry.json),
+                   op.documentId == doc.id {
+                    doc.annotations.removeAll { $0.id == op.annotationId }
+                }
+            case ReviewSetStatusOp.typeName:
+                if let op = try? CompanionJSON.decode(ReviewSetStatusOp.self, from: entry.json),
+                   op.documentId == doc.id {
+                    doc.status = op.status
+                }
+            default:
+                break
+            }
+        }
+        return doc
+    }
+
+    private func applyOptimisticOps(to item: ReviewFollowUp) -> ReviewFollowUp {
+        let ops = overlayLock.withLock { optimisticReviewOps }
+        guard !ops.isEmpty else { return item }
+        var item = item
+        for entry in ops {
+            switch entry.type {
+            case ReviewUpdateFollowUpOp.typeName:
+                if let op = try? CompanionJSON.decode(ReviewUpdateFollowUpOp.self, from: entry.json),
+                   op.followUpId == item.id {
+                    if let status = op.status { item.status = status }
+                    if let note = op.note { item.note = note }
+                }
+            case ReviewQueueAgentHandoffOp.typeName:
+                if let op = try? CompanionJSON.decode(ReviewQueueAgentHandoffOp.self, from: entry.json),
+                   op.followUpId == item.id {
+                    item.handedOffTo = op.agent
+                    item.status = "handedOff"
+                }
+            default:
+                break
+            }
+        }
+        return item
     }
 
     func ask(_ request: AskRequest, extraAddresses: [String],
@@ -243,18 +408,25 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     }
 
     func sync(extraAddresses: [String]) async throws -> LokalBotCompanionKit.SyncReport {
-        try await run(on: network) { client in
+        let report = try await run(on: network) { client in
             let report = try client.sync(extraAddresses: extraAddresses)
             return LokalBotCompanionKit.SyncReport(
                 received: Int(report.received), deleted: Int(report.deleted), opsApplied: Int(report.opsApplied),
                 cursor: report.cursor, address: report.address.isEmpty ? nil : report.address,
                 finishedAt: CompanionJSON.parseInstant(report.finishedAt) ?? Date())
         }
+        overlayLock.withLock {
+            optimisticReviewOps.removeAll()
+        }
+        return report
     }
 
     func unpair() async throws {
         let wasPaired = (try? await read { try $0.pairedMac() != nil }) ?? false
         try await run(on: network) { try $0.unpair() }
+        overlayLock.withLock {
+            optimisticReviewOps.removeAll()
+        }
         if wasPaired {
             try? await unpaired.removeAll()
         }

@@ -427,6 +427,13 @@ private struct MeetingWorkspaceDetail: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
+                ReviewDeskSourceBadge(
+                    sourceKind: .meeting,
+                    sourceID: meeting.id.uuidString) {
+                    app.sendMeetingToReviewDesk(meeting)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     app.openAsk(query: "Help me understand this meeting", meetingIDs: [meeting.id])
                 } label: {

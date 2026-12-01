@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS action_notes (
     at TEXT NOT NULL,
     PRIMARY KEY (meeting_id, action_id)
 );
+CREATE TABLE IF NOT EXISTS review_op_failures (
+    op_id TEXT PRIMARY KEY,
+    op_type TEXT NOT NULL,
+    dedup_key TEXT NOT NULL,
+    body TEXT NOT NULL,
+    result TEXT NOT NULL,
+    message TEXT,
+    failed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS questions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id TEXT NOT NULL UNIQUE,
@@ -121,6 +130,17 @@ pub(crate) struct RecordingRow {
     pub byte_count: u64,
     pub sent_bytes: u64,
     pub message: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ReviewOpFailureRow {
+    pub op_id: String,
+    pub op_type: String,
+    pub dedup_key: String,
+    pub body_json: String,
+    pub result: String,
+    pub message: Option<String>,
+    pub failed_at: String,
 }
 
 pub(crate) const RECORDING_ACTIVE: &str = "recording";
@@ -246,7 +266,7 @@ impl ClientStore {
         self.db.execute_batch(
             "BEGIN;
              DELETE FROM records; DELETE FROM meta; DELETE FROM ops; DELETE FROM action_overrides;
-             DELETE FROM action_notes; DELETE FROM questions; DELETE FROM ask_history;
+             DELETE FROM action_notes; DELETE FROM review_op_failures; DELETE FROM questions; DELETE FROM ask_history;
              DELETE FROM doc_meta; DELETE FROM docs;
              COMMIT;",
         )?;
@@ -488,6 +508,56 @@ impl ClientStore {
         Ok(())
     }
 
+    pub fn queue_review_op(
+        &mut self,
+        op_type: &str,
+        dedup_key: &str,
+        op: &Value,
+        now: &str,
+    ) -> Result<()> {
+        let op_id = str_field(op, "opId").unwrap_or_default();
+        let scope_key = format!("review:{op_type}");
+        let mut merged = op.clone();
+        let tx = self.db.transaction()?;
+        if op_type == "review.updateFollowUp" {
+            let previous: Option<String> = tx
+                .query_row(
+                    "SELECT body FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0 ORDER BY id DESC LIMIT 1",
+                    params![scope_key, dedup_key],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(prev_raw) = previous
+                && let Ok(Value::Object(prev_obj)) = serde_json::from_str::<Value>(&prev_raw)
+                && let Some(new_obj) = merged.as_object_mut()
+            {
+                for field in ["status", "note"] {
+                    let missing_or_null = new_obj.get(field).is_none_or(Value::is_null);
+                    if missing_or_null
+                        && let Some(prev_val) = prev_obj.get(field)
+                        && !prev_val.is_null()
+                    {
+                        new_obj.insert(field.into(), prev_val.clone());
+                    }
+                }
+            }
+        }
+        tx.execute(
+            "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0",
+            params![scope_key, dedup_key],
+        )?;
+        tx.execute(
+            "DELETE FROM review_op_failures WHERE op_type = ?1 AND dedup_key = ?2",
+            params![op_type, dedup_key],
+        )?;
+        tx.execute(
+            "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![op_id, scope_key, dedup_key, op_type, merged.to_string(), now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn take_ops_for_sending(&self) -> Result<Vec<QueuedOp>> {
         let mut statement = self.db.prepare("SELECT op_id, body FROM ops ORDER BY id")?;
         let ops = statement
@@ -520,42 +590,152 @@ impl ClientStore {
         message: Option<&str>,
         now: &str,
     ) -> Result<()> {
-        let op: Option<(String, String, String)> = self
+        let op: Option<(String, String, String, String)> = self
             .db
             .query_row(
-                "SELECT meeting_id, action_id, status FROM ops WHERE op_id = ?1",
+                "SELECT meeting_id, action_id, status, body FROM ops WHERE op_id = ?1",
                 [op_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((meeting_id, action_id, requested)) = op else {
+        let Some((meeting_id, action_id, requested, body)) = op else {
             return Ok(());
         };
         let meeting_version = self.version(MEETING, &meeting_id)?.unwrap_or(0) as i64;
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM ops WHERE op_id = ?1", [op_id])?;
-        tx.execute(
-            "DELETE FROM action_overrides WHERE meeting_id = ?1 AND action_id = ?2 AND op_id = ?3",
-            params![meeting_id, action_id, op_id],
-        )?;
-        if result != "applied" {
+        if let Some(op_type) = meeting_id.strip_prefix("review:") {
             tx.execute(
-                "INSERT OR REPLACE INTO action_notes \
-                 (meeting_id, action_id, requested_status, result, message, meeting_version, at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![
-                    meeting_id,
-                    action_id,
-                    requested,
-                    result,
-                    message,
-                    meeting_version,
-                    now
-                ],
+                "DELETE FROM review_op_failures WHERE op_id = ?1 OR (op_type = ?2 AND dedup_key = ?3)",
+                params![op_id, op_type, action_id],
             )?;
+            if result != "applied" {
+                tx.execute(
+                    "INSERT OR REPLACE INTO review_op_failures \
+                     (op_id, op_type, dedup_key, body, result, message, failed_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![op_id, op_type, action_id, body, result, message, now],
+                )?;
+            }
+        } else {
+            tx.execute(
+                "DELETE FROM action_overrides WHERE meeting_id = ?1 AND action_id = ?2 AND op_id = ?3",
+                params![meeting_id, action_id, op_id],
+            )?;
+            if result != "applied" {
+                tx.execute(
+                    "INSERT OR REPLACE INTO action_notes \
+                     (meeting_id, action_id, requested_status, result, message, meeting_version, at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        meeting_id,
+                        action_id,
+                        requested,
+                        result,
+                        message,
+                        meeting_version,
+                        now
+                    ],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn failed_review_ops(&self) -> Result<Vec<ReviewOpFailureRow>> {
+        let mut statement = self.db.prepare(
+            "SELECT op_id, op_type, dedup_key, body, result, message, failed_at \
+             FROM review_op_failures ORDER BY failed_at DESC",
+        )?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(ReviewOpFailureRow {
+                    op_id: row.get(0)?,
+                    op_type: row.get(1)?,
+                    dedup_key: row.get(2)?,
+                    body_json: row.get(3)?,
+                    result: row.get(4)?,
+                    message: row.get(5)?,
+                    failed_at: row.get(6)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn retry_failed_review_op(
+        &mut self,
+        op_id: &str,
+        new_op_id: &str,
+        now: &str,
+    ) -> Result<bool> {
+        let row: Option<(String, String, String)> = self
+            .db
+            .query_row(
+                "SELECT op_type, dedup_key, body FROM review_op_failures WHERE op_id = ?1",
+                [op_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((op_type, dedup_key, body_raw)) = row else {
+            return Ok(false);
+        };
+        let mut body: Value = serde_json::from_str(&body_raw).map_err(|e| {
+            crate::error::SyncError::invalid(format!("Invalid stored review op: {e}"))
+        })?;
+        let scope_key = format!("review:{op_type}");
+        let tx = self.db.transaction()?;
+        let existing_unsent: Option<String> = tx
+            .query_row(
+                "SELECT body FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0 ORDER BY id DESC LIMIT 1",
+                params![scope_key, dedup_key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        tx.execute("DELETE FROM review_op_failures WHERE op_id = ?1", [op_id])?;
+        if let Some(newer_raw) = existing_unsent {
+            if op_type == "review.updateFollowUp"
+                && let Ok(Value::Object(newer_obj)) = serde_json::from_str::<Value>(&newer_raw)
+                && let Some(failed_obj) = body.as_object_mut()
+            {
+                for field in ["status", "note"] {
+                    if let Some(newer_val) = newer_obj.get(field)
+                        && !newer_val.is_null()
+                    {
+                        failed_obj.insert(field.into(), newer_val.clone());
+                    }
+                }
+                failed_obj.insert("opId".into(), Value::String(new_op_id.to_owned()));
+                failed_obj.insert("at".into(), Value::String(now.to_owned()));
+                tx.execute(
+                    "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0",
+                    params![scope_key, dedup_key],
+                )?;
+                tx.execute(
+                    "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![new_op_id, scope_key, dedup_key, op_type, body.to_string(), now],
+                )?;
+            }
+        } else {
+            if let Some(obj) = body.as_object_mut() {
+                obj.insert("opId".into(), Value::String(new_op_id.to_owned()));
+                obj.insert("at".into(), Value::String(now.to_owned()));
+            }
+            tx.execute(
+                "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![new_op_id, scope_key, dedup_key, op_type, body.to_string(), now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn discard_failed_review_op(&mut self, op_id: &str) -> Result<bool> {
+        let deleted = self
+            .db
+            .execute("DELETE FROM review_op_failures WHERE op_id = ?1", [op_id])?;
+        Ok(deleted > 0)
     }
 
     pub fn action_states(&self) -> Result<HashMap<(String, String), ActionState>> {

@@ -155,6 +155,8 @@ final class FileLibraryToolProviderTests: XCTestCase {
                 "get_action_items", "list_people", "get_person",
                 "search_screen", "get_timeline", "get_recent_activity", "get_app_usage",
                 "get_screenshot_detail", "get_personal_context", "search_files", "search_agent_notes",
+                "list_review_docs", "get_review_doc", "get_review_annotations",
+                "list_follow_ups", "get_follow_up", "submit_review_doc",
             ])
         for tool in provider.tools {
             XCTAssertFalse(tool.description.isEmpty, tool.name)

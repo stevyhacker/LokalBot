@@ -8,9 +8,20 @@ pub(crate) const TRANSCRIPT: &str = "transcript";
 pub(crate) const DAY: &str = "day";
 pub(crate) const PERSON: &str = "person";
 pub(crate) const PROJECT: &str = "project";
+pub(crate) const REVIEW_DOCUMENT: &str = "reviewDocument";
+pub(crate) const REVIEW_FOLLOW_UP: &str = "reviewFollowUp";
 pub(crate) const MANIFEST_KEY: &str = "library";
 
-pub(crate) const KINDS: [&str; 6] = [MANIFEST, MEETING, TRANSCRIPT, DAY, PERSON, PROJECT];
+pub(crate) const KINDS: [&str; 8] = [
+    MANIFEST,
+    MEETING,
+    TRANSCRIPT,
+    DAY,
+    PERSON,
+    PROJECT,
+    REVIEW_DOCUMENT,
+    REVIEW_FOLLOW_UP,
+];
 
 pub(crate) fn kind_rank(kind: &str) -> i64 {
     KINDS
