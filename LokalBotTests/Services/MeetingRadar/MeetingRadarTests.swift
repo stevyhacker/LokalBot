@@ -338,4 +338,140 @@ final class MeetingRadarTests: XCTestCase {
         XCTAssertEqual(saved.passes[0].cost, MetaModelAPI.cost(of: .init(inputTokens: 1_000, outputTokens: 100),
                                                                model: MetaModelAPI.museSpark.id), accuracy: 1e-12)
     }
+
+    func testSpotlightHighlightsContradictionsWithoutChurningOnRoutineItems() async throws {
+        let feed = ScriptedFeed()
+        var settings = AppSettings()
+        settings.liveRadarEnabled = true
+        let earlierID = UUID()
+        let evidence = FixedEvidence(items: [
+            RadarEvidence(meetingID: earlierID, meetingTitle: "Launch planning",
+                          meetingDate: Date().addingTimeInterval(-86_400), time: 120, speaker: "Ana",
+                          text: "We agreed the launch is Monday the 3rd."),
+        ])
+        let radar = MeetingRadar(
+            transcriber: feed, evidenceSource: evidence, settings: { settings },
+            call: { messages, _, _ in
+                let fresh = (messages.last?["content"] as? String ?? "").components(separatedBy: "NEW LINES:").last ?? ""
+                let items: [[String: String]] = if fresh.contains("pricing deck") {
+                    [["kind": "commitment", "text": "Send the revised pricing deck", "owner": "Me", "due": "Friday",
+                      "line": "L1", "quote": "send the revised pricing deck", "evidence": ""]]
+                } else {
+                    [["kind": "contradiction", "text": "Launch moved from Monday to Friday", "owner": "", "due": "",
+                      "line": "L2", "quote": "launch is Friday the seventh", "evidence": "E1"]]
+                }
+                let content = String(decoding: try JSONSerialization.data(
+                    withJSONObject: ["items": items, "answered": [String]()]), as: UTF8.self)
+                return MuseChatClient.Reply(content: content, toolCalls: [], usage: .init(), finishReason: "stop")
+            },
+            timing: .init(minimumInterval: .seconds(60), turnInterval: .milliseconds(1), burstLines: 1, idlePoll: .milliseconds(5)))
+        let meeting = Meeting(id: UUID(), title: "Sync", appName: "Meet", startedAt: Date(), relativePath: "m")
+        radar.start(meeting: meeting, folder: folder)
+
+        let first = LiveMeetingTranscriber.Line(time: 5, speaker: "local", text: "I'll send the revised pricing deck by Friday.")
+        feed.subject.send([first])
+        await waitUntil(radar.items.count == 1)
+        XCTAssertNil(radar.spotlightID, "routine commitments should not hijack the spotlight")
+
+        let second = LiveMeetingTranscriber.Line(time: 12, speaker: "them", text: "So the launch is Friday the seventh now?")
+        feed.subject.send([first, second])
+        await waitUntil(radar.items.count == 2)
+        XCTAssertEqual(radar.spotlightID, radar.items.last?.id, "contradictions immediately take the spotlight")
+        await radar.finish()
+    }
+
+    func testContextLinesRecallMatchingLinesOlderThanTwentyFourLines() {
+        let early = MeetingRadarAnalyzer.Line(label: "L1", time: 10, speaker: "them",
+                                              text: "We agreed the enterprise pricing tier stays at 49 dollars.")
+        let fillers = (2...30).map { number in
+            MeetingRadarAnalyzer.Line(label: "L\(number)", time: Double(number * 10), speaker: "local",
+                                      text: "General status update number \(number) on onboarding checklist.")
+        }
+        let fresh = [MeetingRadarAnalyzer.Line(label: "L31", time: 310, speaker: "them",
+                                               text: "Let's move enterprise pricing tier to 69 dollars.")]
+        let context = MeetingRadar.contextLines(for: fresh, from: [early] + fillers)
+        XCTAssertTrue(context.contains(early), "relevant earlier lines outside the 24-line tail are recalled")
+        XCTAssertEqual(context.map(\.time), context.map(\.time).sorted(), "context stays in chronological order")
+    }
+
+    func testEvidenceQuerySkipsTrivialBackchannelsAndAddsContextToShortTurns() {
+        let backchannel = [MeetingRadarAnalyzer.Line(label: "L5", time: 50, speaker: "local", text: "Okay, sure.")]
+        XCTAssertNil(MeetingRadar.evidenceQuery(for: backchannel, recentEarlier: []))
+        let filler = [MeetingRadarAnalyzer.Line(label: "L6", time: 55, speaker: "them", text: "Yeah, sounds good, thanks!")]
+        XCTAssertNil(MeetingRadar.evidenceQuery(for: filler, recentEarlier: []))
+
+        let earlier = [MeetingRadarAnalyzer.Line(label: "L4", time: 40, speaker: "them", text: "What about the Northwind launch date?")]
+        let shortTurn = [MeetingRadarAnalyzer.Line(label: "L5", time: 50, speaker: "local", text: "Friday seventh.")]
+        let query = MeetingRadar.evidenceQuery(for: shortTurn, recentEarlier: earlier)
+        XCTAssertEqual(query, "What about the Northwind launch date? Friday seventh.")
+    }
+
+    func testPostMeetingPartitionAndSearchIndexKeepVerifiedRadarHighlights() throws {
+        let storage = StorageManager(rootURL: folder)
+        let meeting = Meeting(id: UUID(), title: "Launch review", appName: "Meet", startedAt: Date(), relativePath: "launch-review")
+        let meetingFolder = meeting.folderURL(in: storage)
+        try FileManager.default.createDirectory(at: meetingFolder, withIntermediateDirectories: true)
+
+        let contradiction = RadarItem(
+            id: "r1", kind: .contradiction, text: "Launch moved from Monday to Friday", owner: nil, due: nil,
+            quote: "launch is Friday the seventh", time: 185, speaker: "them",
+            earlier: RadarEvidence(meetingID: UUID(), meetingTitle: "Launch planning", meetingDate: Date(),
+                                   time: 40, speaker: "Ana", text: "Launch is Monday the 3rd"),
+            foundAt: Date(), model: "Think")
+        let answered = RadarItem(
+            id: "r2", kind: .question, text: "What is the Team plan price?", owner: nil, due: nil,
+            quote: "what did we put for Team plan", time: 240, speaker: "them", earlier: nil, foundAt: Date(),
+            model: "Think",
+            answer: RadarAnswer(text: "$12 per seat.", sources: [
+                .init(kind: .document, title: "pricing.xlsx", quote: "Team | $12 per seat"),
+            ], model: "Think", seconds: 4.2, steps: []))
+        let rawCommitment = RadarItem(
+            id: "r3", kind: .commitment, text: "Send the revised deck", owner: "Me", due: "Friday",
+            quote: "I'll send the revised deck", time: 300, speaker: "local", earlier: nil, foundAt: Date(), model: "Think")
+
+        let record = MeetingRadarRecord(model: "Think", items: [contradiction, answered, rawCommitment])
+        try record.write(to: meetingFolder)
+
+        let withSummary = record.postMeetingPartition(hasSummary: true)
+        XCTAssertEqual(withSummary.highlights.map(\.id), ["r1", "r2"])
+        XCTAssertEqual(withSummary.rawCatches.map(\.id), ["r3"])
+
+        let withoutSummary = record.postMeetingPartition(hasSummary: false)
+        XCTAssertEqual(withoutSummary.highlights.map(\.id), ["r1", "r2", "r3"])
+        XCTAssertTrue(withoutSummary.rawCatches.isEmpty)
+
+        let index = SearchIndex(databaseURL: folder.appendingPathComponent("search.sqlite"))
+        index.reindex(meeting, storage: storage)
+
+        let contradictionHits = index.search("Monday Friday", kind: .radar)
+        XCTAssertEqual(contradictionHits.count, 1)
+        XCTAssertEqual(contradictionHits.first?.meetingID, meeting.id)
+        XCTAssertEqual(contradictionHits.first?.start, 185)
+
+        let answerHits = index.search("seat pricing", kind: .radar)
+        XCTAssertEqual(answerHits.count, 1)
+        XCTAssertEqual(answerHits.first?.start, 240)
+
+        let commitmentHits = index.search("revised deck", kind: .radar)
+        XCTAssertTrue(commitmentHits.isEmpty, "raw live commitments stay out of radar search hits")
+    }
+
+    func testReplayParsesThinkChatModeAndDefaultsAnswerModel() throws {
+        let options = try XCTUnwrap(MeetingRadarReplay.parse([
+            "LokalBot", "--radar-replay", "/tmp/fixture.json",
+            "--base-url", "http://127.0.0.1:17872/v1",
+            "--model", "qwen3.5-4b-lokalbot-v4",
+            "--think-chat", "--answers",
+        ]))
+        XCTAssertTrue(options.thinkChat)
+        XCTAssertEqual(options.model, "qwen3.5-4b-lokalbot-v4")
+        XCTAssertEqual(options.answerModel, "qwen3.5-4b-lokalbot-v4")
+    }
+}
+
+@MainActor
+private final class FixedEvidence: RadarEvidenceSource {
+    let items: [RadarEvidence]
+    init(items: [RadarEvidence]) { self.items = items }
+    func evidence(for text: String, meeting: Meeting, limit: Int) async -> [RadarEvidence] { items }
 }

@@ -141,7 +141,11 @@ struct LiveRadarPanelView: View {
 
     private var spotlight: RadarItem? {
         let pinned = model.pinnedID.flatMap { id in radar.items.first { $0.id == id } }
-        return pinned ?? radar.spotlightID.flatMap { id in radar.items.first { $0.id == id } } ?? radar.items.last
+        return pinned ?? radar.spotlightID.flatMap { id in radar.items.first { $0.id == id } }
+    }
+
+    private var canLookupAnswers: Bool {
+        app.settings.liveAnswersEnabled || app.settings.museScreenAnswersEnabled
     }
 
     var body: some View {
@@ -164,7 +168,12 @@ struct LiveRadarPanelView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.separator))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .onChange(of: radar.spotlightID) { model.pinnedID = nil }
+        .onChange(of: radar.meetingID) { model.pinnedID = nil }
+        .onChange(of: radar.spotlightID) { _, id in
+            if let id, radar.items.first(where: { $0.id == id })?.kind == .contradiction {
+                model.pinnedID = nil
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("liveRadarPanel")
     }
@@ -212,7 +221,7 @@ struct LiveRadarPanelView: View {
 
     private var collapsedLine: some View {
         Group {
-            if let item = spotlight {
+            if let item = spotlight ?? radar.items.last {
                 row(item)
             } else {
                 status
@@ -230,11 +239,18 @@ struct LiveRadarPanelView: View {
                 HStack(spacing: 8) {
                     status
                     Spacer(minLength: 4)
+                    if model.pinnedID != nil {
+                        Button("Unpin") { model.pinnedID = nil }
+                            .buttonStyle(.borderless)
+                            .font(.scaled(.caption))
+                            .accessibilityIdentifier("liveRadarPanel.unpin")
+                    }
                     RadarCounts(items: radar.items).fixedSize()
                 }
                 if let spotlight {
                     RadarCard(item: spotlight, folder: meeting.map { $0.folderURL(in: app.storage) }, prominent: true,
-                              idPrefix: "panel", allowsEnlarge: false, step: radar.answerSteps[spotlight.id])
+                              idPrefix: "panel", allowsEnlarge: false, step: radar.answerSteps[spotlight.id],
+                              lookupAnswer: canLookupAnswers ? { radar.lookupAnswer(for: $0.id) } : nil)
                         .id(spotlight.id)
                         .transition(reduceMotion ? .opacity : .asymmetric(
                             insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
@@ -250,6 +266,17 @@ struct LiveRadarPanelView: View {
                         }
                         .scrollIndicators(.automatic)
                     }
+                } else if !radar.items.isEmpty {
+                    let newest = radar.items.sorted { $0.time > $1.time }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(newest) { item in
+                                Button { model.pinnedID = item.id } label: { row(item) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.automatic)
                 } else {
                     Text(radar.totals.passes == 0 ? "Waiting for the first transcript lines…" : "Nothing caught yet.")
                         .font(.scaled(.callout))

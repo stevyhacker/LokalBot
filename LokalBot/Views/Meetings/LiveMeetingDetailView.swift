@@ -16,30 +16,49 @@ struct LiveMeetingDetailView: View {
     private var usesMuse: Bool {
         transcriber.state == .off ? MuseLiveText.unavailableReason(app.settings) == nil : transcriber.engine == .muse
     }
+    private var showsLiveRadar: Bool {
+        app.settings.liveRadarEnabled
+            || (app.meetingRadar.meetingID == meeting.id && (app.meetingRadar.isActive || !app.meetingRadar.items.isEmpty))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
 
-            HSplitView {
-                MeetingRadarPanel(radar: app.meetingRadar, meeting: meeting)
-                    .frame(minWidth: 420, idealWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
-                    .layoutPriority(1)
-                    .splitPaneAccessibilityLabel("Live radar")
-                VSplitView {
+            if showsLiveRadar {
+                HSplitView {
+                    MeetingRadarPanel(radar: app.meetingRadar, meeting: meeting)
+                        .frame(minWidth: 420, idealWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)
+                        .splitPaneAccessibilityLabel("Live radar")
+                    VSplitView {
+                        transcriptColumn
+                            .frame(minHeight: 180, maxHeight: .infinity)
+                            .splitPaneAccessibilityLabel("Live transcript")
+                        notesColumn
+                            .frame(minHeight: 120, idealHeight: 200, maxHeight: .infinity)
+                            .padding(.top, 10)
+                            .splitPaneAccessibilityLabel("Meeting notes")
+                    }
+                    .padding(.leading, 12)
+                    .frame(minWidth: 300, idealWidth: 400, maxWidth: 560, maxHeight: .infinity)
+                }
+                .splitStructureDirection()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                HSplitView {
                     transcriptColumn
-                        .frame(minHeight: 180, maxHeight: .infinity)
+                        .frame(minWidth: 300, idealWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.trailing, 12)
                         .splitPaneAccessibilityLabel("Live transcript")
                     notesColumn
-                        .frame(minHeight: 120, idealHeight: 200, maxHeight: .infinity)
-                        .padding(.top, 10)
+                        .frame(minWidth: 300, idealWidth: 440, maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.leading, 12)
                         .splitPaneAccessibilityLabel("Meeting notes")
                 }
-                .padding(.leading, 12)
-                .frame(minWidth: 300, idealWidth: 400, maxWidth: 560, maxHeight: .infinity)
+                .splitStructureDirection()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .splitStructureDirection()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, LBTokens.Metric.detailPadding)
         .padding(.top, 8)

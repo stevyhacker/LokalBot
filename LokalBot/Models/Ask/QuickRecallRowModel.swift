@@ -101,6 +101,7 @@ struct QuickRecallRowModel: Identifiable {
         case .notes: return localize("Your notes")
         case .summary: return localize("Summary")
         case .outcome: return localize("Outcome")
+        case .radar: return localize("Live Radar")
         case .title: return nil
         }
     }

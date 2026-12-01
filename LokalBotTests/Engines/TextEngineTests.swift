@@ -225,7 +225,7 @@ final class TextEngineTests: XCTestCase {
         XCTAssertEqual(SelectionActionPrompt.options.reasoning, .off)
         XCTAssertEqual(WindowHandoffBriefPrompt.options.reasoning, .off)
         XCTAssertEqual(MeetingRadar.passOptions.reasoning, .off)
-        XCTAssertEqual(MeetingRadar.answerOptions.reasoning, .modelDefault)
+        XCTAssertEqual(MeetingRadar.answerOptions.reasoning, .off)
     }
 
     func testAllReasoningRetryAppliesWhenKeepingTruncatedReplies() {

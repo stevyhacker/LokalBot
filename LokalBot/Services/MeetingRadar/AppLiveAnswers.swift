@@ -69,10 +69,16 @@ final class AppLiveAnswerEnvironment: LiveAnswerEnvironment {
         return places
     }
 
-    var libraryToolSpecs: [ChatToolSpec] { MeetingChatTools.baseSpecs }
+    var libraryToolSpecs: [ChatToolSpec] {
+        let includeScreen = app?.settings.museScreenAnswersEnabled == true
+        return MeetingChatTools.baseSpecs.filter { includeScreen || $0.name != "search_screen" }
+    }
 
     func runLibraryTool(_ call: ChatToolCall) async -> LiveAnswerToolOutput {
         guard let app else { return .message("LokalBot is closing.") }
+        if call.name == "search_screen", !app.settings.museScreenAnswersEnabled {
+            return .message("Screen memory isn't enabled for Live Radar.")
+        }
         let result = await app.libraryTools.run(call)
         let kind: RadarAnswer.Source.Kind = switch call.name {
         case "search_screen": .screen
@@ -80,6 +86,15 @@ final class AppLiveAnswerEnvironment: LiveAnswerEnvironment {
         default: .meeting
         }
         var output = LiveAnswerToolOutput(text: result.text, kind: kind, title: Self.fallbackTitle(kind))
+        if kind == .screen {
+            let lines = Self.screenLines(from: result.text)
+            output.lines = lines
+            if result.evidence.screenIDs.count == 1 {
+                output.snapshotID = result.evidence.screenIDs.first
+            } else if lines.count == 1 {
+                output.snapshotID = lines[0].snapshotID
+            }
+        }
         if result.evidence.meetingIDs.count == 1, let short = result.evidence.meetingIDs.first,
            let meeting = app.meetings.first(where: { SessionLookup.shortID($0.id).lowercased() == short }) {
             output.title = "\(meeting.displayTitle) · \(meeting.startedAt.formatted(date: .abbreviated, time: .omitted))"
@@ -87,6 +102,35 @@ final class AppLiveAnswerEnvironment: LiveAnswerEnvironment {
             output.time = result.evidence.meetingSeconds[short]?.min().map(Double.init)
         }
         return output
+    }
+
+    func screenCapture(id: Int64) async -> RadarScreenCapture? {
+        guard let app,
+              let shot = app.activityStore.screenshot(id: id),
+              shot.hasPixels,
+              let key = try? ScreenshotService.encryptionKey() else { return nil }
+        let path = shot.path
+        return RadarScreenCapture(
+            snapshotID: shot.id, capturedAt: shot.ts, app: shot.app, windowTitle: shot.windowTitle,
+            imageData: { ScreenshotService.decryptedData(path: path, key: key) })
+    }
+
+    nonisolated static func screenLines(from text: String) -> [LiveAnswerLine] {
+        text.split(separator: "\n").compactMap { raw in
+            let line = String(raw)
+            guard let prefix = line.range(of: "[screen:"),
+                  let closeID = line[prefix.upperBound...].firstIndex(of: "]"),
+                  let id = Int64(line[prefix.upperBound..<closeID]) else { return nil }
+            let afterID = line[line.index(after: closeID)...]
+            var title = String(localized: "What you saw on screen")
+            if let openTitle = afterID.firstIndex(of: "["),
+               let closeTitle = afterID[afterID.index(after: openTitle)...].firstIndex(of: "]") {
+                let parsed = String(afterID[afterID.index(after: openTitle)..<closeTitle])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !parsed.isEmpty { title = parsed }
+            }
+            return LiveAnswerLine(text: line, title: title, snapshotID: id)
+        }
     }
 
     private static func fallbackTitle(_ kind: RadarAnswer.Source.Kind) -> String {

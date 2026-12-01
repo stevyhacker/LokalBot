@@ -50,6 +50,10 @@ struct RadarItem: Codable, Identifiable, Equatable, Sendable {
     var isUserCommitment: Bool {
         kind == .commitment && owner?.caseInsensitiveCompare("Me") == .orderedSame
     }
+
+    var isHighlight: Bool {
+        kind == .contradiction || answer != nil || screenAnswer != nil
+    }
 }
 
 struct RadarEvidence: Codable, Equatable, Sendable {
@@ -88,6 +92,50 @@ struct MeetingRadarRecord: Codable, Equatable, Sendable {
 
     var cost: Double {
         (passes + (screenAnswerRequests ?? []) + (answerRequests ?? [])).reduce(0) { $0 + $1.cost }
+    }
+
+    struct PostMeetingPartition: Equatable, Sendable {
+        var highlights: [RadarItem]
+        var rawCatches: [RadarItem]
+    }
+
+    struct SearchableFinding: Equatable, Sendable {
+        var time: TimeInterval
+        var text: String
+    }
+
+    func postMeetingPartition(hasSummary: Bool) -> PostMeetingPartition {
+        guard hasSummary else { return PostMeetingPartition(highlights: items, rawCatches: []) }
+        return PostMeetingPartition(
+            highlights: items.filter(\.isHighlight),
+            rawCatches: items.filter { !$0.isHighlight })
+    }
+
+    func searchableFindings() -> [SearchableFinding] {
+        items.compactMap { item in
+            guard item.isHighlight else { return nil }
+            var parts: [String] = []
+            if item.kind == .contradiction {
+                parts.append("Contradiction: \(item.text) (“\(item.quote)”)")
+                if let earlier = item.earlier {
+                    let place = earlier.isCurrentMeeting ? "earlier in this meeting" : earlier.meetingTitle
+                    parts.append("Earlier (\(place)): “\(earlier.text)”")
+                }
+            } else {
+                parts.append("Question: \(item.text)")
+            }
+            if let answer = item.answer {
+                parts.append("Answer: \(answer.text)")
+                for source in answer.sources {
+                    parts.append("\(source.title): “\(source.quote)”")
+                }
+            }
+            if let screenAnswer = item.screenAnswer {
+                parts.append("On screen (\(screenAnswer.app)): \(screenAnswer.text) (“\(screenAnswer.quote)”)")
+            }
+            let combined = parts.joined(separator: " · ").trimmingCharacters(in: .whitespacesAndNewlines)
+            return combined.isEmpty ? nil : SearchableFinding(time: item.time, text: combined)
+        }
     }
 
     static func load(from folder: URL) -> MeetingRadarRecord? {

@@ -801,6 +801,7 @@ private struct MeetingWorkspaceDetail: View {
             }
         }
         if let radar, !radar.items.isEmpty {
+            let partition = radar.postMeetingPartition(hasSummary: hasSummaryContent)
             SectionPanel(
                 title: Text("Live Radar"),
                 systemImage: "dot.radiowaves.left.and.right",
@@ -808,13 +809,29 @@ private struct MeetingWorkspaceDetail: View {
             ) {
                 EmptyView()
             } content: {
-                RadarItemList(items: radar.items,
-                              followThrough: { app.followThrough($0, in: meeting) },
-                              openSource: { revealEvidence(at: $0.time) },
-                              folder: meeting.folderURL(in: app.storage),
-                              scrolls: false)
-                    .padding(.horizontal, SectionPanelMetric.inset)
-                    .padding(.vertical, 14)
+                VStack(alignment: .leading, spacing: 12) {
+                    if !partition.highlights.isEmpty {
+                        RadarItemList(items: partition.highlights,
+                                      followThrough: { app.followThrough($0, in: meeting) },
+                                      openSource: { revealEvidence(at: $0.time) },
+                                      folder: meeting.folderURL(in: app.storage),
+                                      scrolls: false)
+                    }
+                    if !partition.rawCatches.isEmpty {
+                        DisclosureGroup("All live catches (\(partition.rawCatches.count))") {
+                            RadarItemList(items: partition.rawCatches,
+                                          followThrough: { app.followThrough($0, in: meeting) },
+                                          openSource: { revealEvidence(at: $0.time) },
+                                          folder: meeting.folderURL(in: app.storage),
+                                          scrolls: false)
+                                .padding(.top, 8)
+                        }
+                        .font(.scaled(.callout))
+                        .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, SectionPanelMetric.inset)
+                .padding(.vertical, 14)
             } footer: {
                 Group {
                     if radar.cost > 0 {

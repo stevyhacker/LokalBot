@@ -220,7 +220,7 @@ struct SettingsView: View {
         case .general:
             generalSection; updatesSection; aboutSection
         case .recording:
-            meetingsSection; processingSection; summarizationSection; LiveRadarSettingsSection(); MetaMuseSettingsSection(); meetingNoteExportSection
+            meetingsSection; processingSection; summarizationSection; LiveRadarSettingsSection(); meetingNoteExportSection
         case .dayMemory:
             screenCaptureSection; retentionSection; exclusionsSection; codingAgentsSection
             AgentKindAccessSection(access: app.agentReadAccess, kind: .screenMemory)

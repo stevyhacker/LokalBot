@@ -90,6 +90,7 @@ final class QuickRecallRowModelTests: XCTestCase {
         XCTAssertEqual(lead(.notes), "[Your notes]")
         XCTAssertEqual(lead(.summary), "[Summary]")
         XCTAssertEqual(lead(.outcome), "[Outcome]")
+        XCTAssertEqual(lead(.radar), "[Live Radar]")
         XCTAssertNil(lead(.title))
     }
 

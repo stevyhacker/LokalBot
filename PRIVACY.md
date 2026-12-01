@@ -514,19 +514,23 @@ The app may make these outbound connections:
     screen sharing and screen recordings unless you turn that off in the
     same section, so others in the call don't see it when you share your
     screen.
-  - **Screen answers** is another separate switch, off by default. While it
-    is on and Live Radar catches a question, LokalBot searches your screen
-    memory on this Mac for earlier captures whose text matches the question,
-    leaving out LokalBot's own windows. Vision on this Mac crops each match to
-    a full-width band around the lines that mention the question's words, and
-    the text it reads from up to three crops goes to the Think model with
-    their app name, window title, and capture time. Screenshots and their
-    crops, the search, and the rest of screen memory
-    stay on this Mac, and what screen memory never captured (excluded apps
-    and sites, private windows) can't be sent. An answer is kept only when the
-    quote the model gives is in the crop's own text, as read on this Mac; its crop
-    is saved in the meeting folder (`radar-answers/`) and deleted with the
-    meeting.
+  - **Screen memory in live answers** is another separate switch, off by
+    default. While it is on and Live Radar catches a question:
+    - If **Live answers** is also on, `search_screen` runs inside the same
+      live-answer lookup and returns only matching screen text (never
+      screenshots). When a grounded answer cites a screen capture, Vision on
+      this Mac crops that capture to the lines around the quote and saves the
+      crop in the meeting folder (`radar-answers/`) for the thumbnail; the
+      pixels stay on this Mac and are deleted with the meeting.
+    - If **Live answers** is off, LokalBot searches your screen memory on this
+      Mac for earlier captures whose text matches the question (leaving out
+      LokalBot's own windows), Vision crops up to three matches to the relevant
+      rows, and only the text of those crops goes to the Think model with their
+      app name, window title, and capture time. An answer is kept only when its
+      quote is in the crop's own text, and its crop is saved in
+      `radar-answers/` and deleted with the meeting.
+    What screen memory never captured (excluded apps and sites, private
+    windows) can't be read in either mode.
   - **Live answers** is another separate switch, off by default. While it is
     on and Live Radar catches a question, or a problem that needs facts,
     the Think model looks for the answer in your work.
@@ -538,7 +542,8 @@ The app may make these outbound connections:
     make read-only lookups, within six requests and a minute per question,
     and is given what they return: meeting
     search results, meeting summaries or transcript windows, action items,
-    and screen-memory text (never screenshots); and from the folders you add
+    and screen-memory text (only while **Include screen memory in live
+    answers** is also on, never screenshots); and from the folders you add
     in the same section, the names and dates of matching files, the parts of
     documents and sheets that match its query, matching code lines and the
     file lines it asks for, recent commit messages with their authors, and
@@ -566,7 +571,8 @@ The app may make these outbound connections:
   approved email is also saved as the meeting's follow-up draft.
 - **Optional Meta Muse (fast live text):** off until you add a
   Meta Model API key and turn on "Allow sending meeting audio to
-  https://api.meta.ai" in Settings → Meetings → Meta Muse. That switch adds
+  https://api.meta.ai" under Settings → Meetings → Live Radar → Cloud fast
+  live text (Meta Muse). That switch adds
   the origin to the same approved-server list Think uses, so revoking it in
   either place stops both. Even then, nothing is sent until you start it:
   - **Fast live text** is a separate switch in the same section, off by

@@ -43,7 +43,7 @@ final class MeetingRadar: ObservableObject {
     typealias EngineSource = @MainActor (_ purpose: String) async throws -> TextEngine
 
     static let passOptions = TextGenerationOptions(maxTokens: 2_000, reasoning: .off, temperature: 0)
-    static let answerOptions = TextGenerationOptions(maxTokens: 1_500, temperature: 0.1)
+    static let answerOptions = TextGenerationOptions(maxTokens: 1_500, reasoning: .off, temperature: 0.1)
 
     @Published private(set) var items: [RadarItem] = []
     @Published private(set) var state: State = .off
@@ -59,9 +59,10 @@ final class MeetingRadar: ObservableObject {
 
     static let maximumNewLinesPerPass = 40
     static let contextLines = 24
+    static let recalledEarlierLinesLimit = 6
+    static let minimumEvidenceWords = 2
     static let evidenceLimit = 6
     static let maximumConsecutiveFailures = 3
-    static let answerSpotlightHold: TimeInterval = 12
 
     private let transcriber: RadarLineFeed
     private let evidenceSource: RadarEvidenceSource
@@ -93,7 +94,6 @@ final class MeetingRadar: ObservableObject {
     private var generation = 0
     private var answerTasks: [String: Task<Void, Never>] = [:]
     private var answerEpoch = 0
-    private var spotlightHeldUntil: Date?
 
     init(transcriber: RadarLineFeed,
          evidenceSource: RadarEvidenceSource,
@@ -146,7 +146,7 @@ final class MeetingRadar: ObservableObject {
         retryAfter = nil
         statusMessage = nil
         state = .running
-        if screenSource != nil, settings().museScreenAnswersEnabled {
+        if settings().museScreenAnswersEnabled, screenSource != nil || answerEnvironment != nil {
             Task.detached(priority: .utility) { RadarScreenAnswers.warmUp() }
         }
         if !transcriber.isRunning { transcriber.activatePreview() }
@@ -206,7 +206,6 @@ final class MeetingRadar: ObservableObject {
         record = saved ?? MeetingRadarRecord(model: model)
         items = record?.items ?? []
         spotlightID = nil
-        spotlightHeldUntil = nil
         nextItemNumber = items.compactMap { Int($0.id.dropFirst()) }.max() ?? 0
         totals = Totals(passes: record?.passes.count ?? 0, cost: record?.cost ?? 0,
                         lastPassSeconds: record?.passes.last?.seconds)
@@ -258,18 +257,75 @@ final class MeetingRadar: ObservableObject {
         return pending.count >= timing.burstLines || ContinuousClock.now - lastPassStart >= interval
     }
 
+    func isLookingUp(_ itemID: String) -> Bool {
+        answerSteps[itemID] != nil || answerTasks[itemID] != nil || answerTasks["live-" + itemID] != nil
+    }
+
+    func lookupAnswer(for itemID: String) {
+        guard let item = items.first(where: { $0.id == itemID }),
+              item.kind == .question, item.answer == nil, item.screenAnswer == nil else { return }
+        let current = settings()
+        if answerEnvironment != nil, current.liveAnswersEnabled {
+            answerLive(item)
+        } else if screenSource != nil, current.museScreenAnswersEnabled {
+            answerFromScreen(item)
+        }
+    }
+
+    static func contextLines(for newLines: [MeetingRadarAnalyzer.Line],
+                             from analyzed: [MeetingRadarAnalyzer.Line]) -> [MeetingRadarAnalyzer.Line] {
+        let recent = Array(analyzed.suffix(contextLines))
+        guard analyzed.count > contextLines else { return recent.sorted { $0.time < $1.time } }
+        let queryWords = PersonalContextSelection.contentWords(newLines.map(\.text).joined(separator: " "))
+        guard !queryWords.isEmpty else { return recent.sorted { $0.time < $1.time } }
+        let older = analyzed.dropLast(contextLines)
+        let scored = older.compactMap { line -> (line: MeetingRadarAnalyzer.Line, score: Int)? in
+            let shared = queryWords.intersection(PersonalContextSelection.contentWords(line.text))
+            guard shared.count >= 2 || shared.contains(where: { $0.contains(where: \.isNumber) }) else { return nil }
+            return (line, shared.count)
+        }
+        let recalled = scored.sorted { lhs, rhs in
+            lhs.score == rhs.score ? lhs.line.time > rhs.line.time : lhs.score > rhs.score
+        }.prefix(recalledEarlierLinesLimit).map(\.line)
+        return (recalled + recent).sorted { $0.time < $1.time }
+    }
+
+    private static let backchannelWords: Set<String> = [
+        "okay", "sure", "yeah", "yep", "yes", "nope", "right", "thanks", "thank",
+        "cool", "great", "good", "nice", "fine", "sounds", "alright", "hello", "hey",
+        "bye", "got", "gotcha", "makes", "sense", "totally", "exactly", "agree", "agreed",
+    ]
+
+    static func evidenceQuery(for newLines: [MeetingRadarAnalyzer.Line],
+                              recentEarlier: [MeetingRadarAnalyzer.Line]) -> String? {
+        let newText = newLines.map(\.text).joined(separator: " ")
+        let words = PersonalContextSelection.contentWords(newText).subtracting(backchannelWords)
+        guard words.count >= minimumEvidenceWords else { return nil }
+        if newLines.count == 1, words.count < 5, !recentEarlier.isEmpty {
+            let prefix = recentEarlier.suffix(2).map(\.text).joined(separator: " ")
+            return prefix + " " + newText
+        }
+        return newText
+    }
+
     private func pass(session: Int) async {
         guard let meeting else { return }
         let batch = Array(pending.prefix(Self.maximumNewLinesPerPass))
         let newLines = batch.compactMap { lines[$0] }.sorted { $0.time < $1.time }
-        let earlierLines = analyzed.suffix(Self.contextLines).compactMap { lines[$0] }.sorted { $0.time < $1.time }
+        let allAnalyzed = analyzed.compactMap { lines[$0] }
+        let earlierLines = Self.contextLines(for: newLines, from: allAnalyzed)
+        let recentEarlier = Array(allAnalyzed.suffix(2)).sorted { $0.time < $1.time }
         lastPassStart = .now
         isAnalyzing = true
         defer { if generation == session { isAnalyzing = false } }
 
         let started = ContinuousClock.now
-        let evidence = await evidenceSource.evidence(
-            for: newLines.map(\.text).joined(separator: " "), meeting: meeting, limit: Self.evidenceLimit)
+        let evidence: [RadarEvidence]
+        if let query = Self.evidenceQuery(for: newLines, recentEarlier: recentEarlier) {
+            evidence = await evidenceSource.evidence(for: query, meeting: meeting, limit: Self.evidenceLimit)
+        } else {
+            evidence = []
+        }
         guard generation == session else { return }
         var request = MeetingRadarAnalyzer.Request(
             meetingID: meeting.id, meetingTitle: meeting.displayTitle, meetingDate: meeting.startedAt,
@@ -292,15 +348,11 @@ final class MeetingRadar: ObservableObject {
                 if let index = items.firstIndex(where: { $0.id == id }) { items[index].answered = true }
             }
             items.append(contentsOf: outcome.added)
-            if let newest = outcome.added.first(where: { $0.kind == .contradiction }) ?? outcome.added.last,
-               newest.kind == .contradiction || spotlightHeldUntil.map({ now() >= $0 }) ?? true {
-                spotlightID = newest.id
+            if let contradiction = outcome.added.first(where: { $0.kind == .contradiction }) {
+                spotlightID = contradiction.id
             }
-            if screenSource != nil, settings().museScreenAnswersEnabled {
-                for question in outcome.added where question.kind == .question { answerFromScreen(question) }
-            }
-            if answerEnvironment != nil, settings().liveAnswersEnabled {
-                for question in outcome.added where question.kind == .question { answerLive(question) }
+            for question in outcome.added where question.kind == .question {
+                answerQuestionAutomatically(question)
             }
             let consumed = Set(batch)
             pending.removeAll { consumed.contains($0) }
@@ -333,6 +385,20 @@ final class MeetingRadar: ObservableObject {
         }
     }
 
+    private func answerQuestionAutomatically(_ question: RadarItem) {
+        let current = settings()
+        if answerEnvironment != nil, current.liveAnswersEnabled, !sendsScreenCrops {
+            answerLive(question)
+            return
+        }
+        if screenSource != nil, current.museScreenAnswersEnabled {
+            answerFromScreen(question)
+        }
+        if answerEnvironment != nil, current.liveAnswersEnabled {
+            answerLive(question)
+        }
+    }
+
     private func cancelAnswers() {
         answerTasks.values.forEach { $0.cancel() }
         answerTasks = [:]
@@ -344,7 +410,15 @@ final class MeetingRadar: ObservableObject {
         guard let screenSource, let meeting, let folder, answerTasks[question.id] == nil else { return }
         let model = model, call = call, epoch = answerEpoch, sendsScreenCrops = sendsScreenCrops
         let asked = RadarScreenAnswers.question(question)
-        answerTasks[question.id] = Task { [weak self] in
+        let id = question.id
+        answerSteps[id] = String(localized: "Checking what you saw on screen…")
+        answerTasks[id] = Task { [weak self] in
+            defer {
+                if let self, self.answerEpoch == epoch {
+                    self.answerTasks[id] = nil
+                    self.answerSteps[id] = nil
+                }
+            }
             let crops = await RadarScreenAnswers.crops(for: asked, from: screenSource)
             guard !crops.isEmpty, !Task.isCancelled else { return }
             let started = ContinuousClock.now
@@ -356,10 +430,12 @@ final class MeetingRadar: ObservableObject {
                                                       meetingDate: meeting.startedAt, crops: crops)
                 let reply = try await call(messages, RadarScreenAnswers.schema, model)
                 guard let self, self.answerEpoch == epoch else { return }
-                self.recordScreenAnswer(reply, crops: crops, question: question.id, folder: folder,
+                self.recordScreenAnswer(reply, crops: crops, question: id, folder: folder,
                                         model: model, started: started)
             } catch {
-                lokalbotLog("live radar screen answer failed error=\(error.localizedDescription)")
+                if !(error is CancellationError) {
+                    lokalbotLog("live radar screen answer failed error=\(error.localizedDescription)")
+                }
             }
         }
     }
@@ -396,6 +472,7 @@ final class MeetingRadar: ObservableObject {
         record?.screenAnswerRequests = earlier + [request]
         totals.cost += request.cost
         answerTasks[id] = nil
+        answerSteps[id] = nil
         lokalbotLog("live radar screen answer crops=\(crops.count) found=\(stored != nil) "
             + "seconds=\(String(format: "%.2f", seconds))")
         save()
@@ -404,19 +481,24 @@ final class MeetingRadar: ObservableObject {
     private func answerLive(_ question: RadarItem) {
         let key = "live-" + question.id
         guard let answerEnvironment, let meeting, answerTasks[key] == nil else { return }
-        let model = model, call = answerCall, epoch = answerEpoch, id = question.id
+        let model = model, call = answerCall, epoch = answerEpoch, id = question.id, folder = folder
         let recent = order.suffix(10).compactMap { lines[$0] }.sorted { $0.time < $1.time }
             .map { "\($0.speakerName): \($0.text)" }
         let context = LiveAnswerMeeting(title: meeting.displayTitle, date: meeting.startedAt, recentLines: recent)
         answerSteps[id] = String(localized: "Checking what LokalBot remembers…")
         answerTasks[key] = Task { [weak self] in
             do {
-                let outcome = try await LiveAnswerSession.run(
+                var outcome = try await LiveAnswerSession.run(
                     question: question.text, quote: question.quote, meeting: context,
                     environment: answerEnvironment, model: model, call: call) { step in
                         guard let self, self.answerEpoch == epoch else { return }
                         self.answerSteps[id] = step
                     }
+                if var answer = outcome.answer, let folder {
+                    answer = await Self.attachScreenCrops(
+                        to: answer, question: question, environment: answerEnvironment, folder: folder)
+                    outcome.answer = answer
+                }
                 guard let self, self.answerEpoch == epoch else { return }
                 self.recordLiveAnswer(outcome, question: id, model: model)
             } catch {
@@ -428,6 +510,35 @@ final class MeetingRadar: ObservableObject {
                 }
             }
         }
+    }
+
+    private static func attachScreenCrops(to answer: RadarAnswer, question: RadarItem,
+                                          environment: LiveAnswerEnvironment, folder: URL) async -> RadarAnswer {
+        var enriched = answer
+        for index in enriched.sources.indices {
+            guard enriched.sources[index].kind == .screen,
+                  let snapshotID = enriched.sources[index].snapshotID,
+                  enriched.sources[index].image == nil,
+                  let capture = await environment.screenCapture(id: snapshotID),
+                  let data = await capture.imageData() else { continue }
+            let quoteTerms = RadarScreenAnswers.terms(enriched.sources[index].quote)
+            let fallbackTerms = RadarScreenAnswers.terms(RadarScreenAnswers.question(question))
+            let crop = await Task.detached(priority: .userInitiated) {
+                RadarScreenAnswers.crop(data, terms: quoteTerms)
+                    ?? RadarScreenAnswers.crop(data, terms: fallbackTerms)
+            }.value
+            guard let crop else { continue }
+            let name = "\(RadarScreenAnswers.folderName)/\(question.id)-\(snapshotID).jpg"
+            do {
+                let directory = folder.appendingPathComponent(RadarScreenAnswers.folderName, isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                try crop.jpeg.write(to: folder.appendingPathComponent(name), options: .atomic)
+                enriched.sources[index].image = name
+            } catch {
+                lokalbotLog("live answer screen crop save failed error=\(error.localizedDescription)")
+            }
+        }
+        return enriched
     }
 
     private func recordLiveAnswer(_ outcome: LiveAnswerSession.Outcome, question id: String, model: String) {
@@ -452,7 +563,6 @@ final class MeetingRadar: ObservableObject {
 
     private func spotlight(answered id: String) {
         spotlightID = id
-        spotlightHeldUntil = now().addingTimeInterval(Self.answerSpotlightHold)
     }
 
     private func save() {

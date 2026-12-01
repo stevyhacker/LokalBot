@@ -43,6 +43,7 @@ enum MeetingRadarReplay {
         var answers = false
         var folders: [String] = []
         var answerModel = MetaModelAPI.museWonder.id
+        var thinkChat = false
     }
 
     @MainActor
@@ -79,8 +80,10 @@ enum MeetingRadarReplay {
         }
         let audio = value("--audio").map { URL(fileURLWithPath: $0, isDirectory: true) }
         let turnInterval = Double(MeetingRadar.Timing().turnInterval.components.seconds)
+        let thinkChat = args.contains("--think-chat")
+        let model = value("--model") ?? MetaModelAPI.museSpark.id
         return Options(input: URL(fileURLWithPath: args[flag + 1]),
-                       model: value("--model") ?? MetaModelAPI.museSpark.id,
+                       model: model,
                        interval: value("--interval").flatMap(Double.init).map { max(1, $0) }
                            ?? (audio == nil ? 20 : turnInterval),
                        delay: value("--delay").flatMap(Double.init).map { max(0, $0) } ?? 12,
@@ -90,15 +93,22 @@ enum MeetingRadarReplay {
                        screens: value("--screens").map { URL(fileURLWithPath: $0, isDirectory: true) },
                        answers: args.contains("--answers"),
                        folders: value("--folders").map { $0.split(separator: ",").map { String($0) } } ?? [],
-                       answerModel: value("--answer-model") ?? MetaModelAPI.museWonder.id)
+                       answerModel: value("--answer-model") ?? (thinkChat ? model : MetaModelAPI.museWonder.id),
+                       thinkChat: thinkChat)
     }
+
+    typealias StructuredCall = @MainActor (_ messages: [[String: Any]], _ schemaName: String, _ schema: [String: Any])
+        async throws -> MuseChatClient.Reply
 
     @MainActor
     static func run(_ options: Options) async -> Int32 {
         let (input, model, interval, delay) = (options.input, options.model, options.interval, options.delay)
-        let key = ProcessInfo.processInfo.environment["META_API_KEY"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !key.isEmpty || (options.baseURL != nil && options.audio == nil) else {
+        let env = ProcessInfo.processInfo.environment
+        let metaKey = env["META_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let apiKey = metaKey.isEmpty
+            ? (env["OPENAI_API_KEY"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : metaKey
+        guard !apiKey.isEmpty || (options.baseURL != nil && options.audio == nil) else {
             FileHandle.standardError.write(Data("radar-replay: set META_API_KEY (needed for --audio), or pass --base-url\n".utf8))
             return 2
         }
@@ -111,12 +121,60 @@ enum MeetingRadarReplay {
             FileHandle.standardError.write(Data("radar-replay: \(error.localizedDescription)\n".utf8))
             return 2
         }
-        var client = MuseChatClient(apiKey: key.isEmpty ? "local" : key, model: model, reasoningEffort: "minimal",
-                                    maxTokens: 4_000, priority: .interactive, purpose: "radar replay")
-        if let baseURL = options.baseURL {
-            client.baseURL = baseURL
-            client.gate = nil
-            client.transport = { request in try await sendInferenceRequest(request, base: baseURL) }
+        let passCall: StructuredCall
+        let screenCall: StructuredCall
+        let liveAnswerCall: LiveAnswerSession.Call?
+        if options.thinkChat {
+            let baseURL = options.baseURL ?? MetaModelAPI.baseURL
+            let passEngine = OpenAICompatibleEngine(
+                baseURL: baseURL, model: model, apiKey: apiKey.isEmpty ? nil : apiKey,
+                chatDialect: .inferred(from: baseURL))
+            let answerEngine = OpenAICompatibleEngine(
+                baseURL: baseURL, model: options.answerModel, apiKey: apiKey.isEmpty ? nil : apiKey,
+                chatDialect: .inferred(from: baseURL))
+            passCall = { messages, _, schema in
+                try await ThinkChat.structuredReply(from: passEngine, messages: messages,
+                                                    schema: schema, options: MeetingRadar.passOptions)
+            }
+            screenCall = passCall
+            if options.answers {
+                liveAnswerCall = { messages, tools, _ in
+                    try await ThinkChat.toolCall(from: answerEngine, messages: messages,
+                                                 tools: tools, options: MeetingRadar.answerOptions)
+                }
+            } else {
+                liveAnswerCall = nil
+            }
+        } else {
+            var client = MuseChatClient(apiKey: apiKey.isEmpty ? "local" : apiKey, model: model,
+                                        reasoningEffort: "minimal", maxTokens: 4_000,
+                                        priority: .interactive, purpose: "radar replay")
+            if let baseURL = options.baseURL {
+                client.baseURL = baseURL
+                client.gate = nil
+                client.transport = { request in try await sendInferenceRequest(request, base: baseURL) }
+            }
+            let baseClient = client
+            passCall = { messages, name, schema in
+                try await baseClient.send(messages: messages, schema: (name: name, schema: schema))
+            }
+            screenCall = { messages, name, schema in
+                var request = baseClient
+                request.purpose = "radar replay screen answer"
+                return try await request.send(messages: messages, schema: (name: name, schema: schema))
+            }
+            if options.answers {
+                var live = baseClient
+                live.model = options.answerModel
+                live.reasoningEffort = "low"
+                live.purpose = "radar replay live answer"
+                let liveClient = live
+                liveAnswerCall = { messages, tools, _ in
+                    try await liveClient.send(messages: messages, tools: tools)
+                }
+            } else {
+                liveAnswerCall = nil
+            }
         }
         let system = options.reasoningLine.map { "Reasoning effort: \($0)\n\n" + MeetingRadarAnalyzer.system }
             ?? MeetingRadarAnalyzer.system
@@ -130,21 +188,14 @@ enum MeetingRadarReplay {
                 return 2
             }
         }
-        var answerClient: MuseChatClient?
-        if options.answers {
-            var live = client
-            live.model = options.answerModel
-            live.reasoningEffort = "low"
-            live.purpose = "radar replay live answer"
-            answerClient = live
-        }
         let answers = ScreenAnswerRuns(
-            screens: screens, client: client, fixture: fixture,
+            screens: screens, model: model, screenCall: screenCall,
+            sendsScreenCrops: !options.thinkChat, fixture: fixture,
             live: options.answers ? ReplayLiveAnswers(fixture: fixture, folders: options.folders) : nil,
-            answerClient: answerClient)
+            answerModel: options.answerModel, answerCall: liveAnswerCall)
         if let audio = options.audio {
-            return await runLive(options, audio: audio, fixture: fixture, client: client, system: system,
-                                 meetingID: meetingID, excerpts: excerpts(fixture), key: key, answers: answers)
+            return await runLive(options, audio: audio, fixture: fixture, passCall: passCall, system: system,
+                                 meetingID: meetingID, excerpts: excerpts(fixture), key: metaKey, answers: answers)
         }
         let lines = fixture.lines.enumerated().map { index, line in
             MeetingRadarAnalyzer.Line(label: "L\(index + 1)", time: line.time, speaker: line.speaker, text: line.text)
@@ -168,13 +219,14 @@ enum MeetingRadarReplay {
             let request = MeetingRadarAnalyzer.Request(
                 meetingID: meetingID, meetingTitle: fixture.title, meetingDate: fixture.date,
                 attendees: fixture.attendees ?? [], existing: items,
-                earlierLines: Array(analyzed.suffix(MeetingRadar.contextLines)), newLines: fresh, excerpts: excerpts)
+                earlierLines: MeetingRadar.contextLines(for: fresh, from: analyzed),
+                newLines: fresh, excerpts: excerpts)
             let started = ContinuousClock.now
             do {
-                let reply = try await client.send(
-                    messages: [["role": "system", "content": system],
-                               ["role": "user", "content": MeetingRadarAnalyzer.prompt(request)]],
-                    schema: (name: "radar", schema: MeetingRadarAnalyzer.schema))
+                let reply = try await passCall(
+                    [["role": "system", "content": system],
+                     ["role": "user", "content": MeetingRadarAnalyzer.prompt(request)]],
+                    "radar", MeetingRadarAnalyzer.schema)
                 let elapsed = (ContinuousClock.now - started).components
                 let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
                 let outcome = MeetingRadarAnalyzer.apply(reply: reply.content, to: request, nextID: &nextID, model: model)
@@ -231,21 +283,29 @@ enum MeetingRadarReplay {
     @MainActor
     final class ScreenAnswerRuns {
         let screens: FixtureScreens?
-        let client: MuseChatClient
+        let model: String
+        let screenCall: StructuredCall
+        let sendsScreenCrops: Bool
         let fixture: Fixture
         let live: ReplayLiveAnswers?
-        let answerClient: MuseChatClient?
+        let answerModel: String
+        let answerCall: LiveAnswerSession.Call?
         private(set) var results: [[String: Any]] = []
         private(set) var liveResults: [[String: Any]] = []
         private var tasks: [Task<Void, Never>] = []
 
-        init(screens: FixtureScreens?, client: MuseChatClient, fixture: Fixture,
-             live: ReplayLiveAnswers? = nil, answerClient: MuseChatClient? = nil) {
+        init(screens: FixtureScreens?, model: String, screenCall: @escaping StructuredCall,
+             sendsScreenCrops: Bool = true, fixture: Fixture,
+             live: ReplayLiveAnswers? = nil, answerModel: String = MetaModelAPI.museWonder.id,
+             answerCall: LiveAnswerSession.Call? = nil) {
             self.screens = screens
-            self.client = client
+            self.model = model
+            self.screenCall = screenCall
+            self.sendsScreenCrops = sendsScreenCrops
             self.fixture = fixture
             self.live = live
-            self.answerClient = answerClient
+            self.answerModel = answerModel
+            self.answerCall = answerCall
         }
 
         @discardableResult
@@ -260,7 +320,7 @@ enum MeetingRadarReplay {
         }
 
         private func liveAnswer(_ question: RadarItem, elapsed: (@MainActor () -> Double)?) -> Task<Void, Never>? {
-            guard let live, let answerClient else { return nil }
+            guard let live, let answerCall else { return nil }
             let task = Task { @MainActor in
                 let recent = fixture.lines.filter { $0.time <= question.time + 1 }.suffix(8)
                     .map { "\($0.speaker == "local" ? "Me" : "Others"): \($0.text)" }
@@ -269,13 +329,11 @@ enum MeetingRadarReplay {
                 do {
                     let outcome = try await LiveAnswerSession.run(
                         question: question.text, quote: question.quote, meeting: meeting, environment: live,
-                        model: answerClient.model,
-                        call: { messages, tools, _ in try await answerClient.send(messages: messages, tools: tools) },
-                        progress: { _ in })
+                        model: answerModel, call: answerCall, progress: { _ in })
                     result["seconds"] = outcome.seconds
                     result["turns"] = outcome.turns
                     result["steps"] = outcome.steps
-                    result["cost"] = MetaModelAPI.cost(of: outcome.usage, model: answerClient.model)
+                    result["cost"] = MetaModelAPI.cost(of: outcome.usage, model: answerModel)
                     if let answer = outcome.answer {
                         result["answer"] = answer.text
                         result["sources"] = answer.sources.map {
@@ -306,14 +364,14 @@ enum MeetingRadarReplay {
                                              "cropSeconds": Double(cropping.seconds) + Double(cropping.attoseconds) / 1e18]
                 if !crops.isEmpty {
                     do {
-                        var request = client
-                        request.purpose = "radar replay screen answer"
-                        let reply = try await request.send(
-                            messages: RadarScreenAnswers.messages(question: asked, meetingTitle: fixture.title,
-                                                                  meetingDate: fixture.date, crops: crops),
-                            schema: (name: "screen_answer", schema: RadarScreenAnswers.schema))
+                        let messages = sendsScreenCrops
+                            ? RadarScreenAnswers.messages(question: asked, meetingTitle: fixture.title,
+                                                          meetingDate: fixture.date, crops: crops)
+                            : RadarScreenAnswers.textMessages(question: asked, meetingTitle: fixture.title,
+                                                              meetingDate: fixture.date, crops: crops)
+                        let reply = try await screenCall(messages, "screen_answer", RadarScreenAnswers.schema)
                         result["reply"] = reply.content
-                        result["cost"] = MetaModelAPI.cost(of: reply.usage, model: client.model)
+                        result["cost"] = MetaModelAPI.cost(of: reply.usage, model: model)
                         if let found = RadarScreenAnswers.answer(from: reply.content, crops: crops.map(\.crop)) {
                             result["answer"] = found.text
                             result["quote"] = found.quote
@@ -406,7 +464,7 @@ enum MeetingRadarReplay {
     }
 
     @MainActor
-    private static func runLive(_ options: Options, audio: URL, fixture: Fixture, client: MuseChatClient,
+    private static func runLive(_ options: Options, audio: URL, fixture: Fixture, passCall: @escaping StructuredCall,
                                 system: String, meetingID: UUID, excerpts: [MeetingRadarAnalyzer.Excerpt],
                                 key: String, answers: ScreenAnswerRuns) async -> Int32 {
         let tracks = [("local", audio.appendingPathComponent("me.wav")), ("them", audio.appendingPathComponent("them.wav"))]
@@ -459,13 +517,14 @@ enum MeetingRadarReplay {
             let request = MeetingRadarAnalyzer.Request(
                 meetingID: meetingID, meetingTitle: fixture.title, meetingDate: fixture.date,
                 attendees: fixture.attendees ?? [], existing: items,
-                earlierLines: Array(analyzed.suffix(MeetingRadar.contextLines)), newLines: fresh, excerpts: excerpts)
+                earlierLines: MeetingRadar.contextLines(for: fresh, from: analyzed),
+                newLines: fresh, excerpts: excerpts)
             let started = ContinuousClock.now
             do {
-                let reply = try await client.send(
-                    messages: [["role": "system", "content": system],
-                               ["role": "user", "content": MeetingRadarAnalyzer.prompt(request)]],
-                    schema: (name: "radar", schema: MeetingRadarAnalyzer.schema))
+                let reply = try await passCall(
+                    [["role": "system", "content": system],
+                     ["role": "user", "content": MeetingRadarAnalyzer.prompt(request)]],
+                    "radar", MeetingRadarAnalyzer.schema)
                 let elapsed = (ContinuousClock.now - started).components
                 let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
                 let outcome = MeetingRadarAnalyzer.apply(reply: reply.content, to: request, nextID: &nextID, model: options.model)

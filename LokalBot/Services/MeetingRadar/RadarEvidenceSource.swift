@@ -48,7 +48,7 @@ final class LibraryRadarEvidenceSource: RadarEvidenceSource {
         let keyword = searchIndex.search(query, limit: limit * 2, matchAll: false,
                                          dropStopWords: true, meetingIDs: allowed)
         for hit in keyword.sorted(by: { Self.rank($0.kind) < Self.rank($1.kind) }) where hit.kind != .title {
-            add(hit.meetingID, time: hit.kind == .segment ? hit.start : nil,
+            add(hit.meetingID, time: (hit.kind == .segment || hit.kind == .radar) ? hit.start : nil,
                 speaker: hit.kind == .segment ? hit.speaker : nil,
                 text: hit.sourceText ?? hit.snippet)
         }
@@ -63,10 +63,11 @@ final class LibraryRadarEvidenceSource: RadarEvidenceSource {
     private static func rank(_ kind: SearchIndex.Kind) -> Int {
         switch kind {
         case .outcome: 0
-        case .segment: 1
-        case .summary: 2
-        case .notes: 3
-        case .title: 4
+        case .radar: 1
+        case .segment: 2
+        case .summary: 3
+        case .notes: 4
+        case .title: 5
         }
     }
 
