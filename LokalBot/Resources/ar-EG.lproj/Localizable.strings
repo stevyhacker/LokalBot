@@ -2697,3 +2697,11 @@
 "Speak replies aloud" = "قراءة الردود بصوت مسموع";
 "Allow read-only memory lookups" = "السماح بالبحث للقراءة فقط في الذاكرة";
 "Local vision projector" = "محول الرؤية المحلي";
+"Unpin" = "إلغاء التثبيت";
+"Look up" = "ابحث";
+"Your Think model reads new transcript lines and chosen work sources." = "نموذج التفكير بتاعك بيقرأ سطور التفريغ النصي الجديدة ومصادر الشغل اللي اخترتها.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "نموذج التفكير بتاعك بيقرأ سطور التفريغ النصي الجديدة ومصادر الشغل اللي اخترتها ونص الشاشة المطابق.";
+"Include screen memory in live answers" = "تضمين ذاكرة الشاشة في الإجابات المباشرة";
+"Cloud fast live text (Meta Muse)" = "نص مباشر سريع على السحابة (Meta Muse)";
+"All live catches (%lld)" = "كل اللي اتلقط مباشرة (%lld)";
+"Checking what you saw on screen…" = "بندوّر في اللي شفته على الشاشة…";

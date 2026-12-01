@@ -2697,3 +2697,11 @@
 "Speak replies aloud" = "उत्तरे मोठ्याने वाचून दाखवा";
 "Allow read-only memory lookups" = "फक्त-वाचनीय मेमरी शोधांना परवानगी द्या";
 "Local vision projector" = "स्थानिक व्हिजन प्रोजेक्टर";
+"Unpin" = "अनपिन करा";
+"Look up" = "शोधा";
+"Your Think model reads new transcript lines and chosen work sources." = "तुमचे विचार मॉडेल प्रतिलेखनाच्या नव्या ओळी आणि निवडलेले कामाचे स्रोत वाचते.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "तुमचे विचार मॉडेल प्रतिलेखनाच्या नव्या ओळी, निवडलेले कामाचे स्रोत आणि जुळणारा स्क्रीन मजकूर वाचते.";
+"Include screen memory in live answers" = "थेट उत्तरांमध्ये स्क्रीन मेमरी समाविष्ट करा";
+"Cloud fast live text (Meta Muse)" = "क्लाउड वेगवान थेट मजकूर (Meta Muse)";
+"All live catches (%lld)" = "थेट टिपलेले सर्व मुद्दे (%lld)";
+"Checking what you saw on screen…" = "तुम्ही स्क्रीनवर काय पाहिले ते तपासत आहे…";

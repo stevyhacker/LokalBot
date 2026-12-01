@@ -21,8 +21,7 @@
       "Archive task",
       "Pin",
       "Restore task",
-      "This stops every Agent task and permanently removes its local conversation, draft, and task metadata. Your meeting library is not affected.",
-      "Unpin"
+      "This stops every Agent task and permanently removes its local conversation, draft, and task metadata. Your meeting library is not affected."
     ],
     "AgentView.swift": [
       "Downloading \\(…)…"

@@ -1004,7 +1004,6 @@
   "Unknown": "نامعلوم",
   "Unlimited": "لا محدود",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "لامحدود عملی کیپس کو ہٹاتا ہے: ایک ہی میٹنگ 6 گھنٹے تک عمل کر سکتی ہے۔ ادا شدہ API پر یہ اہم ٹوکن لاگت کو بڑھا سکتا ہے۔ مقامی ماڈل پر یہ اس پی سی کو زیادہ دیر تک مصروف اور گرم رکھ سکتا ہے۔",
-  "Unpin": "پن ہٹا دیں۔",
   "Unused models": "غیر استعمال شدہ ماڈل",
   "Up": "اوپر",
   "Update LokalBot with your package manager, for example {command}.": "LokalBot کو اپنے پیکیج مینیجر سے اپ ڈیٹ کریں، مثال کے طور پر {command} سے۔",

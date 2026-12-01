@@ -2697,3 +2697,11 @@
 "Speak replies aloud" = "Озвучивать ответы";
 "Allow read-only memory lookups" = "Разрешить поиск по памяти только для чтения";
 "Local vision projector" = "Локальный визуальный проектор";
+"Unpin" = "Открепить";
+"Look up" = "Найти";
+"Your Think model reads new transcript lines and chosen work sources." = "Ваша модель Думать читает новые строки расшифровки и выбранные рабочие источники.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Ваша модель Думать читает новые строки расшифровки, выбранные рабочие источники и подходящий текст с экрана.";
+"Include screen memory in live answers" = "Включать память экрана в живые ответы";
+"Cloud fast live text (Meta Muse)" = "Быстрый облачный живой текст (Meta Muse)";
+"All live catches (%lld)" = "Все заметки в реальном времени (%lld)";
+"Checking what you saw on screen…" = "Проверяю, что было у вас на экране…";

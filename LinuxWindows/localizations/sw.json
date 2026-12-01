@@ -1004,7 +1004,6 @@
   "Unknown": "Haijulikani",
   "Unlimited": "Bila kikomo",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "Unlimited huondoa kofia za vitendo: mkutano mmoja unaweza kushughulikia hadi saa 6. Kwa API iliyolipwa hii inaweza kuendesha gharama kubwa za ishara; kwa mtindo wa ndani inaweza kuweka PC hii kuwa na shughuli nyingi na moto kwa muda mrefu.",
-  "Unpin": "Bandua",
   "Unused models": "Modeli zisizotumika",
   "Up": "Juu",
   "Update LokalBot with your package manager, for example {command}.": "Sasisha LokalBot kwa kidhibiti chako cha vifurushi, kwa mfano kwa {command}.",

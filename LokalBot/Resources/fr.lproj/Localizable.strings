@@ -2697,3 +2697,11 @@
 "Speak replies aloud" = "Lire les réponses à voix haute";
 "Allow read-only memory lookups" = "Autoriser les recherches en lecture seule dans la mémoire";
 "Local vision projector" = "Projecteur de vision local";
+"Unpin" = "Détacher";
+"Look up" = "Rechercher";
+"Your Think model reads new transcript lines and chosen work sources." = "Votre modèle Réfléchir lit les nouvelles lignes de transcription et les sources de travail choisies.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Votre modèle Réfléchir lit les nouvelles lignes de transcription, les sources de travail choisies et le texte d'écran correspondant.";
+"Include screen memory in live answers" = "Inclure la mémoire d'écran dans les réponses en direct";
+"Cloud fast live text (Meta Muse)" = "Texte rapide en direct dans le cloud (Meta Muse)";
+"All live catches (%lld)" = "Tous les éléments captés en direct (%lld)";
+"Checking what you saw on screen…" = "Vérification de ce que vous avez vu à l'écran…";

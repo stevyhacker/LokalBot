@@ -2697,3 +2697,11 @@
 "Speak replies aloud" = "Bacakan balasan dengan suara";
 "Allow read-only memory lookups" = "Izinkan pencarian memori baca-saja";
 "Local vision projector" = "Proyektor visi lokal";
+"Unpin" = "Lepas sematan";
+"Look up" = "Cari";
+"Your Think model reads new transcript lines and chosen work sources." = "Model Pikirkan Anda membaca baris transkrip baru dan sumber kerja yang dipilih.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Model Pikirkan Anda membaca baris transkrip baru, sumber kerja yang dipilih, dan teks layar yang cocok.";
+"Include screen memory in live answers" = "Sertakan memori layar dalam jawaban langsung";
+"Cloud fast live text (Meta Muse)" = "Teks langsung cepat di cloud (Meta Muse)";
+"All live catches (%lld)" = "Semua tangkapan langsung (%lld)";
+"Checking what you saw on screen…" = "Memeriksa apa yang Anda lihat di layar…";

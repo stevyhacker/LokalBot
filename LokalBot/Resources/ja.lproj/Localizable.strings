@@ -2697,3 +2697,11 @@
 "Speak replies aloud" = "応答を読み上げる";
 "Allow read-only memory lookups" = "読み取り専用のメモリ検索を許可する";
 "Local vision projector" = "ローカルビジョンプロジェクター";
+"Unpin" = "固定を解除";
+"Look up" = "調べる";
+"Your Think model reads new transcript lines and chosen work sources." = "思考機能のモデルは新しい文字起こしの行と選択した作業ソースを読み取ります。";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "思考機能のモデルは新しい文字起こしの行、選択した作業ソース、一致した画面テキストを読み取ります。";
+"Include screen memory in live answers" = "ライブ回答に画面メモリを含める";
+"Cloud fast live text (Meta Muse)" = "クラウド高速ライブテキスト (Meta Muse)";
+"All live catches (%lld)" = "ライブ検出のすべて (%lld)";
+"Checking what you saw on screen…" = "画面で見た内容を確認しています…";

@@ -1004,7 +1004,6 @@
   "Unknown": "Unbekannt",
   "Unlimited": "Unbegrenzt",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "Unlimited beseitigt praktische Beschränkungen: Ein einzelnes Meeting kann bis zu 6 Stunden dauern. Bei einem kostenpflichtigen API kann dies zu erheblichen Token-Kosten führen; Bei einem lokalen Modell kann es dazu führen, dass der PC längere Zeit ausgelastet und heiß bleibt.",
-  "Unpin": "Lösen",
   "Unused models": "Nicht verwendete Modelle",
   "Up": "Oben",
   "Update LokalBot with your package manager, for example {command}.": "Aktualisieren Sie LokalBot mit Ihrem Paketmanager, zum Beispiel mit {command}.",

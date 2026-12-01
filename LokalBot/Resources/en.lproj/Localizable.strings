@@ -2696,3 +2696,11 @@
 "Speak replies aloud" = "Speak replies aloud";
 "Allow read-only memory lookups" = "Allow read-only memory lookups";
 "Local vision projector" = "Local vision projector";
+"Unpin" = "Unpin";
+"Look up" = "Look up";
+"Your Think model reads new transcript lines and chosen work sources." = "Your Think model reads new transcript lines and chosen work sources.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Your Think model reads new transcript lines, chosen work sources, and matching screen text.";
+"Include screen memory in live answers" = "Include screen memory in live answers";
+"Cloud fast live text (Meta Muse)" = "Cloud fast live text (Meta Muse)";
+"All live catches (%lld)" = "All live catches (%lld)";
+"Checking what you saw on screen…" = "Checking what you saw on screen…";

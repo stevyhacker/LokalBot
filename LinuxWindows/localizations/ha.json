@@ -1004,7 +1004,6 @@
   "Unknown": "Ba a sani ba",
   "Unlimited": "Unlimited",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "Unlimited yana cire iyakoki masu amfani: taro ɗaya na iya aiwatarwa har zuwa awanni 6. A kan API da aka biya wannan na iya ɗaukar manyan farashi na alama; akan samfurin gida yana iya sa wannan PC ta shagaltu da zafi na dogon lokaci.",
-  "Unpin": "Cire",
   "Unused models": "Samfuran da ba a amfani da su",
   "Up": "Sama",
   "Update LokalBot with your package manager, for example {command}.": "Sabunta LokalBot da manajan fakitin ku, misali da {command}.",

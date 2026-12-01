@@ -1004,7 +1004,6 @@
   "Unknown": "未知",
   "Unlimited": "无限",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "无限制消除了实际上限：单个会议最多可以处理 6 小时。在付费 API 上，这可能会增加大量的代币成本；在本地型号上，它可以使这台电脑长时间保持忙碌和高温。",
-  "Unpin": "取消固定",
   "Unused models": "未使用的模型",
   "Up": "向上",
   "Update LokalBot with your package manager, for example {command}.": "请使用包管理器更新 LokalBot，例如 {command}。",
