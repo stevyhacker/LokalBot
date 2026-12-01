@@ -2688,6 +2688,15 @@
 "App and window titles" = "앱 및 창 제목";
 "Copy recap for Slack / Email" = "Slack / 이메일용 요약 복사";
 "Export as HTML…" = "HTML로 내보내기…";
+"Shadow Mode" = "섀도우 모드";
+"Listening…" = "듣는 중…";
+"Send to Agent Mode" = "에이전트 모드로 보내기";
+"Vision" = "비전";
+"Enable Shadow Mode shortcut" = "섀도우 모드 단축키 활성화";
+"Shadow Mode shortcut" = "섀도우 모드 단축키";
+"Speak replies aloud" = "응답을 소리 내어 읽기";
+"Allow read-only memory lookups" = "읽기 전용 메모리 조회 허용";
+"Local vision projector" = "로컬 비전 프로젝터";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

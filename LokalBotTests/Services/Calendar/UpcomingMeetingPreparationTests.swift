@@ -411,6 +411,409 @@ final class UpcomingMeetingPreparationTests: XCTestCase {
         XCTAssertTrue(system.contains("only lines marked \"you\" are the user's words"))
     }
 
+    func testSelfNameAndOtherInterviewsDoNotLeakIntoNewMeetingPrep() throws {
+        _ = try meeting(
+            title: "Stevan Bogosavljevic and Jacob Tull",
+            calendarTitle: "Stevan Bogosavljevic and Jacob Tull",
+            daysAgo: 3,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "jacobtull@ether.example")!],
+            summary: "Discussed Ether interview process, Solidity architecture, and relocating for the new job.",
+            outcomes: MeetingOutcomes(
+                actionItems: [
+                    .init(text: "Prepare to discuss complex Solidity work", owner: "Me"),
+                    .init(text: "Share the two-page Ether info pack", owner: "Them 1"),
+                ],
+                decisions: ["The Seong Yeon call is set for Tuesday."]))
+        _ = try meeting(
+            title: "15 min chat with Andrew (Stevan Bogosavljević)",
+            calendarTitle: "15 min chat with Andrew (Stevan Bogosavljević)",
+            daysAgo: 60,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "andrew4104@gmail.com")!],
+            summary: "Caught up on tooling and fine-tuning models.",
+            outcomes: MeetingOutcomes(
+                decisions: [
+                    "The speaker asks if the other person was present during a meeting in Thailand.",
+                    "Setting up a Cloud CI action is recommended.",
+                ]))
+        _ = try meeting(
+            title: "Stevan Bogosavljevic (LokalBot) & Vedran (LAUNCHub)",
+            calendarTitle: "Stevan Bogosavljevic (LokalBot) & Vedran (LAUNCHub)",
+            daysAgo: 19,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "vedran@launchub.example")!],
+            summary: "Discussed LokalBot growth, Qwen3.5 fine-tune, and independent income.",
+            outcomes: MeetingOutcomes(actionItems: [.init(text: "Send a short intro", owner: "Me")]))
+        let memory = DreamMemory(
+            updatedAt: now,
+            activeProjects: [
+                .init(name: "Ether interview process", status: "Technical chat Tue", lastActiveDay: "2033-05-17"),
+                .init(name: "LokalBot Qwen3.5-4B fine-tune", status: "v6 scored", lastActiveDay: "2033-05-16"),
+                .init(name: "LokalBot growth and independent income planning", status: "No revised plan", lastActiveDay: "2033-05-17"),
+                .init(name: "Job search and applications", status: "Other company applications", lastActiveDay: "2033-05-17"),
+            ])
+
+        let withEmail = event(
+            id: "nathan-email",
+            title: "Nathan Roll and Stevan Bogosavljević — Fourier on Apple Silicon",
+            startsIn: 1_200,
+            duration: 900,
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "nathan@fourier.example")!])
+        let emailEvidence = UpcomingMeetingPreparationCompiler.compile(
+            event: withEmail,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: memory,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertFalse(emailEvidence.hasPreparationContext)
+        XCTAssertTrue(emailEvidence.relatedMeetings.isEmpty)
+        XCTAssertTrue(emailEvidence.decisions.isEmpty)
+        XCTAssertTrue(emailEvidence.commitments.isEmpty)
+        XCTAssertTrue(emailEvidence.projects.isEmpty)
+
+        let withoutEmail = event(
+            id: "nathan-solo",
+            title: "Nathan Roll and Stevan Bogosavljević — Fourier on Apple Silicon",
+            startsIn: 1_200,
+            duration: 900)
+        let soloEvidence = UpcomingMeetingPreparationCompiler.compile(
+            event: withoutEmail,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: memory,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertFalse(soloEvidence.hasPreparationContext)
+        XCTAssertTrue(soloEvidence.relatedMeetings.isEmpty)
+        XCTAssertTrue(soloEvidence.projects.isEmpty)
+    }
+
+    func testDifferentCompanyInterviewsWithGenericTitlesStayIsolatedWhileSameCompanyConnects() throws {
+        let etherIntro = try meeting(
+            title: "Technical Interview",
+            calendarTitle: "Technical Interview",
+            daysAgo: 4,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "jacob@ether.example")!],
+            summary: "Talked through Ether smart contracts and scheduled Seong Yeon next.",
+            outcomes: MeetingOutcomes(
+                actionItems: [.init(text: "Prepare Solidity assembly kata", owner: "Me", due: "Tuesday")],
+                decisions: ["Next round is with Seong Yeon on Tuesday."]))
+        _ = try meeting(
+            title: "Technical Interview",
+            calendarTitle: "Technical Interview",
+            daysAgo: 2,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "alex@stripe.example")!],
+            summary: "Covered distributed payments API design at Stripe.",
+            outcomes: MeetingOutcomes(
+                actionItems: [.init(text: "Send Stripe architecture writeup", owner: "Me")],
+                decisions: ["Move forward to Stripe systems round."]))
+        let memory = DreamMemory(
+            updatedAt: now,
+            activeProjects: [
+                .init(name: "Ether interview process", status: "Technical chat Tuesday", lastActiveDay: "2033-05-17"),
+                .init(name: "Stripe interview process", status: "Systems round next", lastActiveDay: "2033-05-17"),
+                .init(name: "Job search and applications", status: "Tracking other roles", lastActiveDay: "2033-05-17"),
+            ])
+
+        let etherRound2 = event(
+            id: "ether-2",
+            title: "Technical Interview",
+            startsIn: 1_200,
+            duration: 3_600,
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "seongyeon@ether.example")!])
+        let etherEvidence = UpcomingMeetingPreparationCompiler.compile(
+            event: etherRound2,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: memory,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertEqual(etherEvidence.relatedMeetings.map(\.meeting.id), [etherIntro.id])
+        XCTAssertEqual(etherEvidence.decisions.map(\.text), ["Next round is with Seong Yeon on Tuesday."])
+        XCTAssertEqual(etherEvidence.commitments.map(\.text), ["Prepare Solidity assembly kata"])
+        XCTAssertEqual(etherEvidence.projects.map(\.name), ["Ether interview process"])
+        XCTAssertTrue(etherEvidence.promptContext.contains("Participants: Seongyeon"))
+
+        let brandNewCompany = event(
+            id: "coinbase-1",
+            title: "Technical Interview",
+            startsIn: 1_200,
+            duration: 3_600,
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "maya@coinbase.example")!])
+        let coinbaseEvidence = UpcomingMeetingPreparationCompiler.compile(
+            event: brandNewCompany,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: memory,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertFalse(coinbaseEvidence.hasPreparationContext)
+    }
+
+    func testInternalColleagueDomainAndLargeGroupCallsDoNotMixUnrelatedOneOnOnes() throws {
+        let team = ["alice", "bob", "carol", "dave", "erin", "frank"].map {
+            CalendarParticipantIdentity(name: $0.capitalized, emailAddress: "\($0)@employer.example")!
+        }
+        _ = try meeting(
+            title: "Product Standup",
+            daysAgo: 2,
+            participants: [],
+            identities: team,
+            summary: "Bob shipped billing. Carol updated the docs.",
+            outcomes: MeetingOutcomes(
+                actionItems: [.init(text: "Update billing webhook retries", owner: "Bob")],
+                decisions: ["Carol owns the Q4 docs refresh."]))
+        _ = try meeting(
+            title: "1:1 with Bob",
+            daysAgo: 3,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: "Bob", emailAddress: "bob@employer.example")!],
+            summary: "Bob asked for feedback on billing metrics.",
+            outcomes: MeetingOutcomes(decisions: ["Bob leads billing telemetry."]))
+
+        let aliceOneOnOne = event(
+            id: "alice-1on1",
+            title: "1:1 with Alice",
+            startsIn: 1_200,
+            duration: 1_800,
+            participants: ["Alice"],
+            identities: [CalendarParticipantIdentity(name: "Alice", emailAddress: "alice@employer.example")!])
+        let evidence = UpcomingMeetingPreparationCompiler.compile(
+            event: aliceOneOnOne,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: nil,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertTrue(evidence.relatedMeetings.isEmpty)
+        XCTAssertTrue(evidence.decisions.isEmpty)
+        XCTAssertTrue(evidence.commitments.isEmpty)
+    }
+
+    func testCompilerFiltersNarrativeNonDecisionsDeduplicatesAndCleansOwners() throws {
+        let deferredAction = MeetingOutcomes.ActionItem(text: "Deferred cleanup task", owner: "Me")
+        let prior = try meeting(
+            title: "Atlas checkpoint",
+            daysAgo: 5,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "ana@atlas.example")!],
+            summary: "## TL;DR\n- Confirmed the staged rollout and next steps for Friday.",
+            outcomes: MeetingOutcomes(
+                actionItems: [
+                    .init(text: "**Me:** Share the rollout checklist [04:12]", owner: "Me", due: "tomorrow"),
+                    .init(text: "Send the vendor pricing sheet", owner: "Them 1"),
+                    deferredAction,
+                ],
+                decisions: [
+                    "The speaker asks if the other person was present during a meeting in Thailand.",
+                    "The speaker expresses frustration about the review cycle.",
+                    "The speaker mentions a new tool for auditing.",
+                    "None",
+                    "- Keep the **Atlas rollout** staged [02:10]",
+                    "Keep the Atlas rollout staged.",
+                ]))
+        var state = MeetingOutcomeState()
+        state.actions[deferredAction.id] = .init(status: .deferred, userEdited: true)
+        try MeetingOutcomeStore.writeState(state, to: prior.folderURL(in: StorageManager(rootURL: root)))
+
+        let upcoming = event(
+            id: "atlas-next",
+            title: "Atlas checkpoint",
+            startsIn: 1_200,
+            duration: 1_800,
+            identities: [CalendarParticipantIdentity(name: nil, emailAddress: "ana@atlas.example")!])
+        let evidence = UpcomingMeetingPreparationCompiler.compile(
+            event: upcoming,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: nil,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertEqual(evidence.decisions.map(\.text), ["Keep the Atlas rollout staged"])
+        XCTAssertEqual(
+            evidence.commitments.map(\.text),
+            ["Share the rollout checklist", "Send the vendor pricing sheet"])
+        XCTAssertNil(evidence.commitments[1].owner)
+        XCTAssertFalse(evidence.fallbackBrief.contains("Speaker 1"))
+        XCTAssertFalse(evidence.promptContext.contains("Them 1"))
+    }
+
+    func testPromptNeverIncludesRawAttendeeEmailsSupportsMixedListsAndInvalidatesSignature() {
+        let mixed = event(
+            id: "mixed",
+            title: "Sync",
+            startsIn: 600,
+            duration: 1_800,
+            participants: ["Maya Chen"],
+            identities: [
+                CalendarParticipantIdentity(name: "Maya Chen", emailAddress: "maya@ether.example")!,
+                CalendarParticipantIdentity(name: nil, emailAddress: "seongyeon@ether.example")!,
+                CalendarParticipantIdentity(name: nil, emailAddress: "ana42@example.com")!,
+            ])
+        let mixedEvidence = UpcomingMeetingEvidence(
+            event: mixed, relatedMeetings: [], decisions: [], commitments: [], projects: [])
+        XCTAssertTrue(mixedEvidence.promptContext.contains("Participants: Maya Chen, Seongyeon"))
+        XCTAssertFalse(mixedEvidence.promptContext.contains("ana42@example.com"))
+        XCTAssertFalse(mixedEvidence.promptContext.contains("seongyeon@ether.example"))
+
+        let emailOnlyA = UpcomingMeetingEvidence(
+            event: event(
+                id: "same-occurrence",
+                title: "Catch-up",
+                startsIn: 600,
+                duration: 1_800,
+                identities: [CalendarParticipantIdentity(name: nil, emailAddress: "seongyeon@ether.example")!]),
+            relatedMeetings: [], decisions: [], commitments: [], projects: [])
+        let emailOnlyB = UpcomingMeetingEvidence(
+            event: event(
+                id: "same-occurrence",
+                title: "Catch-up",
+                startsIn: 600,
+                duration: 1_800,
+                identities: [CalendarParticipantIdentity(name: nil, emailAddress: "maya@ether.example")!]),
+            relatedMeetings: [], decisions: [], commitments: [], projects: [])
+        XCTAssertNotEqual(emailOnlyA.signature, emailOnlyB.signature)
+    }
+
+    func testExactTitleGroupCallScopesSummaryOutcomesAndProjectsWithoutFullNameCollision() throws {
+        let group = [
+            CalendarParticipantIdentity(name: "Alice Chen", emailAddress: "alice.chen@employer.example")!,
+            CalendarParticipantIdentity(name: "Alice Smith", emailAddress: "alice.smith@employer.example")!,
+            CalendarParticipantIdentity(name: "Bob", emailAddress: "bob@employer.example")!,
+            CalendarParticipantIdentity(name: "Carol", emailAddress: "carol@employer.example")!,
+            CalendarParticipantIdentity(name: "Dave", emailAddress: "dave@employer.example")!,
+        ]
+        _ = try meeting(
+            title: "Atlas Review",
+            calendarTitle: "Atlas Review",
+            daysAgo: 3,
+            participants: [],
+            identities: group,
+            summary: """
+                ## TL;DR
+                - Alice Chen confirmed the inference cache sizing.
+                - Bob reviewed Payroll migration milestones.
+                """,
+            outcomes: MeetingOutcomes(
+                actionItems: [
+                    .init(text: "Share benchmark numbers", owner: "Alice Smith"),
+                    .init(text: "Send inference cache notes", owner: "Alice Chen"),
+                ],
+                decisions: [
+                    "Bob owns the Payroll rollout.",
+                    "Alice Chen keeps the cache size at 4 GB.",
+                ]))
+        let memory = DreamMemory(
+            updatedAt: now,
+            activeProjects: [
+                .init(name: "Payroll", status: "Q4 tax update", lastActiveDay: "2033-05-17"),
+                .init(name: "Atlas migration", status: "Database cutover", lastActiveDay: "2033-05-17"),
+            ])
+
+        let oneOnOne = event(
+            id: "alice-chen-1on1",
+            title: "Atlas Review",
+            startsIn: 1_200,
+            duration: 1_800,
+            participants: ["Alice Chen"],
+            identities: [CalendarParticipantIdentity(name: "Alice Chen", emailAddress: "alice.chen@employer.example")!])
+        let evidence = UpcomingMeetingPreparationCompiler.compile(
+            event: oneOnOne,
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: memory,
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertEqual(evidence.decisions.map(\.text), ["Alice Chen keeps the cache size at 4 GB."])
+        XCTAssertEqual(evidence.commitments.map(\.text), ["Send inference cache notes"])
+        XCTAssertFalse(evidence.relatedMeetings.first?.summary.contains("Payroll") ?? true)
+        XCTAssertTrue(evidence.projects.isEmpty)
+    }
+
+    func testReversedDecisionsOwnerInferenceMultiAttendeeGuardAndRecencyCutoff() throws {
+        _ = try meeting(
+            title: "Old Jordan Call",
+            daysAgo: 120,
+            participants: [],
+            identities: [CalendarParticipantIdentity(name: "Jordan", emailAddress: "jordan.b@acme.example")!],
+            summary: "Old discussion.",
+            outcomes: MeetingOutcomes(decisions: ["Use legacy protocol."]))
+        let oldJordanCheck = UpcomingMeetingPreparationCompiler.compile(
+            event: event(
+                id: "jordan-new",
+                title: "Intro",
+                startsIn: 1_200,
+                duration: 1_800,
+                participants: ["Jordan"],
+                identities: [CalendarParticipantIdentity(name: "Jordan", emailAddress: "jordan.a@acme.example")!]),
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: nil,
+            now: now,
+            selfNames: ["Stevan"])
+        XCTAssertTrue(oldJordanCheck.relatedMeetings.isEmpty)
+
+        _ = try meeting(
+            title: "Billing policy",
+            daysAgo: 4,
+            participants: [],
+            identities: [
+                CalendarParticipantIdentity(name: "Maya", emailAddress: "maya@billing.example")!,
+                CalendarParticipantIdentity(name: nil, emailAddress: "ops42@billing.example")!,
+            ],
+            summary: "Reviewed enterprise billing rollout.",
+            outcomes: MeetingOutcomes(
+                actionItems: [.init(text: "Update enterprise billing flag", owner: "Them 1")],
+                decisions: [
+                    "Enable automatic billing for enterprise customers in production",
+                    "Do not enable automatic billing for enterprise customers in production",
+                ]))
+        let billingEvidence = UpcomingMeetingPreparationCompiler.compile(
+            event: event(
+                id: "billing-next",
+                title: "Billing policy",
+                startsIn: 1_200,
+                duration: 1_800,
+                participants: ["Maya"],
+                identities: [CalendarParticipantIdentity(name: "Maya", emailAddress: "maya@billing.example")!]),
+            meetings: loadMeetings(),
+            storageRoot: root,
+            memory: DreamMemory(
+                updatedAt: now,
+                activeProjects: [
+                    .init(name: "Atlas migration", status: "Cutover", lastActiveDay: "2033-05-17"),
+                ]),
+            now: now,
+            selfNames: ["Stevan"])
+
+        XCTAssertEqual(billingEvidence.decisions.count, 2)
+        XCTAssertNil(billingEvidence.commitments.first?.owner)
+
+        let reducedProjectCheck = UpcomingMeetingPreparationCompiler.compile(
+            event: event(id: "atlas-payroll", title: "Atlas payroll review", startsIn: 1_200, duration: 1_800),
+            meetings: [],
+            storageRoot: root,
+            memory: DreamMemory(
+                updatedAt: now,
+                activeProjects: [
+                    .init(name: "Atlas migration", status: "Cutover", lastActiveDay: "2033-05-17"),
+                ]),
+            now: now,
+            selfNames: ["Stevan"])
+        XCTAssertTrue(reducedProjectCheck.projects.isEmpty)
+    }
+
     private func event(
         id: String,
         title: String,

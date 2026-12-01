@@ -145,6 +145,7 @@ struct SettingsStatus: Equatable {
         case screenText = "Screen & activity"
         case selectionActions = "Selection actions"
         case windowHandoff = "Hand off this window"
+        case shadow = "Shadow Mode"
     }
 
     struct Model: Equatable, Sendable {
@@ -231,6 +232,7 @@ struct SettingsStatus: Equatable {
         case .microphone:
             features.append(.meetings)
             if settings.dictationEnabled { features.append(.dictation) }
+            if settings.shadowEnabled { features.append(.shadow) }
         case .accessibility:
             if settings.cotypingEnabled { features.append(.autocomplete) }
             if settings.trackingEnabled { features.append(.windowTitles) }
@@ -238,12 +240,15 @@ struct SettingsStatus: Equatable {
             if settings.dictationEnabled, dictationPastes { features.append(.dictation) }
             if settings.selectionActionsEnabled { features.append(.selectionActions) }
             if settings.windowHandoffEnabled { features.append(.windowHandoff) }
+            if settings.shadowEnabled { features.append(.shadow) }
         case .inputMonitoring:
             if settings.dictationEnabled { features.append(.dictation) }
             if settings.cotypingEnabled { features.append(.autocomplete) }
+            if settings.shadowEnabled { features.append(.shadow) }
         case .screenRecording:
             if settings.effectiveScreenContextCaptureMode.capturesPixels { features.append(.screenText) }
             if settings.dictationEnabled, dictationReadsWindow { features.append(.dictation) }
+            if settings.shadowEnabled { features.append(.shadow) }
         case .calendar:
             if settings.calendarDetectionEnabled { features.append(.meetings) }
         }

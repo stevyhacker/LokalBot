@@ -2688,6 +2688,15 @@
 "App and window titles" = "Названия приложений и заголовки окон";
 "Copy recap for Slack / Email" = "Скопировать сводку для Slack / почты";
 "Export as HTML…" = "Экспортировать в HTML…";
+"Shadow Mode" = "Теневой режим";
+"Listening…" = "Слушаю…";
+"Send to Agent Mode" = "Отправить в Режим агента";
+"Vision" = "Зрение";
+"Enable Shadow Mode shortcut" = "Включить сочетание клавиш для Теневого режима";
+"Shadow Mode shortcut" = "Сочетание клавиш Теневого режима";
+"Speak replies aloud" = "Озвучивать ответы";
+"Allow read-only memory lookups" = "Разрешить поиск по памяти только для чтения";
+"Local vision projector" = "Локальный визуальный проектор";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

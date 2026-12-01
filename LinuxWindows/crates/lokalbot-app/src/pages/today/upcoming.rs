@@ -372,6 +372,9 @@ impl TodayPage {
         } else if let Some(source) = row.source.as_ref().filter(|s| !s.is_empty()) {
             detail.push(source.clone());
         }
+        if let Some(due) = row.due.as_ref().filter(|d| !d.is_empty()) {
+            detail.push(lokalbot_i18n::fill(lokalbot_i18n::tr("Due %@"), &[due]));
+        }
         if let Some(date) = row.date {
             detail.push(
                 date.format_localized(

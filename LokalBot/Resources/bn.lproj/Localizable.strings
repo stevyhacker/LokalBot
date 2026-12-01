@@ -2688,6 +2688,15 @@
 "App and window titles" = "অ্যাপ ও উইন্ডোর শিরোনাম";
 "Copy recap for Slack / Email" = "Slack / ইমেইলের জন্য সারসংক্ষেপ কপি করুন";
 "Export as HTML…" = "HTML হিসেবে এক্সপোর্ট করুন…";
+"Shadow Mode" = "শ্যাডো মোড";
+"Listening…" = "শুনছি…";
+"Send to Agent Mode" = "এজেন্ট মোডে পাঠান";
+"Vision" = "ভিশন";
+"Enable Shadow Mode shortcut" = "শ্যাডো মোড শর্টকাট চালু করুন";
+"Shadow Mode shortcut" = "শ্যাডো মোড শর্টকাট";
+"Speak replies aloud" = "উত্তর জোরে পড়ে শোনান";
+"Allow read-only memory lookups" = "শুধু-পঠনযোগ্য মেমোরি অনুসন্ধানের অনুমতি দিন";
+"Local vision projector" = "স্থানীয় ভিশন প্রজেক্টর";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

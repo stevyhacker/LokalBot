@@ -266,16 +266,18 @@ private struct TodayPreparationRowView: View {
     }
 
     private var detail: Text {
-        var parts: [String] = []
-        if !row.source.isEmpty { parts.append(row.source) }
+        var parts: [Text] = []
+        if !row.source.isEmpty { parts.append(Text(verbatim: row.source)) }
+        if let due = row.due, !due.isEmpty { parts.append(Text("Due \(due)")) }
         if let date = row.date {
-            parts.append(row.kind == .email
+            parts.append(Text(verbatim: row.kind == .email
                 ? date.formatted(.relative(presentation: .named))
-                : date.formatted(.dateTime.month(.abbreviated).day()))
+                : date.formatted(.dateTime.month(.abbreviated).day())))
         }
-        let base = Text(verbatim: parts.joined(separator: " · "))
-        guard row.awaitingReply else { return base }
-        return base + Text(verbatim: parts.isEmpty ? "" : " · ") + Text("waiting on your reply")
+        if row.awaitingReply { parts.append(Text("waiting on your reply")) }
+        return parts.enumerated().reduce(Text(verbatim: "")) { partial, item in
+            item.offset == 0 ? item.element : partial + Text(verbatim: " · ") + item.element
+        }
     }
 }
 

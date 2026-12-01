@@ -1235,11 +1235,9 @@ struct PencilKitPageOverlay: UIViewRepresentable {
     private func applyTool(to view: PKCanvasView) {
         switch tool {
         case .pen:
-            view.tool = PKInkingTool(.pen, color: penColor.uiColor(darkPaper: darkPaper), width: 2.2)
+            view.tool = PKInkingTool(.pen, color: penColor.uiColor(darkPaper: false), width: 2.2)
         case .highlighter:
-            let tint = darkPaper
-                ? UIColor(red: 0.90, green: 0.72, blue: 0.25, alpha: 0.30)
-                : UIColor(red: 0.96, green: 0.80, blue: 0.24, alpha: 0.32)
+            let tint = UIColor(red: 0.96, green: 0.80, blue: 0.24, alpha: 0.32)
             view.tool = PKInkingTool(.marker, color: tint, width: 14)
         case .pan, .note:
             break

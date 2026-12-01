@@ -663,9 +663,9 @@ PAGES = [
     },
     {
         "slug": "lokalbot-vs-hyprnote",
-        "title": "Anarlog (Hyprnote) Alternative: LokalBot vs Anarlog",
-        "description": "Compare LokalBot vs Anarlog (formerly Hyprnote): built-in fine-tuned local AI with no API keys, GPLv3 vs MIT, dictation, and autocomplete.",
-        "og_title": "Anarlog (Hyprnote) Alternative: LokalBot vs Anarlog",
+        "title": "Anarlog (Hyprnote) Alternative With Built-in Local AI",
+        "description": "Hyprnote became Anarlog, and its team now builds Char. LokalBot is an open-source alternative with local AI built in: no Ollama or API keys.",
+        "og_title": "Anarlog (Hyprnote) Alternative With Built-in Local AI",
         "og_description": "Both are open source and local-first. Compare built-in local AI vs bring-your-own models, GPLv3 vs MIT, and full workday scope.",
         "h1": "LokalBot vs Anarlog (Hyprnote)",
         "competitor_name": "Anarlog (Hyprnote)",

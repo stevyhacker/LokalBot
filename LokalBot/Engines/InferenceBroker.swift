@@ -3,8 +3,18 @@ import Foundation
 actor InferenceBroker {
 
     struct RuntimeHooks {
-        let ensure: (URL) async throws -> Void
+        let ensure: (URL, URL?) async throws -> Void
         let stop: () async -> Void
+
+        init(ensure: @escaping (URL) async throws -> Void, stop: @escaping () async -> Void) {
+            self.ensure = { model, _ in try await ensure(model) }
+            self.stop = stop
+        }
+
+        init(ensureWithProjector: @escaping (URL, URL?) async throws -> Void, stop: @escaping () async -> Void) {
+            self.ensure = ensureWithProjector
+            self.stop = stop
+        }
     }
 
     static let shared = InferenceBroker()
@@ -33,7 +43,7 @@ actor InferenceBroker {
          leaseStateSink: (@MainActor (Set<String>, [String: [String]]) async -> Void)? = nil) {
         self.hooks = hooks ?? [
             .mainLLM: RuntimeHooks(
-                ensure: { try await LlamaServer.shared.ensureRunning(modelAt: $0) },
+                ensureWithProjector: { try await LlamaServer.shared.ensureRunning(modelAt: $0, projectorAt: $1) },
                 stop: { await LlamaServer.shared.stop() }),
             .embedder: RuntimeHooks(
                 ensure: { try await LlamaServer.embedder.ensureRunning(modelAt: $0) },
@@ -49,10 +59,10 @@ actor InferenceBroker {
         }
     }
 
-    func lease(_ role: InferenceRole, model: URL, priority: InferencePriority,
+    func lease(_ role: InferenceRole, model: URL, projector: URL? = nil, priority: InferencePriority,
                purpose: String,
                expiresAfter ttl: TimeInterval? = nil) async throws -> InferenceLease {
-        let modelPath = Self.canonicalModelPath(model)
+        let modelPath = Self.canonicalModelPath(model, projector: projector)
         let queued = ProcessInfo.processInfo.systemUptime
         try await waitUntilCompatible(role: role, modelPath: modelPath, priority: priority)
         let queueSeconds = ProcessInfo.processInfo.systemUptime - queued
@@ -73,7 +83,7 @@ actor InferenceBroker {
         await pushLeaseState()
         let preparationStarted = ProcessInfo.processInfo.systemUptime
         do {
-            try await runtimeHooks(for: role).ensure(model)
+            try await runtimeHooks(for: role).ensure(model, projector)
             try Task.checkCancellation()
             await MeetingGenerationBudget.current?.recordPhase("runtimePreparation", seconds: ProcessInfo.processInfo.systemUptime - preparationStarted)
         } catch {
@@ -101,10 +111,10 @@ actor InferenceBroker {
         }
     }
 
-    nonisolated func withLease<T>(_ role: InferenceRole, model: URL,
+    nonisolated func withLease<T>(_ role: InferenceRole, model: URL, projector: URL? = nil,
                                   priority: InferencePriority, purpose: String,
                                   _ body: () async throws -> T) async throws -> T {
-        let acquired = try await lease(role, model: model, priority: priority,
+        let acquired = try await lease(role, model: model, projector: projector, priority: priority,
                                        purpose: purpose)
         do {
             let value = try await body()
@@ -182,8 +192,10 @@ actor InferenceBroker {
         resumeEligibleWaiters(for: role)
     }
 
-    private nonisolated static func canonicalModelPath(_ url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path
+    private nonisolated static func canonicalModelPath(_ url: URL, projector: URL? = nil) -> String {
+        let base = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard let projector else { return base }
+        return "\(base)|mmproj=\(projector.standardizedFileURL.resolvingSymlinksInPath().path)"
     }
 
     private func scheduleLinger(for role: InferenceRole) {

@@ -41,4 +41,5 @@ the bar a decision has to clear.
 | [0022](0022-platform-integration.md) | Platform integration | 45 |
 | [0023](0023-updates-packaging-and-release.md) | Updates, packaging and release | 47 |
 | [0024](0024-testing.md) | Testing | 25 |
-| [0025](0025-review-desk.md) | Review Desk (Experimental) | 7 |
+| [0025](0025-shadow-mode.md) | Shadow Mode | 6 |
+| [0026](0026-review-desk.md) | Review Desk (Experimental) | 7 |

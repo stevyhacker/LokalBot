@@ -193,6 +193,7 @@ struct SettingsOverview: View {
         let rows: [(LocalizedStringKey, String, Bool, AppState.SettingsTab?)] = [
             ("Quick Recall", settings.quickRecallShortcut.displayLabel, settings.quickRecallEnabled, .ask),
             ("Selection actions", settings.selectionActionsShortcut.displayLabel, settings.selectionActionsEnabled, .ask),
+            ("Shadow Mode", settings.shadowShortcut.displayLabel, settings.shadowEnabled, .ask),
             ("Dictation", settings.dictationShortcut.displayLabel, settings.dictationEnabled, .dictation),
             ("Accept a suggestion", localized(settings.cotypingAcceptKey.label), settings.cotypingEnabled, .writing),
             ("Quick Recall in LokalBot", "⌘K", true, nil),

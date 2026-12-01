@@ -2688,6 +2688,15 @@
 "App and window titles" = "App- und Fenstertitel";
 "Copy recap for Slack / Email" = "Zusammenfassung für Slack / E-Mail kopieren";
 "Export as HTML…" = "Als HTML exportieren…";
+"Shadow Mode" = "Shadow-Modus";
+"Listening…" = "Hört zu…";
+"Send to Agent Mode" = "An Agent-Modus senden";
+"Vision" = "Vision";
+"Enable Shadow Mode shortcut" = "Kurzbefehl für Shadow-Modus aktivieren";
+"Shadow Mode shortcut" = "Kurzbefehl für Shadow-Modus";
+"Speak replies aloud" = "Antworten vorlesen";
+"Allow read-only memory lookups" = "Schreibgeschützte Speicherabfragen erlauben";
+"Local vision projector" = "Lokaler Vision-Projektor";
 "In review" = "In Prüfung";
 "In review · %lld" = "In Prüfung · %lld";
 "Send to Review Desk" = "An Review Desk senden";

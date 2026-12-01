@@ -61,13 +61,15 @@ final class QuickRecallHotKeyController {
         dictationShortcut: DictationShortcut,
         askShortcut: DictationShortcut? = nil,
         selectionActionsShortcut: DictationShortcut? = nil,
-        windowHandoffShortcut: DictationShortcut? = nil
+        windowHandoffShortcut: DictationShortcut? = nil,
+        shadowShortcut: DictationShortcut? = nil
     ) -> DictationShortcut.Problem? {
         if let problem = candidate.quickRecallProblem { return problem }
         if candidate == dictationShortcut { return .usedByDictation }
         if candidate == askShortcut { return .usedByAsk }
         if candidate == selectionActionsShortcut { return .usedBySelectionActions }
         if candidate == windowHandoffShortcut { return .usedByWindowHandoff }
+        if candidate == shadowShortcut { return .usedByShadow }
         if isSystemShortcut(candidate) { return .usedBySystem }
         return nil
     }

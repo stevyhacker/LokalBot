@@ -49,12 +49,20 @@ final class ThinkExecution {
         server: LlamaServer = .shared,
         priority: InferencePriority = .background,
         purpose: String = "summary",
-        broker: InferenceBroker = .shared
+        broker: InferenceBroker = .shared,
+        prefersVision: Bool = false
     ) async throws -> TextEngine {
         switch settings.summarizerBackend {
         case .builtIn:
             let entry = try builtInEntry(settings)
             let modelURL = try await prepareBuiltInModel(settings)
+            let projectorURL: URL?
+            if prefersVision, let projector = entry.visionProjector {
+                projectorURL = await ModelDownloadManager.shared.verifiedExistingURL(
+                    projector.catalogEntry, storage: storage)
+            } else {
+                projectorURL = nil
+            }
             let authenticationToken = includingCredentials ? await server.authenticationToken() : nil
             let support = ReasoningSupport.known(provider: .builtIn, model: entry.id)
             let engine = OpenAICompatibleEngine(
@@ -65,9 +73,10 @@ final class ThinkExecution {
                 chatDialect: .llamaServer,
                 reasoningLevel: settings.thinkReasoningLevel,
                 reasoningSupport: support,
-                displayNameOverride: "Built-in — \(entry.displayName)")
+                displayNameOverride: "Built-in — \(entry.displayName)",
+                visionSupported: projectorURL != nil)
             guard let role = server.role.flatMap(InferenceRole.init(serverRole:)) else {
-                try await server.ensureRunning(modelAt: modelURL)
+                try await server.ensureRunning(modelAt: modelURL, projectorAt: projectorURL)
                 return engine
             }
             return LeasedTextEngine(
@@ -75,6 +84,7 @@ final class ThinkExecution {
                 broker: broker,
                 role: role,
                 modelURL: modelURL,
+                projectorURL: projectorURL,
                 priority: priority,
                 purpose: purpose)
 
@@ -97,10 +107,13 @@ final class ThinkExecution {
             }
             let support = settings.thinkReasoningLevel == .automatic || model.isEmpty ? nil
                 : await OllamaEngine.reasoningSupport(baseURL: url, model: model)
+            let visionSupported = prefersVision && !model.isEmpty
+                ? await OllamaEngine.visionSupport(baseURL: url, model: model) : nil
             return GatedTextEngine(
                 base: OllamaEngine(baseURL: url, model: model,
                                    reasoningLevel: settings.thinkReasoningLevel,
-                                   reasoningSupport: support),
+                                   reasoningSupport: support,
+                                   visionSupported: visionSupported),
                 origin: RemoteInferenceGate.origin(for: url),
                 priority: priority,
                 purpose: purpose)

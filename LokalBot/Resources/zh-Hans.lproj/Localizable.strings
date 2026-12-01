@@ -2687,6 +2687,15 @@
 "App and window titles" = "应用和窗口标题";
 "Copy recap for Slack / Email" = "复制适用于 Slack / 邮件的摘要";
 "Export as HTML…" = "导出为 HTML…";
+"Shadow Mode" = "影子模式";
+"Listening…" = "正在聆听…";
+"Send to Agent Mode" = "发送到智能体模式";
+"Vision" = "视觉";
+"Enable Shadow Mode shortcut" = "启用影子模式快捷键";
+"Shadow Mode shortcut" = "影子模式快捷键";
+"Speak replies aloud" = "朗读回复";
+"Allow read-only memory lookups" = "允许只读记忆查询";
+"Local vision projector" = "本地视觉投影器";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

@@ -2688,6 +2688,15 @@
 "App and window titles" = "యాప్ మరియు విండో శీర్షికలు";
 "Copy recap for Slack / Email" = "Slack / ఇమెయిల్ కోసం సారాంశాన్ని కాపీ చేయండి";
 "Export as HTML…" = "HTMLగా ఎగుమతి చేయండి…";
+"Shadow Mode" = "షాడో మోడ్";
+"Listening…" = "వింటోంది…";
+"Send to Agent Mode" = "ఏజెంట్ మోడ్‌కు పంపండి";
+"Vision" = "విజన్";
+"Enable Shadow Mode shortcut" = "షాడో మోడ్ సత్వరమార్గాన్ని ప్రారంభించండి";
+"Shadow Mode shortcut" = "షాడో మోడ్ సత్వరమార్గం";
+"Speak replies aloud" = "సమాధానాలను బిగ్గరగా చదవండి";
+"Allow read-only memory lookups" = "చదవడానికి-మాత్రమే మెమరీ శోధనలను అనుమతించండి";
+"Local vision projector" = "స్థానిక విజన్ ప్రొజెక్టర్";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

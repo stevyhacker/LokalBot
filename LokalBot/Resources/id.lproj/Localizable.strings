@@ -2688,6 +2688,15 @@
 "App and window titles" = "Judul aplikasi dan jendela";
 "Copy recap for Slack / Email" = "Salin ringkasan untuk Slack / Email";
 "Export as HTML…" = "Ekspor sebagai HTML…";
+"Shadow Mode" = "Mode Bayangan";
+"Listening…" = "Mendengarkan…";
+"Send to Agent Mode" = "Kirim ke Mode Agen";
+"Vision" = "Visi";
+"Enable Shadow Mode shortcut" = "Aktifkan pintasan Mode Bayangan";
+"Shadow Mode shortcut" = "Pintasan Mode Bayangan";
+"Speak replies aloud" = "Bacakan balasan dengan suara";
+"Allow read-only memory lookups" = "Izinkan pencarian memori baca-saja";
+"Local vision projector" = "Proyektor visi lokal";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

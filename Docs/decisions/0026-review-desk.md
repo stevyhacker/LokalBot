@@ -1,4 +1,4 @@
-# ADR 0025: Review Desk (Experimental)
+# ADR 0026: Review Desk (Experimental)
 
 ### Off-by-default experimental flag gates UI, scanning, and sharing
 Review Desk is gated behind `AppSettings.reviewDeskEnabled` (default `false`),

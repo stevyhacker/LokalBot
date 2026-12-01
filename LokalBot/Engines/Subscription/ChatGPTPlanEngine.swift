@@ -18,6 +18,7 @@ struct ChatGPTPlanEngine: TextEngine {
     var checkpointIdentity: String { "\(displayName)|chatgpt-plan|responses" }
     var accountsForGenerationRequests: Bool { true }
     var structuredOutputEnumLimit: Int? { 1_000 }
+    var supportsVision: Bool { true }
     var minimumStructuredOutputTokens: Int {
         let support = reasoningSupport
         return !support.isAdjustable || support.levels.contains(.off) ? 512 : 2_048
@@ -86,6 +87,12 @@ struct ChatGPTPlanEngine: TextEngine {
         var content: [[String: Any]] = []
         for text in context where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             content.append(["type": "input_text", "text": text])
+        }
+        for image in options?.images ?? [] {
+            if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                content.append(["type": "input_text", "text": label])
+            }
+            content.append(["type": "input_image", "image_url": image.dataURI])
         }
         if content.isEmpty || !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             content.append(["type": "input_text", "text": prompt])

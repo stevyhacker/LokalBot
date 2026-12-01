@@ -2688,6 +2688,15 @@
 "App and window titles" = "अॅप आणि विंडो शीर्षके";
 "Copy recap for Slack / Email" = "Slack / ईमेलसाठी सारांश कॉपी करा";
 "Export as HTML…" = "HTML म्हणून निर्यात करा…";
+"Shadow Mode" = "शॅडो मोड";
+"Listening…" = "ऐकत आहे…";
+"Send to Agent Mode" = "एजंट मोडमध्ये पाठवा";
+"Vision" = "व्हिजन";
+"Enable Shadow Mode shortcut" = "शॅडो मोड शॉर्टकट सुरू करा";
+"Shadow Mode shortcut" = "शॅडो मोड शॉर्टकट";
+"Speak replies aloud" = "उत्तरे मोठ्याने वाचून दाखवा";
+"Allow read-only memory lookups" = "फक्त-वाचनीय मेमरी शोधांना परवानगी द्या";
+"Local vision projector" = "स्थानिक व्हिजन प्रोजेक्टर";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

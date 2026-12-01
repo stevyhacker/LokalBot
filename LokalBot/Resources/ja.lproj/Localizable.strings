@@ -2688,6 +2688,15 @@
 "App and window titles" = "アプリとウィンドウのタイトル";
 "Copy recap for Slack / Email" = "Slack / メール用に要約をコピー";
 "Export as HTML…" = "HTMLとして書き出す…";
+"Shadow Mode" = "シャドウモード";
+"Listening…" = "聞き取り中…";
+"Send to Agent Mode" = "エージェントモードに送信";
+"Vision" = "ビジョン";
+"Enable Shadow Mode shortcut" = "シャドウモードのショートカットを有効にする";
+"Shadow Mode shortcut" = "シャドウモードのショートカット";
+"Speak replies aloud" = "応答を読み上げる";
+"Allow read-only memory lookups" = "読み取り専用のメモリ検索を許可する";
+"Local vision projector" = "ローカルビジョンプロジェクター";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

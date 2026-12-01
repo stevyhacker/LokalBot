@@ -1017,6 +1017,12 @@ struct ModelPickerSheet: View {
                 Text(availability.isAvailable ? "Available on this Mac. No model download is needed."
                      : availability.reason ?? "Apple Intelligence is unavailable.")
                     .font(.system(size: 14)).foregroundStyle(.secondary)
+                if availability.isAvailable,
+                   let languageWarning = FoundationModelAvailability.languageWarning(for: app.settings) {
+                    Label(languageWarning, systemImage: "exclamationmark.triangle")
+                        .font(.scaled(.body)).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 let target = patch.applying(to: app.settings)
                 Label(ModelSettingsPresentation.destination(target), systemImage: InferencePresentation(settings: target).icon)

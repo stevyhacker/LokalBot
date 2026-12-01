@@ -661,7 +661,7 @@ private struct ReviewDeskInteractivePageView: View {
                         if idx == 0 { path.move(to: p) } else { path.addLine(to: p) }
                     }
                     let rgb = (tool == .highlighter ? ReviewInkColor.amber : inkColor).rgbComponents
-                    let strokeColor: Color = if darkAppearance && tool != .highlighter && inkColor == .ink {
+                    let strokeColor: Color = if darkAppearance && !page.isPDFBacked && tool != .highlighter && inkColor == .ink {
                         Color(red: 0.90, green: 0.87, blue: 0.82).opacity(0.92)
                     } else {
                         Color(red: rgb.r, green: rgb.g, blue: rgb.b)

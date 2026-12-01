@@ -1,0 +1,10 @@
+{
+  "name": "shadow-mode-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx --yes hyperframes@0.8.6 preview",
+    "check": "npx --yes hyperframes@0.8.6 check --json",
+    "render": "npx --yes hyperframes@0.8.6 render --quality high -o out.mp4"
+  }
+}

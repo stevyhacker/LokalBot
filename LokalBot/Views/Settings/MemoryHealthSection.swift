@@ -87,13 +87,14 @@ struct MemoryHealthSection: View {
         if app.settings.trackingEnabled
             || app.settings.effectiveScreenContextCaptureMode.capturesText
             || app.settings.cotypingEnabled
-            || app.settings.dictationEnabled {
+            || app.settings.dictationEnabled
+            || app.settings.shadowEnabled {
             needed.insert(.accessibility)
         }
-        if app.settings.cotypingEnabled || app.settings.dictationEnabled {
+        if app.settings.cotypingEnabled || app.settings.dictationEnabled || app.settings.shadowEnabled {
             needed.insert(.inputMonitoring)
         }
-        if app.settings.effectiveScreenContextCaptureMode.capturesPixels {
+        if app.settings.effectiveScreenContextCaptureMode.capturesPixels || app.settings.shadowEnabled {
             needed.insert(.screenRecording)
         }
         return AppPermission.allCases.filter {

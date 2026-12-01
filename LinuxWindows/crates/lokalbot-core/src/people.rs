@@ -252,14 +252,14 @@ pub fn is_named(name: &str, text: &str) -> bool {
     false
 }
 
-pub(crate) struct SelfMatcher {
+pub struct SelfMatcher {
     full: HashSet<String>,
     first: HashSet<String>,
     single: HashSet<String>,
 }
 
 impl SelfMatcher {
-    pub(crate) fn new(names: &[String]) -> Self {
+    pub fn new(names: &[String]) -> Self {
         let full: HashSet<String> = names
             .iter()
             .map(|n| normalized(n))
@@ -277,7 +277,7 @@ impl SelfMatcher {
         }
     }
 
-    pub(crate) fn matches(&self, name: &str) -> bool {
+    pub fn matches(&self, name: &str) -> bool {
         let key = normalized(&cleaned_name(name));
         if key.is_empty() {
             return false;
@@ -425,7 +425,7 @@ const PUBLIC_MAIL_DOMAINS: &[&str] = &[
     "hey.com",
 ];
 
-fn name_from_address(identity: &CalendarParticipantIdentity) -> Option<String> {
+pub fn name_from_address(identity: &CalendarParticipantIdentity) -> Option<String> {
     if identity.name.is_some() {
         return None;
     }
@@ -1386,6 +1386,15 @@ impl Library {
         let settings = crate::settings::Settings::load(&self.paths().settings_file());
         user_full_name(Some(&settings.cotyping_user_name))
             .into_iter()
+            .collect()
+    }
+
+    pub fn self_addresses(&self) -> Vec<String> {
+        let settings = crate::settings::Settings::load(&self.paths().settings_file());
+        settings
+            .calendar_my_email_addresses
+            .split([',', ';', ' ', '\n'])
+            .filter_map(CalendarParticipantIdentity::normalized_email_address)
             .collect()
     }
 

@@ -2688,6 +2688,15 @@
 "App and window titles" = "Tiêu đề ứng dụng và cửa sổ";
 "Copy recap for Slack / Email" = "Sao chép tóm tắt cho Slack / Email";
 "Export as HTML…" = "Xuất dưới dạng HTML…";
+"Shadow Mode" = "Chế độ Bóng";
+"Listening…" = "Đang nghe…";
+"Send to Agent Mode" = "Gửi tới Chế độ tác nhân";
+"Vision" = "Thị giác";
+"Enable Shadow Mode shortcut" = "Bật phím tắt Chế độ Bóng";
+"Shadow Mode shortcut" = "Phím tắt Chế độ Bóng";
+"Speak replies aloud" = "Đọc to câu trả lời";
+"Allow read-only memory lookups" = "Cho phép tra cứu bộ nhớ chỉ đọc";
+"Local vision projector" = "Bộ chiếu thị giác cục bộ";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

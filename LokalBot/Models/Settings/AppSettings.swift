@@ -300,6 +300,11 @@ struct AppSettings: Codable, Equatable {
     var selectionActionsShortcut: DictationShortcut = .selectionActionsDefault
     var windowHandoffEnabled: Bool = false
     var windowHandoffShortcut: DictationShortcut = .windowHandoffDefault
+    var shadowEnabled: Bool = false
+    var shadowShortcut: DictationShortcut = .shadowDefault
+    var shadowTriggerMode: DictationTriggerMode = .pushToTalk
+    var shadowSpeakReplies: Bool = true
+    var shadowAllowMemoryTools: Bool = true
 
     var dayDigestAutoEnabled: Bool = true
     var dayDigestHour: Int = 18
@@ -764,6 +769,11 @@ struct AppSettings: Codable, Equatable {
         case selectionActionsShortcut
         case windowHandoffEnabled
         case windowHandoffShortcut
+        case shadowEnabled
+        case shadowShortcut
+        case shadowTriggerMode
+        case shadowSpeakReplies
+        case shadowAllowMemoryTools
         case dayDigestAutoEnabled
         case dayDigestHour
         case dayDigestCustomPrompt
@@ -1008,6 +1018,11 @@ struct AppSettings: Codable, Equatable {
         try c.encode(selectionActionsShortcut, forKey: .selectionActionsShortcut)
         try c.encode(windowHandoffEnabled, forKey: .windowHandoffEnabled)
         try c.encode(windowHandoffShortcut, forKey: .windowHandoffShortcut)
+        try c.encode(shadowEnabled, forKey: .shadowEnabled)
+        try c.encode(shadowShortcut, forKey: .shadowShortcut)
+        try c.encode(shadowTriggerMode, forKey: .shadowTriggerMode)
+        try c.encode(shadowSpeakReplies, forKey: .shadowSpeakReplies)
+        try c.encode(shadowAllowMemoryTools, forKey: .shadowAllowMemoryTools)
         try c.encode(dayDigestAutoEnabled, forKey: .dayDigestAutoEnabled)
         try c.encode(min(23, max(0, dayDigestHour)), forKey: .dayDigestHour)
         try c.encode(dayDigestCustomPrompt, forKey: .dayDigestCustomPrompt)
@@ -1241,6 +1256,13 @@ struct AppSettings: Codable, Equatable {
         let storedWindowHandoffShortcut = decode(.windowHandoffShortcut, defaults.windowHandoffShortcut)
         windowHandoffShortcut = storedWindowHandoffShortcut.quickRecallProblem == nil
             ? storedWindowHandoffShortcut : defaults.windowHandoffShortcut
+        shadowEnabled = decode(.shadowEnabled, defaults.shadowEnabled)
+        let storedShadowShortcut = decode(.shadowShortcut, defaults.shadowShortcut)
+        shadowShortcut = storedShadowShortcut.problem == nil
+            ? storedShadowShortcut : defaults.shadowShortcut
+        shadowTriggerMode = decode(.shadowTriggerMode, defaults.shadowTriggerMode)
+        shadowSpeakReplies = decode(.shadowSpeakReplies, defaults.shadowSpeakReplies)
+        shadowAllowMemoryTools = decode(.shadowAllowMemoryTools, defaults.shadowAllowMemoryTools)
         dayDigestAutoEnabled = decode(.dayDigestAutoEnabled, defaults.dayDigestAutoEnabled)
         dayDigestHour = min(23, max(0, decode(.dayDigestHour, defaults.dayDigestHour)))
         dayDigestCustomPrompt = decode(.dayDigestCustomPrompt, defaults.dayDigestCustomPrompt)
