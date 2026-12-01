@@ -113,8 +113,10 @@ final class ShadowSessionTests: XCTestCase {
         XCTAssertEqual(response.spoken, "Click the Export button you are pointing at.")
         XCTAssertEqual(response.highlights.count, 2)
         XCTAssertEqual(response.highlights[0].axElementID, "E1")
+        XCTAssertEqual(response.highlights[0].step, 1)
         XCTAssertEqual(response.highlights[0].appKitRect, CGRect(x: 100, y: 420, width: 80, height: 30))
         XCTAssertNil(response.highlights[1].axElementID)
+        XCTAssertEqual(response.highlights[1].step, 2)
         XCTAssertEqual(response.highlights[1].appKitRect, CGRect(x: 200, y: 100, width: 400, height: 300))
     }
 
@@ -330,5 +332,170 @@ final class ShadowSessionTests: XCTestCase {
         XCTAssertNil(deliveredTarget)
         coordinator.cancel()
         XCTAssertEqual(coordinator.phase, .idle)
+    }
+
+    func testMultiTurnFollowUpCarriesBoundedHistoryAndResetsOnDismiss() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var settings = AppSettings()
+        settings.shadowSpeakReplies = false
+        let settingsStore = SettingsStore(initialSettings: settings)
+
+        let replies: [Result<String, Error>] = (1...6).map { idx in
+            .success("""
+            {"call":{"tool":"respond","arguments":{"spoken":"Reply \(idx)."}}}
+            """)
+        }
+        let engine = ScriptedShadowEngine(supportsVision: false, replies: replies)
+        let capture = sampleCapture(withImages: false)
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in capture },
+                makeEngine: { _ in engine },
+                tools: { nil },
+                transcribe: { _, _ in "" },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        for turn in 1...6 {
+            await coordinator.submitPrompt("Question \(turn)", capture: capture)
+        }
+
+        XCTAssertEqual(coordinator.conversationTurns.count, ShadowSession.maximumHistoryTurns)
+        XCTAssertEqual(coordinator.conversationTurns.map(\.prompt), ["Question 3", "Question 4", "Question 5", "Question 6"])
+        XCTAssertFalse(engine.recordedPrompts[0].contains("CONVERSATION SO FAR"))
+        XCTAssertTrue(engine.recordedPrompts[1].contains("Question 1"))
+        XCTAssertTrue(engine.recordedPrompts[1].contains("Reply 1."))
+        XCTAssertTrue(engine.recordedPrompts[5].contains("Question 5"))
+        XCTAssertFalse(engine.recordedPrompts[5].contains("Question 1"))
+
+        coordinator.resetConversation()
+        XCTAssertTrue(coordinator.conversationTurns.isEmpty)
+        XCTAssertEqual(coordinator.phase, .idle)
+    }
+
+    func testSpeechChunkerSplitsSentencesMergesShortFragmentsAndBreaksLongText() {
+        let multi = ShadowSpeechChunker.sentences(
+            from: "Merge is blocked because this PR is a draft. Click Ready for review first! Then run checks.")
+        XCTAssertEqual(multi, [
+            "Merge is blocked because this PR is a draft.",
+            "Click Ready for review first!",
+            "Then run checks.",
+        ])
+
+        let shortLead = ShadowSpeechChunker.sentences(from: "Yes. Click the export button in the top bar.")
+        XCTAssertEqual(shortLead, ["Yes. Click the export button in the top bar."])
+
+        let runOn = Array(repeating: "word", count: 90).joined(separator: " ")
+        let splitRunOn = ShadowSpeechChunker.sentences(from: runOn)
+        XCTAssertGreaterThan(splitRunOn.count, 1)
+        XCTAssertTrue(splitRunOn.allSatisfy { $0.count <= ShadowSpeechChunker.maximumChunkCharacters })
+    }
+
+    func testStreamingSpeechPlaysFirstSentenceWhilePrefetchingSecondAndCleansUpTempFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var settings = AppSettings()
+        settings.shadowSpeakReplies = true
+        let settingsStore = SettingsStore(initialSettings: settings)
+
+        let engine = ScriptedShadowEngine(
+            supportsVision: false,
+            replies: [
+                .success("""
+                {"call":{"tool":"respond","arguments":{"spoken":"First sentence explains the status. Second sentence explains what to click."}}}
+                """),
+            ])
+
+        var events: [String] = []
+        var createdFiles: [URL] = []
+        var secondSynthStarted = false
+        let playCompleteExpectation = expectation(description: "streaming speech finishes")
+
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in engine },
+                tools: { nil },
+                transcribe: { _, _ in "" },
+                synthesizeSpeech: { text, _ in
+                    let isSecond = text.contains("Second")
+                    if isSecond {
+                        secondSynthStarted = true
+                        events.append("synth-2-start")
+                        try await Task.sleep(for: .milliseconds(40))
+                    } else {
+                        events.append("synth-1-start")
+                    }
+                    let url = root.appendingPathComponent("chunk-\(UUID().uuidString).wav")
+                    try Data([0x52, 0x49, 0x46, 0x46]).write(to: url)
+                    createdFiles.append(url)
+                    events.append(isSecond ? "synth-2-done" : "synth-1-done")
+                    return url
+                },
+                playSpeechFile: { url in
+                    let idx = createdFiles.firstIndex(of: url).map { $0 + 1 } ?? 0
+                    events.append("play-\(idx)-start")
+                    try await Task.sleep(for: .milliseconds(80))
+                    events.append("play-\(idx)-done")
+                    if idx == 2 {
+                        playCompleteExpectation.fulfill()
+                    }
+                },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        await coordinator.submitPrompt("Explain this screen")
+        await fulfillment(of: [playCompleteExpectation], timeout: 3.0)
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertTrue(secondSynthStarted)
+        let play1Start = try XCTUnwrap(events.firstIndex(of: "play-1-start"))
+        let synth2Done = try XCTUnwrap(events.firstIndex(of: "synth-2-done"))
+        let play1Done = try XCTUnwrap(events.firstIndex(of: "play-1-done"))
+        XCTAssertLessThan(play1Start, synth2Done)
+        XCTAssertLessThan(synth2Done, play1Done)
+        XCTAssertFalse(coordinator.isSpeaking)
+        for file in createdFiles {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    func testOverlayPointerAnchorAndMultiStepAutoHideDuration() {
+        let canvas = CGSize(width: 1_440, height: 900)
+        let normalAnchor = ShadowOverlayGeometry.pointerAnchor(
+            for: CGRect(x: 200, y: 120, width: 120, height: 40),
+            in: canvas)
+        XCTAssertEqual(normalAnchor, CGPoint(x: 306, y: 150))
+
+        let edgeAnchor = ShadowOverlayGeometry.pointerAnchor(
+            for: CGRect(x: 1_410, y: 880, width: 40, height: 30),
+            in: canvas)
+        XCTAssertLessThanOrEqual(edgeAnchor.x, canvas.width - 28)
+        XCTAssertLessThanOrEqual(edgeAnchor.y, canvas.height - 32)
+
+        XCTAssertEqual(ShadowOverlayGeometry.highlightAutoHideDuration(for: 1), 8)
+        XCTAssertEqual(ShadowOverlayGeometry.highlightAutoHideDuration(for: 3), 12)
     }
 }

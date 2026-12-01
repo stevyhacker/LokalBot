@@ -51,6 +51,12 @@ Where: `LokalBot/Services/Shadow/ShadowMemoryTools.swift`, `LokalBot/Services/Sh
 
 ### Highlights prefer Accessibility element IDs over raw coordinates and handoffs require explicit confirmation
 
-Vision models estimate coarse bounding boxes, while macOS Accessibility exposes exact `AXFrame` rects. Sending up to 40 visible labeled controls (`E1`..`E40` plus `HOVER`) lets `ShadowSession` resolve `ax_id` references to pixel-exact overlay frames across Retina and multi-monitor layouts, falling back to `0..1000` normalized boxes on canvas apps. Overlays use `sharingType = .none` and click-through windows that dismiss on click, app switch, `Esc`, or timeout. Multi-step actions produce an optional `handoff` proposal that writes a normal `WindowHandoffPackage` only when the user clicks **Send to Agent Mode**.
+Vision models estimate coarse bounding boxes, while macOS Accessibility exposes exact `AXFrame` rects. Sending up to 40 visible labeled controls (`E1`..`E40` plus `HOVER`) lets `ShadowSession` resolve `ax_id` references to pixel-exact overlay frames across Retina and multi-monitor layouts, falling back to `0..1000` normalized boxes on canvas apps. Multi-control responses render numbered step badges (`1`, `2`, `3`) with a spring-animated coaching pointer (respecting Reduce Motion). Overlays use `sharingType = .none` and click-through windows that dismiss on click, app switch, `Esc`, or timeout (8 seconds for a single highlight, 12 seconds for multi-step guidance). Multi-step actions produce an optional `handoff` proposal that writes a normal `WindowHandoffPackage` only when the user clicks **Send to Agent Mode**.
 
 Where: `LokalBot/Services/Shadow/ShadowSession.swift` (`resolveHighlights`), `LokalBot/Views/Shadow/ShadowOverlayView.swift`, `LokalBot/Services/Shadow/ShadowCoordinator.swift` (`handOffProposal`).
+
+### Active cursor cards support bounded multi-turn follow-ups and sentence-streamed Kokoro speech
+
+Pressing the Shadow Mode shortcut while an answered card is open interrupts speech, captures a fresh screen and cursor state, and carries up to four prior text turns (`ShadowTurn`) in memory so follow-up questions continue naturally without retaining prior screenshots. Dismissing the card or pressing `Esc` wipes the conversation thread. Spoken replies are chunked sentence by sentence with `NLTokenizer` (`ShadowSpeechChunker`) and pipelined with one-sentence Kokoro lookahead so sentence 1 starts playing while sentence 2 synthesizes, with every temporary WAV deleted on completion or interruption.
+
+Where: `LokalBot/Services/Shadow/ShadowCoordinator.swift` (`ShadowSpeechChunker`, `startFromShortcut`, `speak`), `LokalBot/Services/Shadow/ShadowSession.swift` (`userPrompt`), `LokalBot/Views/Shadow/ShadowOverlayView.swift`.

@@ -31,6 +31,20 @@ enum ShadowOverlayGeometry {
             min(visibleFrame.maxY - cardSize.height - screenMargin, originY))
         return CGPoint(x: clampedX.rounded(), y: clampedY.rounded())
     }
+
+    static func highlightAutoHideDuration(for highlightCount: Int) -> Double {
+        highlightCount > 1 ? 12 : 8
+    }
+
+    static func pointerAnchor(for rect: CGRect, in canvasSize: CGSize) -> CGPoint {
+        let insetX = min(14, max(4, rect.width * 0.22))
+        let insetY = min(10, max(4, rect.height * 0.28))
+        let rawX = rect.maxX - insetX
+        let rawY = rect.maxY - insetY
+        let clampedX = max(12, min(max(12, canvasSize.width - 28), rawX))
+        let clampedY = max(12, min(max(12, canvasSize.height - 32), rawY))
+        return CGPoint(x: clampedX.rounded(), y: clampedY.rounded())
+    }
 }
 
 @MainActor
@@ -45,8 +59,6 @@ final class ShadowOverlayController {
     private var globalClickMonitor: Any?
     private var workspaceObserver: NSObjectProtocol?
     private var syncScheduled = false
-
-    private static let highlightAutoHideSeconds: Double = 8
 
     init(settingsStore: SettingsStore) {
         self.settingsStore = settingsStore
@@ -124,12 +136,12 @@ final class ShadowOverlayController {
 
     private func estimatedAnswerSize(_ response: ShadowResponse) -> CGSize {
         let bodyChars = response.spoken.count + (response.display?.count ?? 0)
-        var height: CGFloat = 112 + CGFloat(min(bodyChars, 600)) * 0.28
+        var height: CGFloat = 132 + CGFloat(min(bodyChars, 600)) * 0.28
         if !response.sources.isEmpty { height += 36 }
-        if response.handoff != nil { height += 54 }
+        if response.handoff != nil { height += 32 }
         return CGSize(
             width: ShadowOverlayGeometry.cardWidth,
-            height: min(ShadowOverlayGeometry.answerCardMaxHeight, max(132, height.rounded())))
+            height: min(ShadowOverlayGeometry.answerCardMaxHeight, max(148, height.rounded())))
     }
 
     private func makeCardPanel(for coordinator: ShadowCoordinator) -> NSPanel {
@@ -181,7 +193,7 @@ final class ShadowOverlayController {
         hosting.frame = CGRect(origin: .zero, size: displayRect.size)
         panel.contentView = hosting
         panel.orderFrontRegardless()
-        installHighlightDismissMonitors()
+        installHighlightDismissMonitors(highlightCount: localHighlights.count)
     }
 
     private func makeHighlightPanel(frame: CGRect) -> NSPanel {
@@ -202,10 +214,11 @@ final class ShadowOverlayController {
         return panel
     }
 
-    private func installHighlightDismissMonitors() {
+    private func installHighlightDismissMonitors(highlightCount: Int) {
+        let autoHideSeconds = ShadowOverlayGeometry.highlightAutoHideDuration(for: highlightCount)
         highlightDismissTask?.cancel()
         highlightDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(Self.highlightAutoHideSeconds))
+            try? await Task.sleep(for: .seconds(autoHideSeconds))
             guard let self, !Task.isCancelled else { return }
             self.hideHighlights()
         }
@@ -278,6 +291,13 @@ private struct ShadowCardRootView: View {
                 .frame(width: 9, height: 9)
             Text("Listening…")
                 .font(.system(size: 13, weight: .semibold))
+            if coordinator.hasConversationHistory {
+                Text("Follow-up")
+                    .font(.system(size: 10, weight: .medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+            }
             Spacer(minLength: 4)
             Button { coordinator.cancel() } label: {
                 Image(systemName: "xmark")
@@ -354,6 +374,13 @@ private struct ShadowCardRootView: View {
                         .padding(.vertical, 2)
                         .background(Color.secondary.opacity(0.16), in: Capsule())
                 }
+                if coordinator.conversationTurns.count > 1 {
+                    Text(verbatim: "\(coordinator.conversationTurns.count)/\(ShadowSession.maximumHistoryTurns)")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                }
                 Spacer()
                 if coordinator.isSpeaking {
                     Button { coordinator.stopSpeech() } label: {
@@ -362,6 +389,15 @@ private struct ShadowCardRootView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Stop speaking")
+                }
+                if coordinator.conversationTurns.count > 1 {
+                    Button { coordinator.resetConversation() } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.system(size: 11))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Reset")
                 }
                 Button {
                     SelectionDelivery.copy(response.display ?? response.spoken)
@@ -419,9 +455,9 @@ private struct ShadowCardRootView: View {
                 }
             }
 
-            if let handoff = response.handoff {
-                Divider()
-                HStack(spacing: 8) {
+            Divider()
+            HStack(spacing: 8) {
+                if let handoff = response.handoff {
                     Button {
                         coordinator.handOffProposal(handoff)
                     } label: {
@@ -430,8 +466,18 @@ private struct ShadowCardRootView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    Spacer()
                 }
+                Spacer(minLength: 4)
+                HStack(spacing: 4) {
+                    Text(verbatim: coordinator.shortcutDisplayLabel)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    Text("Follow-up")
+                        .font(.system(size: 10))
+                }
+                .foregroundStyle(.secondary)
             }
 
             if let notice = coordinator.handoffNotice {
@@ -449,33 +495,147 @@ private struct ShadowHighlightCanvasView: View {
     let highlights: [ShadowHighlight]
     let canvasSize: CGSize
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var activeIndex = 0
+    @State private var pulseActive = false
+    @State private var pointerArrived = false
+
+    private var activeHighlight: ShadowHighlight? {
+        guard !highlights.isEmpty else { return nil }
+        return highlights[min(activeIndex, highlights.count - 1)]
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
-            ForEach(highlights) { highlight in
-                let rect = highlight.appKitRect
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.12)))
-                        .frame(width: max(20, rect.width), height: max(20, rect.height))
-                        .position(x: rect.midX, y: rect.midY)
+            ForEach(Array(highlights.enumerated()), id: \.element.id) { index, highlight in
+                highlightItem(highlight, isActive: index == activeIndex, showStepBadge: highlights.count > 1)
+            }
+            if let target = activeHighlight {
+                let anchor = ShadowOverlayGeometry.pointerAnchor(for: target.appKitRect, in: canvasSize)
+                ShadowCoachingPointerView(step: highlights.count > 1 ? target.step : nil)
+                    .offset(
+                        x: anchor.x + (pointerArrived || reduceMotion ? 0 : 18),
+                        y: anchor.y + (pointerArrived || reduceMotion ? 0 : 22))
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.44, dampingFraction: 0.78),
+                        value: activeIndex)
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.76),
+                        value: pointerArrived)
+            }
+        }
+        .frame(width: canvasSize.width, height: canvasSize.height)
+        .task(id: highlights.map(\.id)) {
+            activeIndex = 0
+            pointerArrived = reduceMotion
+            pulseActive = false
+            if !reduceMotion {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.76)) {
+                    pointerArrived = true
+                }
+                pulseActive = true
+            }
+            guard highlights.count > 1, !reduceMotion else { return }
+            for nextIndex in 1..<highlights.count {
+                try? await Task.sleep(for: .milliseconds(1_700))
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.44, dampingFraction: 0.78)) {
+                    activeIndex = nextIndex
+                }
+            }
+        }
+    }
 
+    @ViewBuilder
+    private func highlightItem(_ highlight: ShadowHighlight, isActive: Bool, showStepBadge: Bool) -> some View {
+        let rect = highlight.appKitRect
+        let frameWidth = max(20, rect.width)
+        let frameHeight = max(20, rect.height)
+        ZStack(alignment: .topLeading) {
+            if isActive, !reduceMotion {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.accentColor.opacity(pulseActive ? 0.0 : 0.48), lineWidth: 2)
+                    .frame(width: frameWidth, height: frameHeight)
+                    .scaleEffect(pulseActive ? 1.07 : 1.0)
+                    .position(x: rect.midX, y: rect.midY)
+                    .animation(.easeOut(duration: 1.35).repeatForever(autoreverses: false), value: pulseActive)
+            }
+
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    Color.accentColor.opacity(isActive ? 1.0 : 0.52),
+                    lineWidth: isActive ? 3 : 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.opacity(isActive ? 0.14 : 0.06)))
+                .frame(width: frameWidth, height: frameHeight)
+                .position(x: rect.midX, y: rect.midY)
+
+            if showStepBadge || !highlight.label.isEmpty {
+                HStack(spacing: 5) {
+                    if showStepBadge {
+                        Text(verbatim: "\(highlight.step)")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 16, height: 16)
+                            .background(Color.white, in: Circle())
+                    }
                     if !highlight.label.isEmpty {
                         Text(verbatim: highlight.label)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.accentColor, in: Capsule())
-                            .position(
-                                x: min(max(60, rect.midX), canvasSize.width - 60),
-                                y: max(18, rect.minY - 16))
+                            .lineLimit(1)
                     }
                 }
+                .padding(.leading, showStepBadge ? 4 : 8)
+                .padding(.trailing, 8)
+                .padding(.vertical, 4)
+                .background(Color.accentColor.opacity(isActive ? 1.0 : 0.72), in: Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+                .position(
+                    x: min(max(72, rect.midX), canvasSize.width - 72),
+                    y: max(20, rect.minY - 16))
             }
         }
-        .frame(width: canvasSize.width, height: canvasSize.height)
+    }
+}
+
+private struct ShadowCoachingPointerView: View {
+    let step: Int?
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ShadowPointerShape()
+                .fill(Color.accentColor)
+                .overlay(
+                    ShadowPointerShape()
+                        .stroke(Color.white, style: StrokeStyle(lineWidth: 1.8, lineJoin: .round)))
+                .frame(width: 20, height: 24)
+                .shadow(color: .black.opacity(0.28), radius: 4, x: 0, y: 2)
+            if let step {
+                Text(verbatim: "\(step)")
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(width: 15, height: 15)
+                    .background(Color.accentColor, in: Circle())
+                    .overlay(Circle().stroke(Color.white, lineWidth: 1.2))
+                    .offset(x: 9, y: 5)
+            }
+        }
+    }
+}
+
+private struct ShadowPointerShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + 1, y: rect.minY + 1))
+        path.addLine(to: CGPoint(x: rect.minX + 1, y: rect.maxY - 4))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.34, y: rect.maxY - rect.height * 0.34))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.56, y: rect.maxY - 1))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.74, y: rect.maxY - rect.height * 0.1))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.52, y: rect.maxY - rect.height * 0.42))
+        path.addLine(to: CGPoint(x: rect.maxX - 1, y: rect.maxY - rect.height * 0.44))
+        path.closeSubpath()
+        return path
     }
 }

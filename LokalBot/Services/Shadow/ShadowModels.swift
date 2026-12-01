@@ -177,6 +177,16 @@ struct ShadowHighlight: Equatable, Identifiable, Sendable {
     var axElementID: String?
     var box: ShadowNormalizedBox?
     var appKitRect: CGRect
+    var step: Int = 1
+}
+
+struct ShadowTurn: Equatable, Identifiable, Sendable {
+    var id = UUID()
+    var prompt: String
+    var spoken: String
+    var display: String?
+    var appName: String?
+    var windowTitle: String?
 }
 
 struct ShadowHandoffProposal: Equatable, Sendable {
