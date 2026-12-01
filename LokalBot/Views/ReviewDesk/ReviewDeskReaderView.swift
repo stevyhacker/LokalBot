@@ -22,6 +22,8 @@ enum ReviewReaderTool: String, CaseIterable, Identifiable {
 
 struct ReviewDeskReaderView: View {
     @EnvironmentObject private var app: AppState
+    @Environment(\.colorScheme) private var colorScheme
+    @AppStorage("reviewDesk.preferLightPaper") private var preferLightPaper = false
     let record: ReviewDocumentRecord
     @Binding var selectedRevisionHash: String?
 
@@ -36,6 +38,17 @@ struct ReviewDeskReaderView: View {
     @State private var pendingNoteAnchor: PendingNoteAnchor?
     @State private var pendingNoteText: String = ""
     @State private var showingExportSheet: Bool = false
+
+    private var usesDarkPaper: Bool { colorScheme == .dark && !preferLightPaper }
+
+    private var deskBackdropColor: Color {
+        if usesDarkPaper {
+            return Color(red: 0.095, green: 0.092, blue: 0.088)
+        }
+        return colorScheme == .dark
+            ? Color(red: 0.115, green: 0.112, blue: 0.108)
+            : Color(red: 0.925, green: 0.912, blue: 0.888)
+    }
 
     private struct PendingNoteAnchor: Identifiable {
         let id = UUID()
@@ -202,7 +215,7 @@ struct ReviewDeskReaderView: View {
     private var budgetWarningBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(LBTokens.Palette.attentionText)
             if activeRevision.truncated, let rem = activeRevision.remainderHash {
                 Text("Plan exceeded the two-page cap (\(activeRevision.laidOutPageCount) pages laid out) and was truncated (remainder \(rem)).")
                     .font(.scaled(.caption))
@@ -214,7 +227,7 @@ struct ReviewDeskReaderView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        .background(Color.orange.opacity(0.12))
+        .background(LBTokens.Palette.attention.opacity(LBTokens.Palette.statusFillOpacity))
     }
 
     private var readerCanvasColumn: some View {
@@ -231,6 +244,7 @@ struct ReviewDeskReaderView: View {
                         tool: tool,
                         inkColor: inkColor,
                         zoomScale: zoomScale,
+                        darkAppearance: usesDarkPaper,
                         highlightedAnnotationID: highlightedAnnotationID,
                         onCommitStroke: { stroke in
                             commitStroke(stroke, on: page)
@@ -248,11 +262,11 @@ struct ReviewDeskReaderView: View {
                                 textRange: hit?.range,
                                 excerpt: hit?.excerpt)
                         })
-                    .padding(24)
+                    .padding(28)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .underPageBackgroundColor))
+            .background(deskBackdropColor)
             Divider()
             footerPageNav
         }
@@ -313,6 +327,18 @@ struct ReviewDeskReaderView: View {
             .disabled(redoStack.isEmpty)
 
             Spacer(minLength: 0)
+
+            if colorScheme == .dark {
+                Button {
+                    preferLightPaper.toggle()
+                } label: {
+                    Image(systemName: preferLightPaper ? "moon.stars" : "sun.max")
+                        .font(.scaled(.caption))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(preferLightPaper ? "Match Dark Appearance" : "Use Light Paper")
+            }
 
             Button {
                 showsNotesPanel.toggle()
@@ -452,10 +478,16 @@ struct ReviewDeskReaderView: View {
             }
 
             if let excerpt = ann.excerpt, !excerpt.isEmpty {
-                Text(verbatim: "“\(excerpt)”")
-                    .font(.scaled(.caption))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
+                HStack(alignment: .top, spacing: 7) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Brand.teal.opacity(0.45))
+                        .frame(width: 2.5)
+                    Text(verbatim: "“\(excerpt)”")
+                        .font(.scaled(.caption))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             if let note = ann.effectiveNoteText {
@@ -468,13 +500,16 @@ struct ReviewDeskReaderView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(10)
+        .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            highlightedAnnotationID == ann.id
-                ? Brand.teal.opacity(0.12)
-                : Color.secondary.opacity(0.07),
-            in: RoundedRectangle(cornerRadius: 8))
+        .lbGroupedSurface()
+        .overlay {
+            if highlightedAnnotationID == ann.id {
+                RoundedRectangle(cornerRadius: LBTokens.Metric.groupRadius, style: .continuous)
+                    .strokeBorder(Brand.teal.opacity(0.55), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
         .onTapGesture {
             pageIndex = ann.pageIndex
             highlightedAnnotationID = ann.id
@@ -568,6 +603,7 @@ private struct ReviewDeskInteractivePageView: View {
     let tool: ReviewReaderTool
     let inkColor: ReviewInkColor
     let zoomScale: Double
+    let darkAppearance: Bool
     let highlightedAnnotationID: String?
     let onCommitStroke: (ReviewInkStroke) -> Void
     let onTapForNote: (ReviewNormalizedPoint) -> Void
@@ -581,13 +617,15 @@ private struct ReviewDeskInteractivePageView: View {
             annotations: annotations,
             style: .screen,
             scale: 2.0,
-            pdfSourceData: pdfSourceData) else { return nil }
+            pdfSourceData: pdfSourceData,
+            darkAppearance: darkAppearance) else { return nil }
         return NSImage(data: data)
     }
 
     var body: some View {
         let width = page.widthPoints * zoomScale * 1.25
         let height = page.heightPoints * zoomScale * 1.25
+        let sheetShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
         ZStack(alignment: .topLeading) {
             if let image = renderedImage {
@@ -597,7 +635,9 @@ private struct ReviewDeskInteractivePageView: View {
                     .frame(width: width, height: height)
             } else {
                 Rectangle()
-                    .fill(Color(red: 0.98, green: 0.969, blue: 0.941))
+                    .fill(darkAppearance
+                          ? Color(red: 0.137, green: 0.131, blue: 0.124)
+                          : Color(red: 0.976, green: 0.965, blue: 0.937))
                     .frame(width: width, height: height)
             }
 
@@ -621,8 +661,12 @@ private struct ReviewDeskInteractivePageView: View {
                         if idx == 0 { path.move(to: p) } else { path.addLine(to: p) }
                     }
                     let rgb = (tool == .highlighter ? ReviewInkColor.amber : inkColor).rgbComponents
-                    let strokeColor = Color(red: rgb.r, green: rgb.g, blue: rgb.b)
-                        .opacity(tool == .highlighter ? 0.35 : 0.92)
+                    let strokeColor: Color = if darkAppearance && tool != .highlighter && inkColor == .ink {
+                        Color(red: 0.90, green: 0.87, blue: 0.82).opacity(0.92)
+                    } else {
+                        Color(red: rgb.r, green: rgb.g, blue: rgb.b)
+                            .opacity(tool == .highlighter ? 0.28 : 0.92)
+                    }
                     ctx.stroke(
                         path,
                         with: .color(strokeColor),
@@ -636,8 +680,13 @@ private struct ReviewDeskInteractivePageView: View {
             }
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 4))
-        .shadow(color: Color.black.opacity(0.14), radius: 10, x: 0, y: 4)
+        .clipShape(sheetShape)
+        .overlay {
+            sheetShape
+                .strokeBorder(darkAppearance ? Color.white.opacity(0.08) : Color.black.opacity(0.08), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .shadow(color: Color.black.opacity(darkAppearance ? 0.36 : 0.11), radius: 16, x: 0, y: 6)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in

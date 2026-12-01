@@ -219,7 +219,7 @@ struct ReviewDeskWorkspaceView: View {
                                     .padding(.horizontal, 9)
                                     .padding(.vertical, 4)
                                     .background(
-                                        tab == item ? Brand.teal : Color.secondary.opacity(0.10),
+                                        tab == item ? LBTokens.Palette.accentFill : LBTokens.Palette.quietFill,
                                         in: Capsule())
                             }
                             .buttonStyle(.plain)
@@ -329,7 +329,10 @@ struct ReviewDeskWorkspaceView: View {
             HStack(spacing: 6) {
                 Text(verbatim: item.kind.displayName.uppercased())
                     .font(.scaled(.caption2).weight(.bold))
-                    .foregroundStyle(item.kind == .contradiction ? .red : .orange)
+                    .foregroundStyle(
+                        item.kind == .contradiction
+                            ? LBTokens.Palette.recordingText
+                            : item.kind == .missed ? Brand.teal : LBTokens.Palette.attentionText)
                 Text(verbatim: "\(Int((item.confidence * 100).rounded()))%")
                     .font(.scaled(.caption2).monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -374,8 +377,10 @@ struct ReviewDeskWorkspaceView: View {
                     importFileFromPanel()
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Brand.teal)
+                .tint(LBTokens.Palette.accentFill)
             }
+            .padding(28)
+            .lbGroupedSurface()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
         }
@@ -403,7 +408,7 @@ struct ReviewDeskWorkspaceView: View {
                             Spacer(minLength: 0)
                             Text(verbatim: entry.outcome.rawValue)
                                 .font(.scaled(.caption2).weight(.semibold))
-                                .foregroundStyle(entry.outcome == .rejected ? .red : Brand.teal)
+                                .foregroundStyle(entry.outcome == .rejected ? LBTokens.Palette.recordingText : Brand.teal)
                         }
                         HStack(spacing: 8) {
                             Text(verbatim: "\(entry.agentLabel) (\(entry.agentID))")
@@ -421,7 +426,7 @@ struct ReviewDeskWorkspaceView: View {
                         if let reason = entry.rejectionReason {
                             Text(verbatim: reason)
                                 .font(.scaled(.caption2))
-                                .foregroundStyle(.red)
+                                .foregroundStyle(LBTokens.Palette.recordingText)
                         }
                     }
                     .padding(.vertical, 2)

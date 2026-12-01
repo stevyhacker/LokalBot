@@ -59,7 +59,8 @@ enum ReviewDeskPageRenderer {
         annotations: [ReviewAnnotation],
         style: ReviewExportStyle = .screen,
         scale: Double = 2.0,
-        pdfSourceData: Data? = nil
+        pdfSourceData: Data? = nil,
+        darkAppearance: Bool = false
     ) -> Data? {
         guard pageIndex >= 0, pageIndex < revision.pages.count else { return nil }
         let page = revision.pages[pageIndex]
@@ -90,7 +91,8 @@ enum ReviewDeskPageRenderer {
             annotations: pageAnnotations,
             style: style,
             includeAnnotations: true,
-            pdfDocument: pdfSourceData.flatMap { PDFDocument(data: $0) })
+            pdfDocument: pdfSourceData.flatMap { PDFDocument(data: $0) },
+            darkAppearance: darkAppearance)
 
         guard let cgImage = ctx.makeImage() else { return nil }
         let mutableData = NSMutableData()
@@ -582,15 +584,19 @@ enum ReviewDeskPageRenderer {
         includeAnnotations: Bool,
         pdfDocument: PDFDocument?,
         isReflowed: Bool = false,
-        noteNumberBase: Int = 0
+        noteNumberBase: Int = 0,
+        darkAppearance: Bool = false
     ) {
         let pageW = page.widthPoints
         let pageH = page.heightPoints
         let pageRect = CGRect(x: 0, y: 0, width: pageW, height: pageH)
+        let isDarkPaper = style == .screen && darkAppearance && !page.isPDFBacked
 
         ctx.saveGState()
-        if style == .screen {
-            ctx.setFillColor(red: 0.980, green: 0.969, blue: 0.941, alpha: 1.0)
+        if isDarkPaper {
+            ctx.setFillColor(red: 0.137, green: 0.131, blue: 0.124, alpha: 1.0)
+        } else if style == .screen {
+            ctx.setFillColor(red: 0.976, green: 0.965, blue: 0.937, alpha: 1.0)
         } else {
             ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
         }
@@ -605,7 +611,7 @@ enum ReviewDeskPageRenderer {
             }
             ctx.restoreGState()
         } else {
-            drawTypographyLines(in: ctx, page: page, style: style)
+            drawTypographyLines(in: ctx, page: page, style: style, darkPaper: isDarkPaper)
         }
 
         drawFooter(
@@ -615,7 +621,8 @@ enum ReviewDeskPageRenderer {
             pageNumber: pageNumber,
             totalPages: totalPages,
             style: style,
-            isReflowed: isReflowed)
+            isReflowed: isReflowed,
+            darkPaper: isDarkPaper)
 
         if includeAnnotations {
             drawAnnotations(
@@ -623,7 +630,8 @@ enum ReviewDeskPageRenderer {
                 page: page,
                 annotations: annotations,
                 style: style,
-                noteNumberBase: noteNumberBase)
+                noteNumberBase: noteNumberBase,
+                darkPaper: isDarkPaper)
         }
         ctx.restoreGState()
     }
@@ -631,16 +639,21 @@ enum ReviewDeskPageRenderer {
     private static func drawTypographyLines(
         in ctx: CGContext,
         page: ReviewRenderedPage,
-        style: ReviewExportStyle
+        style: ReviewExportStyle,
+        darkPaper: Bool = false
     ) {
         let pageW = page.widthPoints
         let pageH = page.heightPoints
-        let inkColor: CGColor = style == .screen
-            ? CGColor(red: 0.118, green: 0.106, blue: 0.094, alpha: 1.0)
-            : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
-        let mutedColor: CGColor = style == .screen
-            ? CGColor(red: 0.44, green: 0.40, blue: 0.36, alpha: 1.0)
-            : CGColor(red: 0.25, green: 0.25, blue: 0.25, alpha: 1.0)
+        let inkColor: CGColor = darkPaper
+            ? CGColor(red: 0.898, green: 0.875, blue: 0.835, alpha: 1.0)
+            : style == .screen
+                ? CGColor(red: 0.153, green: 0.141, blue: 0.129, alpha: 1.0)
+                : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
+        let mutedColor: CGColor = darkPaper
+            ? CGColor(red: 0.612, green: 0.584, blue: 0.545, alpha: 1.0)
+            : style == .screen
+                ? CGColor(red: 0.46, green: 0.44, blue: 0.40, alpha: 1.0)
+                : CGColor(red: 0.25, green: 0.25, blue: 0.25, alpha: 1.0)
 
         for line in page.lines {
             let x = line.rect.x * pageW
@@ -660,9 +673,11 @@ enum ReviewDeskPageRenderer {
 
             if line.kind == .code {
                 ctx.setFillColor(
-                    style == .screen
-                        ? CGColor(red: 0.93, green: 0.91, blue: 0.87, alpha: 1.0)
-                        : CGColor(red: 0.94, green: 0.94, blue: 0.94, alpha: 1.0))
+                    darkPaper
+                        ? CGColor(red: 0.185, green: 0.178, blue: 0.170, alpha: 1.0)
+                        : style == .screen
+                            ? CGColor(red: 0.937, green: 0.918, blue: 0.878, alpha: 1.0)
+                            : CGColor(red: 0.94, green: 0.94, blue: 0.94, alpha: 1.0))
                 ctx.fill(CGRect(x: x - 4, y: cgY - 1, width: w + 8, height: h + 1))
             }
 
@@ -672,9 +687,11 @@ enum ReviewDeskPageRenderer {
             }
 
             if line.kind == .truncationMarker {
-                let markerColor = style == .screen
-                    ? CGColor(red: 0.72, green: 0.22, blue: 0.18, alpha: 1.0)
-                    : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
+                let markerColor = darkPaper
+                    ? CGColor(red: 1.0, green: 0.72, blue: 0.30, alpha: 1.0)
+                    : style == .screen
+                        ? CGColor(red: 0.60, green: 0.30, blue: 0.0, alpha: 1.0)
+                        : CGColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
                 let font = ReviewDeskPaginator.font(for: .truncationMarker, bold: false, italic: true)
                 drawString(line.text, at: CGPoint(x: x, y: cgY + 3), font: font, color: markerColor, in: ctx)
                 continue
@@ -697,17 +714,22 @@ enum ReviewDeskPageRenderer {
         pageNumber: Int,
         totalPages: Int,
         style: ReviewExportStyle,
-        isReflowed: Bool = false
+        isReflowed: Bool = false,
+        darkPaper: Bool = false
     ) {
         let pageW = page.widthPoints
         let margin = page.marginPoints
         let ruleY = margin * 0.62
-        let footerColor: CGColor = style == .screen
-            ? CGColor(red: 0.50, green: 0.46, blue: 0.41, alpha: 1.0)
-            : CGColor(red: 0.15, green: 0.15, blue: 0.15, alpha: 1.0)
-        let ruleColor: CGColor = style == .screen
-            ? CGColor(red: 0.86, green: 0.83, blue: 0.77, alpha: 1.0)
-            : CGColor(red: 0.70, green: 0.70, blue: 0.70, alpha: 1.0)
+        let footerColor: CGColor = darkPaper
+            ? CGColor(red: 0.612, green: 0.584, blue: 0.545, alpha: 1.0)
+            : style == .screen
+                ? CGColor(red: 0.48, green: 0.45, blue: 0.41, alpha: 1.0)
+                : CGColor(red: 0.15, green: 0.15, blue: 0.15, alpha: 1.0)
+        let ruleColor: CGColor = darkPaper
+            ? CGColor(red: 0.24, green: 0.23, blue: 0.21, alpha: 1.0)
+            : style == .screen
+                ? CGColor(red: 0.855, green: 0.831, blue: 0.776, alpha: 1.0)
+                : CGColor(red: 0.70, green: 0.70, blue: 0.70, alpha: 1.0)
 
         ctx.setStrokeColor(ruleColor)
         ctx.setLineWidth(0.5)
@@ -740,7 +762,8 @@ enum ReviewDeskPageRenderer {
         page: ReviewRenderedPage,
         annotations: [ReviewAnnotation],
         style: ReviewExportStyle,
-        noteNumberBase: Int = 0
+        noteNumberBase: Int = 0,
+        darkPaper: Bool = false
     ) {
         let pageW = page.widthPoints
         let pageH = page.heightPoints
@@ -751,8 +774,10 @@ enum ReviewDeskPageRenderer {
             case .highlight:
                 if let rect = ann.effectiveBounds {
                     let pdfRect = pdfRectFromNormalized(rect, pageW: pageW, pageH: pageH)
-                    if style == .screen {
-                        ctx.setFillColor(red: 0.96, green: 0.80, blue: 0.22, alpha: 0.34)
+                    if darkPaper {
+                        ctx.setFillColor(red: 0.88, green: 0.68, blue: 0.24, alpha: 0.24)
+                    } else if style == .screen {
+                        ctx.setFillColor(red: 0.95, green: 0.79, blue: 0.24, alpha: 0.28)
                     } else {
                         ctx.setFillColor(red: 0.78, green: 0.78, blue: 0.78, alpha: 0.45)
                     }
@@ -766,8 +791,10 @@ enum ReviewDeskPageRenderer {
                         let gray = stroke.tool == .highlighter ? 0.65 : 0.0
                         let alpha = stroke.tool == .highlighter ? 0.38 : 1.0
                         ctx.setStrokeColor(red: gray, green: gray, blue: gray, alpha: alpha)
+                    } else if darkPaper && stroke.tool != .highlighter && stroke.color == .ink {
+                        ctx.setStrokeColor(red: 0.90, green: 0.87, blue: 0.82, alpha: 0.92)
                     } else {
-                        let alpha = stroke.tool == .highlighter ? 0.34 : 0.92
+                        let alpha = stroke.tool == .highlighter ? 0.28 : 0.92
                         ctx.setStrokeColor(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha)
                     }
                     ctx.setLineCap(.round)
@@ -789,7 +816,7 @@ enum ReviewDeskPageRenderer {
                 let badgeRadius = 7.0
                 ctx.saveGState()
                 if style == .screen {
-                    ctx.setFillColor(red: 0.08, green: 0.46, blue: 0.46, alpha: 0.95)
+                    ctx.setFillColor(red: 0.047, green: 0.510, blue: 0.459, alpha: 0.96)
                 } else {
                     ctx.setFillColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
                 }

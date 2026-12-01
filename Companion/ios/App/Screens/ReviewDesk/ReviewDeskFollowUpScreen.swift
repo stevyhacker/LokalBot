@@ -19,38 +19,23 @@ struct ReviewDeskFollowUpScreen: View {
                 VStack(alignment: .leading, spacing: LBTokens.Spacing.sectionSpacing) {
                     header(item)
                     if !model.failedOps.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(model.failedOps) { failure in
-                                HStack(alignment: .center, spacing: 8) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .foregroundStyle(.orange)
-                                    Text(failure.displayMessage)
-                                        .font(LBTokens.Typography.caption)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button("Retry") {
-                                        Task { await model.retryFailedOp(failure, session: session) }
-                                    }
-                                    .buttonStyle(.bordered)
-                                    Button("Discard", role: .destructive) {
-                                        Task { await model.discardFailedOp(failure, session: session) }
-                                    }
-                                    .buttonStyle(.bordered)
-                                }
-                            }
-                        }
-                        .padding(10)
-                        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                        failedOpsCard
                     }
                     WorkspaceSection("Why It Was Flagged", icon: "exclamationmark.bubble") {
-                        VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 10) {
                             Text(item.reason)
                                 .font(LBTokens.Typography.body)
                             if !item.excerpt.isEmpty {
-                                Text(item.excerpt)
-                                    .font(.callout.monospaced())
-                                    .padding(10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(LBTokens.Palette.chipFill, in: RoundedRectangle(cornerRadius: 8))
+                                HStack(alignment: .top, spacing: 10) {
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(kindTint(item.kind).opacity(0.6))
+                                        .frame(width: 3)
+                                    Text(item.excerpt)
+                                        .font(.callout.monospaced())
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .padding(12)
+                                .lbGroupedSurface(radius: LBTokens.Radius.row)
                             }
                         }
                         .padding(.vertical, 6)
@@ -72,25 +57,23 @@ struct ReviewDeskFollowUpScreen: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("Queued on this device until the next sync with your Mac, which prepares the handoff.")
                                 .font(LBTokens.Typography.caption)
-                                .foregroundStyle(LBTokens.Palette.supporting)
+                                .workspaceSupportingForeground()
                             HStack(spacing: 10) {
                                 Button("Send to Claude Code") {
                                     Task { await model.queueHandoff(agent: "claudeCode", session: session) }
                                 }
-                                .buttonStyle(.borderedProminent)
-                                .tint(Brand.tealFill)
+                                .primaryActionButton()
                                 Button("Send to Codex") {
                                     Task { await model.queueHandoff(agent: "codex", session: session) }
                                 }
                                 .buttonStyle(.bordered)
                             }
                             if let agent = item.handedOffTo {
-                                Label(
+                                BrandChip(
+                                    icon: "checkmark.circle.fill",
                                     "Queued for \(agent == "codex" ? "Codex" : "Claude Code")",
-                                    systemImage: "checkmark.circle.fill"
+                                    tint: LBTokens.Palette.successText
                                 )
-                                .font(LBTokens.Typography.secondary)
-                                .foregroundStyle(Brand.teal)
                             }
                         }
                         .padding(.vertical, 6)
@@ -111,7 +94,7 @@ struct ReviewDeskFollowUpScreen: View {
                     if let error = model.errorMessage {
                         Text(error)
                             .font(LBTokens.Typography.caption)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(LBTokens.Palette.recordingText)
                     }
                 }
                 .pageColumn(maxWidth: 760)
@@ -128,35 +111,52 @@ struct ReviewDeskFollowUpScreen: View {
         .task(id: session.revision) { await model.load(session) }
     }
 
+    private var failedOpsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(model.failedOps) { failure in
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(LBTokens.Palette.attentionText)
+                    Text(failure.displayMessage)
+                        .font(LBTokens.Typography.caption)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Retry") {
+                        Task { await model.retryFailedOp(failure, session: session) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Button("Discard", role: .destructive) {
+                        Task { await model.discardFailedOp(failure, session: session) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(12)
+        .lbStatusSurface(LBTokens.Palette.attention, radius: LBTokens.Radius.panel)
+    }
+
     private func header(_ item: ReviewFollowUp) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(item.kindLabel)
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.orange.opacity(0.16), in: Capsule())
-                    .foregroundStyle(.orange)
-                Text("Confidence \(Int((item.confidence * 100).rounded()))%")
-                    .font(LBTokens.Typography.caption)
-                    .foregroundStyle(LBTokens.Palette.supporting)
+                BrandChip(item.kindLabel, size: .compact, tint: kindTint(item.kind))
+                BrandChip("\(Int((item.confidence * 100).rounded()))% confidence", size: .compact)
                 Spacer()
-                Text(item.status.capitalized)
-                    .font(LBTokens.Typography.caption)
-                    .foregroundStyle(LBTokens.Palette.supporting)
+                BrandChip(item.status.capitalized, size: .compact)
             }
             Text(item.title)
                 .font(LBTokens.Typography.pageTitle)
             Text(item.sourceLabel)
                 .font(LBTokens.Typography.secondary)
-                .foregroundStyle(LBTokens.Palette.supporting)
+                .workspaceSupportingForeground()
         }
     }
 
     @ViewBuilder
     private func sourceLinks(_ item: ReviewFollowUp) -> some View {
         if item.sourceDocumentId != nil || item.sourceMeetingId != nil || item.sourceProjectId != nil {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 if let docID = item.sourceDocumentId {
                     NavigationLink(value: ReviewDocRoute(id: docID, revisionHash: nil)) {
                         Label("Open in Review Desk", systemImage: "doc.text.magnifyingglass")
@@ -176,6 +176,14 @@ struct ReviewDeskFollowUpScreen: View {
                     .buttonStyle(.bordered)
                 }
             }
+        }
+    }
+
+    private func kindTint(_ kind: String) -> Color {
+        switch kind {
+        case "contradiction": LBTokens.Palette.recordingText
+        case "missed": Brand.teal
+        default: LBTokens.Palette.attentionText
         }
     }
 }

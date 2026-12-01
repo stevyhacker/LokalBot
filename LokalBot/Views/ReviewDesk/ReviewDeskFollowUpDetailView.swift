@@ -57,12 +57,17 @@ struct ReviewDeskFollowUpDetailView: View {
             Text("Cited excerpt")
                 .font(.scaled(.caption).weight(.semibold))
                 .foregroundStyle(.secondary)
-            Text(verbatim: item.excerpt)
-                .font(.scaled(.callout))
-                .textSelection(.enabled)
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(kindColor.opacity(0.6))
+                    .frame(width: 3)
+                Text(verbatim: item.excerpt)
+                    .font(.scaled(.callout))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(12)
+            .lbGroupedSurface()
         }
     }
 
@@ -85,7 +90,7 @@ struct ReviewDeskFollowUpDetailView: View {
             .controlSize(.small)
         }
         .padding(12)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .lbGroupedSurface()
     }
 
     private var noteSection: some View {
@@ -146,9 +151,9 @@ struct ReviewDeskFollowUpDetailView: View {
 
     private var kindColor: Color {
         switch item.kind {
-        case .unfinished: .orange
+        case .unfinished: LBTokens.Palette.attentionText
         case .missed: Brand.teal
-        case .contradiction: .red
+        case .contradiction: LBTokens.Palette.recordingText
         }
     }
 }
