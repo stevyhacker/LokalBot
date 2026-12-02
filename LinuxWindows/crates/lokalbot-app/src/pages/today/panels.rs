@@ -209,6 +209,102 @@ impl TodayPage {
             other if entry.is_soon => (status_text(other), lb.accent_text, FontWeight::SEMIBOLD),
             other => (status_text(other), lb.text_secondary, FontWeight::NORMAL),
         };
+        let id: SharedString = format!("today-meeting-{index}").into();
+        let preparation = entry
+            .meeting
+            .is_none()
+            .then(|| {
+                entry
+                    .event_id
+                    .as_ref()
+                    .filter(|_| entry.status != EntryStatus::Ended)
+                    .and_then(|event_id| {
+                        self.data
+                            .read(cx)
+                            .meeting_preparations
+                            .get(event_id)
+                            .cloned()
+                    })
+                    .filter(|p| p.evidence.has_preparation_context())
+            })
+            .flatten();
+        if let Some(preparation) = preparation {
+            let event_id = preparation.event_id.clone();
+            let expanded = self.upcoming.is_row_expanded(&event_id);
+            let hover = lb.hover;
+            let toggle_id = SharedString::from(format!("today-meeting-header-{index}"));
+            let header = div()
+                .id(toggle_id)
+                .w_full()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_start()
+                        .gap(px(12.))
+                        .px(metric::PANEL_INSET)
+                        .pt(px(10.))
+                        .pb(px(if expanded { 8. } else { 3. }))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(TIME_COLUMN_WIDTH * scale))
+                                .pt(px(1.))
+                                .text_size(ty::SECONDARY)
+                                .text_color(lb.text_secondary)
+                                .child(lokalbot_core::time::clock_time(entry.start)),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(12.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(ty::BODY)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(lb.text)
+                                        .child(entry.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(ty::SECONDARY)
+                                        .font_weight(status_weight)
+                                        .text_color(status_color)
+                                        .child(status),
+                                ),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.upcoming.toggle_row(&event_id);
+                    cx.notify();
+                }));
+            let prep = h_flex()
+                .w_full()
+                .items_start()
+                .gap(px(12.))
+                .px(metric::PANEL_INSET)
+                .pb(px(10.))
+                .child(div().flex_none().w(px(TIME_COLUMN_WIDTH * scale)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.render_row_preparation(&preparation, cx)),
+                );
+            return v_flex()
+                .id(id)
+                .w_full()
+                .child(header)
+                .child(prep)
+                .into_any_element();
+        }
         let content = h_flex()
             .w_full()
             .items_start()
@@ -264,7 +360,6 @@ impl TodayPage {
                         )
                     }),
             );
-        let id: SharedString = format!("today-meeting-{index}").into();
         match entry.meeting.as_ref().map(|m| m.id) {
             Some(meeting) => {
                 let data = self.data.clone();

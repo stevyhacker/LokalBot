@@ -11,9 +11,7 @@ struct TodayNextMeetingCard: View {
     @State private var showsMore = false
 
     private var evidence: UpcomingMeetingEvidence? {
-        guard let evidence = model.evidence, evidence.event.externalID == event.externalID,
-              evidence.hasPreparationContext else { return nil }
-        return evidence
+        model.preparationEvidence(for: event.externalID)
     }
 
     private var preparationOpen: Bool { preparationChoice ?? !app.isRecording }
@@ -33,7 +31,17 @@ struct TodayNextMeetingCard: View {
             }
             if let evidence {
                 Divider()
-                preparation(evidence)
+                TodayPreparationSection(
+                    model: model,
+                    evidence: evidence,
+                    isOpen: preparationOpen,
+                    onToggle: {
+                        withAnimation(WorkspaceMotion.animation(.disclosure, reduceMotion: reduceMotion)) {
+                            preparationChoice = !preparationOpen
+                        }
+                    },
+                    showsMore: $showsMore,
+                    identifierPrefix: "today.upcomingMeeting")
             }
         }
         .padding(.horizontal, 18)
@@ -100,25 +108,31 @@ struct TodayNextMeetingCard: View {
             .controlSize(.large)
         }
     }
+}
 
-    private func preparation(_ evidence: UpcomingMeetingEvidence) -> some View {
+struct TodayPreparationSection: View {
+    @EnvironmentObject private var app: AppState
+    @ObservedObject var model: UpcomingMeetingPreparationModel
+    let evidence: UpcomingMeetingEvidence
+    let isOpen: Bool
+    let onToggle: () -> Void
+    @Binding var showsMore: Bool
+    let identifierPrefix: String
+
+    var body: some View {
         let rows = TodayPreparation.primaryRows(evidence)
         let more = TodayPreparation.moreRows(evidence)
         let count = rows.count + more.count
-        return VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Button {
-                    withAnimation(WorkspaceMotion.animation(.disclosure, reduceMotion: reduceMotion)) {
-                        preparationChoice = !preparationOpen
-                    }
-                } label: {
+                Button(action: onToggle) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "chevron.forward")
                             .font(.system(size: 9, weight: .semibold))
-                            .rotationEffect(.degrees(preparationOpen ? 90 : 0))
+                            .rotationEffect(.degrees(isOpen ? 90 : 0))
                             .accessibilityHidden(true)
                         Text("Before you join").fontWeight(.semibold)
-                        if !preparationOpen, count > 0 {
+                        if !isOpen, count > 0 {
                             Text(count == 1 ? "\(count) item" : "\(count) items")
                         }
                     }
@@ -127,19 +141,19 @@ struct TodayNextMeetingCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityValue(preparationOpen ? "Expanded" : "Collapsed")
-                .accessibilityIdentifier("today.upcomingMeeting.preparation")
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("\(identifierPrefix).preparation")
                 Spacer(minLength: 8)
-                if preparationOpen { briefControl(evidence) }
+                if isOpen { briefControl }
             }
-            if preparationOpen {
+            if isOpen {
                 if TodayPreparation.showsBrief(
                     generatedByModel: model.generatedByModel(for: evidence), rowCount: count) {
                     Text(verbatim: model.brief(for: evidence))
                         .font(AppFont.scaled(.body))
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
-                        .accessibilityIdentifier("today.upcomingMeeting.brief")
+                        .accessibilityIdentifier("\(identifierPrefix).brief")
                 }
                 if let generationError = model.generationError(for: evidence) {
                     Label(generationError, systemImage: "exclamationmark.triangle")
@@ -148,9 +162,13 @@ struct TodayNextMeetingCard: View {
                 }
                 if count > 0 {
                     VStack(alignment: .leading, spacing: 2) {
-                        ForEach(rows) { row in TodayPreparationRowView(row: row) }
+                        ForEach(rows) { row in
+                            TodayPreparationRowView(row: row, emailIdentifier: "\(identifierPrefix).email")
+                        }
                         if showsMore {
-                            ForEach(more) { row in TodayPreparationRowView(row: row) }
+                            ForEach(more) { row in
+                                TodayPreparationRowView(row: row, emailIdentifier: "\(identifierPrefix).email")
+                            }
                         }
                         if !more.isEmpty {
                             Button(showsMore ? "Show fewer" : "Show \(more.count) more") {
@@ -159,7 +177,7 @@ struct TodayNextMeetingCard: View {
                             .buttonStyle(.workspaceLink)
                             .font(AppFont.scaled(.callout))
                             .padding(.top, 3)
-                            .accessibilityIdentifier("today.upcomingMeeting.more")
+                            .accessibilityIdentifier("\(identifierPrefix).more")
                         }
                     }
                 }
@@ -167,7 +185,7 @@ struct TodayNextMeetingCard: View {
         }
     }
 
-    @ViewBuilder private func briefControl(_ evidence: UpcomingMeetingEvidence) -> some View {
+    @ViewBuilder private var briefControl: some View {
         if model.isGenerating(evidence) {
             LoadingStateLabel("Preparing…", font: AppFont.scaled(.callout))
         } else {
@@ -181,7 +199,7 @@ struct TodayNextMeetingCard: View {
                     || !UpcomingMeetingLocalGenerationPolicy.permitsLocalGeneration(
                         settings: app.settings))
             .help("Generate from these sources using the Think model on this Mac")
-            .accessibilityIdentifier("today.upcomingMeeting.generateBrief")
+            .accessibilityIdentifier("\(identifierPrefix).generateBrief")
         }
     }
 }
@@ -189,6 +207,7 @@ struct TodayNextMeetingCard: View {
 private struct TodayPreparationRowView: View {
     @EnvironmentObject private var app: AppState
     let row: TodayPreparation.Row
+    let emailIdentifier: String
 
     var body: some View {
         switch row.target {
@@ -199,7 +218,7 @@ private struct TodayPreparationRowView: View {
             Button { NSWorkspace.shared.open(url) } label: { content }
                 .buttonStyle(.plain)
                 .help("Open in \(Self.mailService)")
-                .accessibilityIdentifier("today.upcomingMeeting.email")
+                .accessibilityIdentifier(emailIdentifier)
         case nil:
             content
         }

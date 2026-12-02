@@ -418,6 +418,12 @@ enum UpcomingMeetingPreparationCompiler {
         }
     }
 
+    private struct PreloadedMeeting {
+        let meeting: Meeting
+        let summary: String
+        let appliedNames: MeetingAppliedSpeakerNames
+    }
+
     private struct ScoredMeeting {
         let related: UpcomingMeetingRelatedMeeting
         let appliedNames: MeetingAppliedSpeakerNames
@@ -427,6 +433,38 @@ enum UpcomingMeetingPreparationCompiler {
         let sharedExternalOrgDomain: Bool
         let requiresAttendeeFocus: Bool
         let scopedProjectText: String
+    }
+
+    static func compileAll(
+        events: [CalendarMeetingCandidate],
+        meetings: [Meeting],
+        storageRoot: URL,
+        memory: DreamMemory?,
+        now: Date,
+        includeAgenda: Bool = false,
+        selfNames: [String] = PeopleDirectory.defaultSelfNames,
+        selfAddresses: Set<String> = []
+    ) -> [String: UpcomingMeetingEvidence] {
+        guard !events.isEmpty else { return [:] }
+        let cutoff = now.addingTimeInterval(-TimeInterval(lookbackDays) * 86_400)
+        let eligibleMeetings = meetings.filter {
+            $0.isOwnWork && $0.endedAt != nil && $0.startedAt < now && $0.startedAt >= cutoff
+        }
+        let preloaded = preloadMeetings(eligibleMeetings, storageRoot: storageRoot)
+        var result: [String: UpcomingMeetingEvidence] = [:]
+        for event in events where result[event.externalID] == nil {
+            result[event.externalID] = compile(
+                event: event,
+                eligibleMeetings: eligibleMeetings,
+                preloaded: preloaded,
+                storageRoot: storageRoot,
+                memory: memory,
+                now: now,
+                includeAgenda: includeAgenda,
+                selfNames: selfNames,
+                selfAddresses: selfAddresses)
+        }
+        return result
     }
 
     static func compile(
@@ -443,6 +481,45 @@ enum UpcomingMeetingPreparationCompiler {
         let eligibleMeetings = meetings.filter {
             $0.isOwnWork && $0.endedAt != nil && $0.startedAt < now && $0.startedAt >= cutoff
         }
+        let preloaded = preloadMeetings(eligibleMeetings, storageRoot: storageRoot)
+        return compile(
+            event: event,
+            eligibleMeetings: eligibleMeetings,
+            preloaded: preloaded,
+            storageRoot: storageRoot,
+            memory: memory,
+            now: now,
+            includeAgenda: includeAgenda,
+            selfNames: selfNames,
+            selfAddresses: selfAddresses)
+    }
+
+    private static func preloadMeetings(
+        _ meetings: [Meeting],
+        storageRoot: URL
+    ) -> [PreloadedMeeting] {
+        meetings.map { meeting in
+            let folder = storageRoot.appendingPathComponent(meeting.relativePath, isDirectory: true)
+            let summary = PromptContextSanitizer.sanitize(
+                (try? String(contentsOf: folder.appendingPathComponent("summary.md"),
+                             encoding: .utf8)) ?? "",
+                maxCharacters: 1_600)
+            let applied = MeetingAppliedSpeakerNames.load(from: folder)
+            return PreloadedMeeting(meeting: meeting, summary: summary, appliedNames: applied)
+        }
+    }
+
+    private static func compile(
+        event: CalendarMeetingCandidate,
+        eligibleMeetings: [Meeting],
+        preloaded: [PreloadedMeeting],
+        storageRoot: URL,
+        memory: DreamMemory?,
+        now: Date,
+        includeAgenda: Bool,
+        selfNames: [String],
+        selfAddresses: Set<String>
+    ) -> UpcomingMeetingEvidence {
         let selfIdentity = buildSelfIdentity(
             event: event,
             meetings: eligibleMeetings,
@@ -484,13 +561,10 @@ enum UpcomingMeetingPreparationCompiler {
         let normalizedEventTitle = normalizedPhrase(event.title)
         let externalCutoff = now.addingTimeInterval(-TimeInterval(externalOrgLookbackDays) * 86_400)
 
-        var candidates = eligibleMeetings.compactMap { meeting -> ScoredMeeting? in
-            let folder = storageRoot.appendingPathComponent(meeting.relativePath, isDirectory: true)
-            let summary = PromptContextSanitizer.sanitize(
-                (try? String(contentsOf: folder.appendingPathComponent("summary.md"),
-                             encoding: .utf8)) ?? "",
-                maxCharacters: 1_600)
-            let applied = MeetingAppliedSpeakerNames.load(from: folder)
+        var candidates = preloaded.compactMap { item -> ScoredMeeting? in
+            let meeting = item.meeting
+            let summary = item.summary
+            let applied = item.appliedNames
             let priorIdentities = meeting.resolvedCalendarParticipantIdentities
                 .filter { !selfIdentity.matches($0) }
             let priorAddresses = Set(priorIdentities.compactMap { $0.emailAddress?.lowercased() })
@@ -1410,6 +1484,7 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
     @Published private(set) var status: Status = .loading
     @Published private(set) var meetingsToday: [CalendarMeetingCandidate] = []
     @Published private(set) var evidence: UpcomingMeetingEvidence?
+    @Published private(set) var evidenceByEventID: [String: UpcomingMeetingEvidence] = [:]
     @Published private(set) var primaryEventID: String?
     @Published private(set) var generatingSignature: String?
     @Published private var generatedBriefs: [String: String] = [:]
@@ -1418,7 +1493,13 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
     private var refreshToken = UUID()
     private var failedSignatures: Set<String> = []
     private var emailCacheKey: String?
-    private var cachedEmailThreads: [UpcomingMeetingEmailThread] = []
+    private var cachedEmailThreads: [String: [UpcomingMeetingEmailThread]] = [:]
+
+    func preparationEvidence(for eventID: String) -> UpcomingMeetingEvidence? {
+        guard let candidate = evidenceByEventID[eventID],
+              candidate.hasPreparationContext else { return nil }
+        return candidate
+    }
 
     func brief(for evidence: UpcomingMeetingEvidence) -> String {
         generatedBriefs[evidence.signature] ?? evidence.fallbackBrief
@@ -1459,21 +1540,22 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
         }
         let recorded = TodayAgenda.recordedEventIDs(
             in: (app.currentMeeting.map { [$0] } ?? []) + app.meetings)
-        let primary = UpcomingMeetingSelector.primary(
-            from: schedule.filter { !recorded.contains($0.externalID) },
-            now: now)
+        let preparable = TodayAgenda.preparableEvents(
+            in: schedule, recordedEventIDs: recorded, now: now)
+        let primary = UpcomingMeetingSelector.primary(from: preparable, now: now)
 
         meetingsToday = schedule
         primaryEventID = primary?.externalID
         status = .ready
-        guard let primary else {
+        guard !preparable.isEmpty else {
             evidence = nil
+            evidenceByEventID = [:]
             generationErrors = [:]
             return
         }
-        if evidence?.event.externalID != primary.externalID {
-            evidence = nil
-        }
+        let preparableIDs = Set(preparable.map(\.externalID))
+        evidenceByEventID = evidenceByEventID.filter { preparableIDs.contains($0.key) }
+        evidence = primary.flatMap { evidenceByEventID[$0.externalID] }
 
         let meetings = app.meetings
         let root = app.storage.rootURL
@@ -1483,11 +1565,12 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
         let selfNames = (configuredName.isEmpty ? [] : [configuredName]) + PeopleDirectory.defaultSelfNames
         let selfAddresses = Set(app.email.accounts.flatMap(\.ownedAddresses))
         let mailbox = app.email.mailbox()
-        let emailKey = "\(primary.externalID)|\(app.email.mailRevision)|\(mailbox != nil)"
+        let emailKey = Self.emailCacheKey(
+            events: preparable, mailRevision: app.email.mailRevision, hasMailbox: mailbox != nil)
         let cachedEmail = emailCacheKey == emailKey ? cachedEmailThreads : nil
-        let compiled = await Task.detached(priority: .utility) {
-            var evidence = UpcomingMeetingPreparationCompiler.compile(
-                event: primary,
+        let compiledByID = await Task.detached(priority: .utility) {
+            var compiled = UpcomingMeetingPreparationCompiler.compileAll(
+                events: preparable,
                 meetings: meetings,
                 storageRoot: root,
                 memory: memory,
@@ -1496,26 +1579,35 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
                 selfNames: selfNames,
                 selfAddresses: selfAddresses)
             if let cachedEmail {
-                evidence.emailThreads = cachedEmail
+                for event in preparable {
+                    compiled[event.externalID]?.emailThreads = cachedEmail[event.externalID] ?? []
+                }
             } else if let mailbox {
-                evidence.emailThreads = EmailMeetingContext.threads(
-                    for: primary, sources: mailbox.sources(), now: now)
+                let sources = mailbox.sources()
+                for event in preparable {
+                    compiled[event.externalID]?.emailThreads = EmailMeetingContext.threads(
+                        for: event, sources: sources, now: now)
+                }
             }
-            return evidence
+            return compiled
         }.value
         guard refreshToken == token, !Task.isCancelled else { return }
         emailCacheKey = emailKey
-        cachedEmailThreads = compiled.emailThreads
+        cachedEmailThreads = compiledByID.mapValues(\.emailThreads)
 
-        evidence = compiled
-        generationErrors = generationErrors.filter { $0.key == compiled.signature }
+        evidenceByEventID = compiledByID
+        let primaryEvidence = primary.flatMap { compiledByID[$0.externalID] }
+        evidence = primaryEvidence
+        let activeSignatures = Set(compiledByID.values.map(\.signature))
+        generationErrors = generationErrors.filter { activeSignatures.contains($0.key) }
 
-        if generatedBriefs[compiled.signature] == nil,
-           compiled.hasPreparationContext,
-           !failedSignatures.contains(compiled.signature),
+        if let primaryEvidence,
+           generatedBriefs[primaryEvidence.signature] == nil,
+           primaryEvidence.hasPreparationContext,
+           !failedSignatures.contains(primaryEvidence.signature),
            UpcomingMeetingLocalGenerationPolicy.shouldGenerateAutomatically(
                 settings: app.settings, storage: app.storage) {
-            await generate(app: app, evidence: compiled)
+            await generate(app: app, evidence: primaryEvidence)
         }
     }
 
@@ -1529,6 +1621,7 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
         }
 
         let signature = evidence.signature
+        let eventID = evidence.event.externalID
         generatingSignature = signature
         generationErrors.removeValue(forKey: signature)
         defer {
@@ -1542,7 +1635,7 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
             let generated = try await UpcomingMeetingBriefGenerator.generate(
                 evidence: evidence, engine: engine)
             try Task.checkCancellation()
-            guard self.evidence?.signature == signature else { return }
+            guard evidenceByEventID[eventID]?.signature == signature else { return }
             generatedBriefs[signature] = generated
             failedSignatures.remove(signature)
             if generatedBriefs.count > 24,
@@ -1552,17 +1645,33 @@ final class UpcomingMeetingPreparationModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            guard self.evidence?.signature == signature else { return }
+            guard evidenceByEventID[eventID]?.signature == signature else { return }
             failedSignatures.insert(signature)
             generationErrors[signature] = "AI brief unavailable; showing saved context."
             lokalbotLog("pre-meeting brief fallback error=\(error.localizedDescription)")
         }
     }
 
+    private static func emailCacheKey(
+        events: [CalendarMeetingCandidate],
+        mailRevision: Int,
+        hasMailbox: Bool
+    ) -> String {
+        let eventKeys = events.map { event in
+            let addresses = event.resolvedParticipantIdentities
+                .compactMap { $0.emailAddress?.lowercased() }
+                .sorted()
+                .joined(separator: ",")
+            return "\(event.externalID):\(event.title):\(addresses)"
+        }.joined(separator: ";")
+        return "\(eventKeys)|\(mailRevision)|\(hasMailbox)"
+    }
+
     private func clear(status: Status) {
         self.status = status
         meetingsToday = []
         evidence = nil
+        evidenceByEventID = [:]
         primaryEventID = nil
         generationErrors = [:]
     }

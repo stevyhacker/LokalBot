@@ -508,6 +508,9 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
             },
             Command::RefreshCalendar => shared.calendar.reload(),
             Command::PrepareMeeting { event, generate } => preparation.prepare(*event, generate),
+            Command::PrepareMeetings { events, primary_id } => {
+                preparation.prepare_schedule(events, primary_id)
+            }
             Command::StopRecording => {
                 live.stop();
                 recording.stop();

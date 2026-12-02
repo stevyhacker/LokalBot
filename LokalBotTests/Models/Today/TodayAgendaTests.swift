@@ -137,6 +137,31 @@ final class TodayAgendaTests: XCTestCase {
                                               recording("B", start: at(9))]), ["underway"])
     }
 
+    func testPreparableEventsIncludeAllActiveAndUpcomingUnrecordedMeetings() {
+        let ended = event("ended", start: now.addingTimeInterval(-7_200), minutes: 30)
+        let recorded = event("recorded", start: now.addingTimeInterval(-600), minutes: 60)
+        let underWay = event("underway", start: now.addingTimeInterval(-600), minutes: 60)
+        let next = event("next", start: now.addingTimeInterval(1_800), minutes: 30)
+        let duplicateNext = event("next", start: now.addingTimeInterval(1_800), minutes: 30)
+        let evening = event("evening", start: now.addingTimeInterval(14_400), minutes: 60)
+
+        let preparable = TodayAgenda.preparableEvents(
+            in: [ended, recorded, underWay, next, duplicateNext, evening],
+            recordedEventIDs: ["recorded"],
+            now: now)
+
+        XCTAssertEqual(preparable.map(\.externalID), ["underway", "next", "evening"])
+
+        let entries = TodayAgenda.entries(
+            recordings: [recording("Standup", start: at(9))],
+            events: [next],
+            liveMeetingID: nil,
+            now: now,
+            calendar: calendar)
+        XCTAssertNil(entries.first?.event)
+        XCTAssertEqual(entries.last?.event?.externalID, "next")
+    }
+
     func testEventStatusFollowsTheClock() {
         let start = now.addingTimeInterval(90 * 60)
         XCTAssertEqual(TodayAgenda.status(of: event("e", start: start), now: now), .upcoming(minutes: 90))

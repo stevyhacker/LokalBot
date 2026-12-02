@@ -155,6 +155,7 @@ struct TodayView: View {
                         rows: TodayAgenda.rows(entries, now: now),
                         count: entries.count,
                         recaps: recaps,
+                        upcomingMeeting: upcomingMeeting,
                         offersCalendar: calendarIsOff)
                         .todayColumn(.leading)
                 }

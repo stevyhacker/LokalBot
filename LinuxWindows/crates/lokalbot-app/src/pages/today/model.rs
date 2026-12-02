@@ -142,6 +142,7 @@ pub(crate) enum EntryStatus {
 pub(super) struct Entry {
     pub id: String,
     pub meeting: Option<Meeting>,
+    pub event_id: Option<String>,
     pub title: String,
     pub start: DateTime<Utc>,
     pub status: EntryStatus,
@@ -198,6 +199,7 @@ pub(super) fn agenda_entries(
         .map(|m| Entry {
             id: format!("recording-{}", m.id),
             meeting: Some((*m).clone()),
+            event_id: None,
             title: m.display_title(),
             start: m.started_at,
             status: if Some(m.id) == live_meeting {
@@ -220,6 +222,7 @@ pub(super) fn agenda_entries(
                 Entry {
                     id: format!("event-{}", e.external_id),
                     meeting: None,
+                    event_id: Some(e.external_id.clone()),
                     title: e.title.clone(),
                     start: e.start,
                     status: event_status(e, now),
@@ -267,6 +270,21 @@ pub(super) fn next_meeting<'a>(
         return None;
     }
     schedule.iter().find(|e| e.external_id == next.external_id)
+}
+
+pub(super) fn preparable_events(
+    schedule: &[CalendarEvent],
+    recorded: &HashSet<String>,
+    now: DateTime<Utc>,
+) -> Vec<CalendarEvent> {
+    let mut seen = HashSet::new();
+    schedule
+        .iter()
+        .filter(|e| {
+            !recorded.contains(&e.external_id) && e.end >= now && seen.insert(e.external_id.clone())
+        })
+        .cloned()
+        .collect()
 }
 
 pub(super) const RECAP_MAXIMUM_CHARACTERS: usize = 220;
@@ -1255,5 +1273,37 @@ mod tests {
             priorities_source("someday", today),
             PrioritiesSource::PreviousWorkday
         );
+    }
+
+    #[test]
+    fn preparable_events_keep_all_active_and_upcoming_unrecorded_meetings() {
+        let now = at(10, 48);
+        let ended = event("ended", at(8, 0));
+        let recorded = event("recorded", at(10, 30));
+        let active = event("active", at(10, 30));
+        let next = event("next", at(11, 30));
+        let duplicate_next = event("next", at(11, 30));
+        let evening = event("evening", at(16, 0));
+        let recorded_ids: HashSet<String> = ["recorded".to_string()].into_iter().collect();
+
+        let preparable = preparable_events(
+            &[
+                ended,
+                recorded,
+                active,
+                next.clone(),
+                duplicate_next,
+                evening,
+            ],
+            &recorded_ids,
+            now,
+        );
+        let ids: Vec<&str> = preparable.iter().map(|e| e.external_id.as_str()).collect();
+        assert_eq!(ids, ["active", "next", "evening"]);
+
+        let standup = recording(1, "Standup", at(9, 0));
+        let entries = agenda_entries(&[&standup], &[next], None, now);
+        assert_eq!(entries[0].event_id, None);
+        assert_eq!(entries[1].event_id.as_deref(), Some("next"));
     }
 }
