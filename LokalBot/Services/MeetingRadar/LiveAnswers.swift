@@ -12,6 +12,8 @@ struct RadarAnswer: Codable, Equatable, Sendable {
         var link: String?
         var meetingID: UUID?
         var time: Double?
+        var snapshotID: Int64?
+        var image: String?
 
         var id: String { "\(kind.rawValue)|\(title)|\(quote)" }
     }
@@ -42,6 +44,11 @@ protocol LiveAnswerEnvironment: AnyObject {
     func places() async -> [LiveAnswerPlace]
     var libraryToolSpecs: [ChatToolSpec] { get }
     func runLibraryTool(_ call: ChatToolCall) async -> LiveAnswerToolOutput
+    func screenCapture(id: Int64) async -> RadarScreenCapture?
+}
+
+extension LiveAnswerEnvironment {
+    func screenCapture(id: Int64) async -> RadarScreenCapture? { nil }
 }
 
 enum LiveAnswerSession {
@@ -248,10 +255,12 @@ enum LiveAnswerSession {
                   let quote = (entry["quote"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   quoteIsIn(quote, text: reference.text) else { continue }
             var source = RadarAnswer.Source(kind: kind, title: reference.title, quote: quote, link: reference.link,
-                                            meetingID: reference.meetingID, time: reference.time)
+                                            meetingID: reference.meetingID, time: reference.time,
+                                            snapshotID: reference.snapshotID)
             if let line = reference.lines.first(where: { quoteIsIn(quote, text: $0.text) }) {
                 source.title = line.title
                 source.link = line.link ?? source.link
+                source.snapshotID = line.snapshotID ?? source.snapshotID
             }
             if !sources.contains(where: { $0.id == source.id }) { sources.append(source) }
         }

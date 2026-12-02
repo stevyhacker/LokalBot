@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "Soma majibu kwa sauti";
 "Allow read-only memory lookups" = "Ruhusu utafutaji wa kumbukumbu wa kusoma tu";
 "Local vision projector" = "Kiprojekta cha kuona cha ndani";
+"Unpin" = "Bandua";
+"Look up" = "Tafuta";
+"Your Think model reads new transcript lines and chosen work sources." = "Modeli yako ya Fikiri husoma mistari mipya ya nakala ya sauti na vyanzo vya kazi ulivyochagua.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Modeli yako ya Fikiri husoma mistari mipya ya nakala ya sauti, vyanzo vya kazi ulivyochagua, na maandishi yanayolingana ya skrini.";
+"Include screen memory in live answers" = "Jumuisha kumbukumbu ya skrini katika majibu ya moja kwa moja";
+"Cloud fast live text (Meta Muse)" = "Maandishi ya haraka ya moja kwa moja ya wingu (Meta Muse)";
+"All live catches (%lld)" = "Yote yaliyonaswa moja kwa moja (%lld)";
+"Checking what you saw on screen…" = "Inakagua ulichokiona kwenye skrini…";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

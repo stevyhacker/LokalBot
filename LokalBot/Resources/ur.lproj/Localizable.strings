@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "جوابات بلند آواز میں پڑھیں";
 "Allow read-only memory lookups" = "صرف پڑھنے کے لیے میموری تلاش کی اجازت دیں";
 "Local vision projector" = "مقامی ویژن پروجیکٹر";
+"Unpin" = "اَن پن کریں";
+"Look up" = "تلاش کریں";
+"Your Think model reads new transcript lines and chosen work sources." = "آپ کا سوچ ماڈل نقل نویسی کی نئی سطریں اور منتخب کردہ کام کے ذرائع پڑھتا ہے۔";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "آپ کا سوچ ماڈل نقل نویسی کی نئی سطریں، منتخب کردہ کام کے ذرائع اور مماثل اسکرین متن پڑھتا ہے۔";
+"Include screen memory in live answers" = "لائیو جوابات میں اسکرین میموری شامل کریں";
+"Cloud fast live text (Meta Muse)" = "کلاؤڈ تیز لائیو متن (Meta Muse)";
+"All live catches (%lld)" = "براہِ راست پکڑے گئے تمام نکات (%lld)";
+"Checking what you saw on screen…" = "آپ نے اسکرین پر جو دیکھا تھا اس کی جانچ ہو رہی ہے…";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

@@ -34,7 +34,7 @@ enum MeetingChatFormat {
         if !keyword.isEmpty {
             lines.append("Keyword matches:")
             for hit in keyword.prefix(8) {
-                let stamp = hit.kind == .segment ? " @ \(Transcript.stamp(hit.start))" : ""
+                let stamp = (hit.kind == .segment || hit.kind == .radar) ? " @ \(Transcript.stamp(hit.start))" : ""
                 let who = hit.speaker.isEmpty ? "" : " (\(hit.speaker))"
                 lines.append("- [\(SessionLookup.shortID(hit.meetingID))] \(title(hit.meetingID))"
                     + "\(stamp) [\(hit.kind.rawValue)]\(who): \(keywordPassage(hit))")
@@ -476,7 +476,9 @@ final class MeetingChatTools: ChatToolRunner {
                                                    semantic: semantic, meetings: meetings)
         let count = keyword.count + semantic.count
         var evidence = ChatEvidence()
-        for hit in keyword.prefix(8) { evidence.addMeeting(hit.meetingID, seconds: hit.kind == .segment ? hit.start : nil) }
+        for hit in keyword.prefix(8) {
+            evidence.addMeeting(hit.meetingID, seconds: (hit.kind == .segment || hit.kind == .radar) ? hit.start : nil)
+        }
         for hit in semantic.prefix(5) { evidence.addMeeting(hit.meetingID, seconds: hit.start > 0 ? hit.start : nil) }
         return ChatToolResult(text: text,
                               summary: "“\(query)” — \(count) match\(count == 1 ? "" : "es")", evidence: evidence)

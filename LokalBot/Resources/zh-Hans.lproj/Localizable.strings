@@ -2696,6 +2696,14 @@
 "Speak replies aloud" = "朗读回复";
 "Allow read-only memory lookups" = "允许只读记忆查询";
 "Local vision projector" = "本地视觉投影器";
+"Unpin" = "取消固定";
+"Look up" = "查找";
+"Your Think model reads new transcript lines and chosen work sources." = "你的思考模型会读取新的转写内容和所选工作来源。";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "你的思考模型会读取新的转写内容、所选工作来源以及匹配的屏幕文字。";
+"Include screen memory in live answers" = "在实时回答中包含屏幕记忆";
+"Cloud fast live text (Meta Muse)" = "云端快速实时文字（Meta Muse）";
+"All live catches (%lld)" = "所有实时捕捉项（%lld）";
+"Checking what you saw on screen…" = "正在查看你之前在屏幕上看到的内容…";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

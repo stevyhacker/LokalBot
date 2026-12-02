@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "উত্তর জোরে পড়ে শোনান";
 "Allow read-only memory lookups" = "শুধু-পঠনযোগ্য মেমোরি অনুসন্ধানের অনুমতি দিন";
 "Local vision projector" = "স্থানীয় ভিশন প্রজেক্টর";
+"Unpin" = "আনপিন করুন";
+"Look up" = "খুঁজে দেখুন";
+"Your Think model reads new transcript lines and chosen work sources." = "আপনার ভাবনা মডেল প্রতিলিপির নতুন লাইন এবং বাছাই করা কাজের উৎসগুলো পড়ে।";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "আপনার ভাবনা মডেল প্রতিলিপির নতুন লাইন, বাছাই করা কাজের উৎস এবং মিলে যাওয়া স্ক্রিনের লেখা পড়ে।";
+"Include screen memory in live answers" = "সরাসরি উত্তরে স্ক্রিন মেমরি অন্তর্ভুক্ত করুন";
+"Cloud fast live text (Meta Muse)" = "ক্লাউড দ্রুত লাইভ টেক্সট (Meta Muse)";
+"All live catches (%lld)" = "সরাসরি ধরা সব আইটেম (%lld)";
+"Checking what you saw on screen…" = "স্ক্রিনে আপনি যা দেখেছিলেন তা পরীক্ষা করা হচ্ছে…";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

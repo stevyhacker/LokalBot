@@ -1412,8 +1412,13 @@ final class AppState: ObservableObject {
         if settings.cotypingEnabled {
             cotyping.meetingRecordingStateChanged(active: active)
         }
-        if meetingRadar.meetingID != nil, meetingRadar.meetingID != recording.currentMeeting?.id {
-            Task { await meetingRadar.finish() }
+        if let radarMeetingID = meetingRadar.meetingID, radarMeetingID != recording.currentMeeting?.id {
+            Task {
+                await meetingRadar.finish()
+                if let finished = self.meetings.first(where: { $0.id == radarMeetingID }) {
+                    self.searchIndex.reindex(finished, storage: self.storage)
+                }
+            }
         }
         if active, let meeting = recording.currentMeeting {
             liveTranscriber.prepare(folder: meeting.folderURL(in: storage))
@@ -3256,7 +3261,7 @@ final class AppState: ObservableObject {
     func openSearchHit(_ hit: SearchIndex.Hit) {
         openMeeting(
             hit.meetingID,
-            seek: hit.kind == .segment ? hit.start : nil)
+            seek: (hit.kind == .segment || hit.kind == .radar) ? hit.start : nil)
     }
 
     func openScreenSnapshot(_ snapshotID: Int64) {

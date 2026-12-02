@@ -1004,7 +1004,6 @@
   "Unknown": "Nepoznato",
   "Unlimited": "Neograničeno",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "Unlimited uklanja praktična ograničenja: jedan sastanak može da se obradi do 6 sati. Na plaćenih API ovo može dovesti do značajnih troškova tokena; na lokalnom modelu može da zadrži ovaj računar zauzetim i vrućim dugo vremena.",
-  "Unpin": "Otkvači",
   "Unused models": "Nekorišćeni modeli",
   "Up": "Gore",
   "Update LokalBot with your package manager, for example {command}.": "Ažurirajte LokalBot preko menadžera paketa, na primer komandom {command}.",

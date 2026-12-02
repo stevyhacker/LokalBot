@@ -1,4 +1,8 @@
 import Combine
+import CoreGraphics
+import CoreText
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 @testable import LokalBot
 
@@ -6,10 +10,25 @@ import XCTest
 private final class StubAnswerEnvironment: LiveAnswerEnvironment {
     var contextItems: [LiveAnswerContext] = []
     var placeList: [LiveAnswerPlace] = []
+    var specs: [ChatToolSpec] = []
+    var toolOutputs: [String: LiveAnswerToolOutput] = [:]
+    var captures: [Int64: RadarScreenCapture] = [:]
     func context(for question: String, meeting: LiveAnswerMeeting) async -> [LiveAnswerContext] { contextItems }
     func places() async -> [LiveAnswerPlace] { placeList }
-    var libraryToolSpecs: [ChatToolSpec] { [] }
-    func runLibraryTool(_ call: ChatToolCall) async -> LiveAnswerToolOutput { .message("none") }
+    var libraryToolSpecs: [ChatToolSpec] { specs }
+    func runLibraryTool(_ call: ChatToolCall) async -> LiveAnswerToolOutput {
+        toolOutputs[call.name] ?? .message("none")
+    }
+    func screenCapture(id: Int64) async -> RadarScreenCapture? { captures[id] }
+}
+
+@MainActor
+private final class CountingScreenSource: RadarScreenSource {
+    var calls = 0
+    func captures(for question: String, before: Date, limit: Int) async -> [RadarScreenCapture] {
+        calls += 1
+        return []
+    }
 }
 
 @MainActor
@@ -352,5 +371,151 @@ final class LiveAnswersTests: XCTestCase {
         XCTAssertEqual(radar.items.count, 2)
         XCTAssertEqual(radar.spotlightID, questionID, "a fresh answer stays in the spotlight over the next commitment")
         await radar.finish()
+    }
+
+    func testScreenLinesParserExtractsSnapshotIDAndWindowTitle() {
+        let output = """
+        Screen-text matches (from on-device screen captures):
+        - [screen:42] [Safari · Growth dashboard] Oct 29, 2026: Trial to paid, September 4.1%
+        - [screen:77] [Notion] Oct 28, 2026: Launch Monday, November 3
+        """
+        let lines = AppLiveAnswerEnvironment.screenLines(from: output)
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertEqual(lines[0].snapshotID, 42)
+        XCTAssertEqual(lines[0].title, "Safari · Growth dashboard")
+        XCTAssertEqual(lines[1].snapshotID, 77)
+        XCTAssertEqual(lines[1].title, "Notion")
+    }
+
+    @MainActor
+    func testUnifiedPipelineRunsOnlyLiveAnswersAndAttachesScreenThumbnail() async throws {
+        var settings = AppSettings()
+        settings.liveRadarEnabled = true
+        settings.liveAnswersEnabled = true
+        settings.museScreenAnswersEnabled = true
+
+        let image = try makeScreenDashboardPNG()
+        let screenText = "- [screen:42] [Safari · Growth dashboard] Oct 29, 2026: Trial to paid, September 4.1%"
+        let environment = StubAnswerEnvironment()
+        environment.specs = MeetingChatTools.baseSpecs.filter { $0.name == "search_screen" }
+        environment.toolOutputs["search_screen"] = LiveAnswerToolOutput(
+            text: screenText, kind: .screen, title: "What you saw on screen",
+            lines: AppLiveAnswerEnvironment.screenLines(from: screenText), snapshotID: 42)
+        environment.captures[42] = RadarScreenCapture(
+            snapshotID: 42, capturedAt: Date(), app: "Safari", windowTitle: "Growth dashboard",
+            imageData: { image })
+
+        let separateScreenSource = CountingScreenSource()
+        let feed = StillFeed()
+        var answerTurn = 0
+        let radar = MeetingRadar(
+            transcriber: feed, evidenceSource: NoEvidence(), screenSource: separateScreenSource,
+            answerEnvironment: environment,
+            answerCall: { _, _, _ in
+                answerTurn += 1
+                if answerTurn == 1 {
+                    return toolReply("search_screen", ["query": "trial to paid conversion"])
+                }
+                return toolReply("answer", [
+                    "text": "4.1% in September.",
+                    "sources": [["id": "R1", "quote": "Trial to paid, September 4.1%"]],
+                ], id: "call_2")
+            },
+            settings: { settings },
+            call: { _, _, _ in
+                let items: [[String: String]] = [["kind": "question", "text": "What was trial-to-paid conversion?",
+                                                  "owner": "", "due": "", "line": "L1",
+                                                  "quote": "What was trial-to-paid conversion?", "evidence": ""]]
+                let content = (try? JSONSerialization.data(withJSONObject: ["items": items, "answered": [String]()]))
+                    .map { String(decoding: $0, as: UTF8.self) } ?? ""
+                return MuseChatClient.Reply(content: content, toolCalls: [], usage: .init(), finishReason: "stop")
+            },
+            availability: { _ in nil },
+            timing: .init(minimumInterval: .seconds(60), turnInterval: .milliseconds(1), idlePoll: .milliseconds(5)))
+
+        radar.start(meeting: Meeting(id: UUID(), title: "Sync", appName: "Meet", startedAt: Date(), relativePath: "m"),
+                    folder: folder)
+        feed.subject.send([.init(time: 4, speaker: "them", text: "What was trial-to-paid conversion?")])
+        let deadline = Date().addingTimeInterval(10)
+        while radar.items.first?.answer == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        await radar.finish()
+
+        XCTAssertEqual(separateScreenSource.calls, 0, "live answers handles screen search in one loop without racing screen answers")
+        XCTAssertNil(radar.items.first?.screenAnswer)
+        let source = try XCTUnwrap(radar.items.first?.answer?.sources.first)
+        XCTAssertEqual(source.kind, .screen)
+        XCTAssertEqual(source.snapshotID, 42)
+        XCTAssertEqual(source.title, "Safari · Growth dashboard")
+        let cropPath = try XCTUnwrap(source.image)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent(cropPath).path))
+    }
+
+    @MainActor
+    func testManualLookupAnswersAnUnansweredQuestionOnDemand() async throws {
+        var settings = AppSettings()
+        settings.liveRadarEnabled = true
+        settings.liveAnswersEnabled = true
+        let environment = StubAnswerEnvironment()
+        environment.contextItems = [LiveAnswerContext(kind: .project, title: "Pricing",
+                                                      text: "Team plan is $12 per seat.")]
+        let feed = StillFeed()
+        var attempts = 0
+        let radar = MeetingRadar(
+            transcriber: feed, evidenceSource: NoEvidence(), answerEnvironment: environment,
+            answerCall: { _, _, _ in
+                attempts += 1
+                if attempts == 1 {
+                    return toolReply("no_answer", ["reason": "not ready"])
+                }
+                return toolReply("answer", [
+                    "text": "$12 per seat.",
+                    "sources": [["id": "C1", "quote": "Team plan is $12 per seat."]],
+                ], id: "call_2")
+            },
+            settings: { settings },
+            call: { _, _, _ in
+                let items: [[String: String]] = [["kind": "question", "text": "What is the Team plan price?",
+                                                  "owner": "", "due": "", "line": "L1",
+                                                  "quote": "What is the Team plan price?", "evidence": ""]]
+                let content = (try? JSONSerialization.data(withJSONObject: ["items": items, "answered": [String]()]))
+                    .map { String(decoding: $0, as: UTF8.self) } ?? ""
+                return MuseChatClient.Reply(content: content, toolCalls: [], usage: .init(), finishReason: "stop")
+            },
+            availability: { _ in nil },
+            timing: .init(minimumInterval: .seconds(60), turnInterval: .milliseconds(1), idlePoll: .milliseconds(5)))
+
+        radar.start(meeting: Meeting(id: UUID(), title: "Sync", appName: "Meet", startedAt: Date(), relativePath: "m"),
+                    folder: folder)
+        feed.subject.send([.init(time: 4, speaker: "them", text: "What is the Team plan price?")])
+        var deadline = Date().addingTimeInterval(5)
+        while attempts < 1 || radar.isLookingUp("r1"), Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(radar.items.first?.answer)
+
+        let questionID = try XCTUnwrap(radar.items.first?.id)
+        radar.lookupAnswer(for: questionID)
+        deadline = Date().addingTimeInterval(5)
+        while radar.items.first?.answer == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(radar.items.first?.answer?.text, "$12 per seat.")
+        await radar.finish()
+    }
+
+    private func makeScreenDashboardPNG() throws -> Data {
+        let width = 1_200, height = 500
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateWithName("Helvetica" as CFString, 32, nil)
+        let line = CTLineCreateWithAttributedString(
+            NSAttributedString(string: "Trial to paid, September 4.1%", attributes: [.font: font]))
+        context.textPosition = CGPoint(x: 60, y: 240)
+        CTLineDraw(line, context)
+        let image = try XCTUnwrap(context.makeImage())
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 }

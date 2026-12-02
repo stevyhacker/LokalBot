@@ -1004,7 +1004,6 @@
   "Unknown": "తెలియదు",
   "Unlimited": "అపరిమిత",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "అన్‌లిమిటెడ్ ప్రాక్టికల్ క్యాప్‌లను తొలగిస్తుంది: ఒకే మీటింగ్ గరిష్టంగా 6 గంటల వరకు ప్రాసెస్ చేయగలదు. చెల్లించిన APIలో ఇది గణనీయమైన టోకెన్ ఖర్చులను పెంచుతుంది; స్థానిక మోడల్‌లో ఇది చాలా కాలం పాటు ఈ PCని బిజీగా మరియు వేడిగా ఉంచుతుంది.",
-  "Unpin": "అన్‌పిన్",
   "Unused models": "వాడని మోడళ్లు",
   "Up": "పైకి",
   "Update LokalBot with your package manager, for example {command}.": "మీ ప్యాకేజీ మేనేజర్‌తో LokalBotను అప్‌డేట్ చేయండి, ఉదాహరణకు {command}తో.",

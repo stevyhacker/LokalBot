@@ -1004,7 +1004,6 @@
   "Unknown": "অজানা",
   "Unlimited": "আনলিমিটেড",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "আনলিমিটেড ব্যবহারিক ক্যাপগুলি সরিয়ে দেয়: একটি একক মিটিং 6 ঘন্টা পর্যন্ত প্রক্রিয়া করতে পারে। একটি প্রদত্ত API এ এটি উল্লেখযোগ্য টোকেন খরচ চালাতে পারে; একটি স্থানীয় মডেলে এটি এই পিসিকে দীর্ঘ সময়ের জন্য ব্যস্ত এবং গরম রাখতে পারে।",
-  "Unpin": "আনপিন করুন",
   "Unused models": "ব্যবহার না হওয়া মডেল",
   "Up": "উপরে",
   "Update LokalBot with your package manager, for example {command}.": "আপনার প্যাকেজ ম্যানেজার দিয়ে LokalBot আপডেট করুন, যেমন {command} দিয়ে।",

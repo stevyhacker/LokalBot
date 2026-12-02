@@ -2,19 +2,18 @@ import SwiftUI
 
 struct LiveRadarSettingsSection: View {
     @EnvironmentObject var app: AppState
+    @State private var showCloudLiveText = false
 
     static let radarHelp = "Live Radar catches commitments, decisions, open questions, and conflicts with earlier "
         + "meetings while you record. It starts only when you press Start Radar. Your Think model (Settings → Models) "
         + "then reads new live transcript lines, the meeting title, invited names, and passages from your earlier "
         + "meetings that local search found. With a Think model on this Mac, none of that leaves it. Audio stays on "
-        + "this Mac unless you turn on fast live text, and voices and calendar email addresses always do."
+        + "this Mac unless you turn on cloud fast live text, and voices and calendar email addresses always do."
 
     static let liveAnswersHelp = "When Live Radar catches a question or a problem, your Think model looks for the "
         + "answer in your work: first what LokalBot remembers (your projects and where they stand, your open actions, "
-        + "what you told it about yourself), then your meetings, what you saw on screen, and the folders below. It is "
-        + "given the question, the last few lines, what LokalBot remembers that bears on it, and the parts of "
-        + "meetings, screen text, documents, and code it reads. An answer is shown only when its sources contain the "
-        + "words it quotes."
+        + "what you told it about yourself), then your meetings and the folders below (plus screen memory when the "
+        + "switch below is on). An answer is shown only when its sources contain the words it quotes."
 
     static let foldersHelp = "Documents, sheets, and PDFs in these folders can be read. In a git repository it also "
         + "reads tracked code, recent commits, and pull requests and issues through the GitHub CLI. Hidden files, "
@@ -26,10 +25,14 @@ struct LiveRadarSettingsSection: View {
     static let captureHelp = "Others in the call don't see the panel when you share your screen. Turn this off to "
         + "include it in a screen recording."
 
-    static let screenAnswersHelp = "When Live Radar catches a question, LokalBot searches your screen memory on this "
-        + "Mac for captures that mention it, crops each to the rows that do, and gives your Think model the text of up "
-        + "to three crops with their app, window title, and time. An answer is shown only when its quote is in the "
-        + "crop's own text. Screenshots and the search stay on this Mac."
+    static let screenAnswersHelp = "Lets Live Radar search your screen memory on this Mac and crop matching captures "
+        + "to the relevant rows for a thumbnail. When live work answers are also on, screen search runs inside the "
+        + "same lookup; otherwise it checks screen captures directly. Only the matched text is given to your Think "
+        + "model, and screenshots stay on this Mac."
+
+    private static let cloudSettingIDs: Set<String> = [
+        "settings.metaMuseApproval", "settings.museLiveTextEnabled", "settings.metaModelAPIKey",
+    ]
 
     var body: some View {
         Section {
@@ -38,13 +41,6 @@ struct LiveRadarSettingsSection: View {
             }
             .accessibilityIdentifier("settings.liveRadar.enabled")
             .settingTarget("settings.liveRadarEnabled", selected: app.focusedSettingID)
-
-            Toggle(isOn: $app.settings.museScreenAnswersEnabled) {
-                SettingsLabel("Answer meeting questions from your screen", help: Self.screenAnswersHelp)
-            }
-            .disabled(!app.settings.liveRadarEnabled)
-            .accessibilityIdentifier("settings.liveRadar.screenAnswers")
-            .settingTarget("settings.museScreenAnswersEnabled", selected: app.focusedSettingID)
 
             Toggle(isOn: $app.settings.liveAnswersEnabled) {
                 SettingsLabel("Answer questions from your work during calls", help: Self.liveAnswersHelp)
@@ -62,6 +58,13 @@ struct LiveRadarSettingsSection: View {
                 .settingTarget("settings.liveAnswerFolders", selected: app.focusedSettingID)
             }
 
+            Toggle(isOn: $app.settings.museScreenAnswersEnabled) {
+                SettingsLabel("Include screen memory in live answers", help: Self.screenAnswersHelp)
+            }
+            .disabled(!app.settings.liveRadarEnabled)
+            .accessibilityIdentifier("settings.liveRadar.screenAnswers")
+            .settingTarget("settings.museScreenAnswersEnabled", selected: app.focusedSettingID)
+
             Toggle(isOn: $app.settings.liveRadarPanelEnabled) {
                 SettingsLabel("Show the floating Live Radar panel during meetings", help: Self.panelHelp)
             }
@@ -74,8 +77,36 @@ struct LiveRadarSettingsSection: View {
             }
             .disabled(!app.settings.liveRadarEnabled || !app.settings.liveRadarPanelEnabled)
             .settingTarget("settings.liveRadarPanelHiddenFromCapture", selected: app.focusedSettingID)
+
+            if app.settings.liveRadarEnabled, !app.settings.turnByTurnLiveTextEnabled, !app.settings.museLiveTextEnabled {
+                HStack(alignment: .center, spacing: 8) {
+                    SettingsHelp("Turn-by-turn live text cuts Live Radar delay from about 20 s to a few seconds locally.")
+                    Spacer(minLength: 8)
+                    Button("Turn On") { app.settings.turnByTurnLiveTextEnabled = true }
+                        .controlSize(.small)
+                }
+            }
+
+            if app.settings.liveRadarEnabled, app.settings.summarizerBackend == .builtIn {
+                SettingsHelp("Live Radar uses your Think model. On a small built-in model, live passes and multi-step work lookups can lag behind fast calls.")
+            }
+
+            DisclosureGroup("Cloud fast live text (Meta Muse)", isExpanded: $showCloudLiveText) {
+                MetaMuseSettingsControls()
+            }
         } header: {
             Text("Live Radar")
+        }
+        .onAppear { syncCloudDisclosure() }
+        .onChange(of: app.focusedSettingID) { syncCloudDisclosure() }
+        .onChange(of: app.settings.museLiveTextEnabled) {
+            if app.settings.museLiveTextEnabled { showCloudLiveText = true }
+        }
+    }
+
+    private func syncCloudDisclosure() {
+        if app.settings.museLiveTextEnabled || Self.cloudSettingIDs.contains(app.focusedSettingID ?? "") {
+            showCloudLiveText = true
         }
     }
 }

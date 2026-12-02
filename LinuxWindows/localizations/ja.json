@@ -1004,7 +1004,6 @@
   "Unknown": "不明",
   "Unlimited": "無制限",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "Unlimited では実質的な上限がなくなりました。1 回の会議は最大 6 時間処理できます。有料の API では、トークンのコストが大幅に上昇する可能性があります。ローカル モデルでは、この PC が長時間にわたってビジーで高温になる可能性があります。",
-  "Unpin": "固定を解除する",
   "Unused models": "未使用のモデル",
   "Up": "アップ",
   "Update LokalBot with your package manager, for example {command}.": "パッケージマネージャーで LokalBot を更新してください（例: {command}）。",

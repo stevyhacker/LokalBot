@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "Read answers out loud";
 "Allow read-only memory lookups" = "Allow read-only memory search";
 "Local vision projector" = "Local vision projector";
+"Unpin" = "Unpin";
+"Look up" = "Check am";
+"Your Think model reads new transcript lines and chosen work sources." = "Your Think model dey read new transcript lines and the work sources wey you pick.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Your Think model dey read new transcript lines, the work sources wey you pick, and matching screen text.";
+"Include screen memory in live answers" = "Add screen memory inside live answers";
+"Cloud fast live text (Meta Muse)" = "Cloud fast live text (Meta Muse)";
+"All live catches (%lld)" = "All wetin live radar catch (%lld)";
+"Checking what you saw on screen…" = "Dey check wetin you see for screen…";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

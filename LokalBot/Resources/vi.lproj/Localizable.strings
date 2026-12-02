@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "Đọc to câu trả lời";
 "Allow read-only memory lookups" = "Cho phép tra cứu bộ nhớ chỉ đọc";
 "Local vision projector" = "Bộ chiếu thị giác cục bộ";
+"Unpin" = "Bỏ ghim";
+"Look up" = "Tra cứu";
+"Your Think model reads new transcript lines and chosen work sources." = "Mô hình Suy nghĩ của bạn đọc các dòng chép lời mới và các nguồn công việc đã chọn.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Mô hình Suy nghĩ của bạn đọc các dòng chép lời mới, các nguồn công việc đã chọn và văn bản màn hình khớp.";
+"Include screen memory in live answers" = "Bao gồm bộ nhớ màn hình trong câu trả lời trực tiếp";
+"Cloud fast live text (Meta Muse)" = "Văn bản trực tiếp nhanh trên đám mây (Meta Muse)";
+"All live catches (%lld)" = "Tất cả mục bắt được trực tiếp (%lld)";
+"Checking what you saw on screen…" = "Đang kiểm tra những gì bạn đã thấy trên màn hình…";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

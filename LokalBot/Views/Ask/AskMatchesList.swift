@@ -101,6 +101,14 @@ struct AskMatchesList: View {
         case .summary: Text("Summary")
         case .notes: Text("Your notes")
         case .outcome: Text("Outcome")
+        case .radar:
+            HStack(spacing: 4) {
+                Text("Live Radar")
+                if hit.start > 0 {
+                    Text(verbatim: "·")
+                    AskTimeStamp(seconds: hit.start)
+                }
+            }
         }
     }
 

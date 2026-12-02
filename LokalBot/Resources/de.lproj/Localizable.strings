@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "Antworten vorlesen";
 "Allow read-only memory lookups" = "Schreibgeschützte Speicherabfragen erlauben";
 "Local vision projector" = "Lokaler Vision-Projektor";
+"Unpin" = "Lösen";
+"Look up" = "Nachschlagen";
+"Your Think model reads new transcript lines and chosen work sources." = "Dein Modell für Denken liest neue Transkriptzeilen und ausgewählte Arbeitsquellen.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Dein Modell für Denken liest neue Transkriptzeilen, ausgewählte Arbeitsquellen und passenden Bildschirmtext.";
+"Include screen memory in live answers" = "Bildschirmverlauf in Live-Antworten einbeziehen";
+"Cloud fast live text (Meta Muse)" = "Schneller Cloud-Live-Text (Meta Muse)";
+"All live catches (%lld)" = "Alle Live-Funde (%lld)";
+"Checking what you saw on screen…" = "Prüfe, was auf deinem Bildschirm zu sehen war…";
 "In review" = "In Prüfung";
 "In review · %lld" = "In Prüfung · %lld";
 "Send to Review Desk" = "An Review Desk senden";

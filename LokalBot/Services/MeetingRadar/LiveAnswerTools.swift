@@ -55,6 +55,7 @@ struct LiveAnswerLine: Sendable {
     var text: String
     var title: String
     var link: String?
+    var snapshotID: Int64?
 }
 
 struct LiveAnswerToolOutput: Sendable {
@@ -65,6 +66,7 @@ struct LiveAnswerToolOutput: Sendable {
     var lines: [LiveAnswerLine] = []
     var meetingID: UUID?
     var time: Double?
+    var snapshotID: Int64?
 
     static func message(_ text: String) -> LiveAnswerToolOutput {
         LiveAnswerToolOutput(text: text, kind: nil)

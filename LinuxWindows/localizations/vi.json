@@ -1004,7 +1004,6 @@
   "Unknown": "Không xác định",
   "Unlimited": "Không giới hạn",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "Không giới hạn loại bỏ giới hạn thực tế: một cuộc họp có thể xử lý tối đa 6 giờ. Với API trả phí, điều này có thể làm tăng chi phí mã thông báo đáng kể; trên mô hình cục bộ, nó có thể khiến PC này bận và nóng trong thời gian dài.",
-  "Unpin": "Bỏ ghim",
   "Unused models": "Mô hình chưa dùng",
   "Up": "Lên",
   "Update LokalBot with your package manager, for example {command}.": "Hãy cập nhật LokalBot bằng trình quản lý gói, ví dụ {command}.",

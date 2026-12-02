@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "Čitaj odgovore naglas";
 "Allow read-only memory lookups" = "Dozvoli pretragu memorije samo za čitanje";
 "Local vision projector" = "Lokalni vizuelni projektor";
+"Unpin" = "Otkači";
+"Look up" = "Potraži";
+"Your Think model reads new transcript lines and chosen work sources." = "Vaš model za Razmišljanje čita nove redove transkripta i izabrane izvore rada.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "Vaš model za Razmišljanje čita nove redove transkripta, izabrane izvore rada i odgovarajući tekst sa ekrana.";
+"Include screen memory in live answers" = "Uključi memoriju ekrana u odgovore uživo";
+"Cloud fast live text (Meta Muse)" = "Brzi tekst uživo u oblaku (Meta Muse)";
+"All live catches (%lld)" = "Sve uhvaćeno uživo (%lld)";
+"Checking what you saw on screen…" = "Proveravam šta ste videli na ekranu…";
 "In review" = "Na pregledu";
 "In review · %lld" = "Na pregledu · %lld";
 "Send to Review Desk" = "Pošalji u Review Desk";

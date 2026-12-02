@@ -2697,6 +2697,14 @@
 "Speak replies aloud" = "응답을 소리 내어 읽기";
 "Allow read-only memory lookups" = "읽기 전용 메모리 조회 허용";
 "Local vision projector" = "로컬 비전 프로젝터";
+"Unpin" = "고정 해제";
+"Look up" = "찾아보기";
+"Your Think model reads new transcript lines and chosen work sources." = "사고 기능 모델은 새 전사문 줄과 선택한 작업 소스를 읽습니다.";
+"Your Think model reads new transcript lines, chosen work sources, and matching screen text." = "사고 기능 모델은 새 전사문 줄, 선택한 작업 소스, 일치하는 화면 텍스트를 읽습니다.";
+"Include screen memory in live answers" = "실시간 답변에 화면 메모리 포함";
+"Cloud fast live text (Meta Muse)" = "클라우드 빠른 실시간 텍스트 (Meta Muse)";
+"All live catches (%lld)" = "실시간 포착 항목 전체 (%lld)";
+"Checking what you saw on screen…" = "화면에서 본 내용을 확인하는 중…";
 "In review" = "In review";
 "In review · %lld" = "In review · %lld";
 "Send to Review Desk" = "Send to Review Desk";

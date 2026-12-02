@@ -1004,7 +1004,6 @@
   "Unknown": "Tidak diketahui",
   "Unlimited": "Tidak terbatas",
   "Unlimited removes practical caps: a single meeting can process for up to 6 hours. On a paid API this can run up significant token costs; on a local model it can keep this PC busy and hot for a long time.": "Tidak terbatas menghilangkan batasan praktis: satu rapat dapat diproses hingga 6 jam. Pada API berbayar, hal ini dapat menimbulkan biaya token yang signifikan; pada model lokal dapat membuat PC ini sibuk dan panas dalam waktu yang lama.",
-  "Unpin": "Lepas sematan",
   "Unused models": "Model tidak terpakai",
   "Up": "Naik",
   "Update LokalBot with your package manager, for example {command}.": "Perbarui LokalBot dengan pengelola paket Anda, misalnya {command}.",

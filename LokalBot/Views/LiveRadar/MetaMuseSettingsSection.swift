@@ -1,6 +1,19 @@
 import SwiftUI
 
 struct MetaMuseSettingsSection: View {
+    static let approvalHelp = MetaMuseSettingsControls.approvalHelp
+    static let liveTextHelp = MetaMuseSettingsControls.liveTextHelp
+
+    var body: some View {
+        Section {
+            MetaMuseSettingsControls()
+        } header: {
+            Text("Meta Muse")
+        }
+    }
+}
+
+struct MetaMuseSettingsControls: View {
     @EnvironmentObject var app: AppState
     @State private var keyDraft = ""
     @State private var savedKey = ""
@@ -13,13 +26,13 @@ struct MetaMuseSettingsSection: View {
 
     static let liveTextHelp = "While the live transcript preview runs, streams the microphone and call audio to "
         + "\(MuseLiveText.displayName), which returns each turn's text about a second after it ends. Without it, the "
-        + "preview transcribes 12-second chunks on this Mac. Who said what still comes from your microphone and the "
+        + "preview transcribes on this Mac. Who said what still comes from your microphone and the "
         + "call track, never from Muse. Costs about $0.36 per meeting hour for the two tracks."
 
     private var origin: String { InferenceEndpointPolicy.origin(for: MetaModelAPI.baseURL) ?? MetaModelAPI.origin }
 
     var body: some View {
-        Section {
+        Group {
             Toggle(isOn: approval) {
                 SettingsLabel("Allow sending meeting audio to \(origin)", help: Self.approvalHelp)
             }
@@ -37,8 +50,6 @@ struct MetaMuseSettingsSection: View {
                 .settingTarget("settings.metaModelAPIKey", selected: app.focusedSettingID)
 
             SettingsHelp("Meta's terms for your Model API account apply. Content sent while you use free credits may be used to improve Meta's products, so record only people who agreed.")
-        } header: {
-            Text("Meta Muse")
         }
         .onAppear {
             savedKey = app.settings.metaModelAPIKey

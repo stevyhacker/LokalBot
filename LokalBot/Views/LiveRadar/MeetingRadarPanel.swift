@@ -8,6 +8,9 @@ struct MeetingRadarPanel: View {
     private var isThisMeeting: Bool { radar.meetingID == meeting.id }
     private var items: [RadarItem] { isThisMeeting ? radar.items : [] }
     private var unavailableReason: String? { MeetingRadar.unavailableReason(app.settings) }
+    private var canLookupAnswers: Bool {
+        isThisMeeting && (app.settings.liveAnswersEnabled || app.settings.museScreenAnswersEnabled)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -34,7 +37,9 @@ struct MeetingRadarPanel: View {
             if items.isEmpty {
                 emptyState
             } else {
-                RadarItemList(items: items, folder: meeting.folderURL(in: app.storage),
+                RadarItemList(items: items,
+                              lookupAnswer: canLookupAnswers ? { radar.lookupAnswer(for: $0.id) } : nil,
+                              folder: meeting.folderURL(in: app.storage),
                               steps: isThisMeeting ? radar.answerSteps : [:])
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -102,8 +107,13 @@ struct MeetingRadarPanel: View {
                     .frame(maxWidth: 520)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 4) {
-                    option("Fast live text with Muse Voice Transcribe", on: app.settings.museLiveTextEnabled)
-                    option("Answer meeting questions from your screen", on: app.settings.museScreenAnswersEnabled)
+                    if app.settings.museLiveTextEnabled {
+                        option("Fast live text with Muse Voice Transcribe", on: true)
+                    } else {
+                        option("Turn-by-turn live text", on: app.settings.turnByTurnLiveTextEnabled)
+                    }
+                    option("Answer questions from your work during calls", on: app.settings.liveAnswersEnabled)
+                    option("Include screen memory in live answers", on: app.settings.museScreenAnswersEnabled)
                 }
             }
         }
@@ -120,9 +130,15 @@ struct MeetingRadarPanel: View {
     }
 
     private var footnote: Text {
-        let sent: Text = app.settings.museScreenAnswersEnabled
-            ? Text("Your Think model reads new transcript lines as text and the text of screen captures that answer a question.")
-            : Text("Your Think model reads new transcript lines as text.")
+        let sent: Text = if app.settings.liveAnswersEnabled && app.settings.museScreenAnswersEnabled {
+            Text("Your Think model reads new transcript lines, chosen work sources, and matching screen text.")
+        } else if app.settings.liveAnswersEnabled {
+            Text("Your Think model reads new transcript lines and chosen work sources.")
+        } else if app.settings.museScreenAnswersEnabled {
+            Text("Your Think model reads new transcript lines as text and the text of screen captures that answer a question.")
+        } else {
+            Text("Your Think model reads new transcript lines as text.")
+        }
         let audio: Text = app.settings.museLiveTextEnabled
             ? Text("Speakers stay on this Mac; fast live text streams audio.")
             : Text("Audio and speakers stay on this Mac.")
@@ -194,6 +210,7 @@ struct RadarItemList: View {
     var emptyMessage: LocalizedStringKey = "Nothing caught."
     var followThrough: ((RadarItem) -> Void)?
     var openSource: ((RadarItem) -> Void)?
+    var lookupAnswer: ((RadarItem) -> Void)?
     var folder: URL?
     var steps: [String: String] = [:]
     var scrolls = true
@@ -259,7 +276,7 @@ struct RadarItemList: View {
 
     private func card(_ item: RadarItem, prominent: Bool) -> some View {
         RadarCard(item: item, folder: folder, prominent: prominent, step: steps[item.id],
-                  openSource: openSource, followThrough: followThrough)
+                  openSource: openSource, followThrough: followThrough, lookupAnswer: lookupAnswer)
     }
 }
 
@@ -273,6 +290,7 @@ struct RadarCard: View {
     var step: String?
     var openSource: ((RadarItem) -> Void)?
     var followThrough: ((RadarItem) -> Void)?
+    var lookupAnswer: ((RadarItem) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -309,7 +327,8 @@ struct RadarCard: View {
                 earlierPassage(earlier)
             }
             if let answer = item.answer {
-                RadarLiveAnswerView(answer: answer)
+                RadarLiveAnswerView(answer: answer, folder: folder, allowsEnlarge: allowsEnlarge,
+                                    imageHeight: prominent && allowsEnlarge ? 220 : 120)
             } else if let step {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
@@ -323,6 +342,13 @@ struct RadarCard: View {
             if let answer = item.screenAnswer {
                 RadarScreenAnswerView(answer: answer, folder: folder, allowsEnlarge: allowsEnlarge,
                                       imageHeight: prominent && allowsEnlarge ? 220 : 120)
+            }
+            if let lookupAnswer, item.kind == .question, !item.answered,
+               item.answer == nil, item.screenAnswer == nil, step == nil {
+                Button("Look up") { lookupAnswer(item) }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("radar.lookup.\(item.id)")
             }
             if let followThrough, item.isUserCommitment {
                 Button("Follow Through…") { followThrough(item) }
@@ -455,6 +481,9 @@ struct RadarScreenAnswerView: View {
 struct RadarLiveAnswerView: View {
     @EnvironmentObject var app: AppState
     let answer: RadarAnswer
+    var folder: URL?
+    var allowsEnlarge = true
+    var imageHeight: CGFloat = 140
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -465,9 +494,17 @@ struct RadarLiveAnswerView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             ForEach(answer.sources) { source in
-                Button { open(source) } label: { row(source) }
-                    .buttonStyle(.plain)
-                    .disabled(source.meetingID == nil && source.link == nil)
+                VStack(alignment: .leading, spacing: 6) {
+                    Button { open(source) } label: { row(source) }
+                        .buttonStyle(.plain)
+                        .disabled(source.meetingID == nil && source.link == nil && source.snapshotID == nil)
+                    if let imagePath = source.image, let folder {
+                        RadarCropThumbnailView(
+                            imagePath: imagePath, folder: folder, quote: source.quote,
+                            sourceLabel: source.title, snapshotID: source.snapshotID,
+                            allowsEnlarge: allowsEnlarge, imageHeight: imageHeight)
+                    }
+                }
             }
             if !answer.steps.isEmpty {
                 Text(verbatim: answer.steps.joined(separator: " → ") + String(format: " · %.0f s", answer.seconds))
@@ -505,6 +542,8 @@ struct RadarLiveAnswerView: View {
     private func open(_ source: RadarAnswer.Source) {
         if let meetingID = source.meetingID {
             app.openMeeting(meetingID, seek: source.time)
+        } else if let snapshotID = source.snapshotID {
+            app.openScreenSnapshot(snapshotID)
         } else if let link = source.link, let url = URL(string: link) {
             NSWorkspace.shared.open(url)
         }
@@ -522,6 +561,68 @@ struct RadarLiveAnswerView: View {
         case .commit: "point.topleft.down.to.point.bottomright.curvepath"
         case .pullRequest: "arrow.triangle.pull"
         case .issue: "exclamationmark.circle"
+        }
+    }
+}
+
+private struct RadarCropThumbnailView: View {
+    @EnvironmentObject var app: AppState
+    let imagePath: String
+    let folder: URL
+    let quote: String
+    let sourceLabel: String
+    let snapshotID: Int64?
+    var allowsEnlarge = true
+    var imageHeight: CGFloat = 140
+    @State private var image: NSImage?
+    @State private var enlarged = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Button {
+                    if allowsEnlarge {
+                        enlarged = true
+                    } else if let snapshotID {
+                        app.openScreenSnapshot(snapshotID)
+                    }
+                } label: {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: imageHeight, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("Screen capture: \(quote)"))
+                .accessibilityIdentifier("radar.answer.screenImage")
+                .popover(isPresented: $enlarged) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 760, maxHeight: 520)
+                        HStack {
+                            Text(verbatim: sourceLabel).font(.scaled(.caption)).foregroundStyle(.secondary)
+                            Spacer()
+                            if let snapshotID {
+                                Button("Open Capture") {
+                                    enlarged = false
+                                    app.openScreenSnapshot(snapshotID)
+                                }
+                                .help("Open this capture in screen memory")
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+        }
+        .task(id: imagePath) {
+            let url = folder.appendingPathComponent(imagePath)
+            let data = await Task.detached { try? Data(contentsOf: url) }.value
+            image = data.flatMap(NSImage.init(data:))
         }
     }
 }

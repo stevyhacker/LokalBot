@@ -5,14 +5,15 @@ final class SearchIndex {
 
     private static let documentRowsMigration = "search-document-rows-v1"
     private static let notesOutcomesMigration = "search-notes-outcomes-v1"
+    private static let radarFindingsMigration = "search-radar-findings-v1"
 
     static let sourceFileNames = [
         "meta.json", "transcript.json", "summary.md", MeetingNotes.fileName,
-        MeetingOutcomes.fileName, MeetingOutcomeState.fileName,
+        MeetingOutcomes.fileName, MeetingOutcomeState.fileName, MeetingRadarRecord.fileName,
     ]
 
     enum Kind: String, Sendable {
-        case title, segment, summary, notes, outcome
+        case title, segment, summary, notes, outcome, radar
     }
 
     struct Hit: Identifiable, Sendable {
@@ -66,6 +67,7 @@ final class SearchIndex {
             """)
         Self.backfillDocumentRowsIfNeeded(in: database)
         Self.scheduleNotesOutcomesBackfillIfNeeded(in: database)
+        Self.scheduleBackfillIfNeeded(Self.radarFindingsMigration, in: database)
         _ = reconcileDeletedMeetings()
     }
 
@@ -112,6 +114,11 @@ final class SearchIndex {
         }
         documents += Self.outcomeTexts(for: meeting, root: storage.rootURL).map {
             Document(text: $0, kind: .outcome, start: 0, speaker: "")
+        }
+        if let radar = MeetingRadarRecord.load(from: folder) {
+            documents += radar.searchableFindings().map {
+                Document(text: $0.text, kind: .radar, start: $0.time, speaker: "")
+            }
         }
         documents = documents.compactMap { document in
             let text = document.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -541,6 +548,7 @@ final class SearchIndex {
     private static let documentSources: [(kind: Kind, fileName: String)] = [
         (.segment, "transcript.json"), (.summary, "summary.md"),
         (.notes, MeetingNotes.fileName), (.outcome, MeetingOutcomes.fileName),
+        (.radar, MeetingRadarRecord.fileName),
     ]
 
     static func hasRemovedSource(meetingID: String, folder: URL,
@@ -560,14 +568,18 @@ final class SearchIndex {
     }
 
     private static func scheduleNotesOutcomesBackfillIfNeeded(in database: SQLiteDatabase) {
+        scheduleBackfillIfNeeded(notesOutcomesMigration, in: database)
+    }
+
+    private static func scheduleBackfillIfNeeded(_ migration: String, in database: SQLiteDatabase) {
         guard !database.hasRow(
             "SELECT 1 FROM search_index_migrations WHERE name = ?1",
-            bind: [notesOutcomesMigration]) else { return }
+            bind: [migration]) else { return }
         database.transaction {
             database.run("UPDATE indexed_meetings SET source_mtime = 0")
                 && database.run(
                     "INSERT INTO search_index_migrations (name) VALUES (?1)",
-                    bind: [notesOutcomesMigration])
+                    bind: [migration])
         }
     }
 
