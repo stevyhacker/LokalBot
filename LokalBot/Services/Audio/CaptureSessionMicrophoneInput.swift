@@ -105,6 +105,10 @@ final class CaptureSessionMicrophoneInput: NSObject, MicrophoneInput,
         lock.unlock()
         let opened = ContinuousClock.now
         Self.sessionQueue.async { [self] in
+            lock.lock()
+            let shouldStart = state == .starting
+            lock.unlock()
+            guard shouldStart else { return }
             session.startRunning()
             let running = session.isRunning
             lock.lock()

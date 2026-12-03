@@ -193,6 +193,31 @@ final class DictationShortcutTests: XCTestCase {
     }
 
     @MainActor
+    func testEscapeActiveDoesNotBlockTapOrHoldStart() throws {
+        let monitor = DictationInputMonitor()
+        var starts = 0
+        var stops = 0
+        var escapes = 0
+        monitor.triggerModeProvider = { .tapOrHold }
+        monitor.shortcutProvider = { .shadowDefault }
+        monitor.isDictationActive = { false }
+        monitor.isEscapeActive = { true }
+        monitor.onStart = { starts += 1 }
+        monitor.onStop = { stops += 1 }
+        monitor.onEscape = { escapes += 1 }
+
+        XCTAssertTrue(monitor.handle(type: .keyDown, event: try keyEvent(.shadowDefault, down: true)))
+        XCTAssertEqual(starts, 1)
+        XCTAssertEqual(stops, 0)
+        XCTAssertTrue(monitor.handle(type: .keyUp, event: try keyEvent(.shadowDefault, down: false)))
+
+        let escapeEvent = try XCTUnwrap(CGEvent(
+            keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_Escape), keyDown: true))
+        XCTAssertTrue(monitor.handle(type: .keyDown, event: escapeEvent))
+        XCTAssertEqual(escapes, 1)
+    }
+
+    @MainActor
     private func waitForStart(_ calls: ChordCalls) async throws {
         let deadline = ContinuousClock.now + .seconds(3)
         while calls.starts == 0, ContinuousClock.now < deadline {

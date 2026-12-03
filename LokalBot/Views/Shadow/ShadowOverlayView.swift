@@ -109,7 +109,7 @@ final class ShadowOverlayController {
         let cursorPoint = coordinator.activeCapture?.cursorAppKitPoint ?? NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(cursorPoint) } ?? NSScreen.main ?? NSScreen.screens.first
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = cardSize(for: coordinator.phase)
+        let size = cardSize(for: coordinator)
         let origin = ShadowOverlayGeometry.cardOrigin(
             near: cursorPoint,
             cardSize: size,
@@ -119,12 +119,14 @@ final class ShadowOverlayController {
         panel.orderFrontRegardless()
     }
 
-    private func cardSize(for phase: ShadowPhase) -> CGSize {
-        switch phase {
+    private func cardSize(for coordinator: ShadowCoordinator) -> CGSize {
+        switch coordinator.phase {
         case .idle:
             .zero
         case .listening:
-            ShadowOverlayGeometry.listeningCardSize
+            !coordinator.captureStatus.isEmpty || !coordinator.hasMicrophoneAudio
+                ? ShadowOverlayGeometry.statusCardSize
+                : ShadowOverlayGeometry.listeningCardSize
         case .transcribing, .thinking:
             ShadowOverlayGeometry.statusCardSize
         case .failed:
@@ -286,12 +288,23 @@ private struct ShadowCardRootView: View {
 
     private var listeningPill: some View {
         HStack(spacing: 10) {
-            Circle()
-                .fill(Color.red)
-                .frame(width: 9, height: 9)
-            Text("Listening…")
-                .font(.system(size: 13, weight: .semibold))
-            if coordinator.hasConversationHistory {
+            StatusDot(
+                color: coordinator.hasMicrophoneAudio ? Brand.recording : Color.secondary.opacity(0.6),
+                size: 9,
+                pulses: coordinator.hasMicrophoneAudio)
+            if coordinator.captureStatus.isEmpty {
+                Text(coordinator.hasMicrophoneAudio ? "Listening…" : "Starting the microphone")
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            } else {
+                Text(verbatim: coordinator.captureStatus)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(LBTokens.Palette.attentionText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            if coordinator.hasConversationHistory, coordinator.captureStatus.isEmpty {
                 Text("Follow-up")
                     .font(.system(size: 10, weight: .medium))
                     .padding(.horizontal, 6)

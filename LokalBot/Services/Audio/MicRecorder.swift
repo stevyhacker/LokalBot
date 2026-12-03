@@ -343,15 +343,19 @@ final class MicRecorder {
         }
 
         var initialWriteFailure: String?
+        var fileError: Error?
         let newFile: AVAudioFile?
         do { newFile = try Self.makeRecordingFile(at: url, recordingFormat: recordingFormat) } catch {
             newFile = nil
+            fileError = error
             initialWriteFailure = error.localizedDescription
         }
         let newPreviewTee = previewURL.flatMap {
             AudioPreviewTee(url: $0, sourceFormat: recordingFormat)
         }
-        guard newFile != nil || newPreviewTee != nil else { throw CocoaError(.fileWriteUnknown) }
+        guard newFile != nil || newPreviewTee != nil else {
+            throw fileError ?? CocoaError(.fileWriteUnknown)
+        }
         ioQueue.sync {
             file = newFile
             self.recordingFormat = recordingFormat
@@ -663,7 +667,8 @@ final class MicRecorder {
     }
 
     private static func fileSettings(for url: URL, recordingFormat: AVAudioFormat) -> [String: Any] {
-        if url.pathExtension.lowercased() == "caf" {
+        let ext = url.pathExtension.lowercased()
+        if ext == "caf" || ext == "wav" {
             return [
                 AVFormatIDKey: kAudioFormatLinearPCM,
                 AVSampleRateKey: recordingFormat.sampleRate,
@@ -671,7 +676,7 @@ final class MicRecorder {
                 AVLinearPCMBitDepthKey: 32,
                 AVLinearPCMIsFloatKey: true,
                 AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: !recordingFormat.isInterleaved,
+                AVLinearPCMIsNonInterleaved: ext == "caf" ? !recordingFormat.isInterleaved : false,
             ]
         }
         return [

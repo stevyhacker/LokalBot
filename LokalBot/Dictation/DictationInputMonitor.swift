@@ -9,6 +9,7 @@ final class DictationInputMonitor {
     var onCancel: (() -> Void)?
     var onEscape: (() -> Void)?
     var isDictationActive: () -> Bool = { false }
+    var isEscapeActive: (() -> Bool)?
     var tapHoldThreshold: TimeInterval = 0.3
     var triggerModeProvider: () -> DictationTriggerMode = { .pushToTalk }
     var shortcutProvider: () -> DictationShortcut = { .handyDefault }
@@ -95,7 +96,7 @@ final class DictationInputMonitor {
             return false
         }
         guard !isSuspended else { return false }
-        if type == .keyDown, Self.isEscape(event, allowing: heldShortcutModifiers), isDictationActive() {
+        if type == .keyDown, Self.isEscape(event, allowing: heldShortcutModifiers), (isEscapeActive ?? isDictationActive)() {
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                 releaseHeldShortcutAfterEscape()
                 onEscape?()

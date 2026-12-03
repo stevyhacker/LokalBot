@@ -797,6 +797,7 @@ final class AppState: ObservableObject {
                     guard let self else { return false }
                     return !self.recording.isRecording
                         && !self.recording.isStarting
+                        && self.pendingRecordingStart == nil
                         && !self.dictation.isStarting
                         && !self.dictation.state.isWorking
                 },
@@ -1085,9 +1086,15 @@ final class AppState: ObservableObject {
             return !self.recording.isRecording
                 && !self.recording.isStarting
                 && self.pendingRecordingStart == nil
+                && !self.shadow.phase.isListening
         },
         onBusy: { [weak self] in
-            self?.lastError = "Stop the current meeting recording before starting dictation."
+            guard let self else { return }
+            if self.shadow.phase.isListening {
+                self.lastError = "Finish Shadow Mode before starting dictation."
+            } else {
+                self.lastError = "Stop the current meeting recording before starting dictation."
+            }
         },
         onError: { [weak self] message in
             self?.lastError = message

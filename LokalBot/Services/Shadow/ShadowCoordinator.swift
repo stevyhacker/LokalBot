@@ -80,6 +80,8 @@ final class ShadowCoordinator: ObservableObject {
         var transcribe: @MainActor (URL, AppSettings) async throws -> String
         var synthesizeSpeech: @MainActor (String, AppSettings) async throws -> URL
         var playSpeechFile: (@MainActor (URL) async throws -> Void)?
+        var requestMicPermission: @MainActor () async -> Bool = { await MicRecorder.requestPermission() }
+        var makeMicInput: (() throws -> MicrophoneInput)?
         var writeHandoffPackage: @MainActor (WindowHandoffCapture, String) throws -> WindowHandoffPackage
         var deliverHandoff: @MainActor (WindowHandoffPackage, WindowHandoffTarget) -> String?
         var openMeeting: @MainActor (UUID) -> Void
@@ -93,6 +95,8 @@ final class ShadowCoordinator: ObservableObject {
     @Published private(set) var isSpeaking = false
     @Published private(set) var isShortcutMonitoringActive = false
     @Published private(set) var handoffNotice: String?
+    @Published private(set) var hasMicrophoneAudio = false
+    @Published private(set) var captureStatus = ""
 
     var hasConversationHistory: Bool { !conversationTurns.isEmpty }
     var shortcutDisplayLabel: String { dependencies.settings().shadowShortcut.displayLabel }
@@ -108,8 +112,10 @@ final class ShadowCoordinator: ObservableObject {
     private var prefetchedSpeechTask: Task<URL, Error>?
     private var speechTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
+    private var startTaskGeneration: Int?
     private var captureTask: Task<ShadowCapture, Never>?
     private var processTask: Task<Void, Never>?
+    private var listeningMonitorTask: Task<Void, Never>?
     private var activeAudioURL: URL?
     private var generation = 0
     private var shortcutSuspended = false
@@ -123,10 +129,11 @@ final class ShadowCoordinator: ObservableObject {
         self.storageRoot = storageRoot
         self.settingsStore = settingsStore
         self.dependencies = dependencies
+        let makeInput = dependencies.makeMicInput ?? { [settingsStore] in
+            try MicRecorder.dictationInputFactory(settingsStore.current.dictationMicrophoneID)
+        }
         self.recorder = MicRecorder(
-            makeInput: { [settingsStore] in
-                try MicRecorder.dictationInputFactory(settingsStore.current.dictationMicrophoneID)
-            },
+            makeInput: makeInput,
             flapPolicy: .dictation)
 
         inputMonitor.triggerModeProvider = { [settingsStore] in settingsStore.current.shadowTriggerMode }
@@ -137,6 +144,9 @@ final class ShadowCoordinator: ObservableObject {
         inputMonitor.onCancel = { [weak self] in self?.cancel() }
         inputMonitor.onEscape = { [weak self] in self?.dismiss() }
         inputMonitor.isDictationActive = { [weak self] in
+            self?.phase.isListening ?? false
+        }
+        inputMonitor.isEscapeActive = { [weak self] in
             guard let self else { return false }
             return self.phase.isVisible || self.isSpeaking
         }
@@ -149,12 +159,23 @@ final class ShadowCoordinator: ObservableObject {
 
     func applySettings() {
         let settings = dependencies.settings()
-        guard settings.shadowEnabled, !shortcutSuspended else {
+        if !settings.shadowEnabled {
             inputMonitor.stop()
+            isShortcutMonitoringActive = false
+            if phase.isVisible || isSpeaking {
+                cancel()
+            }
+            return
+        }
+        guard !shortcutSuspended else {
+            inputMonitor.stop(releasingHeldShortcut: true)
             isShortcutMonitoringActive = false
             return
         }
         isShortcutMonitoringActive = inputMonitor.start()
+        if !isShortcutMonitoringActive {
+            lokalbotLog("shadow shortcut monitor unavailable; Input Monitoring access may be missing")
+        }
     }
 
     func setShortcutRecording(_ recording: Bool) {
@@ -199,7 +220,12 @@ final class ShadowCoordinator: ObservableObject {
 
     func startFromShortcut() {
         guard dependencies.canStart() else {
-            dependencies.onError("Shadow Mode is paused while another recording or dictation is active.")
+            let message = "Shadow Mode is paused while another recording or dictation is active."
+            dependencies.onError(message)
+            if !phase.isVisible {
+                phase = .failed(message)
+                overlayController?.sync()
+            }
             return
         }
         let keepConversation: Bool
@@ -208,14 +234,22 @@ final class ShadowCoordinator: ObservableObject {
         } else {
             keepConversation = false
         }
+        let previousStart = startTask
         stopSpeech()
+        stopListeningMonitor()
         cancelActiveTasks()
+        recorder.onFirstAudio = nil
+        recorder.stop()
+        cleanupAudioFile()
         if !keepConversation {
             conversationTurns = []
         }
         handoffNotice = nil
+        hasMicrophoneAudio = false
+        captureStatus = ""
         generation += 1
         let session = generation
+        startTaskGeneration = session
         let startedAt = Date()
         let config = dependencies.settings()
         phase = .listening(startedAt: startedAt)
@@ -225,21 +259,55 @@ final class ShadowCoordinator: ObservableObject {
             await dependencies.capture(config.excludedAppList, config.excludedScreenDomainList)
         }
         startTask = Task { [weak self] in
+            if let previousStart { await previousStart.value }
             guard let self else { return }
-            guard await MicRecorder.requestPermission() else {
+            defer {
+                if self.startTaskGeneration == session {
+                    self.startTask = nil
+                    self.startTaskGeneration = nil
+                }
+            }
+            guard self.generation == session, !Task.isCancelled else { return }
+            guard await self.dependencies.requestMicPermission() else {
                 guard self.generation == session, !Task.isCancelled else { return }
+                self.stopListeningMonitor()
+                lokalbotLog("shadow start FAILED: microphone permission denied")
                 self.phase = .failed("Grant Microphone access in System Settings to use Shadow Mode.")
                 self.overlayController?.sync()
                 return
             }
             guard self.generation == session, !Task.isCancelled else { return }
+            var candidateAudioURL: URL?
             do {
                 let url = try self.nextScratchAudioURL()
+                candidateAudioURL = url
+                self.recorder.onFirstAudio = { [weak self] in
+                    self?.microphoneDidDeliverFirstAudio(generation: session, startedAt: startedAt)
+                }
+                try await self.startRecorder(writingTo: url)
+                try Task.checkCancellation()
+                guard self.generation == session else { throw CancellationError() }
                 self.activeAudioURL = url
-                try self.recorder.start(writingTo: url)
+                candidateAudioURL = nil
+                if self.phase.isListening {
+                    self.startListeningMonitor(startedAt: startedAt, session: session)
+                }
+                lokalbotLog("shadow recording started")
+            } catch where error is CancellationError || self.generation != session {
+                self.recorder.onFirstAudio = nil
+                self.recorder.stop()
+                if let candidateAudioURL {
+                    try? FileManager.default.removeItem(at: candidateAudioURL)
+                }
             } catch {
+                self.recorder.onFirstAudio = nil
+                self.recorder.stop()
+                if let candidateAudioURL {
+                    try? FileManager.default.removeItem(at: candidateAudioURL)
+                }
                 guard self.generation == session, !Task.isCancelled else { return }
-                self.cleanupAudioFile()
+                self.stopListeningMonitor()
+                lokalbotLog("shadow start FAILED: \(error.localizedDescription)")
                 self.phase = .failed("Could not start the microphone: \(error.localizedDescription)")
                 self.overlayController?.sync()
             }
@@ -250,6 +318,7 @@ final class ShadowCoordinator: ObservableObject {
         guard phase.isListening else { return }
         let session = generation
         let config = dependencies.settings()
+        stopListeningMonitor()
         phase = .transcribing
         overlayController?.sync()
 
@@ -258,9 +327,19 @@ final class ShadowCoordinator: ObservableObject {
         processTask = Task { [weak self] in
             if let pendingStart { await pendingStart.value }
             guard let self, self.generation == session, !Task.isCancelled else { return }
+            guard case .transcribing = self.phase else { return }
+            self.stopListeningMonitor()
+            let captureDuration = self.recorder.captureHealth().duration
+            self.recorder.onFirstAudio = nil
             self.recorder.stop()
             let audioURL = self.activeAudioURL
-            defer { self.cleanupAudioFile() }
+            self.activeAudioURL = nil
+            defer {
+                if let audioURL { try? FileManager.default.removeItem(at: audioURL) }
+            }
+            lokalbotLog(
+                "shadow recording stopped duration="
+                    + String(format: "%.2f", captureDuration))
 
             guard let audioURL, FileManager.default.fileExists(atPath: audioURL.path) else {
                 self.phase = .failed("No audio was captured.")
@@ -301,11 +380,17 @@ final class ShadowCoordinator: ObservableObject {
             keepConversation = false
         }
         stopSpeech()
+        stopListeningMonitor()
         cancelActiveTasks()
+        recorder.onFirstAudio = nil
+        recorder.stop()
+        cleanupAudioFile()
         if !keepConversation {
             conversationTurns = []
         }
         handoffNotice = nil
+        hasMicrophoneAudio = false
+        captureStatus = ""
         generation += 1
         let session = generation
         let config = dependencies.settings()
@@ -430,13 +515,17 @@ final class ShadowCoordinator: ObservableObject {
     func cancel() {
         generation += 1
         stopSpeech()
+        stopListeningMonitor()
         cancelActiveTasks()
+        recorder.onFirstAudio = nil
         recorder.stop()
         cleanupAudioFile()
         phase = .idle
         activeCapture = nil
         conversationTurns = []
         handoffNotice = nil
+        hasMicrophoneAudio = false
+        captureStatus = ""
         overlayController?.sync()
     }
 
@@ -557,17 +646,98 @@ final class ShadowCoordinator: ObservableObject {
 
     private func cancelActiveTasks() {
         startTask?.cancel()
-        startTask = nil
         captureTask?.cancel()
         captureTask = nil
         processTask?.cancel()
         processTask = nil
     }
 
-    private func nextScratchAudioURL() throws -> URL {
+    private func startRecorder(writingTo audioURL: URL) async throws {
+        recorder.stop()
+        try? FileManager.default.removeItem(at: audioURL)
+        do {
+            try recorder.start(writingTo: audioURL)
+        } catch {
+            lokalbotLog("shadow recorder start retrying after: \(error.localizedDescription)")
+            recorder.stop()
+            try? FileManager.default.removeItem(at: audioURL)
+            try await Task.sleep(for: .milliseconds(150))
+            try Task.checkCancellation()
+            try recorder.start(writingTo: audioURL)
+        }
+    }
+
+    private func startListeningMonitor(startedAt: Date, session: Int) {
+        stopListeningMonitor()
+        listeningMonitorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, let self, self.generation == session, self.phase.isListening else { return }
+                self.refreshCaptureHealth(startedAt: startedAt)
+            }
+        }
+    }
+
+    private func stopListeningMonitor() {
+        listeningMonitorTask?.cancel()
+        listeningMonitorTask = nil
+        captureStatus = ""
+        hasMicrophoneAudio = false
+    }
+
+    private func refreshCaptureHealth(startedAt: Date) {
+        guard phase.isListening else { return }
+        let health = recorder.captureHealth()
+        let current = Date()
+        let previousStatus = captureStatus
+        defer {
+            if captureStatus != previousStatus, phase.isListening {
+                overlayController?.sync()
+            }
+        }
+        switch health.recoveryState {
+        case .healthy:
+            if health.isEngineRunning {
+                captureStatus = DictationCoordinator.idleMicrophoneStatus(
+                    lastAudioWriteAt: health.lastAudioWriteAt,
+                    startedAt: startedAt,
+                    now: current)
+            } else {
+                captureStatus = "Reconnecting microphone"
+                recorder.recoverCapture(reason: "The microphone stopped.")
+            }
+        case .recovering(let attempt):
+            captureStatus = attempt == 0
+                ? "Reconnecting microphone"
+                : "Reconnecting microphone (\(attempt)/\(MicRecorder.maximumReconfigurationAttempts))"
+        case .degraded(let errorDescription):
+            stopListeningMonitor()
+            lokalbotLog("shadow microphone recovery FAILED: \(errorDescription)")
+            if DictationCoordinator.shouldTranscribeAfterMicrophoneFailure(capturedDuration: health.duration) {
+                finishRecording()
+            } else {
+                recorder.onFirstAudio = nil
+                recorder.stop()
+                cleanupAudioFile()
+                phase = .failed("Could not start the microphone: \(errorDescription)")
+                overlayController?.sync()
+            }
+        }
+    }
+
+    private func microphoneDidDeliverFirstAudio(generation session: Int, startedAt: Date) {
+        guard generation == session, phase.isListening, !hasMicrophoneAudio else { return }
+        hasMicrophoneAudio = true
+        captureStatus = ""
+        overlayController?.sync()
+        let sincePress = Int(Date().timeIntervalSince(startedAt) * 1_000)
+        lokalbotLog("shadow microphone delivered first audio press_to_audio=\(sincePress)ms")
+    }
+
+    func nextScratchAudioURL() throws -> URL {
         let dir = storageRoot.appendingPathComponent("tmp/shadow", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("shadow-\(UUID().uuidString).wav")
+        return dir.appendingPathComponent("shadow-\(UUID().uuidString).caf")
     }
 
     private func cleanupAudioFile() {
