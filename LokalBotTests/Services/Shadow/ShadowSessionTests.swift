@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import LokalBot
 
@@ -497,5 +498,368 @@ final class ShadowSessionTests: XCTestCase {
 
         XCTAssertEqual(ShadowOverlayGeometry.highlightAutoHideDuration(for: 1), 8)
         XCTAssertEqual(ShadowOverlayGeometry.highlightAutoHideDuration(for: 3), 12)
+    }
+
+    func testScratchAudioURLOpensInMicRecorderAcrossMacInputSampleRates() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let settingsStore = SettingsStore(initialSettings: AppSettings())
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in ScriptedShadowEngine(supportsVision: false, replies: []) },
+                tools: { nil },
+                transcribe: { _, _ in "" },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        for (rate, channels) in [(16_000.0, AVAudioChannelCount(1)), (48_000.0, 1), (48_000.0, 2)] {
+            let url = try coordinator.nextScratchAudioURL()
+            defer { try? FileManager.default.removeItem(at: url) }
+            XCTAssertEqual(url.pathExtension, "caf")
+            let format = try XCTUnwrap(AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: rate,
+                channels: channels,
+                interleaved: false))
+            XCTAssertNoThrow(
+                try MicRecorder.makeRecordingFile(at: url, recordingFormat: format),
+                "Shadow Mode scratch file \(url.lastPathComponent) must open cleanly at \(Int(rate)) Hz / \(channels)ch")
+        }
+    }
+
+    func testStartFromShortcutRetriesTransientMicrophoneErrorAndRecordsAudio() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var settings = AppSettings()
+        settings.shadowSpeakReplies = false
+        let settingsStore = SettingsStore(initialSettings: settings)
+        let inputs = ScriptedShadowMicInputs(failFirstCount: 1)
+        let engine = ScriptedShadowEngine(
+            supportsVision: false,
+            replies: [.success(#"{"call":{"tool":"respond","arguments":{"spoken":"Done."}}}"#)])
+        var transcribedURLs: [URL] = []
+
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in engine },
+                tools: { nil },
+                transcribe: { url, _ in
+                    transcribedURLs.append(url)
+                    return "What is this?"
+                },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                requestMicPermission: { true },
+                makeMicInput: { try inputs.make() },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        coordinator.startFromShortcut()
+        try await waitUntil(timeout: 2.0) { inputs.attempts == 2 }
+        inputs.current?.emitSilenceBuffer()
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(coordinator.phase.isListening)
+
+        coordinator.finishRecording()
+        try await waitUntil(timeout: 2.0) {
+            if case .answered = coordinator.phase { return true }
+            return false
+        }
+        XCTAssertEqual(transcribedURLs.count, 1)
+        XCTAssertEqual(transcribedURLs.first?.pathExtension, "caf")
+    }
+
+    func testFastKeyReleasePreservesMicrophoneStartupFailure() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let settingsStore = SettingsStore(initialSettings: AppSettings())
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in ScriptedShadowEngine(supportsVision: false, replies: []) },
+                tools: { nil },
+                transcribe: { _, _ in "" },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                requestMicPermission: {
+                    try? await Task.sleep(for: .milliseconds(40))
+                    return true
+                },
+                makeMicInput: { throw MicRecorder.RecorderError.inputUnavailable },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        coordinator.startFromShortcut()
+        coordinator.finishRecording()
+        try await waitUntil(timeout: 2.0) {
+            if case .failed = coordinator.phase { return true }
+            return false
+        }
+        guard case .failed(let message) = coordinator.phase else {
+            return XCTFail("Expected failed phase, got \(coordinator.phase)")
+        }
+        XCTAssertTrue(message.contains("Could not start the microphone"), "Unexpected message: \(message)")
+    }
+
+    func testAsyncMicrophoneDropTriggersRecoveryDuringShadowListening() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let settingsStore = SettingsStore(initialSettings: AppSettings())
+        let inputs = ScriptedShadowMicInputs()
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in ScriptedShadowEngine(supportsVision: false, replies: []) },
+                tools: { nil },
+                transcribe: { _, _ in "" },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                requestMicPermission: { true },
+                makeMicInput: { try inputs.make() },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+        defer { coordinator.cancel() }
+
+        coordinator.startFromShortcut()
+        try await waitUntil(timeout: 2.0) { inputs.attempts == 1 && inputs.current?.running == true }
+        inputs.current?.running = false
+
+        try await waitUntil(timeout: 4.0) { inputs.attempts >= 2 && inputs.current?.running == true }
+        XCTAssertTrue(coordinator.phase.isListening)
+    }
+
+    func testReplacingSessionDuringSlowTranscriptionDoesNotDeleteNewRecording() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var settings = AppSettings()
+        settings.shadowSpeakReplies = false
+        let settingsStore = SettingsStore(initialSettings: settings)
+        let inputs = ScriptedShadowMicInputs()
+        let engine = ScriptedShadowEngine(
+            supportsVision: false,
+            replies: [.success(#"{"call":{"tool":"respond","arguments":{"spoken":"Second turn."}}}"#)])
+
+        var transcribeCall = 0
+        var releaseFirstTranscribe: CheckedContinuation<Void, Never>?
+        var firstTranscribeEntered = false
+
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in engine },
+                tools: { nil },
+                transcribe: { url, _ in
+                    transcribeCall += 1
+                    if transcribeCall == 1 {
+                        firstTranscribeEntered = true
+                        await withCheckedContinuation { continuation in
+                            releaseFirstTranscribe = continuation
+                        }
+                        throw CancellationError()
+                    }
+                    XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+                    return "Second question"
+                },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                requestMicPermission: { true },
+                makeMicInput: { try inputs.make() },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        coordinator.startFromShortcut()
+        try await waitUntil(timeout: 2.0) { inputs.attempts == 1 }
+        inputs.current?.emitSilenceBuffer()
+        coordinator.finishRecording()
+        try await waitUntil(timeout: 2.0) { firstTranscribeEntered }
+
+        coordinator.startFromShortcut()
+        try await waitUntil(timeout: 2.0) { inputs.attempts == 2 }
+        inputs.current?.emitSilenceBuffer()
+        releaseFirstTranscribe?.resume()
+        try await Task.sleep(for: .milliseconds(50))
+
+        coordinator.finishRecording()
+        try await waitUntil(timeout: 2.0) {
+            if case .answered = coordinator.phase { return true }
+            return false
+        }
+        guard case .answered(let response) = coordinator.phase else {
+            return XCTFail("Expected second turn to succeed, got \(coordinator.phase)")
+        }
+        XCTAssertEqual(response.spoken, "Second turn.")
+    }
+
+    func testDisablingShadowCancelsActiveListeningSession() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var settings = AppSettings()
+        settings.shadowEnabled = true
+        let settingsStore = SettingsStore(initialSettings: settings)
+        let inputs = ScriptedShadowMicInputs()
+        let coordinator = ShadowCoordinator(
+            storageRoot: root,
+            settingsStore: settingsStore,
+            dependencies: .init(
+                settings: { settingsStore.current },
+                canStart: { true },
+                capture: { _, _ in self.sampleCapture(withImages: false) },
+                makeEngine: { _ in ScriptedShadowEngine(supportsVision: false, replies: []) },
+                tools: { nil },
+                transcribe: { _, _ in "" },
+                synthesizeSpeech: { _, _ in throw CancellationError() },
+                requestMicPermission: { true },
+                makeMicInput: { try inputs.make() },
+                writeHandoffPackage: { cap, brief in
+                    try WindowHandoffPackage.write(cap, brief: brief, library: root)
+                },
+                deliverHandoff: { _, _ in nil },
+                openMeeting: { _ in },
+                onError: { _ in }))
+
+        coordinator.startFromShortcut()
+        try await waitUntil(timeout: 2.0) { inputs.attempts == 1 && inputs.current?.running == true }
+        XCTAssertTrue(coordinator.phase.isListening)
+
+        settingsStore.current.shadowEnabled = false
+        coordinator.applySettings()
+        XCTAssertEqual(coordinator.phase, .idle)
+        XCTAssertEqual(inputs.current?.running, false)
+    }
+
+    private func waitUntil(
+        timeout: TimeInterval,
+        condition: @escaping @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            if Date() >= deadline {
+                XCTFail("Timed out after \(timeout)s")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+}
+
+private final class ScriptedShadowMicInputs: @unchecked Sendable {
+    private let lock = NSLock()
+    private let failFirstCount: Int
+    private var _attempts = 0
+    private var _current: ScriptedShadowMicInput?
+
+    init(failFirstCount: Int = 0) {
+        self.failFirstCount = failFirstCount
+    }
+
+    var attempts: Int { lock.withLock { _attempts } }
+    var current: ScriptedShadowMicInput? { lock.withLock { _current } }
+
+    func make() throws -> MicrophoneInput {
+        lock.lock()
+        _attempts += 1
+        let attempt = _attempts
+        if attempt <= failFirstCount {
+            lock.unlock()
+            throw MicRecorder.RecorderError.inputUnavailable
+        }
+        let input = ScriptedShadowMicInput()
+        _current = input
+        lock.unlock()
+        return input
+    }
+}
+
+private final class ScriptedShadowMicInput: MicrophoneInput {
+    let inputFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+    private let lock = NSLock()
+    private var _running = false
+    private var block: AVAudioNodeTapBlock?
+
+    var running: Bool {
+        get { lock.withLock { _running } }
+        set { lock.withLock { _running = newValue } }
+    }
+
+    var isRunning: Bool { running }
+
+    func installTap(bufferSize: AVAudioFrameCount, block: @escaping AVAudioNodeTapBlock) {
+        lock.withLock { self.block = block }
+    }
+
+    func removeTap() {
+        lock.withLock { block = nil }
+    }
+
+    func start() throws {
+        running = true
+    }
+
+    func stop() {
+        running = false
+    }
+
+    func emitSilenceBuffer() {
+        guard let block = lock.withLock({ self.block }),
+              let buffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: 1_024) else { return }
+        buffer.frameLength = 1_024
+        if let channel = buffer.floatChannelData?[0] {
+            for index in 0..<1_024 {
+                channel[index] = 0.01
+            }
+        }
+        block(buffer, AVAudioTime(hostTime: mach_absolute_time()))
     }
 }

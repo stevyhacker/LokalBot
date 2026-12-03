@@ -58,4 +58,16 @@ final class MicRecordingFileTests: XCTestCase {
         XCTAssertNoThrow(
             try MicRecorder.makeRecordingFile(at: url, recordingFormat: format(16_000)))
     }
+
+    func testWAVScratchFileOpensAndWritesLinearPCM() throws {
+        for channels in [AVAudioChannelCount(1), 2] {
+            let url = temporaryURL("wav")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let recordingFormat = format(48_000, channels: channels)
+            let file = try MicRecorder.makeRecordingFile(at: url, recordingFormat: recordingFormat)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: recordingFormat, frameCapacity: 512))
+            buffer.frameLength = 512
+            try file.write(from: buffer)
+        }
+    }
 }
