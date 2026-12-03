@@ -600,6 +600,7 @@ enum SettingRegistry {
                   .init("gigaamRussian", stored: "gigaam-russian"),
                   .init("cohere", stored: "cohere-transcribe"),
                   .init("appleSpeech", stored: "apple-speech"),
+                  .init("speechRuntime", stored: "speech-runtime-parakeet-ultra"),
                   .init("remoteServer", stored: "remote-server"),
               ]),
               aliases: "ASR speech whisper qwen parakeet apple speech speechanalyzer",
