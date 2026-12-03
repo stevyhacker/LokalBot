@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LokalBot: Shadow Mode</title>
+<style>
+@page { size: 210mm 297mm; margin: 0; }
+:root {
+  --bg: #080d14; --surface: #121a25; --surface-2: #16212e;
+  --line: rgba(150, 180, 200, 0.16); --line-strong: rgba(150, 180, 200, 0.28);
+  --text: #ecf3f7; --text-dim: #a9bcc9; --text-faint: #8ba2b0;
+  --accent: #23c4ae; --accent-text: #6ef2dc; --accent-soft: rgba(35, 196, 174, 0.14);
+  --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.14);
+  --no: #f59a93; --no-soft: rgba(240, 129, 122, 0.12);
+  --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); }
+body { color: var(--text); font-family: var(--font); font-size: 12px; line-height: 1.4; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.page { width: 210mm; height: 297mm; overflow: hidden; padding: 10mm 14mm 8mm; display: flex; flex-direction: column; gap: 10px; background: radial-gradient(120% 60% at 80% 0%, #0d1f29 0%, var(--bg) 62%); }
+@media screen { .page { margin: 0 auto 24px; } }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 30px; line-height: 1.06; letter-spacing: -0.025em; font-weight: 780; }
+.lede { font-size: 13.5px; color: var(--text-dim); max-width: 68ch; }
+.eyebrow, .label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--accent-text); }
+.label { display: flex; align-items: center; gap: 8px; }
+.label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); white-space: nowrap; }
+kbd { font-family: var(--font); font-size: 0.88em; font-weight: 600; background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 5px; color: var(--text); white-space: nowrap; }
+.chips { display: flex; flex-wrap: nowrap; gap: 5px; }
+.chip { font-family: var(--mono); font-size: 9px; padding: 2.5px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text-dim); white-space: nowrap; }
+.chip.hi { border-color: rgba(110, 242, 220, 0.55); color: var(--accent-text); background: var(--accent-soft); }
+.chip.warn { border-color: rgba(251, 191, 36, 0.55); color: var(--warn); background: var(--warn-soft); }
+.diagram { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; padding: 11px; }
+.diagram svg { display: block; width: 100%; height: auto; }
+.g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.g4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
+.step-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; display: grid; gap: 5px; align-content: start; }
+.step-head { display: flex; align-items: center; gap: 8px; }
+.num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); border: 1px solid rgba(110, 242, 220, 0.55); font-family: var(--mono); font-weight: 700; font-size: 11px; flex: none; }
+.step-card h3 { font-size: 12.2px; font-weight: 700; }
+.step-card p { font-size: 10.6px; color: var(--text-dim); line-height: 1.38; }
+.split { border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; }
+.split.yes { background: var(--accent-soft); border: 1px solid rgba(110, 242, 220, 0.28); }
+.split.no { background: var(--no-soft); border: 1px solid rgba(245, 154, 147, 0.28); }
+.split h3 { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+.split.yes h3 { color: var(--accent-text); }
+.split.no h3 { color: var(--no); }
+.split ul { margin: 0; padding-left: 15px; display: grid; gap: 4px; font-size: 10.6px; color: var(--text-dim); }
+.split b { color: var(--text); }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; display: grid; gap: 4px; align-content: start; }
+.tile h3 { font-size: 11.3px; font-weight: 700; color: var(--accent-text); }
+.tile p { font-size: 10.1px; color: var(--text-dim); line-height: 1.35; }
+.warn-note { font-size: 10.2px; color: var(--warn); background: var(--warn-soft); border: 1px solid rgba(251, 191, 36, 0.32); border-radius: 8px; padding: 7px 10px; line-height: 1.38; }
+.foot { margin-top: auto; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-faint); border-top: 1px solid var(--line); padding-top: 7px; }
+</style>
+</head>
+<body>
+<section class="page">
+  <div class="eyebrow">LokalBot · Mac · Off by default</div>
+  <h1>Shadow Mode</h1>
+  <p class="lede">Point at any window, hold <kbd>Ctrl+Shift+S</kbd> (<kbd>⌃⇧S</kbd>), and ask aloud. Shadow Mode reads the control under your cursor, checks your local LokalBot memory only when your question needs it, speaks a short reply with Kokoro 82M, and points to the next UI step.</p>
+  <div class="chips">
+    <span class="chip hi">Ctrl+Shift+S · No always-on mic</span>
+    <span class="chip hi">Vision + AX + OCR fallback</span>
+    <span class="chip hi">Kokoro 82M streamed voice</span>
+    <span class="chip warn">Read-only · Zero auto-clicks</span>
+  </div>
+
+  <div class="label">How one Shadow Mode turn runs</div>
+  <div class="diagram">
+    <svg viewBox="0 0 700 260" xmlns="http://www.w3.org/2000/svg">
+      <rect x="6" y="10" width="208" height="240" rx="11" fill="#0d1520" stroke="#2f4a5e" stroke-width="1.4"/>
+      <text x="18" y="31" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">1. PARALLEL CAPTURE ON SHORTCUT</text>
+      <rect x="18" y="42" width="184" height="54" rx="7" fill="#16212e" stroke="#283d4e"/>
+      <text x="28" y="60" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="700">Microphone on key-down</text>
+      <text x="28" y="75" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">Transcribes via Qwen-ASR or</text>
+      <text x="28" y="88" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">Whisper; scratch audio deleted</text>
+      <rect x="18" y="104" width="184" height="62" rx="7" fill="#16212e" stroke="#23c4ae" stroke-opacity="0.6"/>
+      <text x="28" y="122" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="700">Cursor + AX + Screen</text>
+      <text x="28" y="137" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">Target window under pointer,</text>
+      <text x="28" y="150" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">up to 40 labeled controls (E1..E40)</text>
+      <text x="28" y="162" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">+ display JPEG &amp; 512px crop</text>
+      <rect x="18" y="174" width="184" height="64" rx="7" fill="#1b1822" stroke="#f59a93" stroke-opacity="0.55"/>
+      <text x="28" y="191" fill="#f59a93" font-family="ui-monospace, Menlo, monospace" font-size="9.4" font-weight="700">PRIVACY MASKING GATE</text>
+      <text x="28" y="206" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">Excluded apps &amp; private tabs</text>
+      <text x="28" y="219" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">abort target or black-box</text>
+      <text x="28" y="232" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">neighbors before encoding</text>
+
+      <path d="M 215 128 L 236 128" stroke="#6ef2dc" stroke-width="2.2" stroke-linecap="round"/>
+      <polygon points="239,128 232,124 232,132" fill="#6ef2dc"/>
+
+      <rect x="240" y="10" width="220" height="240" rx="11" fill="#0d1520" stroke="#2f4a5e" stroke-width="1.4"/>
+      <text x="252" y="31" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">2. BOUNDED THINK LOOP</text>
+      <rect x="252" y="42" width="196" height="82" rx="7" fill="#102527" stroke="#6ef2dc" stroke-width="1.2"/>
+      <text x="262" y="60" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="700">Your Think model</text>
+      <text x="262" y="75" fill="#ecf3f7" font-family="-apple-system, Arial, sans-serif" font-size="9.6">Local GGUF + optional --mmproj</text>
+      <text x="262" y="88" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">(Qwen3.5, Qwen3.6, Gemma 4)</text>
+      <text x="262" y="101" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">or approved remote/plan model.</text>
+      <text x="262" y="114" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">Auto-falls back to AX + OCR text.</text>
+
+      <rect x="252" y="134" width="196" height="104" rx="7" fill="#16212e" stroke="#283d4e"/>
+      <text x="262" y="152" fill="#fbbf24" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">PULL-ONLY MEMORY (0..3 CALLS)</text>
+      <text x="262" y="167" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">Zero library data loaded on turn 1.</text>
+      <text x="262" y="180" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.6">Reads only sources you turned on:</text>
+      <text x="262" y="196" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="8.8">meetings · screen · files</text>
+      <text x="262" y="210" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="8.8">agent_notes · personal_context</text>
+      <text x="262" y="227" fill="#8ba2b0" font-family="-apple-system, Arial, sans-serif" font-size="9.2">Each lookup clipped to 2,000 chars</text>
+
+      <path d="M 461 128 L 482 128" stroke="#6ef2dc" stroke-width="2.2" stroke-linecap="round"/>
+      <polygon points="485,128 478,124 478,132" fill="#6ef2dc"/>
+
+      <rect x="486" y="10" width="208" height="240" rx="11" fill="#0d1520" stroke="#2f4a5e" stroke-width="1.4"/>
+      <text x="498" y="31" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">3. VOICE, POINTER &amp; HANDOFF</text>
+      <rect x="498" y="42" width="184" height="60" rx="7" fill="#16212e" stroke="#23c4ae" stroke-opacity="0.6"/>
+      <text x="508" y="59" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="700">Cursor card + step badges</text>
+      <text x="508" y="74" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">Non-activating card (4 follow-up</text>
+      <text x="508" y="87" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">turns via shortcut) + step badges</text>
+      <text x="508" y="98" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">&amp; animated pointer on AX frames</text>
+      <rect x="498" y="110" width="184" height="58" rx="7" fill="#16212e" stroke="#283d4e"/>
+      <text x="508" y="127" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="700">Streamed Kokoro 82M</text>
+      <text x="508" y="142" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">Sentence-by-sentence local TTS</text>
+      <text x="508" y="155" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">with prefetch; Esc stops anytime</text>
+      <rect x="498" y="176" width="184" height="62" rx="7" fill="#16212e" stroke="#fbbf24" stroke-opacity="0.55"/>
+      <text x="508" y="193" fill="#fbbf24" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">OPTIONAL AGENT HANDOFF</text>
+      <text x="508" y="208" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">Multi-step tasks wait for you to</text>
+      <text x="508" y="221" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">click Send to Agent Mode. Never</text>
+      <text x="508" y="233" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">clicks or runs commands itself.</text>
+    </svg>
+  </div>
+
+  <div class="label">How to turn it on</div>
+  <div class="g3">
+    <div class="step-card">
+      <div class="step-head"><span class="num">1</span><h3>Enable the shortcut</h3></div>
+      <p>Open <b>Settings › Ask › Shadow Mode</b> and switch on <b>Enable Shadow Mode shortcut</b>. Pick push-to-talk (Hold) or tap-to-toggle under <b>Start and stop</b>.</p>
+    </div>
+    <div class="step-card">
+      <div class="step-head"><span class="num">2</span><h3>Voice, memory &amp; vision</h3></div>
+      <p>Toggle <b>Speak replies aloud</b> and <b>Allow read-only memory lookups</b>. With a built-in Qwen3.5, Qwen3.6, or Gemma 4 model, download its optional vision projector row if you want screenshots read alongside Accessibility text.</p>
+    </div>
+    <div class="step-card">
+      <div class="step-head"><span class="num">3</span><h3>Point, ask, and follow up</h3></div>
+      <p>Hover over any window and hold <kbd>Ctrl+Shift+S</kbd> to ask. Press it again while the card is open for up to four follow-up turns, or press <kbd>Esc</kbd> to stop and clear the thread.</p>
+    </div>
+  </div>
+
+  <div class="label">Privacy and data boundary</div>
+  <div class="g2">
+    <div class="split yes">
+      <h3>What it reads and where it goes</h3>
+      <ul>
+        <li><b>Window under cursor:</b> Accessibility labels, on-device OCR text, and optional display/cursor images kept in RAM only.</li>
+        <li><b>Think model boundary:</b> Local models keep everything on your Mac. Remote servers or plans receive only what goes to your approved Think origin.</li>
+        <li><b>On-demand memory:</b> Only searches enabled LokalBot sources when your question asks for past work.</li>
+      </ul>
+    </div>
+    <div class="split no">
+      <h3>What stays off-limits or deleted</h3>
+      <ul>
+        <li><b>No background mic or disk shots:</b> Scratch mic audio and Kokoro WAVs are deleted right away; screenshots are never written to disk unless you click <b>Send to Agent Mode</b>.</li>
+        <li><b>Fail-closed masking:</b> Excluded apps, password managers, private browser tabs, and secure fields block capture; excluded neighbors turn solid black and redaction drops pixels.</li>
+        <li><b>Hidden from screen sharing:</b> Overlays stay hidden from screen capture (<code>sharingType = .none</code>) and dismiss on click, app switch, or <kbd>Esc</kbd>.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="g4">
+    <div class="tile"><h3>Exact AX highlights</h3><p>Resolves element IDs to exact Retina frames, with numbered badges (1, 2, 3) and Reduce Motion support.</p></div>
+    <div class="tile"><h3>Clean text fallback</h3><p>If your Think model has no vision or rejects images, Shadow Mode retries automatically with AX + OCR.</p></div>
+    <div class="tile"><h3>Mutual exclusion</h3><p>Coordinates with Dictation and meeting starts so microphone capture never collides across features.</p></div>
+    <div class="tile"><h3>Permissions used</h3><p>Microphone, Accessibility, Input Monitoring, and optional Screen Recording; shown in Settings › Privacy.</p></div>
+  </div>
+
+  <p class="warn-note"><b>Scope and limits:</b> Mac only (not in the Windows and Linux app yet). End-to-end live vision speed across every local projector and macOS screen-sharing setup has not been benchmarked on real meetings; start with text-only fallback or test on your own Think model first.</p>
+
+  <div class="foot"><span>LokalBot · Shadow Mode</span><span>lokalbot.com · GPLv3 · Full details: PRIVACY.md &amp; ADR 0025</span></div>
+</section>
+</body>
+</html>
