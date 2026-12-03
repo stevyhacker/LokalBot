@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LokalBot: Review Desk (Experimental)</title>
+<style>
+@page { size: 210mm 297mm; margin: 0; }
+:root {
+  --bg: #080d14; --surface: #121a25; --surface-2: #16212e;
+  --line: rgba(150, 180, 200, 0.16); --line-strong: rgba(150, 180, 200, 0.28);
+  --text: #ecf3f7; --text-dim: #a9bcc9; --text-faint: #8ba2b0;
+  --accent: #23c4ae; --accent-text: #6ef2dc; --accent-soft: rgba(35, 196, 174, 0.14);
+  --warn: #fbbf24; --warn-soft: rgba(251, 191, 36, 0.14);
+  --no: #f59a93; --no-soft: rgba(240, 129, 122, 0.12);
+  --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); }
+body { color: var(--text); font-family: var(--font); font-size: 12px; line-height: 1.4; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.page { width: 210mm; height: 297mm; overflow: hidden; padding: 10mm 14mm 8mm; display: flex; flex-direction: column; gap: 10px; background: radial-gradient(120% 60% at 80% 0%, #0d1f29 0%, var(--bg) 62%); }
+@media screen { .page { margin: 0 auto 24px; } }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 30px; line-height: 1.06; letter-spacing: -0.025em; font-weight: 780; }
+.lede { font-size: 13.5px; color: var(--text-dim); max-width: 68ch; }
+.eyebrow, .label { font-family: var(--mono); font-size: 10px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--accent-text); }
+.label { display: flex; align-items: center; gap: 8px; }
+.label::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; color: var(--text); white-space: nowrap; }
+.chips { display: flex; flex-wrap: nowrap; gap: 5px; }
+.chip { font-family: var(--mono); font-size: 9px; padding: 2.5px 7px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text-dim); white-space: nowrap; }
+.chip.hi { border-color: rgba(110, 242, 220, 0.55); color: var(--accent-text); background: var(--accent-soft); }
+.chip.warn { border-color: rgba(251, 191, 36, 0.55); color: var(--warn); background: var(--warn-soft); }
+.diagram { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; padding: 11px; }
+.diagram svg { display: block; width: 100%; height: auto; }
+.g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.g4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
+.step-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; display: grid; gap: 5px; align-content: start; }
+.step-head { display: flex; align-items: center; gap: 8px; }
+.num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); border: 1px solid rgba(110, 242, 220, 0.55); font-family: var(--mono); font-weight: 700; font-size: 11px; flex: none; }
+.step-card h3 { font-size: 12.2px; font-weight: 700; }
+.step-card p { font-size: 10.6px; color: var(--text-dim); line-height: 1.38; }
+.split { border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; }
+.split.yes { background: var(--accent-soft); border: 1px solid rgba(110, 242, 220, 0.28); }
+.split.no { background: var(--no-soft); border: 1px solid rgba(245, 154, 147, 0.28); }
+.split h3 { font-family: var(--mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
+.split.yes h3 { color: var(--accent-text); }
+.split.no h3 { color: var(--no); }
+.split ul { margin: 0; padding-left: 15px; display: grid; gap: 4px; font-size: 10.6px; color: var(--text-dim); }
+.split b { color: var(--text); }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; display: grid; gap: 4px; align-content: start; }
+.tile h3 { font-size: 11.3px; font-weight: 700; color: var(--accent-text); }
+.tile p { font-size: 10.1px; color: var(--text-dim); line-height: 1.35; }
+.warn-note { font-size: 10.2px; color: var(--warn); background: var(--warn-soft); border: 1px solid rgba(251, 191, 36, 0.32); border-radius: 8px; padding: 7px 10px; line-height: 1.38; }
+.foot { margin-top: auto; display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-faint); border-top: 1px solid var(--line); padding-top: 7px; }
+</style>
+</head>
+<body>
+<section class="page">
+  <div class="eyebrow">LokalBot · Mac, CLI/MCP &amp; iPad/iPhone · Experimental · Off by default</div>
+  <h1>Review Desk</h1>
+  <p class="lede">One reading and sign-off queue for agent plans, results, meetings, projects, coding-agent sessions, and imported Markdown or PDFs. Every revision is laid out as fixed, hashed pages so handwritten ink and notes never drift onto changed text.</p>
+  <div class="chips">
+    <span class="chip hi">Immutable SHA-256 revisions</span>
+    <span class="chip hi">A5 &amp; 10.3" e-ink page layout</span>
+    <span class="chip hi">iPad PencilKit + PDF round-trip</span>
+    <span class="chip warn">Separate per-agent submit gate</span>
+  </div>
+
+  <div class="label">How Review Desk flows from source to sign-off</div>
+  <div class="diagram">
+    <svg viewBox="0 0 700 260" xmlns="http://www.w3.org/2000/svg">
+      <rect x="6" y="10" width="196" height="240" rx="11" fill="#0d1520" stroke="#2f4a5e" stroke-width="1.4"/>
+      <text x="18" y="31" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">1. SOURCES IN YOUR QUEUE</text>
+      <rect x="18" y="42" width="172" height="58" rx="7" fill="#16212e" stroke="#fbbf24" stroke-opacity="0.55"/>
+      <text x="28" y="59" fill="#fbbf24" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">Agent plans &amp; results</text>
+      <text x="28" y="74" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Via submit_review_doc or CLI</text>
+      <text x="28" y="87" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">One-page budget (2-page cap)</text>
+      <rect x="18" y="108" width="172" height="58" rx="7" fill="#16212e" stroke="#283d4e"/>
+      <text x="28" y="125" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">Your LokalBot work</text>
+      <text x="28" y="140" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Meetings, projects, coding-agent</text>
+      <text x="28" y="153" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">sessions &amp; local Markdown/PDFs</text>
+      <rect x="18" y="174" width="172" height="64" rx="7" fill="#16212e" stroke="#23c4ae" stroke-opacity="0.55"/>
+      <text x="28" y="191" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">Guarded follow-up scan</text>
+      <text x="28" y="206" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Rule pass + idle local Think pass</text>
+      <text x="28" y="219" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">(confidence &gt;= 0.7, max 10 items;</text>
+      <text x="28" y="231" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">skipped during live capture)</text>
+
+      <path d="M 203 128 L 224 128" stroke="#6ef2dc" stroke-width="2.2" stroke-linecap="round"/>
+      <polygon points="227,128 220,124 220,132" fill="#6ef2dc"/>
+
+      <rect x="228" y="10" width="224" height="240" rx="11" fill="#0d1520" stroke="#2f4a5e" stroke-width="1.4"/>
+      <text x="240" y="31" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">2. HASHED PAGES (MAC STORE)</text>
+      <rect x="240" y="42" width="200" height="74" rx="7" fill="#102527" stroke="#6ef2dc" stroke-width="1.2"/>
+      <text x="250" y="60" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="10" font-weight="700">Deterministic layout + hash</text>
+      <text x="250" y="75" fill="#ecf3f7" font-family="-apple-system, Arial, sans-serif" font-size="9.5">A5 portrait (148x210 mm) or 10.3"</text>
+      <text x="250" y="88" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">3:4 e-ink. Annotations lock to</text>
+      <text x="250" y="101" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.5">(document_id, revision_hash).</text>
+
+      <rect x="240" y="124" width="200" height="54" rx="7" fill="#16212e" stroke="#283d4e"/>
+      <text x="250" y="142" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="9.8" font-weight="700">Mac reader + Vision OCR</text>
+      <text x="250" y="157" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Pan, text note, pen &amp; highlighter.</text>
+      <text x="250" y="169" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">On-device Vision transcribes ink.</text>
+
+      <rect x="240" y="186" width="200" height="52" rx="7" fill="#16212e" stroke="#283d4e"/>
+      <text x="250" y="204" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">review-desk/ in library</text>
+      <text x="250" y="219" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">SQLite store, ink strokes, notes &amp;</text>
+      <text x="250" y="231" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">local agent-submission audit log</text>
+
+      <path d="M 453 86 L 474 86" stroke="#6ef2dc" stroke-width="2.2" stroke-linecap="round"/>
+      <polygon points="477,86 470,82 470,90" fill="#6ef2dc"/>
+      <path d="M 474 100 L 456 100" stroke="#fbbf24" stroke-width="2" stroke-linecap="round"/>
+      <polygon points="453,100 460,96 460,104" fill="#fbbf24"/>
+      <path d="M 453 190 L 474 190" stroke="#6ef2dc" stroke-width="2.2" stroke-linecap="round"/>
+      <polygon points="477,190 470,186 470,194" fill="#6ef2dc"/>
+
+      <rect x="478" y="10" width="216" height="240" rx="11" fill="#0d1520" stroke="#2f4a5e" stroke-width="1.4"/>
+      <text x="490" y="31" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">3. REVIEW &amp; HAND BACK</text>
+      <rect x="490" y="42" width="192" height="64" rx="7" fill="#16212e" stroke="#23c4ae" stroke-opacity="0.6"/>
+      <text x="500" y="59" fill="#6ef2dc" font-family="ui-monospace, Menlo, monospace" font-size="9.8" font-weight="700">iPad &amp; iPhone Companion</text>
+      <text x="500" y="74" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Encrypted LAN/Tailscale sync.</text>
+      <text x="500" y="87" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Apple Pencil / PencilKit markup,</text>
+      <text x="500" y="99" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">offline queue &amp; hash-checked ops.</text>
+
+      <rect x="490" y="114" width="192" height="58" rx="7" fill="#16212e" stroke="#283d4e"/>
+      <text x="500" y="131" fill="#ecf3f7" font-family="ui-monospace, Menlo, monospace" font-size="9.8" font-weight="700">E-ink / Print PDF round-trip</text>
+      <text x="500" y="146" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Export layered or flattened PDFs.</text>
+      <text x="500" y="159" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Manual import matches hash only.</text>
+
+      <rect x="490" y="180" width="192" height="58" rx="7" fill="#16212e" stroke="#fbbf24" stroke-opacity="0.55"/>
+      <text x="500" y="197" fill="#fbbf24" font-family="ui-monospace, Menlo, monospace" font-size="9.5" font-weight="700">MCP / CLI feedback read</text>
+      <text x="500" y="212" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">Agents read notes + PNG pages</text>
+      <text x="500" y="225" fill="#a9bcc9" font-family="-apple-system, Arial, sans-serif" font-size="9.4">only when Review Desk read is on.</text>
+    </svg>
+  </div>
+
+  <div class="label">How to turn it on</div>
+  <div class="g3">
+    <div class="step-card">
+      <div class="step-head"><span class="num">1</span><h3>Enable Review Desk</h3></div>
+      <p>Open <b>Settings › General › Experimental</b> and switch on <b>Review Desk (Experimental)</b>. Choose your default page preset and optional PDF export folder.</p>
+    </div>
+    <div class="step-card">
+      <div class="step-head"><span class="num">2</span><h3>Grant agents separately</h3></div>
+      <p>In <b>Settings › External Agents</b>, tick <b>Review Desk</b> under data read access to let agents read markup, and switch on <b>Allow agents to submit to Review Desk</b> to approve specific clients (such as Claude Code or Codex).</p>
+    </div>
+    <div class="step-card">
+      <div class="step-head"><span class="num">3</span><h3>Optional iPad sharing</h3></div>
+      <p>In <b>Settings › Phones &amp; tablets</b>, turn on <b>Share Review Desk</b> to sync documents, follow-ups, and PencilKit annotations over your encrypted Noise tunnel.</p>
+    </div>
+  </div>
+
+  <div class="label">Privacy and control boundaries</div>
+  <div class="g2">
+    <div class="split yes">
+      <h3>What stays local and auditable</h3>
+      <ul>
+        <li><b>Local storage:</b> Revisions, ink strokes, notes, transcriptions, and follow-ups live under <code>review-desk/</code> in your library.</li>
+        <li><b>On-device handwriting:</b> Apple Vision transcribes ink locally on Mac and iPad while preserving the original strokes.</li>
+        <li><b>Submission log:</b> Every accepted, deduplicated, or rejected agent submission is recorded locally in SQLite.</li>
+      </ul>
+    </div>
+    <div class="split no">
+      <h3>What never happens automatically</h3>
+      <ul>
+        <li><b>Off by default everywhere:</b> Turning off Review Desk hides the page, stops follow-up scans, and revokes agent read/submit and device sharing.</li>
+        <li><b>No silent ink drift or folder watchers:</b> Regenerating a doc starts a clean revision; mismatched hashes are rejected, and marked-up PDFs are imported manually only.</li>
+        <li><b>Separate gates:</b> Agent submit access never grants read access or settings changes, and follow-up scans stay local unless you approved a remote Think origin.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="g4">
+    <div class="tile"><h3>One-page plan budget</h3><p>Agent plans warn over 1 page and truncate at 2 pages with a visible cut marker and remainder hash.</p></div>
+    <div class="tile"><h3>Six MCP tools</h3><p><code>list_review_docs</code>, <code>get_review_doc</code>, <code>get_review_annotations</code>, <code>list/get_follow_ups</code>, and <code>submit_review_doc</code>.</p></div>
+    <div class="tile"><h3>Forward-safe sync</h3><p>Older mobile clients ignore unknown record kinds; iPad queues offline ops until the next Mac sync.</p></div>
+    <div class="tile"><h3>Zero cloud servers</h3><p>Sync uses the same direct LAN / Tailscale Noise tunnel as meetings; nothing touches a LokalBot server.</p></div>
+  </div>
+
+  <p class="warn-note"><b>Experimental scope:</b> Mac, <code>lokalbot-cli</code>, MCP, and iPad/iPhone Companion only (not in the Windows/Linux desktop app or Android Companion yet). Marked-up PDF round-trips from external e-ink tablets and full interactive GUI workflows are still experimental.</p>
+
+  <div class="foot"><span>LokalBot · Review Desk (Experimental)</span><span>lokalbot.com · GPLv3 · Full details: PRIVACY.md &amp; ADR 0026</span></div>
+</section>
+</body>
+</html>
