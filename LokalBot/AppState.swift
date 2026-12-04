@@ -692,6 +692,9 @@ final class AppState: ObservableObject {
         controller.onLibraryChanged = { [weak self] in
             guard let self else { return }
             self.companionReviewDeskDidChange()
+        }
+        controller.onReviewContentChanged = { [weak self] in
+            guard let self else { return }
             self.scheduleReviewDeskIdleFollowUpScan()
         }
         return controller

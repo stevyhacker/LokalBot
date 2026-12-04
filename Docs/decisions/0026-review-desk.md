@@ -41,16 +41,26 @@ contentHash)` submissions are idempotent.
 
 Where: `LokalBot/CLISupport/ReviewDeskAccess.swift`, `LokalBot/CLISupport/MCPDispatcher.swift`, `LokalBot/Services/AgentAccess/ReviewDeskAccessManagers.swift`, `LokalBot/Views/Settings/ReviewDeskSettingsSection.swift`.
 
-### Local-only handwriting transcription and guarded follow-up scanning
+### Local-only handwriting transcription and guarded single-item follow-up scanning
 Handwriting-to-text uses Apple Vision on-device on both Mac and iPad and always
 preserves the original ink strokes alongside editable transcribed text. Follow-up
 scanning runs a deterministic rule pass plus an optional local Think model pass
 that is skipped on lightweight presets and whenever recording, transcribing,
-dictating, or cotyping is active (`allowsAutomaticMainInference`). Findings below
-0.7 confidence are dropped, duplicates are merged, dismissals persist until the
-source hash changes, and each scan adds at most 10 new items.
+dictating, or cotyping is active (`allowsAutomaticMainInference`). Coding-agent
+bursts are merged per `(agent, sessionID)` into settled recent sessions (within
+48 hours, newest first, excluding scheduled runs and all-time agent notes) so
+intermediate bursts from completed threads cannot trigger stale follow-ups.
+Findings below 0.85 confidence are dropped, duplicates across reworded titles or
+repeated scans are merged, dismissals persist until the source hash changes, and
+Review Desk keeps only the single most important open follow-up (`maxOpenItems =
+1`, `maxNewItemsPerScan = 1`) and discards the rest while protecting open items
+that carry a user-written operator note. Automatic scans skip unchanged source
+hashes via `follow_up_scan_state`, and idle scans trigger only on document or
+annotation edits (never on follow-up updates or scan completion) to prevent
+self-triggering loops. Existing v0 databases migrate once (`PRAGMA user_version
+= 1`) to discard legacy burst-fragmented and excess open follow-ups.
 
-Where: `LokalBot/Services/ReviewDesk/ReviewDeskHandwritingTranscriber.swift`, `LokalBot/Services/ReviewDesk/ReviewDeskFollowUpScanner.swift`, `Companion/ios/App/Screens/ReviewDesk/ReviewDeskReaderScreen.swift`.
+Where: `LokalBot/Services/ReviewDesk/ReviewDeskHandwritingTranscriber.swift`, `LokalBot/Services/ReviewDesk/ReviewDeskFollowUpScanner.swift`, `LokalBot/Services/ReviewDesk/ReviewDeskStore.swift`, `LokalBot/Services/ReviewDesk/ReviewDeskController.swift`, `Companion/ios/App/Screens/ReviewDesk/ReviewDeskReaderScreen.swift`.
 
 ### Manual annotated PDF import with no automatic folder watcher
 PDF export supports Screen/Archive and high-contrast E-ink/Print styles, both

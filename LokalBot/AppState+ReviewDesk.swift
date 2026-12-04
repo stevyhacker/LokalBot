@@ -159,7 +159,7 @@ extension AppState {
         guard settings.reviewDeskEnabled else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.performReviewDeskFollowUpScan()
+            await self.performReviewDeskFollowUpScan(manual: true)
         }
     }
 
@@ -168,7 +168,7 @@ extension AppState {
         reviewDesk.scheduleIdleFollowUpScan(delaySeconds: 30) { [weak self] in
             guard let self else { return }
             guard !self.recording.isRecording, !self.pipeline.hasActiveWork else { return }
-            await self.performReviewDeskFollowUpScan()
+            await self.performReviewDeskFollowUpScan(manual: false)
         }
     }
 
@@ -176,11 +176,11 @@ extension AppState {
         guard settings.reviewDeskEnabled else { return }
         await reviewDesk.runOvernightScanIfNeeded(dayKey: dayKey) { [weak self] in
             guard let self else { return }
-            await self.performReviewDeskFollowUpScan()
+            await self.performReviewDeskFollowUpScan(manual: false)
         }
     }
 
-    func performReviewDeskFollowUpScan() async {
+    func performReviewDeskFollowUpScan(manual: Bool = false) async {
         let isCotyping: Bool
         if case .generating = cotyping.state {
             isCotyping = true
@@ -194,7 +194,8 @@ extension AppState {
             isRecording: recording.isRecording || recording.isStarting,
             hasActivePipelineWork: pipeline.hasActiveWork,
             isDictating: dictation.isStarting || dictation.state.isWorking,
-            isCotyping: isCotyping)
+            isCotyping: isCotyping,
+            manual: manual)
     }
 
     func companionReviewDeskDidChange() {

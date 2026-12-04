@@ -481,8 +481,14 @@ struct ReviewFollowUp: Codable, Equatable, Hashable, Identifiable, Sendable {
     var createdAt: Date
     var updatedAt: Date
 
-    static let minimumConfidence: Double = 0.7
-    static let maxNewItemsPerScan: Int = 10
+    static let minimumConfidence: Double = 0.85
+    static let maxNewItemsPerScan: Int = 1
+    static let maxOpenItems: Int = 1
+
+    var hasUserNote: Bool {
+        guard let note else { return false }
+        return !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     static func makeDedupKey(sourceID: String, kind: ReviewFollowUpKind, claim: String) -> String {
         let normalized = normalizeClaim(claim)
@@ -503,6 +509,98 @@ struct ReviewFollowUp: Codable, Equatable, Hashable, Identifiable, Sendable {
         let intersection = a.intersection(b).count
         let union = a.union(b).count
         return union == 0 ? 0.0 : Double(intersection) / Double(union)
+    }
+
+    static func significantTokens(_ text: String) -> Set<String> {
+        let stop: Set<String> = [
+            "the", "and", "for", "with", "that", "this", "from", "into", "when", "then",
+            "once", "after", "before", "all", "are", "was", "were", "has", "have", "had",
+            "will", "should", "must", "still", "remaining", "final", "new", "its", "them",
+            "check", "confirm", "verify", "finish", "complete", "create", "deliver",
+            "produce", "write", "update", "report", "add", "use", "run", "make", "step",
+            "doc", "document", "artifact", "summary", "release",
+        ]
+        let words = normalizeClaim(text).split(separator: " ").map(String.init)
+        return Set(words.filter { word in
+            guard !stop.contains(word) else { return false }
+            if word.count >= 3 { return true }
+            if word.allSatisfy(\.isNumber) { return true }
+            if word.count == 2, word.first == "v", word.dropFirst().allSatisfy(\.isNumber) { return true }
+            return false
+        })
+    }
+
+    static func significantTokenSimilarity(_ lhs: String, _ rhs: String) -> Double {
+        let a = significantTokens(lhs)
+        let b = significantTokens(rhs)
+        guard !a.isEmpty, !b.isEmpty else { return claimTokenSimilarity(lhs, rhs) }
+        let intersection = a.intersection(b).count
+        let union = a.union(b).count
+        return union == 0 ? 0.0 : Double(intersection) / Double(union)
+    }
+
+    static func sessionFamilyID(from sourceID: String) -> String? {
+        let parts = sourceID.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count >= 2 else { return nil }
+        let prefix = parts[0].lowercased()
+        guard prefix == "claude-code" || prefix == "codex" || prefix == "antigravity" || prefix == "t3-code" else {
+            return nil
+        }
+        return "\(prefix):\(parts[1].lowercased())"
+    }
+
+    static func isLegacyBurstSourceID(_ sourceID: String) -> Bool {
+        let parts = sourceID.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count >= 3, sessionFamilyID(from: sourceID) != nil else { return false }
+        let tail = parts[parts.count - 1]
+        return !tail.isEmpty && tail.allSatisfy(\.isNumber)
+    }
+
+    static func isMoreImportant(_ lhs: ReviewFollowUp, than rhs: ReviewFollowUp) -> Bool {
+        if lhs.confidence != rhs.confidence {
+            return lhs.confidence > rhs.confidence
+        }
+        let lhsKindRank = kindPriority(lhs.kind)
+        let rhsKindRank = kindPriority(rhs.kind)
+        if lhsKindRank != rhsKindRank {
+            return lhsKindRank > rhsKindRank
+        }
+        let lhsSourceRank = sourcePriority(lhs.sourceKind)
+        let rhsSourceRank = sourcePriority(rhs.sourceKind)
+        if lhsSourceRank != rhsSourceRank {
+            return lhsSourceRank > rhsSourceRank
+        }
+        if lhs.updatedAt != rhs.updatedAt {
+            return lhs.updatedAt > rhs.updatedAt
+        }
+        if lhs.dedupKey != rhs.dedupKey {
+            return lhs.dedupKey < rhs.dedupKey
+        }
+        return lhs.id < rhs.id
+    }
+
+    static func hasEqualImportanceTier(_ lhs: ReviewFollowUp, _ rhs: ReviewFollowUp) -> Bool {
+        lhs.confidence == rhs.confidence
+            && kindPriority(lhs.kind) == kindPriority(rhs.kind)
+            && sourcePriority(lhs.sourceKind) == sourcePriority(rhs.sourceKind)
+            && lhs.updatedAt == rhs.updatedAt
+    }
+
+    private static func kindPriority(_ kind: ReviewFollowUpKind) -> Int {
+        switch kind {
+        case .contradiction: 3
+        case .unfinished: 2
+        case .missed: 1
+        }
+    }
+
+    private static func sourcePriority(_ kind: ReviewFollowUpSourceKind) -> Int {
+        switch kind {
+        case .plan, .result: 3
+        case .meeting, .project: 2
+        case .session: 1
+        case .agentNote: 0
+        }
     }
 }
 

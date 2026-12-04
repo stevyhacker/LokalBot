@@ -34,6 +34,7 @@ struct ReviewUpsertOutcome: Equatable, Sendable {
 struct ReviewFollowUpUpsertReport: Equatable, Sendable {
     var added: [ReviewFollowUp]
     var merged: Int
+    var discarded: Int = 0
     var skippedDismissed: Int
     var skippedLowConfidence: Int
     var cappedCount: Int
@@ -172,6 +173,11 @@ final class ReviewDeskStore: @unchecked Sendable {
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS follow_up_scan_state (
+                source_id TEXT PRIMARY KEY,
+                source_hash TEXT NOT NULL,
+                scanned_at REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS submit_log (
                 id TEXT PRIMARY KEY,
                 timestamp REAL NOT NULL,
@@ -187,8 +193,54 @@ final class ReviewDeskStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS idx_submit_log_timestamp
                 ON submit_log(timestamp DESC);
             """)
+        let schemaVersion = try countLocked(opened, sql: "PRAGMA user_version;")
+        if schemaVersion < 1 {
+            try migrateV0FollowUpsLocked(opened)
+        }
         db = opened
         return opened
+    }
+
+    private func migrateV0FollowUpsLocked(_ db: OpaquePointer) throws {
+        try inTransactionLocked(db) {
+            let openItems = try query(db, sql: """
+                SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
+                       kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
+                       handed_off_to, handed_off_at, note, created_at, updated_at
+                FROM follow_ups
+                WHERE status = 'open'
+                """, row: Self.decodeFollowUp)
+
+            var survivingUnnoted: [ReviewFollowUp] = []
+            var protectedCount = 0
+            var idsToDelete: [String] = []
+
+            for item in openItems {
+                if item.hasUserNote {
+                    protectedCount += 1
+                    continue
+                }
+                let isLegacySpam = item.sourceKind == .agentNote
+                    || (item.sourceKind == .session && ReviewFollowUp.isLegacyBurstSourceID(item.sourceID))
+                    || item.confidence < ReviewFollowUp.minimumConfidence
+                if isLegacySpam {
+                    idsToDelete.append(item.id)
+                } else {
+                    survivingUnnoted.append(item)
+                }
+            }
+
+            let allowedUnnoted = max(0, ReviewFollowUp.maxOpenItems - protectedCount)
+            let rankedUnnoted = survivingUnnoted.sorted { ReviewFollowUp.isMoreImportant($0, than: $1) }
+            for item in rankedUnnoted.dropFirst(allowedUnnoted) {
+                idsToDelete.append(item.id)
+            }
+
+            for id in idsToDelete {
+                try runStatement(db, sql: "DELETE FROM follow_ups WHERE id = ?1", params: [.text(id)])
+            }
+            try execute(db, sql: "PRAGMA user_version = 1;")
+        }
     }
 
     private func withDatabase<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
@@ -827,88 +879,246 @@ final class ReviewDeskStore: @unchecked Sendable {
         }
     }
 
+    func scannedSourceHashes() throws -> [String: String] {
+        try withDatabase { db in
+            let rows = try query(db, sql: """
+                SELECT source_id, source_hash FROM follow_up_scan_state
+                """) { (Self.text($0, 0), Self.text($0, 1)) }
+            return Dictionary(uniqueKeysWithValues: rows)
+        }
+    }
+
+    func recordScannedSources(_ hashes: [String: String], now: Date = Date()) throws {
+        guard !hashes.isEmpty else { return }
+        try withDatabase { db in
+            try inTransactionLocked(db) {
+                let timestamp = now.timeIntervalSince1970
+                for (sourceID, sourceHash) in hashes {
+                    try runStatement(db, sql: """
+                        INSERT INTO follow_up_scan_state (source_id, source_hash, scanned_at)
+                        VALUES (?1, ?2, ?3)
+                        ON CONFLICT(source_id) DO UPDATE SET
+                            source_hash = excluded.source_hash,
+                            scanned_at = excluded.scanned_at
+                        """, params: [
+                            .text(sourceID),
+                            .text(sourceHash),
+                            .double(timestamp),
+                        ])
+                }
+            }
+        }
+    }
+
+    func dismissedSessionSourceHashes() throws -> [String: String] {
+        try withDatabase { db in
+            let rows = try query(db, sql: """
+                SELECT source_id, dismissed_source_hash
+                FROM follow_ups
+                WHERE source_kind = 'session' AND status = 'dismissed' AND dismissed_source_hash IS NOT NULL
+                ORDER BY updated_at DESC
+                """) { (Self.text($0, 0), Self.text($0, 1)) }
+            var map: [String: String] = [:]
+            for (sourceID, hash) in rows where map[sourceID] == nil {
+                map[sourceID] = hash
+            }
+            return map
+        }
+    }
+
     func upsertFollowUps(
         _ candidates: [ReviewFollowUp],
         maxNewPerScan: Int = ReviewFollowUp.maxNewItemsPerScan,
+        maxOpen: Int = ReviewFollowUp.maxOpenItems,
+        reconciledSourceHashes: [String: String] = [:],
         now: Date = Date()
     ) throws -> ReviewFollowUpUpsertReport {
         try withDatabase { db in
-            var existing = try query(db, sql: """
-                SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
-                       kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
-                       handed_off_to, handed_off_at, note, created_at, updated_at
-                FROM follow_ups
-                """, row: Self.decodeFollowUp)
+            try inTransactionLocked(db) {
+                var existing = try query(db, sql: """
+                    SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
+                           kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
+                           handed_off_to, handed_off_at, note, created_at, updated_at
+                    FROM follow_ups
+                    """, row: Self.decodeFollowUp)
 
-            var added: [ReviewFollowUp] = []
-            var merged = 0
-            var skippedDismissed = 0
-            var skippedLowConfidence = 0
-            var cappedCount = 0
+                var added: [ReviewFollowUp] = []
+                var merged = 0
+                var discarded = 0
+                var skippedDismissed = 0
+                var skippedLowConfidence = 0
+                var cappedCount = 0
+                var matchedExistingIDs: Set<String> = []
+                var freshCandidates: [ReviewFollowUp] = []
 
-            let sorted = candidates.sorted { $0.confidence > $1.confidence }
-            for raw in sorted {
-                guard raw.confidence >= ReviewFollowUp.minimumConfidence else {
-                    skippedLowConfidence += 1
-                    continue
-                }
-                let dedupKey = raw.dedupKey.isEmpty
-                    ? ReviewFollowUp.makeDedupKey(sourceID: raw.sourceID, kind: raw.kind, claim: raw.title)
-                    : raw.dedupKey
-
-                if let matchIdx = existing.firstIndex(where: { item in
-                    item.dedupKey == dedupKey
-                        || (item.sourceID == raw.sourceID
-                            && item.kind == raw.kind
-                            && ReviewFollowUp.claimTokenSimilarity(item.title, raw.title) >= 0.75)
-                }) {
-                    var current = existing[matchIdx]
-                    if current.status == .dismissed, current.dismissedSourceHash == raw.sourceHash {
-                        skippedDismissed += 1
+                let sorted = candidates.sorted { ReviewFollowUp.isMoreImportant($0, than: $1) }
+                for raw in sorted {
+                    guard raw.confidence >= ReviewFollowUp.minimumConfidence else {
+                        skippedLowConfidence += 1
                         continue
                     }
-                    if current.status == .dismissed, current.dismissedSourceHash != raw.sourceHash {
-                        current.status = .open
-                        current.dismissedSourceHash = nil
+                    let dedupKey = raw.dedupKey.isEmpty
+                        ? ReviewFollowUp.makeDedupKey(sourceID: raw.sourceID, kind: raw.kind, claim: raw.title)
+                        : raw.dedupKey
+
+                    if let matchIdx = existing.firstIndex(where: { item in
+                        Self.matchesExisting(item, candidate: raw, dedupKey: dedupKey)
+                    }) {
+                        var current = existing[matchIdx]
+                        if current.status == .dismissed, current.dismissedSourceHash == raw.sourceHash {
+                            skippedDismissed += 1
+                            continue
+                        }
+                        if current.status == .dismissed, current.dismissedSourceHash != raw.sourceHash {
+                            current.status = .open
+                            current.dismissedSourceHash = nil
+                        }
+                        let sourceChanged = current.sourceHash != raw.sourceHash
+                        current.sourceHash = raw.sourceHash
+                        current.confidence = max(current.confidence, raw.confidence)
+                        if sourceChanged {
+                            current.excerpt = raw.excerpt
+                            current.reason = raw.reason
+                            current.sourceDeepLink = raw.sourceDeepLink
+                        } else if raw.excerpt.count > current.excerpt.count {
+                            current.excerpt = raw.excerpt
+                        }
+                        current.updatedAt = now
+                        try saveFollowUpLocked(db, current)
+                        existing[matchIdx] = current
+                        matchedExistingIDs.insert(current.id)
+                        merged += 1
+                        continue
                     }
-                    let sourceChanged = current.sourceHash != raw.sourceHash
-                    current.sourceHash = raw.sourceHash
-                    current.confidence = max(current.confidence, raw.confidence)
-                    if sourceChanged {
-                        current.excerpt = raw.excerpt
-                        current.reason = raw.reason
-                        current.sourceDeepLink = raw.sourceDeepLink
-                    } else if raw.excerpt.count > current.excerpt.count {
-                        current.excerpt = raw.excerpt
+
+                    if freshCandidates.contains(where: { item in
+                        Self.matchesExisting(item, candidate: raw, dedupKey: dedupKey)
+                    }) {
+                        merged += 1
+                        continue
                     }
-                    current.updatedAt = now
-                    try saveFollowUpLocked(db, current)
-                    existing[matchIdx] = current
-                    merged += 1
-                    continue
+
+                    var fresh = raw
+                    fresh.dedupKey = dedupKey
+                    fresh.createdAt = now
+                    fresh.updatedAt = now
+                    freshCandidates.append(fresh)
                 }
 
-                if added.count >= maxNewPerScan {
-                    cappedCount += 1
-                    continue
+                let protectedOpen = existing.filter { $0.status == .open && $0.hasUserNote }
+                let unnotedOpen = existing.filter { $0.status == .open && !$0.hasUserNote }
+
+                var resolvedOrLowOpenIDs: Set<String> = []
+                var survivingUnnotedOpen: [ReviewFollowUp] = []
+                for item in unnotedOpen {
+                    let resolvedByRescan = !matchedExistingIDs.contains(item.id)
+                        && reconciledSourceHashes[item.sourceID].map { $0 != item.sourceHash } == true
+                    if resolvedByRescan || item.confidence < ReviewFollowUp.minimumConfidence {
+                        resolvedOrLowOpenIDs.insert(item.id)
+                    } else {
+                        survivingUnnotedOpen.append(item)
+                    }
                 }
 
-                var fresh = raw
-                fresh.dedupKey = dedupKey
-                fresh.createdAt = now
-                fresh.updatedAt = now
-                try saveFollowUpLocked(db, fresh)
-                existing.append(fresh)
-                added.append(fresh)
+                enum RankedEntry {
+                    case existing(ReviewFollowUp)
+                    case fresh(ReviewFollowUp)
+
+                    var item: ReviewFollowUp {
+                        switch self {
+                        case .existing(let value): value
+                        case .fresh(let value): value
+                        }
+                    }
+
+                    var isExisting: Bool {
+                        if case .existing = self { return true }
+                        return false
+                    }
+                }
+
+                let openBudget = max(0, maxOpen - protectedOpen.count)
+                let newBudget = max(0, maxNewPerScan)
+                let combinedPool: [RankedEntry] = survivingUnnotedOpen.map { .existing($0) }
+                    + freshCandidates.map { .fresh($0) }
+                let rankedPool = combinedPool.sorted { lhs, rhs in
+                    if ReviewFollowUp.hasEqualImportanceTier(lhs.item, rhs.item),
+                       lhs.isExisting != rhs.isExisting {
+                        return lhs.isExisting
+                    }
+                    return ReviewFollowUp.isMoreImportant(lhs.item, than: rhs.item)
+                }
+
+                var keptExistingIDs: Set<String> = []
+                var keptCount = 0
+                for entry in rankedPool {
+                    switch entry {
+                    case .existing(let item):
+                        if keptCount < openBudget {
+                            keptExistingIDs.insert(item.id)
+                            keptCount += 1
+                        }
+                    case .fresh(let item):
+                        if keptCount < openBudget && added.count < newBudget {
+                            try saveFollowUpLocked(db, item)
+                            added.append(item)
+                            keptCount += 1
+                        } else {
+                            cappedCount += 1
+                        }
+                    }
+                }
+
+                for item in unnotedOpen {
+                    if resolvedOrLowOpenIDs.contains(item.id) || !keptExistingIDs.contains(item.id) {
+                        try runStatement(db, sql: "DELETE FROM follow_ups WHERE id = ?1", params: [.text(item.id)])
+                        discarded += 1
+                    }
+                }
+
+                return ReviewFollowUpUpsertReport(
+                    added: added,
+                    merged: merged,
+                    discarded: discarded,
+                    skippedDismissed: skippedDismissed,
+                    skippedLowConfidence: skippedLowConfidence,
+                    cappedCount: cappedCount)
             }
-
-            return ReviewFollowUpUpsertReport(
-                added: added,
-                merged: merged,
-                skippedDismissed: skippedDismissed,
-                skippedLowConfidence: skippedLowConfidence,
-                cappedCount: cappedCount)
         }
+    }
+
+    private static func matchesExisting(
+        _ existingItem: ReviewFollowUp,
+        candidate: ReviewFollowUp,
+        dedupKey: String
+    ) -> Bool {
+        if existingItem.dedupKey == dedupKey {
+            return true
+        }
+        let titleSimilarity = ReviewFollowUp.significantTokenSimilarity(existingItem.title, candidate.title)
+        let sameNormalizedExcerpt: Bool = {
+            let lhs = ReviewFollowUp.normalizeClaim(existingItem.excerpt)
+            let rhs = ReviewFollowUp.normalizeClaim(candidate.excerpt)
+            return lhs.count >= 12 && lhs == rhs
+        }()
+        if existingItem.sourceID == candidate.sourceID {
+            if existingItem.sourceKind == .session && candidate.sourceKind == .session
+                && existingItem.sourceHash == candidate.sourceHash {
+                return true
+            }
+            if titleSimilarity >= 0.55 || sameNormalizedExcerpt {
+                return true
+            }
+        }
+        if let existingFamily = ReviewFollowUp.sessionFamilyID(from: existingItem.sourceID),
+           let candidateFamily = ReviewFollowUp.sessionFamilyID(from: candidate.sourceID),
+           existingFamily == candidateFamily,
+           titleSimilarity >= 0.55 || sameNormalizedExcerpt {
+            return true
+        }
+        let lhsTokens = ReviewFollowUp.significantTokens(existingItem.title)
+        let rhsTokens = ReviewFollowUp.significantTokens(candidate.title)
+        return lhsTokens.count >= 3 && rhsTokens.count >= 3 && titleSimilarity >= 0.80
     }
 
     func updateFollowUp(

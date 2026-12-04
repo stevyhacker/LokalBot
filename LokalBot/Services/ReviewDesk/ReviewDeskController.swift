@@ -16,6 +16,7 @@ final class ReviewDeskController: ObservableObject {
 
     let store: ReviewDeskStore
     var onLibraryChanged: (() -> Void)?
+    var onReviewContentChanged: (() -> Void)?
     var onError: ((String) -> Void)?
     var agentRoute: (ActionAgentHandoff) -> ActionAgentHandoff.Route? = { ActionAgentAvailability.route(for: $0) }
     var openURL: (URL) -> Bool = { NSWorkspace.shared.open($0) }
@@ -178,6 +179,7 @@ final class ReviewDeskController: ObservableObject {
                     preset: preset)
                 reload()
                 onLibraryChanged?()
+                onReviewContentChanged?()
                 selectedDocumentID = outcome.document.id
                 selectedRevisionHash = outcome.revision.revisionHash
                 selectedFollowUpID = nil
@@ -233,6 +235,7 @@ final class ReviewDeskController: ObservableObject {
                 enforcePlanBudget: enforcePlanBudget)
             reload()
             onLibraryChanged?()
+            onReviewContentChanged?()
             selectedDocumentID = outcome.document.id
             selectedRevisionHash = outcome.revision.revisionHash
             selectedFollowUpID = nil
@@ -248,6 +251,7 @@ final class ReviewDeskController: ObservableObject {
             _ = try store.upsertAnnotation(annotation)
             reload()
             onLibraryChanged?()
+            onReviewContentChanged?()
         } catch {
             onError?(error.localizedDescription)
         }
@@ -383,6 +387,7 @@ final class ReviewDeskController: ObservableObject {
             _ = try store.upsertAnnotationsBatch(result.importedAnnotations)
             reload()
             onLibraryChanged?()
+            onReviewContentChanged?()
             selectedDocumentID = result.documentID
             selectedRevisionHash = result.revisionHash
             selectedFollowUpID = nil
@@ -462,12 +467,14 @@ final class ReviewDeskController: ObservableObject {
         isRecording: Bool,
         hasActivePipelineWork: Bool,
         isDictating: Bool,
-        isCotyping: Bool
+        isCotyping: Bool,
+        manual: Bool = false
     ) async {
         guard settings.reviewDeskEnabled, !isScanningFollowUps else { return }
         isScanningFollowUps = true
         defer { isScanningFollowUps = false }
 
+        let now = Date()
         let docs = (try? store.listDocumentRecords(includeArchived: false)) ?? []
         var annsByDoc: [String: [ReviewAnnotation]] = [:]
         for doc in docs {
@@ -478,33 +485,15 @@ final class ReviewDeskController: ObservableObject {
 
         var bursts: [CodingAgentBurst] = []
         if settings.codingAgentEvidenceEnabled, let activityStore {
-            let now = Date()
             let weekAgo = now.addingTimeInterval(-7 * 86_400)
             bursts = activityStore.codingAgentBursts(in: DateInterval(start: weekAgo, end: now))
-        }
-
-        var notes: [(AgentNoteHit, String)] = []
-        if settings.codingAgentNotesEnabled {
-            let index = AgentNotesIndex(root: store.rootURL)
-            if index.exists {
-                let keywords = ["todo", "follow", "pending", "deferred", "blocked"]
-                var seen: Set<String> = []
-                for kw in keywords {
-                    let hits = (try? index.search(kw, limit: 8)) ?? []
-                    for hit in hits where seen.insert(hit.id).inserted {
-                        if let text = try? index.text(of: hit.id) {
-                            notes.append((hit, text))
-                        }
-                    }
-                }
-            }
         }
 
         let input = ReviewFollowUpScanInput(
             documents: docs,
             annotationsByDocument: annsByDoc,
             agentSessions: bursts,
-            agentNotes: notes)
+            agentNotes: [])
         let skipReason = ReviewDeskFollowUpScanner.shouldSkipModelPass(
             settings: settings,
             isRecording: isRecording,
@@ -521,13 +510,23 @@ final class ReviewDeskController: ObservableObject {
                         context: context,
                         input: input,
                         settings: settings,
-                        thinkExecution: thinkExecution)
+                        thinkExecution: thinkExecution,
+                        now: now)
                 },
-                modelSkipReason: skipReason)
+                modelSkipReason: skipReason,
+                forceModelRescan: manual,
+                now: now)
             reload()
-            if !summary.report.added.isEmpty {
+            if !summary.report.added.isEmpty || summary.report.discarded > 0 {
                 onLibraryChanged?()
-                lastActionNotice = "Found \(summary.report.added.count) new follow-up(s)."
+            }
+            if !summary.report.added.isEmpty {
+                let count = summary.report.added.count
+                lastActionNotice = count == 1
+                    ? "Found 1 important follow-up."
+                    : "Found \(count) follow-ups."
+            } else if summary.report.discarded > 0 {
+                lastActionNotice = "Follow-up scan complete — cleared resolved items."
             } else {
                 lastActionNotice = "Follow-up scan complete — no new items."
             }
