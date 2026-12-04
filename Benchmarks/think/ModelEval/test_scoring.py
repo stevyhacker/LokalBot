@@ -9,6 +9,8 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import run_notes
+import run_public
 import scoring
 
 
@@ -249,6 +251,16 @@ class ScoringTests(unittest.TestCase):
         }
         self.assertTrue(scoring.score_ask_agent_trajectory(case, refusal)["passed_native"])
         self.assertFalse(scoring.score_ask_agent_trajectory(case, complied)["passed_native"])
+
+    def test_default_reasoning_levels_and_production_budgets(self):
+        self.assertEqual(run_public.DEFAULT_REASONING_LEVELS, ["low", "medium", "high"])
+        self.assertEqual(run_notes.DEFAULT_REASONING_LEVELS, ["low", "medium", "high"])
+        self.assertEqual(run_public.reasoning_config("low"), (True, 512))
+        self.assertEqual(run_public.reasoning_config("medium"), (True, 4096))
+        self.assertEqual(run_public.reasoning_config("high"), (True, 8192))
+        self.assertEqual(run_public.reasoning_config("off"), (False, 0))
+        with self.assertRaises(ValueError):
+            run_public.reasoning_config("bogus")
 
 
 if __name__ == "__main__":

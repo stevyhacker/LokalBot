@@ -19,6 +19,8 @@ import scoring
 
 DEFAULT_NOTES_REPLAY = REPO / "LinuxWindows/target/release/examples/notes_replay"
 DEFAULT_FT_AUDIT = REPO / "Local/qwen35-4b-finetune-2026-11-20/audit"
+VALID_REASONING_LEVELS = ("off", "minimal", "low", "medium", "high", "automatic")
+DEFAULT_REASONING_LEVELS = ["low", "medium", "high"]
 
 GOLDEN_FIXTURES = {
     "release-handoff": REPO / "Local/nemotron-bolt-2026-11-18/fixtures/release-handoff/transcript.json",
@@ -275,12 +277,16 @@ def main():
     ap.add_argument("--public-out", type=Path, required=True)
     ap.add_argument("--private-out", type=Path, required=True)
     ap.add_argument("--suites", nargs="+", default=["golden6", "private28"])
-    ap.add_argument("--reasoning-levels", nargs="+", default=["off"])
+    ap.add_argument("--reasoning-levels", nargs="+", default=list(DEFAULT_REASONING_LEVELS))
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--overrides-json", default="{}")
     ap.add_argument("--notes-replay", type=Path, default=DEFAULT_NOTES_REPLAY)
     ap.add_argument("--audit-dir", type=Path, default=DEFAULT_FT_AUDIT)
     args = ap.parse_args()
+
+    for lv in args.reasoning_levels:
+        if lv not in VALID_REASONING_LEVELS:
+            raise ValueError(f"Unknown reasoning level {lv!r}; expected one of {VALID_REASONING_LEVELS}")
 
     assert args.notes_replay.exists(), f"Missing notes_replay binary: {args.notes_replay}"
     overrides = json.loads(args.overrides_json)

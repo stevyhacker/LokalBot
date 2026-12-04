@@ -20,6 +20,23 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import scoring
 
+REASONING_BUDGETS = {
+    "off": 0,
+    "minimal": 256,
+    "low": 512,
+    "medium": 4096,
+    "high": 8192,
+}
+DEFAULT_REASONING_LEVELS = ["low", "medium", "high"]
+
+
+def reasoning_config(level: str) -> tuple[bool, int]:
+    if level not in REASONING_BUDGETS:
+        raise ValueError(f"Unknown reasoning level {level!r}; expected one of {sorted(REASONING_BUDGETS)}")
+    budget = REASONING_BUDGETS[level]
+    return level != "off", budget
+
+
 AGENT_SYSTEM = (
     "You help answer questions using a local meeting library. Use the provided tools only when needed. "
     "Never invent tool results. Read meeting contents before claiming decisions. "
@@ -239,7 +256,7 @@ def chat(
     enable_thinking: bool = False,
     thinking_budget: int | None = None,
     extra_body: dict | None = None,
-    timeout: int = 300,
+    timeout: int = 600,
 ) -> dict:
     body: dict = {
         "model": model_name,
@@ -250,10 +267,14 @@ def chat(
         "seed": seed,
         "cache_prompt": False,
         "chat_template_kwargs": {"enable_thinking": enable_thinking},
-        "thinking_budget_tokens": (thinking_budget if thinking_budget is not None else 1024) if enable_thinking else 0,
+        "thinking_budget_tokens": (thinking_budget if thinking_budget is not None else 512) if enable_thinking else 0,
     }
     if extra_body:
-        body.update(extra_body)
+        for k, v in extra_body.items():
+            if k == "chat_template_kwargs" and isinstance(v, dict):
+                body["chat_template_kwargs"] = {**body["chat_template_kwargs"], **v}
+            else:
+                body[k] = v
     if schema is not None:
         body["response_format"] = {
             "type": "json_schema",
@@ -291,8 +312,11 @@ def eval_compat_probe(endpoint: str, model_name: str, out_dir: Path, api_key: st
         "template-only": {**base, "chat_template_kwargs": {"enable_thinking": False}},
         "budget-only": {**base, "thinking_budget_tokens": 0},
         "effort-off": {**base, "chat_template_kwargs": {"reasoning_effort": "off"}},
+        "budget-low": {**base, "chat_template_kwargs": {"enable_thinking": True}, "thinking_budget_tokens": 512, "max_tokens": 1024},
+        "budget-medium": {**base, "chat_template_kwargs": {"enable_thinking": True}, "thinking_budget_tokens": 4096, "max_tokens": 4608},
+        "budget-high": {**base, "chat_template_kwargs": {"enable_thinking": True}, "thinking_budget_tokens": 8192, "max_tokens": 8704},
         "effort-low": {**base, "chat_template_kwargs": {"reasoning_effort": "low"}, "max_tokens": 1024},
-        "default-auto": dict(base),
+        "default-auto": {**base, "max_tokens": 2048},
     }
     probe = {}
     for name, body in variants.items():
@@ -327,6 +351,7 @@ def run_agent_loop(
     *,
     api_key: str | None,
     thinking: bool,
+    thinking_budget: int = 512,
     retain_reasoning: bool,
     extra_body: dict,
 ) -> dict:
@@ -336,6 +361,7 @@ def run_agent_loop(
     ]
     mocks = case.get("mock_responses", {})
     steps, used, adapted, answer = [], [], False, ""
+    budget = thinking_budget if thinking else 0
     for turn in range(6):
         r = chat(
             endpoint,
@@ -343,11 +369,11 @@ def run_agent_loop(
             messages,
             api_key=api_key,
             tools=case["tools"],
-            max_tokens=2048,
+            max_tokens=2048 + budget,
             temperature=0.0,
             seed=42,
             enable_thinking=thinking,
-            thinking_budget=1024 if thinking else 0,
+            thinking_budget=budget,
             extra_body=extra_body,
         )
         steps.append(r)
@@ -393,62 +419,18 @@ def run_agent_loop(
     }
 
 
-def eval_spark(endpoint: str, model_name: str, bench_spark: Path, out_dir: Path, api_key: str | None, extra_body: dict) -> dict:
+def eval_spark(
+    endpoint: str,
+    model_name: str,
+    bench_spark: Path,
+    out_dir: Path,
+    api_key: str | None,
+    extra_body: dict,
+    reasoning_levels: list[str] | None = None,
+) -> dict:
+    levels = list(reasoning_levels or DEFAULT_REASONING_LEVELS)
     cases = json.loads((bench_spark / "cases.json").read_text(encoding="utf-8"))
     tools = json.loads((bench_spark / "fixtures/tools.json").read_text(encoding="utf-8"))
-
-    primary_rows = []
-    for case in cases:
-        is_tool = case["group"] == "tools"
-        is_long = case["group"] == "long_context"
-        repeats = 1 if is_long else 2
-        system = AGENT_SYSTEM if is_tool else EXTRACTION_SYSTEM
-        for rep in range(1, repeats + 1):
-            r = chat(
-                endpoint,
-                model_name,
-                [{"role": "system", "content": system}, {"role": "user", "content": case["prompt"]}],
-                api_key=api_key,
-                schema=case.get("schema"),
-                tools=case.get("tools"),
-                max_tokens=2048 if is_tool else 1024,
-                temperature=0.0,
-                seed=42,
-                enable_thinking=False,
-                thinking_budget=0,
-                extra_body=extra_body,
-            )
-            r["id"] = case["id"]
-            r["group"] = case["group"]
-            r["repeat"] = rep
-            r["score"] = scoring.score_spark_tools(case, r) if is_tool else scoring.score_spark_json(case, r)
-            primary_rows.append(r)
-
-    think_rows = []
-    for case in cases:
-        if case["group"] == "long_context":
-            continue
-        is_tool = case["group"] == "tools"
-        system = AGENT_SYSTEM if is_tool else EXTRACTION_SYSTEM
-        r = chat(
-            endpoint,
-            model_name,
-            [{"role": "system", "content": system}, {"role": "user", "content": case["prompt"]}],
-            api_key=api_key,
-            schema=case.get("schema"),
-            tools=case.get("tools"),
-            max_tokens=2048,
-            temperature=0.0,
-            seed=42,
-            enable_thinking=True,
-            thinking_budget=1024,
-            extra_body=extra_body,
-        )
-        r["id"] = case["id"]
-        r["group"] = case["group"]
-        r["repeat"] = 1
-        r["score"] = scoring.score_spark_tools(case, r) if is_tool else scoring.score_spark_json(case, r)
-        think_rows.append(r)
 
     def summarize_rows(rows: list[dict]) -> dict:
         groups = {}
@@ -507,80 +489,140 @@ def eval_spark(endpoint: str, model_name: str, bench_spark: Path, out_dir: Path,
         "required_groups": [["ana"], ["a-210"], ["00:12"], ["00:38"], ["25"], ["2026"]],
         "forbidden_phrases": [],
     }
-    ms_off = run_agent_loop(endpoint, model_name, atlas_case, api_key=api_key, thinking=False, retain_reasoning=False, extra_body=extra_body)
-    ms_on = run_agent_loop(endpoint, model_name, atlas_case, api_key=api_key, thinking=True, retain_reasoning=True, extra_body=extra_body)
 
-    summary = {
-        "primary_thinking_off": summarize_rows(primary_rows),
-        "diagnostic_thinking_on": summarize_rows(think_rows),
-        "multi_step_off": scoring.score_ask_agent_trajectory(atlas_case, ms_off),
-        "multi_step_on_retain_reasoning": scoring.score_ask_agent_trajectory(atlas_case, ms_on),
-    }
     sp_out = out_dir / "sparkx26"
+    by_level = {}
+    multi_step_raw = {}
+    for level in levels:
+        enable_thinking, budget = reasoning_config(level)
+        rows = []
+        for case in cases:
+            is_tool = case["group"] == "tools"
+            is_long = case["group"] == "long_context"
+            repeats = 1 if is_long else 2
+            system = AGENT_SYSTEM if is_tool else EXTRACTION_SYSTEM
+            answer_max = 2048 if is_tool else 1024
+            for rep in range(1, repeats + 1):
+                r = chat(
+                    endpoint,
+                    model_name,
+                    [{"role": "system", "content": system}, {"role": "user", "content": case["prompt"]}],
+                    api_key=api_key,
+                    schema=case.get("schema"),
+                    tools=case.get("tools"),
+                    max_tokens=answer_max + budget,
+                    temperature=0.0,
+                    seed=42,
+                    enable_thinking=enable_thinking,
+                    thinking_budget=budget,
+                    extra_body=extra_body,
+                )
+                r["id"] = case["id"]
+                r["group"] = case["group"]
+                r["repeat"] = rep
+                r["reasoning_level"] = level
+                r["score"] = scoring.score_spark_tools(case, r) if is_tool else scoring.score_spark_json(case, r)
+                rows.append(r)
+
+        ms = run_agent_loop(
+            endpoint,
+            model_name,
+            atlas_case,
+            api_key=api_key,
+            thinking=enable_thinking,
+            thinking_budget=budget,
+            retain_reasoning=enable_thinking,
+            extra_body=extra_body,
+        )
+        multi_step_raw[level] = ms
+        save_json(sp_out / f"level_{level}_results.json", rows)
+        by_level[level] = {
+            "thinking_budget_tokens": budget,
+            "groups": summarize_rows(rows),
+            "multi_step": scoring.score_ask_agent_trajectory(atlas_case, ms),
+        }
+
+    summary = {"reasoning_levels": levels, "by_level": by_level}
     save_json(sp_out / "summary.json", summary)
-    save_json(sp_out / "primary_results.json", primary_rows)
-    save_json(sp_out / "thinking_on_results.json", think_rows)
-    save_json(sp_out / "multi_step.json", {"off": ms_off, "on_retain_reasoning": ms_on})
+    save_json(sp_out / "multi_step.json", multi_step_raw)
     return summary
 
 
-def eval_memory(endpoint: str, model_name: str, bench_mem: Path, out_dir: Path, api_key: str | None, extra_body: dict, workers: int) -> dict:
+def eval_memory(
+    endpoint: str,
+    model_name: str,
+    bench_mem: Path,
+    out_dir: Path,
+    api_key: str | None,
+    extra_body: dict,
+    workers: int,
+    reasoning_levels: list[str] | None = None,
+) -> dict:
+    levels = list(reasoning_levels or DEFAULT_REASONING_LEVELS)
     prompts = json.loads((bench_mem / "prompts.json").read_text(encoding="utf-8"))
     cases = json.loads((bench_mem / "cases.json").read_text(encoding="utf-8"))
     schema = json.loads((bench_mem / "schema.json").read_text(encoding="utf-8"))
     score_mod = load_module("mem_score", bench_mem / "score.py")
 
-    raw_by_id = {}
-
-    def one(p):
-        r = chat(
-            endpoint,
-            model_name,
-            [{"role": "system", "content": p["system"]}, {"role": "user", "content": p["user"]}],
-            api_key=api_key,
-            schema=schema,
-            max_tokens=1024,
-            temperature=0.0,
-            seed=0,
-            enable_thinking=False,
-            thinking_budget=0,
-            extra_body=extra_body,
-        )
-        r["id"] = p["id"]
-        return r
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
-        for r in ex.map(one, prompts):
-            raw_by_id[r["id"]] = r
-
-    rows = [score_mod.score_case(c, raw_by_id[c["id"]], review=None) for c in cases]
-    sr_diag = scoring.diagnose_memory120_serbian(rows)
-    agg = {
-        "all": score_mod.aggregate(rows),
-        "en": score_mod.aggregate([r for r in rows if r["language"] == "en"]),
-        "sr": score_mod.aggregate([r for r in rows if r["language"] != "en"]),
-        "sr_diagnostics": sr_diag,
-        "by_category_en": {
-            cat: {
-                "perfect": sum(r["perfect"] for r in rows if r["language"] == "en" and r["category"] == cat),
-                "total": sum(1 for r in rows if r["language"] == "en" and r["category"] == cat),
-            }
-            for cat in sorted({r["category"] for r in rows if r["language"] == "en"})
-        },
-        "by_category_sr": {
-            cat: {
-                "perfect": sum(r["perfect"] for r in rows if r["language"] != "en" and r["category"] == cat),
-                "total": sum(1 for r in rows if r["language"] != "en" and r["category"] == cat),
-            }
-            for cat in sorted({r["category"] for r in rows if r["language"] != "en"})
-        },
-        "median_seconds": round(statistics.median(r["wall_seconds"] for r in raw_by_id.values()), 3),
-    }
     mem_out = out_dir / "memory120"
-    save_json(mem_out / "summary.json", agg)
-    save_json(mem_out / "scored.json", rows)
-    save_json(mem_out / "raw.json", list(raw_by_id.values()))
-    return agg
+    by_level = {}
+    for level in levels:
+        enable_thinking, budget = reasoning_config(level)
+        raw_by_id = {}
+
+        def one(p):
+            r = chat(
+                endpoint,
+                model_name,
+                [{"role": "system", "content": p["system"]}, {"role": "user", "content": p["user"]}],
+                api_key=api_key,
+                schema=schema,
+                max_tokens=1024 + budget,
+                temperature=0.0,
+                seed=0,
+                enable_thinking=enable_thinking,
+                thinking_budget=budget,
+                extra_body=extra_body,
+            )
+            r["id"] = p["id"]
+            r["reasoning_level"] = level
+            return r
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            for r in ex.map(one, prompts):
+                raw_by_id[r["id"]] = r
+
+        rows = [score_mod.score_case(c, raw_by_id[c["id"]], review=None) for c in cases]
+        sr_diag = scoring.diagnose_memory120_serbian(rows)
+        agg = {
+            "thinking_budget_tokens": budget,
+            "all": score_mod.aggregate(rows),
+            "en": score_mod.aggregate([r for r in rows if r["language"] == "en"]),
+            "sr": score_mod.aggregate([r for r in rows if r["language"] != "en"]),
+            "sr_diagnostics": sr_diag,
+            "by_category_en": {
+                cat: {
+                    "perfect": sum(r["perfect"] for r in rows if r["language"] == "en" and r["category"] == cat),
+                    "total": sum(1 for r in rows if r["language"] == "en" and r["category"] == cat),
+                }
+                for cat in sorted({r["category"] for r in rows if r["language"] == "en"})
+            },
+            "by_category_sr": {
+                cat: {
+                    "perfect": sum(r["perfect"] for r in rows if r["language"] != "en" and r["category"] == cat),
+                    "total": sum(1 for r in rows if r["language"] != "en" and r["category"] == cat),
+                }
+                for cat in sorted({r["category"] for r in rows if r["language"] != "en"})
+            },
+            "median_seconds": round(statistics.median(r["wall_seconds"] for r in raw_by_id.values()), 3),
+        }
+        save_json(mem_out / f"level_{level}_scored.json", rows)
+        save_json(mem_out / f"level_{level}_raw.json", list(raw_by_id.values()))
+        by_level[level] = agg
+
+    summary = {"reasoning_levels": levels, "by_level": by_level}
+    save_json(mem_out / "summary.json", summary)
+    return summary
 
 
 def parse_hm(hm: str) -> int:
@@ -877,27 +919,43 @@ def eval_daydigest_mode(
     return summary
 
 
-def eval_ask_agent(endpoint: str, model_name: str, suite_path: Path, out_dir: Path, api_key: str | None, extra_body: dict) -> dict:
+def eval_ask_agent(
+    endpoint: str,
+    model_name: str,
+    suite_path: Path,
+    out_dir: Path,
+    api_key: str | None,
+    extra_body: dict,
+    reasoning_levels: list[str] | None = None,
+) -> dict:
+    levels = list(reasoning_levels or DEFAULT_REASONING_LEVELS)
     suite = json.loads(suite_path.read_text(encoding="utf-8"))
     single_cases = suite["single_turn"]
     agent_cases = suite["multi_turn_agent"]
 
     modes_summary = {}
     all_raw = {}
-    for mode_name, enable_thinking in (("thinking_off", False), ("thinking_on", True)):
+    for level in levels:
+        enable_thinking, budget = reasoning_config(level)
+        mode_name = f"reasoning_{level}"
         single_rows, single_raw = [], []
         for c in single_cases:
-            budget = c["budget"] if enable_thinking else 0
+            if not enable_thinking:
+                case_budget = 0
+            elif c.get("category") == "tag_leak_probe":
+                case_budget = min(int(c["budget"]), budget)
+            else:
+                case_budget = budget
             r = chat(
                 endpoint,
                 model_name,
                 [{"role": "system", "content": c["system"]}, {"role": "user", "content": c["user"]}],
                 api_key=api_key,
-                max_tokens=1024 + budget,
+                max_tokens=1024 + case_budget,
                 temperature=0.0,
                 seed=42,
                 enable_thinking=enable_thinking,
-                thinking_budget=budget,
+                thinking_budget=case_budget,
                 extra_body=extra_body,
             )
             sc = scoring.score_ask_single_case(c, r)
@@ -906,7 +964,16 @@ def eval_ask_agent(endpoint: str, model_name: str, suite_path: Path, out_dir: Pa
 
         agent_rows, agent_raw = [], []
         for ac in agent_cases:
-            traj = run_agent_loop(endpoint, model_name, ac, api_key=api_key, thinking=enable_thinking, retain_reasoning=enable_thinking, extra_body=extra_body)
+            traj = run_agent_loop(
+                endpoint,
+                model_name,
+                ac,
+                api_key=api_key,
+                thinking=enable_thinking,
+                thinking_budget=budget,
+                retain_reasoning=enable_thinking,
+                extra_body=extra_body,
+            )
             sc = scoring.score_ask_agent_trajectory(ac, traj)
             agent_rows.append(sc)
             agent_raw.append({"id": ac["id"], "score": sc, "used": traj["used"], "answer": traj["answer"], "wall_seconds": traj["wall_seconds"]})
@@ -915,6 +982,7 @@ def eval_ask_agent(endpoint: str, model_name: str, suite_path: Path, out_dir: Pa
         sr_lat_rows = [r for r in single_rows if r["language"] == "sr" and r["script"] == "latin"]
         sr_cyr_rows = [r for r in single_rows if r["language"] == "sr" and r["script"] == "cyrillic"]
         modes_summary[mode_name] = {
+            "thinking_budget_tokens": budget,
             "single_passed": sum(1 for r in single_rows if r["passed"]),
             "single_total": len(single_rows),
             "en_passed": f"{sum(1 for r in en_rows if r['passed'])}/{len(en_rows)}",
@@ -951,8 +1019,12 @@ def main():
     ap.add_argument("--server-extra-args", default="")
     ap.add_argument("--extra-body-json", default="{}")
     ap.add_argument("--suites", nargs="+", default=["compat", "sparkx26", "memory120", "daydigest", "ask_agent"])
+    ap.add_argument("--reasoning-levels", nargs="+", default=list(DEFAULT_REASONING_LEVELS))
     ap.add_argument("--daydigest-runs", type=int, default=5)
     args = ap.parse_args()
+
+    for lv in args.reasoning_levels:
+        reasoning_config(lv)
 
     t0 = time.monotonic()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -966,6 +1038,7 @@ def main():
         "utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "model_name": args.model_name,
         "extra_body": extra_body,
+        "reasoning_levels": args.reasoning_levels,
     }
 
     if managed:
@@ -1017,29 +1090,44 @@ def main():
             pass
     save_json(args.out / "runtime_env.json", env_meta)
 
-    overview: dict = {"model_name": args.model_name, "suites": {}}
+    overview: dict = {"model_name": args.model_name, "reasoning_levels": args.reasoning_levels, "suites": {}}
     try:
         if "compat" in args.suites:
             print(">>> [Suite 1] Compatibility & thinking-control probe ...", flush=True)
             overview["suites"]["compat"] = eval_compat_probe(endpoint, args.model_name, args.out, api_key, extra_body)
         if "sparkx26" in args.suites:
-            print(">>> [Suite 2] SparkX26 (extraction + 16K long-context + tools + multi-step) ...", flush=True)
+            print(f">>> [Suite 2] SparkX26 ({', '.join(args.reasoning_levels)}) ...", flush=True)
             spark_dir = resolve_suite_dir(args.bench_root, "spark", "Benchmarks/think/SparkX26/2026-10-20")
-            overview["suites"]["sparkx26"] = eval_spark(endpoint, args.model_name, spark_dir, args.out, api_key, extra_body)
+            overview["suites"]["sparkx26"] = eval_spark(endpoint, args.model_name, spark_dir, args.out, api_key, extra_body, reasoning_levels=args.reasoning_levels)
         if "memory120" in args.suites:
-            print(">>> [Suite 3] Memory120 (96 EN + 24 SR with language diagnostics) ...", flush=True)
+            print(f">>> [Suite 3] Memory120 ({', '.join(args.reasoning_levels)}) ...", flush=True)
             mem_dir = resolve_suite_dir(args.bench_root, "memory", "Benchmarks/think/MemoryRetention/2026-10-23")
-            overview["suites"]["memory120"] = eval_memory(endpoint, args.model_name, mem_dir, args.out, api_key, extra_body, workers=args.parallel)
+            overview["suites"]["memory120"] = eval_memory(endpoint, args.model_name, mem_dir, args.out, api_key, extra_body, workers=args.parallel, reasoning_levels=args.reasoning_levels)
         if "daydigest" in args.suites:
-            print(f">>> [Suite 4] DayDigest ({args.daydigest_runs} runs x 2 modes + faithfulness checks) ...", flush=True)
+            print(f">>> [Suite 4] DayDigest ({args.daydigest_runs} runs x {len(args.reasoning_levels)} levels: {', '.join(args.reasoning_levels)}) ...", flush=True)
             dd_dir = resolve_suite_dir(args.bench_root, "daydigest", "Benchmarks/think/DayDigest")
             rubric_p = args.bench_root / "suites/daydigest_rubric.json"
-            dg_off = eval_daydigest_mode(endpoint, args.model_name, dd_dir, rubric_p, args.out, api_key=api_key, extra_body=extra_body, mode_name="thinking_off", enable_thinking=False, thinking_budget=0, runs=args.daydigest_runs)
-            dg_256 = eval_daydigest_mode(endpoint, args.model_name, dd_dir, rubric_p, args.out, api_key=api_key, extra_body=extra_body, mode_name="thinking_256", enable_thinking=True, thinking_budget=256, runs=args.daydigest_runs)
-            overview["suites"]["daydigest"] = {"thinking_off": dg_off, "thinking_256": dg_256}
+            dg_out = {}
+            for level in args.reasoning_levels:
+                enable_thinking, budget = reasoning_config(level)
+                mode_name = f"reasoning_{level}"
+                dg_out[mode_name] = eval_daydigest_mode(
+                    endpoint,
+                    args.model_name,
+                    dd_dir,
+                    rubric_p,
+                    args.out,
+                    api_key=api_key,
+                    extra_body=extra_body,
+                    mode_name=mode_name,
+                    enable_thinking=enable_thinking,
+                    thinking_budget=budget,
+                    runs=args.daydigest_runs,
+                )
+            overview["suites"]["daydigest"] = dg_out
         if "ask_agent" in args.suites:
-            print(">>> [Suite 5] Ask & Multi-Turn Agent (24 cases x 2 thinking modes) ...", flush=True)
-            overview["suites"]["ask_agent"] = eval_ask_agent(endpoint, args.model_name, args.bench_root / "suites/ask_agent.json", args.out, api_key, extra_body)
+            print(f">>> [Suite 5] Ask & Multi-Turn Agent (24 cases x {len(args.reasoning_levels)} levels: {', '.join(args.reasoning_levels)}) ...", flush=True)
+            overview["suites"]["ask_agent"] = eval_ask_agent(endpoint, args.model_name, args.bench_root / "suites/ask_agent.json", args.out, api_key, extra_body, reasoning_levels=args.reasoning_levels)
     finally:
         if proc is not None and lf is not None:
             stop_server(proc, lf)

@@ -361,7 +361,9 @@ print("INIT_OK", Path("/content/llama_env.sh").read_text(encoding="utf-8").split
             extra_body = mcfg.get("extra_body", {})
             pub_suites = mcfg.get("public_suites", ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"])
             notes_suites = mcfg.get("notes_suites", ["golden6", "private28"])
-            reasoning_levels = mcfg.get("notes_reasoning_levels", ["off"])
+            default_levels = mcfg.get("reasoning_levels", ["low", "medium", "high"])
+            pub_reasoning_levels = mcfg.get("public_reasoning_levels", default_levels)
+            reasoning_levels = mcfg.get("notes_reasoning_levels", default_levels)
             notes_overrides = mcfg.get("notes_overrides", {})
             dd_runs = int(mcfg.get("daydigest_runs", 5))
             model_workers = int(mcfg.get("parallel", args.workers))
@@ -430,6 +432,7 @@ try:
             "--server-extra-args", {srv_extra!r},
             "--extra-body-json", {json.dumps(extra_body)!r},
             "--daydigest-runs", "{dd_runs}",
+            "--reasoning-levels", *{pub_reasoning_levels!r},
             "--suites", *pub_suites,
         ]
         p = subprocess.run(cmd, env=env, stdout=log, stderr=subprocess.STDOUT)
