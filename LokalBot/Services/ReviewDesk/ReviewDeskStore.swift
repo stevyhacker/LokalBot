@@ -93,112 +93,117 @@ final class ReviewDeskStore: @unchecked Sendable {
         try? FileManager.default.setAttributes(
             [.posixPermissions: 0o600],
             ofItemAtPath: databaseURL.path)
-        sqlite3_busy_timeout(opened, 5_000)
-        try execute(opened, sql: """
-            PRAGMA journal_mode = WAL;
-            PRAGMA foreign_keys = ON;
-            CREATE TABLE IF NOT EXISTS documents (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                source_kind TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_label TEXT NOT NULL,
-                source_deep_link TEXT,
-                project_name TEXT,
-                status TEXT NOT NULL,
-                current_revision_hash TEXT NOT NULL,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                archived_at REAL
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_source
-                ON documents(source_kind, source_id);
-            CREATE TABLE IF NOT EXISTS revisions (
-                document_id TEXT NOT NULL,
-                revision_hash TEXT NOT NULL,
-                short_hash TEXT NOT NULL,
-                source_markdown TEXT NOT NULL,
-                pdf_relative_path TEXT,
-                page_preset TEXT NOT NULL,
-                pages_json TEXT NOT NULL,
-                laid_out_page_count INTEGER NOT NULL,
-                truncated INTEGER NOT NULL,
-                remainder_hash TEXT,
-                over_one_page_warning INTEGER NOT NULL,
-                created_at REAL NOT NULL,
-                PRIMARY KEY (document_id, revision_hash),
-                FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
-            );
-            CREATE TABLE IF NOT EXISTS annotations (
-                id TEXT PRIMARY KEY,
-                document_id TEXT NOT NULL,
-                revision_hash TEXT NOT NULL,
-                page_index INTEGER NOT NULL,
-                kind TEXT NOT NULL,
-                rect_json TEXT,
-                strokes_json TEXT NOT NULL,
-                pencil_kit_data_base64 TEXT,
-                text_range_json TEXT,
-                excerpt TEXT,
-                typed_text TEXT,
-                transcribed_text TEXT,
-                transcription_accepted INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                source_device TEXT,
-                FOREIGN KEY (document_id, revision_hash)
-                    REFERENCES revisions(document_id, revision_hash) ON DELETE CASCADE
-            );
-            CREATE INDEX IF NOT EXISTS idx_annotations_doc_rev
-                ON annotations(document_id, revision_hash, page_index);
-            CREATE TABLE IF NOT EXISTS follow_ups (
-                id TEXT PRIMARY KEY,
-                dedup_key TEXT NOT NULL UNIQUE,
-                source_kind TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_hash TEXT NOT NULL,
-                source_label TEXT NOT NULL,
-                source_deep_link TEXT,
-                kind TEXT NOT NULL,
-                title TEXT NOT NULL,
-                reason TEXT NOT NULL,
-                excerpt TEXT NOT NULL,
-                confidence REAL NOT NULL,
-                status TEXT NOT NULL,
-                dismissed_source_hash TEXT,
-                handed_off_to TEXT,
-                handed_off_at REAL,
-                note TEXT,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS follow_up_scan_state (
-                source_id TEXT PRIMARY KEY,
-                source_hash TEXT NOT NULL,
-                scanned_at REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS submit_log (
-                id TEXT PRIMARY KEY,
-                timestamp REAL NOT NULL,
-                agent_id TEXT NOT NULL,
-                agent_label TEXT NOT NULL,
-                title TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                outcome TEXT NOT NULL,
-                laid_out_page_count INTEGER NOT NULL,
-                rejection_reason TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_submit_log_timestamp
-                ON submit_log(timestamp DESC);
-            """)
-        let schemaVersion = try countLocked(opened, sql: "PRAGMA user_version;")
-        if schemaVersion < 1 {
-            try migrateV0FollowUpsLocked(opened)
+        do {
+            sqlite3_busy_timeout(opened, 5_000)
+            try execute(opened, sql: """
+                PRAGMA journal_mode = WAL;
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE IF NOT EXISTS documents (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    source_kind TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    source_label TEXT NOT NULL,
+                    source_deep_link TEXT,
+                    project_name TEXT,
+                    status TEXT NOT NULL,
+                    current_revision_hash TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    archived_at REAL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_source
+                    ON documents(source_kind, source_id);
+                CREATE TABLE IF NOT EXISTS revisions (
+                    document_id TEXT NOT NULL,
+                    revision_hash TEXT NOT NULL,
+                    short_hash TEXT NOT NULL,
+                    source_markdown TEXT NOT NULL,
+                    pdf_relative_path TEXT,
+                    page_preset TEXT NOT NULL,
+                    pages_json TEXT NOT NULL,
+                    laid_out_page_count INTEGER NOT NULL,
+                    truncated INTEGER NOT NULL,
+                    remainder_hash TEXT,
+                    over_one_page_warning INTEGER NOT NULL,
+                    created_at REAL NOT NULL,
+                    PRIMARY KEY (document_id, revision_hash),
+                    FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS annotations (
+                    id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    revision_hash TEXT NOT NULL,
+                    page_index INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    rect_json TEXT,
+                    strokes_json TEXT NOT NULL,
+                    pencil_kit_data_base64 TEXT,
+                    text_range_json TEXT,
+                    excerpt TEXT,
+                    typed_text TEXT,
+                    transcribed_text TEXT,
+                    transcription_accepted INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    source_device TEXT,
+                    FOREIGN KEY (document_id, revision_hash)
+                        REFERENCES revisions(document_id, revision_hash) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_annotations_doc_rev
+                    ON annotations(document_id, revision_hash, page_index);
+                CREATE TABLE IF NOT EXISTS follow_ups (
+                    id TEXT PRIMARY KEY,
+                    dedup_key TEXT NOT NULL UNIQUE,
+                    source_kind TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    source_hash TEXT NOT NULL,
+                    source_label TEXT NOT NULL,
+                    source_deep_link TEXT,
+                    kind TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    excerpt TEXT NOT NULL,
+                    confidence REAL NOT NULL,
+                    status TEXT NOT NULL,
+                    dismissed_source_hash TEXT,
+                    handed_off_to TEXT,
+                    handed_off_at REAL,
+                    note TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS follow_up_scan_state (
+                    source_id TEXT PRIMARY KEY,
+                    source_hash TEXT NOT NULL,
+                    scanned_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS submit_log (
+                    id TEXT PRIMARY KEY,
+                    timestamp REAL NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    agent_label TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    laid_out_page_count INTEGER NOT NULL,
+                    rejection_reason TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_submit_log_timestamp
+                    ON submit_log(timestamp DESC);
+                """)
+            let schemaVersion = try countLocked(opened, sql: "PRAGMA user_version;")
+            if schemaVersion < 1 {
+                try migrateV0FollowUpsLocked(opened)
+            }
+            db = opened
+            return opened
+        } catch {
+            sqlite3_close_v2(opened)
+            throw error
         }
-        db = opened
-        return opened
     }
 
     private func migrateV0FollowUpsLocked(_ db: OpaquePointer) throws {
@@ -892,30 +897,41 @@ final class ReviewDeskStore: @unchecked Sendable {
         guard !hashes.isEmpty else { return }
         try withDatabase { db in
             try inTransactionLocked(db) {
-                let timestamp = now.timeIntervalSince1970
-                for (sourceID, sourceHash) in hashes {
-                    try runStatement(db, sql: """
-                        INSERT INTO follow_up_scan_state (source_id, source_hash, scanned_at)
-                        VALUES (?1, ?2, ?3)
-                        ON CONFLICT(source_id) DO UPDATE SET
-                            source_hash = excluded.source_hash,
-                            scanned_at = excluded.scanned_at
-                        """, params: [
-                            .text(sourceID),
-                            .text(sourceHash),
-                            .double(timestamp),
-                        ])
-                }
+                try recordScannedSourcesLocked(db, hashes: hashes, now: now)
             }
+        }
+    }
+
+    private func recordScannedSourcesLocked(
+        _ db: OpaquePointer,
+        hashes: [String: String],
+        now: Date
+    ) throws {
+        guard !hashes.isEmpty else { return }
+        let timestamp = now.timeIntervalSince1970
+        for (sourceID, sourceHash) in hashes {
+            try runStatement(db, sql: """
+                INSERT INTO follow_up_scan_state (source_id, source_hash, scanned_at)
+                VALUES (?1, ?2, ?3)
+                ON CONFLICT(source_id) DO UPDATE SET
+                    source_hash = excluded.source_hash,
+                    scanned_at = excluded.scanned_at
+                """, params: [
+                    .text(sourceID),
+                    .text(sourceHash),
+                    .double(timestamp),
+                ])
         }
     }
 
     func dismissedSessionSourceHashes() throws -> [String: String] {
         try withDatabase { db in
             let rows = try query(db, sql: """
-                SELECT source_id, dismissed_source_hash
+                SELECT source_id,
+                       CASE status WHEN 'dismissed' THEN dismissed_source_hash ELSE source_hash END
                 FROM follow_ups
-                WHERE source_kind = 'session' AND status = 'dismissed' AND dismissed_source_hash IS NOT NULL
+                WHERE source_kind = 'session'
+                  AND ((status = 'dismissed' AND dismissed_source_hash IS NOT NULL) OR status = 'handedOff')
                 ORDER BY updated_at DESC
                 """) { (Self.text($0, 0), Self.text($0, 1)) }
             var map: [String: String] = [:]
@@ -930,7 +946,8 @@ final class ReviewDeskStore: @unchecked Sendable {
         _ candidates: [ReviewFollowUp],
         maxNewPerScan: Int = ReviewFollowUp.maxNewItemsPerScan,
         maxOpen: Int = ReviewFollowUp.maxOpenItems,
-        reconciledSourceHashes: [String: String] = [:],
+        resolvedSourceHashes: [String: String] = [:],
+        scannedSourceHashes: [String: String] = [:],
         now: Date = Date()
     ) throws -> ReviewFollowUpUpsertReport {
         try withDatabase { db in
@@ -1012,7 +1029,7 @@ final class ReviewDeskStore: @unchecked Sendable {
                 var survivingUnnotedOpen: [ReviewFollowUp] = []
                 for item in unnotedOpen {
                     let resolvedByRescan = !matchedExistingIDs.contains(item.id)
-                        && reconciledSourceHashes[item.sourceID].map { $0 != item.sourceHash } == true
+                        && resolvedSourceHashes[item.sourceID].map { $0 != item.sourceHash } == true
                     if resolvedByRescan || item.confidence < ReviewFollowUp.minimumConfidence {
                         resolvedOrLowOpenIDs.insert(item.id)
                     } else {
@@ -1076,6 +1093,8 @@ final class ReviewDeskStore: @unchecked Sendable {
                     }
                 }
 
+                try recordScannedSourcesLocked(db, hashes: scannedSourceHashes, now: now)
+
                 return ReviewFollowUpUpsertReport(
                     added: added,
                     merged: merged,
@@ -1116,9 +1135,7 @@ final class ReviewDeskStore: @unchecked Sendable {
            titleSimilarity >= 0.55 || sameNormalizedExcerpt {
             return true
         }
-        let lhsTokens = ReviewFollowUp.significantTokens(existingItem.title)
-        let rhsTokens = ReviewFollowUp.significantTokens(candidate.title)
-        return lhsTokens.count >= 3 && rhsTokens.count >= 3 && titleSimilarity >= 0.80
+        return false
     }
 
     func updateFollowUp(

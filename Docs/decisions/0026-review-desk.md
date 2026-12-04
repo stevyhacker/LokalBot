@@ -53,12 +53,17 @@ intermediate bursts from completed threads cannot trigger stale follow-ups.
 Findings below 0.85 confidence are dropped, duplicates across reworded titles or
 repeated scans are merged, dismissals persist until the source hash changes, and
 Review Desk keeps only the single most important open follow-up (`maxOpenItems =
-1`, `maxNewItemsPerScan = 1`) and discards the rest while protecting open items
-that carry a user-written operator note. Automatic scans skip unchanged source
-hashes via `follow_up_scan_state`, and idle scans trigger only on document or
-annotation edits (never on follow-up updates or scan completion) to prevent
-self-triggering loops. Existing v0 databases migrate once (`PRAGMA user_version
-= 1`) to discard legacy burst-fragmented and excess open follow-ups.
+1`, `maxNewItemsPerScan = 1`) and discards the rest. Open items carrying a
+user-written operator note are exempt from automatic pruning and replacement
+(including during v0 migration) so user notes are never silently discarded, and
+they count against the open budget so no new unnoted item is added while a noted
+item remains open. Automatic scans skip unchanged source hashes via
+`follow_up_scan_state` (committed in the same transaction as follow-up updates),
+and idle scans trigger only on document or annotation edits (never on follow-up
+updates or scan completion) to prevent self-triggering loops. Existing v0
+databases migrate once (`PRAGMA user_version = 1`) to discard legacy
+burst-fragmented and excess unnoted open follow-ups while keeping preserved
+dismissed rows reopenable from Archive regardless of confidence.
 
 Where: `LokalBot/Services/ReviewDesk/ReviewDeskHandwritingTranscriber.swift`, `LokalBot/Services/ReviewDesk/ReviewDeskFollowUpScanner.swift`, `LokalBot/Services/ReviewDesk/ReviewDeskStore.swift`, `LokalBot/Services/ReviewDesk/ReviewDeskController.swift`, `Companion/ios/App/Screens/ReviewDesk/ReviewDeskReaderScreen.swift`.
 

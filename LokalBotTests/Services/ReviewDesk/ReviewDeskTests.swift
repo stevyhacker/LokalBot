@@ -890,6 +890,220 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(handedOffItems.map(\.id), ["kept-handoff"])
     }
 
+    func testPreparedSessionsDropOutOfWindowBurstsBeforeMerging() {
+        let now = Date(timeIntervalSince1970: 1_796_400_000)
+        let oldBurst = CodingAgentBurst(
+            agent: .t3Code,
+            sessionID: "long-thread",
+            title: "Long running task",
+            project: "LokalBot",
+            branch: "main",
+            start: now.addingTimeInterval(-60 * 3_600 - 600),
+            end: now.addingTimeInterval(-60 * 3_600),
+            activeDuration: 600,
+            prompts: ["Ancient prompt from 60 hours ago"],
+            promptCount: 1,
+            finalReply: "Old state",
+            changedFiles: ["OldFile.swift"],
+            changedFileCount: 1,
+            actions: [.commit(message: "Old commit")],
+            pullRequests: ["https://github.com/stevyhacker/LokalBot/pull/100"],
+            toolCallCount: 1)
+        let recentBurst = CodingAgentBurst(
+            agent: .t3Code,
+            sessionID: "long-thread",
+            title: "Long running task",
+            project: "LokalBot",
+            branch: "main",
+            start: now.addingTimeInterval(-7_800),
+            end: now.addingTimeInterval(-7_200),
+            activeDuration: 600,
+            prompts: ["Recent prompt from 2 hours ago"],
+            promptCount: 1,
+            finalReply: "Recent state",
+            changedFiles: ["RecentFile.swift"],
+            changedFileCount: 1,
+            actions: [.pushed],
+            pullRequests: [],
+            toolCallCount: 2)
+
+        let prepared = ReviewDeskFollowUpScanner.prepareAgentSessions([oldBurst, recentBurst], now: now)
+        XCTAssertEqual(prepared.count, 1)
+        XCTAssertEqual(prepared[0].merged.prompts, ["Recent prompt from 2 hours ago"])
+        XCTAssertEqual(prepared[0].merged.changedFiles, ["RecentFile.swift"])
+        XCTAssertEqual(prepared[0].merged.actions, [.pushed])
+        XCTAssertTrue(prepared[0].merged.pullRequests.isEmpty)
+    }
+
+    func testFailingTestNotFixedStaysEligibleWhileNowPassingIsExcluded() throws {
+        let doc = try store.upsertMarkdownDocument(
+            title: "Regression report",
+            markdown: """
+            # Regression report
+
+            - The regression test failed and is not fixed.
+            - The failing test is now passing.
+            """,
+            kind: .result,
+            sourceKind: .agentResult,
+            sourceID: "codex:reg",
+            sourceLabel: "Codex")
+        let record = try XCTUnwrap(try store.documentRecord(id: doc.document.id))
+        let found = ReviewDeskFollowUpScanner.structuredPass(
+            input: ReviewFollowUpScanInput(
+                documents: [record],
+                annotationsByDocument: [:],
+                agentSessions: [],
+                agentNotes: []))
+        XCTAssertEqual(found.count, 1)
+        XCTAssertTrue(found[0].title.contains("regression test failed and is not fixed"))
+    }
+
+    func testModelParserDropsOutOfPromptSourcesAndDoesNotResolveOmittedOpenItems() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_400_000)
+        let planA = try store.upsertMarkdownDocument(
+            title: "Plan A",
+            markdown: "# Plan A\n\nInitial plan A.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:plan-a",
+            sourceLabel: "Claude")
+        let planB = try store.upsertMarkdownDocument(
+            title: "Plan B",
+            markdown: "# Plan B\n\nInitial plan B.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:plan-b",
+            sourceLabel: "Claude")
+        let hiddenSession = CodingAgentBurst(
+            agent: .t3Code,
+            sessionID: "hidden-session",
+            title: "Hidden",
+            project: "LokalBot",
+            branch: "main",
+            start: now.addingTimeInterval(-3_600),
+            end: now.addingTimeInterval(-1_800),
+            activeDuration: 1_800,
+            prompts: ["Do hidden work"],
+            promptCount: 1,
+            finalReply: "Done",
+            changedFiles: [],
+            changedFileCount: 0,
+            actions: [],
+            pullRequests: [],
+            toolCallCount: 1)
+
+        let recordA = try XCTUnwrap(try store.documentRecord(id: planA.document.id))
+        let recordB = try XCTUnwrap(try store.documentRecord(id: planB.document.id))
+        let parsedHidden = ReviewDeskFollowUpScanner.parseModelResponseResult(
+            """
+            {"followUps":[{"sourceID":"t3-code:hidden-session:999","sourceKind":"session","kind":"unfinished","title":"Hallucinated item","reason":"Not shown in prompt","excerpt":"Hidden","confidence":0.95}]}
+            """,
+            documents: [recordA],
+            sessions: [],
+            now: now)
+        XCTAssertEqual(parsedHidden, [])
+
+        let handedOffA = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: planA.document.id,
+            sourceHash: planA.revision.revisionHash,
+            sourceLabel: "Plan A",
+            kind: .unfinished,
+            title: "Blocker in plan A",
+            reason: "Needs agent follow-up",
+            excerpt: "Initial plan A.",
+            confidence: 0.90)
+        let addedA = try store.upsertFollowUps([handedOffA], now: now)
+        let idA = try XCTUnwrap(addedA.added.first?.id)
+        _ = try store.updateFollowUp(id: idA, handedOffTo: "codex", now: now)
+
+        let openB = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: planB.document.id,
+            sourceHash: planB.revision.revisionHash,
+            sourceLabel: "Plan B",
+            kind: .unfinished,
+            title: "Blocker in plan B",
+            reason: "Still unresolved in plan B",
+            excerpt: "Initial plan B.",
+            confidence: 0.91)
+        _ = try store.upsertFollowUps([openB], now: now)
+
+        let planBV2 = try store.upsertMarkdownDocument(
+            title: "Plan B",
+            markdown: "# Plan B\n\nEdited plan B still missing rollback check.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:plan-b",
+            sourceLabel: "Claude")
+        let recordBV2 = try XCTUnwrap(try store.documentRecord(id: planBV2.document.id))
+
+        let scanSummary = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [recordA, recordBV2],
+                annotationsByDocument: [:],
+                agentSessions: [hiddenSession],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"\(planA.document.id)","sourceKind":"plan","kind":"unfinished","title":"Blocker in plan A","reason":"Picked plan A for the 1 slot","excerpt":"Initial plan A.","confidence":0.93}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelResponseResult(
+                    raw,
+                    documents: docs,
+                    sessions: sessions,
+                    now: now)
+            },
+            forceModelRescan: true,
+            now: now)
+        XCTAssertEqual(scanSummary.report.discarded, 0)
+        let openAfter = try store.listFollowUps(status: .open)
+        XCTAssertEqual(openAfter.count, 1)
+        XCTAssertEqual(openAfter.first?.sourceID, planB.document.id)
+        let scannedState = try store.scannedSourceHashes()
+        XCTAssertEqual(scannedState[planBV2.document.id], planBV2.revision.revisionHash)
+    }
+
+    func testDistinctPlansWithSameTitleNeverCrossMergeOrCorruptSourceMetadata() throws {
+        let planAFollowUp = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: "plan-a-id",
+            sourceHash: "hash-plan-a",
+            sourceLabel: "Plan A",
+            sourceDeepLink: "review-desk/plan-a-id?rev=hash-a",
+            kind: .unfinished,
+            title: "Fix checkout timeout",
+            reason: "Timeout in plan A",
+            excerpt: "checkout timeout A",
+            confidence: 0.88)
+        _ = try store.upsertFollowUps([planAFollowUp])
+
+        let planBFollowUp = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: "plan-b-id",
+            sourceHash: "hash-plan-b",
+            sourceLabel: "Plan B",
+            sourceDeepLink: "review-desk/plan-b-id?rev=hash-b",
+            kind: .unfinished,
+            title: "Fix checkout timeout",
+            reason: "Timeout in plan B",
+            excerpt: "checkout timeout B",
+            confidence: 0.94)
+        let report = try store.upsertFollowUps([planBFollowUp])
+        XCTAssertEqual(report.merged, 0)
+        XCTAssertEqual(report.added.count, 1)
+        XCTAssertEqual(report.discarded, 1)
+
+        let openItems = try store.listFollowUps(status: .open)
+        XCTAssertEqual(openItems.count, 1)
+        XCTAssertEqual(openItems[0].sourceID, "plan-b-id")
+        XCTAssertEqual(openItems[0].sourceLabel, "Plan B")
+        XCTAssertEqual(openItems[0].sourceHash, "hash-plan-b")
+        XCTAssertEqual(openItems[0].sourceDeepLink, "review-desk/plan-b-id?rev=hash-b")
+    }
+
     func testPaginatorPreservesSourceOffsetsThroughMarkdownCleanupAndWrapping() throws {
         let headingMD = "# Ship"
         let headingLayout = ReviewDeskPaginator.paginateMarkdown(headingMD, fallbackTitle: "Ship", preset: .a5)

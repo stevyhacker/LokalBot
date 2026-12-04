@@ -505,10 +505,11 @@ final class ReviewDeskController: ObservableObject {
             let summary = try await ReviewDeskFollowUpScanner.scan(
                 input: input,
                 store: store,
-                modelEvaluator: { context in
+                scopedModelEvaluator: { context, documents, sessions in
                     await ReviewDeskFollowUpScanner.evaluateWithThinkModel(
                         context: context,
-                        input: input,
+                        documents: documents,
+                        sessions: sessions,
                         settings: settings,
                         thinkExecution: thinkExecution,
                         now: now)

@@ -55,10 +55,9 @@ struct ReviewDeskWorkspaceView: View {
     private var filteredFollowUps: [ReviewFollowUp] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return desk.followUps.filter { item in
-            guard item.confidence >= ReviewFollowUp.minimumConfidence else { return false }
             switch tab {
             case .all, .followUps:
-                guard item.status != .dismissed else { return false }
+                guard item.status != .dismissed, item.confidence >= ReviewFollowUp.minimumConfidence else { return false }
             case .archive:
                 guard item.status == .dismissed else { return false }
             case .plans, .results:

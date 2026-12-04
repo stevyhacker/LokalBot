@@ -88,6 +88,8 @@ enum ReviewDeskFollowUpScanner {
     ) -> [PreparedAgentSession] {
         var grouped: [String: [CodingAgentBurst]] = [:]
         for burst in bursts where !burst.isScheduledRun {
+            let burstAge = now.timeIntervalSince(burst.end)
+            guard burstAge >= 0, burstAge <= maxAge else { continue }
             grouped[sessionSourceID(for: burst), default: []].append(burst)
         }
 
@@ -121,6 +123,7 @@ enum ReviewDeskFollowUpScanner {
         input: ReviewFollowUpScanInput,
         store: ReviewDeskStore,
         modelEvaluator: ((String) async -> [ReviewFollowUp]?)? = nil,
+        scopedModelEvaluator: ((String, [ReviewDocumentRecord], [PreparedAgentSession]) async -> [ReviewFollowUp]?)? = nil,
         modelSkipReason: String? = nil,
         forceModelRescan: Bool = false,
         now: Date = Date()
@@ -131,17 +134,18 @@ enum ReviewDeskFollowUpScanner {
         var modelCount = 0
         var usedModel = false
         var effectiveSkipReason = modelSkipReason
-        var reconciledSourceHashes: [String: String] = [:]
+        var scannedSourceHashes: [String: String] = [:]
+        var resolvedSourceHashes: [String: String] = [:]
 
-        if modelSkipReason == nil, let modelEvaluator {
+        if modelSkipReason == nil, scopedModelEvaluator != nil || modelEvaluator != nil {
             let previouslyScanned = (try? store.scannedSourceHashes()) ?? [:]
-            let dismissedSessions = (try? store.dismissedSessionSourceHashes()) ?? [:]
+            let suppressedSessions = (try? store.dismissedSessionSourceHashes()) ?? [:]
             let activeDocs = input.documents.filter { $0.document.status != .archived }
             let modelDocs = Array(activeDocs.filter { rec in
                 forceModelRescan || previouslyScanned[rec.document.id] != rec.currentRevision.revisionHash
             }.prefix(8))
             let modelSessions = preparedSessions.filter { session in
-                dismissedSessions[session.sourceID] != session.sourceHash
+                suppressedSessions[session.sourceID] != session.sourceHash
                     && (forceModelRescan || previouslyScanned[session.sourceID] != session.sourceHash)
             }
             let promptContext = buildModelContext(documents: modelDocs, sessions: modelSessions, now: now)
@@ -149,16 +153,29 @@ enum ReviewDeskFollowUpScanner {
                 effectiveSkipReason = "no_changed_sources"
             } else {
                 usedModel = true
-                if let modelFound = await modelEvaluator(promptContext) {
-                    modelCount = modelFound.count
-                    candidates.append(contentsOf: modelFound)
+                let evaluated: [ReviewFollowUp]?
+                if let scopedModelEvaluator {
+                    evaluated = await scopedModelEvaluator(promptContext, modelDocs, modelSessions)
+                } else if let modelEvaluator {
+                    evaluated = await modelEvaluator(promptContext)
+                } else {
+                    evaluated = nil
+                }
+                if let modelFound = evaluated {
+                    let allowedSourceIDs = Set(modelDocs.map(\.document.id))
+                        .union(modelSessions.map(\.sourceID))
+                    let scopedFindings = modelFound.filter { allowedSourceIDs.contains($0.sourceID) }
+                    modelCount = scopedFindings.count
+                    candidates.append(contentsOf: scopedFindings)
                     for doc in modelDocs {
-                        reconciledSourceHashes[doc.document.id] = doc.currentRevision.revisionHash
+                        scannedSourceHashes[doc.document.id] = doc.currentRevision.revisionHash
                     }
                     for session in modelSessions {
-                        reconciledSourceHashes[session.sourceID] = session.sourceHash
+                        scannedSourceHashes[session.sourceID] = session.sourceHash
                     }
-                    try? store.recordScannedSources(reconciledSourceHashes, now: now)
+                    if modelFound.isEmpty {
+                        resolvedSourceHashes = scannedSourceHashes
+                    }
                 }
             }
         }
@@ -167,7 +184,8 @@ enum ReviewDeskFollowUpScanner {
             candidates,
             maxNewPerScan: ReviewFollowUp.maxNewItemsPerScan,
             maxOpen: ReviewFollowUp.maxOpenItems,
-            reconciledSourceHashes: reconciledSourceHashes,
+            resolvedSourceHashes: resolvedSourceHashes,
+            scannedSourceHashes: scannedSourceHashes,
             now: now)
         return ReviewFollowUpScanSummary(
             structuredCandidates: structuredCount,
@@ -422,10 +440,23 @@ enum ReviewDeskFollowUpScanner {
         return Set(words.filter { $0.count >= 4 && !stop.contains($0) })
     }
 
+    private static func hasNegatedResolution(_ lowered: String) -> Bool {
+        lowered.contains("not fixed")
+            || lowered.contains("not yet fixed")
+            || lowered.contains("unfixed")
+            || lowered.contains("not resolved")
+            || lowered.contains("not yet resolved")
+            || lowered.contains("unresolved")
+            || lowered.contains("still failing")
+            || lowered.contains("still fails")
+            || lowered.contains("not passing")
+    }
+
     private static func isResolvedLine(_ lowered: String) -> Bool {
         if lowered.hasPrefix("- [x]") || lowered.hasPrefix("* [x]") {
             return true
         }
+        guard !hasNegatedResolution(lowered) else { return false }
         return lowered.contains("— done")
             || lowered.contains(" - done")
             || lowered.contains("[done]")
@@ -442,8 +473,11 @@ enum ReviewDeskFollowUpScanner {
     private static func isFailingTestLine(_ lowered: String) -> Bool {
         if lowered.contains("0 failed")
             || lowered.contains("no failures")
-            || lowered.contains("all tests passed")
-            || lowered.contains("succeeded")
+            || lowered.contains("all tests passed") {
+            return false
+        }
+        if !hasNegatedResolution(lowered),
+           lowered.contains("succeeded")
             || lowered.contains("resolved")
             || lowered.contains("fixed") {
             return false
@@ -555,7 +589,8 @@ enum ReviewDeskFollowUpScanner {
 
     static func evaluateWithThinkModel(
         context: String,
-        input: ReviewFollowUpScanInput,
+        documents: [ReviewDocumentRecord],
+        sessions: [PreparedAgentSession],
         settings: AppSettings,
         thinkExecution: ThinkExecution,
         now: Date = Date()
@@ -588,7 +623,25 @@ enum ReviewDeskFollowUpScanner {
             prompt: context,
             context: [],
             options: options) else { return nil }
-        return parseModelResponseResult(raw, input: input, now: now)
+        return parseModelResponseResult(raw, documents: documents, sessions: sessions, now: now)
+    }
+
+    static func evaluateWithThinkModel(
+        context: String,
+        input: ReviewFollowUpScanInput,
+        settings: AppSettings,
+        thinkExecution: ThinkExecution,
+        now: Date = Date()
+    ) async -> [ReviewFollowUp]? {
+        let documents = Array(input.documents.filter { $0.document.status != .archived }.prefix(8))
+        let sessions = prepareAgentSessions(input.agentSessions, now: now)
+        return await evaluateWithThinkModel(
+            context: context,
+            documents: documents,
+            sessions: sessions,
+            settings: settings,
+            thinkExecution: thinkExecution,
+            now: now)
     }
 
     static func parseModelResponse(
@@ -604,16 +657,26 @@ enum ReviewDeskFollowUpScanner {
         input: ReviewFollowUpScanInput,
         now: Date = Date()
     ) -> [ReviewFollowUp]? {
+        let documents = Array(input.documents.filter { $0.document.status != .archived }.prefix(8))
+        let sessions = prepareAgentSessions(input.agentSessions, now: now)
+        return parseModelResponseResult(raw, documents: documents, sessions: sessions, now: now)
+    }
+
+    static func parseModelResponseResult(
+        _ raw: String,
+        documents: [ReviewDocumentRecord],
+        sessions: [PreparedAgentSession],
+        now: Date = Date()
+    ) -> [ReviewFollowUp]? {
         let cleaned = extractJSONObject(raw)
         guard let data = cleaned.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(ModelResponse.self, from: data) else {
             return nil
         }
-        let docMap = Dictionary(uniqueKeysWithValues: input.documents.map { ($0.document.id, $0) })
-        let preparedSessions = prepareAgentSessions(input.agentSessions, now: now)
-        let sessionMap = Dictionary(uniqueKeysWithValues: preparedSessions.map { ($0.sourceID, $0) })
+        let docMap = Dictionary(uniqueKeysWithValues: documents.map { ($0.document.id, $0) })
+        let sessionMap = Dictionary(uniqueKeysWithValues: sessions.map { ($0.sourceID, $0) })
         let sessionFamilyMap = Dictionary(
-            preparedSessions.compactMap { session in
+            sessions.compactMap { session in
                 ReviewFollowUp.sessionFamilyID(from: session.sourceID).map { ($0, session) }
             },
             uniquingKeysWith: { first, _ in first })
