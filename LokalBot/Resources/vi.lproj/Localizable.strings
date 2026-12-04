@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Nhấn %@, nói, và văn bản xuất hiện ở nơi bạn đang gõ.";
 "Privacy & Data" = "Quyền riêng tư và dữ liệu";
 "Privacy & Permissions" = "Quyền riêng tư và quyền truy cập";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Cửa sổ riêng tư và ẩn danh của trình duyệt được ghi lại như mọi cửa sổ khác, trừ khi bạn loại trừ trình duyệt hoặc trang web đó trong Cài đặt → Màn hình và hoạt động.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Cửa sổ riêng tư và ẩn danh của trình duyệt chỉ được ghi lại dưới dạng thời gian Riêng tư ẩn danh. Văn bản và ảnh chụp màn hình của chúng không được chụp lại.";
 "Read-aloud voice" = "Giọng đọc";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail chỉ đọc, để bản tóm tắt và Hỏi nắm được cuộc trò chuyện.";
 "Read-only Gmail, so briefs know the thread." = "Gmail chỉ đọc, để bản tóm tắt nắm được chuỗi thư.";

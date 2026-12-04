@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Drücke %@, sprich, und der Text erscheint dort, wo du tippst.";
 "Privacy & Data" = "Datenschutz und Daten";
 "Privacy & Permissions" = "Datenschutz und Berechtigungen";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Private und Inkognito-Browserfenster werden wie jedes andere Fenster erfasst, sofern du den Browser oder die Website nicht unter Einstellungen → Bildschirm und Aktivität ausschließt.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Private und Inkognito-Browserfenster werden nur als anonyme private Zeit protokolliert. Ihr Text und Screenshots werden nicht erfasst.";
 "Read-aloud voice" = "Vorlesestimme";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail mit Lesezugriff, damit Kurzüberblicke und Fragen den Gesprächsverlauf kennen.";
 "Read-only Gmail, so briefs know the thread." = "Gmail mit Lesezugriff, damit Kurzüberblicke den E-Mail-Verlauf kennen.";

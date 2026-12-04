@@ -1065,9 +1065,12 @@ impl AgentSession {
         self.approval_mode = mode;
         self.policy.mode = mode;
         self.policy.model_runs_on_this_computer = self.model_runs_on_this_computer();
-        if mode != ApprovalMode::FullAccess
-            && let Err(err) = policy::save_mode(&self.env.dirs.approval_mode_file(), mode)
-        {
+        let persisted_mode = if mode == ApprovalMode::FullAccess {
+            ApprovalMode::AskBeforeChanges
+        } else {
+            mode
+        };
+        if let Err(err) = policy::save_mode(&self.env.dirs.approval_mode_file(), persisted_mode) {
             log::warn!("saving the agent approval mode failed: {err}");
         }
         let allowed: Vec<String> = self

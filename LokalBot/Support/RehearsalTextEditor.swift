@@ -88,7 +88,7 @@ private final class RehearsalNativeTextView: NSTextView {
     private var doubleTapAcceptance = CotypingDoubleTapAcceptanceState()
     var suggestion = ""
     var acceptKey: CotypingAcceptKey = .tab
-    var fullAcceptKey: CotypingFullAcceptKey = .backtick
+    var fullAcceptKey: CotypingFullAcceptKey = .rightArrow
     var onAccept: ((CotypingAcceptScope) -> Void)?
     var onReject: (() -> Void)?
 

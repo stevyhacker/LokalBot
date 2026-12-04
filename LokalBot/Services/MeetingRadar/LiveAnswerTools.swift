@@ -317,7 +317,8 @@ enum LiveAnswerTools {
               !isWithheld(relativePath: target.dropFirst(root.count + 1)) else {
             return .message("\(clean) isn't a tracked file in \(place.name).")
         }
-        let all = try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
+        let raw = redactMultilineSecretsPreservingLines(try String(contentsOf: url, encoding: .utf8))
+        let all = raw.components(separatedBy: "\n")
         let first = max(1, min(start, all.count))
         let last = max(first, min(end, first + 119, all.count))
         let numbered = (first...last).map {
@@ -421,12 +422,33 @@ enum LiveAnswerTools {
     static let withheldPathspecs = [":(exclude,glob)**/.*", ":(exclude,glob)**/.*/**",
                                     ":(exclude,glob)**/node_modules/**"]
 
+    private static let multilinePrivateKeyPattern = try? NSRegularExpression(
+        pattern: #"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"#)
+
+    private static func redactMultilineSecretsPreservingLines(_ text: String) -> String {
+        guard let regex = multilinePrivateKeyPattern, !text.isEmpty else { return text }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        let matches = regex.matches(in: text, range: range)
+        guard !matches.isEmpty else { return text }
+        var output = text
+        for match in matches.reversed() {
+            guard let swiftRange = Range(match.range, in: output) else { continue }
+            let lineCount = output[swiftRange].components(separatedBy: "\n").count
+            let replacement = Array(repeating: "[REDACTED_PRIVATE_KEY]", count: lineCount).joined(separator: "\n")
+            output.replaceSubrange(swiftRange, with: replacement)
+        }
+        return output
+    }
+
     static func isReadable(_ url: URL, places: [LiveAnswerPlace]) -> Bool {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let path = resolved.path
         guard let place = places.first(where: { path.hasPrefix($0.url.resolvingSymlinksInPath().path + "/") }) else { return false }
         let relative = path.dropFirst(place.url.resolvingSymlinksInPath().path.count + 1)
         guard !relative.split(separator: "/").contains(where: { $0.hasPrefix(".") || $0 == "node_modules" }) else { return false }
-        return !isSecret(url) && readableExtensions.contains(url.pathExtension.lowercased())
+        guard !isSecret(url), !isSecret(resolved) else { return false }
+        return readableExtensions.contains(url.pathExtension.lowercased())
+            || readableExtensions.contains(resolved.pathExtension.lowercased())
     }
 
     static func resolve(_ path: String, places: [LiveAnswerPlace]) -> URL? {

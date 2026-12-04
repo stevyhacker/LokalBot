@@ -43,9 +43,11 @@ struct AgentApprovalPolicy: Equatable {
             case .askBeforeChanges:
                 break
             case .approveReads:
-                if normalizedTool == "read" { return .allow }
+                if normalizedTool == "read",
+                   !Self.isSensitiveWorkspacePath(path, relativeTo: selectedWorkspace) { return .allow }
             case .approveReadsAndEdits:
-                if normalizedTool == "read" { return .allow }
+                if normalizedTool == "read",
+                   !Self.isSensitiveWorkspacePath(path, relativeTo: selectedWorkspace) { return .allow }
                 if Self.isFileChange(tool: normalizedTool),
                    Self.isInsideWorkspace(path: path, selectedWorkspace: selectedWorkspace) {
                     return .allow
@@ -159,6 +161,38 @@ struct AgentApprovalPolicy: Equatable {
         guard quote == nil else { return nil }
         if let finished = word { words.append(finished) }
         return words
+    }
+
+    private static let sensitiveReadNames: Set<String> = [
+        ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+        "credentials", "token.json", "auth.json", "kubeconfig",
+    ]
+
+    private static let sensitiveReadSuffixes = [
+        ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks", ".keystore",
+    ]
+
+    private static let sensitiveReadDirectories: Set<String> = [
+        ".ssh", ".aws", ".gnupg",
+    ]
+
+    static func isSensitiveWorkspacePath(_ path: String?, relativeTo workspace: URL? = nil) -> Bool {
+        guard let path, !path.isEmpty else { return false }
+        let requestedURL: URL
+        if path.hasPrefix("/") || workspace == nil {
+            requestedURL = URL(fileURLWithPath: path).standardizedFileURL
+        } else {
+            requestedURL = URL(fileURLWithPath: path, relativeTo: workspace).standardizedFileURL
+        }
+        let candidates = [requestedURL, canonicalFileURL(requestedURL)].compactMap { $0 }
+        return candidates.contains { url in
+            let lowered = url.pathComponents.map { $0.lowercased() }
+            if lowered.contains(where: sensitiveReadDirectories.contains) { return true }
+            guard let base = lowered.last else { return false }
+            if sensitiveReadNames.contains(base) { return true }
+            if base.hasPrefix("credentials.") || base.hasPrefix("secrets.") { return true }
+            return sensitiveReadSuffixes.contains { base.hasSuffix($0) }
+        }
     }
 
     private static func isFileChange(tool: String) -> Bool {

@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "%@ চাপুন, বলুন, আর আপনি যেখানে টাইপ করছেন সেখানেই লেখা চলে আসবে।";
 "Privacy & Data" = "গোপনীয়তা ও তথ্য";
 "Privacy & Permissions" = "গোপনীয়তা ও অনুমতি";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "ব্রাউজারের প্রাইভেট ও ইনকগনিটো উইন্ডোও অন্য যেকোনো উইন্ডোর মতোই ধারণ করা হয়, যদি না আপনি সেটিংস → স্ক্রিন ও কার্যকলাপে ব্রাউজার বা সাইটটি বাদ দেন।";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "ব্রাউজারের প্রাইভেট এবং ইনকগনিটো উইন্ডো কেবল নামহীন ব্যক্তিগত সময় হিসেবে লগ হয়। এগুলোর টেক্সট ও স্ক্রিনশট ক্যাপচার করা হয় না।";
 "Read-aloud voice" = "পড়ে শোনানোর কণ্ঠ";
 "Read-only Gmail, so briefs and Ask know the conversation." = "শুধু পড়ার জন্য Gmail, যাতে সংক্ষিপ্ত বিবরণ ও “জিজ্ঞাসা” কথোপকথনটি জানে।";
 "Read-only Gmail, so briefs know the thread." = "শুধু পড়ার জন্য Gmail, যাতে সংক্ষিপ্ত বিবরণ ইমেইলের আলাপটি জানে।";

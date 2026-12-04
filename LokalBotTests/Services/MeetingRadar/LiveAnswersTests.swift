@@ -524,4 +524,49 @@ final class LiveAnswersTests: XCTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         return data as Data
     }
+
+    func testIsReadableBlocksSymlinkToSecretWhileAllowingOrdinaryAlias() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("live-answer-symlink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let secret = dir.appendingPathComponent("credentials.json")
+        let plain = dir.appendingPathComponent("readme.md")
+        try Data("{\"token\":\"secret\"}".utf8).write(to: secret)
+        try Data("hello".utf8).write(to: plain)
+        let secretAlias = dir.appendingPathComponent("notes.md")
+        let plainAlias = dir.appendingPathComponent("guide.md")
+        try FileManager.default.createSymbolicLink(at: secretAlias, withDestinationURL: secret)
+        try FileManager.default.createSymbolicLink(at: plainAlias, withDestinationURL: plain)
+
+        let place = LiveAnswerPlace(name: "Docs", url: dir, isRepository: false, gitHub: nil)
+        XCTAssertFalse(LiveAnswerTools.isReadable(secretAlias, places: [place]))
+        XCTAssertTrue(LiveAnswerTools.isReadable(plainAlias, places: [place]))
+    }
+
+    func testReadFileRedactsMultilinePrivateKeysPreservingLineNumbers() async throws {
+        let place = try await makeRepository()
+        let configURL = place.url.appendingPathComponent("Config.swift")
+        let content = [
+            "let host = \"example.com\"",
+            "-----BEGIN RSA PRIVATE KEY-----",
+            "MIIEowIBAAKCAQEAnotearealkeybodyline1",
+            "MIIEowIBAAKCAQEAnotearealkeybodyline2",
+            "-----END RSA PRIVATE KEY-----",
+            "let port = 443",
+        ].joined(separator: "\n")
+        try Data(content.utf8).write(to: configURL)
+        let add = Process()
+        add.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        add.currentDirectoryURL = place.url
+        add.arguments = ["add", "Config.swift"]
+        try add.run()
+        add.waitUntilExit()
+
+        let output = try await LiveAnswerTools.readFile("Config.swift", from: 2, to: 6, in: place)
+        XCTAssertFalse(output.text.contains("notearealkeybody"))
+        XCTAssertTrue(output.text.contains("[REDACTED_PRIVATE_KEY]"))
+        XCTAssertTrue(output.text.contains("    6| let port = 443"), output.text)
+    }
 }

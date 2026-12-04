@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "اضغط %@ واتكلم، والنص هيظهر مكان ما بتكتب.";
 "Privacy & Data" = "الخصوصية والبيانات";
 "Privacy & Permissions" = "الخصوصية والأذونات";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "نوافذ المتصفح الخاصة والمتخفية بتتلقط زي أي نافذة تانية، إلا لو استبعدت المتصفح أو الموقع من الإعدادات ← الشاشة والنشاط.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "نوافذ المتصفح الخاصة والمتخفية بتتسجل كوقت خاص مجهول بس. نصها ولقطات شاشتها مش بتتلقط.";
 "Read-aloud voice" = "صوت القراءة بصوت عالي";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail للقراءة بس، عشان الملخصات و«اسأل» يعرفوا المحادثة.";
 "Read-only Gmail, so briefs know the thread." = "Gmail للقراءة بس، عشان الملخصات تعرف سلسلة الرسائل.";

@@ -1166,7 +1166,9 @@ final class AgentSessionControllerTests: XCTestCase {
         await controller.shutdown()
 
         XCTAssertEqual(controller.approvalMode, .fullAccess)
-        XCTAssertNil(defaults.object(forKey: AgentSessionController.approvalModeDefaultsKey))
+        XCTAssertEqual(
+            defaults.integer(forKey: AgentSessionController.approvalModeDefaultsKey),
+            AgentApprovalMode.askBeforeChanges.rawValue)
     }
 
     func testApprovalModeRestoresForAnotherController() async {
@@ -1178,6 +1180,10 @@ final class AgentSessionControllerTests: XCTestCase {
 
         let second = makeController(approvalModeDefaults: defaults)
         XCTAssertEqual(second.approvalMode, .approveReadsAndEdits)
+
+        await first.setApprovalMode(.fullAccess)
+        let afterFullAccess = makeController(approvalModeDefaults: defaults)
+        XCTAssertEqual(afterFullAccess.approvalMode, .askBeforeChanges)
 
         defaults.set(AgentApprovalMode.fullAccess.rawValue, forKey: AgentSessionController.approvalModeDefaultsKey)
         let third = makeController(approvalModeDefaults: defaults)

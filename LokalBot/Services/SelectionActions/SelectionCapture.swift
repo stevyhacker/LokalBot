@@ -73,18 +73,7 @@ enum SelectionCapture {
             return result
         }
 
-        let surface = dependencies.surface(source)
-        if let title = surface.windowTitle, ScreenContextPrivacy.isPrivateWindow(title: title) {
-            result.issue = .excludedApp
-            return result
-        }
-        let observation = ScreenContextPrivacy.Observation(
-            appName: source.appName, bundleIdentifier: source.bundleID,
-            windowTitle: surface.windowTitle, sourceURL: surface.pageURL)
-        if ScreenContextPrivacy.isExcluded(sourceURL: surface.pageURL, rules: excludedDomains)
-            || (ScreenContextPrivacy.hasDomainRules(excludedDomains)
-                && ScreenContextPrivacy.isBrowser(observation)
-                && ScreenContextPrivacy.sanitizedURL(surface.pageURL) == nil) {
+        if isBlockedSurface(dependencies.surface(source), source: source, excludedDomains: excludedDomains) {
             result.issue = .excludedApp
             return result
         }
@@ -94,6 +83,10 @@ enum SelectionCapture {
               !focus.timedOut, let snapshot = focus.snapshot,
               snapshot.processID == source.processID, snapshot.bundleID == source.bundleID else {
             result.issue = .focusChanged
+            return result
+        }
+        guard !isBlockedSurface(dependencies.surface(source), source: source, excludedDomains: excludedDomains) else {
+            result.issue = .excludedApp
             return result
         }
         guard !snapshot.isSecureOrBlocked else {
@@ -108,6 +101,9 @@ enum SelectionCapture {
         guard !Task.isCancelled, dependencies.source() == source else {
             return SelectionCaptureResult(source: source, issue: .focusChanged)
         }
+        guard !isBlockedSurface(dependencies.surface(source), source: source, excludedDomains: excludedDomains) else {
+            return SelectionCaptureResult(source: source, issue: .excludedApp)
+        }
         if let text = accessibleText {
             result.text = text
             return result
@@ -116,12 +112,32 @@ enum SelectionCapture {
         guard !Task.isCancelled, dependencies.source() == source else {
             return SelectionCaptureResult(source: source, issue: .focusChanged)
         }
+        guard !isBlockedSurface(dependencies.surface(source), source: source, excludedDomains: excludedDomains) else {
+            return SelectionCaptureResult(source: source, issue: .excludedApp)
+        }
         if let text = copiedText,
            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             result.text = text.count > maximumCharacters ? String(text.prefix(maximumCharacters)) : text
             result.readThroughClipboard = true
         }
         return result
+    }
+
+    private static func isBlockedSurface(
+        _ surface: (windowTitle: String?, pageURL: String?),
+        source: SelectionSource,
+        excludedDomains: [String]
+    ) -> Bool {
+        if let title = surface.windowTitle, ScreenContextPrivacy.isPrivateWindow(title: title) {
+            return true
+        }
+        let observation = ScreenContextPrivacy.Observation(
+            appName: source.appName, bundleIdentifier: source.bundleID,
+            windowTitle: surface.windowTitle, sourceURL: surface.pageURL)
+        return ScreenContextPrivacy.isExcluded(sourceURL: surface.pageURL, rules: excludedDomains)
+            || (ScreenContextPrivacy.hasDomainRules(excludedDomains)
+                && ScreenContextPrivacy.isBrowser(observation)
+                && ScreenContextPrivacy.sanitizedURL(surface.pageURL) == nil)
     }
 
     private static func readThroughAccessibility(source: SelectionSource, excludedApps: [String]) async -> String? {

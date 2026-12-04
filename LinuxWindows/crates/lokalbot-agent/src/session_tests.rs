@@ -378,7 +378,7 @@ fn approval_mode_survives_close_and_applies_to_new_tasks() {
     assert_eq!(h.session.approval_mode(), ApprovalMode::FullAccess);
     assert_eq!(
         h.another_session().approval_mode(),
-        ApprovalMode::ApproveReadsAndEdits
+        ApprovalMode::AskBeforeChanges
     );
     h.session.set_approval_mode(ApprovalMode::AskBeforeChanges);
     assert_eq!(

@@ -462,10 +462,12 @@ function privateRoots(): string[] {
 function requiresApproval(toolName: string, input: unknown, protectedRoots: string[], cwd: string): boolean {
   if (toolName !== "read") return true;
   const args = (input ?? {}) as Record<string, unknown>;
-  const path = canonicalPath(args.path ?? args.file_path, "read", cwd);
+  const requested = requestedPath(args.path ?? args.file_path, "read", cwd);
+  const path = requested === undefined ? undefined : canonicalize(requested);
   return !path || protectedRoots.some((root) => isInside(path, root))
     || !isInside(path, realpathSync(process.cwd()))
-    || isSensitiveWorkspacePath(path);
+    || isSensitiveWorkspacePath(path)
+    || (requested !== undefined && isSensitiveWorkspacePath(requested));
 }
 
 function argumentsText(input: unknown): string | undefined {
@@ -527,8 +529,14 @@ function approvalPayload(toolName: string, input: unknown, cwd: string): Record<
       break;
     }
     case "read": {
-      payload.path = canonicalPath(args.path ?? args.file_path, toolName, cwd)
-        ?? requestedPath(args.path ?? args.file_path, toolName, cwd);
+      const requested = requestedPath(args.path ?? args.file_path, toolName, cwd);
+      const canonical = requested === undefined ? undefined : canonicalize(requested);
+      if (requested && isSensitiveWorkspacePath(requested)
+        && (!canonical || !isSensitiveWorkspacePath(canonical))) {
+        payload.path = requested;
+      } else {
+        payload.path = canonical ?? requested;
+      }
       break;
     }
     default:

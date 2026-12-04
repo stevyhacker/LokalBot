@@ -94,7 +94,7 @@
   "SettingsUITests/testInterfaceLanguageUpdatesOpenHostAndPersistsAfterRelaunch": 37.6,
   "SettingsUITests/testOverviewShowsStatusAndOpensThePagesThatFixIt": 19.7,
   "SettingsUITests/testPermissionRepairPaneRendersCorePermissions": 13.3,
-  "SettingsUITests/testRememberingSpeakersIsAlwaysOnWithoutMeetNaming": 22.7,
+  "SettingsUITests/testRememberingSpeakersStartsOffWithoutMeetNaming": 22.7,
   "SettingsUITests/testRightToLeftInterfaceLanguageRendersAndPersistsAfterRelaunch": 35.0,
   "TimelineWithoutActivityUITests/testTimelineWithoutActivityShowsMeetingBlocks": 12.2
 }

@@ -618,9 +618,8 @@ final class AgentSessionController: ObservableObject {
         guard approvalMode != mode else { return }
         policy.resetSession()
         approvalMode = mode
-        if mode != .fullAccess {
-            approvalModeDefaults.set(mode.rawValue, forKey: Self.approvalModeDefaultsKey)
-        }
+        let persistedMode: AgentApprovalMode = mode == .fullAccess ? .askBeforeChanges : mode
+        approvalModeDefaults.set(persistedMode.rawValue, forKey: Self.approvalModeDefaultsKey)
 
         let pendingRequests = folder.items.compactMap { item -> AgentApprovalRequest? in
             if case .approval(let request) = item { return request }

@@ -42,7 +42,7 @@ final class OnboardingUITests: XCTestCase {
         UITestHarness.selectSegment("English", pickerIdentifier: "onboarding.appLanguage", in: app)
         let codingAgents = UITestHarness.toggle("Read coding agent sessions", in: app)
         XCTAssertTrue(codingAgents.waitForExistence(timeout: 6))
-        XCTAssertTrue(isOn(codingAgents), "setup starts from the new-install default")
+        XCTAssertFalse(isOn(codingAgents), "setup starts from the new-install default")
         codingAgents.click()
         UITestHarness.selectSegment("简体中文", pickerIdentifier: "onboarding.appLanguage", in: app)
         XCTAssertTrue(heading("onboarding.choicesHeading", says: "LokalBot 应该记住什么？"),
@@ -51,8 +51,8 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertTrue(heading("onboarding.choicesHeading", says: "What should LokalBot remember?"),
                       "The window must return to English")
         assertPage(title: "Welcome to LokalBot", step: 1)
-        XCTAssertFalse(isOn(UITestHarness.toggle("Read coding agent sessions", in: app)),
-                       "Switching the language must keep the choices already made")
+        XCTAssertTrue(isOn(UITestHarness.toggle("Read coding agent sessions", in: app)),
+                      "Switching the language must keep the choices already made")
         app.buttons["Continue"].click()
         assertPage(title: "Allow access", step: 2)
         XCTAssertFalse(app.descendants(matching: .any)["onboarding.appLanguage"].exists,
@@ -89,7 +89,7 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.contextMode"].firstMatch.exists)
         XCTAssertTrue(UITestHarness.toggle("Read coding agent sessions", in: app).exists,
                       "Setup must offer the coding agent choice before any session is read")
-        XCTAssertTrue(text(containing: "Private and incognito browser windows are captured").exists)
+        XCTAssertTrue(text(containing: "Private and incognito browser windows are logged only as anonymous Private time").exists)
         app.buttons["Continue"].click()
         assertPage(title: "Allow access", step: 2)
         XCTAssertTrue(text(containing: "Screen Recording").waitForExistence(timeout: 5),

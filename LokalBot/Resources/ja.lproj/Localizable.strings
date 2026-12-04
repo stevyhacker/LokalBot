@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "%@ を押して話すと、入力中の場所にテキストが入ります。";
 "Privacy & Data" = "プライバシーとデータ";
 "Privacy & Permissions" = "プライバシーと権限";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "ブラウザのプライベートウィンドウやシークレットウィンドウも、設定 → 画面とアクティビティでブラウザまたはサイトを除外しない限り、ほかのウィンドウと同じように取得されます。";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "ブラウザのプライベートウィンドウとシークレットウィンドウは匿名のプライベート時間としてのみ記録されます。テキストやスクリーンショットは取得されません。";
 "Read-aloud voice" = "読み上げの声";
 "Read-only Gmail, so briefs and Ask know the conversation." = "読み取り専用のGmail。会議前の概要と質問がメールのやり取りを把握できます。";
 "Read-only Gmail, so briefs know the thread." = "読み取り専用のGmail。会議前の概要がスレッドの内容を把握できます。";

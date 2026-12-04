@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Pritisnite %@, govorite i tekst se pojavljuje tamo gde kucate.";
 "Privacy & Data" = "Privatnost i podaci";
 "Privacy & Permissions" = "Privatnost i dozvole";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Privatni i anonimni prozori pregledača beleže se kao i svi drugi prozori, osim ako pregledač ili sajt ne isključite u odeljku Podešavanja → Ekran i aktivnost.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Privatni i anonimni prozori pregledača beleže se samo kao anonimno Privatno vreme. Njihov tekst i snimci ekrana se ne beleže.";
 "Read-aloud voice" = "Glas za čitanje naglas";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail samo za čitanje, da bi brifinzi i funkcija Pitaj poznavali prepisku.";
 "Read-only Gmail, so briefs know the thread." = "Gmail samo za čitanje, da bi brifinzi poznavali prepisku.";

@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Bonyeza %@, zungumza, na maandishi yanaingia pale unapoandika.";
 "Privacy & Data" = "Faragha na Data";
 "Privacy & Permissions" = "Faragha na Ruhusa";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Madirisha ya faragha na ya hali fiche ya kivinjari hunaswa kama dirisha lingine lolote, isipokuwa ukiondoa kivinjari au tovuti hiyo katika Mipangilio → Skrini na Shughuli.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Dirisha za faragha na incognito za kivinjari hurekodiwa tu kama muda wa Faragha usiojulikana. Maandishi na picha zake za skrini hazinakiliwi.";
 "Read-aloud voice" = "Sauti ya kusoma kwa sauti";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail ya kusoma tu, ili muhtasari mfupi na Uliza vielewe mazungumzo.";
 "Read-only Gmail, so briefs know the thread." = "Gmail ya kusoma tu, ili muhtasari mfupi uelewe mfululizo wa barua.";

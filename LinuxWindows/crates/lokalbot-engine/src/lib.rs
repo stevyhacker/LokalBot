@@ -516,6 +516,14 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                 live.stop();
                 recording.stop();
             }
+            Command::StopRecordingForInactivity(meeting_id) => {
+                if recording.active_meeting_id() == Some(meeting_id) {
+                    log::info!("recording stopping: no one spoke for 15 minutes");
+                    shared.message("Recording stopped: no one spoke for 15 minutes.");
+                    live.stop();
+                    recording.stop();
+                }
+            }
             Command::PrepareForQuit(reply) => {
                 live.stop();
                 let _ = reply.send(recording.prepare_for_quit());

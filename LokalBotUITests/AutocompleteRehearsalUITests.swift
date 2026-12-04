@@ -36,9 +36,9 @@ final class AutocompleteRehearsalUITests: XCTestCase {
         let editor = try openRehearsal()
         editor.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(wait(editor, holds: Self.draft + " up"))
-        editor.typeText("`")
+        editor.typeKey(.rightArrow, modifierFlags: [])
         XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening),
-                      "the full-accept key must insert the rest, not a backtick")
+                      "the default full-accept key must insert the rest of the suggestion")
         XCTAssertTrue(waitForGhost(Self.following))
         app.buttons["Insert suggestion"].click()
         XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening + Self.following))

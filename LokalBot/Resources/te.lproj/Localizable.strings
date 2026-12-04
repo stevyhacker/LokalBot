@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "%@ నొక్కి మాట్లాడండి, మీరు టైప్ చేసే చోట వచనం వస్తుంది.";
 "Privacy & Data" = "గోప్యత, డేటా";
 "Privacy & Permissions" = "గోప్యత, అనుమతులు";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "బ్రౌజర్ ప్రైవేట్, ఇన్‌కాగ్నిటో విండోలు కూడా ఇతర విండోల్లాగే సంగ్రహించబడతాయి, మీరు సెట్టింగ్‌లు → స్క్రీన్, కార్యకలాపంలో ఆ బ్రౌజర్‌ను లేదా సైట్‌ను మినహాయించకపోతే.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "బ్రౌజర్ ప్రైవేట్ మరియు ఇన్‌కాగ్నిటో విండోలు అనామక ప్రైవేట్ సమయంగా మాత్రమే లాగ్ అవుతాయి. వాటి టెక్స్ట్ మరియు స్క్రీన్‌షాట్‌లు క్యాప్చర్ చేయబడవు.";
 "Read-aloud voice" = "బిగ్గరగా చదివే స్వరం";
 "Read-only Gmail, so briefs and Ask know the conversation." = "చదవడానికి మాత్రమే Gmail, తద్వారా సంక్షిప్తాలకు, అడగండికి సంభాషణ తెలుస్తుంది.";
 "Read-only Gmail, so briefs know the thread." = "చదవడానికి మాత్రమే Gmail, తద్వారా సంక్షిప్తాలకు ఇమెయిల్ సంభాషణ తెలుస్తుంది.";

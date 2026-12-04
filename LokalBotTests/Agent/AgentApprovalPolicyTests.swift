@@ -324,4 +324,34 @@ final class AgentApprovalPolicyTests: XCTestCase {
         }
         XCTAssertEqual(command(localModelPolicy(.fullAccess), "lokalbot-cli list > notes.md"), .allow)
     }
+
+    func testSensitiveWorkspaceReadsStillAskInReadModes() {
+        for mode in [AgentApprovalMode.approveReads, .approveReadsAndEdits] {
+            let policy = AgentApprovalPolicy(mode: mode)
+            XCTAssertEqual(
+                policy.verdict(
+                    tool: "read",
+                    path: workspace.appendingPathComponent("server.pem").path,
+                    requestWorkspace: workspace.path,
+                    selectedWorkspace: workspace),
+                .ask,
+                "\(mode)")
+            XCTAssertEqual(
+                policy.verdict(
+                    tool: "read",
+                    path: workspace.appendingPathComponent("credentials.json").path,
+                    requestWorkspace: workspace.path,
+                    selectedWorkspace: workspace),
+                .ask,
+                "\(mode)")
+            XCTAssertEqual(
+                policy.verdict(
+                    tool: "read",
+                    path: workspace.appendingPathComponent(".env").path,
+                    requestWorkspace: workspace.path,
+                    selectedWorkspace: workspace),
+                .allow,
+                "\(mode)")
+        }
+    }
 }

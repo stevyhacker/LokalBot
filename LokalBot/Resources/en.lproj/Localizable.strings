@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Press %@, speak, and the text lands where you type.";
 "Privacy & Data" = "Privacy & Data";
 "Privacy & Permissions" = "Privacy & Permissions";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured.";
 "Read-aloud voice" = "Read-aloud voice";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Read-only Gmail, so briefs and Ask know the conversation.";
 "Read-only Gmail, so briefs know the thread." = "Read-only Gmail, so briefs know the thread.";

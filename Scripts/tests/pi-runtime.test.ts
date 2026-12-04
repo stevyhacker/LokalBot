@@ -1078,10 +1078,15 @@ test("Agent extension asks before reading private keys and credential files insi
   await withExtensionFixture(async ({ workspace, call, approvals }) => {
     await writeFile(join(workspace, ".env"), "PORT=3000");
     await writeFile(join(workspace, "server.pem"), "PRIVATE KEY");
+    await writeFile(join(workspace, "plain.txt"), "data");
+    await symlink(join(workspace, "plain.txt"), join(workspace, "credentials.json"));
     await call("read", { path: ".env" }, workspace);
     expect(approvals).toHaveLength(0);
     await call("read", { path: "server.pem" }, workspace);
     expect(approvals).toHaveLength(1);
     expect(approvals[0].tool).toBe("read");
+    await call("read", { path: "credentials.json" }, workspace);
+    expect(approvals).toHaveLength(2);
+    expect(approvals[1].path).toBe(join(workspace, "credentials.json"));
   });
 });

@@ -28,7 +28,7 @@ struct OnboardingChooseStep: View {
                 VStack(alignment: .leading, spacing: 6) {
                     OnboardingNote(
                         symbol: "info.circle",
-                        text: "Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity.")
+                        text: "Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured.")
                     OnboardingNote(
                         symbol: "lock",
                         text: "Text and images build on app activity. Images are encrypted on disk; captured text remains searchable under your retention policy.")

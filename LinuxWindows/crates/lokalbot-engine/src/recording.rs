@@ -170,6 +170,10 @@ impl Recording {
         self
     }
 
+    pub fn active_meeting_id(&self) -> Option<Uuid> {
+        self.active.lock().as_ref().map(|a| a.meeting.id)
+    }
+
     pub fn start(&self, request: RecordingStart) {
         if request.source != StartSource::CalendarHandoff
             && self.shared.dictation_state.lock().is_busy()
@@ -278,6 +282,7 @@ impl Recording {
             let shared = self.shared.clone();
             let stop = ticker_stop.clone();
             let commands = self.commands.clone();
+            let watched_meeting_id = meeting.id;
             std::thread::Builder::new()
                 .name("lokalbot-recording-levels".into())
                 .spawn(move || {
@@ -319,12 +324,9 @@ impl Recording {
                                 }),
                             }));
                         }
-                        if should_stop_for_silence {
-                            log::info!("recording stopping: no one spoke for 15 minutes");
-                            shared.message("Recording stopped: no one spoke for 15 minutes.");
-                            if let Some(commands) = &commands {
-                                let _ = commands.send(Command::StopRecording);
-                            }
+                        if should_stop_for_silence && let Some(commands) = &commands {
+                            let _ = commands
+                                .send(Command::StopRecordingForInactivity(watched_meeting_id));
                         }
                         std::thread::sleep(Duration::from_millis(200));
                     }
