@@ -7,6 +7,7 @@ enum ReviewDeskStoreError: LocalizedError, Equatable {
     case revisionNotFound(documentID: String, revisionHash: String)
     case annotationConflict(id: String)
     case followUpNotFound(String)
+    case openFollowUpSlotOccupied
     case invalidInput(String)
 
     var errorDescription: String? {
@@ -18,6 +19,8 @@ enum ReviewDeskStoreError: LocalizedError, Equatable {
         case .annotationConflict(let id):
             "Annotation \(id) already belongs to a different document or revision."
         case .followUpNotFound(let id): "Follow-up not found: \(id)"
+        case .openFollowUpSlotOccupied:
+            "Dismiss the current open follow-up before reopening another one."
         case .invalidInput(let message): message
         }
     }
@@ -975,6 +978,10 @@ final class ReviewDeskStore: @unchecked Sendable {
                         skippedLowConfidence += 1
                         continue
                     }
+                    if let doc = try documentLocked(db, id: raw.sourceID),
+                       doc.status == .archived || doc.currentRevisionHash != raw.sourceHash {
+                        continue
+                    }
                     let dedupKey = raw.dedupKey.isEmpty
                         ? ReviewFollowUp.makeDedupKey(sourceID: raw.sourceID, kind: raw.kind, claim: raw.title)
                         : raw.dedupKey
@@ -992,6 +999,7 @@ final class ReviewDeskStore: @unchecked Sendable {
                             current.dismissedSourceHash = nil
                         }
                         let sourceChanged = current.sourceHash != raw.sourceHash
+                        current.sourceID = raw.sourceID
                         current.sourceHash = raw.sourceHash
                         current.confidence = max(current.confidence, raw.confidence)
                         if sourceChanged {
@@ -1030,8 +1038,12 @@ final class ReviewDeskStore: @unchecked Sendable {
                 var survivingUnnotedOpen: [ReviewFollowUp] = []
                 for item in unnotedOpen {
                     var resolvedByRescan = false
+                    let evaluatedHash = resolvedSourceHashes[item.sourceID]
+                        ?? (item.sourceKind == .session
+                            ? ReviewFollowUp.sessionFamilyID(from: item.sourceID).flatMap { resolvedSourceHashes[$0] }
+                            : nil)
                     if !matchedExistingIDs.contains(item.id),
-                       let evaluatedHash = resolvedSourceHashes[item.sourceID],
+                       let evaluatedHash,
                        evaluatedHash != item.sourceHash {
                         if let doc = try documentLocked(db, id: item.sourceID) {
                             resolvedByRescan = doc.status != .archived
@@ -1098,10 +1110,14 @@ final class ReviewDeskStore: @unchecked Sendable {
                     }
                 }
 
+                var evictedItems: [ReviewFollowUp] = []
                 for item in unnotedOpen {
                     if resolvedOpenIDs.contains(item.id) || !keptExistingIDs.contains(item.id) {
                         try runStatement(db, sql: "DELETE FROM follow_ups WHERE id = ?1", params: [.text(item.id)])
                         discarded += 1
+                        if !resolvedOpenIDs.contains(item.id) {
+                            evictedItems.append(item)
+                        }
                     }
                 }
 
@@ -1112,9 +1128,17 @@ final class ReviewDeskStore: @unchecked Sendable {
                             : nil
                     })
                 let deferredSourceIDs = cappedSourceIDs.subtracting(keptCurrentSourceIDs)
+                var evictedSourceHashesByID: [String: Set<String>] = [:]
+                for item in evictedItems where !keptCurrentSourceIDs.contains(item.sourceID) {
+                    evictedSourceHashesByID[item.sourceID, default: []].insert(item.sourceHash)
+                }
+
                 var scannedHashesToRecord: [String: String] = [:]
                 for (sourceID, sourceHash) in scannedSourceHashes {
                     guard !deferredSourceIDs.contains(sourceID) else { continue }
+                    if evictedSourceHashesByID[sourceID]?.contains(sourceHash) == true {
+                        continue
+                    }
                     if let doc = try documentLocked(db, id: sourceID),
                        doc.status == .archived || doc.currentRevisionHash != sourceHash {
                         continue
@@ -1128,6 +1152,14 @@ final class ReviewDeskStore: @unchecked Sendable {
                         db,
                         sql: "DELETE FROM follow_up_scan_state WHERE source_id = ?1 AND source_hash = ?2",
                         params: [.text(sourceID), .text(scannedHash)])
+                }
+                for (sourceID, hashes) in evictedSourceHashesByID {
+                    for sourceHash in hashes {
+                        try runStatement(
+                            db,
+                            sql: "DELETE FROM follow_up_scan_state WHERE source_id = ?1 AND source_hash = ?2",
+                            params: [.text(sourceID), .text(sourceHash)])
+                    }
                 }
 
                 return ReviewFollowUpUpsertReport(
@@ -1176,29 +1208,41 @@ final class ReviewDeskStore: @unchecked Sendable {
         now: Date = Date()
     ) throws -> ReviewFollowUp {
         try withDatabase { db in
-            guard var item = try followUpLocked(db, id: id) else {
-                throw ReviewDeskStoreError.followUpNotFound(id)
-            }
-            if let status {
-                item.status = status
-                if status == .dismissed {
-                    item.dismissedSourceHash = item.sourceHash
-                } else if status == .open {
-                    item.dismissedSourceHash = nil
+            try inTransactionLocked(db) {
+                guard var item = try followUpLocked(db, id: id) else {
+                    throw ReviewDeskStoreError.followUpNotFound(id)
                 }
+                if let note {
+                    let cleaned = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    item.note = (cleaned?.isEmpty == false) ? cleaned : nil
+                }
+                let isReopening = status == .open && item.status != .open && handedOffTo == nil
+                if isReopening && !item.hasUserNote {
+                    let openOthers = try countLocked(
+                        db,
+                        sql: "SELECT COUNT(*) FROM follow_ups WHERE status = 'open' AND id != ?1",
+                        params: [.text(id)])
+                    if openOthers >= ReviewFollowUp.maxOpenItems {
+                        throw ReviewDeskStoreError.openFollowUpSlotOccupied
+                    }
+                }
+                if let status {
+                    item.status = status
+                    if status == .dismissed {
+                        item.dismissedSourceHash = item.sourceHash
+                    } else if status == .open {
+                        item.dismissedSourceHash = nil
+                    }
+                }
+                if let handedOffTo {
+                    item.handedOffTo = handedOffTo
+                    item.handedOffAt = now
+                    item.status = .handedOff
+                }
+                item.updatedAt = now
+                try saveFollowUpLocked(db, item)
+                return item
             }
-            if let note {
-                let cleaned = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-                item.note = (cleaned?.isEmpty == false) ? cleaned : nil
-            }
-            if let handedOffTo {
-                item.handedOffTo = handedOffTo
-                item.handedOffAt = now
-                item.status = .handedOff
-            }
-            item.updatedAt = now
-            try saveFollowUpLocked(db, item)
-            return item
         }
     }
 
@@ -1396,6 +1440,7 @@ final class ReviewDeskStore: @unchecked Sendable {
                 handed_off_to, handed_off_at, note, created_at, updated_at
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
             ON CONFLICT(id) DO UPDATE SET
+                source_id = excluded.source_id,
                 source_hash = excluded.source_hash,
                 source_label = excluded.source_label,
                 source_deep_link = excluded.source_deep_link,

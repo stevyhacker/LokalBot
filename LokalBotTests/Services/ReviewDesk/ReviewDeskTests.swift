@@ -1558,6 +1558,7 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
     }
 
+    @MainActor
     func testReopenedAndNotedLowConfidenceFollowUpsRemainVisibleAndCounted() throws {
         let lowRoot = root.appendingPathComponent("low-conf-reopen", isDirectory: true)
         let dir = lowRoot.appendingPathComponent(ReviewDeskStore.directoryName, isDirectory: true)
@@ -1610,21 +1611,307 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(ReviewDeskWorkspaceView.visibleFollowUps(beforeReopen, tab: .archive, query: "").map(\.id), ["dismissed-low"])
         XCTAssertEqual(try lowStore.summaryCounts().openFollowUps, 1)
 
-        _ = try lowStore.updateFollowUp(id: "dismissed-low", status: .open)
-        let afterReopen = try lowStore.listFollowUps()
-        XCTAssertEqual(
-            Set(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .all, query: "").map(\.id)),
-            Set(["noted-low", "dismissed-low"]))
-        XCTAssertEqual(
-            Set(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .followUps, query: "").map(\.id)),
-            Set(["noted-low", "dismissed-low"]))
-        XCTAssertTrue(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .archive, query: "").isEmpty)
-        XCTAssertEqual(try lowStore.summaryCounts().openFollowUps, 2)
+        XCTAssertThrowsError(try lowStore.updateFollowUp(id: "dismissed-low", status: .open)) { error in
+            XCTAssertEqual(error as? ReviewDeskStoreError, .openFollowUpSlotOccupied)
+        }
+
+        let controller = ReviewDeskController(store: lowStore)
+        controller.reload()
+        var reportedError: String?
+        controller.onError = { reportedError = $0 }
+        controller.updateFollowUp(id: "dismissed-low", status: .open)
+        XCTAssertEqual(controller.lastActionNotice, ReviewDeskStoreError.openFollowUpSlotOccupied.errorDescription)
+        XCTAssertEqual(reportedError, ReviewDeskStoreError.openFollowUpSlotOccupied.errorDescription)
+        XCTAssertEqual(try lowStore.followUp(id: "dismissed-low")?.status, .dismissed)
+
+        let scanWhileNotedOpen = try lowStore.upsertFollowUps([])
+        XCTAssertEqual(scanWhileNotedOpen.discarded, 0)
+        XCTAssertEqual(try lowStore.followUp(id: "dismissed-low")?.status, .dismissed)
 
         _ = try lowStore.updateFollowUp(id: "noted-low", status: .dismissed)
+        _ = try lowStore.updateFollowUp(id: "dismissed-low", status: .open)
+        let afterReopen = try lowStore.listFollowUps()
+        XCTAssertEqual(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .all, query: "").map(\.id), ["dismissed-low"])
+        XCTAssertEqual(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .followUps, query: "").map(\.id), ["dismissed-low"])
+        XCTAssertEqual(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .archive, query: "").map(\.id), ["noted-low"])
+        XCTAssertEqual(try lowStore.summaryCounts().openFollowUps, 1)
+
         let emptyScan = try lowStore.upsertFollowUps([])
         XCTAssertEqual(emptyScan.discarded, 0)
         XCTAssertEqual(try lowStore.listFollowUps(status: .open).map(\.id), ["dismissed-low"])
+    }
+
+    func testReopenedLegacySessionFollowUpUpdatesSourceIDAndResolvesWhenSessionChanges() async throws {
+        let legacyRoot = root.appendingPathComponent("legacy-reopen-resolve", isDirectory: true)
+        let dir = legacyRoot.appendingPathComponent(ReviewDeskStore.directoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dbURL = dir.appendingPathComponent(ReviewDeskStore.databaseFileName)
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        defer {
+            if let db = rawDB {
+                sqlite3_close(db)
+            }
+        }
+        let opened = try XCTUnwrap(rawDB)
+        let seedSQL = """
+        CREATE TABLE follow_ups (
+            id TEXT PRIMARY KEY,
+            dedup_key TEXT NOT NULL UNIQUE,
+            source_kind TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            source_hash TEXT NOT NULL,
+            source_label TEXT NOT NULL,
+            source_deep_link TEXT,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            excerpt TEXT NOT NULL,
+            confidence REAL NOT NULL,
+            status TEXT NOT NULL,
+            dismissed_source_hash TEXT,
+            handed_off_to TEXT,
+            handed_off_at REAL,
+            note TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        INSERT INTO follow_ups VALUES
+            ('legacy-dismissed','k-legacy','session','claude-code:s1:1700000000','old-hash','Claude Code · Checkout',NULL,'unfinished','Fix checkout webhook retry','Old reason','checkout webhook retry still broken',0.90,'dismissed','old-hash',NULL,NULL,NULL,100,100);
+        PRAGMA user_version = 0;
+        """
+        XCTAssertEqual(sqlite3_exec(opened, seedSQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(opened)
+        rawDB = nil
+
+        let legacyStore = ReviewDeskStore(root: legacyRoot)
+        let now = Date(timeIntervalSince1970: 1_796_280_000)
+        let sessionV2 = CodingAgentBurst(
+            agent: .claudeCode,
+            sessionID: "s1",
+            title: "Checkout",
+            project: "LokalBot",
+            branch: "fix/checkout",
+            start: now.addingTimeInterval(-3_600),
+            end: now.addingTimeInterval(-1_800),
+            activeDuration: 1_800,
+            prompts: ["Fix checkout webhook retry"],
+            promptCount: 1,
+            finalReply: "checkout webhook retry still broken after first patch",
+            changedFiles: ["Checkout.swift"],
+            changedFileCount: 1,
+            actions: [],
+            pullRequests: [],
+            toolCallCount: 2)
+        let inputV2 = ReviewFollowUpScanInput(
+            documents: [],
+            annotationsByDocument: [:],
+            agentSessions: [sessionV2],
+            agentNotes: [])
+
+        _ = try await ReviewDeskFollowUpScanner.scan(
+            input: inputV2,
+            store: legacyStore,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"claude-code:s1","sourceKind":"session","kind":"unfinished","title":"Fix checkout webhook retry","reason":"Still failing in new burst.","excerpt":"checkout webhook retry still broken after first patch","confidence":0.92}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now)
+            },
+            now: now)
+        let reopened = try XCTUnwrap(try legacyStore.listFollowUps(status: .open).first)
+        XCTAssertEqual(reopened.id, "legacy-dismissed")
+        XCTAssertEqual(reopened.sourceID, "claude-code:s1")
+
+        var sessionV3 = sessionV2
+        sessionV3.end = now.addingTimeInterval(-1_200)
+        sessionV3.finalReply = "Checkout webhook retry fixed and verified."
+        sessionV3.actions = [.commit(message: "fix: checkout webhook retry")]
+        let inputV3 = ReviewFollowUpScanInput(
+            documents: [],
+            annotationsByDocument: [:],
+            agentSessions: [sessionV3],
+            agentNotes: [])
+
+        let resolvedScan = try await ReviewDeskFollowUpScanner.scan(
+            input: inputV3,
+            store: legacyStore,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[],"resolvedSourceIDs":["claude-code:s1"]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now.addingTimeInterval(60))
+            },
+            now: now.addingTimeInterval(60))
+        XCTAssertEqual(resolvedScan.report.discarded, 1)
+        XCTAssertTrue(try legacyStore.listFollowUps(status: .open).isEmpty)
+    }
+
+    func testEvictedModelFindingRemainsEligibleForLaterAutoScanAfterWinnerDismissed() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_290_000)
+        let sessionA = CodingAgentBurst(
+            agent: .claudeCode,
+            sessionID: "session-a",
+            title: "Retry queue fix",
+            project: "LokalBot",
+            branch: "fix/retry",
+            start: now.addingTimeInterval(-4_000),
+            end: now.addingTimeInterval(-2_000),
+            activeDuration: 2_000,
+            prompts: ["Fix retry queue"],
+            promptCount: 1,
+            finalReply: "Retry queue still drops timed-out jobs.",
+            changedFiles: ["RetryQueue.swift"],
+            changedFileCount: 1,
+            actions: [],
+            pullRequests: [],
+            toolCallCount: 2)
+        let sessionB = CodingAgentBurst(
+            agent: .codex,
+            sessionID: "session-b",
+            title: "Auth refresh crash",
+            project: "LokalBot",
+            branch: "fix/auth",
+            start: now.addingTimeInterval(-3_000),
+            end: now.addingTimeInterval(-1_500),
+            activeDuration: 1_500,
+            prompts: ["Fix auth refresh crash"],
+            promptCount: 1,
+            finalReply: "Auth refresh crashes when token expires during offline sync.",
+            changedFiles: ["AuthRefresh.swift"],
+            changedFileCount: 1,
+            actions: [],
+            pullRequests: [],
+            toolCallCount: 3)
+
+        let scan1 = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [],
+                annotationsByDocument: [:],
+                agentSessions: [sessionA],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"claude-code:session-a","sourceKind":"session","kind":"unfinished","title":"Fix retry queue job drops","reason":"Timed-out jobs are dropped.","excerpt":"Retry queue still drops timed-out jobs.","confidence":0.90}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now)
+            },
+            now: now)
+        XCTAssertEqual(scan1.report.added.map(\.sourceID), ["claude-code:session-a"])
+        XCTAssertNotNil(try store.scannedSourceHashes()["claude-code:session-a"])
+
+        let scan2 = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [],
+                annotationsByDocument: [:],
+                agentSessions: [sessionA, sessionB],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"codex:session-b","sourceKind":"session","kind":"contradiction","title":"Fix auth refresh crash on token expiry","reason":"Production crash on offline sync.","excerpt":"Auth refresh crashes when token expires during offline sync.","confidence":0.96}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now.addingTimeInterval(60))
+            },
+            now: now.addingTimeInterval(60))
+        XCTAssertEqual(scan2.report.added.map(\.sourceID), ["codex:session-b"])
+        XCTAssertEqual(scan2.report.discarded, 1)
+        XCTAssertNil(try store.scannedSourceHashes()["claude-code:session-a"])
+        XCTAssertNotNil(try store.scannedSourceHashes()["codex:session-b"])
+
+        let winnerID = try XCTUnwrap(try store.listFollowUps(status: .open).first?.id)
+        _ = try store.updateFollowUp(id: winnerID, status: .dismissed, now: now.addingTimeInterval(90))
+
+        var evaluatedAfterDismiss: Set<String> = []
+        let scan3 = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [],
+                annotationsByDocument: [:],
+                agentSessions: [sessionA, sessionB],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                evaluatedAfterDismiss = Set(sessions.map(\.sourceID))
+                let raw = """
+                {"followUps":[{"sourceID":"claude-code:session-a","sourceKind":"session","kind":"unfinished","title":"Fix retry queue job drops","reason":"Timed-out jobs are dropped.","excerpt":"Retry queue still drops timed-out jobs.","confidence":0.90}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now.addingTimeInterval(120))
+            },
+            now: now.addingTimeInterval(120))
+        XCTAssertEqual(evaluatedAfterDismiss, Set(["claude-code:session-a"]))
+        XCTAssertEqual(scan3.report.added.map(\.sourceID), ["claude-code:session-a"])
+        XCTAssertEqual(try store.listFollowUps(status: .open).map(\.sourceID), ["claude-code:session-a"])
+    }
+
+    func testStaleDocumentFindingIsRejectedBeforeChangingQueue() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_300_000)
+        let currentItem = makeFollowUp(
+            sourceKind: .session,
+            sourceID: "claude-code:current-open",
+            sourceHash: "h-open",
+            sourceLabel: "Claude Code · Current",
+            kind: .unfinished,
+            title: "Keep current active blocker",
+            reason: "Current open blocker",
+            excerpt: "current active blocker excerpt",
+            confidence: 0.90)
+        _ = try store.upsertFollowUps([currentItem], now: now)
+
+        let revB = try store.upsertMarkdownDocument(
+            title: "Deploy Plan",
+            markdown: "# Deploy Plan\n\nRevision B has a blocker.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:deploy-plan",
+            sourceLabel: "Claude")
+        let recordB = try XCTUnwrap(try store.documentRecord(id: revB.document.id))
+
+        let revC = try store.upsertMarkdownDocument(
+            title: "Deploy Plan",
+            markdown: "# Deploy Plan\n\nRevision C fixed the blocker.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:deploy-plan",
+            sourceLabel: "Claude")
+
+        let staleFindingScan = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [recordB],
+                annotationsByDocument: [:],
+                agentSessions: [],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"\(revB.document.id)","sourceKind":"plan","kind":"contradiction","title":"Stale rev B blocker","reason":"From stale rev B","excerpt":"Revision B has a blocker.","confidence":0.97}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now.addingTimeInterval(60))
+            },
+            now: now.addingTimeInterval(60))
+        XCTAssertTrue(staleFindingScan.report.added.isEmpty)
+        XCTAssertEqual(staleFindingScan.report.discarded, 0)
+        XCTAssertEqual(try store.listFollowUps(status: .open).map(\.sourceID), ["claude-code:current-open"])
+        XCTAssertNil(try store.scannedSourceHashes()[revB.document.id])
+
+        let recordC = try XCTUnwrap(try store.documentRecord(id: revC.document.id))
+        let currentFindingScan = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [recordC],
+                annotationsByDocument: [:],
+                agentSessions: [],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"\(revC.document.id)","sourceKind":"plan","kind":"contradiction","title":"Current rev C blocker","reason":"Still needs confirmation on rev C","excerpt":"Revision C fixed the blocker.","confidence":0.97}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now.addingTimeInterval(120))
+            },
+            now: now.addingTimeInterval(120))
+        XCTAssertEqual(currentFindingScan.report.added.map(\.sourceID), [revC.document.id])
+        XCTAssertEqual(try store.listFollowUps(status: .open).map(\.sourceID), [revC.document.id])
     }
 
     func testPaginatorPreservesSourceOffsetsThroughMarkdownCleanupAndWrapping() throws {

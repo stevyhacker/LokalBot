@@ -412,6 +412,9 @@ final class ReviewDeskController: ObservableObject {
             _ = try store.updateFollowUp(id: id, status: status, note: note)
             reload()
             onLibraryChanged?()
+        } catch let error as ReviewDeskStoreError {
+            lastActionNotice = error.localizedDescription
+            onError?(error.localizedDescription)
         } catch {
             onError?(error.localizedDescription)
         }
