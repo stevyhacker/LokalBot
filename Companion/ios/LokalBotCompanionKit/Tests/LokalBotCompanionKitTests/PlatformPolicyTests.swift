@@ -17,30 +17,37 @@ struct PlatformPolicyTests {
         #expect(!enabled.isObscured)
     }
 
-    @Test func appLockObscuresOnInactiveLocksOnBackgroundAndPromptsOnReturn() {
+    @Test func appLockObscuresOnInactiveAndRelocksAfterGracePeriod() {
+        let start = Date(timeIntervalSince1970: 1_762_765_200)
         var lock = AppLockPolicy(isEnabled: true)
         lock.finishUnlock(succeeded: false)
         #expect(lock.isLocked)
         lock.finishUnlock(succeeded: true)
         #expect(!lock.isLocked)
 
-        let promptOnInactive = lock.transition(to: .inactive)
+        let promptOnInactive = lock.transition(to: .inactive, at: start)
         #expect(!promptOnInactive)
         #expect(lock.isObscured)
         #expect(!lock.isLocked)
 
-        let promptOnActiveUnlocked = lock.transition(to: .active)
+        let promptOnActiveUnlocked = lock.transition(to: .active, at: start.addingTimeInterval(2))
         #expect(!promptOnActiveUnlocked)
         #expect(!lock.isObscured)
         #expect(!lock.isLocked)
 
-        let promptOnBackground = lock.transition(to: .background)
+        let promptOnBackground = lock.transition(to: .background, at: start.addingTimeInterval(10))
         #expect(!promptOnBackground)
-        #expect(lock.isLocked)
+        #expect(!lock.isLocked)
         #expect(lock.isObscured)
 
-        let promptOnReturn = lock.transition(to: .active)
-        #expect(promptOnReturn)
+        let promptOnQuickReturn = lock.transition(to: .active, at: start.addingTimeInterval(25))
+        #expect(!promptOnQuickReturn)
+        #expect(!lock.isObscured)
+        #expect(!lock.isLocked)
+
+        _ = lock.transition(to: .background, at: start.addingTimeInterval(30))
+        let promptAfterGrace = lock.transition(to: .active, at: start.addingTimeInterval(65))
+        #expect(promptAfterGrace)
         #expect(!lock.isObscured)
         #expect(lock.isLocked)
     }

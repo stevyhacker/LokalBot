@@ -28,7 +28,7 @@ final class AgentReadAccessTests: XCTestCase {
         XCTAssertFalse(access.isEnabled)
         XCTAssertTrue(access.isTicked(.meetings), "the first time, Meetings is ticked")
         XCTAssertFalse(access.isTicked(.files))
-        XCTAssertEqual(access.screenScope, .today)
+        XCTAssertEqual(access.screenScope, .recentWeek)
 
         access.setEnabled(true)
 

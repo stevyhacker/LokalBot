@@ -79,7 +79,7 @@ impl SettingsPage {
                 settings_row::switch(id, on, move |on, _, cx| {
                     page.update(cx, |page, cx| match kind {
                         AgentKind::ScreenMemory => {
-                            page.set_screen_access(on.then_some(ScreenScope::Today), cx)
+                            page.set_screen_access(on.then_some(ScreenScope::RecentWeek), cx)
                         }
                         AgentKind::Files => page.set_files_access(on, cx),
                     })
@@ -461,7 +461,7 @@ impl SettingsPage {
                     lokalbot_i18n::tr("Allow external agents to read screen memory"),
                     Some(lokalbot_i18n::tr("Separate, scoped, read-only access to captured text and metadata. Screenshot pixels are never returned.").into()),
                     settings_row::switch("settings.screenMemoryAccess", screen_scope.is_some(), move |on, _, cx| {
-                        screen_page.update(cx, |page, cx| page.set_screen_access(on.then_some(ScreenScope::Today), cx))
+                        screen_page.update(cx, |page, cx| page.set_screen_access(on.then_some(ScreenScope::RecentWeek), cx))
                     }),
                     self.is_focused("settings.screenMemoryAccess"),
                     cx,

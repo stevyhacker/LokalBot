@@ -40,9 +40,9 @@ struct ScreenMemoryAccessProfile: Codable, Equatable, Sendable {
         }
     }
 
-    var scope: Scope = .today
+    var scope: Scope = .recentWeek
 
-    static let safeDefault = ScreenMemoryAccessProfile(scope: .today)
+    static let safeDefault = ScreenMemoryAccessProfile(scope: .recentWeek)
     static let legacyUnscoped = ScreenMemoryAccessProfile(scope: .retainedHistory)
 }
 
@@ -69,10 +69,10 @@ struct ScreenMemoryAccessGate {
 
     var profile: ScreenMemoryAccessProfile {
         guard let data = try? Data(contentsOf: accessMarkerURL), !data.isEmpty else {
-            return .safeDefault
+            return ScreenMemoryAccessProfile(scope: .today)
         }
         return (try? JSONDecoder().decode(ScreenMemoryAccessProfile.self, from: data))
-            ?? .safeDefault
+            ?? ScreenMemoryAccessProfile(scope: .today)
     }
 
     func isAuthorized() -> Bool {

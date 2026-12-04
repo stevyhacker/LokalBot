@@ -11,7 +11,7 @@ final class AgentReadAccess: ObservableObject {
 
     struct Choices: Codable, Equatable, Sendable {
         var kinds: Set<Kind> = [.meetings]
-        var screenScope: ScreenMemoryAccessProfile.Scope = .today
+        var screenScope: ScreenMemoryAccessProfile.Scope = .recentWeek
     }
 
     static let choicesFileName = "agent-read-choices.json"

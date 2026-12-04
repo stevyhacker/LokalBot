@@ -1067,21 +1067,20 @@ test("Agent extension scrubs LOKALBOT_AGENT_CAPABILITY and scopes it to plain lo
   }, "http://127.0.0.1:1234/v1", { LOKALBOT_AGENT_CAPABILITY: "cap-secret-token" });
 });
 
-test("Agent extension asks before reading sensitive secret files inside the workspace", async () => {
-  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env", "/tmp/ws")).toBe(true);
-  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env.local", "/tmp/ws")).toBe(true);
-  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env.example", "/tmp/ws")).toBe(false);
+test("Agent extension asks before reading private keys and credential files inside the workspace", async () => {
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env", "/tmp/ws")).toBe(false);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env.local", "/tmp/ws")).toBe(false);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_rsa", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/server.pem", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/credentials.json", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/README.md", "/tmp/ws")).toBe(false);
 
   await withExtensionFixture(async ({ workspace, call, approvals }) => {
-    await writeFile(join(workspace, ".env"), "API_KEY=secret");
-    await writeFile(join(workspace, "notes.txt"), "hello");
-    await call("read", { path: "notes.txt" }, workspace);
-    expect(approvals).toHaveLength(0);
+    await writeFile(join(workspace, ".env"), "PORT=3000");
+    await writeFile(join(workspace, "server.pem"), "PRIVATE KEY");
     await call("read", { path: ".env" }, workspace);
+    expect(approvals).toHaveLength(0);
+    await call("read", { path: "server.pem" }, workspace);
     expect(approvals).toHaveLength(1);
     expect(approvals[0].tool).toBe("read");
   });

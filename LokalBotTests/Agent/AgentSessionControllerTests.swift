@@ -1177,7 +1177,7 @@ final class AgentSessionControllerTests: XCTestCase {
         await first.setApprovalMode(.approveReadsAndEdits)
 
         let second = makeController(approvalModeDefaults: defaults)
-        XCTAssertEqual(second.approvalMode, .askBeforeChanges)
+        XCTAssertEqual(second.approvalMode, .approveReadsAndEdits)
 
         defaults.set(AgentApprovalMode.fullAccess.rawValue, forKey: AgentSessionController.approvalModeDefaultsKey)
         let third = makeController(approvalModeDefaults: defaults)
@@ -1188,12 +1188,12 @@ final class AgentSessionControllerTests: XCTestCase {
         let defaults = makeApprovalModeDefaults()
         let controller = makeController(approvalModeDefaults: defaults)
 
+        await controller.setApprovalMode(.approveReadsAndEdits)
         await controller.setApprovalMode(.fullAccess)
         await controller.setApprovalMode(.approveReads)
 
-        XCTAssertNil(defaults.object(forKey: AgentSessionController.approvalModeDefaultsKey))
         let restored = makeController(approvalModeDefaults: defaults)
-        XCTAssertEqual(restored.approvalMode, .askBeforeChanges)
+        XCTAssertEqual(restored.approvalMode, .approveReads)
     }
 
     func testOutsideAndMissingWritePathsNeverInheritAutomationApproval() async throws {

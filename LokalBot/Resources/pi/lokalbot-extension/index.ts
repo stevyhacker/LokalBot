@@ -21,10 +21,11 @@ const MAX_APPROVAL_TEXT = 64 * 1024;
 const API_KEY = Symbol.for("lokalbot.llmApiKey");
 const AGENT_CAPABILITY = Symbol.for("lokalbot.agentCapability");
 const SECRET_READ_NAMES = new Set([
-  ".env", ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "credentials",
+  ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+  "credentials", "token.json", "auth.json", "kubeconfig",
 ]);
 const SECRET_READ_SUFFIXES = [
-  ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks",
+  ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks", ".keystore",
 ];
 
 export function takeProviderAPIKey(): string {
@@ -55,10 +56,7 @@ export function isSensitiveWorkspacePath(filePath: string, workspaceRoot: string
   const parts = rel.split(sep).filter(Boolean);
   for (const part of parts) {
     const lower = part.toLowerCase();
-    if (lower === ".env" || (lower.startsWith(".env.")
-      && lower !== ".env.example" && lower !== ".env.sample" && lower !== ".env.template")) {
-      return true;
-    }
+    if (lower === ".ssh" || lower === ".aws" || lower === ".gnupg") return true;
     if (SECRET_READ_NAMES.has(lower)) return true;
     if (lower.startsWith("credentials.") || lower.startsWith("secrets.")) return true;
     if (SECRET_READ_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;

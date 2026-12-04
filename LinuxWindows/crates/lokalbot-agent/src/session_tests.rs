@@ -363,12 +363,22 @@ fn read_mode_approves_reads_but_shows_changes_and_shell() {
 fn approval_mode_survives_close_and_applies_to_new_tasks() {
     let mut h = Harness::new();
     h.start();
-    h.session.set_approval_mode(ApprovalMode::FullAccess);
+    h.session
+        .set_approval_mode(ApprovalMode::ApproveReadsAndEdits);
     h.session.shutdown();
+    assert_eq!(
+        h.session.approval_mode(),
+        ApprovalMode::ApproveReadsAndEdits
+    );
+    assert_eq!(
+        h.another_session().approval_mode(),
+        ApprovalMode::ApproveReadsAndEdits
+    );
+    h.session.set_approval_mode(ApprovalMode::FullAccess);
     assert_eq!(h.session.approval_mode(), ApprovalMode::FullAccess);
     assert_eq!(
         h.another_session().approval_mode(),
-        ApprovalMode::AskBeforeChanges
+        ApprovalMode::ApproveReadsAndEdits
     );
     h.session.set_approval_mode(ApprovalMode::AskBeforeChanges);
     assert_eq!(

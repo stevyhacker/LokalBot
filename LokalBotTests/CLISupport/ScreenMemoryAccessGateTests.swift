@@ -104,7 +104,7 @@ final class ScreenMemoryAccessManagerTests: XCTestCase {
         manager.setEnabled(true)
         XCTAssertTrue(manager.isEnabled)
         XCTAssertTrue(screenGate.isEnabled)
-        XCTAssertEqual(screenGate.profile.scope, .today)
+        XCTAssertEqual(screenGate.profile.scope, .recentWeek)
 
         manager.setScope(.today)
         XCTAssertEqual(manager.profile.scope, .today)

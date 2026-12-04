@@ -29,7 +29,7 @@ fn grant_read_access(
     }
     if ticked.screen_memory
         && requested.contains(&Grant::ScreenMemory)
-        && access::set_screen_access(paths, Some(access::ScreenScope::Today)).is_ok()
+        && access::set_screen_access(paths, Some(access::ScreenScope::RecentWeek)).is_ok()
     {
         grants.push(Grant::ScreenMemory);
     }
@@ -229,7 +229,7 @@ mod tests {
     }
 
     #[test]
-    fn allowing_screen_memory_defaults_to_today() {
+    fn allowing_screen_memory_defaults_to_recent_week() {
         let (_dir, paths) = paths();
         let ticked = Ticked {
             screen_memory: true,
@@ -244,7 +244,7 @@ mod tests {
         assert_eq!(grants, [Grant::Settings, Grant::ScreenMemory]);
         assert_eq!(
             access::screen_access_scope(&paths),
-            Some(access::ScreenScope::Today)
+            Some(access::ScreenScope::RecentWeek)
         );
     }
 }

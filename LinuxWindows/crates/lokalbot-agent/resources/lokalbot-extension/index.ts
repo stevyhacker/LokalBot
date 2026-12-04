@@ -49,17 +49,15 @@ export function isPlainLokalBotCLICommand(command: unknown): boolean {
 export function isSensitiveWorkspacePath(filePath: string): boolean {
   const lower = filePath.toLowerCase();
   const base = basename(lower);
-  if (base === ".env" || base.startsWith(".env.")) {
-    return base !== ".env.example" && base !== ".env.sample" && base !== ".env.template";
-  }
   if ([
     ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
-    "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
+    "credentials", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
     "token.json", "auth.json", "kubeconfig",
   ].includes(base)) {
     return true;
   }
-  if (/\.(pem|key|p12|pfx|kdbx|jks|keystore)$/.test(base)) return true;
+  if (base.startsWith("credentials.") || base.startsWith("secrets.")) return true;
+  if (/\.(pem|key|p12|pfx|keychain|kdbx|jks|keystore)$/.test(base)) return true;
   const normalized = lower.replaceAll("\\", "/");
   return normalized.includes("/.ssh/") || normalized.includes("/.aws/") || normalized.includes("/.gnupg/");
 }
