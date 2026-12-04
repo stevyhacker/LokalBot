@@ -29,7 +29,7 @@ fn grant_read_access(
     }
     if ticked.screen_memory
         && requested.contains(&Grant::ScreenMemory)
-        && access::set_screen_access(paths, Some(access::ScreenScope::RecentWeek)).is_ok()
+        && access::set_screen_access(paths, Some(access::ScreenScope::Today)).is_ok()
     {
         grants.push(Grant::ScreenMemory);
     }
@@ -226,5 +226,25 @@ mod tests {
         assert_eq!(grants, [Grant::Settings, Grant::Files]);
         assert!(files_access::is_enabled(&paths));
         assert!(files_access::read_projection(&paths).is_none());
+    }
+
+    #[test]
+    fn allowing_screen_memory_defaults_to_today() {
+        let (_dir, paths) = paths();
+        let ticked = Ticked {
+            screen_memory: true,
+            ..Default::default()
+        };
+        let grants = grant_read_access(
+            &paths,
+            &[Grant::Settings, Grant::ScreenMemory],
+            ticked,
+            None,
+        );
+        assert_eq!(grants, [Grant::Settings, Grant::ScreenMemory]);
+        assert_eq!(
+            access::screen_access_scope(&paths),
+            Some(access::ScreenScope::Today)
+        );
     }
 }

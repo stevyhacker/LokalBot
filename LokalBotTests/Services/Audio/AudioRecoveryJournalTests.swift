@@ -185,4 +185,19 @@ final class AudioRecoveryJournalTests: XCTestCase {
         let recovered = AudioRecoveryJournal.recoveredURL(for: preview)
         XCTAssertFalse(FileManager.default.fileExists(atPath: recovered.path))
     }
+
+    func testCommittedDurationRejectsNonContiguousManifest() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, frames: 8_000, value: 0.25))
+        journal.close()
+
+        let manifestURL = AudioRecoveryJournal.directory(for: preview).appendingPathComponent("manifest.json")
+        let raw = try String(contentsOf: manifestURL, encoding: .utf8)
+        let gapped = raw.replacingOccurrences(of: "\"startFrame\":0", with: "\"startFrame\":16000")
+        try gapped.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        XCTAssertNil(AudioRecoveryJournal.committedDuration(previewURL: preview))
+    }
 }

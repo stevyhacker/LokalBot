@@ -49,6 +49,7 @@ struct CotypingFocus: Equatable, Sendable {
     var field: CotypingField?
     var focusIdentityKey: String?
     var host: String?
+    var isPrivateWindow: Bool = false
 
     static let none = CotypingFocus(
         appName: "", bundleID: nil,

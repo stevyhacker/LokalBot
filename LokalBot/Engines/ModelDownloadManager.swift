@@ -77,6 +77,16 @@ final class ModelDownloadManager: ObservableObject {
         return URLSession(configuration: configuration, delegate: HTTPSRedirectGuard(), delegateQueue: nil)
     }
 
+    nonisolated static func allowsRedirect(to url: URL?) -> Bool {
+        guard let destination = url,
+              destination.scheme?.lowercased() == "https",
+              !InferenceEndpointPolicy.isLoopback(destination),
+              !InferenceEndpointPolicy.isPrivateNetwork(destination) else {
+            return false
+        }
+        return true
+    }
+
     private final class HTTPSRedirectGuard: NSObject, URLSessionTaskDelegate {
         func urlSession(
             _ session: URLSession,
@@ -85,14 +95,7 @@ final class ModelDownloadManager: ObservableObject {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
-            guard let destination = request.url,
-                  destination.scheme?.lowercased() == "https",
-                  !InferenceEndpointPolicy.isLoopback(destination),
-                  !InferenceEndpointPolicy.isPrivateNetwork(destination) else {
-                completionHandler(nil)
-                return
-            }
-            completionHandler(request)
+            completionHandler(ModelDownloadManager.allowsRedirect(to: request.url) ? request : nil)
         }
     }
 

@@ -96,7 +96,7 @@ enum ModelDownloadRouting {
     ) async throws -> URL {
         try await download(
             from: url, source: source, expectedSHA256: expectedSHA256, expectedBytes: expectedBytes,
-            listing: { await ModelScopeListings.shared.files(in: $0) },
+            listing: { await ModelScopeListings.shared.files(in: $0, session: session) },
             attempt: { candidate in
                 try await ParallelRangeDownloader.download(
                     from: candidate, session: session, stashDirectory: stashDirectory, progress: progress)

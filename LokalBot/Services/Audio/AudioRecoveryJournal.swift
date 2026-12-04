@@ -157,9 +157,14 @@ final class AudioRecoveryJournal {
               manifest.segments.allSatisfy({ chunkSet.contains($0.file) }) else {
             return nil
         }
-        let totalFrames = manifest.segments.reduce(Int64(0)) { $0 + $1.frames }
-        guard totalFrames > 0 else { return nil }
-        return TimeInterval(totalFrames) / manifest.sampleRate
+        let sortedSegments = manifest.segments.sorted { $0.startFrame < $1.startFrame }
+        var expectedFrame: Int64 = 0
+        for segment in sortedSegments {
+            guard segment.frames > 0, segment.startFrame == expectedFrame else { return nil }
+            expectedFrame += segment.frames
+        }
+        guard expectedFrame > 0 else { return nil }
+        return TimeInterval(expectedFrame) / manifest.sampleRate
     }
 
     static func recover(previewURL: URL) throws -> URL? {

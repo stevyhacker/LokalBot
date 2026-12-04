@@ -168,4 +168,13 @@ final class ModelDownloadRoutingTests: XCTestCase {
         XCTAssertEqual(descriptor.currentValue(in: settings, language: .simplifiedChinese),
                        "魔搭 ModelScope (modelscope.cn)")
     }
+
+    func testRedirectPolicyRejectsPlaintextLoopbackAndPrivateHosts() {
+        XCTAssertTrue(ModelDownloadManager.allowsRedirect(to: URL(string: "https://cdn-lfs.hf.co/model.gguf")))
+        XCTAssertFalse(ModelDownloadManager.allowsRedirect(to: URL(string: "http://cdn-lfs.hf.co/model.gguf")))
+        XCTAssertFalse(ModelDownloadManager.allowsRedirect(to: URL(string: "https://127.0.0.1/model.gguf")))
+        XCTAssertFalse(ModelDownloadManager.allowsRedirect(to: URL(string: "https://10.0.0.5/model.gguf")))
+        XCTAssertFalse(ModelDownloadManager.allowsRedirect(to: URL(string: "https://192.168.1.2/model.gguf")))
+        XCTAssertFalse(ModelDownloadManager.allowsRedirect(to: nil))
+    }
 }

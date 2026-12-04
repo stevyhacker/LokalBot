@@ -334,6 +334,10 @@ enum CotypingAXHelper {
             subrole: subrole)
         guard withinDeadline(), liveIdentity == cachedIdentity else { return unavailable }
 
+        if let title = windowTitle(near: element), ScreenContextPrivacy.isPrivateWindow(title: title) {
+            return unavailable
+        }
+
         guard let markedTextState = markedTextState(
             on: element,
             withinDeadline: withinDeadline) else {
@@ -463,6 +467,17 @@ enum CotypingAXHelper {
                                  capability: .unsupported("Sign-in or verification field."), field: nil)
         }
 
+        let focusedWindowTitle = windowTitle(near: element)
+        if let focusedWindowTitle, ScreenContextPrivacy.isPrivateWindow(title: focusedWindowTitle) {
+            return CotypingFocus(
+                appName: appName,
+                bundleID: bundleID,
+                capability: .blocked("Disabled in private browser windows."),
+                field: nil,
+                focusIdentityKey: focusIdentityKey,
+                isPrivateWindow: true)
+        }
+
         let content = appReadPolicy.readIfAllowed(appName: appName, bundleID: bundleID) {
             let native = selectionRange(element)
             let marker = native == nil ? synthesizeMarkerSelection(on: element) : nil
@@ -524,7 +539,8 @@ enum CotypingAXHelper {
             focusIdentityKey: focusIdentityKey,
             inputFrameRect: inputFrameRect,
             includeSurface: includeSurface,
-            includeURL: includeURL)
+            includeURL: includeURL,
+            knownWindowTitle: focusedWindowTitle)
         let surfaceTitle = includeSurface ? surfaceCapture.windowTitle : nil
         let surfacePlaceholder = includeSurface ? surfaceCapture.fieldPlaceholder : nil
         let host = includeURL ? surfaceCapture.urlString.flatMap(CotypingBrowserDomain.host(fromURLString:)) : nil
@@ -1056,7 +1072,8 @@ enum CotypingAXHelper {
         focusIdentityKey: String?,
         inputFrameRect: CGRect?,
         includeSurface: Bool,
-        includeURL: Bool
+        includeURL: Bool,
+        knownWindowTitle: String? = nil
     ) -> CotypingSurfaceCapture {
         guard includeSurface || includeURL else { return .empty }
         var capture = CotypingSurfaceCapture.empty
@@ -1072,7 +1089,7 @@ enum CotypingAXHelper {
                 includeURL: false)
             capture = cachedSurfaceCapture(in: cacheState.surfaceCaptures, forKey: surfaceKey) {
                 CotypingSurfaceCapture(
-                    windowTitle: windowTitle(near: element),
+                    windowTitle: knownWindowTitle ?? windowTitle(near: element),
                     fieldPlaceholder: stringAttribute(element, kAXPlaceholderValueAttribute as String),
                     urlString: nil)
             }

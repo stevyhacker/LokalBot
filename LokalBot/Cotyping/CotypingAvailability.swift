@@ -15,8 +15,8 @@ enum CotypingAvailability {
             return "Off in LokalBot."
         }
 
-        if let windowTitle = focus.field?.windowTitle,
-           ScreenContextPrivacy.isPrivateWindow(title: windowTitle) {
+        if focus.isPrivateWindow
+            || (focus.field?.windowTitle.map(ScreenContextPrivacy.isPrivateWindow(title:)) ?? false) {
             return "Disabled in private browser windows."
         }
 
