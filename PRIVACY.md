@@ -842,9 +842,10 @@ no shared copy is built.
   never synchronized. Unpairing a phone or tablet erases its local device key
   so any later pairing generates a fresh key. Companion apps obscure their
   app-switcher and Recents thumbnails by default, require device
-  authentication to turn App Lock on or off, lock immediately on background
-  when App Lock is on, and hide question text from lock-screen answer
-  notifications when App Lock is on. A device pairs only by scanning the code
+  authentication to turn App Lock on or off, lock on background (immediately on
+  iOS and after five seconds on Android) when App Lock is on, and hide question
+  text from lock-screen answer notifications when App Lock is on. A device pairs
+  only by scanning the code
   shown under **Add a device**, which expires after five minutes and works
   once, and only after you allow it in a prompt on the Mac. Afterwards the Mac
   accepts a connection only from the keys of devices you paired.

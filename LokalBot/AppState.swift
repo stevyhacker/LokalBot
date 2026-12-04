@@ -1361,6 +1361,7 @@ final class AppState: ObservableObject {
     private var navigationHandoffObserver: AnyCancellable?
     private var reviewDeskObserver: AnyCancellable?
     private var interactive = false
+    private var postOnboardingServicesStarted = false
     var isInteractiveLaunch: Bool { interactive }
     private var terminationCleanupTask: Task<Bool, Never>?
     private var cotypingRuntimeTask: Task<Void, Never>?
@@ -1677,8 +1678,6 @@ final class AppState: ObservableObject {
         } else if onboardingDecision == .open {
             WindowAccess.shared.open("onboarding")
         }
-        applyCodingAgentEvidenceSetting()
-        applyCodingAgentNotesSetting()
         dictation.applySettings()
         cotyping.applySettings()
         if settings.cotypingEnabled { scheduleCotypingPrewarm() }
@@ -2744,6 +2743,8 @@ final class AppState: ObservableObject {
     }
 
     private func startPostOnboardingServices() {
+        guard !postOnboardingServicesStarted else { return }
+        postOnboardingServicesStarted = true
         applyTrackingSetting()
         audioMonitor.start()
         detector.start()
@@ -2751,15 +2752,15 @@ final class AppState: ObservableObject {
         applyDayDigestSetting()
         applyDreamingSetting()
         applyHealthCheckSetting()
+        applyCodingAgentEvidenceSetting()
+        applyCodingAgentNotesSetting()
     }
 
     func markSetupFinished() {
-        let firstFinish = !UserDefaults.standard.bool(forKey: Self.onboardingShownKey)
         UserDefaults.standard.set(true, forKey: Self.onboardingShownKey)
         if !UITestRuntime.isUnitTesting { OnboardingResumeStore.live.clear() }
-        if firstFinish && interactive {
+        if interactive {
             startPostOnboardingServices()
-            applyCodingAgentEvidenceSetting()
         }
     }
 

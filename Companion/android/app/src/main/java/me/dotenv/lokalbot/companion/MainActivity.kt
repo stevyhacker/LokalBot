@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -125,8 +126,15 @@ class MainActivity : FragmentActivity() {
         keepOutOfRecents(true)
     }
 
+    private fun authenticators(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+        } else {
+            BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        }
+
     private fun canAuthenticate(): Boolean =
-        BiometricManager.from(this).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        BiometricManager.from(this).canAuthenticate(authenticators()) == BiometricManager.BIOMETRIC_SUCCESS
 
     private fun authenticate(onSuccess: () -> Unit) {
         val prompt = BiometricPrompt(
@@ -140,7 +148,7 @@ class MainActivity : FragmentActivity() {
             BiometricPrompt.PromptInfo.Builder()
                 .setTitle(getString(R.string.lock_prompt_title))
                 .setSubtitle(getString(R.string.lock_prompt_subtitle))
-                .setAllowedAuthenticators(AUTHENTICATORS)
+                .setAllowedAuthenticators(authenticators())
                 .build(),
         )
     }
@@ -157,8 +165,7 @@ class MainActivity : FragmentActivity() {
         const val KEY_LINK = "pairingLink"
         const val KEY_STOPPED_AT = "stoppedAt"
         const val NEVER = -1L
-        const val RELOCK_AFTER_MS = 0L
-        const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+        const val RELOCK_AFTER_MS = 5_000L
     }
 }
 
