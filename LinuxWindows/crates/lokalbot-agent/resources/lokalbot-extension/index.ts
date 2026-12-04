@@ -21,6 +21,7 @@ const THINKING_BUDGETS: Record<Exclude<ReasoningLevel, "automatic">, number> = {
 };
 const MAX_APPROVAL_TEXT = 64 * 1024;
 const API_KEY = Symbol.for("lokalbot.llmApiKey");
+const AGENT_CAPABILITY = Symbol.for("lokalbot.agentCapability");
 
 export function takeProviderAPIKey(): string {
   const store = globalThis as unknown as Record<symbol, string | undefined>;
@@ -29,9 +30,44 @@ export function takeProviderAPIKey(): string {
   return store[API_KEY] ?? "lokalbot";
 }
 
+export function takeAgentCapability(): string | undefined {
+  const store = globalThis as unknown as Record<symbol, string | undefined>;
+  if (store[AGENT_CAPABILITY] === undefined && process.env.LOKALBOT_AGENT_CAPABILITY) {
+    store[AGENT_CAPABILITY] = process.env.LOKALBOT_AGENT_CAPABILITY;
+  }
+  delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  return store[AGENT_CAPABILITY];
+}
+
+export function isPlainLokalBotCLICommand(command: unknown): boolean {
+  if (typeof command !== "string") return false;
+  const trimmed = command.trim();
+  if (!trimmed || /[;&|`$<>()\n\r]/.test(trimmed)) return false;
+  return /^lokalbot-cli(?:\s|$)/.test(trimmed);
+}
+
+export function isSensitiveWorkspacePath(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  const base = basename(lower);
+  if (base === ".env" || base.startsWith(".env.")) {
+    return base !== ".env.example" && base !== ".env.sample" && base !== ".env.template";
+  }
+  if ([
+    ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
+    "token.json", "auth.json", "kubeconfig",
+  ].includes(base)) {
+    return true;
+  }
+  if (/\.(pem|key|p12|pfx|kdbx|jks|keystore)$/.test(base)) return true;
+  const normalized = lower.replaceAll("\\", "/");
+  return normalized.includes("/.ssh/") || normalized.includes("/.aws/") || normalized.includes("/.gnupg/");
+}
+
 export default function lokalbotExtension(pi: ExtensionAPI) {
   const protectedRoots = privateRoots();
   const apiKey = takeProviderAPIKey();
+  const agentCapability = takeAgentCapability();
   const baseUrl = process.env.LOKALBOT_LLM_BASE_URL;
   const model = process.env.LOKALBOT_LLM_MODEL;
   if (!baseUrl || !model) {
@@ -124,7 +160,23 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
           "The user denied this request in LokalBot. Nothing changed. Do not retry it or suggest changing approval settings unless the user explicitly asks.",
       };
     }
+    if (agentCapability && SHELL_TOOLS.has(event.toolName)) {
+      const command = (event.input as Record<string, unknown> | undefined)?.command;
+      if (isPlainLokalBotCLICommand(command)) {
+        process.env.LOKALBOT_AGENT_CAPABILITY = agentCapability;
+      } else {
+        delete process.env.LOKALBOT_AGENT_CAPABILITY;
+      }
+    }
     return undefined;
+  });
+
+  pi.on("tool_result", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  });
+
+  pi.on("tool_execution_end", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
   });
 
   pi.on("before_agent_start", (event) => {
@@ -414,7 +466,8 @@ function requiresApproval(toolName: string, input: unknown, protectedRoots: stri
   const args = (input ?? {}) as Record<string, unknown>;
   const path = canonicalPath(args.path ?? args.file_path, "read", cwd);
   return !path || protectedRoots.some((root) => isInside(path, root))
-    || !isInside(path, realpathSync(process.cwd()));
+    || !isInside(path, realpathSync(process.cwd()))
+    || isSensitiveWorkspacePath(path);
 }
 
 function argumentsText(input: unknown): string | undefined {

@@ -29,7 +29,8 @@ enum ScreenContextPrivacy {
     ) -> Bool {
         guard !isExcluded(appName: observation.appName, bundleIdentifier: observation.bundleIdentifier,
                           rules: excludedApps),
-              observation.windowTitle != nil else { return false }
+              let windowTitle = observation.windowTitle,
+              !isPrivateWindow(title: windowTitle) else { return false }
         if allowsUnknownFocus {
             guard focusPermitsCapture(
                 focusedSecureField: observation.focusedSecureField,
@@ -71,13 +72,17 @@ enum ScreenContextPrivacy {
             return ActivityDisposition(keepsApp: false, keepsTitle: false)
         }
         guard let observation else { return ActivityDisposition(keepsApp: true, keepsTitle: false) }
-        guard !isExcluded(sourceURL: observation.sourceURL, rules: excludedDomains) else {
+        if let title = observation.windowTitle, isPrivateWindow(title: title) {
+            return ActivityDisposition(keepsApp: false, keepsTitle: false)
+        }
+        guard !isExcluded(sourceURL: observation.sourceURL, rules: excludedDomains),
+              !observation.framedURLs.contains(where: { isExcluded(sourceURL: $0, rules: excludedDomains) }) else {
             return ActivityDisposition(keepsApp: false, keepsTitle: false)
         }
         let hasDomainRules = Self.hasDomainRules(excludedDomains)
         let unverifiableSite = hasDomainRules
             && (observation.hasWebContent || isBrowser(observation))
-            && sanitizedURL(observation.sourceURL) == nil
+            && (sanitizedURL(observation.sourceURL) == nil || observation.hasUnattributedWebContent)
         let keepsTitle = observation.windowTitle != nil
             && observation.focusedSecureField != true
             && !unverifiableSite
@@ -87,6 +92,11 @@ enum ScreenContextPrivacy {
     static let passwordManagerBundleIdentifiers: Set<String> = [
         "com.apple.passwords", "com.apple.keychainaccess", "com.1password.1password",
         "com.agilebits.onepassword7", "com.bitwarden.desktop", "org.keepassxc.keepassxc",
+        "com.dashlane.dashlanephonefinal", "com.dashlane.dashlane", "ch.protonmail.pass",
+        "me.proton.pass.electron", "com.lastpass.lastpass", "in.sinew.enpass-desktop",
+        "com.nordpass.macos.nordpass", "com.callpod.keeperdesktop", "com.strongboxsafe.strongbox",
+        "com.siber.roboform", "com.keepassium.macos", "com.outercorner.secrets",
+        "com.hicknhacksoftware.macpass",
     ]
 
     static func isExcluded(appName: String, bundleIdentifier: String? = nil, rules: [String]) -> Bool {
@@ -108,12 +118,14 @@ enum ScreenContextPrivacy {
             "com.microsoft.edgemac", "com.brave.browser", "org.mozilla.firefox",
             "company.thebrowser.browser", "com.operasoftware.opera", "com.vivaldi.vivaldi",
             "com.duckduckgo.macos.browser", "com.kagi.kagimacOS", "app.zen-browser.zen",
+            "ru.yandex.desktop.yandex-browser", "org.torproject.torbrowser",
         ]
         if browserIdentifiers.contains(where: { identifier.hasPrefix($0.lowercased()) }) {
             return true
         }
         return ["safari", "chrome", "chromium", "firefox", "brave", "microsoft edge",
-                "arc", "opera", "vivaldi", "duckduckgo", "orion", "zen", "browser"]
+                "arc", "opera", "vivaldi", "duckduckgo", "orion", "zen", "browser",
+                "yandex", "yandex browser", "tor browser"]
             .contains { observation.appName.lowercased() == $0 }
     }
 
@@ -146,7 +158,7 @@ enum ScreenContextPrivacy {
             options: [.caseInsensitive],
             replacement: "Bearer [REDACTED]"),
         Rule(
-            #"\bAKIA[0-9A-Z]{16}\b"#,
+            #"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"#,
             replacement: "[REDACTED_AWS_KEY]"),
         Rule(
             #"\bgh[pousr]_[A-Za-z0-9]{20,}\b"#,

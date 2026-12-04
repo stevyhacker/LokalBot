@@ -33,9 +33,17 @@ enum CotypingPromptContextSanitizer {
         return boundedText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let stopWords: Set<String> = [
+        "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+        "have", "has", "had", "not", "but", "you", "your", "our", "out", "can",
+        "will", "would", "should", "could", "all", "any", "one", "two", "its",
+        "into", "about", "just", "than", "then", "them", "they", "their", "there",
+        "http", "https", "www", "com", "org", "net",
+    ]
+
     static func significantTokens(from text: String, minimumLength: Int = 3) -> Set<String> {
         let words = text.lowercased().components(separatedBy: .alphanumerics.inverted)
-        return Set(words.filter { $0.count >= minimumLength })
+        return Set(words.filter { $0.count >= minimumLength && !stopWords.contains($0) })
     }
 
     static func containsAlphanumericSignal(_ text: String) -> Bool {
@@ -169,7 +177,14 @@ final class CotypingClipboardRelevanceFilter {
             return nil
         }
 
+        guard isFresh(pasteboardChangeCount: pasteboardChangeCount) else { return nil }
         return rawClipboard
+    }
+
+    func isFresh(pasteboardChangeCount: Int) -> Bool {
+        guard lastKnownChangeCount == pasteboardChangeCount,
+              let lastChangeDate else { return false }
+        return dateProvider().timeIntervalSince(lastChangeDate) < Self.staleThresholdSeconds
     }
 
     func reset() {
@@ -220,7 +235,8 @@ enum CotypingClipboardPrefaceResolver {
         memo: CotypingClipboardPrefaceMemo?,
         relevanceFilter: CotypingClipboardRelevanceFilter
     ) -> CotypingClipboardPrefaceResolution {
-        if let pinned = memo?.valueIfReusable(
+        if relevanceFilter.isFresh(pasteboardChangeCount: pasteboardChangeCount),
+           let pinned = memo?.valueIfReusable(
             identityKey: identityKey,
             changeCount: pasteboardChangeCount) {
             return CotypingClipboardPrefaceResolution(value: pinned, memo: memo)

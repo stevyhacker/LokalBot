@@ -53,7 +53,7 @@ struct AgentMemoryStore: Sendable {
             CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
                 title, summary, text, tokenize='unicode61 remove_diacritics 2');
             """)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: databaseURL.path)
+        SQLiteDatabase.hardenPermissions(at: databaseURL)
 
         let enabled = Set(agents.map(\.rawValue))
         var fresh: [String: AgentMemoryNote] = [:]

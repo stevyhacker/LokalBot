@@ -26,7 +26,7 @@ enum GitHubStarPrompt {
 
     static func shouldShow(_ state: State, in launch: Launch) -> Bool {
         guard !launch.suppressesPrompt, !state.dismissed else { return false }
-        return state.summaryCompleted || state.activeDays.count >= activeDaysBeforeAsking
+        return state.activeDays.count >= activeDaysBeforeAsking
     }
 
     static func recordingActiveDay(_ dayKey: String, in state: State) -> State {

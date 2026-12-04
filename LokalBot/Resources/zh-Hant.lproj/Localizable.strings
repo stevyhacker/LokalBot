@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Scan Follow-ups";
 "Select a plan, result, or follow-up" = "Select a plan, result, or follow-up";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "讀取或修改 LokalBot 自身資料檔案時始終會先請求確認。在完全存取模式下，Shell 命令會不經詢問直接執行，並可存取目前使用者有權存取的任何檔案。";
+"Remember speaker voices" = "記住發言者聲音";
+"Pause media while dictating" = "聽寫時暫停媒體播放";

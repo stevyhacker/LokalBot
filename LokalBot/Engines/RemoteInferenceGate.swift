@@ -105,10 +105,14 @@ actor RemoteInferenceGate {
     }
 
     static func origin(for url: URL) -> String {
+        if let normalized = InferenceEndpointPolicy.origin(for: url) {
+            return normalized
+        }
         let scheme = url.scheme?.lowercased() ?? "http"
         let host = url.host?.lowercased() ?? ""
+        let authority = host.contains(":") ? "[\(host)]" : host
         let port = url.port.map { ":\($0)" } ?? ""
-        return "\(scheme)://\(host)\(port)"
+        return "\(scheme)://\(authority)\(port)"
     }
 
     func acquire(origin: String, priority: InferencePriority) async throws -> Ticket {

@@ -44,10 +44,9 @@ public struct AppLockPolicy: Sendable, Equatable {
     }
 
     public mutating func applyEnableChange(enabled: Bool, authenticated: Bool) {
+        guard authenticated else { return }
         if enabled {
-            if authenticated {
-                isEnabled = true
-            }
+            isEnabled = true
         } else if !isLocked {
             isEnabled = false
             isObscured = false

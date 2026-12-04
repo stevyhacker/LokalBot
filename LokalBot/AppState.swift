@@ -222,6 +222,9 @@ final class AppState: ObservableObject {
             if settings.calendarDetectionEnabled != oldValue.calendarDetectionEnabled {
                 detector.calendarEnabled = settings.calendarDetectionEnabled
             }
+            if settings.useCalendarAgenda != oldValue.useCalendarAgenda {
+                calendar.invalidateCaches()
+            }
             if settings.requireCalendarForBrowser != oldValue.requireCalendarForBrowser {
                 detector.requireCalendarForBrowser = settings.requireCalendarForBrowser
             }
@@ -728,7 +731,9 @@ final class AppState: ObservableObject {
     }()
     private(set) lazy var selectionActions = SelectionActionsController(dependencies: .init(
         capture: { [weak self] in
-            await SelectionCapture.capture(excludedApps: self?.settings.excludedAppList ?? [])
+            await SelectionCapture.capture(
+                excludedApps: self?.settings.excludedAppList ?? [],
+                excludedDomains: self?.settings.excludedScreenDomainList ?? [])
         },
         makeEngine: { [weak self] in
             guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
@@ -1509,6 +1514,7 @@ final class AppState: ObservableObject {
         audioMonitorChangeForwarder = audioMonitor.objectWillChange.sink { [weak self] in
             self?.objectWillChange.send()
         }
+        calendar.includeAgenda = { [weak self] in self?.settings.useCalendarAgenda ?? false }
         calendarObserver = calendar.objectWillChange.sink { [weak self] in
             self?.objectWillChange.send()
         }
@@ -1550,7 +1556,25 @@ final class AppState: ObservableObject {
             self?.openAgent()
             WindowAccess.shared.open("main")
         }
-        applyTrackingSetting()
+        let hasSavedSettings = UserDefaults.standard.data(forKey: AppSettings.key) != nil
+        let resume = OnboardingResumeStore.live
+        let onboardingDecision = OnboardingLaunch.decision(
+            finished: UserDefaults.standard.bool(forKey: Self.onboardingShownKey),
+            coreGranted: PermissionManager.shared.allGranted,
+            resume: resume.load(for: settings),
+            agentSetupPending: agentSetup.pending != nil,
+            hasSavedSettings: hasSavedSettings)
+        let onboardingCompleted: Bool
+        switch onboardingDecision {
+        case .markFinished:
+            UserDefaults.standard.set(true, forKey: Self.onboardingShownKey)
+            onboardingCompleted = true
+        case .open:
+            onboardingCompleted = false
+        case .stayClosed(let clearsResume):
+            if clearsResume { resume.clear() }
+            onboardingCompleted = UserDefaults.standard.bool(forKey: Self.onboardingShownKey)
+        }
         detector.onMeetingStarted = { [weak self] context in
             guard let self else { return }
             self.recording.considerDetectedSource(context)
@@ -1618,12 +1642,9 @@ final class AppState: ObservableObject {
         detector.requireCalendarForBrowser = settings.requireCalendarForBrowser
         detector.detectOtherBrowserCalls = settings.detectOtherBrowserCalls
         detector.additionalCallBundleIDs = settings.additionalCallBundleIDs
-        audioMonitor.start()
         audioMonitorObserver = audioMonitor.$detectedProcess
             .compactMap { $0 }
             .sink { [weak self] process in self?.audioMonitorDetected(process) }
-        detector.start()
-        AppUpdateManager.shared.start()
         agentAccess.start()
         screenMemoryAccess.start()
         personalContextAccess.start()
@@ -1647,25 +1668,14 @@ final class AppState: ObservableObject {
         applyShadowSetting()
         applyDailyMemoryExportSetting()
         applyMeetingNoteExportSetting()
-        applyDayDigestSetting()
         applyMemoryRoutineSetting()
-        applyDreamingSetting()
         applyDictationLearningSetting()
-        applyHealthCheckSetting()
         if headlessCommand == nil, !Self.isUITesting { email.start() }
         bindBackgroundActivity()
-        let resume = OnboardingResumeStore.live
-        switch OnboardingLaunch.decision(
-            finished: UserDefaults.standard.bool(forKey: Self.onboardingShownKey),
-            coreGranted: PermissionManager.shared.allGranted,
-            resume: resume.load(for: settings),
-            agentSetupPending: agentSetup.pending != nil) {
-        case .markFinished:
-            UserDefaults.standard.set(true, forKey: Self.onboardingShownKey)
-        case .open:
+        if onboardingCompleted {
+            startPostOnboardingServices()
+        } else if onboardingDecision == .open {
             WindowAccess.shared.open("onboarding")
-        case .stayClosed(let clearsResume):
-            if clearsResume { resume.clear() }
         }
         applyCodingAgentEvidenceSetting()
         applyCodingAgentNotesSetting()
@@ -1953,6 +1963,7 @@ final class AppState: ObservableObject {
             await LlamaServer.cotyping.stop()
             await GraniteSpeechEngine.shared.shutdown()
             await QwenASREngine.accuracy.shutdown()
+            await QwenASREngine.compact.shutdown()
             await FileMediaEmbedderRuntime.shared.shutdown()
             return true
         }
@@ -2732,11 +2743,24 @@ final class AppState: ObservableObject {
         if opensSampleMeeting { openSampleMeetingWhenReady() }
     }
 
+    private func startPostOnboardingServices() {
+        applyTrackingSetting()
+        audioMonitor.start()
+        detector.start()
+        AppUpdateManager.shared.start()
+        applyDayDigestSetting()
+        applyDreamingSetting()
+        applyHealthCheckSetting()
+    }
+
     func markSetupFinished() {
         let firstFinish = !UserDefaults.standard.bool(forKey: Self.onboardingShownKey)
         UserDefaults.standard.set(true, forKey: Self.onboardingShownKey)
         if !UITestRuntime.isUnitTesting { OnboardingResumeStore.live.clear() }
-        if firstFinish && interactive { applyCodingAgentEvidenceSetting() }
+        if firstFinish && interactive {
+            startPostOnboardingServices()
+            applyCodingAgentEvidenceSetting()
+        }
     }
 
     private func codingAgentEvidenceDidChange(on days: [Date]) {
@@ -2767,6 +2791,14 @@ final class AppState: ObservableObject {
                 hour: snapshot.dayDigestHour),
             canRun: { [weak self] in
                 guard let self, self.libraryReady, self.settings.allowsAutomaticMainInference else { return false }
+                if !self.settings.usesRemoteMainLLM {
+                    if PowerSourceMonitor.currentlyOnBattery()
+                        || ProcessInfo.processInfo.isLowPowerModeEnabled
+                        || ProcessInfo.processInfo.thermalState == .serious
+                        || ProcessInfo.processInfo.thermalState == .critical {
+                        return false
+                    }
+                }
                 guard ModelReadinessSnapshot.thinkReady(self.settings, storage: self.storage)
                 else { return false }
                 let cotypingGenerating: Bool

@@ -56,7 +56,7 @@ final class FileLogSink: @unchecked Sendable {
             displaced = (try? fileManager.moveItem(at: fileURL, to: backupURL)) != nil
         }
         if displaced {
-            fileManager.createFile(atPath: fileURL.path, contents: nil)
+            fileManager.createFile(atPath: fileURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
         }
         openHandleLocked()
     }
@@ -64,9 +64,15 @@ final class FileLogSink: @unchecked Sendable {
     private func openHandleLocked() {
         let fileManager = FileManager.default
         let directory = fileURL.deletingLastPathComponent()
-        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? fileManager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         if !fileManager.fileExists(atPath: fileURL.path) {
-            fileManager.createFile(atPath: fileURL.path, contents: nil)
+            fileManager.createFile(atPath: fileURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        } else {
+            try? fileManager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
         }
         handle = try? FileHandle(forWritingTo: fileURL)
         byteOffset = (try? handle?.seekToEnd()) ?? 0

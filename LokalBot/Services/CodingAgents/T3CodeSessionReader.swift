@@ -563,14 +563,18 @@ private final class T3ReadOnlyDatabase {
 
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private let handle: OpaquePointer
+    private let snapshotDirectory: URL?
 
     init(url: URL) throws {
-        if let opened = Self.open(url: url, immutable: false) {
+        if let staged = Self.stageSnapshot(of: url),
+           let opened = Self.open(url: staged.databaseURL, immutable: false) ?? Self.open(url: staged.databaseURL, immutable: true) {
             handle = opened
+            snapshotDirectory = staged.directory
             return
         }
         if let opened = Self.open(url: url, immutable: true) {
             handle = opened
+            snapshotDirectory = nil
             return
         }
         throw ReadError.open(SQLITE_CANTOPEN)
@@ -578,6 +582,30 @@ private final class T3ReadOnlyDatabase {
 
     deinit {
         sqlite3_close(handle)
+        if let snapshotDirectory {
+            try? FileManager.default.removeItem(at: snapshotDirectory)
+        }
+    }
+
+    private static func stageSnapshot(of url: URL) -> (directory: URL, databaseURL: URL)? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return nil }
+        let dir = fm.temporaryDirectory.appendingPathComponent("lokalbot-t3-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let copied = dir.appendingPathComponent(url.lastPathComponent)
+            try fm.copyItem(at: url, to: copied)
+            for suffix in ["-wal", "-shm"] {
+                let sidecar = URL(fileURLWithPath: url.path + suffix)
+                if fm.fileExists(atPath: sidecar.path) {
+                    try? fm.copyItem(at: sidecar, to: URL(fileURLWithPath: copied.path + suffix))
+                }
+            }
+            return (dir, copied)
+        } catch {
+            try? fm.removeItem(at: dir)
+            return nil
+        }
     }
 
     func tableExists(_ name: String) throws -> Bool {

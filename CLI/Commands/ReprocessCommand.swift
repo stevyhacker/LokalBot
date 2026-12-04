@@ -15,7 +15,8 @@ struct ReprocessCommand: ParsableCommand {
             model, template, and language chosen in Settings, which may be a
             cloud model the person approved. The previous notes are kept as
             summary.previous.md. --transcribe runs speech recognition on the
-            recording again first, on this Mac; add --no-summary to stop there.
+            recording again first with your selected Transcribe model (on this
+            Mac or an approved transcription server); add --no-summary to stop there.
 
             Needs "Allow external agents to change LokalBot settings". The work
             runs in LokalBot, which this command starts in the background when
@@ -30,7 +31,7 @@ struct ReprocessCommand: ParsableCommand {
     @Argument(help: "Meeting ID from `list`, or 'latest' for the most recent.")
     var id: String
 
-    @Flag(name: .long, help: "Transcribe the recording again before summarizing. Speech recognition runs on this Mac.")
+    @Flag(name: .long, help: "Transcribe the recording again before summarizing using your configured Transcribe model.")
     var transcribe: Bool = false
 
     @Flag(name: .long, help: "With --transcribe, only transcribe and keep the current notes.")

@@ -523,7 +523,42 @@ struct OllamaEngine: TextEngine {
         return markers.contains { lower.contains($0) }
     }
 
+    private final class CapabilitiesCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private let ttl: TimeInterval = 600
+        private var entries: [String: (fetchedAt: TimeInterval, capabilities: [String])] = [:]
+
+        func get(key: String, now: TimeInterval) -> [String]? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let entry = entries[key], now - entry.fetchedAt < ttl else { return nil }
+            return entry.capabilities
+        }
+
+        func set(_ capabilities: [String], for key: String, now: TimeInterval) {
+            lock.lock()
+            entries[key] = (now, capabilities)
+            lock.unlock()
+        }
+    }
+
+    private static let capabilitiesCache = CapabilitiesCache()
+
+    static func isEmbeddingModel(_ model: String) -> Bool {
+        let lower = model.lowercased()
+        let markers = [
+            "embed", "minilm", "bge-", "bge:", "e5-", "gte-", "nomic-embed", "mxbai-embed",
+            "snowflake-arctic-embed", "paraphrase-multilingual",
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
     static func modelCapabilities(baseURL: URL, model: String) async -> [String]? {
+        let key = "\(baseURL.absoluteString)|\(model)"
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = capabilitiesCache.get(key: key, now: now) {
+            return cached
+        }
         var request = URLRequest(url: baseURL.appendingPathComponent("api/show"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -533,6 +568,7 @@ struct OllamaEngine: TextEngine {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let capabilities = json["capabilities"] as? [String] else { return nil }
+        capabilitiesCache.set(capabilities, for: key, now: ProcessInfo.processInfo.systemUptime)
         return capabilities
     }
 
@@ -739,7 +775,7 @@ struct OpenAICompatibleEngine: TextEngine {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (bytes, response) = try await llmSession.bytes(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            if let http = response as? HTTPURLResponse, [400, 404, 405, 422, 501].contains(http.statusCode) {
+            if let http = response as? HTTPURLResponse, [405, 501].contains(http.statusCode) {
                 let result = try await generate(system: system, prompt: prompt, context: context, options: options)
                 await onPartial(result)
                 return result

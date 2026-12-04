@@ -58,11 +58,25 @@ final class AppFollowThroughEnvironment: FollowThroughEnvironment {
             let invitees = attendees.map { Self.address(for: $0, in: identities) ?? $0 }
             let folder = FileManager.default.temporaryDirectory
                 .appendingPathComponent("LokalBot Follow-through", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: folder,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            if let existing = try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) {
+                let cutoff = Date().addingTimeInterval(-3_600)
+                for item in existing {
+                    let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?
+                        .contentModificationDate ?? .distantPast
+                    if modified < cutoff { try? FileManager.default.removeItem(at: item) }
+                }
+            }
             let file = folder.appendingPathComponent(Self.fileName(title) + ".ics")
             try FollowThroughTools.icsDocument(title: title, start: start, minutes: minutes,
                                                attendees: invitees, notes: notes)
                 .write(to: file, atomically: true, encoding: .utf8)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             guard Self.open(file) else {
                 throw PerformError.unavailable("Calendar didn't open the invitation.")
             }

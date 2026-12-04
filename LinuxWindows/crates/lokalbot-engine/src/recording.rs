@@ -3,9 +3,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
+use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 
 use chrono::{DateTime, Utc};
@@ -16,11 +17,51 @@ use lokalbot_core::{Library, Meeting, Settings};
 use uuid::Uuid;
 
 use crate::pipeline::Pipeline;
-use crate::{EngineEvent, RecordingSaved, RecordingUpdate, Shared};
+use crate::{Command, EngineEvent, RecordingSaved, RecordingUpdate, Shared};
+
+const SILENCE_QUIET_LIMIT: Duration = Duration::from_secs(15 * 60);
+const SILENCE_ACTIVITY_WINDOW: Duration = Duration::from_secs(60);
+const SILENCE_MINIMUM_SOUND_SECONDS: f64 = 2.0;
+const SILENCE_LEVEL_THRESHOLD: f32 = 0.015;
+const SILENCE_TICK_SECONDS: f64 = 0.2;
+
+struct SilenceWatch {
+    last_activity: Instant,
+    sound_seconds: f64,
+    samples: std::collections::VecDeque<(Instant, f64)>,
+}
+
+impl SilenceWatch {
+    fn new(started: Instant) -> Self {
+        Self {
+            last_activity: started,
+            sound_seconds: 0.0,
+            samples: std::collections::VecDeque::new(),
+        }
+    }
+
+    fn observe(&mut self, peak_level: f32, now: Instant) -> bool {
+        if peak_level >= SILENCE_LEVEL_THRESHOLD {
+            self.sound_seconds += SILENCE_TICK_SECONDS;
+        }
+        self.samples.push_back((now, self.sound_seconds));
+        let window_start = now.checked_sub(SILENCE_ACTIVITY_WINDOW).unwrap_or(now);
+        while self.samples.len() > 1 && self.samples[1].0 <= window_start {
+            self.samples.pop_front();
+        }
+        if let Some((_, oldest)) = self.samples.front()
+            && self.sound_seconds - oldest >= SILENCE_MINIMUM_SOUND_SECONDS
+        {
+            self.last_activity = now;
+        }
+        now.saturating_duration_since(self.last_activity) >= SILENCE_QUIET_LIMIT
+    }
+}
 
 pub struct Recording {
     shared: Arc<Shared>,
     pipeline: Pipeline,
+    commands: Option<Sender<Command>>,
     active: Arc<Mutex<Option<Active>>>,
     last_stopped_event: Mutex<Option<(String, DateTime<Utc>)>>,
     pending: Mutex<HashMap<Uuid, PendingFinalization>>,
@@ -116,11 +157,17 @@ impl Recording {
         Self {
             shared,
             pipeline,
+            commands: None,
             active: Arc::new(Mutex::new(None)),
             last_stopped_event: Mutex::new(None),
             pending: Mutex::new(HashMap::new()),
             free_bytes: lokalbot_platform::disk::available_bytes,
         }
+    }
+
+    pub fn with_commands(mut self, commands: Sender<Command>) -> Self {
+        self.commands = Some(commands);
+        self
     }
 
     pub fn start(&self, request: RecordingStart) {
@@ -230,10 +277,14 @@ impl Recording {
             let active = self.active.clone();
             let shared = self.shared.clone();
             let stop = ticker_stop.clone();
+            let commands = self.commands.clone();
             std::thread::Builder::new()
                 .name("lokalbot-recording-levels".into())
                 .spawn(move || {
+                    let mut silence_watch = SilenceWatch::new(Instant::now());
+                    let mut silence_stop_sent = false;
                     while !stop.load(Ordering::Relaxed) {
+                        let mut should_stop_for_silence = false;
                         if let Some(active) = active.lock().as_mut() {
                             let detected = shared.detected_meeting.lock().clone();
                             if let Some(detected) = &detected
@@ -248,6 +299,13 @@ impl Recording {
                             }
                             let levels = active.recorder.levels();
                             let status = active.recorder.status();
+                            if !silence_stop_sent
+                                && silence_watch
+                                    .observe(levels.mic.max(levels.system), Instant::now())
+                            {
+                                silence_stop_sent = true;
+                                should_stop_for_silence = true;
+                            }
                             shared.emit(EngineEvent::Recording(RecordingUpdate::Levels {
                                 mic: levels.mic,
                                 system: levels.system,
@@ -260,6 +318,13 @@ impl Recording {
                                         .map(|since| chrono::Utc::now() - since)
                                 }),
                             }));
+                        }
+                        if should_stop_for_silence {
+                            log::info!("recording stopping: no one spoke for 15 minutes");
+                            shared.message("Recording stopped: no one spoke for 15 minutes.");
+                            if let Some(commands) = &commands {
+                                let _ = commands.send(Command::StopRecording);
+                            }
                         }
                         std::thread::sleep(Duration::from_millis(200));
                     }

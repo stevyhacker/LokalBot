@@ -218,7 +218,7 @@ struct LockCover: View {
             Rectangle().fill(.background)
             VStack(spacing: 16) {
                 IconTile(systemImage: "lock.fill", size: 56)
-                Text("LokalBot is locked").font(LBTokens.Typography.columnTitle)
+                Text(appLock.isEnabled ? "LokalBot is locked" : "LokalBot").font(LBTokens.Typography.columnTitle)
                 if appLock.isLocked && !appLock.isObscured {
                     Button("Unlock with \(appLock.biometryName)") { Task { await appLock.unlock() } }
                         .primaryActionButton()

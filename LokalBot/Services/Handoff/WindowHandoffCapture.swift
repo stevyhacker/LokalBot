@@ -84,9 +84,12 @@ enum WindowHandoffCapturer {
             result.issue = .unreadable
             return result
         }
-        result.windowTitle = snapshot.windowTitle
-        result.sourceURL = ScreenContextPrivacy.sanitizedURL(snapshot.sourceURL)
-        result.documentName = snapshot.documentName
+        let titleRedaction = snapshot.windowTitle.map(ScreenContextPrivacy.redact)
+        let urlRedaction = ScreenContextPrivacy.sanitizedURL(snapshot.sourceURL).map(ScreenContextPrivacy.redact)
+        let docRedaction = snapshot.documentName.map(ScreenContextPrivacy.redact)
+        result.windowTitle = titleRedaction?.text
+        result.sourceURL = urlRedaction?.text
+        result.documentName = docRedaction?.text
         if let issue = issue(for: snapshot, source: source,
                              excludedApps: excludedApps, excludedDomains: excludedDomains) {
             result.issue = issue
@@ -96,6 +99,9 @@ enum WindowHandoffCapturer {
         let text = ScreenContextPrivacy.redact(snapshot.text)
         result.text = text.text
         result.redactions = text.count
+            + (titleRedaction?.count ?? 0)
+            + (urlRedaction?.count ?? 0)
+            + (docRedaction?.count ?? 0)
         if let selected = snapshot.selectedText {
             let selection = ScreenContextPrivacy.redact(selected)
             result.selection = selection.text
@@ -107,9 +113,9 @@ enum WindowHandoffCapturer {
                                         excludedDomains: excludedDomains, dependencies: dependencies) {
             if result.text.count < thinTextCharacters {
                 let read = ScreenContextPrivacy.redact(await dependencies.recognizeText(image))
+                result.redactions += read.count
                 if read.text.count > result.text.count {
                     result.text = read.text
-                    result.redactions += read.count
                     result.textFromScreenshot = true
                 }
             }

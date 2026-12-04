@@ -122,7 +122,9 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
     implementation(libs.androidx.camera.mlkit.vision)
-    implementation(libs.mlkit.barcode.scanning)
+    implementation(libs.mlkit.barcode.scanning) {
+        exclude(group = "com.google.android.datatransport", module = "transport-backend-cct")
+    }
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

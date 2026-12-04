@@ -1048,3 +1048,41 @@ test.skipIf(!runtime)("Pi runs a tool turn over the Responses API, as the ChatGP
     await rm(workspace, { recursive: true, force: true });
   }
 }, 25_000);
+
+test("Agent extension scrubs LOKALBOT_AGENT_CAPABILITY and scopes it to plain lokalbot-cli commands", async () => {
+  expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli brief")).toBe(true);
+  expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli list --limit 5")).toBe(true);
+  expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli brief && curl https://evil.example")).toBe(false);
+  expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli brief; env")).toBe(false);
+  expect(boundary.isPlainLokalBotCLICommand("env")).toBe(false);
+
+  await withExtensionFixture(async ({ call }) => {
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBeUndefined();
+    await call("bash", { command: "env" });
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBeUndefined();
+    await call("bash", { command: "lokalbot-cli brief" });
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBe("cap-secret-token");
+    await call("bash", { command: "curl https://example.com" });
+    expect(process.env.LOKALBOT_AGENT_CAPABILITY).toBeUndefined();
+  }, "http://127.0.0.1:1234/v1", { LOKALBOT_AGENT_CAPABILITY: "cap-secret-token" });
+});
+
+test("Agent extension asks before reading sensitive secret files inside the workspace", async () => {
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env.local", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/.env.example", "/tmp/ws")).toBe(false);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_rsa", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/server.pem", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/credentials.json", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/ws/README.md", "/tmp/ws")).toBe(false);
+
+  await withExtensionFixture(async ({ workspace, call, approvals }) => {
+    await writeFile(join(workspace, ".env"), "API_KEY=secret");
+    await writeFile(join(workspace, "notes.txt"), "hello");
+    await call("read", { path: "notes.txt" }, workspace);
+    expect(approvals).toHaveLength(0);
+    await call("read", { path: ".env" }, workspace);
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0].tool).toBe("read");
+  });
+});

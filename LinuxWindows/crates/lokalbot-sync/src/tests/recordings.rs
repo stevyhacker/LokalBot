@@ -556,6 +556,19 @@ fn a_revoked_device_keeps_what_has_not_arrived_until_it_pairs_again() {
     assert_eq!(host.delegate.recordings.lock()[0].1, bytes);
 }
 
+#[test]
+fn begin_recording_at_preserves_original_started_at_timestamp() {
+    let host = Host::empty();
+    let phone = Phone::paired(&host);
+    let original = "2026-10-12T08:15:30.000Z";
+    let draft = phone
+        .client
+        .begin_recording_at(Some("Offline standup".into()), Some(original.into()))
+        .unwrap();
+    assert_eq!(draft.started_at, original);
+    assert_eq!(draft.title, "Offline standup");
+}
+
 struct DeleteOnFirstChunk {
     client: Arc<crate::SyncClient>,
     deleted: std::sync::atomic::AtomicBool,

@@ -268,7 +268,10 @@ fn sway_input_method_shows_accepts_and_stays_out_of_passwords() {
         let _ = key_tx.send(key);
     })
     .unwrap();
-    keys.set_keys(AcceptKeys::default());
+    keys.set_keys(AcceptKeys {
+        full: Some(InterceptedKey::Backtick),
+        ..AcceptKeys::default()
+    });
     field_where(&focus, Duration::from_secs(40), |_| true);
 
     keyboard.type_letters("hello");
@@ -459,7 +462,10 @@ fn kwin_input_method_shows_accepts_and_stays_out_of_passwords() {
         let _ = key_tx.send(key);
     })
     .unwrap();
-    keys.set_keys(AcceptKeys::default());
+    keys.set_keys(AcceptKeys {
+        full: Some(InterceptedKey::Backtick),
+        ..AcceptKeys::default()
+    });
     field_where(&focus, Duration::from_secs(20), |f| f.before.is_empty());
 
     keyboard.type_letters("hello");

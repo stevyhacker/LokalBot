@@ -123,12 +123,13 @@ enum OnboardingLaunch: Equatable {
     case stayClosed(clearsResume: Bool)
 
     static func decision(finished: Bool, coreGranted: Bool,
-                         resume: OnboardingResumeState?, agentSetupPending: Bool) -> OnboardingLaunch {
+                         resume: OnboardingResumeState?, agentSetupPending: Bool,
+                         hasSavedSettings: Bool = true) -> OnboardingLaunch {
         if finished {
             guard let resume else { return .stayClosed(clearsResume: false) }
             return resume.reopensAfterRestart ? .open : .stayClosed(clearsResume: true)
         }
-        if coreGranted && resume == nil { return .markFinished }
+        if coreGranted && hasSavedSettings && resume == nil { return .markFinished }
         return agentSetupPending ? .stayClosed(clearsResume: false) : .open
     }
 }

@@ -85,7 +85,9 @@ struct CompanionRecordBuilder {
         let store = ReviewDeskStore(root: root)
         guard store.databaseExists else { return [] }
         let items = try store.listFollowUps()
-        return items.filter { $0.confidence >= ReviewFollowUp.minimumConfidence }.compactMap { item -> CompanionRecord? in
+        return items.filter {
+            $0.sourceKind != .agentNote && $0.confidence >= ReviewFollowUp.minimumConfidence
+        }.compactMap { item -> CompanionRecord? in
             let docID = (item.sourceKind == .plan || item.sourceKind == .result) ? item.sourceID : nil
             let meetingID = item.sourceKind == .meeting ? item.sourceID.lowercased() : nil
             let projectID = item.sourceKind == .project ? item.sourceID : nil

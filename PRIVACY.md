@@ -371,10 +371,11 @@ names, user corrections, suppression choices, and the audio-turn anchors needed
 to remember those choices remain with the meeting. Deleting meeting speaker
 evidence keeps those choices.
 
-LokalBot always remembers the speakers you name. When you name a speaker,
-whether they spoke into this Mac's microphone or on a call, enough clear speech
-enrolls an encrypted local voice profile for that person, and saving the same
-name again adds to the same profile when the voice agrees. Remembering includes
+LokalBot remembers the speakers you name by default, and you can turn
+**Remember speaker voices** off in Settings → Recording. When it is on and you
+name a speaker, whether they spoke into this Mac's microphone or on a call,
+enough clear speech enrolls an encrypted local voice profile for that person,
+and saving the same name again adds to the same profile when the voice agrees. Remembering includes
 the other participants of your calls, who are not asked. A call voice is
 recognized from its average over many speaking turns; when it closely matches
 one remembered person and no other, LokalBot names the speaker automatically,
@@ -609,7 +610,7 @@ The app may make these outbound connections:
   Settings → Autocomplete → Context names the server they go to. Secure fields and
   excluded apps and sites are never read. A server on the internet must
   use HTTPS. A server on your own network (a private, link-local, or Tailscale
-  address, or a `.local`, `.home.arpa`, `.ts.net`, or single-label name) may
+  address, or a `.local`, `.home.arpa`, or `.ts.net` name) may
   use plain HTTP once approved, and Settings warns that LokalBot does not
   encrypt that traffic. macOS asks for Local Network access the first time
   LokalBot reaches such a server. Requests use raw text completion, or the
@@ -725,8 +726,10 @@ The app may make these outbound connections:
   packages from the npm registry, installed from the lockfile LokalBot ships.
   Commands you approve can read files or access the network with your macOS
   user permissions; their destinations and data handling are outside
-  LokalBot's control. On the Mac, reads of files inside the task's working
-  folder run without an approval request at every access level. When the
+  LokalBot's control. On the Mac, reads of ordinary files inside the task's
+  working folder run without an approval request at every access level; reads
+  of sensitive credential or secret files (such as `.env`, `.pem`, `.key`, SSH
+  keys, and `credentials.json`) still ask first. When the
   model runs on this Mac, read-only lookups of your own LokalBot library also
   run without a request at every level, including the default (**Ask
   first**). A lookup is one `lokalbot-cli brief`, `list`, `get` or `search`
@@ -750,10 +753,15 @@ The app may make these outbound connections:
   retained in its local conversation history. Drafts, queued messages, and
   attachment references are also saved locally. Archiving preserves this data;
   **Clear saved Agent history** deletes conversations and task metadata.
-  New tasks default to a working folder outside the private library. Raw reads
-  of protected library/runtime files enter the tool-approval flow even when
-  a broader parent folder is selected; the selected approval mode still applies.
-  Existing tasks rooted inside the private
+  New tasks default to a working folder outside the private library. File-tool
+  reads and changes targeting protected library or runtime files always ask
+  first at every approval level, even when a broader parent folder is selected.
+  Under **Read and edit**, automatic file edits stay scoped to the task's
+  working folder; edits outside it still ask. Elevated approval modes apply to
+  the current app run and reset to **Ask first** on the next launch. The
+  per-task CLI capability token expires after one hour and is passed only to
+  plain `lokalbot-cli` commands rather than left in the shell environment for
+  arbitrary commands. Existing tasks rooted inside the private
   library remain readable but cannot run. Shell commands whose complete text
   cannot be reviewed are rejected.
   **Hand off my actions to Agent Mode after each summary** is off by default.
@@ -803,14 +811,14 @@ no shared copy is built.
   speaker display names), Day Digests (with screen citations reduced to their
   time and without the raw activity log, which quotes screen text), the
   Timeline (work sessions, apps, time per project, coding-agent sessions, and
-  saved moments, with window titles unless you turn them off), people (display
-  names, open work, decisions, and meetings together), tracked projects
-  (where they stand, actions, decisions, time, and meetings), and, only while
-  both the experimental Review Desk feature and **Share Review Desk** are on,
-  Review Desk documents (laid-out immutable revisions, ink strokes, PencilKit
-  data, notes, and transcriptions) and follow-ups. You can limit the
-  copy to the last 30, 90, or 365 days; older records are removed from your
-  devices.
+  saved moments; window titles are off by default until you turn them on),
+  people (display names, open work, decisions, and meetings together), tracked
+  projects (where they stand, actions, decisions, time, and meetings), and,
+  only while both the experimental Review Desk feature and **Share Review
+  Desk** are on, Review Desk documents (laid-out immutable revisions, ink
+  strokes, PencilKit data, notes, and transcriptions) and follow-ups. The
+  shared copy defaults to the last 90 days; you can change it to 30 or 365 days
+  or everything, and older records are removed from your devices.
 - **What is never shared.** Calendar attendee email addresses, speaker
   evidence and voice profiles, screenshots and their file paths, captured
   screen text, the files you chose under Files, coding-agent notes, email,
@@ -822,17 +830,24 @@ no shared copy is built.
   relay and receives nothing. The Mac listens on one TCP port (17890 unless
   you change it) and refuses, before any handshake, every connection that does
   not come from a private network address (RFC 1918, link-local, or IPv6
-  unique local) or a Tailscale address (`100.64.0.0/10`). On the local
+  unique local) or a Tailscale address (`100.64.0.0/10`), enforces per-IP
+  connection and handshake rate limits, and enables SQLite `secure_delete` on
+  its sync database. On the local
   network it announces itself with Bonjour (`_lokalbot._tcp`) under a neutral
   name, `LokalBot-` and four characters of its key's fingerprint, unless you
   turn advertising off.
 - **Encryption and pairing.** Every connection is end-to-end encrypted and
   mutually authenticated with the Noise Protocol Framework (X25519,
   ChaChaPoly, BLAKE2s). Your Mac's long-term key is kept in the Keychain and
-  never synchronized. A device pairs only by scanning the code shown under
-  **Add a device**, which expires after five minutes and works once, and only
-  after you allow it in a prompt on the Mac. Afterwards the Mac accepts a
-  connection only from the keys of devices you paired.
+  never synchronized. Unpairing a phone or tablet erases its local device key
+  so any later pairing generates a fresh key. Companion apps obscure their
+  app-switcher and Recents thumbnails by default, require device
+  authentication to turn App Lock on or off, lock immediately on background
+  when App Lock is on, and hide question text from lock-screen answer
+  notifications when App Lock is on. A device pairs only by scanning the code
+  shown under **Add a device**, which expires after five minutes and works
+  once, and only after you allow it in a prompt on the Mac. Afterwards the Mac
+  accepts a connection only from the keys of devices you paired.
 - **Questions from your devices.** With **Answer questions from my devices**
   on, the Mac answers with your Think model and its existing approvals, from
   the meetings and Timeline you share; screen memory, your files, and
@@ -1306,9 +1321,9 @@ captured text, and semantic search vectors (of its text and, with visual
 context, of its picture) until you unsave or delete that moment. Two other
 copies of screen pixels sit outside that window: the screenshot in a Hand off
 folder, deleted after 7 days, and the crop saved with a Live Radar screen
-answer, which stays in the meeting folder until the meeting is deleted. Excluded apps and domains and focused secure fields are skipped.
-Private and incognito browser windows are captured like any other window, so
-add a browser or site to the exclusions to keep it out. Detected credentials,
+answer, which stays in the meeting folder until the meeting is deleted.
+Excluded apps and domains, private or incognito browser windows whose title
+marks them as private, and focused secure fields are skipped. Detected credentials,
 payment card numbers, and IBANs are redacted and
 cause the associated pixel payload to be dropped; no detector is perfect, so
 exclude any source whose content should never be retained. A window with little
@@ -1335,8 +1350,12 @@ records excluded apps and excluded sites as anonymous “Private” duration blo
 Every other window keeps its app name, and its title unless a password field is
 focused or a site exclusion cannot be ruled out.
 
-Browsers, web-based apps, and private or incognito windows are tracked and
-captured like native apps; there is no separate private-window setting.
+Browsers and web-based apps are tracked and captured like native apps, except
+that private or incognito windows whose title marks them as private are treated
+as anonymous "Private" blocks and skipped for text, pixels, selection actions,
+and autocomplete. A browser that does not mark private windows in its title
+cannot be told apart automatically, so add the browser or site to exclusions if
+you want it kept out.
 App/domain exclusions and secure-field checks always apply. A site exclusion
 also covers pages framed inside another page, so a window that frames an
 excluded site is skipped, and while site exclusions are configured a browser
@@ -1431,9 +1450,11 @@ Apps that do not expose visible static text through Accessibility get ordinary
 autocomplete without this additional context.
 
 Autocomplete also has a **Use the focused window as context** setting. It is on
-for every install, including settings saved by earlier versions, and only takes
-effect while Autocomplete itself is on and Screen Recording is already granted;
-Autocomplete never asks for Screen Recording. Settings → Autocomplete turns it off.
+for new installs while settings saved by earlier versions keep it off unless
+you turned it on, and it only takes effect while Autocomplete itself is on and
+Screen Recording is already granted; Autocomplete never asks for Screen
+Recording. **Use clipboard as context** and **Enhanced Chromium accessibility**
+are off by default. Settings → Autocomplete turns each on or off.
 While you type in a field, Autocomplete captures only the focused window,
 recognizes its text on this Mac with Apple's Vision framework, and drops the
 image. Text inside the field you are typing in is left out, since it is already

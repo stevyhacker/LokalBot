@@ -19,7 +19,7 @@ struct AgentAccessPopover: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(AgentApprovalMode.allCases) { mode in level(mode) }
             }
-            Text("Editing LokalBot’s own data files always asks first.")
+            Text("File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can.")
                 .font(.scaled(.callout)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()

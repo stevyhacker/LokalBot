@@ -299,7 +299,8 @@ struct PendingSubmission {
 
 impl AgentSession {
     pub fn new(env: Arc<AgentEnvironment>, task: Uuid, inbox: Inbox) -> Self {
-        let approval_mode = policy::load_mode(&env.dirs.approval_mode_file());
+        let _ = std::fs::remove_file(env.dirs.approval_mode_file());
+        let approval_mode = ApprovalMode::AskBeforeChanges;
         let protected = env.private_roots();
         let workspace = env.dirs.default_workspace();
         Self {
@@ -1059,9 +1060,7 @@ impl AgentSession {
         self.approval_mode = mode;
         self.policy.mode = mode;
         self.policy.model_runs_on_this_computer = self.model_runs_on_this_computer();
-        if let Err(err) = policy::save_mode(&self.env.dirs.approval_mode_file(), mode) {
-            log::warn!("saving the agent approval mode failed: {err}");
-        }
+        let _ = std::fs::remove_file(self.env.dirs.approval_mode_file());
         let allowed: Vec<String> = self
             .folder
             .pending_approvals()

@@ -243,7 +243,12 @@ class AppContainer(private val app: Application) {
         library = RustRepository(
             client = client,
             discover = { fingerprint -> discovery.addresses(fingerprint) },
-            onQueuedAnswer = notifier::announce,
+            onQueuedAnswer = { request, result ->
+                scope.launch {
+                    val locked = preferences.appLockEnabled.first()
+                    notifier.announce(request, result, appLockEnabled = locked)
+                }
+            },
             onRevoked = { scope.launch { forget(library) } },
             onRecordingsWaiting = { UploadWorker.enqueue(app) },
             unpairedStore = unpairedRecordings,

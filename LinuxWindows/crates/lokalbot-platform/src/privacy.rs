@@ -32,6 +32,7 @@ pub fn disposition_with_rules(
     }
     if is_excluded_app(&sample.app, &sample.app_id, excluded_apps)
         || is_excluded_url(sample.url.as_deref(), excluded_domains)
+        || is_private_window(&sample.title)
     {
         return SampleDisposition::Private;
     }
@@ -56,7 +57,18 @@ fn is_skipped(app_id: &str) -> bool {
     id == SELF_APP_ID
         || matches!(
             id.as_str(),
-            "lockapp.exe" | "logonui.exe" | "i3lock" | "xscreensaver" | "light-locker"
+            "lockapp.exe"
+                | "logonui.exe"
+                | "i3lock"
+                | "xscreensaver"
+                | "light-locker"
+                | "swaylock"
+                | "hyprlock"
+                | "kscreenlocker_greet"
+                | "gnome-screensaver"
+                | "gtklock"
+                | "slock"
+                | "mate-screensaver"
         )
 }
 
@@ -378,7 +390,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             "Bearer [REDACTED]",
             Always,
         ),
-        Rule::new(r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]", Always),
+        Rule::new(
+            r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+            "[REDACTED_AWS_KEY]",
+            Always,
+        ),
         Rule::new(
             r"(?i)\bgh[pousr]_[A-Za-z0-9]{20,}\b",
             "[REDACTED_TOKEN]",
@@ -725,6 +741,29 @@ mod tests {
         assert!(!check("https://github.com/other", "github.com/org"));
         assert!(check("https://github.com/org/x", "https://github.com/org"));
         assert!(!is_excluded_url(None, &rules("a.com")));
+    }
+
+    #[test]
+    fn private_windows_wayland_lockers_and_sts_keys_are_protected() {
+        assert_eq!(
+            disposition_with_rules(
+                &sample("Google Chrome", "chrome", "Bank — Incognito"),
+                &[],
+                &[]
+            ),
+            SampleDisposition::Private
+        );
+        assert_eq!(
+            disposition_with_rules(&sample("swaylock", "swaylock", ""), &[], &[]),
+            SampleDisposition::Skip
+        );
+        assert_eq!(
+            disposition_with_rules(&sample("hyprlock", "hyprlock", ""), &[], &[]),
+            SampleDisposition::Skip
+        );
+        let (cleaned, count) = redact("aws=ASIA1234567890ABCDEF");
+        assert_eq!(count, 1);
+        assert!(cleaned.contains("[REDACTED_AWS_KEY]"));
     }
 
     #[test]

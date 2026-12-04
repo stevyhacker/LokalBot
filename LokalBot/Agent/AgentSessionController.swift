@@ -169,8 +169,8 @@ final class AgentSessionController: ObservableObject {
          makeTransport: ((PiLaunchPlan) async throws -> PiLineTransport)? = nil,
          approvalModeDefaults: UserDefaults? = nil) {
         let defaults = approvalModeDefaults ?? Self.defaultApprovalModeDefaults
-        let restoredMode = (defaults.object(forKey: Self.approvalModeDefaultsKey) as? Int)
-            .flatMap(AgentApprovalMode.init(rawValue:)) ?? .askBeforeChanges
+        defaults.removeObject(forKey: Self.approvalModeDefaultsKey)
+        let restoredMode = AgentApprovalMode.askBeforeChanges
         self.settings = settings
         self.storage = storage
         self.runtimeRoot = runtimeRoot
@@ -254,7 +254,7 @@ final class AgentSessionController: ObservableObject {
                     ])
                 }
                 accessGate.removeExpiredCapabilities()
-                let capability = try accessGate.issueScopedCapability()
+                let capability = try accessGate.issueScopedCapability(validFor: 60 * 60)
                 accessCapability = capability
                 capabilityToken = capability.token
             }
@@ -609,7 +609,9 @@ final class AgentSessionController: ObservableObject {
         guard approvalMode != mode else { return }
         policy.resetSession()
         approvalMode = mode
-        approvalModeDefaults.set(mode.rawValue, forKey: Self.approvalModeDefaultsKey)
+        if mode == .askBeforeChanges {
+            approvalModeDefaults.removeObject(forKey: Self.approvalModeDefaultsKey)
+        }
 
         let pendingRequests = folder.items.compactMap { item -> AgentApprovalRequest? in
             if case .approval(let request) = item { return request }

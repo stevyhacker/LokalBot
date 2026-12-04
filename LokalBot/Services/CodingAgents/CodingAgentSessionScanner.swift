@@ -91,13 +91,16 @@ struct CodingAgentSessionScanner: Sendable {
     }
 
     func isExcluded(_ workingDirectory: String?) -> Bool {
-        guard let workingDirectory else { return false }
-        let path = (workingDirectory as NSString).standardizingPath
-        return excludedFolders.contains { rule in
+        let normalizedRules = excludedFolders.compactMap { rule -> String? in
             let folder = ((rule.trimmingCharacters(in: .whitespacesAndNewlines) as NSString)
                 .expandingTildeInPath as NSString).standardizingPath
-            guard !folder.isEmpty, folder != "/" else { return false }
-            return path == folder || path.hasPrefix(folder + "/")
+            return (!folder.isEmpty && folder != "/") ? folder : nil
+        }
+        guard !normalizedRules.isEmpty else { return false }
+        guard let workingDirectory else { return true }
+        let path = (workingDirectory as NSString).standardizingPath
+        return normalizedRules.contains { folder in
+            path == folder || path.hasPrefix(folder + "/")
         }
     }
 }

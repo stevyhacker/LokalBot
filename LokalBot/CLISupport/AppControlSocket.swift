@@ -8,7 +8,21 @@ enum AppControlSocket {
     static func path(controlDirectory: URL, userID: uid_t = getuid()) -> String {
         let preferred = controlDirectory.appendingPathComponent(fileName).path
         guard preferred.utf8.count > maximumPathBytes else { return preferred }
-        return "/tmp/lokalbot-\(userID)-\(fnv1a(controlDirectory.standardizedFileURL.path)).sock"
+        return "/tmp/lokalbot-\(userID)/\(fnv1a(controlDirectory.standardizedFileURL.path)).sock"
+    }
+
+    static func prepareParentDirectory(for socketPath: String) throws {
+        let parent = URL(fileURLWithPath: socketPath).deletingLastPathComponent()
+        try FileManager.default.createDirectory(
+            at: parent,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(parent.path, &info) == 0 else { throw lastError }
+        guard info.st_uid == getuid(), (info.st_mode & S_IFMT) == S_IFDIR else {
+            throw POSIXError(.EACCES)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parent.path)
     }
 
     static func address(path: String) throws -> sockaddr_un {

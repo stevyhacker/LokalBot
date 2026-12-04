@@ -329,10 +329,7 @@ pub fn is_private_network_url(url: &str) -> bool {
     }
     let name = host.strip_suffix('.').unwrap_or(host);
     !name.is_empty()
-        && (!name.contains('.')
-            || name.ends_with(".local")
-            || name.ends_with(".home.arpa")
-            || name.ends_with(".ts.net"))
+        && (name.ends_with(".local") || name.ends_with(".home.arpa") || name.ends_with(".ts.net"))
 }
 
 pub fn remote_block_reason(url: &str, approved: &[String]) -> Option<String> {
@@ -389,8 +386,6 @@ mod tests {
             "http://gpu.local.",
             "http://nas.home.arpa",
             "http://gpu.tail1234.ts.net",
-            "http://gpu",
-            "http://gpu.",
         ] {
             assert!(is_private_network_url(url), "{url}");
         }
@@ -406,6 +401,8 @@ mod tests {
             "http://[2001:db8::1%25en0]",
             "http://example.com",
             "http://example.local.evil.com",
+            "http://gpu",
+            "http://gpu.",
             "http://.",
         ] {
             assert!(!is_private_network_url(url), "{url}");

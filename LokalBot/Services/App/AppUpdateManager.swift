@@ -40,9 +40,6 @@ final class AppUpdateManager: ObservableObject {
         updaterController.startUpdater()
         isStarted = true
         lokalbotLog("Sparkle updater started.")
-        if automaticallyChecksForUpdates {
-            updaterController.updater.checkForUpdatesInBackground()
-        }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains(Self.debugCheckOnLaunchArgument) {
             checkForUpdates()

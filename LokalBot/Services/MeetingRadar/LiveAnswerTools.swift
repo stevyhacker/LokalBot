@@ -170,12 +170,15 @@ enum LiveAnswerTools {
     ]
 
     static func searchDocuments(_ query: String, places: [LiveAnswerPlace]) async -> LiveAnswerToolOutput {
-        guard !query.isEmpty else { return .message("Give a query.") }
+        let safeQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safeQuery.isEmpty else { return .message("Give a query.") }
         var found: [URL] = []
-        for place in places {
-            let output = (try? await run("/usr/bin/mdfind", ["-onlyin", place.url.path, query], in: nil)) ?? ""
-            found += output.split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
-                .filter { isReadable($0, places: places) }
+        if !safeQuery.hasPrefix("-") {
+            for place in places {
+                let output = (try? await run("/usr/bin/mdfind", ["-onlyin", place.url.path, safeQuery], in: nil)) ?? ""
+                found += output.split(separator: "\n").map { URL(fileURLWithPath: String($0)) }
+                    .filter { isReadable($0, places: places) }
+            }
         }
         if found.isEmpty {
             let words = PersonalContextSelection.contentWords(query)
@@ -217,7 +220,7 @@ enum LiveAnswerTools {
         }
         let name = url.lastPathComponent
         let full = try await documentText(url)
-        let excerpt = excerpt(of: full, query: query)
+        let excerpt = ScreenContextPrivacy.redact(excerpt(of: full, query: query)).text
         guard !excerpt.isEmpty else { return .message("\(name) has no readable text.") }
         return LiveAnswerToolOutput(text: "\(displayPath(url, places: places))\n\(excerpt)", kind: .document,
                                     title: name, link: url.absoluteString)
@@ -292,7 +295,7 @@ enum LiveAnswerTools {
                 let path = hit.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).first ?? hit
                 return !isWithheld(relativePath: path)
             }
-            .prefix(40).map { String($0.prefix(240)) }
+            .prefix(40).map { ScreenContextPrivacy.redact(String($0.prefix(240))).text }
         guard !hits.isEmpty else { return .message("No tracked file in \(place.name) contains “\(query)”.") }
         let lines = hits.compactMap { hit -> LiveAnswerLine? in
             let parts = hit.split(separator: ":", maxSplits: 2, omittingEmptySubsequences: false)
@@ -317,8 +320,12 @@ enum LiveAnswerTools {
         let all = try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n")
         let first = max(1, min(start, all.count))
         let last = max(first, min(end, first + 119, all.count))
-        let numbered = (first...last).map { LiveAnswerLine(text: String(format: "%5d| %@", $0, all[$0 - 1]),
-                                                           title: "\(clean):\($0)", link: place.link(path: clean, line: $0)) }
+        let numbered = (first...last).map {
+            LiveAnswerLine(
+                text: String(format: "%5d| %@", $0, ScreenContextPrivacy.redact(all[$0 - 1]).text),
+                title: "\(clean):\($0)",
+                link: place.link(path: clean, line: $0))
+        }
         return LiveAnswerToolOutput(text: "\(clean) lines \(first)–\(last) of \(all.count)\n" + numbered.map(\.text).joined(separator: "\n"),
                                     kind: .code, title: "\(clean):\(first)", link: place.link(path: clean, line: first),
                                     lines: numbered)
@@ -332,7 +339,7 @@ enum LiveAnswerTools {
         let lines = output.split(separator: "\n").map { row -> LiveAnswerLine in
             let fields = row.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             let sha = fields.first ?? ""
-            let text = fields.joined(separator: " · ")
+            let text = ScreenContextPrivacy.redact(fields.joined(separator: " · ")).text
             let link = place.gitHub.map { "https://github.com/\($0)/commit/\(sha)" }
             return LiveAnswerLine(text: text, title: "commit \(sha)", link: link)
         }
@@ -385,15 +392,24 @@ enum LiveAnswerTools {
             let summary = counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key.lowercased())" }.joined(separator: ", ")
             lines.append("Checks: \(summary)" + (failing.isEmpty ? "" : "; failing: \(failing.joined(separator: ", "))"))
         }
-        if let body = object["body"] as? String, !body.isEmpty { lines.append(String(body.prefix(1_500))) }
-        return LiveAnswerToolOutput(text: lines.joined(separator: "\n"), kind: issues ? .issue : .pullRequest,
+        if let body = object["body"] as? String, !body.isEmpty {
+            lines.append(ScreenContextPrivacy.redact(String(body.prefix(1_500))).text)
+        }
+        return LiveAnswerToolOutput(text: ScreenContextPrivacy.redact(lines.joined(separator: "\n")).text,
+                                    kind: issues ? .issue : .pullRequest,
                                     title: "#\(number)", link: object["url"] as? String)
     }
 
     static func isSecret(_ url: URL) -> Bool {
         let name = url.lastPathComponent.lowercased()
-        let secrets = [".env", ".pem", ".key", ".p12", ".pfx", ".keychain", "id_rsa", "id_ed25519", ".netrc", "credentials"]
-        return secrets.contains { name == $0 || name.hasSuffix($0) || name.hasPrefix(".env") }
+        let exactOrSuffix = [
+            ".env", ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks",
+            "id_rsa", "id_ed25519", "id_ecdsa", ".netrc", ".npmrc", ".pypirc",
+            "credentials", "secrets", "token.json", "auth.json",
+        ]
+        let prefixes = [".env", "credentials.", "secrets.", "service-account", "service_account"]
+        return exactOrSuffix.contains { name == $0 || name.hasSuffix($0) }
+            || prefixes.contains { name.hasPrefix($0) }
     }
 
     static func isWithheld(relativePath: some StringProtocol) -> Bool {

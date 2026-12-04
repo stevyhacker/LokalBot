@@ -5,7 +5,7 @@ struct OnboardingDownloadSession: Equatable {
     var includeAutocomplete = false
     var started = false
     var readyBefore: Set<ModelRole>?
-    var opensSampleMeeting = true
+    var opensSampleMeeting = false
 }
 
 struct OnboardingView: View {

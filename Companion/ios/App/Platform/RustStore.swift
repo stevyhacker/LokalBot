@@ -5,7 +5,9 @@ import UIKit
 
 final class RustStore: CompanionStore, @unchecked Sendable {
     let deviceName: String
-    private let client: SyncClient
+    private let platform: String
+    private let clientLock = NSLock()
+    private var client: SyncClient
     private let unpaired: UnpairedRecordingsVault
     private let local = DispatchQueue(label: "me.dotenv.LokalBot.companion.store", qos: .userInitiated)
     private let network = DispatchQueue(label: "me.dotenv.LokalBot.companion.network", qos: .utility)
@@ -14,27 +16,38 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     private let overlayLock = NSLock()
     private var optimisticReviewOps: [(type: String, dedupKey: String, json: String)] = []
 
-    init(client: SyncClient, deviceName: String, unpaired: UnpairedRecordingsVault) {
+    init(client: SyncClient, deviceName: String, platform: String = "ios", unpaired: UnpairedRecordingsVault) {
         self.client = client
         self.deviceName = deviceName
+        self.platform = platform
         self.unpaired = unpaired
     }
 
     @MainActor
     static func open(deviceName: String = DeviceName.current) throws -> RustStore {
+        let platform = UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios"
+        let client = try makeClient(deviceName: deviceName, platform: platform)
+        let vault = UnpairedRecordingsVault(directory: try UnpairedRecordingsVault.defaultDirectory())
+        return RustStore(client: client, deviceName: deviceName, platform: platform, unpaired: vault)
+    }
+
+    private static func makeClient(deviceName: String, platform: String) throws -> SyncClient {
         let key = try DeviceIdentity.privateKey { generateStaticKey().privateKey }
         let config = ClientConfig(
             dbPath: try CompanionStorage.databaseURL().path,
             deviceId: try DeviceIdentity.deviceID(),
             deviceName: deviceName,
-            platform: UIDevice.current.userInterfaceIdiom == .pad ? "ipados" : "ios",
+            platform: platform,
             staticPrivateKey: key)
-        let vault = UnpairedRecordingsVault(directory: try UnpairedRecordingsVault.defaultDirectory())
-        return RustStore(client: try SyncClient(config: config), deviceName: deviceName, unpaired: vault)
+        return try SyncClient(config: config)
+    }
+
+    private func currentClient() -> SyncClient {
+        clientLock.withLock { client }
     }
 
     private func run<T: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable (SyncClient) throws -> T) async throws -> T {
-        let client = client
+        let client = currentClient()
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
@@ -429,6 +442,10 @@ final class RustStore: CompanionStore, @unchecked Sendable {
         }
         if wasPaired {
             try? await unpaired.removeAll()
+            DeviceIdentity.reset()
+            if let rotated = try? Self.makeClient(deviceName: deviceName, platform: platform) {
+                clientLock.withLock { client = rotated }
+            }
         }
     }
 
@@ -442,7 +459,9 @@ final class RustStore: CompanionStore, @unchecked Sendable {
             }
             do {
                 try await read { client in
-                    let queued = try client.beginRecording(title: item.title.isEmpty ? nil : item.title)
+                    let queued = try client.beginRecordingAt(
+                        title: item.title.isEmpty ? nil : item.title,
+                        startedAt: CompanionJSON.formatInstant(item.startedAt))
                     let destination = URL(fileURLWithPath: queued.filePath)
                     try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                     if FileManager.default.fileExists(atPath: destination.path) {

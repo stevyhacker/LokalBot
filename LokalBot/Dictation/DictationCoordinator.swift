@@ -166,6 +166,9 @@ final class DictationCoordinator: ObservableObject {
             return self.isStarting || self.state.isRecording
         }
         Self.sweepOrphanedPreviewFiles(storageRoot: storageRoot)
+        if !settingsStore.current.dictationRetainAudio {
+            Self.sweepOrphanedDictationFiles(storageRoot: storageRoot)
+        }
         history = historyStore.load()
     }
 
@@ -453,8 +456,12 @@ final class DictationCoordinator: ObservableObject {
             do {
                 let audioURL = try self.nextAudioURL(startedAt: startedAt)
                 candidateAudioURL = audioURL
-                let pausedMedia = await MediaPlaybackController.pauseActiveMediaPlayers(
-                    reason: "dictation")
+                let pausedMedia: MediaPlaybackController.PauseSession
+                if self.settingsProvider().dictationPauseMedia {
+                    pausedMedia = await MediaPlaybackController.pauseActiveMediaPlayers(reason: "dictation")
+                } else {
+                    pausedMedia = .empty
+                }
                 localMediaSession = pausedMedia
                 if !pausedMedia.isEmpty {
                     try await Task.sleep(for: .milliseconds(250))
@@ -1269,7 +1276,9 @@ final class DictationCoordinator: ObservableObject {
         config: AppSettings,
         generation session: Int
     ) {
-        guard config.dictationShowOverlay, config.dictationLivePreview else { return }
+        guard config.dictationShowOverlay,
+              config.dictationLivePreview,
+              !config.transcriptionModel.isRemote else { return }
         livePreviewTaskID += 1
         let taskID = livePreviewTaskID
         livePreviewTask?.cancel()
@@ -1590,9 +1599,22 @@ final class DictationCoordinator: ObservableObject {
 
     private func nextAudioURL(startedAt: Date) throws -> URL {
         let dir = storageRoot.appendingPathComponent("dictations", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         let seconds = Int(startedAt.timeIntervalSince1970)
         return dir.appendingPathComponent("dictation-\(seconds)-\(UUID().uuidString).caf")
+    }
+
+    static func sweepOrphanedDictationFiles(storageRoot: URL) {
+        let dir = storageRoot.appendingPathComponent("dictations", isDirectory: true)
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil) else { return }
+        for item in items where item.lastPathComponent.hasPrefix("dictation-") && item.pathExtension == "caf" {
+            try? FileManager.default.removeItem(at: item)
+        }
     }
 
     private func startTick() {

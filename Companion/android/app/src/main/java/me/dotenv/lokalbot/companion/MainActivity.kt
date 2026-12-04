@@ -9,7 +9,7 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
@@ -44,6 +44,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        keepOutOfRecents(true)
         locked = savedInstanceState == null || savedInstanceState.getBoolean(KEY_LOCKED) ||
             awayTooLong(savedInstanceState.getLong(KEY_STOPPED_AT, NEVER))
         pairingLink = savedInstanceState?.getString(KEY_LINK) ?: pairingLinkFrom(intent)
@@ -71,7 +72,7 @@ class MainActivity : FragmentActivity() {
                             appLockEnabled = appLockEnabled,
                             appLockAvailable = canAuthenticate(),
                             onAppLockChange = { enable ->
-                                if (enable) authenticate { setAppLock(true) } else setAppLock(false)
+                                authenticate { setAppLock(enable) }
                             },
                             pairingLink = pairingLink,
                             onPairingLinkConsumed = { pairingLink = null },
@@ -121,7 +122,7 @@ class MainActivity : FragmentActivity() {
 
     private fun appLockIs(enabled: Boolean) {
         appLockEnabled = enabled
-        keepOutOfRecents(enabled)
+        keepOutOfRecents(true)
     }
 
     private fun canAuthenticate(): Boolean =
@@ -156,8 +157,8 @@ class MainActivity : FragmentActivity() {
         const val KEY_LINK = "pairingLink"
         const val KEY_STOPPED_AT = "stoppedAt"
         const val NEVER = -1L
-        const val RELOCK_AFTER_MS = 30_000L
-        const val AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        const val RELOCK_AFTER_MS = 0L
+        const val AUTHENTICATORS = BIOMETRIC_STRONG or DEVICE_CREDENTIAL
     }
 }
 

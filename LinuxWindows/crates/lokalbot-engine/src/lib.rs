@@ -387,7 +387,8 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
     let models = models::Models::new(shared.clone());
     models.finish_runtime_update();
     let pipeline = pipeline::Pipeline::start(shared.clone(), models.clone());
-    let recording = recording::Recording::new(shared.clone(), pipeline.clone());
+    let recording =
+        recording::Recording::new(shared.clone(), pipeline.clone()).with_commands(commands.clone());
     let ask = ask::AskWorker::new(shared.clone(), models.clone());
     let project_notes = project_notes::ProjectNotes::new(shared.clone(), models.clone());
     let digest = digest::DigestScheduler::start(shared.clone(), models.clone());

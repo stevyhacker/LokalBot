@@ -483,28 +483,11 @@ final class ReviewDeskController: ObservableObject {
             bursts = activityStore.codingAgentBursts(in: DateInterval(start: weekAgo, end: now))
         }
 
-        var notes: [(AgentNoteHit, String)] = []
-        if settings.codingAgentNotesEnabled {
-            let index = AgentNotesIndex(root: store.rootURL)
-            if index.exists {
-                let keywords = ["todo", "follow", "pending", "deferred", "blocked"]
-                var seen: Set<String> = []
-                for kw in keywords {
-                    let hits = (try? index.search(kw, limit: 8)) ?? []
-                    for hit in hits where seen.insert(hit.id).inserted {
-                        if let text = try? index.text(of: hit.id) {
-                            notes.append((hit, text))
-                        }
-                    }
-                }
-            }
-        }
-
         let input = ReviewFollowUpScanInput(
             documents: docs,
             annotationsByDocument: annsByDoc,
             agentSessions: bursts,
-            agentNotes: notes)
+            agentNotes: [])
         let skipReason = ReviewDeskFollowUpScanner.shouldSkipModelPass(
             settings: settings,
             isRecording: isRecording,

@@ -53,6 +53,9 @@ fn run(
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(POLL_INTERVAL);
         let settings = shared.settings();
+        if !settings.onboarding_completed {
+            continue;
+        }
         let now = chrono::Utc::now();
         let event = shared.calendar.active_event(&settings, now);
         let events = {

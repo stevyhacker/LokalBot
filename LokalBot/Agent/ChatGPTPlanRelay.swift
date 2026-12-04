@@ -88,8 +88,11 @@ final class ChatGPTPlanRelay: @unchecked Sendable {
         return try await ChatGPTPlanAccount.shared.accessToken()
     }
 
+    private static let relaySession = InferenceURLSession.make(
+        requestTimeout: 600, resourceTimeout: 900, allowSameOriginRedirects: false)
+
     static let liveUpstream: Upstream = { request in
-        let (bytes, response) = try await llmSession.bytes(for: request)
+        let (bytes, response) = try await relaySession.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         let body = AsyncThrowingStream<Data, Error> { continuation in
             let reader = Task {

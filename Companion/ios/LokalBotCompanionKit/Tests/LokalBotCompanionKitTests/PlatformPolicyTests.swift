@@ -53,6 +53,9 @@ struct PlatformPolicyTests {
 
         lock.finishUnlock(succeeded: true)
         lock.applyEnableChange(enabled: false, authenticated: false)
+        #expect(lock.isEnabled)
+
+        lock.applyEnableChange(enabled: false, authenticated: true)
         #expect(!lock.isEnabled)
         #expect(!lock.isObscured)
 

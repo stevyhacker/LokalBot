@@ -171,8 +171,12 @@ impl Updates {
     }
 
     fn scheduled_check(&mut self, cx: &mut Context<Self>) {
-        let automatic = self.data.read(cx).settings.check_for_updates;
-        if !automatic || self.updater.is_none() || self.status.busy() {
+        let settings = &self.data.read(cx).settings;
+        if !settings.onboarding_completed
+            || !settings.check_for_updates
+            || self.updater.is_none()
+            || self.status.busy()
+        {
             return;
         }
         if Instant::now() >= self.next_check {

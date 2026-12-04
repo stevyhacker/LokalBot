@@ -97,6 +97,7 @@ final class CompanionAskResponderTests: XCTestCase {
         let runner = CompanionFakeRunner(evidence: ChatEvidence())
         var settings = AppSettings()
         settings.companionSharingEnabled = true
+        settings.companionHistory = .all
         let responder = CompanionAskResponder(dependencies: .init(
             settings: { settings }, makeEngine: { engine }, tools: { runner }, meetings: { [] }))
         let day = AskDayScope.key(for: Date())
@@ -126,6 +127,7 @@ final class CompanionAskResponderTests: XCTestCase {
         let runner = CompanionFakeRunner(evidence: ChatEvidence())
         var settings = AppSettings()
         settings.companionSharingEnabled = true
+        settings.companionHistory = .all
         let meeting = meeting
         let other = Meeting(
             id: UUID(), title: "Planning", appName: "Zoom",
@@ -186,7 +188,8 @@ final class CompanionAskResponderTests: XCTestCase {
         let runner = CompanionFakeRunner(evidence: ChatEvidence())
         var settings = AppSettings()
         settings.companionSharingEnabled = true
-        XCTAssertEqual(settings.companionHistory, .all)
+        XCTAssertEqual(settings.companionHistory, .days90)
+        settings.companionHistory = .all
         let meeting = meeting
         var sample = Meeting(
             id: UUID(), title: "Sample meeting", appName: "LokalBot",
@@ -285,6 +288,7 @@ final class CompanionAskResponderTests: XCTestCase {
                                            start: recentNoon, end: recentNoon.addingTimeInterval(1_800)))
         var settings = AppSettings()
         settings.companionSharingEnabled = true
+        settings.companionShareWindowTitles = true
         settings.companionHistory = .days30
         settings.semanticSearchEnabled = false
         let tools = MeetingChatTools(

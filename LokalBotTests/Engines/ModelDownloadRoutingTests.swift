@@ -51,7 +51,7 @@ final class ModelDownloadRoutingTests: XCTestCase {
 
     func testModelScopeComesFirstOnItsDefaultBranchThenTheMirror() {
         let candidates = ModelDownloadRouting.candidates(for: pinned, source: .modelScope)
-        XCTAssertEqual(candidates.map(\.label), ["ModelScope", "HF-Mirror", "Hugging Face"])
+        XCTAssertEqual(candidates.map(\.label), ["ModelScope", "Hugging Face"])
         XCTAssertEqual(candidates.first?.url.absoluteString,
                        "https://www.modelscope.cn/models/unsloth/Qwen3.5-4B-GGUF/resolve/master/Qwen3.5-4B-Q4_K_M.gguf")
     }
@@ -102,7 +102,7 @@ final class ModelDownloadRoutingTests: XCTestCase {
                 return url.host == "www.modelscope.cn" ? tampered : genuine
             })
         XCTAssertEqual(result, genuine)
-        XCTAssertEqual(attempted, ["www.modelscope.cn", "hf-mirror.com"])
+        XCTAssertEqual(attempted, ["www.modelscope.cn", "huggingface.co"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: tampered.path))
     }
 
@@ -117,7 +117,7 @@ final class ModelDownloadRoutingTests: XCTestCase {
                 attempted.append(url.host ?? "")
                 return genuine
             })
-        XCTAssertEqual(attempted, ["hf-mirror.com"])
+        XCTAssertEqual(attempted, ["huggingface.co"])
     }
 
     func testCancellationIsNeverRetriedOnAnotherSource() async throws {

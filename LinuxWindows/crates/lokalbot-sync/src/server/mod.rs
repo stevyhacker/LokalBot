@@ -3,15 +3,15 @@ mod session;
 pub(crate) mod store;
 mod uploads;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -26,6 +26,10 @@ use self::answers::{Answer, Answers};
 use self::store::HostStore;
 
 const MAX_CONNECTIONS: usize = 64;
+const MAX_CONNECTIONS_PER_IP: usize = 4;
+const MAX_ATTEMPTS_PER_IP_WINDOW: usize = 20;
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(10);
+const MAX_TRACKED_RATE_LIMIT_IPS: usize = 512;
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct ServerConfig {
@@ -160,6 +164,8 @@ pub(crate) struct ServerInner {
     sessions: Mutex<HashMap<u64, SessionHandle>>,
     next_session: AtomicU64,
     connections: AtomicUsize,
+    connections_by_ip: Mutex<HashMap<IpAddr, usize>>,
+    recent_attempts_by_ip: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
     answers: Arc<Answers>,
     uploads_dir: PathBuf,
     active_uploads: Mutex<HashSet<String>>,
@@ -194,6 +200,8 @@ impl SyncServer {
                 sessions: Mutex::new(HashMap::new()),
                 next_session: AtomicU64::new(1),
                 connections: AtomicUsize::new(0),
+                connections_by_ip: Mutex::new(HashMap::new()),
+                recent_attempts_by_ip: Mutex::new(HashMap::new()),
                 answers: Arc::default(),
                 uploads_dir,
                 active_uploads: Mutex::new(HashSet::new()),
@@ -479,8 +487,18 @@ impl ServerInner {
             log::info!("companion listener: refused {peer}, outside the allowed address ranges");
             return;
         }
+        let ip = peer.ip();
+        if !self.allow_connection_attempt(ip) {
+            log::info!("companion listener: rate-limited {peer}");
+            return;
+        }
+        if !self.try_acquire_ip_slot(ip) {
+            log::info!("companion listener: per-IP connection cap reached for {peer}");
+            return;
+        }
         if self.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
             self.connections.fetch_sub(1, Ordering::SeqCst);
+            self.release_ip_slot(ip);
             return;
         }
         let inner = Arc::clone(self);
@@ -491,9 +509,66 @@ impl ServerInner {
                     log::debug!("companion connection from {peer} ended: {e}");
                 }
                 inner.connections.fetch_sub(1, Ordering::SeqCst);
+                inner.release_ip_slot(ip);
             });
         if spawned.is_err() {
             self.connections.fetch_sub(1, Ordering::SeqCst);
+            self.release_ip_slot(ip);
+        }
+    }
+
+    fn allow_connection_attempt(&self, ip: IpAddr) -> bool {
+        if ip.is_loopback() {
+            return true;
+        }
+        let now = Instant::now();
+        let cutoff = now.checked_sub(RATE_LIMIT_WINDOW).unwrap_or(now);
+        let mut map = self.recent_attempts_by_ip.lock();
+        if map.len() >= MAX_TRACKED_RATE_LIMIT_IPS && !map.contains_key(&ip) {
+            map.retain(|_, attempts| {
+                while attempts.front().is_some_and(|t| *t < cutoff) {
+                    attempts.pop_front();
+                }
+                !attempts.is_empty()
+            });
+            if map.len() >= MAX_TRACKED_RATE_LIMIT_IPS {
+                return false;
+            }
+        }
+        let attempts = map.entry(ip).or_default();
+        while attempts.front().is_some_and(|t| *t < cutoff) {
+            attempts.pop_front();
+        }
+        if attempts.len() >= MAX_ATTEMPTS_PER_IP_WINDOW {
+            return false;
+        }
+        attempts.push_back(now);
+        true
+    }
+
+    fn try_acquire_ip_slot(&self, ip: IpAddr) -> bool {
+        let mut counts = self.connections_by_ip.lock();
+        let limit = if ip.is_loopback() {
+            MAX_CONNECTIONS
+        } else {
+            MAX_CONNECTIONS_PER_IP
+        };
+        let entry = counts.entry(ip).or_insert(0);
+        if *entry >= limit {
+            return false;
+        }
+        *entry += 1;
+        true
+    }
+
+    fn release_ip_slot(&self, ip: IpAddr) {
+        let mut counts = self.connections_by_ip.lock();
+        if let Some(count) = counts.get_mut(&ip) {
+            if *count <= 1 {
+                counts.remove(&ip);
+            } else {
+                *count -= 1;
+            }
         }
     }
 

@@ -186,7 +186,6 @@ extension CotypingCoordinator {
         focusTracker.onChange = { [weak self] focus in self?.handleFocusChange(focus) }
         inputMonitor.onKey = { [weak self] event in self?.handleKey(event) }
         inputMonitor.onPointerDown = { [weak self] in
-            self?.warmModelAfterPause()
             self?.refreshFocusSoon()
         }
         inputMonitor.onAcceptKey = { [weak self] scope, isRepeat in

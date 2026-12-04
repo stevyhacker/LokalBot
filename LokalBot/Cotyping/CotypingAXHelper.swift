@@ -275,6 +275,24 @@ enum CotypingAXHelper {
         return DictationLearningSurface(windowTitle: title, pageURL: url)
     }
 
+    static func focusedWindowSurface(processID: pid_t) -> (windowTitle: String?, pageURL: String?) {
+        guard isTrusted, processID > 0, processID != ProcessInfo.processInfo.processIdentifier else {
+            return (nil, nil)
+        }
+        if let element = focusedElementForAcceptance(processID: processID),
+           self.processID(of: element) == processID {
+            return (windowTitle(near: element), webURL(near: element))
+        }
+        let app = AXUIElementCreateApplication(processID)
+        var rawWindow: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &rawWindow) == .success,
+              let rawWindow, CFGetTypeID(rawWindow) == AXUIElementGetTypeID() else {
+            return (nil, nil)
+        }
+        let window = unsafeDowncast(rawWindow, to: AXUIElement.self)
+        return (stringAttribute(window, kAXTitleAttribute as String), webURL(near: window))
+    }
+
     static func resolveAcceptanceSnapshot(
         cachedField: CotypingField?
     ) -> CotypingAXAcceptanceSnapshot {
@@ -1019,7 +1037,7 @@ enum CotypingAXHelper {
 
     private static func learningDocumentURL(near element: AXUIElement) -> String? {
         var current = element
-        for _ in 0...6 {
+        for _ in 0..<30 {
             if stringAttribute(current, kAXRoleAttribute as String) == "AXWebArea" {
                 return urlString(on: current)
             }
@@ -1092,7 +1110,7 @@ enum CotypingAXHelper {
         store.capture(forKey: key, maxAge: surfaceCaptureMaximumAgeSeconds, clock: clock, resolve: read)
     }
 
-    private static func webURL(near element: AXUIElement, maxClimb: Int = 6) -> String? {
+    private static func webURL(near element: AXUIElement, maxClimb: Int = 30) -> String? {
         var current = element
         for _ in 0...maxClimb {
             if let url = urlString(on: current) { return url }

@@ -336,7 +336,7 @@ class RustRepository(
             }
             val queued = core {
                 runCatching {
-                    val created = client.beginRecording(item.title.ifBlank { null })
+                    val created = client.beginRecordingAt(item.title.ifBlank { null }, item.startedAt)
                     try {
                         val destination = File(created.filePath)
                         destination.parentFile?.mkdirs()

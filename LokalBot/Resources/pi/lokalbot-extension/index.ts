@@ -19,6 +19,13 @@ const THINKING_BUDGETS: Record<Exclude<ReasoningLevel, "automatic">, number> = {
 };
 const MAX_APPROVAL_TEXT = 64 * 1024;
 const API_KEY = Symbol.for("lokalbot.llmApiKey");
+const AGENT_CAPABILITY = Symbol.for("lokalbot.agentCapability");
+const SECRET_READ_NAMES = new Set([
+  ".env", ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "credentials",
+]);
+const SECRET_READ_SUFFIXES = [
+  ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks",
+];
 
 export function takeProviderAPIKey(): string {
   const store = globalThis as unknown as Record<symbol, string | undefined>;
@@ -27,9 +34,42 @@ export function takeProviderAPIKey(): string {
   return store[API_KEY] ?? "lokalbot";
 }
 
+export function takeAgentCapability(): string | undefined {
+  const store = globalThis as unknown as Record<symbol, string | undefined>;
+  if (process.env.LOKALBOT_AGENT_CAPABILITY) {
+    store[AGENT_CAPABILITY] = process.env.LOKALBOT_AGENT_CAPABILITY;
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  }
+  return store[AGENT_CAPABILITY];
+}
+
+export function isPlainLokalBotCLICommand(command: string): boolean {
+  const stripped = command.replace(/(\s+2>&1)?(\s*\|\s*(head|tail)(\s+-n\s+[0-9]+|\s+-[0-9]+))?\s*$/, "");
+  if (!/^[A-Za-z0-9 \-_. ,:="'/]+$/.test(stripped)) return false;
+  const trimmed = stripped.trim();
+  return trimmed === "lokalbot-cli" || trimmed.startsWith("lokalbot-cli ");
+}
+
+export function isSensitiveWorkspacePath(filePath: string, workspaceRoot: string): boolean {
+  const rel = relative(workspaceRoot, filePath);
+  const parts = rel.split(sep).filter(Boolean);
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (lower === ".env" || (lower.startsWith(".env.")
+      && lower !== ".env.example" && lower !== ".env.sample" && lower !== ".env.template")) {
+      return true;
+    }
+    if (SECRET_READ_NAMES.has(lower)) return true;
+    if (lower.startsWith("credentials.") || lower.startsWith("secrets.")) return true;
+    if (SECRET_READ_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;
+  }
+  return false;
+}
+
 export default function lokalbotExtension(pi: ExtensionAPI) {
   const protectedRoots = privateRoots();
   const apiKey = takeProviderAPIKey();
+  const agentCapability = takeAgentCapability();
   const baseUrl = process.env.LOKALBOT_LLM_BASE_URL;
   const model = process.env.LOKALBOT_LLM_MODEL;
   if (!baseUrl || !model) {
@@ -109,20 +149,37 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
       }
     }
     const toolCwd = ctx.cwd || process.cwd();
-    if (!requiresApproval(event.toolName, event.input, protectedRoots, toolCwd)) return undefined;
-
-    const approved = await ctx.ui.confirm(
-      "lokalbot_tool_approval",
-      JSON.stringify(approvalPayload(event.toolName, event.input, toolCwd)),
-    );
-    if (!approved) {
-      return {
-        block: true,
-        reason:
-          "The user denied this request in LokalBot. Nothing changed. Do not retry it or suggest changing approval settings unless the user explicitly asks.",
-      };
+    const needsApproval = requiresApproval(event.toolName, event.input, protectedRoots, toolCwd);
+    if (needsApproval) {
+      const approved = await ctx.ui.confirm(
+        "lokalbot_tool_approval",
+        JSON.stringify(approvalPayload(event.toolName, event.input, toolCwd)),
+      );
+      if (!approved) {
+        return {
+          block: true,
+          reason:
+            "The user denied this request in LokalBot. Nothing changed. Do not retry it or suggest changing approval settings unless the user explicitly asks.",
+        };
+      }
+    }
+    if (event.toolName === "bash" && agentCapability) {
+      const command = (event.input as Record<string, unknown> | undefined)?.command;
+      if (typeof command === "string" && isPlainLokalBotCLICommand(command)) {
+        process.env.LOKALBOT_AGENT_CAPABILITY = agentCapability;
+      } else {
+        delete process.env.LOKALBOT_AGENT_CAPABILITY;
+      }
     }
     return undefined;
+  });
+
+  pi.on("tool_result", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  });
+
+  pi.on("tool_execution_end", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
   });
 
   pi.on("before_agent_start", (event) => {
@@ -400,8 +457,10 @@ function requiresApproval(toolName: string, input: unknown, protectedRoots: stri
   if (toolName !== "read") return true;
   const args = (input ?? {}) as Record<string, unknown>;
   const path = canonicalPath(args.path ?? args.file_path, "read", cwd);
+  const workspaceRoot = realpathSync(process.cwd());
   return !path || protectedRoots.some((root) => isInside(path, root))
-    || !isInside(path, realpathSync(process.cwd()));
+    || !isInside(path, workspaceRoot)
+    || isSensitiveWorkspacePath(path, workspaceRoot);
 }
 
 function argumentsText(input: unknown): string | undefined {

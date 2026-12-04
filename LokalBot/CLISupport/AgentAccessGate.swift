@@ -85,8 +85,15 @@ struct AgentAccessGate {
     func enable() throws {
         try FileManager.default.createDirectory(
             at: controlDirectory,
-            withIntermediateDirectories: true)
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: controlDirectory.path)
         try Data(UUID().uuidString.utf8).write(to: accessMarkerURL, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: accessMarkerURL.path)
     }
 
     func disable() {
@@ -134,8 +141,15 @@ struct AgentAccessGate {
     func touchWake() throws {
         try FileManager.default.createDirectory(
             at: controlDirectory,
-            withIntermediateDirectories: true)
-        try Data().write(to: wakeFileURL)
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: controlDirectory.path)
+        try Data().write(to: wakeFileURL, options: .atomic)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: wakeFileURL.path)
     }
 
     func consumeWake() -> Bool {
@@ -151,8 +165,15 @@ struct AgentAccessGate {
     func writeWakeError(_ message: String) {
         try? FileManager.default.createDirectory(
             at: controlDirectory,
-            withIntermediateDirectories: true)
-        try? Data(message.utf8).write(to: wakeErrorURL)
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o700],
+            ofItemAtPath: controlDirectory.path)
+        try? Data(message.utf8).write(to: wakeErrorURL, options: .atomic)
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o600],
+            ofItemAtPath: wakeErrorURL.path)
     }
 
     func clearWakeError() {

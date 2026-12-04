@@ -328,7 +328,8 @@ final class MeetingSpeakerIdentityService: ObservableObject {
         rememberState(committed)
         unverifiedProcessing.remove(meeting.id)
         notice = nil
-        if choice.action == .assign || choice.action.confirmsIdentity, !meeting.isSample, let name = assignment.name {
+        if settings().rememberSpeakerVoices,
+           choice.action == .assign || choice.action.confirmsIdentity, !meeting.isSample, let name = assignment.name {
             let samples = SpeakerVoiceMatcher.eligible(committed.voiceSamples, turns: committed.timeline, speaker: label)
             if SpeakerVoiceMatcher.canEnroll(samples) {
                 do {
@@ -406,6 +407,7 @@ final class MeetingSpeakerIdentityService: ObservableObject {
     }
 
     func learnFromSavedMeetings(_ meetings: [Meeting], recentSince: Date, using access: SavedMeetings) async {
+        guard settings().rememberSpeakerVoices else { return }
         let candidates = meetings.filter {
             !$0.isSample && MeetingAudioFiles.transcribableURL(for: .system, in: $0.folderURL(in: storage)) != nil
         }

@@ -97,7 +97,11 @@ fn run(
             source = open_source();
         }
         let settings = shared.settings();
-        if !settings.tracking_enabled || paused.load(Ordering::Relaxed) {
+        if !settings.onboarding_completed
+            || !settings.tracking_enabled
+            || paused.load(Ordering::Relaxed)
+            || lokalbot_platform::screen::session_locked()
+        {
             close(&shared, &mut current);
             continue;
         }

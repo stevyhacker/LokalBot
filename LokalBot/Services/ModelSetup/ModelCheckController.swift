@@ -91,7 +91,9 @@ final class ModelCheckController: ObservableObject {
     func readinessChanged(app: AppState) {
         let finished = autoCheck.observe(app.modelRoles.snapshot.statuses, settings: app.settings)
         guard !finished.isEmpty, !AppState.isUnitTesting, !UITestRuntime.isEnabled,
-              !app.pipeline.captureActive else { return }
+              !app.pipeline.captureActive,
+              !PowerSourceMonitor.currentlyOnBattery(),
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         if isTesting {
             queued += finished.filter { !queued.contains($0) }
         } else {

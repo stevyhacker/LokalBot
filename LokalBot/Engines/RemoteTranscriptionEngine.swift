@@ -102,7 +102,11 @@ enum RemoteTranscriptionConsent {
     private static let state = OSAllocatedUnfairLock<State?>(initialState: nil)
 
     static func check(_ endpoint: URL, against state: State? = current) throws {
-        guard let state, !InferenceEndpointPolicy.isLoopback(endpoint) else { return }
+        guard !InferenceEndpointPolicy.isLoopback(endpoint) else { return }
+        guard let state else {
+            throw RemoteTranscriptionError.approvalRequired(
+                InferenceEndpointPolicy.origin(for: endpoint) ?? endpoint.absoluteString)
+        }
         guard state.serverSelected else { throw RemoteTranscriptionError.noLongerSelected }
         do {
             try InferenceEndpointPolicy.validate(

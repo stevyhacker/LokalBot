@@ -34,12 +34,16 @@ enum SelectionCapture {
         var source: @MainActor () -> SelectionSource?
         var isTrusted: @MainActor () -> Bool
         var focus: @MainActor () async -> DictationFocusCaptureResult
+        var surface: @MainActor (SelectionSource) -> (windowTitle: String?, pageURL: String?) = { _ in (nil, nil) }
         var read: @MainActor (SelectionSource, [String]) async -> String?
         var copy: @MainActor (SelectionSource, [String]) async -> String?
 
         static var live: Self {
             Self(source: SelectionCapture.currentSource, isTrusted: { CotypingAXHelper.isTrusted },
                  focus: { await DictationFocusSnapshotExecutor.shared.capture(deadlineMilliseconds: 300) },
+                 surface: { source in
+                     CotypingAXHelper.focusedWindowSurface(processID: source.processID)
+                 },
                  read: SelectionCapture.readThroughAccessibility,
                  copy: { await SelectionClipboardCopy.copySelection(from: $0, excludedApps: $1) })
         }
@@ -52,16 +56,36 @@ enum SelectionCapture {
         }
     }
 
-    static func capture(excludedApps: [String], dependencies: Dependencies = .live) async -> SelectionCaptureResult {
+    static func capture(
+        excludedApps: [String],
+        excludedDomains: [String] = [],
+        dependencies: Dependencies = .live
+    ) async -> SelectionCaptureResult {
         guard let source = dependencies.source() else { return SelectionCaptureResult() }
         var result = SelectionCaptureResult(source: source)
-        guard !CotypingAvailability.isExcluded(
-            appName: source.appName, bundleID: source.bundleID, excluded: excludedApps) else {
+        guard !ScreenContextPrivacy.isExcluded(
+            appName: source.appName, bundleIdentifier: source.bundleID, rules: excludedApps) else {
             result.issue = .excludedApp
             return result
         }
         guard dependencies.isTrusted() else {
             result.issue = .accessibilityNeeded
+            return result
+        }
+
+        let surface = dependencies.surface(source)
+        if let title = surface.windowTitle, ScreenContextPrivacy.isPrivateWindow(title: title) {
+            result.issue = .excludedApp
+            return result
+        }
+        let observation = ScreenContextPrivacy.Observation(
+            appName: source.appName, bundleIdentifier: source.bundleID,
+            windowTitle: surface.windowTitle, sourceURL: surface.pageURL)
+        if ScreenContextPrivacy.isExcluded(sourceURL: surface.pageURL, rules: excludedDomains)
+            || (ScreenContextPrivacy.hasDomainRules(excludedDomains)
+                && ScreenContextPrivacy.isBrowser(observation)
+                && ScreenContextPrivacy.sanitizedURL(surface.pageURL) == nil) {
+            result.issue = .excludedApp
             return result
         }
 

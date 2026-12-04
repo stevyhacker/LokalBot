@@ -53,19 +53,43 @@ enum MeetingAudioFiles {
     static func removeRedundantRecoveryFiles(in folder: URL) {
         for track in Track.allCases {
             let primary = primaryURL(for: track, in: folder)
-            guard readableURL(for: track, in: folder) == primary else { continue }
             let preview = recoveryURL(for: track, in: folder)
+            let journalDir = AudioRecoveryJournal.directory(for: preview)
+            let existingRecovered = AudioRecoveryJournal.recoveredURL(for: preview)
+            let hasJournal = FileManager.default.fileExists(atPath: journalDir.path)
+            if let complete = AudioFileInspector.fullyDecodedDuration(at: primary), complete > 0 {
+                let previewDuration = AudioFileInspector.duration(at: preview)
+                let existingRecoveredDuration = AudioFileInspector.duration(at: existingRecovered)
+                if !hasJournal {
+                    let durations = [previewDuration, existingRecoveredDuration].compactMap { $0 }
+                    guard durations.allSatisfy({ $0 <= complete + completenessTolerance }) else { continue }
+                    try? FileManager.default.removeItem(at: preview)
+                    try? FileManager.default.removeItem(at: existingRecovered)
+                    try? FileManager.default.removeItem(at: AudioRecoveryJournal.receiptURL(for: preview))
+                    continue
+                }
+                if let committed = AudioRecoveryJournal.committedDuration(previewURL: preview) {
+                    let durations = [previewDuration, existingRecoveredDuration, committed].compactMap { $0 }
+                    guard durations.allSatisfy({ $0 <= complete + completenessTolerance }) else { continue }
+                    try? FileManager.default.removeItem(at: preview)
+                    try? FileManager.default.removeItem(at: existingRecovered)
+                    try? FileManager.default.removeItem(at: journalDir)
+                    try? FileManager.default.removeItem(at: AudioRecoveryJournal.receiptURL(for: preview))
+                    continue
+                }
+            }
+            guard readableURL(for: track, in: folder) == primary else { continue }
             let rebuilt = try? AudioRecoveryJournal.recover(previewURL: preview)
-            if FileManager.default.fileExists(atPath: AudioRecoveryJournal.directory(for: preview).path),
+            if hasJournal,
                AudioRecoveryJournal.receipt(previewURL: preview)?.complete != true { continue }
             let sources = [preview, rebuilt].compactMap { $0 }
             guard let complete = AudioFileInspector.fullyDecodedDuration(at: primary),
-                  sources.compactMap({ AudioFileInspector.duration(at: $0) }).allSatisfy({ $0 <= complete + 0.1 }) else {
+                  sources.compactMap({ AudioFileInspector.duration(at: $0) }).allSatisfy({ $0 <= complete + completenessTolerance }) else {
                 continue
             }
             for source in sources { try? FileManager.default.removeItem(at: source) }
             if rebuilt != nil, AudioRecoveryJournal.receipt(previewURL: preview)?.complete == true {
-                try? FileManager.default.removeItem(at: AudioRecoveryJournal.directory(for: preview))
+                try? FileManager.default.removeItem(at: journalDir)
                 try? FileManager.default.removeItem(at: AudioRecoveryJournal.receiptURL(for: preview))
             }
         }

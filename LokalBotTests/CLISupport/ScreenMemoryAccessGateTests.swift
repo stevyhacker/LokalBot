@@ -65,7 +65,9 @@ final class ScreenMemoryAccessGateTests: XCTestCase {
         XCTAssertEqual(screenGate.profile.scope, .recentWeek)
 
         try Data().write(to: screenGate.accessMarkerURL, options: .atomic)
-        XCTAssertEqual(screenGate.profile.scope, .retainedHistory)
+        XCTAssertEqual(screenGate.profile.scope, .today)
+        try Data("not-json".utf8).write(to: screenGate.accessMarkerURL, options: .atomic)
+        XCTAssertEqual(screenGate.profile.scope, .today)
     }
 
     func testDefaultRootFollowsStorageRootOverride() {
@@ -102,7 +104,7 @@ final class ScreenMemoryAccessManagerTests: XCTestCase {
         manager.setEnabled(true)
         XCTAssertTrue(manager.isEnabled)
         XCTAssertTrue(screenGate.isEnabled)
-        XCTAssertEqual(screenGate.profile.scope, .recentWeek)
+        XCTAssertEqual(screenGate.profile.scope, .today)
 
         manager.setScope(.today)
         XCTAssertEqual(manager.profile.scope, .today)

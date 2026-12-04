@@ -283,7 +283,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
                         "revision": ["type": "string", "description": "Optional full or 7-char revision hash."],
                         "include_images": [
                             "type": "boolean",
-                            "description": "Include rendered PNG page images of annotated pages (default true).",
+                            "description": "Include rendered PNG page images of annotated pages (default false).",
                         ],
                     ],
                     "required": ["id"],
@@ -432,7 +432,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             if case .bool(let flag) = arguments?["include_images"] {
                 includeImages = flag
             } else {
-                includeImages = true
+                includeImages = false
             }
             return ReviewDeskTools.getAnnotations(
                 root: gate.root,

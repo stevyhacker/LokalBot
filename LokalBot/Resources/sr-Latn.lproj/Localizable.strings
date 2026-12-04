@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Proveri naknadne stavke";
 "Select a plan, result, or follow-up" = "Izaberite plan, rezultat ili naknadnu stavku";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "Čitanje i izmena sopstvenih fajlova sa podacima LokalBot-a uvek prvo traže potvrdu. U režimu punog pristupa, komande ljuske se pokreću bez pitanja i mogu pristupiti svakom fajlu kojem vaš korisnik ima pristup.";
+"Remember speaker voices" = "Pamti glasove govornika";
+"Pause media while dictating" = "Pauziraj medije tokom diktiranja";

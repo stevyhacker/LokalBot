@@ -31,7 +31,7 @@ struct AgentApprovalPolicy: Equatable {
         selectedWorkspace: URL
     ) -> Verdict {
         let normalizedTool = tool.lowercased()
-        if Self.isFileChange(tool: normalizedTool),
+        if Self.isFileChange(tool: normalizedTool) || normalizedTool == "read",
            Self.isProtected(path, roots: protectedWriteRoots) { return .ask }
 
         if Self.requestMatchesSelectedWorkspace(
@@ -45,7 +45,9 @@ struct AgentApprovalPolicy: Equatable {
             case .approveReads:
                 if normalizedTool == "read" { return .allow }
             case .approveReadsAndEdits:
-                if normalizedTool == "read" || Self.isFileChange(tool: normalizedTool) {
+                if normalizedTool == "read" { return .allow }
+                if Self.isFileChange(tool: normalizedTool),
+                   Self.isInsideWorkspace(path: path, selectedWorkspace: selectedWorkspace) {
                     return .allow
                 }
             case .fullAccess:
@@ -161,6 +163,15 @@ struct AgentApprovalPolicy: Equatable {
 
     private static func isFileChange(tool: String) -> Bool {
         tool.lowercased() == "write" || tool.lowercased() == "edit"
+    }
+
+    private static func isInsideWorkspace(path: String?, selectedWorkspace: URL) -> Bool {
+        guard let path,
+              let selectedRoot = canonicalFileURL(selectedWorkspace),
+              let requestedFile = canonicalFileURL(URL(fileURLWithPath: path)) else {
+            return false
+        }
+        return requestedFile.pathComponents.starts(with: selectedRoot.pathComponents)
     }
 
     private static func isProtected(_ path: String?, roots: [URL]) -> Bool {

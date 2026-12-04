@@ -254,7 +254,8 @@ impl Library {
         now: DateTime<Utc>,
         measuring_bytes: bool,
     ) -> Result<RetentionReview> {
-        let cutoff = to_epoch(now) - f64::from(days.max(1)) * 86_400.0;
+        let effective_days = if days == 0 { 14 } else { days };
+        let cutoff = to_epoch(now) - f64::from(effective_days) * 86_400.0;
         let root = self.paths().root().to_path_buf();
         self.with_db(|db| {
             for table in ["screenshots", "ocr_metadata", "screen_bookmarks", "activity_blocks"] {

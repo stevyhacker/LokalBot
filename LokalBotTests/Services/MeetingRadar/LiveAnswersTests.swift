@@ -157,7 +157,8 @@ final class LiveAnswersTests: XCTestCase {
         let place = try await makeRepository()
         let repo = place.url
         let withheld = [".env", ".npmrc", ".github/workflows/ci.yml", "node_modules/pkg/index.js",
-                        "Sources/node_modules/pkg/index.js", "keys/id_rsa", "keys/server.PEM"]
+                        "Sources/node_modules/pkg/index.js", "keys/id_rsa", "keys/server.PEM",
+                        "config/credentials.json"]
         for path in withheld {
             let url = repo.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -165,7 +166,9 @@ final class LiveAnswersTests: XCTestCase {
         }
         try FileManager.default.createSymbolicLink(
             atPath: repo.appendingPathComponent("Settings.swift").path, withDestinationPath: ".env")
-        _ = try await LiveAnswerTools.git(["add", "-f", "--"] + withheld + ["Settings.swift"], in: repo)
+        try "let tokenLine = \"API_KEY=supersecretvalue123\"\n".write(
+            to: repo.appendingPathComponent("Config.swift"), atomically: true, encoding: .utf8)
+        _ = try await LiveAnswerTools.git(["add", "-f", "--"] + withheld + ["Settings.swift", "Config.swift"], in: repo)
         _ = try await LiveAnswerTools.git(["-c", "user.name=Test", "-c", "user.email=test@example.com",
                                            "commit", "-q", "-m", "Track files the tools must not read"], in: repo)
 
@@ -178,6 +181,9 @@ final class LiveAnswersTests: XCTestCase {
             XCTAssertNil(read.kind, "\(path) is never read")
             XCTAssertFalse(read.text.contains("withheld"), read.text)
         }
+        let redacted = try await LiveAnswerTools.readFile("Config.swift", from: 1, to: 3, in: place)
+        XCTAssertFalse(redacted.text.contains("supersecretvalue123"))
+        XCTAssertTrue(redacted.text.contains("[REDACTED]"))
         let tracked = try await LiveAnswerTools.readFile("Panel.swift", from: 1, to: 3, in: place)
         XCTAssertTrue(tracked.text.contains("let hiddenFromSharing = true"))
     }

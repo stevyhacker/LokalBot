@@ -25,9 +25,11 @@ final class ScreenContextPrivacyTests: XCTestCase {
         let google = "AI" + "za" + String(repeating: "c", count: 35)
         let fineGrained = "github_" + "pat_" + String(repeating: "d", count: 30)
         let awsSecret = "wJalrXUtnFEMI" + "K7MDENGbPxRfiCY"
+        let awsSTS = "ASIA" + "IOSFODNN7EXAMPLE"
         let source = """
         DB_PASSWORD=hunter2222
         aws_secret_access_key = \(awsSecret)
+        AWS_ACCESS_KEY_ID=\(awsSTS)
         GITHUB_TOKEN: \(fineGrained)
         STRIPE_KEY \(stripe)
         slack \(slack) and \(google)
@@ -36,12 +38,12 @@ final class ScreenContextPrivacyTests: XCTestCase {
 
         let result = ScreenContextPrivacy.redact(source)
 
-        for secret in ["hunter2222", awsSecret, fineGrained, stripe, slack, google, "s3cretPass"] {
+        for secret in ["hunter2222", awsSecret, awsSTS, fineGrained, stripe, slack, google, "s3cretPass"] {
             XCTAssertFalse(result.text.contains(secret), "\(secret) survived:\n\(result.text)")
         }
         XCTAssertTrue(result.text.contains("DB_PASSWORD=[REDACTED]"), result.text)
         XCTAssertTrue(result.text.contains("postgres://admin:[REDACTED]@db.internal:5432/app"), result.text)
-        XCTAssertEqual(result.count, 7)
+        XCTAssertEqual(result.count, 8)
     }
 
     func testRedactsCardNumbersAndIBANsOnlyWithValidChecksums() {
@@ -133,12 +135,19 @@ final class ScreenContextPrivacyTests: XCTestCase {
     }
 
     func testBrowserWebAppAndPrivateWindowsAreTrackedRegardlessOfTitleOrLocale() {
-        for title in ["Quarterly plan", "Privat", "Navigation privée", "New Incognito Window", ""] {
+        for title in ["Quarterly plan", "Privat", ""] {
             let observation = ScreenContextPrivacy.Observation(
                 appName: "Safari", bundleIdentifier: "com.apple.Safari",
                 windowTitle: title, sourceURL: "https://public.test", focusedSecureField: false)
             XCTAssertTrue(ScreenContextPrivacy.permitsContent(
                 observation, excludedApps: [], excludedDomains: []), title)
+        }
+        for privateTitle in ["Navigation privée", "New Incognito Window", "Privates Fenster"] {
+            let observation = ScreenContextPrivacy.Observation(
+                appName: "Safari", bundleIdentifier: "com.apple.Safari",
+                windowTitle: privateTitle, sourceURL: "https://public.test", focusedSecureField: false)
+            XCTAssertFalse(ScreenContextPrivacy.permitsContent(
+                observation, excludedApps: [], excludedDomains: []), privateTitle)
         }
         var webApp = ScreenContextPrivacy.Observation(
             appName: "Claude", bundleIdentifier: "com.anthropic.claudefordesktop",
@@ -346,7 +355,7 @@ final class ScreenContextPrivacyTests: XCTestCase {
         var observation = ScreenContextPrivacy.Observation(
             appName: "Safari", bundleIdentifier: "com.apple.Safari",
             windowTitle: "Private Window", sourceURL: "https://public.test", focusedSecureField: false)
-        XCTAssertTrue(ScreenContextPrivacy.permitsContent(
+        XCTAssertFalse(ScreenContextPrivacy.permitsContent(
             observation, excludedApps: [], excludedDomains: []))
         XCTAssertFalse(ScreenContextPrivacy.permitsContent(
             observation, excludedApps: ["Safari"], excludedDomains: []))

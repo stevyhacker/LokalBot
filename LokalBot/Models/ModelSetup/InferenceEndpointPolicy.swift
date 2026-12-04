@@ -49,8 +49,7 @@ enum InferenceEndpointPolicy {
         if let octets = ipv4Octets(host) { return isPrivateIPv4(octets) }
         let name = host.hasSuffix(".") ? String(host.dropLast()) : host
         guard !name.isEmpty else { return false }
-        return !name.contains(".")
-            || privateNetworkSuffixes.contains { name.hasSuffix($0) }
+        return privateNetworkSuffixes.contains { name.hasSuffix($0) }
     }
 
     static func permitsUnencrypted(_ url: URL, allowsPrivateNetworkHTTP: Bool) -> Bool {

@@ -7,7 +7,7 @@ final class LibraryHealthScheduler {
     static let enabledDefaultsKey = "LokalBotDailyHealthCheck"
 
     nonisolated static var isEnabledForThisBuild: Bool {
-#if DEBUG
+#if LOKALBOT_DEV
         true
 #else
         UserDefaults.standard.bool(forKey: enabledDefaultsKey)

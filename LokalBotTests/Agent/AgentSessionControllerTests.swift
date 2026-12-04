@@ -1101,7 +1101,8 @@ final class AgentSessionControllerTests: XCTestCase {
 
         for (id, tool, path) in [
             ("read", "read", "/private/notes.txt"),
-            ("write", "write", "/private/outside.txt"),
+            ("write", "write", "\(root)/inside.txt"),
+            ("outside", "write", "/private/outside.txt"),
             ("edit", "edit", nil),
         ] {
             transport.inject(try approvalEvent(
@@ -1116,11 +1117,11 @@ final class AgentSessionControllerTests: XCTestCase {
                 $0.contains("\"id\":\"\(id)\"") && $0.contains(#""confirmed":true"#)
             }, id)
         }
-        for id in ["edit", "bash"] {
+        for id in ["outside", "edit", "bash"] {
             XCTAssertTrue(controller.items.contains {
                 if case .approval(let request) = $0 { return request.id == id }
                 return false
-            })
+            }, id)
         }
     }
 
@@ -1165,9 +1166,7 @@ final class AgentSessionControllerTests: XCTestCase {
         await controller.shutdown()
 
         XCTAssertEqual(controller.approvalMode, .fullAccess)
-        XCTAssertEqual(
-            defaults.integer(forKey: AgentSessionController.approvalModeDefaultsKey),
-            AgentApprovalMode.fullAccess.rawValue)
+        XCTAssertNil(defaults.object(forKey: AgentSessionController.approvalModeDefaultsKey))
     }
 
     func testApprovalModeRestoresForAnotherController() async {
@@ -1178,7 +1177,11 @@ final class AgentSessionControllerTests: XCTestCase {
         await first.setApprovalMode(.approveReadsAndEdits)
 
         let second = makeController(approvalModeDefaults: defaults)
-        XCTAssertEqual(second.approvalMode, .approveReadsAndEdits)
+        XCTAssertEqual(second.approvalMode, .askBeforeChanges)
+
+        defaults.set(AgentApprovalMode.fullAccess.rawValue, forKey: AgentSessionController.approvalModeDefaultsKey)
+        let third = makeController(approvalModeDefaults: defaults)
+        XCTAssertEqual(third.approvalMode, .askBeforeChanges)
     }
 
     func testApprovalModeDowngradeOverwritesRememberedMode() async {
@@ -1188,11 +1191,9 @@ final class AgentSessionControllerTests: XCTestCase {
         await controller.setApprovalMode(.fullAccess)
         await controller.setApprovalMode(.approveReads)
 
-        XCTAssertEqual(
-            defaults.integer(forKey: AgentSessionController.approvalModeDefaultsKey),
-            AgentApprovalMode.approveReads.rawValue)
+        XCTAssertNil(defaults.object(forKey: AgentSessionController.approvalModeDefaultsKey))
         let restored = makeController(approvalModeDefaults: defaults)
-        XCTAssertEqual(restored.approvalMode, .approveReads)
+        XCTAssertEqual(restored.approvalMode, .askBeforeChanges)
     }
 
     func testOutsideAndMissingWritePathsNeverInheritAutomationApproval() async throws {

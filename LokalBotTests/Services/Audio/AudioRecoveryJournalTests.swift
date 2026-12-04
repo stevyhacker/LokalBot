@@ -172,4 +172,17 @@ final class AudioRecoveryJournalTests: XCTestCase {
         XCTAssertThrowsError(try AudioRecoveryJournal(previewURL: preview, format: format))
         XCTAssertEqual(try samples(XCTUnwrap(AudioRecoveryJournal.recover(previewURL: preview)))[0], 0.7)
     }
+
+    func testCommittedDurationReadsManifestWithoutRebuildingRecoveredFile() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, frames: 8_000, value: 0.25))
+        journal.close()
+
+        let duration = try XCTUnwrap(AudioRecoveryJournal.committedDuration(previewURL: preview))
+        XCTAssertEqual(duration, 0.5, accuracy: 0.05)
+        let recovered = AudioRecoveryJournal.recoveredURL(for: preview)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recovered.path))
+    }
 }

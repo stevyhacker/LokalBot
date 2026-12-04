@@ -117,9 +117,6 @@ private final class ResolveRun: @unchecked Sendable {
 
     init(endpoint: NWEndpoint, queue: DispatchQueue, continuation: CheckedContinuation<String?, Never>) {
         let parameters = NWParameters.tcp
-        if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
-            ip.version = .v4
-        }
         self.connection = NWConnection(to: endpoint, using: parameters)
         self.queue = queue
         self.continuation = continuation

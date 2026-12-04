@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Scan Follow-ups";
 "Select a plan, result, or follow-up" = "Select a plan, result, or follow-up";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "LokalBot-এর নিজস্ব ডেটা ফাইল পড়া বা সম্পাদনার আগে সবসময় অনুমতি চাওয়া হবে। পূর্ণ অ্যাক্সেসে, শেল কমান্ড জিজ্ঞাসা ছাড়াই চলে এবং আপনার ব্যবহারকারীর অ্যাক্সেস থাকা যেকোনো ফাইলে পৌঁছাতে পারে।";
+"Remember speaker voices" = "বক্তাদের কণ্ঠস্বর মনে রাখুন";
+"Pause media while dictating" = "ডিক্টেশনের সময় মিডিয়া বিরতি দিন";

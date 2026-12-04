@@ -61,7 +61,7 @@ enum PiLaunchPlanner {
             "--offline",
         ]
 
-        var environment = baseEnvironment
+        var environment = Self.sanitizedBaseEnvironment(baseEnvironment)
         environment["LOKALBOT_LLM_BASE_URL"] = endpoint.baseURL.absoluteString
         environment["LOKALBOT_LLM_MODEL"] = endpoint.model
         environment["LOKALBOT_LLM_CTX"] = String(endpoint.contextTokens)
@@ -97,5 +97,25 @@ enum PiLaunchPlanner {
                             arguments: arguments,
                             environment: environment,
                             workingDirectory: workspace)
+    }
+
+    private static let inheritedEnvironmentKeys: Set<String> = [
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM",
+        "COLORTERM", "TZ", "NO_COLOR", "FORCE_COLOR", "LOKALBOT_STORAGE_ROOT",
+    ]
+
+    private static let inheritedEnvironmentPrefixes: [String] = [
+        "LC_", "XDG_", "LOKALBOT_TEST_",
+    ]
+
+    static func sanitizedBaseEnvironment(_ base: [String: String]) -> [String: String] {
+        var result: [String: String] = [:]
+        for (key, value) in base {
+            if inheritedEnvironmentKeys.contains(key)
+                || inheritedEnvironmentPrefixes.contains(where: { key.hasPrefix($0) }) {
+                result[key] = value
+            }
+        }
+        return result
     }
 }

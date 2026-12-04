@@ -104,8 +104,7 @@ pub(crate) fn candidates(url: &str, source: ModelDownloadSource) -> Vec<Candidat
             ),
             file,
         ));
-    }
-    if let Some(rest) = url.get(HUGGING_FACE_PREFIX.len()..) {
+    } else if let Some(rest) = url.get(HUGGING_FACE_PREFIX.len()..) {
         let rest = rest.split('#').next().unwrap_or(rest);
         result.push(Candidate::HfMirror(format!("{HF_MIRROR_ORIGIN}/{rest}")));
     }
@@ -288,7 +287,6 @@ mod tests {
             urls(ModelDownloadSource::ModelScope),
             [
                 "https://www.modelscope.cn/models/owner/repo/resolve/master/sub/My%20File.gguf",
-                mirror,
                 URL
             ]
         );
@@ -361,6 +359,23 @@ mod tests {
             &mut |_| None,
             &mut |url| {
                 tried.push(url.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(tried.len(), 1);
+        assert_eq!(tried[0], URL);
+
+        let mut mirror_tried = Vec::new();
+        try_candidates(
+            URL,
+            SHA,
+            7,
+            ModelDownloadSource::HfMirror,
+            &cancel,
+            &mut |_| None,
+            &mut |url| {
+                mirror_tried.push(url.to_string());
                 if url.contains("hf-mirror") {
                     Err(anyhow!("blocked"))
                 } else {
@@ -369,9 +384,9 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(tried.len(), 2);
-        assert!(tried[0].contains("hf-mirror.com"));
-        assert_eq!(tried[1], URL);
+        assert_eq!(mirror_tried.len(), 2);
+        assert!(mirror_tried[0].contains("hf-mirror.com"));
+        assert_eq!(mirror_tried[1], URL);
 
         let mut tried = 0;
         let error = try_candidates(

@@ -219,12 +219,13 @@ struct GmailSyncer: Sendable {
         var messages = 0
         for var thread in store.threads(accountID: accountID) {
             let kept = thread.messages.filter { $0.date >= windowStart }
-            if kept.count != thread.messages.count {
-                thread.messages = kept
-                guard !kept.isEmpty, EmailScope.stillQualifies(thread, people: people) else {
-                    try store.deleteThread(accountID: accountID, threadID: thread.id)
-                    continue
-                }
+            let changed = kept.count != thread.messages.count
+            thread.messages = kept
+            guard !kept.isEmpty, EmailScope.stillQualifies(thread, people: people) else {
+                try store.deleteThread(accountID: accountID, threadID: thread.id)
+                continue
+            }
+            if changed {
                 try store.saveThread(thread)
             }
             threads += 1
