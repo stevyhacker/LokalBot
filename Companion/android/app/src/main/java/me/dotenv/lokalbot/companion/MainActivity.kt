@@ -45,7 +45,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        keepOutOfRecents(false)
+        updateRecentsPrivacy(false)
         locked = savedInstanceState == null || savedInstanceState.getBoolean(KEY_LOCKED) ||
             awayTooLong(savedInstanceState.getLong(KEY_STOPPED_AT, NEVER))
         pairingLink = savedInstanceState?.getString(KEY_LINK) ?: pairingLinkFrom(intent)
@@ -123,7 +123,11 @@ class MainActivity : FragmentActivity() {
 
     private fun appLockIs(enabled: Boolean) {
         appLockEnabled = enabled
-        keepOutOfRecents(enabled)
+        updateRecentsPrivacy(enabled)
+    }
+
+    private fun updateRecentsPrivacy(appLockEnabled: Boolean) {
+        keepOutOfRecents(appLockEnabled || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
     }
 
     private fun authenticators(): Int =
@@ -169,10 +173,10 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-internal fun Activity.keepOutOfRecents(appLockEnabled: Boolean) {
+internal fun Activity.keepOutOfRecents(hide: Boolean) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        setRecentsScreenshotEnabled(false)
-    } else if (appLockEnabled) {
+        setRecentsScreenshotEnabled(!hide)
+    } else if (hide) {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     } else {
         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
