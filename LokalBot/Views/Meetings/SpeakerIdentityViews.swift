@@ -8,6 +8,8 @@ struct SpeakerIdentitySettingsControls: View {
         Toggle(isOn: $app.settings.rememberSpeakerVoices) {
             Text("Remember speaker voices")
         }
+        .accessibilityLabel("Remember speaker voices")
+        .accessibilityIdentifier("settings.rememberSpeakerVoices")
         .settingTarget("settings.rememberSpeakerVoices", selected: app.focusedSettingID)
         SettingsHelp("When you name a speaker, LokalBot remembers their voice in an encrypted profile on this Mac and names them in later meetings. Automatic names never train profiles, and you can undo one in the transcript.")
             .accessibilityIdentifier("settings.rememberSpeakers")

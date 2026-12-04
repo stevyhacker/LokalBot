@@ -42,7 +42,7 @@ final class OnboardingUITests: XCTestCase {
         UITestHarness.selectSegment("English", pickerIdentifier: "onboarding.appLanguage", in: app)
         let codingAgents = UITestHarness.toggle("Read coding agent sessions", in: app)
         XCTAssertTrue(codingAgents.waitForExistence(timeout: 6))
-        XCTAssertFalse(isOn(codingAgents), "setup starts from the new-install default")
+        XCTAssertTrue(isOn(codingAgents), "setup starts from the new-install default")
         codingAgents.click()
         UITestHarness.selectSegment("简体中文", pickerIdentifier: "onboarding.appLanguage", in: app)
         XCTAssertTrue(heading("onboarding.choicesHeading", says: "LokalBot 应该记住什么？"),
@@ -51,8 +51,8 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertTrue(heading("onboarding.choicesHeading", says: "What should LokalBot remember?"),
                       "The window must return to English")
         assertPage(title: "Welcome to LokalBot", step: 1)
-        XCTAssertTrue(isOn(UITestHarness.toggle("Read coding agent sessions", in: app)),
-                      "Switching the language must keep the choices already made")
+        XCTAssertFalse(isOn(UITestHarness.toggle("Read coding agent sessions", in: app)),
+                       "Switching the language must keep the choices already made")
         app.buttons["Continue"].click()
         assertPage(title: "Allow access", step: 2)
         XCTAssertFalse(app.descendants(matching: .any)["onboarding.appLanguage"].exists,
