@@ -39,7 +39,9 @@ final class GitHubStarPromptTests: XCTestCase {
     }
 
     func testFirstCompletedSummaryMakesThePromptEligible() {
-        XCTAssertTrue(GitHubStarPrompt.shouldShow(.init(summaryCompleted: true), in: .init()))
+        XCTAssertFalse(GitHubStarPrompt.shouldShow(.init(summaryCompleted: true), in: .init()))
+        let sevenDays = (1...7).map { String(format: "2026-10-%02d", $0) }
+        XCTAssertTrue(GitHubStarPrompt.shouldShow(.init(summaryCompleted: true, activeDays: sevenDays), in: .init()))
     }
 
     func testSevenDistinctDaysMakeThePromptEligible() {
@@ -124,6 +126,7 @@ final class GitHubStarPromptTests: XCTestCase {
     func testDismissalSurvivesRelaunch() throws {
         let defaults = try makeDefaults()
         let store = makeStore(defaults)
+        for day in 1...7 { store.recordActiveDay(date(day: day), calendar: calendar) }
         store.recordSummaryCompleted()
         XCTAssertTrue(store.showsPrompt)
         store.dismiss()
@@ -139,7 +142,9 @@ final class GitHubStarPromptTests: XCTestCase {
 
     func testEligibilitySurvivesRelaunch() throws {
         let defaults = try makeDefaults()
-        makeStore(defaults).recordSummaryCompleted()
+        let store = makeStore(defaults)
+        for day in 1...7 { store.recordActiveDay(date(day: day), calendar: calendar) }
+        store.recordSummaryCompleted()
         XCTAssertTrue(makeStore(defaults).state.summaryCompleted)
         XCTAssertTrue(makeStore(defaults).showsPrompt)
     }

@@ -12,8 +12,9 @@ func uiTestDiagnosticLog(_ message: @autoclosure () -> String) {
 
 func lokalbotLaunchesMenuBarOnly() -> Bool {
     guard !AppState.isUITesting else { return false }
+    let hasSavedSettings = UserDefaults.standard.data(forKey: AppSettings.key) != nil
     let onboarded = UserDefaults.standard.bool(forKey: AppState.onboardingShownKey)
-        || AppPermission.coreCases.allSatisfy { $0.isGranted }
+        || (hasSavedSettings && AppPermission.coreCases.allSatisfy { $0.isGranted })
     return AppSettings.load().menuBarOnly && onboarded
 }
 
@@ -86,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        guard UserDefaults.standard.bool(forKey: AppState.onboardingShownKey) else { return }
         Self.appState?.githubStar.recordActiveDay()
     }
 
@@ -134,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await LlamaServer.cotyping.stop()
         await GraniteSpeechEngine.shared.shutdown()
         await QwenASREngine.accuracy.shutdown()
+        await QwenASREngine.compact.shutdown()
         await FileMediaEmbedderRuntime.shared.shutdown()
         return true
     }

@@ -5,6 +5,7 @@ actor ServerContextWindowCatalog {
 
     static let shared = ServerContextWindowCatalog()
     static let defaultsKey = "lokalbotv3.serverContextTokens"
+    static let timestampsKey = "lokalbotv3.serverContextTokens.timestamps"
     static let refreshInterval: TimeInterval = 86_400
     static let retryInterval: TimeInterval = 600
     static let modelListFields = ["max_model_len", "context_window", "context_length", "max_context_length"]
@@ -33,6 +34,12 @@ actor ServerContextWindowCatalog {
         if let cached = fetched[key], current.timeIntervalSince(cached.at) < Self.refreshInterval {
             return cached.tokens
         }
+        if let persistedAt = storedTimestamps()[key],
+           current.timeIntervalSince1970 - persistedAt < Self.refreshInterval,
+           let persistedTokens = stored()[key] {
+            fetched[key] = (persistedTokens, Date(timeIntervalSince1970: persistedAt))
+            return persistedTokens
+        }
         if let last = attempted[key], current.timeIntervalSince(last) < Self.retryInterval {
             return fetched[key]?.tokens ?? stored()[key]
         }
@@ -42,9 +49,16 @@ actor ServerContextWindowCatalog {
             var stored = stored()
             stored[key] = tokens
             defaults.set(stored, forKey: Self.defaultsKey)
+            var timestamps = storedTimestamps()
+            timestamps[key] = current.timeIntervalSince1970
+            defaults.set(timestamps, forKey: Self.timestampsKey)
             return tokens
         }
         return fetched[key]?.tokens ?? stored()[key]
+    }
+
+    private func storedTimestamps() -> [String: Double] {
+        defaults.dictionary(forKey: Self.timestampsKey) as? [String: Double] ?? [:]
     }
 
     private func lookUp(model: String, baseURL: URL, apiKey: String?) async -> Int? {

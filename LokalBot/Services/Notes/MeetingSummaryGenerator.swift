@@ -1,7 +1,7 @@
 import Foundation
 
 enum MeetingSummaryGenerator {
-    static let builtInContextTokens = MainLLMRuntimePolicy.contextTokens
+    static let builtInContextTokens = LlamaServer.mainRuntimeConfiguration().contextTokens
     static let conservativeExternalContextTokens = 16_384
 
     static let verifiedOpenRouterContextTokens: [String: Int] = [

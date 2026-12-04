@@ -178,9 +178,11 @@ final class GmailSyncTests: XCTestCase {
     func testPeopleAreForgottenAfterTheWindow() async throws {
         seedMailbox()
         let first = try await syncer().sync(account(), attendees: ["ana@x.com"])
+        XCTAssertTrue(store.threadIDs(accountID: first.id).contains("b2"))
         let later = try await syncer(at: now.addingTimeInterval(91 * 86_400)).sync(first, attendees: [])
         XCTAssertEqual(later.sync.people, [:])
         XCTAssertEqual(later.sync.searchedAddresses, [])
+        XCTAssertFalse(store.threadIDs(accountID: later.id).contains("b2"))
     }
 
     func testACappedScanLeavesPeopleItNeverSearched() async throws {

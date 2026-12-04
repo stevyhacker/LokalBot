@@ -182,6 +182,8 @@ struct DictationSettingsSections: View {
                 .settingTarget("settings.dictationLivePreview", selected: app.focusedSettingID)
             SettingsSwitchRow("Play a sound when the microphone is ready", isOn: $app.settings.dictationPlaysStartSound)
                 .settingTarget("settings.dictationPlaysStartSound", selected: app.focusedSettingID)
+            SettingsSwitchRow("Pause media while dictating", isOn: $app.settings.dictationPauseMedia)
+                .settingTarget("settings.dictationPauseMedia", selected: app.focusedSettingID)
             SettingsSwitchRow("Keep the audio files", isOn: $app.settings.dictationRetainAudio)
                 .settingTarget("settings.dictationRetainAudio", selected: app.focusedSettingID)
         }

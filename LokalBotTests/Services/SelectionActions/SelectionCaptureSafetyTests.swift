@@ -109,6 +109,30 @@ final class SelectionCaptureSafetyTests: XCTestCase {
         XCTAssertEqual(result.text, "")
         XCTAssertNil(result.target)
     }
+
+    func testNavigationToExcludedDomainDuringReadDiscardsText() async {
+        var currentSurface: (windowTitle: String?, pageURL: String?) = ("Docs", "https://docs.example.com")
+        let browser = SelectionSource(processID: 42, bundleID: "com.apple.Safari", appName: "Safari")
+        let result = await SelectionCapture.capture(
+            excludedApps: [],
+            excludedDomains: ["bank.example.com"],
+            dependencies: .init(
+                source: { browser },
+                isTrusted: { true },
+                focus: {
+                    .init(snapshot: .init(
+                        processID: browser.processID, bundleID: browser.bundleID,
+                        focusIdentityKey: "field", isSecureOrBlocked: false), timedOut: false)
+                },
+                surface: { _ in currentSurface },
+                read: { _, _ in
+                    currentSurface = ("Bank", "https://bank.example.com/account")
+                    return "Account balance"
+                },
+                copy: { _, _ in nil }))
+        XCTAssertEqual(result.issue, .excludedApp)
+        XCTAssertEqual(result.text, "")
+    }
 }
 
 @MainActor

@@ -194,7 +194,11 @@ struct WindowHandoffPackage: Equatable {
 
     func copy(into destination: URL) throws {
         let manager = FileManager.default
-        try manager.createDirectory(at: destination, withIntermediateDirectories: true)
+        try manager.createDirectory(
+            at: destination,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.path)
         for item in try manager.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
             let target = destination.appendingPathComponent(item.lastPathComponent)
             if manager.fileExists(atPath: target.path) { try manager.removeItem(at: target) }

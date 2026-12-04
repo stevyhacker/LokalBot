@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "%@ دبائیں، بولیں، اور متن وہیں آ جاتا ہے جہاں آپ ٹائپ کرتے ہیں۔";
 "Privacy & Data" = "رازداری اور ڈیٹا";
 "Privacy & Permissions" = "رازداری اور اجازتیں";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "براؤزر کی پرائیویٹ اور انکوگنیٹو ونڈوز بھی کسی دوسری ونڈو کی طرح کیپچر ہوتی ہیں، جب تک آپ ترتیبات ← اسکرین اور سرگرمی میں اس براؤزر یا سائٹ کو خارج نہ کریں۔";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "براؤزر کی پرائیویٹ اور انکوگنیٹو ونڈوز صرف گمنام پرائیویٹ وقت کے طور پر لاگ ہوتی ہیں۔ ان کا متن اور اسکرین شاٹس کیپچر نہیں کیے جاتے۔";
 "Read-aloud voice" = "پڑھ کر سنانے کی آواز";
 "Read-only Gmail, so briefs and Ask know the conversation." = "صرف پڑھنے کے لیے Gmail، تاکہ مختصر خلاصے اور «پوچھیں» گفتگو سے واقف ہوں۔";
 "Read-only Gmail, so briefs know the thread." = "صرف پڑھنے کے لیے Gmail، تاکہ مختصر خلاصے ای میل کی گفتگو سے واقف ہوں۔";
@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Scan Follow-ups";
 "Select a plan, result, or follow-up" = "Select a plan, result, or follow-up";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "LokalBot کی اپنی ڈیٹا فائلوں کو پڑھنے اور ترمیم کرنے سے پہلے ہمیشہ اجازت طلب کی جاتی ہے۔ مکمل رسائی میں، شیل کمانڈز پوچھے بغیر چلتے ہیں اور ہر اس فائل تک پہنچ سکتے ہیں جس تک آپ کے صارف کو رسائی حاصل ہے۔";
+"Remember speaker voices" = "بولنے والوں کی آوازیں یاد رکھیں";
+"Pause media while dictating" = "املا کے دوران میڈیا روکیں";

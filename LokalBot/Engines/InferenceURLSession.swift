@@ -1,11 +1,18 @@
 import Foundation
 
 enum InferenceURLSession {
-    static func make(requestTimeout: TimeInterval, resourceTimeout: TimeInterval) -> URLSession {
+    static func make(
+        requestTimeout: TimeInterval,
+        resourceTimeout: TimeInterval,
+        allowSameOriginRedirects: Bool = true
+    ) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = requestTimeout
         configuration.timeoutIntervalForResource = resourceTimeout
-        return URLSession(configuration: configuration, delegate: RedirectBoundary(), delegateQueue: nil)
+        return URLSession(
+            configuration: configuration,
+            delegate: RedirectBoundary(allowSameOriginRedirects: allowSameOriginRedirects),
+            delegateQueue: nil)
     }
 
     static func allowsRedirect(from original: URL?, to destination: URL?) -> Bool {
@@ -17,6 +24,12 @@ enum InferenceURLSession {
     }
 
     private final class RedirectBoundary: NSObject, URLSessionTaskDelegate {
+        let allowSameOriginRedirects: Bool
+
+        init(allowSameOriginRedirects: Bool) {
+            self.allowSameOriginRedirects = allowSameOriginRedirects
+        }
+
         func urlSession(
             _ session: URLSession,
             task: URLSessionTask,
@@ -24,6 +37,10 @@ enum InferenceURLSession {
             newRequest request: URLRequest,
             completionHandler: @escaping (URLRequest?) -> Void
         ) {
+            guard allowSameOriginRedirects else {
+                completionHandler(nil)
+                return
+            }
             completionHandler(InferenceURLSession.allowsRedirect(
                 from: task.originalRequest?.url, to: request.url) ? request : nil)
         }

@@ -21,6 +21,7 @@ final class AppControlServer {
 
     func start() throws {
         guard source == nil else { return }
+        try AppControlSocket.prepareParentDirectory(for: path)
         unlink(path)
         var address = try AppControlSocket.address(path: path)
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)

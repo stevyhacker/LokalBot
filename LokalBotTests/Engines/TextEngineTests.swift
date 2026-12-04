@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import LokalBot
 
@@ -1129,5 +1130,130 @@ final class TextEngineTests: XCTestCase {
     func testOllamaEngineAccountsForGenerationRequests() {
         let engine = OllamaEngine(baseURL: URL(string: "http://127.0.0.1:11434")!, model: "qwen3:8b")
         XCTAssertTrue(engine.accountsForGenerationRequests)
+    }
+
+    func testGenerateStreamingRecoversFromRejectedReasoningParameter() async throws {
+        let server = try StreamingReasoningFixture { body in
+            if body.contains("\"effort\":\"none\"") {
+                let errorJSON = #"{"error":{"message":"Reasoning is mandatory for this endpoint and cannot be disabled."}}"#
+                return (400, errorJSON)
+            }
+            let replyJSON = #"{"choices":[{"message":{"content":"Recovered answer"},"finish_reason":"stop"}]}"#
+            return (200, replyJSON)
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let engine = OpenAICompatibleEngine(
+            baseURL: server.baseURL,
+            model: "deepseek/example-model",
+            apiKey: "test-token",
+            chatDialect: .openRouter)
+        var partials: [String] = []
+        let result = try await engine.generateStreaming(
+            system: "system",
+            prompt: "prompt",
+            context: [],
+            options: TextGenerationOptions(maxTokens: 256, reasoning: .off)) { text in
+                partials.append(text)
+        }
+        XCTAssertEqual(result, "Recovered answer")
+        XCTAssertEqual(partials, ["Recovered answer"])
+        XCTAssertEqual(server.bodies.count, 2)
+        XCTAssertTrue(server.bodies[1].contains("\"effort\":\"low\""))
+    }
+
+    func testGenerateStreamingThrowsUnrelatedBadRequestWithoutRetrying() async throws {
+        let server = try StreamingReasoningFixture { _ in
+            (400, #"{"error":{"message":"Invalid JSON schema"}}"#)
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let engine = OpenAICompatibleEngine(
+            baseURL: server.baseURL,
+            model: "deepseek/example-model",
+            apiKey: "test-token",
+            chatDialect: .openRouter)
+        do {
+            _ = try await engine.generateStreaming(
+                system: "system",
+                prompt: "prompt",
+                context: [],
+                options: TextGenerationOptions(maxTokens: 256, reasoning: .off)) { _ in }
+            XCTFail("expected unrelated 400 to throw")
+        } catch let TextEngineError.httpStatus(code, detail, _) {
+            XCTAssertEqual(code, 400)
+            XCTAssertTrue(detail.contains("Invalid JSON schema"))
+        }
+        XCTAssertEqual(server.bodies.count, 1)
+    }
+}
+
+private final class StreamingReasoningFixture: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "streaming-reasoning-fixture")
+    private let responder: @Sendable (String) -> (Int, String)
+    private var receivedBodies: [String] = []
+    var bodies: [String] { queue.sync { receivedBodies } }
+
+    init(responder: @escaping @Sendable (String) -> (Int, String)) throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        self.responder = responder
+    }
+
+    var baseURL: URL {
+        URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/v1")!
+    }
+
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            listener.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .ready:
+                    self?.listener.stateUpdateHandler = nil
+                    continuation.resume()
+                case .failed(let error):
+                    self?.listener.stateUpdateHandler = nil
+                    continuation.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                guard let self else { connection.cancel(); return }
+                connection.start(queue: self.queue)
+                self.receive(connection, accumulated: Data())
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() { listener.cancel() }
+
+    private func receive(_ connection: NWConnection, accumulated: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, complete, error in
+            guard let self, error == nil else { connection.cancel(); return }
+            let bytes = accumulated + (data ?? Data())
+            if let boundary = bytes.range(of: Data("\r\n\r\n".utf8)) {
+                let header = String(decoding: bytes[..<boundary.lowerBound], as: UTF8.self)
+                let length = header.components(separatedBy: "\r\n")
+                    .first(where: { $0.lowercased().hasPrefix("content-length:") })
+                    .flatMap { Int($0.split(separator: ":", maxSplits: 1)[1].trimmingCharacters(in: .whitespaces)) } ?? 0
+                if bytes.count - boundary.upperBound >= length {
+                    let bodyData = bytes[boundary.upperBound..<(boundary.upperBound + length)]
+                    let body = String(decoding: bodyData, as: UTF8.self)
+                    self.receivedBodies.append(body)
+                    let (status, payload) = self.responder(body)
+                    let response = "HTTP/1.1 \(status) Status\r\nContent-Type: application/json\r\nContent-Length: \(payload.utf8.count)\r\nConnection: close\r\n\r\n\(payload)"
+                    connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                        connection.cancel()
+                    })
+                    return
+                }
+            }
+            if complete { connection.cancel() } else { self.receive(connection, accumulated: bytes) }
+        }
     }
 }

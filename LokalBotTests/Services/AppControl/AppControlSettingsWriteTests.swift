@@ -70,11 +70,15 @@ final class AppControlSettingsWriteTests: XCTestCase {
         XCTAssertEqual(app.settings.screenContextCaptureMode, .activityOnly)
     }
 
-    func testDreamingKeepsItsStartDayInStep() async {
-        _ = await set(["dreamingEnabled": false])
+    func testDreamingKeepsItsStartDayInStep() async throws {
+        let disabled = await set(["dreamingEnabled": false])
+        XCTAssertNil(disabled.error)
         XCTAssertFalse(app.settings.dreamingEnabled)
         XCTAssertNil(app.settings.dreamingFirstEligibleDayKey)
-        _ = await set(["dreamingEnabled": true])
+        let pending = await set(["dreamingEnabled": true])
+        XCTAssertEqual(pending.error?.code, "needs_approval")
+        let request = try XCTUnwrap(app.settingsApprovals.pending.first)
+        try app.approveSettingsRequest(request.id)
         XCTAssertTrue(app.settings.dreamingEnabled)
         XCTAssertEqual(app.settings.dreamingFirstEligibleDayKey, AppState.dreamingFirstEligibleDayKey(enabled: true))
     }

@@ -68,9 +68,13 @@ final class AgentApprovalPolicyTests: XCTestCase {
         let root = workspace.path
         XCTAssertEqual(verdict(policy, tool: "read", path: "/private/notes.txt",
                                requestWorkspace: root), .allow)
-        XCTAssertEqual(verdict(policy, tool: "write", path: "/private/outside.txt",
+        XCTAssertEqual(verdict(policy, tool: "write", path: "\(root)/inside.txt",
                                requestWorkspace: root), .allow)
-        XCTAssertEqual(verdict(policy, tool: "edit", requestWorkspace: root), .allow)
+        XCTAssertEqual(verdict(policy, tool: "edit", path: "\(root)/inside.txt",
+                               requestWorkspace: root), .allow)
+        XCTAssertEqual(verdict(policy, tool: "write", path: "/private/outside.txt",
+                               requestWorkspace: root), .ask)
+        XCTAssertEqual(verdict(policy, tool: "edit", requestWorkspace: root), .ask)
         XCTAssertEqual(verdict(policy, tool: "bash", requestWorkspace: root), .ask)
         XCTAssertEqual(verdict(policy, tool: "mcp__stub__touch", requestWorkspace: root), .ask)
         XCTAssertEqual(verdict(policy, tool: "write", path: "\(root)/note.txt",
@@ -319,5 +323,35 @@ final class AgentApprovalPolicyTests: XCTestCase {
             XCTAssertEqual(command(policy, "lokalbot-cli brief"), .allow, "\(mode)")
         }
         XCTAssertEqual(command(localModelPolicy(.fullAccess), "lokalbot-cli list > notes.md"), .allow)
+    }
+
+    func testSensitiveWorkspaceReadsStillAskInReadModes() {
+        for mode in [AgentApprovalMode.approveReads, .approveReadsAndEdits] {
+            let policy = AgentApprovalPolicy(mode: mode)
+            XCTAssertEqual(
+                policy.verdict(
+                    tool: "read",
+                    path: workspace.appendingPathComponent("server.pem").path,
+                    requestWorkspace: workspace.path,
+                    selectedWorkspace: workspace),
+                .ask,
+                "\(mode)")
+            XCTAssertEqual(
+                policy.verdict(
+                    tool: "read",
+                    path: workspace.appendingPathComponent("credentials.json").path,
+                    requestWorkspace: workspace.path,
+                    selectedWorkspace: workspace),
+                .ask,
+                "\(mode)")
+            XCTAssertEqual(
+                policy.verdict(
+                    tool: "read",
+                    path: workspace.appendingPathComponent(".env").path,
+                    requestWorkspace: workspace.path,
+                    selectedWorkspace: workspace),
+                .allow,
+                "\(mode)")
+        }
     }
 }

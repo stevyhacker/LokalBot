@@ -80,7 +80,9 @@ final class ModelDownloadManagerCancellationTests: XCTestCase {
                        ModelDownloadManager.unpinnedHuggingFaceMessage)
         XCTAssertNil(ModelDownloadManager.sourceRefusal(for: entry(pinned, sha256: digest)))
         XCTAssertNil(ModelDownloadManager.sourceRefusal(for: entry(pinned + "#sha256=\(digest)")))
-        XCTAssertNil(ModelDownloadManager.sourceRefusal(for: entry("https://mirror.example.com/model.gguf")))
+        XCTAssertEqual(ModelDownloadManager.sourceRefusal(for: entry("https://mirror.example.com/model.gguf")),
+                       "Model downloads must include a pinned SHA-256 hash.")
+        XCTAssertNil(ModelDownloadManager.sourceRefusal(for: entry("https://mirror.example.com/model.gguf", sha256: digest)))
         XCTAssertEqual(ModelDownloadManager.sourceRefusal(for: entry("http://mirror.example.com/model.gguf")),
                        "Model downloads must use an https:// URL.")
         for catalogEntry in ModelCatalog.entries {

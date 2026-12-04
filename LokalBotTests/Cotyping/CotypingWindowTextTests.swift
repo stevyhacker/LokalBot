@@ -387,7 +387,7 @@ final class CotypingWindowTextTests: XCTestCase {
     func testWindowTextIsOnForEveryoneUnlessTurnedOff() throws {
         let decoder = JSONDecoder()
         XCTAssertTrue(AppSettings().cotypingUseWindowText)
-        XCTAssertTrue(try decoder.decode(AppSettings.self, from: Data("{}".utf8)).cotypingUseWindowText)
+        XCTAssertFalse(try decoder.decode(AppSettings.self, from: Data("{}".utf8)).cotypingUseWindowText)
         for choice in [true, false] {
             var settings = AppSettings()
             settings.cotypingUseWindowText = choice

@@ -1070,7 +1070,9 @@ impl Onboarding {
                 lokalbot_i18n::tr("Skip for now"),
                 {
                     let page = cx.entity();
-                    move |window, cx| page.update(cx, |this, cx| this.finish(false, window, cx))
+                    move |window, cx| {
+                        page.update(cx, |this, cx| this.finish(false, false, window, cx))
+                    }
                 },
                 cx,
             )),
@@ -1110,7 +1112,7 @@ impl Onboarding {
                     .primary()
                     .label(lokalbot_i18n::tr("Start using LokalBot"))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.finish(opens_sample, window, cx)
+                        this.finish(opens_sample, true, window, cx)
                     })),
             )
         }

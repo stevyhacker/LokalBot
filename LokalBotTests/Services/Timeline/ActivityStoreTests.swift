@@ -961,14 +961,14 @@ final class ActivityStoreTests: XCTestCase {
         sampler.stop()
 
         let blocks = store.blocks(in: DateInterval(start: base, end: Date().addingTimeInterval(1)))
-        XCTAssertEqual(blocks.count, 6)
+        XCTAssertEqual(blocks.count, 5)
         XCTAssertEqual(blocks.map(\.title), [
-            "Public report", "Sensitive account — Private Window", "", "", "Unknown secure title",
+            "Public report", "", "", "Unknown secure title",
             "Public report",
         ])
-        XCTAssertEqual(blocks.map(\.app), ["Notes", "Notes", "Private", "Notes", "Notes", "Notes"])
-        XCTAssertEqual(blocks[2].duration, 10)
-        XCTAssertEqual(blocks[3].duration, 20)
+        XCTAssertEqual(blocks.map(\.app), ["Notes", "Private", "Notes", "Notes", "Notes"])
+        XCTAssertEqual(blocks[1].duration, 20)
+        XCTAssertEqual(blocks[2].duration, 20)
     }
 
     func testSamplerTracksBrowserAndWebAppWindowsByName() throws {

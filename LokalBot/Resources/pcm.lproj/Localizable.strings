@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Press %@, talk, and the text go land where you dey type.";
 "Privacy & Data" = "Privacy & Data";
 "Privacy & Permissions" = "Privacy & Permissions";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Private and incognito browser windows dey capture like any other window unless you exclude the browser or site for Settings → Screen & Activity.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Private and incognito browser windows dey log only as anonymous Private time. Dem no dey capture dia text or screenshots.";
 "Read-aloud voice" = "Voice wey dey read aloud";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Read-only Gmail, so briefs and Ask go know the conversation.";
 "Read-only Gmail, so briefs know the thread." = "Read-only Gmail, so briefs go know the email thread.";
@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Scan Follow-ups";
 "Select a plan, result, or follow-up" = "Select a plan, result, or follow-up";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "Any reading or editing wey touch LokalBot own data files go always ask first. For Full access, shell commands go run without asking and fit reach any file wey your user fit open.";
+"Remember speaker voices" = "Remember speakers voice";
+"Pause media while dictating" = "Pause media when you dey dictate";

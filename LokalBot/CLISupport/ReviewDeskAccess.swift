@@ -63,7 +63,7 @@ struct ReviewDeskFeatureState: Sendable {
             }
             return decoded.reviewDeskEnabled == true
         }
-        return readStateFile(root: root) ?? true
+        return readStateFile(root: root) ?? false
     }
 
     private static func readStateFile(root: URL) -> Bool? {
@@ -234,13 +234,15 @@ struct ReviewDeskSubmitGate: Sendable {
         let label = (displayLabel?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? displayLabel!.trimmingCharacters(in: .whitespacesAndNewlines)
             : Self.defaultLabel(for: normalized)
-        policy.agents.append(ReviewDeskSubmitAgentGrant(
-            id: normalized,
-            label: label,
-            allowed: false,
-            firstSeenAt: now,
-            lastSubmittedAt: nil))
-        try? savePolicy(policy)
+        if policy.agents.count < 64 {
+            policy.agents.append(ReviewDeskSubmitAgentGrant(
+                id: normalized,
+                label: label,
+                allowed: false,
+                firstSeenAt: now,
+                lastSubmittedAt: nil))
+            try? savePolicy(policy)
+        }
         return .unauthorized(agentID: normalized)
     }
 
@@ -446,7 +448,7 @@ enum ReviewDeskTools {
         id: String,
         revisionHash: String? = nil,
         outputDirectory: URL? = nil,
-        includeImages: Bool = true,
+        includeImages: Bool = false,
         featureEnabled: Bool? = nil
     ) -> ToolResult {
         let gate = ReviewDeskAccessGate(root: root)
@@ -469,21 +471,40 @@ enum ReviewDeskTools {
             }
             let annotations = try store.annotations(documentID: id, revisionHash: revision.revisionHash)
             let pdfData = store.loadPDFBlob(relativePath: revision.pdfRelativePath)
-            let outDir = outputDirectory ?? store.exportsDirectoryURL
-                .appendingPathComponent("\(record.document.id)-\(revision.shortHash)", isDirectory: true)
+            var temporaryImageDirectory: URL?
+            defer {
+                if let temporaryImageDirectory {
+                    try? FileManager.default.removeItem(at: temporaryImageDirectory)
+                }
+            }
             let renderedImages: [ReviewRenderedPageImage]
             if includeImages {
+                let targetDir: URL
+                if let outputDirectory {
+                    targetDir = outputDirectory
+                } else {
+                    let temp = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("lokalbot-review-ann-\(UUID().uuidString)", isDirectory: true)
+                    try FileManager.default.createDirectory(
+                        at: temp,
+                        withIntermediateDirectories: true,
+                        attributes: [.posixPermissions: 0o700])
+                    temporaryImageDirectory = temp
+                    targetDir = temp
+                }
                 renderedImages = try ReviewDeskFeedbackFormatter.renderAnnotatedPageImages(
                     document: record.document,
                     revision: revision,
                     annotations: annotations,
                     pdfSourceData: pdfData,
-                    outputDirectory: outDir,
+                    outputDirectory: targetDir,
                     includeAllPages: false)
             } else {
                 renderedImages = []
             }
-            let imagePathByPage = Dictionary(uniqueKeysWithValues: renderedImages.map { ($0.pageIndex, $0.fileURL.path) })
+            let imagePathByPage: [Int: String] = outputDirectory != nil
+                ? Dictionary(uniqueKeysWithValues: renderedImages.map { ($0.pageIndex, $0.fileURL.path) })
+                : [:]
             let markdown = ReviewDeskFeedbackFormatter.markdown(
                 document: record.document,
                 revision: revision,
@@ -525,11 +546,14 @@ enum ReviewDeskTools {
             }
 
             let imageValues: [JSONValue] = renderedImages.map { img in
-                .object([
+                var entry: [String: JSONValue] = [
                     "page": .number(Double(img.pageNumber)),
-                    "path": .string(img.fileURL.path),
                     "mimeType": "image/png",
-                ])
+                ]
+                if outputDirectory != nil {
+                    entry["path"] = .string(img.fileURL.path)
+                }
+                return .object(entry)
             }
 
             let jsonString = encodeJSON(.object([
@@ -661,17 +685,19 @@ enum ReviewDeskTools {
             now: now)
         switch auth {
         case .disabled:
-            let fallbackHash = ReviewDeskPlanTemplate.shortHash(ReviewDeskPlanTemplate.sha256Hex(trimmed))
-            try? store.appendSubmitLog(ReviewSubmitLogEntry(
-                timestamp: now,
-                agentID: ReviewDeskSubmitGate.normalizeAgentID(rawAgentID ?? "unknown"),
-                agentLabel: agentLabel ?? rawAgentID ?? "unknown",
-                title: inferredTitle,
-                contentHash: fallbackHash,
-                kind: resolvedKind,
-                outcome: .rejected,
-                laidOutPageCount: 0,
-                rejectionReason: "review_submit_disabled"))
+            if featureEnabled ?? ReviewDeskFeatureState.isEnabled(root: root) {
+                let fallbackHash = ReviewDeskPlanTemplate.shortHash(ReviewDeskPlanTemplate.sha256Hex(trimmed))
+                try? store.appendSubmitLog(ReviewSubmitLogEntry(
+                    timestamp: now,
+                    agentID: ReviewDeskSubmitGate.normalizeAgentID(rawAgentID ?? "unknown"),
+                    agentLabel: agentLabel ?? rawAgentID ?? "unknown",
+                    title: inferredTitle,
+                    contentHash: fallbackHash,
+                    kind: resolvedKind,
+                    outcome: .rejected,
+                    laidOutPageCount: 0,
+                    rejectionReason: "review_submit_disabled"))
+            }
             return .error(.reviewSubmitDisabled, submitDisabledMessage)
         case .unauthorized(let agentID):
             let fallbackHash = ReviewDeskPlanTemplate.shortHash(ReviewDeskPlanTemplate.sha256Hex(trimmed))

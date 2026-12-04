@@ -103,20 +103,20 @@ final class CotypingClipboardContextTests: XCTestCase {
     }
 
     func testUseClipboardDefaultsOnAndExplicitOptOutRoundTrips() throws {
-        XCTAssertTrue(AppSettings().cotypingUseClipboard)
+        XCTAssertFalse(AppSettings().cotypingUseClipboard)
 
         var settings = AppSettings()
-        settings.cotypingUseClipboard = false
+        settings.cotypingUseClipboard = true
         let decoded = try JSONDecoder().decode(
             AppSettings.self, from: JSONEncoder().encode(settings))
 
-        XCTAssertFalse(decoded.cotypingUseClipboard)
+        XCTAssertTrue(decoded.cotypingUseClipboard)
     }
 
     func testClipboardSignificantTokensIgnoreShortTokensAndCase() {
         XCTAssertEqual(
             CotypingClipboardContext.significantTokens(from: "A deployment, API, and x y z"),
-            ["deployment", "api", "and"])
+            ["deployment", "api"])
     }
 
     func testClipboardRelevanceFirstObservationBaselinesWithoutInjecting() {
@@ -200,26 +200,42 @@ final class CotypingClipboardContextTests: XCTestCase {
     }
 
     func testClipboardPrefaceResolverUsesPinnedMemoBeforeRelevanceFilter() {
-        let filter = CotypingClipboardRelevanceFilter()
+        var now = Date()
+        let filter = CotypingClipboardRelevanceFilter(dateProvider: { now })
         _ = filter.filter(
             rawClipboard: "baseline content",
             pasteboardChangeCount: 1,
             precedingText: "")
-        let memo = CotypingClipboardPrefaceMemo(
+        let initial = CotypingClipboardPrefaceResolver.resolve(
+            rawClipboard: "Deployment Pipeline",
+            pasteboardChangeCount: 2,
+            precedingText: "the deployment is running",
             identityKey: "field-a",
-            changeCount: 2,
-            value: "Deployment Pipeline")
+            memo: nil,
+            relevanceFilter: filter)
+        XCTAssertEqual(initial.value, "Deployment Pipeline")
 
         let resolution = CotypingClipboardPrefaceResolver.resolve(
             rawClipboard: "Deployment Pipeline",
             pasteboardChangeCount: 2,
             precedingText: "Dear hiring manager",
             identityKey: "field-a",
-            memo: memo,
+            memo: initial.memo,
             relevanceFilter: filter)
 
         XCTAssertEqual(resolution.value, "Deployment Pipeline")
-        XCTAssertEqual(resolution.memo, memo)
+        XCTAssertEqual(resolution.memo, initial.memo)
+
+        now = now.addingTimeInterval(CotypingClipboardRelevanceFilter.staleThresholdSeconds + 1)
+        let expired = CotypingClipboardPrefaceResolver.resolve(
+            rawClipboard: "Deployment Pipeline",
+            pasteboardChangeCount: 2,
+            precedingText: "Dear hiring manager",
+            identityKey: "field-a",
+            memo: initial.memo,
+            relevanceFilter: filter)
+        XCTAssertNil(expired.value)
+        XCTAssertNil(expired.memo)
     }
 }
 

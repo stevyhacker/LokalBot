@@ -305,7 +305,7 @@ final class WordAttributionTests: XCTestCase {
             url: url, duration: 10, diarization: twoTurns, source: .system,
             engine: engine, language: nil, prompt: nil, prepareAligner: { try aligner.fetch() })
 
-        XCTAssertEqual(aligner.count, 1)
+        XCTAssertEqual(aligner.count, 0)
         XCTAssertEqual(engine.calls.wordAttribution, 1)
         XCTAssertEqual(engine.calls.regions, 4)
         XCTAssertEqual(engine.calls.regionLanguages, Array(repeating: "hr", count: 4))

@@ -135,7 +135,7 @@ final class AppStateFanOutTests: XCTestCase {
         let relayObserver = roles.readinessChanges.sink { relayed += 1 }
 
         downloads.download(url: "https://models.example.test/think.gguf", fileName: "think.gguf",
-                           id: "think", storage: storage)
+                           id: "think", expectedSHA256: String(repeating: "a", count: 64), storage: storage)
         let deadline = Date().addingTimeInterval(5)
         while roles.downloadProgress["think"] != Double(ticks) / 100, Date() < deadline {
             try await Task.sleep(for: .milliseconds(5))

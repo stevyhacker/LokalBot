@@ -63,7 +63,9 @@ impl HostStore {
             std::fs::create_dir_all(parent)?;
         }
         let db = Connection::open(path)?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")?;
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;",
+        )?;
         db.execute_batch(SCHEMA)?;
         Ok(Self { db })
     }

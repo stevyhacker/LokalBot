@@ -47,6 +47,7 @@ pub trait CaptureHost {
 fn is_excluded(source: &FrontApp, excluded: &[String]) -> bool {
     policy::is_excluded(&source.app_name, &source.app_id, excluded)
         || crate::privacy::is_password_manager(&source.app_name, &source.app_id)
+        || crate::privacy::is_private_window(&source.title)
 }
 
 fn is_terminal(source: &FrontApp, snapshot: &FocusSnapshot) -> bool {
@@ -95,6 +96,10 @@ pub fn capture_with(host: &mut dyn CaptureHost, excluded: &[String]) -> Selectio
     };
     if snapshot.secure {
         result.issue = Some(SelectionIssue::SecureField);
+        return result;
+    }
+    if crate::privacy::is_private_window(&snapshot.front.title) {
+        result.issue = Some(SelectionIssue::ExcludedApp);
         return result;
     }
     if snapshot.identity.as_deref().is_some_and(|k| !k.is_empty()) {
@@ -591,6 +596,22 @@ mod tests {
         let result = capture_with(&mut host, &[]);
         assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
         assert!(host.calls.is_empty());
+
+        let mut private = app("Firefox");
+        private.title = "Bank — Private Browsing".into();
+        let mut host = Fake::new(&private, Some("a"));
+        let result = capture_with(&mut host, &[]);
+        assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
+        assert!(host.calls.is_empty());
+
+        let front = app("Google Chrome");
+        let mut host = Fake::new(&front, Some("a"));
+        let mut incognito_front = front.clone();
+        incognito_front.title = "New Tab - Incognito".into();
+        host.focus = FocusRead::Snapshot(field(&incognito_front, Some("a")));
+        let result = capture_with(&mut host, &[]);
+        assert_eq!(result.issue, Some(SelectionIssue::ExcludedApp));
+        assert_eq!(host.calls, ["focus"]);
     }
 
     #[test]

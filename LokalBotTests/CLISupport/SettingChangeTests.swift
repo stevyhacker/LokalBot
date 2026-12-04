@@ -47,7 +47,12 @@ final class SettingChangeTests: XCTestCase {
         XCTAssertEqual(try spec("requireCalendarForBrowser").classify(from: true, to: false), .widening)
         XCTAssertEqual(try spec("requireCalendarForBrowser").classify(from: false, to: true), .narrowing)
         XCTAssertEqual(try spec("autoRecordMode").classify(from: "Ask via notification", to: "Record automatically"), .widening)
+        XCTAssertEqual(try spec("autoRecordMode").classify(from: "Never auto-record", to: "Ask via notification"), .widening)
         XCTAssertEqual(try spec("autoRecordMode").classify(from: "Record automatically", to: "Never auto-record"), .narrowing)
+        XCTAssertEqual(try spec("liveRadarPanelHiddenFromCapture").classify(from: true, to: false), .widening)
+        XCTAssertEqual(try spec("liveRadarPanelHiddenFromCapture").classify(from: false, to: true), .narrowing)
+        XCTAssertEqual(try spec("ollamaBaseURL").classify(from: "", to: "http://127.0.0.1:11434"), .widening)
+        XCTAssertEqual(try spec("ollamaBaseURL").classify(from: "http://127.0.0.1:11434", to: ""), .narrowing)
         XCTAssertEqual(try spec("screenContextCaptureMode").classify(from: "Activity only", to: "Text context"), .widening)
         XCTAssertEqual(try spec("screenContextCaptureMode").classify(from: "Text + visual context", to: "Text context"), .narrowing)
         XCTAssertEqual(try spec("excludedApps").classify(from: "1Password, Bitwarden", to: "1Password, Bitwarden, Slack"), .narrowing)
@@ -62,7 +67,7 @@ final class SettingChangeTests: XCTestCase {
         XCTAssertEqual(try spec("openRouterDataPolicy").classify(from: "accountPolicy", to: "privateOnly"), .narrowing)
         XCTAssertEqual(try spec("modelDownloadSource").classify(from: "huggingFace", to: "hfMirror"), .widening)
         XCTAssertEqual(try spec("modelDownloadSource").classify(from: "hfMirror", to: "modelScope"), .widening)
-        XCTAssertEqual(try spec("modelDownloadSource").classify(from: "modelScope", to: "hfMirror"), .narrowing)
+        XCTAssertEqual(try spec("modelDownloadSource").classify(from: "modelScope", to: "hfMirror"), .widening)
         XCTAssertEqual(try spec("modelDownloadSource").classify(from: "hfMirror", to: "huggingFace"), .narrowing)
     }
 
@@ -73,17 +78,21 @@ final class SettingChangeTests: XCTestCase {
             switch (spec.key, spec.kind) {
             case ("retentionDays", _), ("keepOCRTextForever", _):
                 continue
-            case ("requireCalendarForBrowser", _): narrowed = true
+            case ("requireCalendarForBrowser", _), ("liveRadarPanelHiddenFromCapture", _): narrowed = true
             case ("autoRecordMode", _): narrowed = "Never auto-record"
             case ("screenContextCaptureMode", _): narrowed = "Activity only"
             case ("openRouterDataPolicy", _): narrowed = "privateOnly"
             case ("modelDownloadSource", _): narrowed = "huggingFace"
             case ("companionHistory", _): narrowed = 30
+            case ("summarizerBackend", _): narrowed = "Built-in (no setup)"
+            case ("transcriptionModel", _): narrowed = "apple-speech"
+            case ("cotypingBackend", _): narrowed = "onDevice"
+            case ("dictationIntent", _): narrowed = "Transcribe"
             case (_, .bool): narrowed = false
             case (_, .text(.commaSeparated)):
                 narrowed = .string((defaults[spec.key]?.stringValue ?? "") + ", Example App")
             case (_, .text): narrowed = ""
-            case (_, .textList): narrowed = []
+            case (_, .textList), (_, .choiceList): narrowed = []
             default:
                 XCTFail("\(spec.key) has no narrowing rule")
                 continue

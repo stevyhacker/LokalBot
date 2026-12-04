@@ -935,7 +935,9 @@ fn read_accessibility(
         TextRead::Read(snapshot) => Ok(Some(snapshot)),
         TextRead::Unavailable(reason) => {
             log::debug!("accessibility unavailable: {reason}");
-            Ok(None)
+            Err(CaptureError::Skipped(Skip::Note(format!(
+                "accessibility unavailable ({reason})"
+            ))))
         }
         TextRead::Changed(reason) => Err(CaptureError::Skipped(Skip::Note(format!(
             "the window kept changing ({reason})"

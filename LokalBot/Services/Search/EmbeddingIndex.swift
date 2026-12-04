@@ -212,19 +212,33 @@ final class EmbeddingIndex {
         _ texts: [String], _ prefix: String, _ priority: InferencePriority
     ) async throws -> [[Float]]
     private let embedder: Embedder
+    private let shouldDeferBackgroundWork: () -> Bool
     private let requestGate = EmbeddingRequestGate()
 
     static let unavailableEmbedder: Embedder = { _, _, _ in
         throw TextEngineError.unavailable("The embedding model is not available.")
     }
 
+    static func defaultShouldDeferBackgroundWork() -> Bool {
+        let info = ProcessInfo.processInfo
+        if info.isLowPowerModeEnabled { return true }
+        switch info.thermalState {
+        case .serious, .critical: return true
+        default: return false
+        }
+    }
+
     private let databaseURL: URL
 
     init(databaseURL: URL, storage: StorageManager, embedder: Embedder? = nil,
-         screenBackfillSchedule: ScreenBackfillSchedule = .standard) {
+         screenBackfillSchedule: ScreenBackfillSchedule = .standard,
+         shouldDeferBackgroundWork: (() -> Bool)? = nil) {
         self.databaseURL = databaseURL
         self.storage = storage
         self.screenBackfillSchedule = screenBackfillSchedule
+        self.shouldDeferBackgroundWork = shouldDeferBackgroundWork ?? {
+            embedder == nil ? Self.defaultShouldDeferBackgroundWork() : false
+        }
         self.embedder = embedder ?? { texts, prefix, priority in
             try await Self.embed(texts, prefix: prefix, priority: priority, storage: storage)
         }
@@ -687,6 +701,7 @@ final class EmbeddingIndex {
     private enum ScreenReindexOutcome {
         case finished
         case cancelled
+        case deferred
         case failed(Error)
     }
 
@@ -699,6 +714,8 @@ final class EmbeddingIndex {
             screenReindexFailures = 0
         case .cancelled:
             break
+        case .deferred:
+            scheduleScreenTextReindex(after: screenBackfillSchedule.firstRetryDelay)
         case .failed(let error):
             screenReindexFailures += 1
             let delay = screenBackfillSchedule.retryDelay(afterFailures: screenReindexFailures)
@@ -720,6 +737,7 @@ final class EmbeddingIndex {
                 """) else { return .finished }
 
         while !Task.isCancelled {
+            if shouldDeferBackgroundWork() { return .deferred }
             let batch: [ScreenDocument] = database.query("""
                 SELECT CAST(ocr.snapshot_id AS INTEGER), CAST(ocr.ts AS REAL),
                        ocr.app, ocr.text

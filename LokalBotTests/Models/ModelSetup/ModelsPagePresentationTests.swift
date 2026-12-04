@@ -303,7 +303,7 @@ final class ModelsPagePresentationTests: XCTestCase {
     func testSkippedAppsAndSitesAreCounted() {
         XCTAssertEqual(ExclusionRuleCount.count("", ""), 0)
         XCTAssertEqual(ExclusionRuleCount.count("Terminal, iTerm, ", " example.com"), 3)
-        XCTAssertEqual(ExclusionRuleCount.count(AppSettings().cotypingExcludedApps), 6)
+        XCTAssertEqual(ExclusionRuleCount.count(AppSettings().cotypingExcludedApps), 14)
     }
 
     func testRenamedSettingsAreFoundByTheirOldAndNewNames() {

@@ -31,6 +31,13 @@ public enum DeviceIdentity {
         return id
     }
 
+    public static func reset() {
+        for account in [keyAccount, idAccount] {
+            let status = SecItemDelete(baseQuery(account) as CFDictionary)
+            _ = status
+        }
+    }
+
     private static func baseQuery(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service,

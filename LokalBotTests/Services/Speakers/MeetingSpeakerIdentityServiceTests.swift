@@ -326,6 +326,22 @@ import XCTest
         XCTAssertEqual(remaining.first?.contributions.count, 2, "Confirming the suggested person adds this meeting to their profile")
     }
 
+    func testRememberSpeakerVoicesOffDisablesMatchingAndSamplePersistence() async throws {
+        let (first, audio, transcript, turns, samples) = try microphoneFixture()
+        let initial = await service.process(transcript: transcript, meeting: first, turns: turns, samples: samples, audioURL: audio)
+        _ = try await service.choose(.init(label: "local 1", name: "Stevan", action: .confirmUser), meeting: first, transcript: initial)
+        let enrolledProfiles = try await service.profiles()
+        XCTAssertEqual(enrolledProfiles.count, 1)
+
+        settings.rememberSpeakerVoices = false
+        let (second, nextAudio, nextTranscript, nextTurns, nextSamples) = try microphoneFixture()
+        _ = await service.process(transcript: nextTranscript, meeting: second, turns: nextTurns, samples: nextSamples, audioURL: nextAudio)
+        let disabledState = try await service.state(for: second)
+        XCTAssertTrue(disabledState.voiceSamples.isEmpty)
+        XCTAssertTrue(disabledState.suggestions["local 1"]?.isEmpty ?? true)
+        XCTAssertNil(disabledState.assignments.first { $0.label == "local 1" }?.name)
+    }
+
     func testUndoingAnAutomaticNameKeepsItOffAfterReprocessing() async throws {
         let (first, firstAudio, firstTranscript, firstTurns, firstSamples) = try fixture()
         let initial = await service.process(transcript: firstTranscript, meeting: first, turns: firstTurns, samples: firstSamples, audioURL: firstAudio)

@@ -61,11 +61,8 @@ struct ModelCatalog {
         }
 
         var expectedSizeBytes: Int64? {
-            if let sizeBytes, sizeBytes > 0 { return sizeBytes }
-            guard expectedSHA256 != nil, sizeGB > 0, sizeGB.isFinite else { return nil }
-            let recovered = (sizeGB * 1_000_000_000).rounded()
-            guard recovered > 0, recovered <= Double(Int64.max) else { return nil }
-            return Int64(recovered)
+            guard let sizeBytes, sizeBytes > 0 else { return nil }
+            return sizeBytes
         }
 
         private static func normalizedSHA256(_ candidate: String?) -> String? {
@@ -275,7 +272,7 @@ struct ModelCatalog {
               url: "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/d997c805aafe035a8024f961c6e1afd6b30d79a5/gemma-4-12b-it-Q4_K_M.gguf",
               sha256: "43fec98c5102b1c446b4ddd0a9439f1db3a2e1f2e0b8cd143ce1ea619a9403d6",
               sizeBytes: 7_121_860_000,
-              sizeGB: 7.5, blurb: "Multimodal-family summary option for screenshot/slide workflows.",
+              sizeGB: 7.12, blurb: "Multimodal-family summary option for screenshot/slide workflows.",
               disablesThinking: false,
               visionProjector: VisionProjector(
                   id: "gemma4-12b-mmproj",

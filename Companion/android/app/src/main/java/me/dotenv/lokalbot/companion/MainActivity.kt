@@ -9,6 +9,7 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
 import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
@@ -44,6 +45,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        updateRecentsPrivacy(false)
         locked = savedInstanceState == null || savedInstanceState.getBoolean(KEY_LOCKED) ||
             awayTooLong(savedInstanceState.getLong(KEY_STOPPED_AT, NEVER))
         pairingLink = savedInstanceState?.getString(KEY_LINK) ?: pairingLinkFrom(intent)
@@ -71,7 +73,7 @@ class MainActivity : FragmentActivity() {
                             appLockEnabled = appLockEnabled,
                             appLockAvailable = canAuthenticate(),
                             onAppLockChange = { enable ->
-                                if (enable) authenticate { setAppLock(true) } else setAppLock(false)
+                                authenticate { setAppLock(enable) }
                             },
                             pairingLink = pairingLink,
                             onPairingLinkConsumed = { pairingLink = null },
@@ -121,11 +123,22 @@ class MainActivity : FragmentActivity() {
 
     private fun appLockIs(enabled: Boolean) {
         appLockEnabled = enabled
-        keepOutOfRecents(enabled)
+        updateRecentsPrivacy(enabled)
     }
 
+    private fun updateRecentsPrivacy(appLockEnabled: Boolean) {
+        keepOutOfRecents(appLockEnabled || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+    }
+
+    private fun authenticators(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BIOMETRIC_STRONG or DEVICE_CREDENTIAL
+        } else {
+            BIOMETRIC_WEAK or DEVICE_CREDENTIAL
+        }
+
     private fun canAuthenticate(): Boolean =
-        BiometricManager.from(this).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
+        BiometricManager.from(this).canAuthenticate(authenticators()) == BiometricManager.BIOMETRIC_SUCCESS
 
     private fun authenticate(onSuccess: () -> Unit) {
         val prompt = BiometricPrompt(
@@ -139,7 +152,7 @@ class MainActivity : FragmentActivity() {
             BiometricPrompt.PromptInfo.Builder()
                 .setTitle(getString(R.string.lock_prompt_title))
                 .setSubtitle(getString(R.string.lock_prompt_subtitle))
-                .setAllowedAuthenticators(AUTHENTICATORS)
+                .setAllowedAuthenticators(authenticators())
                 .build(),
         )
     }
@@ -157,7 +170,6 @@ class MainActivity : FragmentActivity() {
         const val KEY_STOPPED_AT = "stoppedAt"
         const val NEVER = -1L
         const val RELOCK_AFTER_MS = 30_000L
-        const val AUTHENTICATORS = BIOMETRIC_WEAK or DEVICE_CREDENTIAL
     }
 }
 

@@ -64,11 +64,11 @@ struct LibraryModelTests {
         let answer = "You agreed to cut onboarding to three steps [1]. " + String(repeating: "More. ", count: 60)
         let locked = QueuedAnswerBanner(question: "What did we decide?", answer: answer, appLockOn: true)
         #expect(locked.title == "Your computer answered")
-        #expect(locked.subtitle == "What did we decide?")
+        #expect(locked.subtitle.isEmpty)
         #expect(locked.body.isEmpty)
 
         let open = QueuedAnswerBanner(question: "What did we decide?", answer: answer, appLockOn: false)
-        #expect(open.subtitle == locked.subtitle)
+        #expect(open.subtitle == "What did we decide?")
         #expect(open.body.hasPrefix("You agreed to cut onboarding to three steps."))
         #expect(open.body.count == 180)
     }

@@ -138,13 +138,17 @@ final class SettingsUITests: XCTestCase {
                        "browser strict-mode toggle should be gated while calendar detection is off")
     }
 
-    func testRememberingSpeakersIsAlwaysOnWithoutMeetNaming() {
+    func testRememberingSpeakersHasToggleWithoutMeetNaming() {
         UITestHarness.clickSidebar("sidebar.settings", in: app)
         UITestHarness.selectSettingsCategory("Meetings", in: app)
+        let toggle = UITestHarness.toggle("Remember speaker voices", in: app)
+        UITestHarness.scrollTo(toggle, in: app, within: app.scrollViews["settings.form"])
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        XCTAssertEqual(String(describing: toggle.value ?? ""), "1",
+                       "Remembering speaker voices starts on and can be turned off")
         let manage = app.buttons["Manage remembered people…"]
         UITestHarness.scrollTo(manage, in: app)
         XCTAssertTrue(manage.waitForExistence(timeout: 6))
-        XCTAssertFalse(app.switches["settings.rememberSpeakers"].exists, "Remembering speakers has no off switch")
         XCTAssertFalse(app.switches["settings.speakerVisuals"].exists, "Meet speaker naming was removed")
         manage.click()
         XCTAssertTrue(UITestHarness.staticText(containing: "No remembered voices yet", in: app).waitForExistence(timeout: 4))

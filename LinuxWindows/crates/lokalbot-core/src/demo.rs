@@ -1936,6 +1936,8 @@ mod tests {
         assert!(settings.onboarding_completed);
         let defaults = crate::Settings {
             onboarding_completed: true,
+            cotyping_use_visible_context: false,
+            cotyping_use_window_text: false,
             ..crate::Settings::default()
         };
         assert_eq!(settings, defaults);

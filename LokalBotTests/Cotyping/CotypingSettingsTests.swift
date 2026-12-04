@@ -4,18 +4,18 @@ import XCTest
 
 final class CotypingSettingsTests: XCTestCase {
     func testChromiumEnhancedAccessibilityIsOnByDefault() throws {
-        XCTAssertTrue(AppSettings().cotypingChromiumEnhancedAccessibility)
+        XCTAssertFalse(AppSettings().cotypingChromiumEnhancedAccessibility)
         var saved = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any])
         saved["cotypingChromiumEnhancedAccessibility"] = nil
         let settings = try JSONDecoder().decode(
             AppSettings.self, from: JSONSerialization.data(withJSONObject: saved))
-        XCTAssertTrue(settings.cotypingChromiumEnhancedAccessibility)
+        XCTAssertFalse(settings.cotypingChromiumEnhancedAccessibility)
 
-        var off = AppSettings()
-        off.cotypingChromiumEnhancedAccessibility = false
-        let reloaded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(off))
-        XCTAssertFalse(reloaded.cotypingChromiumEnhancedAccessibility)
+        var on = AppSettings()
+        on.cotypingChromiumEnhancedAccessibility = true
+        let reloaded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(on))
+        XCTAssertTrue(reloaded.cotypingChromiumEnhancedAccessibility)
     }
 
     func testOnlyATimeoutLeavesEnhancedAccessibilityUnasked() {

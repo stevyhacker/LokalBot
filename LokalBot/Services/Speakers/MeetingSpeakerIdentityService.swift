@@ -118,7 +118,7 @@ final class MeetingSpeakerIdentityService: ObservableObject {
             let audioRevision = try await Task.detached(priority: .utility) { try Self.recordingRevision(folder: folder, fallback: audioURL) }.value
             let usableTurns = timeline(transcript)
             var evidenceRevision = try await store.state(meeting: meeting).evidenceRevision
-            var remembered = !meeting.isSample
+            var remembered = !meeting.isSample && settings().rememberSpeakerVoices
             var database = remembered ? try await store.profiles() : SpeakerVoiceProfileDatabase()
             let microphoneSelection = remembered
                 ? await SpeakerMicrophoneEvidence.select(samples: samples, transcript: transcript, turns: turns, folder: folder)
@@ -309,7 +309,8 @@ final class MeetingSpeakerIdentityService: ObservableObject {
         }
         if choice.action == .resume {
             let acousticTurns = current.acousticTimeline ?? []
-            let profiles = meeting.isSample ? [] : try await store.profiles().profiles
+            let profiles = (meeting.isSample || !settings().rememberSpeakerVoices)
+                ? [] : try await store.profiles().profiles
             let candidates = SpeakerVoiceMatcher.matches(samples: SpeakerVoiceMatcher.eligible(current.voiceSamples, turns: acousticTurns, speaker: label), profiles: profiles)
             current.suggestions[label] = SpeakerIdentityResolver.apply(candidates: candidates, to: &assignment, profiles: profiles)
         }
@@ -328,7 +329,8 @@ final class MeetingSpeakerIdentityService: ObservableObject {
         rememberState(committed)
         unverifiedProcessing.remove(meeting.id)
         notice = nil
-        if choice.action == .assign || choice.action.confirmsIdentity, !meeting.isSample, let name = assignment.name {
+        if settings().rememberSpeakerVoices,
+           choice.action == .assign || choice.action.confirmsIdentity, !meeting.isSample, let name = assignment.name {
             let samples = SpeakerVoiceMatcher.eligible(committed.voiceSamples, turns: committed.timeline, speaker: label)
             if SpeakerVoiceMatcher.canEnroll(samples) {
                 do {
@@ -406,6 +408,7 @@ final class MeetingSpeakerIdentityService: ObservableObject {
     }
 
     func learnFromSavedMeetings(_ meetings: [Meeting], recentSince: Date, using access: SavedMeetings) async {
+        guard settings().rememberSpeakerVoices else { return }
         let candidates = meetings.filter {
             !$0.isSample && MeetingAudioFiles.transcribableURL(for: .system, in: $0.folderURL(in: storage)) != nil
         }

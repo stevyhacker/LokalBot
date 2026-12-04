@@ -69,10 +69,10 @@ struct ScreenMemoryAccessGate {
 
     var profile: ScreenMemoryAccessProfile {
         guard let data = try? Data(contentsOf: accessMarkerURL), !data.isEmpty else {
-            return .legacyUnscoped
+            return ScreenMemoryAccessProfile(scope: .today)
         }
         return (try? JSONDecoder().decode(ScreenMemoryAccessProfile.self, from: data))
-            ?? .safeDefault
+            ?? ScreenMemoryAccessProfile(scope: .today)
     }
 
     func isAuthorized() -> Bool {

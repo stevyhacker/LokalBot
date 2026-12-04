@@ -31,10 +31,43 @@ enum MainLLMRuntimePolicy {
 
 actor LlamaServer {
 
-    static let shared = LlamaServer(
-        role: .main, contextTokens: MainLLMRuntimePolicy.contextTokens,
-        extraArgs: MainLLMRuntimePolicy.serverExtraArguments,
-        runtimeAllowanceBytes: 3 * 1_073_741_824)
+    static let lowMemoryThresholdBytes: UInt64 = 16 * 1_073_741_824
+
+    struct MainRuntimeConfiguration: Equatable {
+        let contextTokens: Int
+        let extraArgs: [String]
+        let runtimeAllowanceBytes: Int64
+    }
+
+    static func mainRuntimeConfiguration(
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> MainRuntimeConfiguration {
+        if physicalMemoryBytes < lowMemoryThresholdBytes {
+            return MainRuntimeConfiguration(
+                contextTokens: 16_384,
+                extraArgs: [
+                    "--parallel", "1",
+                    "--kv-unified",
+                    "--ubatch-size", "1024",
+                    "--cache-ram", "512",
+                    "--reasoning", "auto",
+                ],
+                runtimeAllowanceBytes: 1_536 * 1_048_576)
+        }
+        return MainRuntimeConfiguration(
+            contextTokens: MainLLMRuntimePolicy.contextTokens,
+            extraArgs: MainLLMRuntimePolicy.serverExtraArguments,
+            runtimeAllowanceBytes: 3 * 1_073_741_824)
+    }
+
+    static let shared: LlamaServer = {
+        let config = mainRuntimeConfiguration()
+        return LlamaServer(
+            role: .main,
+            contextTokens: config.contextTokens,
+            extraArgs: config.extraArgs,
+            runtimeAllowanceBytes: config.runtimeAllowanceBytes)
+    }()
     static let embedder = LlamaServer(role: .embedder, contextTokens: 2_048,
                                       extraArgs: ["--embeddings", "-b", "2048", "-ub", "2048",
                                                   "--parallel", "1"],

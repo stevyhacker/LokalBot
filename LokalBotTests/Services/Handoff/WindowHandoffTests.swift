@@ -139,6 +139,18 @@ final class WindowHandoffCaptureTests: XCTestCase {
         XCTAssertEqual(recognized, 0)
     }
 
+    func testOCRSecretDropsScreenshotEvenWhenShorterThanAXText() async {
+        let thinAX = "Quarterly roadmap review checklist for Q4 release signoff"
+        let capture = await WindowHandoffCapturer.capture(
+            excludedApps: [], excludedDomains: [],
+            dependencies: dependencies(snapshot(text: thinAX), ocr: "API_KEY=supersecretvalue123"))
+
+        XCTAssertNil(capture.screenshot)
+        XCTAssertGreaterThan(capture.redactions, 0)
+        XCTAssertFalse(capture.text.contains("supersecretvalue123"))
+        XCTAssertFalse(capture.textFromScreenshot)
+    }
+
     func testDocumentTextKeepsTextRolesWhetherOrNotTheyAreScrolledIntoView() {
         XCTAssertEqual(ScreenDocumentTextPolicy.text(role: "AXStaticText", hidden: false, value: "Below the fold"),
                        ["Below the fold"])

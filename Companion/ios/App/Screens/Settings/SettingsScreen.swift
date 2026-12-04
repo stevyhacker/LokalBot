@@ -105,7 +105,14 @@ struct SettingsScreen: View {
                 LabeledContent("Waiting to send", value: "\(session.status.pendingOps) change\(session.status.pendingOps == 1 ? "" : "s")")
             }
             Button {
-                Task { await session.syncNow() }
+                Task {
+                    await session.syncNow()
+                    if case .localNetworkDenied = await MacDiscovery().discover(browseSeconds: 1) {
+                        localNetworkDenied = true
+                    } else {
+                        localNetworkDenied = false
+                    }
+                }
             } label: {
                 HStack {
                     Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
@@ -126,9 +133,6 @@ struct SettingsScreen: View {
             Text("Paired Computer")
         } footer: {
             Text("Syncs on the same Wi-Fi, or from anywhere when both devices are on Tailscale. Your computer needs to be awake with sharing on.")
-        }
-        .task {
-            if case .localNetworkDenied = await MacDiscovery().discover(browseSeconds: 1) { localNetworkDenied = true }
         }
     }
 

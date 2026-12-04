@@ -174,15 +174,29 @@ impl SettingSpec {
         match self.key {
             "requireCalendarForBrowser" => return *new == json!(false),
             "retentionDays" | "keepOCRTextForever" => return true,
-            "autoRecordMode" => return self.choice_stored("automatic").as_ref() == Some(new),
+            "autoRecordMode" => return self.choice_rank(Some(new)) < self.choice_rank(old),
             "screenContextCaptureMode" => {
                 return self.choice_rank(Some(new)) > self.choice_rank(old);
             }
             "openRouterDataPolicy" => {
                 return self.choice_stored("accountPolicy").as_ref() == Some(new);
             }
-            "modelDownloadSource" => return self.choice_rank(Some(new)) > self.choice_rank(old),
+            "modelDownloadSource" => {
+                return self.choice_stored("huggingFace").as_ref() != Some(new);
+            }
             "companionHistory" => return self.choice_rank(Some(new)) > self.choice_rank(old),
+            "summarizerBackend" => {
+                return self.choice_stored("builtIn").as_ref() != Some(new);
+            }
+            "transcriptionModel" => {
+                return self.choice_stored("remoteServer").as_ref() == Some(new);
+            }
+            "cotypingBackend" => {
+                return self.choice_stored("onDevice").as_ref() != Some(new);
+            }
+            "dictationIntent" => {
+                return self.choice_stored("compose").as_ref() == Some(new);
+            }
             _ => {}
         }
         match self.kind {
@@ -192,8 +206,10 @@ impl SettingSpec {
                 let after = list_entries(new.as_str().unwrap_or(""));
                 !before.is_subset(&after)
             }
-            SettingKind::Text(TextFormat::Path) => !new.as_str().unwrap_or("").is_empty(),
-            SettingKind::TextList => {
+            SettingKind::Text(TextFormat::Path | TextFormat::Url | TextFormat::Plain) => {
+                !new.as_str().unwrap_or("").trim().is_empty()
+            }
+            SettingKind::TextList | SettingKind::ChoiceList(_) => {
                 let before = lowered_strings(old);
                 let after = lowered_strings(Some(new));
                 !after.is_subset(&before)
@@ -968,7 +984,23 @@ mod tests {
                 json!("modelScope"),
                 json!("hfMirror")
             ),
-            Narrowing
+            Widening
+        );
+        assert_eq!(
+            class(
+                "autoRecordMode",
+                json!("Never auto-record"),
+                json!("Ask via notification")
+            ),
+            Widening
+        );
+        assert_eq!(
+            class(
+                "ollamaBaseURL",
+                json!("http://localhost:11434"),
+                json!("http://127.0.0.1:9999")
+            ),
+            Widening
         );
         assert_eq!(
             class(
@@ -1006,13 +1038,17 @@ mod tests {
                 ("openRouterDataPolicy", _) => json!("privateOnly"),
                 ("modelDownloadSource", _) => json!("huggingFace"),
                 ("companionHistory", _) => json!(30),
+                ("summarizerBackend", _) => json!("Built-in (no setup)"),
+                ("transcriptionModel", _) => json!("qwen3-asr-0.6b"),
+                ("cotypingBackend", _) => json!("onDevice"),
+                ("dictationIntent", _) => json!("Transcribe"),
                 (_, SettingKind::Bool) => json!(false),
                 (_, SettingKind::Text(TextFormat::CommaSeparated)) => json!(format!(
                     "{}, Example App",
                     defaults[spec.key].as_str().unwrap_or("")
                 )),
                 (_, SettingKind::Text(_)) => json!(""),
-                (_, SettingKind::TextList) => json!([]),
+                (_, SettingKind::TextList | SettingKind::ChoiceList(_)) => json!([]),
                 _ => panic!("{} has no narrowing rule", spec.key),
             };
             let change = spec.classify(defaults.get(spec.key), &narrowed);

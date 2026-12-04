@@ -319,7 +319,7 @@ final class ModelRoles: ObservableObject {
         onReadinessChanged()
     }
 
-    func startCoreModelDownloads(includeAutocomplete: Bool = true) {
+    func startCoreModelDownloads(includeAutocomplete: Bool = false) {
         let settings = settings()
         var ids = includeAutocomplete && settings.cotypingBackend == .onDevice
             ? [settings.cotypingBuiltInModelID] : []

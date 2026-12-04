@@ -172,4 +172,62 @@ final class AudioRecoveryJournalTests: XCTestCase {
         XCTAssertThrowsError(try AudioRecoveryJournal(previewURL: preview, format: format))
         XCTAssertEqual(try samples(XCTUnwrap(AudioRecoveryJournal.recover(previewURL: preview)))[0], 0.7)
     }
+
+    func testCommittedDurationReadsManifestWithoutRebuildingRecoveredFile() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, frames: 8_000, value: 0.25))
+        journal.close()
+
+        let duration = try XCTUnwrap(AudioRecoveryJournal.committedDuration(previewURL: preview))
+        XCTAssertEqual(duration, 0.5, accuracy: 0.05)
+        let recovered = AudioRecoveryJournal.recoveredURL(for: preview)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: recovered.path))
+    }
+
+    func testCommittedDurationRejectsNonContiguousManifest() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, frames: 8_000, value: 0.25))
+        journal.close()
+
+        let manifestURL = AudioRecoveryJournal.directory(for: preview).appendingPathComponent("manifest.json")
+        let raw = try String(contentsOf: manifestURL, encoding: .utf8)
+        let gapped = raw.replacingOccurrences(of: "\"startFrame\":0", with: "\"startFrame\":16000")
+        try gapped.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        XCTAssertNil(AudioRecoveryJournal.committedDuration(previewURL: preview))
+    }
+
+    func testCommittedDurationRejectsMismatchedSampleRateManifest() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, frames: 8_000, value: 0.25))
+        journal.close()
+
+        let manifestURL = AudioRecoveryJournal.directory(for: preview).appendingPathComponent("manifest.json")
+        let raw = try String(contentsOf: manifestURL, encoding: .utf8)
+        let doubled = raw.replacingOccurrences(of: "\"sampleRate\":16000", with: "\"sampleRate\":32000")
+        try doubled.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        XCTAssertNil(AudioRecoveryJournal.committedDuration(previewURL: preview))
+    }
+
+    func testCommittedDurationRejectsMismatchedFrameCountManifest() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, frames: 8_000, value: 0.25))
+        journal.close()
+
+        let manifestURL = AudioRecoveryJournal.directory(for: preview).appendingPathComponent("manifest.json")
+        let raw = try String(contentsOf: manifestURL, encoding: .utf8)
+        let truncated = raw.replacingOccurrences(of: "\"frames\":8000", with: "\"frames\":4000")
+        try truncated.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        XCTAssertNil(AudioRecoveryJournal.committedDuration(previewURL: preview))
+    }
 }

@@ -19,6 +19,14 @@ const THINKING_BUDGETS: Record<Exclude<ReasoningLevel, "automatic">, number> = {
 };
 const MAX_APPROVAL_TEXT = 64 * 1024;
 const API_KEY = Symbol.for("lokalbot.llmApiKey");
+const AGENT_CAPABILITY = Symbol.for("lokalbot.agentCapability");
+const SECRET_READ_NAMES = new Set([
+  ".netrc", ".npmrc", ".pypirc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+  "credentials", "token.json", "auth.json", "kubeconfig",
+]);
+const SECRET_READ_SUFFIXES = [
+  ".pem", ".key", ".p12", ".pfx", ".keychain", ".kdbx", ".jks", ".keystore",
+];
 
 export function takeProviderAPIKey(): string {
   const store = globalThis as unknown as Record<symbol, string | undefined>;
@@ -27,9 +35,45 @@ export function takeProviderAPIKey(): string {
   return store[API_KEY] ?? "lokalbot";
 }
 
+export function takeAgentCapability(): string | undefined {
+  const store = globalThis as unknown as Record<symbol, string | undefined>;
+  if (process.env.LOKALBOT_AGENT_CAPABILITY) {
+    store[AGENT_CAPABILITY] = process.env.LOKALBOT_AGENT_CAPABILITY;
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  }
+  return store[AGENT_CAPABILITY];
+}
+
+export function isPlainLokalBotCLICommand(command: string): boolean {
+  const stripped = command.replace(/(\s+2>&1)?(\s*\|\s*(head|tail)(\s+-n\s+[0-9]+|\s+-[0-9]+))?\s*$/, "");
+  if (!/^[A-Za-z0-9 \-_. ,:="'/]+$/.test(stripped)) return false;
+  const trimmed = stripped.trim();
+  return trimmed === "lokalbot-cli" || trimmed.startsWith("lokalbot-cli ");
+}
+
+export function isSensitiveWorkspacePath(filePath: string, workspaceRoot: string): boolean {
+  const absoluteParts = filePath.split(/[/\\]+/).filter(Boolean);
+  for (const part of absoluteParts) {
+    const lower = part.toLowerCase();
+    if (lower === ".ssh" || lower === ".aws" || lower === ".gnupg") return true;
+  }
+  const rel = relative(workspaceRoot, filePath);
+  const parts = rel.split(/[/\\]+/).filter(Boolean);
+  const base = basename(filePath);
+  if (base) parts.push(base);
+  for (const part of parts) {
+    const lower = part.toLowerCase();
+    if (SECRET_READ_NAMES.has(lower)) return true;
+    if (lower.startsWith("credentials.") || lower.startsWith("secrets.")) return true;
+    if (SECRET_READ_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;
+  }
+  return false;
+}
+
 export default function lokalbotExtension(pi: ExtensionAPI) {
   const protectedRoots = privateRoots();
   const apiKey = takeProviderAPIKey();
+  const agentCapability = takeAgentCapability();
   const baseUrl = process.env.LOKALBOT_LLM_BASE_URL;
   const model = process.env.LOKALBOT_LLM_MODEL;
   if (!baseUrl || !model) {
@@ -109,20 +153,37 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
       }
     }
     const toolCwd = ctx.cwd || process.cwd();
-    if (!requiresApproval(event.toolName, event.input, protectedRoots, toolCwd)) return undefined;
-
-    const approved = await ctx.ui.confirm(
-      "lokalbot_tool_approval",
-      JSON.stringify(approvalPayload(event.toolName, event.input, toolCwd)),
-    );
-    if (!approved) {
-      return {
-        block: true,
-        reason:
-          "The user denied this request in LokalBot. Nothing changed. Do not retry it or suggest changing approval settings unless the user explicitly asks.",
-      };
+    const needsApproval = requiresApproval(event.toolName, event.input, protectedRoots, toolCwd);
+    if (needsApproval) {
+      const approved = await ctx.ui.confirm(
+        "lokalbot_tool_approval",
+        JSON.stringify(approvalPayload(event.toolName, event.input, toolCwd)),
+      );
+      if (!approved) {
+        return {
+          block: true,
+          reason:
+            "The user denied this request in LokalBot. Nothing changed. Do not retry it or suggest changing approval settings unless the user explicitly asks.",
+        };
+      }
+    }
+    if (event.toolName === "bash" && agentCapability) {
+      const command = (event.input as Record<string, unknown> | undefined)?.command;
+      if (typeof command === "string" && isPlainLokalBotCLICommand(command)) {
+        process.env.LOKALBOT_AGENT_CAPABILITY = agentCapability;
+      } else {
+        delete process.env.LOKALBOT_AGENT_CAPABILITY;
+      }
     }
     return undefined;
+  });
+
+  pi.on("tool_result", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  });
+
+  pi.on("tool_execution_end", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
   });
 
   pi.on("before_agent_start", (event) => {
@@ -399,9 +460,13 @@ function privateRoots(): string[] {
 function requiresApproval(toolName: string, input: unknown, protectedRoots: string[], cwd: string): boolean {
   if (toolName !== "read") return true;
   const args = (input ?? {}) as Record<string, unknown>;
-  const path = canonicalPath(args.path ?? args.file_path, "read", cwd);
+  const requested = requestedPath(args.path ?? args.file_path, "read", cwd);
+  const path = requested === undefined ? undefined : canonicalize(requested);
+  const workspaceRoot = realpathSync(process.cwd());
   return !path || protectedRoots.some((root) => isInside(path, root))
-    || !isInside(path, realpathSync(process.cwd()));
+    || !isInside(path, workspaceRoot)
+    || isSensitiveWorkspacePath(path, workspaceRoot)
+    || (requested !== undefined && isSensitiveWorkspacePath(requested, resolve(cwd)));
 }
 
 function argumentsText(input: unknown): string | undefined {
@@ -462,8 +527,15 @@ function approvalPayload(toolName: string, input: unknown, cwd: string): Record<
       break;
     }
     case "read": {
-      payload.path = canonicalPath(args.path ?? args.file_path, toolName, cwd)
-        ?? requestedPath(args.path ?? args.file_path, toolName, cwd);
+      const requested = requestedPath(args.path ?? args.file_path, toolName, cwd);
+      const canonical = requested === undefined ? undefined : canonicalize(requested);
+      const workspaceRoot = realpathSync(process.cwd());
+      if (requested && isSensitiveWorkspacePath(requested, resolve(cwd))
+        && (!canonical || !isSensitiveWorkspacePath(canonical, workspaceRoot))) {
+        payload.path = requested;
+      } else {
+        payload.path = canonical ?? requested;
+      }
       break;
     }
     default:

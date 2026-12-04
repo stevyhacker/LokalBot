@@ -49,13 +49,13 @@ impl ApprovalMode {
                 "Outside reads, file changes, and shell commands will ask first."
             }
             ApprovalMode::ApproveReads => {
-                "The agent can read any file this account can access on this PC, including files outside the working folder, without showing each request. File changes and shell commands will still ask. This choice is remembered for future sessions."
+                "The agent can read files outside the working folder without showing each request. Reads targeting LokalBot’s private data, file changes, and shell commands still ask. This choice is remembered for future sessions."
             }
             ApprovalMode::ApproveReadsAndEdits => {
-                "The agent can read, create, overwrite, and edit ordinary files anywhere this account can access on this PC without showing each request. File-tool changes to LokalBot’s private data and runtime will still ask, as will shell commands. This choice is remembered for future sessions."
+                "The agent can read files and edit files inside the working folder without showing each request. File changes outside the working folder, reads or edits targeting LokalBot’s private data and runtime, and shell commands still ask. This choice is remembered for future sessions."
             }
             ApprovalMode::FullAccess => {
-                "The agent can read and change ordinary files anywhere, run shell commands, and use any other agent tool without asking. File-tool changes to LokalBot’s private data and runtime still ask. Shell commands and other tools may delete data, access secrets, change app files, or connect to the network. This choice is remembered for future sessions."
+                "The agent can read and change ordinary files, run shell commands, and use any other agent tool without asking. File-tool reads and edits targeting LokalBot’s private data and runtime still ask, while shell commands can access any file this account can reach. Resets to Ask before changes on the next launch."
             }
         }
     }
@@ -127,7 +127,9 @@ impl ApprovalPolicy {
         selected_workspace: &Path,
     ) -> Verdict {
         let tool = tool.to_lowercase();
-        if is_file_change(&tool) && is_protected(path, &self.protected_write_roots) {
+        if (tool == "read" || is_file_change(&tool))
+            && is_protected(path, &self.protected_write_roots)
+        {
             return Verdict::Ask;
         }
         if request_matches_selected_workspace(request_workspace, selected_workspace) {
@@ -137,12 +139,19 @@ impl ApprovalPolicy {
             match self.mode {
                 ApprovalMode::AskBeforeChanges => {}
                 ApprovalMode::ApproveReads => {
-                    if tool == "read" {
+                    if tool == "read"
+                        && !is_sensitive_workspace_path(path, Some(selected_workspace))
+                    {
                         return Verdict::Allow;
                     }
                 }
                 ApprovalMode::ApproveReadsAndEdits => {
-                    if tool == "read" || is_file_change(&tool) {
+                    if tool == "read"
+                        && !is_sensitive_workspace_path(path, Some(selected_workspace))
+                    {
+                        return Verdict::Allow;
+                    }
+                    if is_file_change(&tool) && is_inside_workspace(path, selected_workspace) {
                         return Verdict::Allow;
                     }
                 }
@@ -215,6 +224,64 @@ impl ApprovalPolicy {
         };
         same_path(&requested_root, &selected_root) && is_within(&file, &selected_root)
     }
+}
+
+pub fn is_sensitive_workspace_path(path: Option<&str>, workspace: Option<&Path>) -> bool {
+    let Some(raw) = path.filter(|p| !p.is_empty()) else {
+        return false;
+    };
+    let raw_path = Path::new(raw);
+    let requested = match workspace {
+        Some(base) if !raw_path.is_absolute() => base.join(raw_path),
+        _ => raw_path.to_path_buf(),
+    };
+    let canonical = canonical_path(&requested);
+    [Some(requested.as_path()), canonical.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(path_looks_sensitive)
+}
+
+fn path_looks_sensitive(path: &Path) -> bool {
+    let sensitive_dirs = [".ssh", ".aws", ".gnupg"];
+    let sensitive_names = [
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
+        "credentials",
+        "token.json",
+        "auth.json",
+        "kubeconfig",
+    ];
+    let sensitive_suffixes = [
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".keychain",
+        ".kdbx",
+        ".jks",
+        ".keystore",
+    ];
+    for component in path.components() {
+        let lower = component.as_os_str().to_string_lossy().to_lowercase();
+        if sensitive_dirs.contains(&lower.as_str()) {
+            return true;
+        }
+    }
+    let Some(base) = path.file_name().map(|n| n.to_string_lossy().to_lowercase()) else {
+        return false;
+    };
+    sensitive_names.contains(&base.as_str())
+        || base.starts_with("credentials.")
+        || base.starts_with("secrets.")
+        || sensitive_suffixes
+            .iter()
+            .any(|suffix| base.ends_with(suffix))
 }
 
 const LOOKUP_OPTIONS: [(&str, &[&str]); 4] = [
@@ -336,6 +403,19 @@ fn request_matches_selected_workspace(request_workspace: Option<&str>, selected:
 
 fn is_file_change(tool: &str) -> bool {
     tool == "write" || tool == "edit"
+}
+
+fn is_inside_workspace(path: Option<&str>, selected_workspace: &Path) -> bool {
+    let Some(path) = path else {
+        return false;
+    };
+    let (Some(selected_root), Some(file)) = (
+        canonical_path(selected_workspace),
+        canonical_path(Path::new(path)),
+    ) else {
+        return false;
+    };
+    is_within(&file, &selected_root)
 }
 
 fn is_protected(path: Option<&str>, roots: &[PathBuf]) -> bool {
@@ -507,9 +587,19 @@ mod tests {
         );
 
         policy.mode = ApprovalMode::ApproveReadsAndEdits;
+        let inside_file = s(&f.workspace.join("a.txt"));
+        assert_eq!(
+            policy.verdict("edit", Some(&inside_file), None, Some(&ws), &f.workspace),
+            Verdict::Allow
+        );
         assert_eq!(
             policy.verdict("edit", Some(&outside_file), None, Some(&ws), &f.workspace),
-            Verdict::Allow
+            Verdict::Ask
+        );
+        let protected_file = s(&f.protected.join("secret.db"));
+        assert_eq!(
+            policy.verdict("read", Some(&protected_file), None, Some(&ws), &f.workspace),
+            Verdict::Ask
         );
         assert_eq!(
             policy.verdict("bash", None, None, Some(&ws), &f.workspace),
@@ -948,6 +1038,36 @@ mod tests {
             ),
             Verdict::Allow
         );
+    }
+
+    #[test]
+    fn sensitive_workspace_reads_still_ask_in_read_modes() {
+        let f = fixture();
+        let ws = s(&f.workspace);
+        let key = s(&f.workspace.join("server.pem"));
+        let creds = s(&f.workspace.join("credentials.json"));
+        let env_file = s(&f.workspace.join(".env"));
+        for mode in [
+            ApprovalMode::ApproveReads,
+            ApprovalMode::ApproveReadsAndEdits,
+        ] {
+            let policy = ApprovalPolicy::new(mode, vec![f.protected.clone()]);
+            assert_eq!(
+                policy.verdict("read", Some(&key), None, Some(&ws), &f.workspace),
+                Verdict::Ask,
+                "{mode:?}"
+            );
+            assert_eq!(
+                policy.verdict("read", Some(&creds), None, Some(&ws), &f.workspace),
+                Verdict::Ask,
+                "{mode:?}"
+            );
+            assert_eq!(
+                policy.verdict("read", Some(&env_file), None, Some(&ws), &f.workspace),
+                Verdict::Allow,
+                "{mode:?}"
+            );
+        }
     }
 
     #[cfg(windows)]

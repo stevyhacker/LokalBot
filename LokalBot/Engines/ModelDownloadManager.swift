@@ -74,7 +74,29 @@ final class ModelDownloadManager: ObservableObject {
         configuration.httpMaximumConnectionsPerHost = ParallelRangeDownloader.defaultMaxConcurrentParts
         configuration.networkServiceType = .responsiveData
         configuration.httpShouldSetCookies = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: HTTPSRedirectGuard(), delegateQueue: nil)
+    }
+
+    nonisolated static func allowsRedirect(to url: URL?) -> Bool {
+        guard let destination = url,
+              destination.scheme?.lowercased() == "https",
+              !InferenceEndpointPolicy.isLoopback(destination),
+              !InferenceEndpointPolicy.isPrivateNetwork(destination) else {
+            return false
+        }
+        return true
+    }
+
+    private final class HTTPSRedirectGuard: NSObject, URLSessionTaskDelegate {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(ModelDownloadManager.allowsRedirect(to: request.url) ? request : nil)
+        }
     }
 
     func download(_ entry: ModelCatalog.Entry, storage: StorageManager) {
@@ -326,6 +348,9 @@ final class ModelDownloadManager: ObservableObject {
         }
         if isHuggingFaceURL(url), !isPinnedHuggingFaceURL(url) || requiredSHA256 == nil {
             return unpinnedHuggingFaceMessage
+        }
+        if requiredSHA256 == nil {
+            return "Model downloads must include a pinned SHA-256 hash."
         }
         return nil
     }

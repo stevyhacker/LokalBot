@@ -1726,6 +1726,11 @@ mod tests {
         let mut settings = Settings::default();
         assert_eq!(
             accept_hint(&settings),
+            "Tab accepts the next word · Double-tap Tab accepts the rest · Esc dismisses"
+        );
+        settings.cotyping_full_accept_key = CotypingFullAcceptKey::Backtick;
+        assert_eq!(
+            accept_hint(&settings),
             "Tab accepts the next word · ` accepts the rest · Esc dismisses"
         );
         settings.cotyping_accept_granularity = AcceptGranularity::Phrase;

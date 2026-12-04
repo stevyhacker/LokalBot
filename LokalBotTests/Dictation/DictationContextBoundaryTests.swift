@@ -32,8 +32,8 @@ final class DictationContextBoundaryTests: XCTestCase {
         XCTAssertFalse(DictationScreenPrivacy.permits(snapshot, target: target, policy: policy))
         snapshot.focusedSecureField = false
         snapshot.windowTitle = "Incognito"
-        XCTAssertTrue(DictationScreenPrivacy.permits(snapshot, target: target, policy: .init()),
-                      "Private browser windows are no longer skipped")
+        XCTAssertFalse(DictationScreenPrivacy.permits(snapshot, target: target, policy: .init()),
+                       "Private browser windows must be skipped")
     }
 
     func testContextIdentityRejectsChangedSameAppWindowMetadata() throws {

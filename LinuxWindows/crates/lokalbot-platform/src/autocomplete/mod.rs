@@ -376,7 +376,7 @@ impl Default for AcceptKeys {
     fn default() -> Self {
         Self {
             accept: InterceptedKey::Tab,
-            full: Some(InterceptedKey::Backtick),
+            full: None,
         }
     }
 }
@@ -629,10 +629,15 @@ mod tests {
         let defaults = AcceptKeys::from_settings(&Settings::default());
         assert_eq!(defaults, AcceptKeys::default());
         assert_eq!(defaults.is_full(InterceptedKey::Tab), Some(false));
-        assert_eq!(defaults.is_full(InterceptedKey::Backtick), Some(true));
+        assert_eq!(defaults.is_full(InterceptedKey::Backtick), None);
         assert_eq!(defaults.is_full(InterceptedKey::RightArrow), None);
         assert!(defaults.takes(InterceptedKey::Escape));
         assert!(!defaults.takes(InterceptedKey::RightArrow));
+        let backtick = AcceptKeys::from_settings(&Settings {
+            cotyping_full_accept_key: CotypingFullAcceptKey::Backtick,
+            ..Settings::default()
+        });
+        assert_eq!(backtick.is_full(InterceptedKey::Backtick), Some(true));
         let same = AcceptKeys::from_settings(&Settings {
             cotyping_accept_key: CotypingAcceptKey::RightArrow,
             cotyping_full_accept_key: CotypingFullAcceptKey::RightArrow,

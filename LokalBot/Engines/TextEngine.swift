@@ -523,7 +523,42 @@ struct OllamaEngine: TextEngine {
         return markers.contains { lower.contains($0) }
     }
 
+    private final class CapabilitiesCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private let ttl: TimeInterval = 600
+        private var entries: [String: (fetchedAt: TimeInterval, capabilities: [String])] = [:]
+
+        func get(key: String, now: TimeInterval) -> [String]? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let entry = entries[key], now - entry.fetchedAt < ttl else { return nil }
+            return entry.capabilities
+        }
+
+        func set(_ capabilities: [String], for key: String, now: TimeInterval) {
+            lock.lock()
+            entries[key] = (now, capabilities)
+            lock.unlock()
+        }
+    }
+
+    private static let capabilitiesCache = CapabilitiesCache()
+
+    static func isEmbeddingModel(_ model: String) -> Bool {
+        let lower = model.lowercased()
+        let markers = [
+            "embed", "minilm", "bge-", "bge:", "e5-", "gte-", "nomic-embed", "mxbai-embed",
+            "snowflake-arctic-embed", "paraphrase-multilingual",
+        ]
+        return markers.contains { lower.contains($0) }
+    }
+
     static func modelCapabilities(baseURL: URL, model: String) async -> [String]? {
+        let key = "\(baseURL.absoluteString)|\(model)"
+        let now = ProcessInfo.processInfo.systemUptime
+        if let cached = capabilitiesCache.get(key: key, now: now) {
+            return cached
+        }
         var request = URLRequest(url: baseURL.appendingPathComponent("api/show"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -533,6 +568,7 @@ struct OllamaEngine: TextEngine {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let capabilities = json["capabilities"] as? [String] else { return nil }
+        capabilitiesCache.set(capabilities, for: key, now: ProcessInfo.processInfo.systemUptime)
         return capabilities
     }
 
@@ -732,21 +768,56 @@ struct OpenAICompatibleEngine: TextEngine {
             await onPartial(result)
             return result
         }
+        guard !model.isEmpty else { throw TextEngineError.noModel }
+        let initialReasoning = reasoningCompatibility(options: options)
         var request = try makeChatRequest(system: system, prompt: prompt, context: context,
-                                          schema: nil, options: options)
+                                          schema: nil, options: options,
+                                          openRouterReasoning: initialReasoning)
         var body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
         body["stream"] = true
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (bytes, response) = try await llmSession.bytes(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            if let http = response as? HTTPURLResponse, [400, 404, 405, 422, 501].contains(http.statusCode) {
+            var errorBody = Data()
+            for try await byte in bytes {
+                errorBody.append(byte)
+                if errorBody.count >= 65_536 { break }
+            }
+            let httpResponse = response as? HTTPURLResponse
+            let error = TextEngineError.fromHTTPResponse(httpResponse, data: errorBody)
+            if let httpResponse, [405, 501].contains(httpResponse.statusCode) {
                 let result = try await generate(system: system, prompt: prompt, context: context, options: options)
                 await onPartial(result)
                 return result
             }
-            var body = Data()
-            for try await byte in bytes where body.count < 65_536 { body.append(byte) }
-            throw TextEngineError.fromHTTPResponse(response as? HTTPURLResponse, data: body)
+            let level = requestLevel(for: options)
+            if level == nil, Self.shouldFallbackToReasoningEffort(
+                dialect: chatDialect,
+                error: error,
+                usedFallback: initialReasoning == .effort,
+                requestsReasoningOff: options.reasoning == .off) {
+                lokalbotLog("openrouter reasoning fallback dialect=effort model=\(model)")
+                let result = try await chat(
+                    system: system, prompt: prompt, context: context,
+                    schema: nil, options: options, openRouterReasoning: .effort,
+                    reasoningFallback: false)
+                await onPartial(result)
+                return result
+            }
+            if Self.shouldRetryRejectedReasoningLevel(
+                dialect: chatDialect,
+                requestLevel: level,
+                error: error,
+                usedFallback: false) {
+                lokalbotLog("reasoning level fallback dialect=\(chatDialect) level=\(level?.rawValue ?? "") model=\(model)")
+                let result = try await chat(
+                    system: system, prompt: prompt, context: context,
+                    schema: nil, options: options, openRouterReasoning: initialReasoning,
+                    reasoningFallback: true)
+                await onPartial(result)
+                return result
+            }
+            throw error
         }
         var content = "", nonStreaming = ""
         var terminal = false
