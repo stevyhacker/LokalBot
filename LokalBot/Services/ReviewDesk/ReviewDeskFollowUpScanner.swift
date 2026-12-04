@@ -705,9 +705,21 @@ enum ReviewDeskFollowUpScanner {
             uniquingKeysWith: { first, _ in first })
 
         var results: [ReviewFollowUp] = []
-        for item in decoded.followUps where item.confidence >= ReviewFollowUp.minimumConfidence {
+        var rawFindingSourceIDs: Set<String> = []
+        for item in decoded.followUps {
+            let resolvedDoc = docMap[item.sourceID]
+            let resolvedSession = resolvedDoc == nil
+                ? (sessionMap[item.sourceID]
+                    ?? ReviewFollowUp.sessionFamilyID(from: item.sourceID).flatMap({ sessionFamilyMap[$0] }))
+                : nil
+            if let doc = resolvedDoc {
+                rawFindingSourceIDs.insert(doc.document.id)
+            } else if let session = resolvedSession {
+                rawFindingSourceIDs.insert(session.sourceID)
+            }
+            guard item.confidence >= ReviewFollowUp.minimumConfidence else { continue }
             let kind = ReviewFollowUpKind(rawValue: item.kind.lowercased()) ?? .missed
-            if let doc = docMap[item.sourceID] {
+            if let doc = resolvedDoc {
                 let sKind: ReviewFollowUpSourceKind = doc.document.kind == .result ? .result : .plan
                 results.append(makeItem(
                     sourceKind: sKind,
@@ -723,8 +735,7 @@ enum ReviewDeskFollowUpScanner {
                     excerpt: item.excerpt,
                     confidence: item.confidence,
                     now: now))
-            } else if let session = sessionMap[item.sourceID]
-                ?? ReviewFollowUp.sessionFamilyID(from: item.sourceID).flatMap({ sessionFamilyMap[$0] }) {
+            } else if let session = resolvedSession {
                 results.append(makeItem(
                     sourceKind: .session,
                     sourceID: session.sourceID,
@@ -741,7 +752,6 @@ enum ReviewDeskFollowUpScanner {
         }
         results.sort { ReviewFollowUp.isMoreImportant($0, than: $1) }
         let kept = Array(results.prefix(ReviewFollowUp.maxOpenItems))
-        let emittedSourceIDs = Set(kept.map(\.sourceID))
 
         var resolvedSourceIDs: Set<String> = []
         for rawSourceID in decoded.resolvedSourceIDs ?? [] {
@@ -754,7 +764,7 @@ enum ReviewDeskFollowUpScanner {
             } else {
                 resolvedID = nil
             }
-            if let resolvedID, !emittedSourceIDs.contains(resolvedID) {
+            if let resolvedID, !rawFindingSourceIDs.contains(resolvedID) {
                 resolvedSourceIDs.insert(resolvedID)
             }
         }

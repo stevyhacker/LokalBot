@@ -761,6 +761,24 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(filteredUnknownSourceScan.report.discarded, 0)
         XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
 
+        let filteredLowConfidenceWithResolutionScan = try await ReviewDeskFollowUpScanner.scan(
+            input: inputV2,
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"claude-code:pr-retarget","sourceKind":"session","kind":"unfinished","title":"Low confidence item","reason":"Below threshold","excerpt":"Merged PR 617","confidence":0.72}],"resolvedSourceIDs":["claude-code:pr-retarget"]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(
+                    raw,
+                    documents: docs,
+                    sessions: sessions,
+                    now: now)
+            },
+            forceModelRescan: true,
+            now: now)
+        XCTAssertEqual(filteredLowConfidenceWithResolutionScan.report.discarded, 0)
+        XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
+
         let explicitEmptyWithoutResolution = try await ReviewDeskFollowUpScanner.scan(
             input: inputV2,
             store: store,
