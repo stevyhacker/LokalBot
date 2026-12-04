@@ -290,6 +290,8 @@ def eval_compat_probe(endpoint: str, model_name: str, out_dir: Path, api_key: st
         "both-controls": {**base, "chat_template_kwargs": {"enable_thinking": False}, "thinking_budget_tokens": 0},
         "template-only": {**base, "chat_template_kwargs": {"enable_thinking": False}},
         "budget-only": {**base, "thinking_budget_tokens": 0},
+        "effort-off": {**base, "chat_template_kwargs": {"reasoning_effort": "off"}},
+        "effort-low": {**base, "chat_template_kwargs": {"reasoning_effort": "low"}, "max_tokens": 1024},
         "default-auto": dict(base),
     }
     probe = {}
@@ -939,6 +941,7 @@ def main():
     ap.add_argument("--model", type=Path, default=None)
     ap.add_argument("--model-name", required=True)
     ap.add_argument("--expected-sha256", default="")
+    ap.add_argument("--extra-shards-json", default="[]")
     ap.add_argument("--bench-root", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--port", type=int, default=18090)
@@ -972,11 +975,23 @@ def main():
         actual_sha = sha256_file(args.model)
         if args.expected_sha256 and actual_sha != args.expected_sha256:
             raise RuntimeError(f"GGUF SHA-256 mismatch: {actual_sha} != {args.expected_sha256}")
+        extra_shards = json.loads(args.extra_shards_json)
+        shard_records = [{"filename": args.model.name, "size_bytes": args.model.stat().st_size, "sha256": actual_sha}]
+        for sh in extra_shards:
+            sp = Path(sh["path"])
+            if not sp.exists():
+                raise RuntimeError(f"Missing GGUF shard: {sp}")
+            ssha = sha256_file(sp)
+            if sh.get("sha256") and ssha != sh["sha256"]:
+                raise RuntimeError(f"GGUF shard SHA-256 mismatch on {sp.name}: {ssha} != {sh['sha256']}")
+            shard_records.append({"filename": sp.name, "size_bytes": sp.stat().st_size, "sha256": ssha})
+        total_model_bytes = sum(x["size_bytes"] for x in shard_records)
         ver_res = run_cmd([str(llama_server), "--version"], timeout=30)
         gpu_before = nvidia_smi_snapshot()
         env_meta.update({
             "model_path": str(args.model),
-            "model_size_bytes": args.model.stat().st_size,
+            "model_size_bytes": total_model_bytes,
+            "model_shards": shard_records,
             "model_sha256": actual_sha,
             "llama_version": (ver_res["stdout"] + "\n" + ver_res["stderr"]).strip(),
             "gpu_before": gpu_before,

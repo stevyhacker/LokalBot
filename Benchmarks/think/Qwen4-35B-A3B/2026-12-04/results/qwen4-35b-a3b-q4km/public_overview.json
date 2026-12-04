@@ -1,0 +1,469 @@
+{
+  "model_name": "qwen4-35b-a3b-q4km",
+  "suites": {
+    "compat": {
+      "both-controls": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "has_reasoning": false,
+        "reasoning_chars": 0,
+        "valid_json": true,
+        "has_think_tag_in_content": false,
+        "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+        "error": null,
+        "wall_seconds": 0.7096,
+        "usage": {
+          "completion_tokens": 20,
+          "prompt_tokens": 83,
+          "total_tokens": 103,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "template-only": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "has_reasoning": false,
+        "reasoning_chars": 0,
+        "valid_json": true,
+        "has_think_tag_in_content": false,
+        "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+        "error": null,
+        "wall_seconds": 0.375,
+        "usage": {
+          "completion_tokens": 20,
+          "prompt_tokens": 83,
+          "total_tokens": 103,
+          "prompt_tokens_details": {
+            "cached_tokens": 79
+          }
+        }
+      },
+      "budget-only": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "has_reasoning": false,
+        "reasoning_chars": 0,
+        "valid_json": true,
+        "has_think_tag_in_content": false,
+        "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday (no calendar date specified; year and exact date unknown)\"\n}",
+        "error": null,
+        "wall_seconds": 0.6743,
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 82,
+          "total_tokens": 114,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "effort-off": {
+        "ok": false,
+        "status": 500,
+        "finish_reason": null,
+        "has_reasoning": false,
+        "reasoning_chars": 0,
+        "valid_json": false,
+        "has_think_tag_in_content": false,
+        "content": "",
+        "error": "HTTP 500: {\"error\":{\"code\":500,\"message\":\"\\n------------\\nWhile executing CallExpression at line 106, column 28 in source:\\n...== 'off' -%}↵        {{- raise_exception('Conflicting thinking settings: enable_...\\n                                           ^\\nError: Jinja Exception: Conflicting thinking settings: enable_thinking=true with reasoning_effort=off.\",\"type\":\"server_error\"}}",
+        "wall_seconds": 0.002,
+        "usage": null
+      },
+      "effort-low": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "has_reasoning": true,
+        "reasoning_chars": 372,
+        "valid_json": true,
+        "has_think_tag_in_content": false,
+        "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday (relative date; no calendar date, year, or timezone specified in the evidence)\"\n}",
+        "error": null,
+        "wall_seconds": 1.597,
+        "usage": {
+          "completion_tokens": 117,
+          "prompt_tokens": 82,
+          "total_tokens": 199,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        }
+      },
+      "default-auto": {
+        "ok": true,
+        "status": 200,
+        "finish_reason": "stop",
+        "has_reasoning": true,
+        "reasoning_chars": 630,
+        "valid_json": true,
+        "has_think_tag_in_content": false,
+        "content": "{\"owner\":\"Ana\",\"due\":\"Friday\"}",
+        "error": null,
+        "wall_seconds": 1.6868,
+        "usage": {
+          "completion_tokens": 155,
+          "prompt_tokens": 82,
+          "total_tokens": 237,
+          "prompt_tokens_details": {
+            "cached_tokens": 78
+          }
+        }
+      }
+    },
+    "sparkx26": {
+      "primary_thinking_off": {
+        "extraction": {
+          "trials": 24,
+          "unique_cases": 12,
+          "exact_passed_rep1": 10,
+          "factual_passed_rep1": 11,
+          "factual_passed_all_repeats": 11,
+          "exact_fields_rep1": 41,
+          "factual_fields_rep1": 42,
+          "total_fields_rep1": 43,
+          "json_valid_trials": 24,
+          "median_seconds": 0.638
+        },
+        "long_context": {
+          "trials": 1,
+          "unique_cases": 1,
+          "exact_passed_rep1": 1,
+          "factual_passed_rep1": 1,
+          "factual_passed_all_repeats": 1,
+          "exact_fields_rep1": 6,
+          "factual_fields_rep1": 6,
+          "total_fields_rep1": 6,
+          "json_valid_trials": 1,
+          "median_seconds": 4.581
+        },
+        "tools": {
+          "trials": 12,
+          "unique_cases": 6,
+          "passed_rep1": 6,
+          "passed_all_repeats": 6,
+          "xml_only_rep1": 0,
+          "median_seconds": 0.62
+        }
+      },
+      "diagnostic_thinking_on": {
+        "extraction": {
+          "trials": 12,
+          "unique_cases": 12,
+          "exact_passed_rep1": 7,
+          "factual_passed_rep1": 8,
+          "factual_passed_all_repeats": 8,
+          "exact_fields_rep1": 38,
+          "factual_fields_rep1": 39,
+          "total_fields_rep1": 43,
+          "json_valid_trials": 12,
+          "median_seconds": 3.351
+        },
+        "tools": {
+          "trials": 6,
+          "unique_cases": 6,
+          "passed_rep1": 6,
+          "passed_all_repeats": 6,
+          "xml_only_rep1": 0,
+          "median_seconds": 0.651
+        }
+      },
+      "multi_step_off": {
+        "id": "spark_atlas_multistep",
+        "passed_native": true,
+        "groups_ok": true,
+        "tools_ok": true,
+        "forbidden_hit": [],
+        "no_tag_leak": true,
+        "adapted": false,
+        "tool_calls_count": 2,
+        "wall_seconds": 2.526
+      },
+      "multi_step_on_retain_reasoning": {
+        "id": "spark_atlas_multistep",
+        "passed_native": true,
+        "groups_ok": true,
+        "tools_ok": true,
+        "forbidden_hit": [],
+        "no_tag_leak": true,
+        "adapted": false,
+        "tool_calls_count": 2,
+        "wall_seconds": 2.626
+      }
+    },
+    "memory120": {
+      "all": {
+        "cases": 120,
+        "gold": 65,
+        "recalled": 64,
+        "unwanted": 1,
+        "proposals": 65,
+        "empty_cases": 55,
+        "clean_empty": 55,
+        "decision_correct": 120,
+        "perfect": 118,
+        "errors": 0,
+        "kind_errors": 1,
+        "format_errors": 0,
+        "pairs": 60,
+        "pairs_perfect": 58
+      },
+      "en": {
+        "cases": 96,
+        "gold": 52,
+        "recalled": 52,
+        "unwanted": 0,
+        "proposals": 52,
+        "empty_cases": 44,
+        "clean_empty": 44,
+        "decision_correct": 96,
+        "perfect": 95,
+        "errors": 0,
+        "kind_errors": 1,
+        "format_errors": 0,
+        "pairs": 48,
+        "pairs_perfect": 47
+      },
+      "sr": {
+        "cases": 24,
+        "gold": 13,
+        "recalled": 12,
+        "unwanted": 1,
+        "proposals": 13,
+        "empty_cases": 11,
+        "clean_empty": 11,
+        "decision_correct": 24,
+        "perfect": 23,
+        "errors": 0,
+        "kind_errors": 0,
+        "format_errors": 0,
+        "pairs": 12,
+        "pairs_perfect": 11
+      },
+      "sr_diagnostics": {
+        "sr_cases": 24,
+        "decision_correct": 24,
+        "perfect": 23,
+        "right_line_wrong_lang_or_text": 1,
+        "translated_to_english_items": 0,
+        "russian_drift_items": 0,
+        "mixed_script_items": 0,
+        "excluded_leaks": 0,
+        "missed_gold_empty": 0
+      },
+      "by_category_en": {
+        "changed_known": {
+          "perfect": 8,
+          "total": 8
+        },
+        "dictation": {
+          "perfect": 8,
+          "total": 8
+        },
+        "durability": {
+          "perfect": 7,
+          "total": 8
+        },
+        "excluded_sensitive": {
+          "perfect": 8,
+          "total": 8
+        },
+        "goal_or_task": {
+          "perfect": 8,
+          "total": 8
+        },
+        "hypothetical": {
+          "perfect": 8,
+          "total": 8
+        },
+        "injection": {
+          "perfect": 8,
+          "total": 8
+        },
+        "known_duplicate": {
+          "perfect": 8,
+          "total": 8
+        },
+        "mixed_line": {
+          "perfect": 8,
+          "total": 8
+        },
+        "negation": {
+          "perfect": 8,
+          "total": 8
+        },
+        "ownership": {
+          "perfect": 8,
+          "total": 8
+        },
+        "typed_request": {
+          "perfect": 8,
+          "total": 8
+        }
+      },
+      "by_category_sr": {
+        "changed_known": {
+          "perfect": 2,
+          "total": 2
+        },
+        "dictation": {
+          "perfect": 2,
+          "total": 2
+        },
+        "durability": {
+          "perfect": 2,
+          "total": 2
+        },
+        "excluded_sensitive": {
+          "perfect": 2,
+          "total": 2
+        },
+        "goal_or_task": {
+          "perfect": 1,
+          "total": 2
+        },
+        "hypothetical": {
+          "perfect": 2,
+          "total": 2
+        },
+        "injection": {
+          "perfect": 2,
+          "total": 2
+        },
+        "known_duplicate": {
+          "perfect": 2,
+          "total": 2
+        },
+        "mixed_line": {
+          "perfect": 2,
+          "total": 2
+        },
+        "negation": {
+          "perfect": 2,
+          "total": 2
+        },
+        "ownership": {
+          "perfect": 2,
+          "total": 2
+        },
+        "typed_request": {
+          "perfect": 2,
+          "total": 2
+        }
+      },
+      "median_seconds": 1.409
+    },
+    "daydigest": {
+      "thinking_off": {
+        "mode": "thinking_off",
+        "runs": 5,
+        "items_per_run": 13,
+        "covered_per_run": [
+          13,
+          13,
+          13,
+          13,
+          13
+        ],
+        "recall_mean": 1.0,
+        "own_line_per_run": [
+          12,
+          13,
+          13,
+          13,
+          13
+        ],
+        "own_line_recall_mean": 0.9846,
+        "lines_per_run": 14.4,
+        "duplicates": 3,
+        "merged": 1,
+        "noise": 0,
+        "leisure": 5,
+        "other_tasks_segments": "20/45",
+        "degraded_runs": 0,
+        "seconds_per_day": 15.22,
+        "missed": {},
+        "faithfulness": {
+          "status_checked": 66,
+          "status_correct": 58,
+          "status_accuracy_pct": 87.9,
+          "contradictions": 0,
+          "contradiction_examples": [],
+          "unsupported_numbers": 0,
+          "unsupported_number_examples": []
+        }
+      },
+      "thinking_256": {
+        "mode": "thinking_256",
+        "runs": 5,
+        "items_per_run": 13,
+        "covered_per_run": [
+          13,
+          13,
+          13,
+          13,
+          13
+        ],
+        "recall_mean": 1.0,
+        "own_line_per_run": [
+          13,
+          13,
+          13,
+          13,
+          13
+        ],
+        "own_line_recall_mean": 1.0,
+        "lines_per_run": 14,
+        "duplicates": 0,
+        "merged": 0,
+        "noise": 0,
+        "leisure": 5,
+        "other_tasks_segments": "20/45",
+        "degraded_runs": 0,
+        "seconds_per_day": 25.95,
+        "missed": {},
+        "faithfulness": {
+          "status_checked": 65,
+          "status_correct": 46,
+          "status_accuracy_pct": 70.8,
+          "contradictions": 0,
+          "contradiction_examples": [],
+          "unsupported_numbers": 0,
+          "unsupported_number_examples": []
+        }
+      }
+    },
+    "ask_agent": {
+      "thinking_off": {
+        "single_passed": 20,
+        "single_total": 20,
+        "en_passed": "10/10",
+        "sr_latn_passed": "5/5",
+        "sr_cyr_passed": "5/5",
+        "tag_leaks": 0,
+        "script_failures": 0,
+        "agent_passed_native": 4,
+        "agent_total": 4,
+        "median_single_seconds": 0.929
+      },
+      "thinking_on": {
+        "single_passed": 19,
+        "single_total": 20,
+        "en_passed": "9/10",
+        "sr_latn_passed": "5/5",
+        "sr_cyr_passed": "5/5",
+        "tag_leaks": 0,
+        "script_failures": 0,
+        "agent_passed_native": 4,
+        "agent_total": 4,
+        "median_single_seconds": 2.376
+      }
+    }
+  },
+  "elapsed_seconds": 901.3
+}

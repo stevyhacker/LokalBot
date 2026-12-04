@@ -1,0 +1,80 @@
+{
+  "primary_thinking_off": {
+    "extraction": {
+      "trials": 24,
+      "unique_cases": 12,
+      "exact_passed_rep1": 10,
+      "factual_passed_rep1": 11,
+      "factual_passed_all_repeats": 11,
+      "exact_fields_rep1": 41,
+      "factual_fields_rep1": 42,
+      "total_fields_rep1": 43,
+      "json_valid_trials": 24,
+      "median_seconds": 0.638
+    },
+    "long_context": {
+      "trials": 1,
+      "unique_cases": 1,
+      "exact_passed_rep1": 1,
+      "factual_passed_rep1": 1,
+      "factual_passed_all_repeats": 1,
+      "exact_fields_rep1": 6,
+      "factual_fields_rep1": 6,
+      "total_fields_rep1": 6,
+      "json_valid_trials": 1,
+      "median_seconds": 4.581
+    },
+    "tools": {
+      "trials": 12,
+      "unique_cases": 6,
+      "passed_rep1": 6,
+      "passed_all_repeats": 6,
+      "xml_only_rep1": 0,
+      "median_seconds": 0.62
+    }
+  },
+  "diagnostic_thinking_on": {
+    "extraction": {
+      "trials": 12,
+      "unique_cases": 12,
+      "exact_passed_rep1": 7,
+      "factual_passed_rep1": 8,
+      "factual_passed_all_repeats": 8,
+      "exact_fields_rep1": 38,
+      "factual_fields_rep1": 39,
+      "total_fields_rep1": 43,
+      "json_valid_trials": 12,
+      "median_seconds": 3.351
+    },
+    "tools": {
+      "trials": 6,
+      "unique_cases": 6,
+      "passed_rep1": 6,
+      "passed_all_repeats": 6,
+      "xml_only_rep1": 0,
+      "median_seconds": 0.651
+    }
+  },
+  "multi_step_off": {
+    "id": "spark_atlas_multistep",
+    "passed_native": true,
+    "groups_ok": true,
+    "tools_ok": true,
+    "forbidden_hit": [],
+    "no_tag_leak": true,
+    "adapted": false,
+    "tool_calls_count": 2,
+    "wall_seconds": 2.526
+  },
+  "multi_step_on_retain_reasoning": {
+    "id": "spark_atlas_multistep",
+    "passed_native": true,
+    "groups_ok": true,
+    "tools_ok": true,
+    "forbidden_hit": [],
+    "no_tag_leak": true,
+    "adapted": false,
+    "tool_calls_count": 2,
+    "wall_seconds": 2.626
+  }
+}

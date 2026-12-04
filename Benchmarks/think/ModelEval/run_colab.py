@@ -234,6 +234,7 @@ def main():
     ap.add_argument("--reuse-session", action="store_true")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--gpu", default="T4")
+    ap.add_argument("--gpu-list", nargs="+", default=None)
     ap.add_argument("--port", type=int, default=18090)
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--notes-replay", type=Path, default=run_notes.DEFAULT_NOTES_REPLAY)
@@ -279,7 +280,7 @@ def main():
             pr = run_retry(colab_exec_cmd(args.session), input_text=probe_code, timeout=60, attempts=4, sleep_s=4.0)
             print(f">>> Reusing Colab session '{args.session}':\n{pr.stdout.strip()}", flush=True)
         else:
-            gpu_specs = [[args.gpu], ["L4"], [args.gpu], ["A100"], ["G4"], ["H100"]]
+            gpu_specs = [[g] for g in args.gpu_list] if args.gpu_list else [[args.gpu], ["L4"], [args.gpu], ["A100"], ["G4"], ["H100"]]
             assign_env = os.environ.copy()
             assign_env["COLAB_CLI_ASSIGN_RETRIES"] = "2"
             assign_env["COLAB_CLI_RETRY_BACKOFF"] = "5"
@@ -345,9 +346,17 @@ print("INIT_OK", Path("/content/llama_env.sh").read_text(encoding="utf-8").split
         for idx, mcfg in enumerate(models, 1):
             label = mcfg["label"]
             model_id = mcfg.get("model_id", label)
-            gguf_file = mcfg["gguf_filename"]
-            gguf_url = mcfg["gguf_url"]
-            gguf_sha = mcfg.get("gguf_sha256", "")
+            gguf_files = mcfg.get("gguf_files") or [{
+                "filename": mcfg["gguf_filename"],
+                "url": mcfg["gguf_url"],
+                "sha256": mcfg.get("gguf_sha256", ""),
+            }]
+            gguf_file = gguf_files[0]["filename"]
+            gguf_sha = gguf_files[0].get("sha256", "")
+            extra_shards_remote = [
+                {"path": f"/content/models/{f['filename']}", "sha256": f.get("sha256", "")}
+                for f in gguf_files[1:]
+            ]
             srv_extra = mcfg.get("server_extra_args", "")
             extra_body = mcfg.get("extra_body", {})
             pub_suites = mcfg.get("public_suites", ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"])
@@ -355,7 +364,9 @@ print("INIT_OK", Path("/content/llama_env.sh").read_text(encoding="utf-8").split
             reasoning_levels = mcfg.get("notes_reasoning_levels", ["off"])
             notes_overrides = mcfg.get("notes_overrides", {})
             dd_runs = int(mcfg.get("daydigest_runs", 5))
-            ctx_total = 32768 * args.workers
+            model_workers = int(mcfg.get("parallel", args.workers))
+            ctx_per_slot = int(mcfg.get("ctx_per_slot", 32768))
+            ctx_total = ctx_per_slot * model_workers
 
             print(f"\n================ [{idx}/{len(models)}] MODEL: {label} ================", flush=True)
             pub_dir = args.public_out / label
@@ -369,12 +380,13 @@ print("INIT_OK", Path("/content/llama_env.sh").read_text(encoding="utf-8").split
                 ensure_model_py = f"""
 import subprocess
 from pathlib import Path
-model_path = Path("/content/models/{gguf_file}")
-if not model_path.exists():
-    subprocess.run("curl -fL --retry 5 --retry-delay 3 -C - -o '" + str(model_path) + "' '{gguf_url}'", shell=True, check=True)
-print("MODEL_READY", model_path.stat().st_size, flush=True)
+for _f in {gguf_files!r}:
+    mp = Path("/content/models") / _f["filename"]
+    if not mp.exists():
+        subprocess.run("curl -fL --retry 5 --retry-delay 3 -C - -o '" + str(mp) + "' '" + _f["url"] + "'", shell=True, check=True)
+    print("MODEL_READY", mp.name, mp.stat().st_size, flush=True)
 """
-                run_retry(colab_exec_cmd(args.session), input_text=ensure_model_py, timeout=600)
+                run_retry(colab_exec_cmd(args.session), input_text=ensure_model_py, timeout=900)
             else:
                 stage_py = f"""
 import json, os, subprocess, sys, tarfile
@@ -390,11 +402,15 @@ try:
             llama_dir = ln.split("=", 1)[1].strip('"')
         elif ln.startswith("export LD_LIBRARY_PATH="):
             env["LD_LIBRARY_PATH"] = ln.split("=", 1)[1].strip('"')
+    for _f in {gguf_files!r}:
+        mp = Path("/content/models") / _f["filename"]
+        if not mp.exists():
+            log.write(f">>> Downloading {{_f['filename']}} ...\\n")
+            log.flush()
+            p = subprocess.run(f"curl -fL --retry 5 --retry-delay 3 -C - -o '{{mp}}' '{{_f['url']}}'", shell=True, stdout=log, stderr=subprocess.STDOUT)
+            if p.returncode != 0:
+                raise RuntimeError(f"download failed for {{_f['filename']}} ({{p.returncode}})")
     model_path = Path("/content/models/{gguf_file}")
-    if not model_path.exists():
-        p = subprocess.run(f"curl -fL --retry 5 --retry-delay 3 -C - -o '{{model_path}}' '{gguf_url}'", shell=True, stdout=log, stderr=subprocess.STDOUT)
-        if p.returncode != 0:
-            raise RuntimeError(f"download failed ({{p.returncode}})")
     out_dir = Path("/content/out_{label}")
     out_dir.mkdir(parents=True, exist_ok=True)
     pub_suites = {pub_suites!r}
@@ -405,11 +421,12 @@ try:
             "--model", str(model_path),
             "--model-name", {label!r},
             "--expected-sha256", {gguf_sha!r},
+            "--extra-shards-json", {json.dumps(extra_shards_remote)!r},
             "--bench-root", "/content/bench",
             "--out", str(out_dir),
             "--port", "{args.port}",
             "--ctx", "{ctx_total}",
-            "--parallel", "{args.workers}",
+            "--parallel", "{model_workers}",
             "--server-extra-args", {srv_extra!r},
             "--extra-body-json", {json.dumps(extra_body)!r},
             "--daydigest-runs", "{dd_runs}",
@@ -500,7 +517,7 @@ cmd = [
     "-a", {label!r},
     "--host", "127.0.0.1", "--port", "{args.port}",
     "-c", "{ctx_total}", "-ngl", "99", "-fa", "on",
-    "--jinja", "--no-webui", "--parallel", "{args.workers}",
+    "--jinja", "--no-webui", "--parallel", "{model_workers}",
     "--reasoning", "auto", "--api-key", {token!r},
 ] + {srv_extra_list!r}
 subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, close_fds=True, start_new_session=True)
@@ -542,7 +559,7 @@ print("SERVER_OK", flush=True)
                 if wait_health(f"http://127.0.0.1:{args.port}", auth_headers, timeout=15):
                     use_ssh_tunnel = True
                     endpoint = f"http://127.0.0.1:{args.port}"
-                    notes_workers = args.workers
+                    notes_workers = model_workers
                     print(f">>> SSH tunnel live at {endpoint} (workers={notes_workers})", flush=True)
                 else:
                     tunnel_proc.kill()
@@ -608,6 +625,8 @@ print("SERVER_OK", flush=True)
                             rsc["total_actions"] = sum(r["actions_count"] for r in rows)
                             rsc["total_rejections"] = sum(r["metrics"]["total_rejections"] for r in rows)
                             save_json(gdir / "rubric_scored.json", rsc)
+                            for cdir in gdir.glob("*/checkpoints-*"):
+                                shutil.rmtree(cdir, ignore_errors=True)
                             notes_overview[lkey]["golden6"] = rsc
                         else:
                             manifest = manifests[suite]
@@ -645,7 +664,14 @@ print("SERVER_OK", flush=True)
                     exec_bridge.stop()
                     exec_bridge = None
                 time.sleep(2)
-                cleanup_py = f"import subprocess\nfrom pathlib import Path\nsubprocess.run(['pkill', '-f', 'llama-server.*--port {args.port}'], check=False)\nPath('/content/models/{gguf_file}').unlink(missing_ok=True)\nprint('CLEANED')\n"
+                shard_names = [f["filename"] for f in gguf_files]
+                cleanup_py = (
+                    "import subprocess\nfrom pathlib import Path\n"
+                    f"subprocess.run(['pkill', '-f', 'llama-server.*--port {args.port}'], check=False)\n"
+                    f"for _fn in {shard_names!r}:\n"
+                    "    (Path('/content/models') / _fn).unlink(missing_ok=True)\n"
+                    "print('CLEANED')\n"
+                )
                 run_retry(colab_exec_cmd(args.session), input_text=cleanup_py, timeout=60)
     finally:
         if tunnel_proc is not None:

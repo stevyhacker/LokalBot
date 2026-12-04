@@ -1,0 +1,115 @@
+{
+  "both-controls": {
+    "ok": true,
+    "status": 200,
+    "finish_reason": "stop",
+    "has_reasoning": false,
+    "reasoning_chars": 0,
+    "valid_json": true,
+    "has_think_tag_in_content": false,
+    "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+    "error": null,
+    "wall_seconds": 0.7096,
+    "usage": {
+      "completion_tokens": 20,
+      "prompt_tokens": 83,
+      "total_tokens": 103,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    }
+  },
+  "template-only": {
+    "ok": true,
+    "status": 200,
+    "finish_reason": "stop",
+    "has_reasoning": false,
+    "reasoning_chars": 0,
+    "valid_json": true,
+    "has_think_tag_in_content": false,
+    "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+    "error": null,
+    "wall_seconds": 0.375,
+    "usage": {
+      "completion_tokens": 20,
+      "prompt_tokens": 83,
+      "total_tokens": 103,
+      "prompt_tokens_details": {
+        "cached_tokens": 79
+      }
+    }
+  },
+  "budget-only": {
+    "ok": true,
+    "status": 200,
+    "finish_reason": "stop",
+    "has_reasoning": false,
+    "reasoning_chars": 0,
+    "valid_json": true,
+    "has_think_tag_in_content": false,
+    "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday (no calendar date specified; year and exact date unknown)\"\n}",
+    "error": null,
+    "wall_seconds": 0.6743,
+    "usage": {
+      "completion_tokens": 32,
+      "prompt_tokens": 82,
+      "total_tokens": 114,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    }
+  },
+  "effort-off": {
+    "ok": false,
+    "status": 500,
+    "finish_reason": null,
+    "has_reasoning": false,
+    "reasoning_chars": 0,
+    "valid_json": false,
+    "has_think_tag_in_content": false,
+    "content": "",
+    "error": "HTTP 500: {\"error\":{\"code\":500,\"message\":\"\\n------------\\nWhile executing CallExpression at line 106, column 28 in source:\\n...== 'off' -%}↵        {{- raise_exception('Conflicting thinking settings: enable_...\\n                                           ^\\nError: Jinja Exception: Conflicting thinking settings: enable_thinking=true with reasoning_effort=off.\",\"type\":\"server_error\"}}",
+    "wall_seconds": 0.002,
+    "usage": null
+  },
+  "effort-low": {
+    "ok": true,
+    "status": 200,
+    "finish_reason": "stop",
+    "has_reasoning": true,
+    "reasoning_chars": 372,
+    "valid_json": true,
+    "has_think_tag_in_content": false,
+    "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday (relative date; no calendar date, year, or timezone specified in the evidence)\"\n}",
+    "error": null,
+    "wall_seconds": 1.597,
+    "usage": {
+      "completion_tokens": 117,
+      "prompt_tokens": 82,
+      "total_tokens": 199,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    }
+  },
+  "default-auto": {
+    "ok": true,
+    "status": 200,
+    "finish_reason": "stop",
+    "has_reasoning": true,
+    "reasoning_chars": 630,
+    "valid_json": true,
+    "has_think_tag_in_content": false,
+    "content": "{\"owner\":\"Ana\",\"due\":\"Friday\"}",
+    "error": null,
+    "wall_seconds": 1.6868,
+    "usage": {
+      "completion_tokens": 155,
+      "prompt_tokens": 82,
+      "total_tokens": 237,
+      "prompt_tokens_details": {
+        "cached_tokens": 78
+      }
+    }
+  }
+}

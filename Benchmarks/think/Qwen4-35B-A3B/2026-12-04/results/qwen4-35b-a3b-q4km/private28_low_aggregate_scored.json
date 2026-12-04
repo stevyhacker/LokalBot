@@ -1,0 +1,71 @@
+{
+  "completed": "28/28",
+  "requests": 92,
+  "repairs": 23,
+  "truncated_calls": 0,
+  "raw_notes_emitted": 794,
+  "raw_actions_emitted": 253,
+  "actions": 210,
+  "resolved_owners": 158,
+  "resolved_owner_pct": 75.2,
+  "ref_actions_total": 147,
+  "ref_action_hit": 107,
+  "ref_action_recall_pct": 72.8,
+  "ref_action_hit_2word": 104,
+  "ref_action_recall_2word_pct": 70.7,
+  "clean_action_hit": 89,
+  "cand_action_precision_pct": 55.2,
+  "zero_action_on_actionable_mtgs": 2,
+  "zero_action_causes": {
+    "model_emitted_empty": 1,
+    "validator_rejected_all": 1,
+    "meeting_failed": 0
+  },
+  "decisions": 15,
+  "decision_meetings_hit": "11/19",
+  "ref_decisions_total": 58,
+  "decision_seg_overlap_hit": "1/58",
+  "decision_seg_overlap_pct": 1.7,
+  "decisions_matched_cand": 1,
+  "decisions_unmatched": 14,
+  "decisions_in_zero_dec_mtgs": 2,
+  "rejections": 50,
+  "rejection_breakdown": {
+    "distant_action_context": 19,
+    "ambiguous_ownership_evidence": 13,
+    "unsupported_commitment": 16,
+    "invalid_note": 2
+  },
+  "mean_summary_chars": 5833.8,
+  "non_en_script_issue_mtgs": 1,
+  "median_seconds": 78.17,
+  "by_ref_type": {
+    "none": "27/37",
+    "other": "43/56",
+    "unresolved": "20/36",
+    "user": "17/18"
+  },
+  "by_lang": {
+    "en": "87/119",
+    "sr_and_mixed": "20/28"
+  },
+  "by_ref_tier": {
+    "frontier_claude_gpt": "30/36",
+    "mixed_flash_or_unknown": "77/111"
+  },
+  "proxy": {
+    "requests": 92,
+    "status_counts": {
+      "200": 92
+    },
+    "finish_counts": {
+      "stop": 92
+    },
+    "requests_with_reasoning": 69,
+    "think_tag_leaks_in_content": 0,
+    "raw_zero_action_schema_calls": 20,
+    "raw_nonzero_action_schema_calls": 72,
+    "median_decode_tok_s": 58.1,
+    "median_prefill_tok_s": 3688.54
+  }
+}

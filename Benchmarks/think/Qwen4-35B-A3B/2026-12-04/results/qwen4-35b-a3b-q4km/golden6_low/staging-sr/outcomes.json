@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "5b79873b32396edd898add5c8477334ce6f16b18eb43802214dec7ebff12c6d2",
+  "actionItems": [
+    {
+      "id": "5b8097f69a3ff845",
+      "schemaVersion": 4,
+      "text": "Poslati izvještaj o testiranju u srijedu do 11:30, umjesto prvog najavljenog termina u utorak.",
+      "owner": "Me",
+      "due": "у сриједу до 11:30",
+      "isForUser": true,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0003-0000043000-0000048000",
+          "start": 43.0,
+          "end": 48.0,
+          "speaker": "me",
+          "excerpt": "Исправка за мој извјештај о тестирању: шаљем га у сриједу до 11:30, умјесто у уторак."
+        },
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0001-0000016000-0000021000",
+          "start": 16.0,
+          "end": 21.0,
+          "speaker": "me",
+          "excerpt": "Послаћу извјештај о тестирању до уторка у 11:30."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Исправка за мој извјештај о тестирању: шаљем га у сриједу до 11:30, умјесто у уторак."
+      }
+    },
+    {
+      "id": "7c8afd875d78d52c",
+      "schemaVersion": 4,
+      "text": "Ažurirati uputstvo za instalaciju poslije sastanka.",
+      "owner": "Me",
+      "due": "послије састанка",
+      "isForUser": true,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0005-0000067000-0000072000",
+          "start": 67.0,
+          "end": 72.0,
+          "speaker": "me",
+          "excerpt": "Важи, послаћу ти списак. Такође ћу ажурирати упутство за инсталацију послије састанка."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Такође ћу ажурирати упутство за инсталацију послије састанка."
+      }
+    },
+    {
+      "id": "82ac3ed27237500c",
+      "schemaVersion": 4,
+      "text": "Poslati listu preostalih bagova Marku do sutra u 16:00.",
+      "due": "до сјутра у 16:00",
+      "isForUser": false,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0004-0000059000-0000064000",
+          "start": 59.0,
+          "end": 64.0,
+          "speaker": "them 2",
+          "excerpt": "Можеш ли ми послати списак преосталих багова до сјутра у 16:00?"
+        },
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0005-0000067000-0000072000",
+          "start": 67.0,
+          "end": 72.0,
+          "speaker": "me",
+          "excerpt": "Важи, послаћу ти списак. Такође ћу ажурирати упутство за инсталацију послије састанка."
+        }
+      ],
+      "attribution": {
+        "resolution": "unresolved",
+        "speakerID": "me",
+        "basis": "unclear",
+        "rejectionReason": "targetNotExplicit"
+      }
+    },
+    {
+      "id": "8a7588a7f7ffb1de",
+      "schemaVersion": 4,
+      "text": "Provjeriti obnovu rezervne kopije do srijede u 09:00.",
+      "owner": "Јелена",
+      "due": "до сриједе у 09:00",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0002-0000029000-0000034000",
+          "start": 29.0,
+          "end": 34.0,
+          "speaker": "them 1",
+          "excerpt": "Ја ћу провјерити обнову резервне копије до сриједе у 09:00."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 1",
+        "basis": "commitment",
+        "quote": "Ја ћу провјерити обнову резервне копије до сриједе у 09:00."
+      }
+    },
+    {
+      "id": "c069055e76520893",
+      "schemaVersion": 4,
+      "text": "Zakazati pregled pristupa za nove testere u petak.",
+      "owner": "Јелена",
+      "due": "у петак",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0006-0000082000-0000087000",
+          "start": 82.0,
+          "end": 87.0,
+          "speaker": "them 1",
+          "excerpt": "У петак ћу заказати преглед приступа за нове тестере."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 1",
+        "basis": "commitment",
+        "quote": "У петак ћу заказати преглед приступа за нове тестере."
+      }
+    },
+    {
+      "id": "e0cccfffc8d84d65",
+      "schemaVersion": 4,
+      "text": "Provjeriti metrike nakon puštanja nove verzije na pet odsto saobraćaja.",
+      "owner": "Марко",
+      "due": "након пуштања на пет одсто саобраћаја",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0007-0000097000-0000102000",
+          "start": 97.0,
+          "end": 102.0,
+          "speaker": "them 2",
+          "excerpt": "Ја ћу провјерити метрике након пуштања на пет одсто саобраћаја."
+        },
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0000-0000000000-0000005000",
+          "start": 0.0,
+          "end": 5.0,
+          "speaker": "them 1",
+          "excerpt": "Договорили смо се да у четвртак у 14:00 CET пустимо нову верзију на пет одсто саобраћаја, под условом да провјера поновног учитавања прође. Нећемо је пустити за викенд."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 2",
+        "basis": "commitment",
+        "quote": "Ја ћу провјерити метрике након пуштања на пет одсто саобраћаја."
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "e570d1b333fd8b1e",
+      "schemaVersion": 4,
+      "text": "Puštanje na pet odsto saobraćaja zakazano za četvrtak u 14:00 CET, uz uslov da provjera ponovnog učitavanja prođe, bez puštanja za vikend.",
+      "citations": [
+        {
+          "meetingID": "8FDAE796-7D62-4859-9EC4-E3559E21170F",
+          "segmentID": "segment-0000-0000000000-0000005000",
+          "start": 0.0,
+          "end": 5.0,
+          "speaker": "them 1",
+          "excerpt": "Договорили смо се да у четвртак у 14:00 CET пустимо нову верзију на пет одсто саобраћаја, под условом да провјера поновног учитавања прође. Нећемо је пустити за викенд."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 1",
+        "speakerLabel": "Јелена",
+        "identity": "other",
+        "quote": "Договорили смо се да у четвртак у 14:00 CET пустимо нову верзију на пет одсто саобраћаја, под условом да провјера поновног учитавања прође. Нећемо је пустити за викенд."
+      }
+    }
+  ],
+  "openQuestions": [
+    "You: Status promjene cijene ostaje neriješen jer je samo prijedlog, bez odluke o usvajanju."
+  ]
+}

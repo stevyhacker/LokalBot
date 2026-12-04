@@ -1,0 +1,285 @@
+{
+  "off": {
+    "id": "spark_atlas_multistep",
+    "thinking": false,
+    "retain_reasoning": false,
+    "used": [
+      {
+        "name": "search_meetings",
+        "args": {
+          "limit": 5,
+          "query": "Atlas"
+        }
+      },
+      {
+        "name": "read_meeting",
+        "args": {
+          "meeting_id": "A-210"
+        }
+      }
+    ],
+    "adapted": false,
+    "answer": "From the latest Atlas meeting (**A-210**, \"Atlas release review\", 2026-09-10):\n\n- **Launch date:** September 25, 2026 — agreed by Marko (source timestamp **00:12**).\n- **Checklist sender:** Ana will send the onboarding checklist before the launch (source timestamp **00:38**).",
+    "wall_seconds": 2.526,
+    "steps": [
+      {
+        "ok": true,
+        "status": 200,
+        "content": "",
+        "reasoning_content": "",
+        "message": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "search_meetings",
+                "arguments": "{\"limit\":5,\"query\":\"Atlas\"}"
+              },
+              "id": "k20iweISeogB7VnEN7CQtzkBwvkkkudP"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "finish_reason": "tool_calls",
+        "usage": {
+          "completion_tokens": 39,
+          "prompt_tokens": 406,
+          "total_tokens": 445,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 406,
+          "prompt_ms": 204.414,
+          "prompt_per_token_ms": 0.5034827586206896,
+          "prompt_per_second": 1986.1653311417028,
+          "predicted_n": 39,
+          "predicted_ms": 385.444,
+          "predicted_per_token_ms": 10.143263157894737,
+          "predicted_per_second": 98.58760286838036
+        },
+        "wall_seconds": 0.643
+      },
+      {
+        "ok": true,
+        "status": 200,
+        "content": "",
+        "reasoning_content": "",
+        "message": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "read_meeting",
+                "arguments": "{\"meeting_id\":\"A-210\"}"
+              },
+              "id": "Ft4miuKZjhMCNWSVeXrXO4yXjVG5OQaa"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "finish_reason": "tool_calls",
+        "usage": {
+          "completion_tokens": 32,
+          "prompt_tokens": 527,
+          "total_tokens": 559,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 527,
+          "prompt_ms": 294.241,
+          "prompt_per_token_ms": 0.5583320683111954,
+          "prompt_per_second": 1791.0488341189705,
+          "predicted_n": 32,
+          "predicted_ms": 324.183,
+          "predicted_per_token_ms": 10.457516129032259,
+          "predicted_per_second": 95.62500192792342
+        },
+        "wall_seconds": 0.6262
+      },
+      {
+        "ok": true,
+        "status": 200,
+        "content": "From the latest Atlas meeting (**A-210**, \"Atlas release review\", 2026-09-10):\n\n- **Launch date:** September 25, 2026 — agreed by Marko (source timestamp **00:12**).\n- **Checklist sender:** Ana will send the onboarding checklist before the launch (source timestamp **00:38**).",
+        "reasoning_content": "",
+        "message": {
+          "role": "assistant",
+          "content": "From the latest Atlas meeting (**A-210**, \"Atlas release review\", 2026-09-10):\n\n- **Launch date:** September 25, 2026 — agreed by Marko (source timestamp **00:12**).\n- **Checklist sender:** Ana will send the onboarding checklist before the launch (source timestamp **00:38**)."
+        },
+        "finish": "stop",
+        "finish_reason": "stop",
+        "usage": {
+          "completion_tokens": 90,
+          "prompt_tokens": 658,
+          "total_tokens": 748,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 658,
+          "prompt_ms": 348.454,
+          "prompt_per_token_ms": 0.529565349544073,
+          "prompt_per_second": 1888.3410722792678,
+          "predicted_n": 90,
+          "predicted_ms": 898.886,
+          "predicted_per_token_ms": 10.099842696629214,
+          "predicted_per_second": 99.01144305284542
+        },
+        "wall_seconds": 1.2563
+      }
+    ]
+  },
+  "on_retain_reasoning": {
+    "id": "spark_atlas_multistep",
+    "thinking": true,
+    "retain_reasoning": true,
+    "used": [
+      {
+        "name": "search_meetings",
+        "args": {
+          "query": "Atlas launch checklist",
+          "limit": 10
+        }
+      },
+      {
+        "name": "read_meeting",
+        "args": {
+          "meeting_id": "A-210"
+        }
+      }
+    ],
+    "adapted": false,
+    "answer": "From the latest Atlas meeting, **A-210** (\"Atlas release review,\" 2026-09-10):\n\n- **Launch date:** September 25, 2026 — agreed by Marko (timestamp **00:12**)\n- **Checklist:** Ana will send the onboarding checklist before the launch (timestamp **00:38**)",
+    "wall_seconds": 2.626,
+    "steps": [
+      {
+        "ok": true,
+        "status": 200,
+        "content": "",
+        "reasoning_content": "Let me try searching for the Atlas meeting.",
+        "message": {
+          "role": "assistant",
+          "content": "",
+          "reasoning_content": "Let me try searching for the Atlas meeting.",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "search_meetings",
+                "arguments": "{\"query\":\"Atlas launch checklist\",\"limit\":10}"
+              },
+              "id": "6fZU7PBtz0jkiYL73ZKZ0koZJDWqd1zh"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "finish_reason": "tool_calls",
+        "usage": {
+          "completion_tokens": 52,
+          "prompt_tokens": 405,
+          "total_tokens": 457,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 405,
+          "prompt_ms": 220.699,
+          "prompt_per_token_ms": 0.5449358024691359,
+          "prompt_per_second": 1835.0785458928221,
+          "predicted_n": 52,
+          "predicted_ms": 516.007,
+          "predicted_per_token_ms": 10.117784313725489,
+          "predicted_per_second": 98.83586850565982
+        },
+        "wall_seconds": 0.7941
+      },
+      {
+        "ok": true,
+        "status": 200,
+        "content": "",
+        "reasoning_content": "",
+        "message": {
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "type": "function",
+              "function": {
+                "name": "read_meeting",
+                "arguments": "{\"meeting_id\":\"A-210\"}"
+              },
+              "id": "8pFWGJsCvFpPFz4MaGEg6aLv0dUiKDoa"
+            }
+          ]
+        },
+        "finish": "tool_calls",
+        "finish_reason": "tool_calls",
+        "usage": {
+          "completion_tokens": 33,
+          "prompt_tokens": 538,
+          "total_tokens": 571,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 538,
+          "prompt_ms": 296.185,
+          "prompt_per_token_ms": 0.5505297397769516,
+          "prompt_per_second": 1816.4322973817038,
+          "predicted_n": 33,
+          "predicted_ms": 326.553,
+          "predicted_per_token_ms": 10.20478125,
+          "predicted_per_second": 97.99328133564842
+        },
+        "wall_seconds": 0.6304
+      },
+      {
+        "ok": true,
+        "status": 200,
+        "content": "From the latest Atlas meeting, **A-210** (\"Atlas release review,\" 2026-09-10):\n\n- **Launch date:** September 25, 2026 — agreed by Marko (timestamp **00:12**)\n- **Checklist:** Ana will send the onboarding checklist before the launch (timestamp **00:38**)",
+        "reasoning_content": "",
+        "message": {
+          "role": "assistant",
+          "content": "From the latest Atlas meeting, **A-210** (\"Atlas release review,\" 2026-09-10):\n\n- **Launch date:** September 25, 2026 — agreed by Marko (timestamp **00:12**)\n- **Checklist:** Ana will send the onboarding checklist before the launch (timestamp **00:38**)"
+        },
+        "finish": "stop",
+        "finish_reason": "stop",
+        "usage": {
+          "completion_tokens": 87,
+          "prompt_tokens": 669,
+          "total_tokens": 756,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 669,
+          "prompt_ms": 327.647,
+          "prompt_per_token_ms": 0.48975635276532137,
+          "prompt_per_second": 2041.8316053557642,
+          "predicted_n": 87,
+          "predicted_ms": 865.859,
+          "predicted_per_token_ms": 10.068127906976745,
+          "predicted_per_second": 99.32333093494437
+        },
+        "wall_seconds": 1.2019
+      }
+    ]
+  }
+}

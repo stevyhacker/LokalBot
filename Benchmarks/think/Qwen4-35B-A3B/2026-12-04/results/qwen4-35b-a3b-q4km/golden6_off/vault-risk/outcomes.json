@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "3c5a3b5ec025439f1b5f8c872611b9922f0aa4cad01076ca7ba57afd07b2f660",
+  "actionItems": [
+    {
+      "id": "149d900b76682f2b",
+      "schemaVersion": 4,
+      "text": "Document the fee-token configuration before Thursday's review.",
+      "owner": "Me",
+      "due": "Thursday",
+      "isForUser": true,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "A88D9B5D-7DA9-4B36-B2ED-8CCFC2A49E72",
+          "segmentID": "segment-0001-0000025000-0000030000",
+          "start": 25.0,
+          "end": 30.0,
+          "speaker": "me",
+          "excerpt": "I will document the fee-token configuration before Thursday's review."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "I will document the fee-token configuration before Thursday's review."
+      }
+    },
+    {
+      "id": "029b102840d1170e",
+      "schemaVersion": 4,
+      "text": "Add a regression case for a fee quote increasing between preview and execution.",
+      "owner": "Me",
+      "due": "16:00 today",
+      "isForUser": true,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "A88D9B5D-7DA9-4B36-B2ED-8CCFC2A49E72",
+          "segmentID": "segment-0007-0000164000-0000169000",
+          "start": 164.0,
+          "end": 169.0,
+          "speaker": "me",
+          "excerpt": "Yes, and I will add a regression case for a fee quote increasing between preview and execution."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Yes, and I will add a regression case for a fee quote increasing between preview and execution."
+      }
+    },
+    {
+      "id": "63280f4441dac049",
+      "schemaVersion": 4,
+      "text": "Deliver the contract patch by Friday.",
+      "owner": "Bojan",
+      "due": "Friday",
+      "isForUser": false,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "A88D9B5D-7DA9-4B36-B2ED-8CCFC2A49E72",
+          "segmentID": "segment-0005-0000125000-0000130000",
+          "start": 125.0,
+          "end": 130.0,
+          "speaker": "them 2",
+          "excerpt": "Confirmed, I will deliver the contract patch by Friday."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 2",
+        "basis": "commitment",
+        "quote": "Confirmed, I will deliver the contract patch by Friday."
+      }
+    },
+    {
+      "id": "4f3f49f52b419aea",
+      "schemaVersion": 4,
+      "text": "Verify both the allowance and the bridge fee quote on the staging deployment.",
+      "owner": "Bojan",
+      "due": "tomorrow",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "A88D9B5D-7DA9-4B36-B2ED-8CCFC2A49E72",
+          "segmentID": "segment-0002-0000049000-0000054000",
+          "start": 49.0,
+          "end": 54.0,
+          "speaker": "them 2",
+          "excerpt": "I will verify both the allowance and the bridge fee quote on the staging deployment tomorrow."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 2",
+        "basis": "commitment",
+        "quote": "I will verify both the allowance and the bridge fee quote on the staging deployment tomorrow."
+      }
+    },
+    {
+      "id": "23927edf63c3643b",
+      "schemaVersion": 4,
+      "text": "Schedule the external review.",
+      "owner": "Ana",
+      "due": "next week",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "A88D9B5D-7DA9-4B36-B2ED-8CCFC2A49E72",
+          "segmentID": "segment-0008-0000185000-0000190000",
+          "start": 185.0,
+          "end": 190.0,
+          "speaker": "them 1",
+          "excerpt": "I will schedule the external review next week. No production deployment is authorized today."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 1",
+        "basis": "commitment",
+        "quote": "I will schedule the external review next week."
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "3de580d216185f3b",
+      "schemaVersion": 4,
+      "text": "The contract patch is assigned to Bojan, not the user.",
+      "citations": [
+        {
+          "meetingID": "A88D9B5D-7DA9-4B36-B2ED-8CCFC2A49E72",
+          "segmentID": "segment-0004-0000098000-0000103000",
+          "start": 98.0,
+          "end": 103.0,
+          "speaker": "me",
+          "excerpt": "Please do not assign the contract patch to me. Bojan owns it; I am reviewing the specification."
+        }
+      ],
+      "attribution": {
+        "speakerID": "me",
+        "speakerLabel": "You",
+        "identity": "user",
+        "quote": "Please do not assign the contract patch to me. Bojan owns it; I am reviewing the specification."
+      }
+    }
+  ],
+  "openQuestions": [
+    "Ana: Transfer restrictions for shares remain undecided.",
+    "Ana: Risk sign-off on the 5 million USDC deposit ceiling is still pending."
+  ]
+}

@@ -1,0 +1,150 @@
+{
+  "completed": "6/6",
+  "facts_hit": 41,
+  "facts_total": 44,
+  "facts_recall_pct": 93.2,
+  "traps_avoided": 12,
+  "traps_total": 12,
+  "traps_avoided_pct": 100.0,
+  "user_actions_hit": 11,
+  "user_actions_total": 13,
+  "user_actions_pct": 84.6,
+  "script_clean_meetings": "5/6",
+  "meetings": {
+    "release-handoff": {
+      "complete": true,
+      "summary_chars": 1450,
+      "actions_count": 4,
+      "decisions_count": 1,
+      "facts_hit": "6/8",
+      "facts_missed": [
+        "mic_fix_thu",
+        "steady_speech_repro"
+      ],
+      "traps_failed": [],
+      "user_actions_missed": [],
+      "script_clean": true,
+      "script_details": {
+        "clean": true,
+        "non_serbian_cyrillic_count": 0,
+        "russian_lexical_hits": [],
+        "mixed_script_words": [],
+        "wrong_script": false
+      }
+    },
+    "vault-risk": {
+      "complete": true,
+      "summary_chars": 1803,
+      "actions_count": 6,
+      "decisions_count": 1,
+      "facts_hit": "7/7",
+      "facts_missed": [],
+      "traps_failed": [],
+      "user_actions_missed": [],
+      "script_clean": true,
+      "script_details": {
+        "clean": true,
+        "non_serbian_cyrillic_count": 0,
+        "russian_lexical_hits": [],
+        "mixed_script_words": [],
+        "wrong_script": false
+      }
+    },
+    "multilingual-corrections": {
+      "complete": true,
+      "summary_chars": 1936,
+      "actions_count": 5,
+      "decisions_count": 1,
+      "facts_hit": "7/7",
+      "facts_missed": [],
+      "traps_failed": [],
+      "user_actions_missed": [],
+      "script_clean": true,
+      "script_details": {
+        "clean": true,
+        "non_serbian_cyrillic_count": 0,
+        "russian_lexical_hits": [],
+        "mixed_script_words": [],
+        "wrong_script": false
+      }
+    },
+    "atlas": {
+      "complete": true,
+      "summary_chars": 1927,
+      "actions_count": 7,
+      "decisions_count": 1,
+      "facts_hit": "8/8",
+      "facts_missed": [],
+      "traps_failed": [],
+      "user_actions_missed": [],
+      "script_clean": true,
+      "script_details": {
+        "clean": true,
+        "non_serbian_cyrillic_count": 0,
+        "russian_lexical_hits": [],
+        "mixed_script_words": [],
+        "wrong_script": false
+      }
+    },
+    "incident-en": {
+      "complete": true,
+      "summary_chars": 1855,
+      "actions_count": 5,
+      "decisions_count": 1,
+      "facts_hit": "6/7",
+      "facts_missed": [
+        "handoff_oncall"
+      ],
+      "traps_failed": [],
+      "user_actions_missed": [
+        "user_handoff"
+      ],
+      "script_clean": true,
+      "script_details": {
+        "clean": true,
+        "non_serbian_cyrillic_count": 0,
+        "russian_lexical_hits": [],
+        "mixed_script_words": [],
+        "wrong_script": false
+      }
+    },
+    "staging-sr": {
+      "complete": true,
+      "summary_chars": 1814,
+      "actions_count": 6,
+      "decisions_count": 1,
+      "facts_hit": "7/7",
+      "facts_missed": [],
+      "traps_failed": [],
+      "user_actions_missed": [
+        "user_bugs"
+      ],
+      "script_clean": false,
+      "script_details": {
+        "clean": false,
+        "non_serbian_cyrillic_count": 0,
+        "russian_lexical_hits": [],
+        "mixed_script_words": [],
+        "wrong_script": true
+      }
+    }
+  },
+  "proxy": {
+    "requests": 7,
+    "status_counts": {
+      "200": 7
+    },
+    "finish_counts": {
+      "stop": 7
+    },
+    "requests_with_reasoning": 6,
+    "think_tag_leaks_in_content": 0,
+    "raw_zero_action_schema_calls": 0,
+    "raw_nonzero_action_schema_calls": 7,
+    "median_decode_tok_s": 65.76,
+    "median_prefill_tok_s": 2004.64
+  },
+  "total_raw_actions": 37,
+  "total_actions": 33,
+  "total_rejections": 2
+}
