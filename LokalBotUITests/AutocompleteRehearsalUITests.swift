@@ -27,18 +27,19 @@ final class AutocompleteRehearsalUITests: XCTestCase {
         XCTAssertTrue(wait(editor, holds: Self.draft + " up"), "Tab must insert exactly one word")
         XCTAssertTrue(waitForGhost(" on the migration timeline we scoped yesterday."),
                       "the rest of the suggestion must stay on offer")
+        usleep(400_000)
         editor.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(wait(editor, holds: Self.draft + " up on"))
         XCTAssertTrue(waitForGhost(" the migration timeline we scoped yesterday."))
     }
 
     func testFullAcceptKeyAndButtonTakeEverythingThatIsLeft() throws {
-        let editor = try openRehearsal()
+        let editor = try openRehearsal(fullAcceptKey: 50)
         editor.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(wait(editor, holds: Self.draft + " up"))
-        editor.typeKey(.rightArrow, modifierFlags: [])
+        editor.typeText("`")
         XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening),
-                      "the default full-accept key must insert the rest of the suggestion")
+                      "the full-accept key must insert the rest, not a backtick")
         XCTAssertTrue(waitForGhost(Self.following))
         app.buttons["Insert suggestion"].click()
         XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening + Self.following))
@@ -82,7 +83,8 @@ final class AutocompleteRehearsalUITests: XCTestCase {
         }
     }
 
-    private func openRehearsal(granularity: String = "word") throws -> XCUIElement {
+    private func openRehearsal(granularity: String = "word", fullAcceptKey: Int? = nil) throws -> XCUIElement {
+        let fullAcceptField = fullAcceptKey.map { ",\n          \"cotypingFullAcceptKey\": \($0)" } ?? ""
         let settings = """
         {
           "menuBarOnly": false,
@@ -91,7 +93,7 @@ final class AutocompleteRehearsalUITests: XCTestCase {
           "calendarDetectionEnabled": false,
           "semanticSearchEnabled": false,
           "cotypingEnabled": false,
-          "cotypingAcceptGranularity": "\(granularity)"
+          "cotypingAcceptGranularity": "\(granularity)"\(fullAcceptField)
         }
         """
         let launch = try UITestHarness.launch(
