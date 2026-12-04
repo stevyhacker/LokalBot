@@ -452,8 +452,13 @@ final class MeetingRadar: ObservableObject {
             let name = "\(RadarScreenAnswers.folderName)/\(id).jpg"
             do {
                 let directory = folder.appendingPathComponent(RadarScreenAnswers.folderName, isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try crops[found.index].crop.jpeg.write(to: folder.appendingPathComponent(name), options: .atomic)
+                try FileManager.default.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700])
+                let imageURL = folder.appendingPathComponent(name)
+                try crops[found.index].crop.jpeg.write(to: imageURL, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: imageURL.path)
                 stored = RadarScreenAnswer(text: found.text, quote: found.quote, snapshotID: capture.snapshotID,
                                            capturedAt: capture.capturedAt, app: capture.app,
                                            windowTitle: capture.windowTitle, image: name, model: model)
@@ -531,8 +536,13 @@ final class MeetingRadar: ObservableObject {
             let name = "\(RadarScreenAnswers.folderName)/\(question.id)-\(snapshotID).jpg"
             do {
                 let directory = folder.appendingPathComponent(RadarScreenAnswers.folderName, isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try crop.jpeg.write(to: folder.appendingPathComponent(name), options: .atomic)
+                try FileManager.default.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700])
+                let imageURL = folder.appendingPathComponent(name)
+                try crop.jpeg.write(to: imageURL, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: imageURL.path)
                 enriched.sources[index].image = name
             } catch {
                 lokalbotLog("live answer screen crop save failed error=\(error.localizedDescription)")

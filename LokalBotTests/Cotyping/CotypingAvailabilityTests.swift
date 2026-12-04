@@ -87,6 +87,27 @@ final class CotypingAvailabilityTests: XCTestCase {
                 capability: .supported,
                 field: field)))
     }
+
+    func testPrivateWindowBlocksEvenWhenAppContextWindowTitleIsOmitted() {
+        let fieldWithoutTitle = CotypingField(
+            appName: "Safari", bundleID: "com.apple.Safari", processID: 1,
+            role: "AXTextArea", precedingText: "hello", trailingText: "",
+            selectionLength: 0, caretRect: .zero, isSecure: false,
+            caretIsExact: true, windowTitle: nil)
+        let focus = CotypingFocus(
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            capability: .supported,
+            field: fieldWithoutTitle,
+            isPrivateWindow: true)
+        XCTAssertEqual(
+            CotypingAvailability.disabledReason(
+                enabled: true,
+                excludedApps: [],
+                selfBundleID: nil,
+                focus: focus),
+            "Disabled in private browser windows.")
+    }
 }
 
 final class CotypingSecureFieldDetectorTests: XCTestCase {

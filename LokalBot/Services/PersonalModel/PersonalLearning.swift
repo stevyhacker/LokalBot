@@ -215,10 +215,21 @@ enum PersonalLearning {
     }
 
     private static let selfReferences: Set<String> = [
-        "i", "i'm", "im", "i've", "i'd", "i'll", "my", "me", "mine", "myself",
+        "i", "i'm", "i've", "i'd", "i'll", "my", "me", "mine", "myself",
         "ja", "moj", "moja", "moje", "moji", "mene", "meni", "sam", "imam", "zivim", "radim",
         "zelim", "planiram", "hocu",
         "ја", "мој", "моја", "моје", "мене", "мени", "сам", "имам", "живим", "радим", "желим", "планирам", "хоћу",
+        "yo", "mi", "mis", "mio", "mia", "conmigo", "estoy", "soy", "tengo", "trabajo", "vivo", "quiero",
+        "je", "j'ai", "j'suis", "mon", "ma", "mes", "moi", "suis", "travaille", "habite", "veux",
+        "ich", "mein", "meine", "meinem", "meinen", "mir", "mich", "bin", "habe", "arbeite", "wohne",
+        "eu", "meu", "minha", "meus", "minhas", "comigo", "tenho", "trabalho", "moro",
+        "io", "mio", "mia", "miei", "mie", "sono", "lavoro", "vivo", "voglio",
+        "ik", "mijn", "mij", "mezelf", "ben", "heb", "werk", "woon",
+        "mnie", "moje", "jestem", "mam", "pracuje", "mieszkam",
+        "benim", "bana", "bende", "calisiyorum", "yasiyorum", "istiyorum",
+        "я", "мой", "моя", "моё", "мои", "меня", "мне", "мной", "работаю", "живу", "хочу",
+        "мій", "моя", "мене", "мені", "працюю", "живу",
+        "аз", "моят", "моята", "работя", "живея", "искам",
     ]
 
     static func selfReferenceScore(_ text: String) -> Int {

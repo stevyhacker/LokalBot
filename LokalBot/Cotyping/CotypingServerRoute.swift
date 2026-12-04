@@ -374,16 +374,28 @@ final class RemoteCotypingEngine: CotypingCompleting, ObservableObject {
     }
 
     static func defaultEngine(_ endpoint: CotypingServerEndpoint, chat: Bool) -> CotypingCompleting {
-        let baseURL = chat && AnthropicAPI.isAnthropic(endpoint.baseURL)
-            ? AnthropicAPI.versionedRoot(endpoint.baseURL) : endpoint.baseURL
-        let openAI = OpenAICompatibleEngine(
-            baseURL: baseURL,
-            model: endpoint.model,
-            apiKey: endpoint.apiKey,
-            sendsLlamaSamplingExtensions: endpoint.isSelfHosted,
-            chatDialect: endpoint.dialect,
-            openRouterDataPolicy: endpoint.openRouterDataPolicy)
-        let text: TextEngine = chat ? ChatContinuationEngine(base: openAI) : openAI
+        let text: TextEngine
+        if chat, AnthropicAPI.isAnthropic(endpoint.baseURL) {
+            let anthropic = AnthropicEngine(
+                baseURL: AnthropicAPI.versionedRoot(endpoint.baseURL),
+                model: endpoint.model,
+                apiKey: endpoint.apiKey)
+            text = ChatContinuationEngine(
+                base: anthropic,
+                endpointKey: "\(anthropic.baseURL.absoluteString)|\(anthropic.model)",
+                modelName: anthropic.model)
+        } else {
+            let baseURL = chat && AnthropicAPI.isAnthropic(endpoint.baseURL)
+                ? AnthropicAPI.versionedRoot(endpoint.baseURL) : endpoint.baseURL
+            let openAI = OpenAICompatibleEngine(
+                baseURL: baseURL,
+                model: endpoint.model,
+                apiKey: endpoint.apiKey,
+                sendsLlamaSamplingExtensions: endpoint.isSelfHosted,
+                chatDialect: endpoint.dialect,
+                openRouterDataPolicy: endpoint.openRouterDataPolicy)
+            text = chat ? ChatContinuationEngine(base: openAI) : openAI
+        }
         let gated = GatedTextEngine(
             base: text,
             origin: RemoteInferenceGate.origin(for: endpoint.baseURL),
@@ -397,7 +409,21 @@ struct ChatContinuationEngine: TextEngine {
     static let reasoningRoomTokens = 2_048
     private static let reasoningModels = ReasoningModels()
 
-    let base: OpenAICompatibleEngine
+    let base: any TextEngine
+    let endpointKey: String
+    let modelName: String
+
+    init(base: OpenAICompatibleEngine) {
+        self.base = base
+        endpointKey = "\(base.baseURL.absoluteString)|\(base.model)"
+        modelName = base.model
+    }
+
+    init(base: any TextEngine, endpointKey: String, modelName: String) {
+        self.base = base
+        self.endpointKey = endpointKey
+        self.modelName = modelName
+    }
 
     var displayName: String { base.displayName }
 
@@ -407,15 +433,14 @@ struct ChatContinuationEngine: TextEngine {
 
     func complete(_ request: CompletionRequest) async throws -> String {
         let phrase = max(request.maxTokens, 32)
-        let key = "\(base.baseURL.absoluteString)|\(base.model)"
-        guard !Self.reasoningModels.contains(key) else {
+        guard !Self.reasoningModels.contains(endpointKey) else {
             return try await reply(request, maxTokens: phrase + Self.reasoningRoomTokens)
         }
         do {
             return try await reply(request, maxTokens: phrase)
         } catch TextEngineError.outputTruncated {
-            Self.reasoningModels.insert(key)
-            lokalbotLog("autocomplete model reasons before replying model=\(base.model); asking with room for it")
+            Self.reasoningModels.insert(endpointKey)
+            lokalbotLog("autocomplete model reasons before replying model=\(modelName); asking with room for it")
             return try await reply(request, maxTokens: phrase + Self.reasoningRoomTokens)
         }
     }
@@ -430,7 +455,7 @@ struct ChatContinuationEngine: TextEngine {
             return ""
         } catch TextEngineError.outputTruncated where maxTokens > Self.reasoningRoomTokens {
             throw TextEngineError.unavailable(
-                "\(base.model) reasoned until its reply ran out and wrote no suggestion. "
+                "\(modelName) reasoned until its reply ran out and wrote no suggestion. "
                     + "Choose a model that can answer without reasoning.")
         }
     }

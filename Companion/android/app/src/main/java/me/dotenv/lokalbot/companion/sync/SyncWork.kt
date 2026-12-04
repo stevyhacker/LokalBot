@@ -51,6 +51,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
 class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        if (!SyncWorker.isUnmeteredOrVpn(applicationContext)) return Result.retry()
         val container = (applicationContext as CompanionApp).container
         return if (shouldRetry(container.uploadInBackground())) Result.retry() else Result.success()
     }

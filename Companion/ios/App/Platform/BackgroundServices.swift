@@ -119,12 +119,9 @@ final class AppLock {
     }
 
     func setEnabled(_ enabled: Bool) async {
-        guard enabled else {
-            policy.applyEnableChange(enabled: false, authenticated: false)
-            return
-        }
         let context = LAContext()
-        let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Turn on App Lock")) == true
-        policy.applyEnableChange(enabled: true, authenticated: ok)
+        let reason = enabled ? "Turn on App Lock" : "Turn off App Lock"
+        let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
+        policy.applyEnableChange(enabled: enabled, authenticated: ok)
     }
 }

@@ -48,14 +48,19 @@ enum ModelDownloadRouting {
     static func candidates(for url: URL, source: ModelDownloadSource) -> [Candidate] {
         guard source != .huggingFace, let file = resolvedFile(url) else { return [.original(url)] }
         var result: [Candidate] = []
-        if source == .modelScope,
-           let modelScope = URL(string: "\(modelScopeOrigin)/models/\(file.repository)/resolve/master/\(file.path)") {
-            result.append(.modelScope(modelScope, file: file))
+        switch source {
+        case .huggingFace:
+            return [.original(url)]
+        case .modelScope:
+            if let modelScope = URL(string: "\(modelScopeOrigin)/models/\(file.repository)/resolve/master/\(file.path)") {
+                result.append(.modelScope(modelScope, file: file))
+            }
+        case .hfMirror:
+            var mirror = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            mirror?.host = hfMirrorHost
+            mirror?.fragment = nil
+            if let mirrorURL = mirror?.url { result.append(.hfMirror(mirrorURL)) }
         }
-        var mirror = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        mirror?.host = hfMirrorHost
-        mirror?.fragment = nil
-        if let mirrorURL = mirror?.url { result.append(.hfMirror(mirrorURL)) }
         result.append(.original(url))
         return result
     }
@@ -91,7 +96,7 @@ enum ModelDownloadRouting {
     ) async throws -> URL {
         try await download(
             from: url, source: source, expectedSHA256: expectedSHA256, expectedBytes: expectedBytes,
-            listing: { await ModelScopeListings.shared.files(in: $0) },
+            listing: { await ModelScopeListings.shared.files(in: $0, session: session) },
             attempt: { candidate in
                 try await ParallelRangeDownloader.download(
                     from: candidate, session: session, stashDirectory: stashDirectory, progress: progress)

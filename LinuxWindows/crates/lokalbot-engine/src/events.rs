@@ -12,6 +12,7 @@ pub enum Command {
         app_name: Option<String>,
     },
     StopRecording,
+    StopRecordingForInactivity(Uuid),
     PrepareForQuit(crossbeam_channel::Sender<bool>),
     ProcessMeeting {
         meeting_id: Uuid,

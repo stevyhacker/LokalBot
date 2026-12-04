@@ -157,7 +157,8 @@ final class LiveAnswersTests: XCTestCase {
         let place = try await makeRepository()
         let repo = place.url
         let withheld = [".env", ".npmrc", ".github/workflows/ci.yml", "node_modules/pkg/index.js",
-                        "Sources/node_modules/pkg/index.js", "keys/id_rsa", "keys/server.PEM"]
+                        "Sources/node_modules/pkg/index.js", "keys/id_rsa", "keys/server.PEM",
+                        "config/credentials.json"]
         for path in withheld {
             let url = repo.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -165,7 +166,9 @@ final class LiveAnswersTests: XCTestCase {
         }
         try FileManager.default.createSymbolicLink(
             atPath: repo.appendingPathComponent("Settings.swift").path, withDestinationPath: ".env")
-        _ = try await LiveAnswerTools.git(["add", "-f", "--"] + withheld + ["Settings.swift"], in: repo)
+        try "let tokenLine = \"API_KEY=supersecretvalue123\"\n".write(
+            to: repo.appendingPathComponent("Config.swift"), atomically: true, encoding: .utf8)
+        _ = try await LiveAnswerTools.git(["add", "-f", "--"] + withheld + ["Settings.swift", "Config.swift"], in: repo)
         _ = try await LiveAnswerTools.git(["-c", "user.name=Test", "-c", "user.email=test@example.com",
                                            "commit", "-q", "-m", "Track files the tools must not read"], in: repo)
 
@@ -178,6 +181,9 @@ final class LiveAnswersTests: XCTestCase {
             XCTAssertNil(read.kind, "\(path) is never read")
             XCTAssertFalse(read.text.contains("withheld"), read.text)
         }
+        let redacted = try await LiveAnswerTools.readFile("Config.swift", from: 1, to: 3, in: place)
+        XCTAssertFalse(redacted.text.contains("supersecretvalue123"))
+        XCTAssertTrue(redacted.text.contains("[REDACTED]"))
         let tracked = try await LiveAnswerTools.readFile("Panel.swift", from: 1, to: 3, in: place)
         XCTAssertTrue(tracked.text.contains("let hiddenFromSharing = true"))
     }
@@ -517,5 +523,68 @@ final class LiveAnswersTests: XCTestCase {
         CGImageDestinationAddImage(destination, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         return data as Data
+    }
+
+    func testIsReadableBlocksSymlinkToSecretWhileAllowingOrdinaryAlias() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("live-answer-symlink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let secret = dir.appendingPathComponent("credentials.json")
+        let plain = dir.appendingPathComponent("readme.md")
+        try Data("{\"token\":\"secret\"}".utf8).write(to: secret)
+        try Data("hello".utf8).write(to: plain)
+        let secretAlias = dir.appendingPathComponent("notes.md")
+        let plainAlias = dir.appendingPathComponent("guide.md")
+        try FileManager.default.createSymbolicLink(at: secretAlias, withDestinationURL: secret)
+        try FileManager.default.createSymbolicLink(at: plainAlias, withDestinationURL: plain)
+
+        let place = LiveAnswerPlace(name: "Docs", url: dir, isRepository: false, gitHub: nil)
+        XCTAssertFalse(LiveAnswerTools.isReadable(secretAlias, places: [place]))
+        XCTAssertTrue(LiveAnswerTools.isReadable(plainAlias, places: [place]))
+    }
+
+    func testReadFileRedactsMultilinePrivateKeysPreservingLineNumbers() async throws {
+        let place = try await makeRepository()
+        let configURL = place.url.appendingPathComponent("Config.swift")
+        let content = [
+            "let host = \"example.com\"",
+            "-----BEGIN RSA PRIVATE KEY-----",
+            "MIIEowIBAAKCAQEAnotearealkeybodyline1",
+            "MIIEowIBAAKCAQEAnotearealkeybodyline2",
+            "-----END RSA PRIVATE KEY-----",
+            "let port = 443",
+        ].joined(separator: "\n")
+        try Data(content.utf8).write(to: configURL)
+        let add = Process()
+        add.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        add.currentDirectoryURL = place.url
+        add.arguments = ["add", "Config.swift"]
+        try add.run()
+        add.waitUntilExit()
+
+        let output = try await LiveAnswerTools.readFile("Config.swift", from: 2, to: 6, in: place)
+        XCTAssertFalse(output.text.contains("notearealkeybody"))
+        XCTAssertTrue(output.text.contains("[REDACTED_PRIVATE_KEY]"))
+        XCTAssertTrue(output.text.contains("    6| let port = 443"), output.text)
+    }
+
+    func testReadDocumentConvertsExtensionlessSymlinkUsingResolvedExtension() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("live-answer-doc-symlink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let target = dir.appendingPathComponent("brief.html")
+        try Data("<html><body><h1>Migration Brief</h1><p>Launch on Monday</p></body></html>".utf8).write(to: target)
+        let alias = dir.appendingPathComponent("brief")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: target)
+
+        let place = LiveAnswerPlace(name: "Docs", url: dir, isRepository: false, gitHub: nil)
+        let output = try await LiveAnswerTools.readDocument("Docs/brief", query: "Launch", places: [place])
+        XCTAssertTrue(output.text.contains("Docs/brief"), output.text)
+        XCTAssertTrue(output.text.contains("Launch on Monday"), output.text)
+        XCTAssertFalse(output.text.contains("<h1>"), output.text)
     }
 }

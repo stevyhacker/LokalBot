@@ -9,11 +9,15 @@ final class RedesignContractTests: XCTestCase {
         XCTAssertEqual(fresh.effectiveScreenContextCaptureMode, .activityOnly)
         XCTAssertEqual(fresh.dictationIntent, .transcribe)
         XCTAssertFalse(fresh.dictationUseScreenContext)
-        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
-        XCTAssertEqual(legacy.autoRecordMode, .automatic)
-        XCTAssertEqual(legacy.effectiveScreenContextCaptureMode, .visualContext)
-        XCTAssertEqual(legacy.dictationIntent, .compose)
-        XCTAssertTrue(legacy.dictationUseScreenContext)
+        let empty = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(empty.autoRecordMode, .ask)
+        XCTAssertEqual(empty.effectiveScreenContextCaptureMode, .activityOnly)
+        XCTAssertEqual(empty.dictationIntent, .transcribe)
+        XCTAssertFalse(empty.dictationUseScreenContext)
+        XCTAssertFalse(empty.cotypingUseWindowText)
+        let explicitLegacyScreenshots = try JSONDecoder().decode(
+            AppSettings.self, from: Data(#"{"screenshotsEnabled": true}"#.utf8))
+        XCTAssertEqual(explicitLegacyScreenshots.effectiveScreenContextCaptureMode, .visualContext)
         XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(fresh)), fresh)
     }
 

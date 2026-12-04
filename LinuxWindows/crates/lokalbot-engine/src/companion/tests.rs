@@ -993,8 +993,10 @@ fn the_macs_settings_keys_decode_into_sharing() {
 fn sharing_is_off_by_default_with_generous_classes() {
     let sharing = Sharing::new(&Settings::default());
     assert!(!sharing.enabled);
-    assert_eq!(sharing.data_classes, DataClasses::ALL);
-    assert_eq!(sharing.history, HistoryWindow::All);
+    let mut expected = DataClasses::ALL;
+    expected.window_titles = false;
+    assert_eq!(sharing.data_classes, expected);
+    assert_eq!(sharing.history, HistoryWindow::Days90);
     assert!(sharing.answers_questions);
     assert!(sharing.accepts_recordings);
     assert_eq!(sharing.port, DEFAULT_PORT);

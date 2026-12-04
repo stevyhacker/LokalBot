@@ -3089,6 +3089,9 @@ mod tests {
     #[test]
     fn a_fresh_related_copy_joins_the_prompt_only_with_its_grant() {
         let h = harness(&[" soon", " later", " again"], 0);
+        h.host.settings.lock().cotyping_use_clipboard = true;
+        h.autocomplete.settings_changed();
+        std::thread::sleep(Duration::from_millis(20));
         let copied = |count: u64| clipboard::Snapshot {
             count,
             text: "The cutover moved to Thursday".to_string(),

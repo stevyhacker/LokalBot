@@ -17,7 +17,7 @@ import me.dotenv.lokalbot.companion.data.model.AskResult
 
 class AnswerNotifier(private val context: Context) {
 
-    fun announce(request: AskRequest, result: AskResult) {
+    fun announce(request: AskRequest, result: AskResult, appLockEnabled: Boolean = false) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
         ) return
@@ -28,14 +28,25 @@ class AnswerNotifier(private val context: Context) {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notification = NotificationCompat.Builder(context, CHANNEL)
+        val title = context.getString(R.string.notification_answer_title)
+        val publicNotification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle(context.getString(R.string.notification_answer_title))
-            .setContentText(request.question)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(request.question))
-            .setContentIntent(open)
+            .setContentTitle(title)
             .setAutoCancel(true)
             .build()
+        val builder = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentTitle(title)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicNotification)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+        if (!appLockEnabled) {
+            builder
+                .setContentText(request.question)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(request.question))
+        }
+        val notification = builder.build()
         runCatching { NotificationManagerCompat.from(context).notify(result.requestId.hashCode(), notification) }
     }
 

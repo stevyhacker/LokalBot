@@ -92,7 +92,17 @@ final class SQLiteDatabase {
                 return nil
             }
         }
+        if !readOnly {
+            Self.hardenPermissions(at: url)
+        }
         db = opened
+    }
+
+    static func hardenPermissions(at url: URL) {
+        let fm = FileManager.default
+        for path in [url.path, url.path + "-wal", url.path + "-shm"] where fm.fileExists(atPath: path) {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+        }
     }
 
     deinit {

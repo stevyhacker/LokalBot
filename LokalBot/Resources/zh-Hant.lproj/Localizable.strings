@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "按下 %@ 並說話，文字就會出現在你輸入的位置。";
 "Privacy & Data" = "隱私權與資料";
 "Privacy & Permissions" = "隱私權與權限";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "瀏覽器的私密視窗與無痕視窗會像其他視窗一樣被擷取，除非你在「設定」→「螢幕與活動」中排除該瀏覽器或網站。";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "瀏覽器的私密與無痕視窗僅記錄為匿名「私密」時間，不會擷取其文字或螢幕截圖。";
 "Read-aloud voice" = "朗讀語音";
 "Read-only Gmail, so briefs and Ask know the conversation." = "以唯讀方式存取 Gmail，讓簡報和問答掌握郵件對話。";
 "Read-only Gmail, so briefs know the thread." = "以唯讀方式存取 Gmail，讓簡報掌握郵件對話串。";
@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Scan Follow-ups";
 "Select a plan, result, or follow-up" = "Select a plan, result, or follow-up";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "讀取或修改 LokalBot 自身資料檔案時始終會先請求確認。在完全存取模式下，Shell 命令會不經詢問直接執行，並可存取目前使用者有權存取的任何檔案。";
+"Remember speaker voices" = "記住發言者聲音";
+"Pause media while dictating" = "聽寫時暫停媒體播放";

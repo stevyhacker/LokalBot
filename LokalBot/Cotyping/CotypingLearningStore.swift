@@ -311,14 +311,20 @@ final class CotypingLearningStore: ObservableObject {
         guard !isForgetting, CotypingLearningRanker.canLearn(from: field),
               let acceptedText = CotypingLearningRanker.acceptedText(rawText) else { return }
 
+        let contextHint = CotypingLearningRanker.contextHint(for: field)
+        let prefixTail = CotypingLearningRanker.prefixTail(field.precedingText) ?? ""
+        guard ScreenContextPrivacy.redact(acceptedText).count == 0,
+              ScreenContextPrivacy.redact(prefixTail).count == 0,
+              contextHint.map({ ScreenContextPrivacy.redact($0).count == 0 }) ?? true else { return }
+
         let example = CotypingLearningExample(
             id: UUID(),
             createdAt: now(),
             appName: field.appName,
             bundleID: field.bundleID,
             surfaceClass: CotypingLearningRanker.surfaceKey(for: field.bundleID),
-            contextHint: CotypingLearningRanker.contextHint(for: field),
-            prefixTail: CotypingLearningRanker.prefixTail(field.precedingText) ?? "",
+            contextHint: contextHint,
+            prefixTail: prefixTail,
             acceptedText: acceptedText,
             scopeKey: field.learningScopeKey)
         snapshot.examples.append(example)

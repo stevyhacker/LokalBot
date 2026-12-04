@@ -7,8 +7,10 @@ final class CompanionSettingsTests: XCTestCase {
         XCTAssertFalse(settings.companionSharingEnabled)
         let sharing = settings.companionSharing
         XCTAssertFalse(sharing.enabled)
-        XCTAssertEqual(sharing.dataClasses, .all)
-        XCTAssertEqual(sharing.history, .all)
+        var expected = CompanionSharing.DataClasses.all
+        expected.windowTitles = false
+        XCTAssertEqual(sharing.dataClasses, expected)
+        XCTAssertEqual(sharing.history, .days90)
         XCTAssertTrue(sharing.answersQuestions)
         XCTAssertTrue(sharing.acceptsRecordings)
         XCTAssertEqual(sharing.port, 17890)

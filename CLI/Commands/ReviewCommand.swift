@@ -81,17 +81,21 @@ struct ReviewAnnotationsCommand: AsyncParsableCommand {
     @Option(name: .long, help: "Output directory for JSON sidecar and rendered PNG page images.")
     var out: String?
 
+    @Flag(name: .long, help: "Render PNG page images of annotated pages.")
+    var includeImages: Bool = false
+
     @Flag(name: .long, help: "Skip rendering page PNG images.")
     var noImages: Bool = false
 
     func run() async throws {
         let outURL = out.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
+        let rendersImages = !noImages && (includeImages || outURL != nil)
         let result = ReviewDeskTools.getAnnotations(
             root: SessionLookup.storageRootURL,
             id: id,
             revisionHash: rev,
             outputDirectory: outURL,
-            includeImages: !noImages)
+            includeImages: rendersImages)
         try emitToolResult(result)
     }
 }

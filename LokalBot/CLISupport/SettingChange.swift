@@ -101,20 +101,28 @@ extension SettingSpec {
 
     private func widens(from old: JSONValue?, to new: JSONValue) -> Bool {
         switch key {
-        case "requireCalendarForBrowser":
+        case "requireCalendarForBrowser", "liveRadarPanelHiddenFromCapture":
             return new == .bool(false)
         case "retentionDays", "keepOCRTextForever":
             return true
         case "autoRecordMode":
-            return new == choiceStored("automatic")
+            return choiceRank(new) < choiceRank(old)
         case "screenContextCaptureMode":
             return choiceRank(new) > choiceRank(old)
         case "openRouterDataPolicy":
             return new == choiceStored("accountPolicy")
         case "modelDownloadSource":
-            return choiceRank(new) > choiceRank(old)
+            return new != choiceStored("huggingFace")
         case "companionHistory":
             return choiceRank(new) > choiceRank(old)
+        case "summarizerBackend":
+            return new != choiceStored("builtIn") && new != choiceStored("appleIntelligence")
+        case "transcriptionModel":
+            return new == choiceStored("remoteServer")
+        case "cotypingBackend":
+            return new != choiceStored("onDevice")
+        case "dictationIntent":
+            return new == choiceStored("compose")
         default:
             break
         }
@@ -124,9 +132,9 @@ extension SettingSpec {
         case .text(.commaSeparated):
             let before = Self.entries(old?.stringValue ?? "")
             return !before.subtracting(Self.entries(new.stringValue ?? "")).isEmpty
-        case .text(.path):
-            return !(new.stringValue ?? "").isEmpty
-        case .textList:
+        case .text(.path), .text(.url), .text(.plain):
+            return !(new.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .textList, .choiceList:
             let before = Set((old.flatMap(Self.strings) ?? []).map { $0.lowercased() })
             return !Set((Self.strings(new) ?? []).map { $0.lowercased() }).subtracting(before).isEmpty
         default:

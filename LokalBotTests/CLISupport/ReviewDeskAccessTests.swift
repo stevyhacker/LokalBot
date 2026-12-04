@@ -12,6 +12,7 @@ final class ReviewDeskAccessTests: XCTestCase {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("review-desk-access-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try ReviewDeskFeatureState(root: root).setEnabled(true)
         store = ReviewDeskStore(root: root)
         readGate = ReviewDeskAccessGate(root: root)
         submitGate = ReviewDeskSubmitGate(root: root)
@@ -323,5 +324,38 @@ final class ReviewDeskAccessTests: XCTestCase {
         XCTAssertFalse(submitErrors.isEmpty)
         XCTAssertTrue(readManager.isEnabled)
         XCTAssertTrue(submitManager.isEnabled)
+    }
+
+    func testFeatureStateFailsClosedOnCustomRootAndAnnotationsOmitImagesByDefault() async throws {
+        let freshRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("review-desk-closed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: freshRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: freshRoot) }
+        XCTAssertFalse(ReviewDeskFeatureState.isEnabled(root: freshRoot))
+
+        try readGate.enable()
+        let outcome = try store.upsertMarkdownDocument(
+            title: "Plan: Image default",
+            markdown: "# Plan: Image default\n\nBody.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude-code:img-default",
+            sourceLabel: "Claude Code")
+        _ = try store.upsertAnnotation(ReviewAnnotation(
+            documentID: outcome.document.id,
+            revisionHash: outcome.revision.revisionHash,
+            pageIndex: 0,
+            kind: .typedNote,
+            rect: ReviewNormalizedRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05),
+            excerpt: "Body.",
+            typedText: "Keep images off by default."))
+
+        let result = await makeProvider().call(
+            name: "get_review_annotations",
+            arguments: .object(["id": .string(outcome.document.id)]))
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.images.isEmpty)
+        let exportsDir = root.appendingPathComponent("review-desk/exports", isDirectory: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: exportsDir.path))
     }
 }

@@ -37,7 +37,7 @@ final class AppControlTests: XCTestCase {
 
         let long = URL(fileURLWithPath: "/tmp/" + String(repeating: "x", count: 120) + "/control", isDirectory: true)
         let fallback = AppControlSocket.path(controlDirectory: long, userID: 501)
-        XCTAssertTrue(fallback.hasPrefix("/tmp/lokalbot-501-"))
+        XCTAssertTrue(fallback.hasPrefix("/tmp/lokalbot-501/"))
         XCTAssertLessThanOrEqual(fallback.utf8.count, AppControlSocket.maximumPathBytes)
         XCTAssertEqual(fallback, AppControlSocket.path(controlDirectory: long, userID: 501))
         XCTAssertNotEqual(fallback, AppControlSocket.path(

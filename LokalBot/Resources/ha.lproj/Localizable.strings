@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Danna %@, yi magana, kuma rubutun zai bayyana inda kake rubutu.";
 "Privacy & Data" = "Sirri da bayanai";
 "Privacy & Permissions" = "Sirri da izinai";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Ana ɗaukar tagogin burauza na sirri da na incognito kamar kowace taga, sai dai idan ka cire burauzar ko shafin a Saituna → Allo da ayyuka.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Ana rubuta tagogin bincike na sirri da incognito a matsayin lokacin Sirri mara suna kaɗai. Ba a ɗaukar rubutunsu ko hotunan allonsu.";
 "Read-aloud voice" = "Muryar karantawa da ƙarfi";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail na karantawa kawai, don taƙaitaccen bayani da Tambaya su san tattaunawar.";
 "Read-only Gmail, so briefs know the thread." = "Gmail na karantawa kawai, don taƙaitaccen bayani ya san jerin saƙonnin.";
@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Scan Follow-ups";
 "Select a plan, result, or follow-up" = "Select a plan, result, or follow-up";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "Karatun fayilolin bayanai na LokalBot da gyaransu koyaushe suna tambaya da farko. A cikakken izini, umarnin shell suna gudana ba tare da tambaya ba kuma suna iya kai ga duk fayil da mai amfani zai iya buɗewa.";
+"Remember speaker voices" = "Tuna muryoyin masu magana";
+"Pause media while dictating" = "Dakatar da kafofin watsa labarai yayin faɗar rubutu";

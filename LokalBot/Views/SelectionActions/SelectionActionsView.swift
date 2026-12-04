@@ -17,7 +17,7 @@ private struct SelectionActionsContent: View {
 
     @State private var query = ""
     @State private var selection = 0
-    @State private var instructionUsesMemory = true
+    @State private var instructionUsesMemory = false
     @FocusState private var inputFocused: Bool
 
     private var isChoosing: Bool {

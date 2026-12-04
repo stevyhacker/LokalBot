@@ -5,7 +5,9 @@ actor OpenRouterModelCatalog {
 
     static let shared = OpenRouterModelCatalog()
     static let defaultsKey = "lokalbotv3.openRouterContextTokens"
+    static let timestampsKey = "lokalbotv3.openRouterContextTokens.timestamps"
     static let refreshInterval: TimeInterval = 86_400
+    static let contextRetryInterval: TimeInterval = 600
 
     private static let session = InferenceURLSession.make(requestTimeout: 5, resourceTimeout: 10)
 
@@ -13,6 +15,7 @@ actor OpenRouterModelCatalog {
     private let defaults: UserDefaults
     private let now: @Sendable () -> Date
     private var fetched: [String: (tokens: Int, at: Date)] = [:]
+    private var contextAttempted: [String: Date] = [:]
     private var reasoningByModel: [String: ReasoningSupport] = [:]
     private var reasoningFetchedAt: Date?
     private var reasoningAttemptedAt: Date?
@@ -30,21 +33,39 @@ actor OpenRouterModelCatalog {
               (try? InferenceEndpointPolicy.validate(baseURL, approvedOrigins: approvedOrigins)) != nil,
               let url = Self.endpointsURL(baseURL: baseURL, model: model) else { return nil }
         let key = model.lowercased()
-        if let cached = fetched[key], now().timeIntervalSince(cached.at) < Self.refreshInterval {
+        let current = now()
+        if let cached = fetched[key], current.timeIntervalSince(cached.at) < Self.refreshInterval {
             return cached.tokens
         }
+        if let persistedAt = storedTimestamps()[key],
+           current.timeIntervalSince1970 - persistedAt < Self.refreshInterval,
+           let persistedTokens = stored()[key] {
+            fetched[key] = (persistedTokens, Date(timeIntervalSince1970: persistedAt))
+            return persistedTokens
+        }
+        if let last = contextAttempted[key], current.timeIntervalSince(last) < Self.contextRetryInterval {
+            return fetched[key]?.tokens ?? stored()[key]
+        }
+        contextAttempted[key] = current
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let (data, response) = try? await fetch(request),
            (response as? HTTPURLResponse)?.statusCode == 200,
            let tokens = Self.smallestWindow(inEndpoints: data) {
-            fetched[key] = (tokens, now())
+            fetched[key] = (tokens, current)
             var stored = stored()
             stored[key] = tokens
             defaults.set(stored, forKey: Self.defaultsKey)
+            var timestamps = storedTimestamps()
+            timestamps[key] = current.timeIntervalSince1970
+            defaults.set(timestamps, forKey: Self.timestampsKey)
             return tokens
         }
         return fetched[key]?.tokens ?? stored()[key]
+    }
+
+    private func storedTimestamps() -> [String: Double] {
+        defaults.dictionary(forKey: Self.timestampsKey) as? [String: Double] ?? [:]
     }
 
     func reasoningSupport(model: String, baseURL: URL, approvedOrigins: [String]) async -> ReasoningSupport? {

@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "Drücke %@, sprich, und der Text erscheint dort, wo du tippst.";
 "Privacy & Data" = "Datenschutz und Daten";
 "Privacy & Permissions" = "Datenschutz und Berechtigungen";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "Private und Inkognito-Browserfenster werden wie jedes andere Fenster erfasst, sofern du den Browser oder die Website nicht unter Einstellungen → Bildschirm und Aktivität ausschließt.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "Private und Inkognito-Browserfenster werden nur als anonyme private Zeit protokolliert. Ihr Text und Screenshots werden nicht erfasst.";
 "Read-aloud voice" = "Vorlesestimme";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail mit Lesezugriff, damit Kurzüberblicke und Fragen den Gesprächsverlauf kennen.";
 "Read-only Gmail, so briefs know the thread." = "Gmail mit Lesezugriff, damit Kurzüberblicke den E-Mail-Verlauf kennen.";
@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Nachverfolgungen prüfen";
 "Select a plan, result, or follow-up" = "Plan, Ergebnis oder Nachverfolgung auswählen";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "Lese- und Schreibzugriffe auf LokalBots eigene Datendateien fragen immer zuerst nach. Im Vollzugriff laufen Shell-Befehle ohne Nachfrage und können jede Datei erreichen, auf die Ihr Benutzer zugreifen kann.";
+"Remember speaker voices" = "Stimmen von Sprechern merken";
+"Pause media while dictating" = "Medien beim Diktieren pausieren";

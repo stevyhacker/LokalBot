@@ -126,6 +126,53 @@ final class AudioRecoveryJournal {
             .flatMap { try? JSONDecoder().decode(Recovery.self, from: $0) }
     }
 
+    static func committedDuration(previewURL: URL) -> TimeInterval? {
+        let directory = directory(for: previewURL)
+        guard FileManager.default.fileExists(atPath: directory.path),
+              (try? directory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else {
+            return nil
+        }
+        let manifestURL = directory.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifestURL),
+              let manifest = try? JSONDecoder().decode(Manifest.self, from: data),
+              manifest.version == 1,
+              manifest.sampleRate > 0,
+              !manifest.segments.isEmpty,
+              let files = try? FileManager.default.contentsOfDirectory(
+                  at: directory,
+                  includingPropertiesForKeys: [.isSymbolicLinkKey]) else {
+            return nil
+        }
+        let chunkNames: [String] = files.compactMap { url in
+            let parts = url.lastPathComponent.split(separator: "-")
+            guard parts.count >= 3, parts[0] == "frame", url.pathExtension == "caf",
+                  Int64(parts[1]) != nil,
+                  (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else {
+                return nil
+            }
+            return url.lastPathComponent
+        }
+        let chunkSet = Set(chunkNames)
+        guard chunkSet.count == manifest.segments.count,
+              manifest.segments.allSatisfy({ chunkSet.contains($0.file) }) else {
+            return nil
+        }
+        let sortedSegments = manifest.segments.sorted { $0.startFrame < $1.startFrame }
+        var expectedFrame: Int64 = 0
+        for segment in sortedSegments {
+            guard segment.frames > 0, segment.startFrame == expectedFrame else { return nil }
+            guard let chunkFile = try? AVAudioFile(forReading: directory.appendingPathComponent(segment.file)),
+                  chunkFile.processingFormat.sampleRate == manifest.sampleRate,
+                  chunkFile.processingFormat.channelCount == manifest.channels,
+                  chunkFile.length == segment.frames else {
+                return nil
+            }
+            expectedFrame += segment.frames
+        }
+        guard expectedFrame > 0 else { return nil }
+        return TimeInterval(expectedFrame) / manifest.sampleRate
+    }
+
     static func recover(previewURL: URL) throws -> URL? {
         let directory = directory(for: previewURL)
         guard FileManager.default.fileExists(atPath: directory.path) else { return nil }

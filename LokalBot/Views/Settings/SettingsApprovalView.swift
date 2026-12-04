@@ -154,7 +154,7 @@ private struct SettingsApprovalCard: View {
         var lines = request.paths
         lines.append("\(count("newMeetings")) new meetings, \(count("alreadyImported")) already in your library")
         if count("toTranscribe") > 0 {
-            lines.append("\(count("toTranscribe")) recordings will be transcribed on this computer")
+            lines.append("\(count("toTranscribe")) recordings will be transcribed with your configured Transcribe model")
         }
         if let earliest = plan?["earliest"]?.stringValue, let latest = plan?["latest"]?.stringValue {
             lines.append("From \(earliest.prefix(10)) to \(latest.prefix(10))")

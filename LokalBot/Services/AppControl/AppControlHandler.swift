@@ -97,7 +97,7 @@ final class AppControlHandler {
     private func entries(for specs: [SettingSpec], in app: AppState) -> [JSONValue] {
         SettingsSnapshot.entries(
             current: Self.encoded(app.settings),
-            defaults: Self.encoded(AppSettings()),
+            defaults: Self.encoded(AppSettings.freshInstall()),
             specs: specs,
             redactURL: DiagnosticsSettingsSanitizer.redactURL)
     }
@@ -113,7 +113,7 @@ final class AppControlHandler {
         let plan = try SettingsChangePlan.make(
             request: request,
             current: Self.encoded(app.settings),
-            defaults: Self.encoded(AppSettings()),
+            defaults: Self.encoded(AppSettings.freshInstall()),
             redactURL: redact)
         let entries = plan.entries(redactURL: redact)
         _ = try SettingsChangeApplier.apply(plan.applicable + plan.widening, to: app.settings)
@@ -209,6 +209,10 @@ final class AppControlHandler {
                 "meetingLibrary": .bool(app.agentAccess.isEnabled),
                 "screenMemory": .bool(app.screenMemoryAccess.isEnabled),
                 "personalContext": .bool(app.personalContextAccess.isEnabled),
+                "files": .bool(app.filesAccess.isEnabled),
+                "agentNotes": .bool(app.agentNotesAccess.isEnabled),
+                "reviewDesk": .bool(app.reviewDeskAccess.isEnabled),
+                "reviewDeskSubmit": .bool(app.reviewDeskSubmitAccess.isEnabled),
                 "settings": .bool(gate.isEnabled),
             ],
             "permissions": .object(permissions),

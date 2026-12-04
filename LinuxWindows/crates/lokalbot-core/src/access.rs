@@ -206,12 +206,12 @@ pub fn screen_access_scope(paths: &LibraryPaths) -> Option<ScreenScope> {
     let marker = paths.control_dir().join(SCREEN_MARKER);
     let bytes = std::fs::read(marker).ok()?;
     if bytes.is_empty() {
-        return Some(ScreenScope::RetainedHistory);
+        return Some(ScreenScope::Today);
     }
     Some(
         serde_json::from_slice::<ScreenProfile>(&bytes)
             .map(|p| p.scope)
-            .unwrap_or(ScreenScope::RecentWeek),
+            .unwrap_or(ScreenScope::Today),
     )
 }
 
@@ -329,10 +329,7 @@ pub fn is_private_network_url(url: &str) -> bool {
     }
     let name = host.strip_suffix('.').unwrap_or(host);
     !name.is_empty()
-        && (!name.contains('.')
-            || name.ends_with(".local")
-            || name.ends_with(".home.arpa")
-            || name.ends_with(".ts.net"))
+        && (name.ends_with(".local") || name.ends_with(".home.arpa") || name.ends_with(".ts.net"))
 }
 
 pub fn remote_block_reason(url: &str, approved: &[String]) -> Option<String> {
@@ -389,8 +386,6 @@ mod tests {
             "http://gpu.local.",
             "http://nas.home.arpa",
             "http://gpu.tail1234.ts.net",
-            "http://gpu",
-            "http://gpu.",
         ] {
             assert!(is_private_network_url(url), "{url}");
         }
@@ -406,6 +401,8 @@ mod tests {
             "http://[2001:db8::1%25en0]",
             "http://example.com",
             "http://example.local.evil.com",
+            "http://gpu",
+            "http://gpu.",
             "http://.",
         ] {
             assert!(!is_private_network_url(url), "{url}");
@@ -509,14 +506,12 @@ mod tests {
         let paths = LibraryPaths::new(dir.path());
         let marker = paths.control_dir().join(SCREEN_MARKER);
         std::fs::create_dir_all(paths.control_dir()).unwrap();
+        assert_eq!(ScreenScope::default(), ScreenScope::RecentWeek);
         std::fs::write(&marker, b"").unwrap();
-        assert_eq!(
-            screen_access_scope(&paths),
-            Some(ScreenScope::RetainedHistory)
-        );
+        assert_eq!(screen_access_scope(&paths), Some(ScreenScope::Today));
         for content in [&b"\n"[..], &b"{"[..], &br#"{"scope":"forever"}"#[..]] {
             std::fs::write(&marker, content).unwrap();
-            assert_eq!(screen_access_scope(&paths), Some(ScreenScope::RecentWeek));
+            assert_eq!(screen_access_scope(&paths), Some(ScreenScope::Today));
         }
     }
 

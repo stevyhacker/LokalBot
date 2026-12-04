@@ -189,8 +189,12 @@ enum AttributedTrackTranscriber {
                                               contentRange: Meeting.ContentRange?,
                                               prepareAligner: AlignerPreparation) async throws -> WordAttributionOutcome {
         let engineTimesWords = engine.providesWordTimings
-        if !engineTimesWords, !(try await alignerAvailable(for: language, prepare: prepareAligner)) {
-            return .regions(language: language)
+        var alignerPrepared = false
+        if !engineTimesWords, let explicitLanguage = language {
+            if !(try await alignerAvailable(for: explicitLanguage, prepare: prepareAligner)) {
+                return .regions(language: explicitLanguage)
+            }
+            alignerPrepared = true
         }
         let transcript = try await engine.transcribeForWordAttribution(audio: url, language: language, prompt: prompt)
         if transcript.needsSpeakerRegions {
@@ -209,9 +213,14 @@ enum AttributedTrackTranscriber {
                 lokalbotLog("word attribution: the engine timed \(segments.count - untimed) of \(segments.count) "
                     + "segment(s); aligning the rest")
             }
-            let alignerReady = engineTimesWords ? try await alignerAvailable(for: language, prepare: prepareAligner) : true
-            if alignerReady {
-                alignLanguage = language ?? QwenWordAligner.detectedLanguage(of: segments.map(\.segment.text))
+            let candidateLanguage = language ?? QwenWordAligner.detectedLanguage(of: segments.map(\.segment.text))
+            if let candidateLanguage {
+                let alignerReady = alignerPrepared
+                    ? true
+                    : try await alignerAvailable(for: candidateLanguage, prepare: prepareAligner)
+                if alignerReady {
+                    alignLanguage = candidateLanguage
+                }
             }
             if alignLanguage == nil {
                 guard untimed < segments.count else {

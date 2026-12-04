@@ -315,6 +315,7 @@ extension CotypingCoordinator {
         let includeVisibleContext = settings.cotypingUseVisibleContext || settings.cotypingUseWindowText
         let includeSurface = settings.cotypingUseAppContext
         let includeURL = !settings.cotypingExcludedDomainList.isEmpty
+            || !settings.excludedScreenDomainList.isEmpty
         let includeStyle = settings.cotypingMatchHostStyle
         let includeLearningScope = settings.cotypingUseLocalLearning
         guard !includeSurface, !includeURL, !includeStyle, !includeLearningScope, !includeVisibleContext else {
@@ -476,7 +477,8 @@ extension CotypingCoordinator {
         let permitted = CotypingVisualCaretLocator.permitsCapture(
             appName: field.appName, bundleID: field.bundleID, host: host, isSecure: field.isSecure,
             excludedApps: settings.excludedAppList + settings.cotypingExcludedAppList,
-            excludedDomains: settings.excludedScreenDomainList + settings.cotypingExcludedDomainList)
+            excludedDomains: settings.excludedScreenDomainList + settings.cotypingExcludedDomainList,
+            windowTitle: field.windowTitle)
         visualCaret.notePermission(permitted, for: field)
         guard permitted else { return }
         visualCaret.refreshIfNeeded(for: field)

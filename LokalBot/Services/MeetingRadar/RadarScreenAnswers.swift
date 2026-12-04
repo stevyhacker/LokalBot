@@ -142,8 +142,11 @@ enum RadarScreenAnswers {
         let width = CGFloat(image.width), height = CGFloat(image.height)
         let pixels = CGRect(x: band.minX * width, y: (1 - band.maxY) * height,
                             width: band.width * width, height: band.height * height).integral
+        let text = readingOrder(inside)
+        let redacted = ScreenContextPrivacy.redact(text)
+        guard redacted.count == 0 else { return nil }
         guard let cropped = image.cropping(to: pixels), let jpeg = jpegData(cropped) else { return nil }
-        return RadarScreenCrop(jpeg: jpeg, text: readingOrder(inside))
+        return RadarScreenCrop(jpeg: jpeg, text: redacted.text)
     }
 
     static func readingOrder(_ lines: [(text: String, box: CGRect)]) -> String {

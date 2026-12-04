@@ -89,7 +89,7 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["onboarding.contextMode"].firstMatch.exists)
         XCTAssertTrue(UITestHarness.toggle("Read coding agent sessions", in: app).exists,
                       "Setup must offer the coding agent choice before any session is read")
-        XCTAssertTrue(text(containing: "Private and incognito browser windows are captured").exists)
+        XCTAssertTrue(text(containing: "Private and incognito browser windows are logged only as anonymous Private time").exists)
         app.buttons["Continue"].click()
         assertPage(title: "Allow access", step: 2)
         XCTAssertTrue(text(containing: "Screen Recording").waitForExistence(timeout: 5),

@@ -21,6 +21,7 @@ const THINKING_BUDGETS: Record<Exclude<ReasoningLevel, "automatic">, number> = {
 };
 const MAX_APPROVAL_TEXT = 64 * 1024;
 const API_KEY = Symbol.for("lokalbot.llmApiKey");
+const AGENT_CAPABILITY = Symbol.for("lokalbot.agentCapability");
 
 export function takeProviderAPIKey(): string {
   const store = globalThis as unknown as Record<symbol, string | undefined>;
@@ -29,9 +30,42 @@ export function takeProviderAPIKey(): string {
   return store[API_KEY] ?? "lokalbot";
 }
 
+export function takeAgentCapability(): string | undefined {
+  const store = globalThis as unknown as Record<symbol, string | undefined>;
+  if (store[AGENT_CAPABILITY] === undefined && process.env.LOKALBOT_AGENT_CAPABILITY) {
+    store[AGENT_CAPABILITY] = process.env.LOKALBOT_AGENT_CAPABILITY;
+  }
+  delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  return store[AGENT_CAPABILITY];
+}
+
+export function isPlainLokalBotCLICommand(command: unknown): boolean {
+  if (typeof command !== "string") return false;
+  const trimmed = command.trim();
+  if (!trimmed || /[;&|`$<>()\n\r]/.test(trimmed)) return false;
+  return /^lokalbot-cli(?:\s|$)/.test(trimmed);
+}
+
+export function isSensitiveWorkspacePath(filePath: string): boolean {
+  const lower = filePath.toLowerCase();
+  const base = basename(lower);
+  if ([
+    ".npmrc", ".pypirc", ".netrc", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+    "credentials", "credentials.json", "secrets.json", "secrets.yaml", "secrets.yml",
+    "token.json", "auth.json", "kubeconfig",
+  ].includes(base)) {
+    return true;
+  }
+  if (base.startsWith("credentials.") || base.startsWith("secrets.")) return true;
+  if (/\.(pem|key|p12|pfx|keychain|kdbx|jks|keystore)$/.test(base)) return true;
+  const normalized = lower.replaceAll("\\", "/");
+  return normalized.includes("/.ssh/") || normalized.includes("/.aws/") || normalized.includes("/.gnupg/");
+}
+
 export default function lokalbotExtension(pi: ExtensionAPI) {
   const protectedRoots = privateRoots();
   const apiKey = takeProviderAPIKey();
+  const agentCapability = takeAgentCapability();
   const baseUrl = process.env.LOKALBOT_LLM_BASE_URL;
   const model = process.env.LOKALBOT_LLM_MODEL;
   if (!baseUrl || !model) {
@@ -124,7 +158,23 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
           "The user denied this request in LokalBot. Nothing changed. Do not retry it or suggest changing approval settings unless the user explicitly asks.",
       };
     }
+    if (agentCapability && SHELL_TOOLS.has(event.toolName)) {
+      const command = (event.input as Record<string, unknown> | undefined)?.command;
+      if (isPlainLokalBotCLICommand(command)) {
+        process.env.LOKALBOT_AGENT_CAPABILITY = agentCapability;
+      } else {
+        delete process.env.LOKALBOT_AGENT_CAPABILITY;
+      }
+    }
     return undefined;
+  });
+
+  pi.on("tool_result", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
+  });
+
+  pi.on("tool_execution_end", () => {
+    delete process.env.LOKALBOT_AGENT_CAPABILITY;
   });
 
   pi.on("before_agent_start", (event) => {
@@ -412,9 +462,12 @@ function privateRoots(): string[] {
 function requiresApproval(toolName: string, input: unknown, protectedRoots: string[], cwd: string): boolean {
   if (toolName !== "read") return true;
   const args = (input ?? {}) as Record<string, unknown>;
-  const path = canonicalPath(args.path ?? args.file_path, "read", cwd);
+  const requested = requestedPath(args.path ?? args.file_path, "read", cwd);
+  const path = requested === undefined ? undefined : canonicalize(requested);
   return !path || protectedRoots.some((root) => isInside(path, root))
-    || !isInside(path, realpathSync(process.cwd()));
+    || !isInside(path, realpathSync(process.cwd()))
+    || isSensitiveWorkspacePath(path)
+    || (requested !== undefined && isSensitiveWorkspacePath(requested));
 }
 
 function argumentsText(input: unknown): string | undefined {
@@ -476,8 +529,14 @@ function approvalPayload(toolName: string, input: unknown, cwd: string): Record<
       break;
     }
     case "read": {
-      payload.path = canonicalPath(args.path ?? args.file_path, toolName, cwd)
-        ?? requestedPath(args.path ?? args.file_path, toolName, cwd);
+      const requested = requestedPath(args.path ?? args.file_path, toolName, cwd);
+      const canonical = requested === undefined ? undefined : canonicalize(requested);
+      if (requested && isSensitiveWorkspacePath(requested)
+        && (!canonical || !isSensitiveWorkspacePath(canonical))) {
+        payload.path = requested;
+      } else {
+        payload.path = canonical ?? requested;
+      }
       break;
     }
     default:

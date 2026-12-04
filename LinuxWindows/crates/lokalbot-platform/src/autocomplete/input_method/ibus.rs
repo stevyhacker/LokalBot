@@ -742,6 +742,11 @@ mod tests {
         );
         assert_eq!(
             decide(&mut keys, 0xfe52, EVDEV_GRAVE, 0),
+            Decision::PassBlanking
+        );
+        keys.accept.full = Some(InterceptedKey::Backtick);
+        assert_eq!(
+            decide(&mut keys, 0xfe52, EVDEV_GRAVE, 0),
             Decision::Take(InterceptedKey::Backtick)
         );
         assert_eq!(

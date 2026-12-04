@@ -174,11 +174,15 @@ impl Draft {
         self.screen_context() == ScreenContextMode::TextAndVisual
     }
 
-    fn apply(&self, settings: &mut Settings) {
+    fn apply(&self, settings: &mut Settings, confirm_coding_agents: bool) {
         settings.auto_record_mode = self.meeting_mode;
         settings.tracking_enabled = self.day_memory;
         settings.screen_context_capture_mode = self.screen_context();
-        crate::pages::settings::choose_coding_agents(settings, self.coding_agent_sessions);
+        if confirm_coding_agents {
+            crate::pages::settings::choose_coding_agents(settings, self.coding_agent_sessions);
+        } else {
+            settings.coding_agent_evidence_enabled = self.coding_agent_sessions;
+        }
     }
 }
 
@@ -302,14 +306,20 @@ impl Onboarding {
         .detach();
     }
 
-    fn finish(&mut self, opens_sample_meeting: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn finish(
+        &mut self,
+        opens_sample_meeting: bool,
+        confirm_coding_agents: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.saves = false;
         let draft = self.draft;
         resume::clear(&self.library_root(cx));
         self.data.update(cx, |data, cx| {
             data.update_settings(
                 |s| {
-                    draft.apply(s);
+                    draft.apply(s, confirm_coding_agents);
                     s.onboarding_completed = true;
                 },
                 cx,
@@ -740,7 +750,7 @@ mod tests {
     fn a_fresh_draft_changes_nothing_when_applied() {
         let settings = Settings::default();
         let mut applied = settings.clone();
-        Draft::new(&settings).apply(&mut applied);
+        Draft::new(&settings).apply(&mut applied, false);
         assert_eq!(applied.auto_record_mode, settings.auto_record_mode);
         assert_eq!(applied.tracking_enabled, settings.tracking_enabled);
         assert_eq!(
@@ -751,7 +761,11 @@ mod tests {
             applied.coding_agent_evidence_enabled,
             settings.coding_agent_evidence_enabled
         );
+        assert!(!applied.coding_agent_evidence_confirmed);
         assert_eq!(applied.cotyping_enabled, settings.cotyping_enabled);
+
+        Draft::new(&settings).apply(&mut applied, true);
+        assert!(applied.coding_agent_evidence_confirmed);
     }
 
     #[test]

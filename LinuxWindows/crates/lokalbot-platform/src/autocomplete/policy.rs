@@ -799,7 +799,13 @@ pub fn disabled_reason(policy: &ReadPolicy, focus: &FocusSnapshot) -> Option<&'s
     if is_terminal_app(&focus.app_name, &focus.app_id) {
         return Some(reasons::TERMINAL);
     }
-    if !policy.allows_app(&focus.app_name, &focus.app_id) {
+    if !policy.allows_app(&focus.app_name, &focus.app_id)
+        || crate::privacy::is_excluded_app(
+            &focus.app_name,
+            &focus.app_id,
+            &policy.capture_excluded_apps,
+        )
+    {
         return Some(reasons::EXCLUDED_APP);
     }
     match &focus.capability {
@@ -807,14 +813,23 @@ pub fn disabled_reason(policy: &ReadPolicy, focus: &FocusSnapshot) -> Option<&'s
         Capability::Blocked(reason) | Capability::Unsupported(reason) => return Some(reason),
     }
     let field = focus.field.as_ref()?;
+    if crate::privacy::is_private_window(&field.window_title) {
+        return Some(reasons::EXCLUDED_SITE);
+    }
     if field.is_integrated_terminal && !policy.suggest_in_integrated_terminals {
         return Some(reasons::INTEGRATED_TERMINAL);
     }
     let host = field.url.as_deref().and_then(host_from_url);
-    if is_host_disabled(host.as_deref(), &policy.excluded_domains) {
+    if is_host_disabled(host.as_deref(), &policy.excluded_domains)
+        || crate::privacy::is_excluded_url(field.url.as_deref(), &policy.capture_excluded_domains)
+    {
         return Some(reasons::EXCLUDED_SITE);
     }
-    let has_site_rules = policy.excluded_domains.iter().any(|d| !d.trim().is_empty());
+    let has_site_rules = policy.excluded_domains.iter().any(|d| !d.trim().is_empty())
+        || policy
+            .capture_excluded_domains
+            .iter()
+            .any(|d| !d.trim().is_empty());
     if has_site_rules
         && crate::privacy::is_browser(&field.app_name, &field.app_id)
         && host.is_none()

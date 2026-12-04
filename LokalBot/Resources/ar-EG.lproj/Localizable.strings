@@ -94,7 +94,7 @@
 "Press %@, speak, and the text lands where you type." = "اضغط %@ واتكلم، والنص هيظهر مكان ما بتكتب.";
 "Privacy & Data" = "الخصوصية والبيانات";
 "Privacy & Permissions" = "الخصوصية والأذونات";
-"Private and incognito browser windows are captured like any other window unless you exclude the browser or site in Settings → Screen & Activity." = "نوافذ المتصفح الخاصة والمتخفية بتتلقط زي أي نافذة تانية، إلا لو استبعدت المتصفح أو الموقع من الإعدادات ← الشاشة والنشاط.";
+"Private and incognito browser windows are logged only as anonymous Private time. Their text and screenshots are not captured." = "نوافذ المتصفح الخاصة والمتخفية بتتسجل كوقت خاص مجهول بس. نصها ولقطات شاشتها مش بتتلقط.";
 "Read-aloud voice" = "صوت القراءة بصوت عالي";
 "Read-only Gmail, so briefs and Ask know the conversation." = "Gmail للقراءة بس، عشان الملخصات و«اسأل» يعرفوا المحادثة.";
 "Read-only Gmail, so briefs know the thread." = "Gmail للقراءة بس، عشان الملخصات تعرف سلسلة الرسائل.";
@@ -2745,3 +2745,6 @@
 "Scan Follow-ups" = "Scan Follow-ups";
 "Select a plan, result, or follow-up" = "Select a plan, result, or follow-up";
 "Review Desk (%lld)" = "Review Desk (%lld)";
+"File reads and edits targeting LokalBot’s own data files always ask first. In Full access, shell commands run without asking and can reach any file your user can." = "أي قراءة أو تعديل لملفات بيانات LokalBot نفسها دايمًا بيسألك الأول. في وضع الوصول الكامل، أوامر الشِل بتشتغل من غير سؤال وتقدر توصل لأي ملف حسابك يقدر يوصله.";
+"Remember speaker voices" = "افتكر أصوات المتكلمين";
+"Pause media while dictating" = "وقّف الصوت والفيديو مؤقتًا وقت الإملاء";

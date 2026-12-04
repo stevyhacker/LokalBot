@@ -91,13 +91,27 @@ enum Trip {
 #[uniffi::export]
 impl SyncClient {
     pub fn begin_recording(&self, title: Option<String>) -> Result<RecordingInfo> {
+        self.begin_recording_at(title, None)
+    }
+
+    pub fn begin_recording_at(
+        &self,
+        title: Option<String>,
+        started_at: Option<String>,
+    ) -> Result<RecordingInfo> {
         let store = self.store.lock();
         if store.pairing()?.is_none() {
             return Err(SyncError::not_paired());
         }
         fs::create_dir_all(&self.recordings_dir)?;
         let id = uuid::Uuid::new_v4().to_string();
-        store.insert_recording(&id, title.unwrap_or_default().trim(), &now_iso())?;
+        let timestamp = started_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|ts| !ts.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(now_iso);
+        store.insert_recording(&id, title.unwrap_or_default().trim(), &timestamp)?;
         let row = store
             .recording(&id)?
             .ok_or_else(|| SyncError::Storage("The recording wasn't saved.".into()))?;

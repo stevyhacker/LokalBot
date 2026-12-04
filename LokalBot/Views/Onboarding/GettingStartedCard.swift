@@ -69,10 +69,12 @@ struct GettingStartedCard: View {
                     }
                 }
                 Divider()
-                step(done: false) {
+                step(done: app.settings.trackingEnabled) {
                     Text("See where your time goes")
                 } actions: {
-                    Button("Turn on day tracking") { app.navSection = .timeline }
+                    Button(app.settings.trackingEnabled ? "Open Timeline" : "Turn on day tracking") {
+                        app.navSection = .timeline
+                    }
                 }
                 Divider()
                 step(done: app.settings.cotypingEnabled) {

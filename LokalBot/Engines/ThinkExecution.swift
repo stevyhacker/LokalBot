@@ -103,7 +103,8 @@ final class ThinkExecution {
                 approvedOrigins: settings.approvedRemoteInferenceOrigins)
             var model = settings.ollamaModel
             if model.isEmpty {
-                model = await OllamaEngine.listModels(baseURL: url).first ?? ""
+                let models = await OllamaEngine.listModels(baseURL: url)
+                model = models.first { !OllamaEngine.isEmbeddingModel($0) } ?? models.first ?? ""
             }
             let support = settings.thinkReasoningLevel == .automatic || model.isEmpty ? nil
                 : await OllamaEngine.reasoningSupport(baseURL: url, model: model)

@@ -100,9 +100,9 @@ final class MeetingDetector {
     ]
 
     nonisolated static let documentCallHosts = browsers.union(BrowserMeetingSession.nativeWebClients.keys)
-    nonisolated static let microphoneBrowsers = browsers.union([
+    nonisolated static let microphoneBrowsers = browsers.subtracting(["com.apple.Safari"]).union([
         "ru.yandex.desktop.yandex-browser", "com.operasoftware.Opera",
-        "com.vivaldi.Vivaldi", "org.chromium.Chromium"
+        "com.vivaldi.Vivaldi", "org.chromium.Chromium",
     ])
 
     var onMeetingStarted: ((MeetingDetectionContext) -> Void)?

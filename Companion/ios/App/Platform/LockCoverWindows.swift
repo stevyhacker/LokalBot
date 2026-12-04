@@ -38,7 +38,7 @@ final class LockCoverWindows: NSObject {
     }
 
     func refresh(leaving: UIScene? = nil, entering: UIScene? = nil, active: UIScene? = nil) {
-        guard let appLock, appLock.isEnabled else {
+        guard let appLock else {
             covers.values.forEach { $0.isHidden = true }
             covers = [:]
             return
@@ -47,7 +47,8 @@ final class LockCoverWindows: NSObject {
         let inUse = active != nil || scenes.contains { $0 !== leaving && $0.activationState == .foregroundActive }
         for scene in scenes {
             let inBackground = scene.activationState == .background && scene !== entering && scene !== active
-            if appLock.isLocked || appLock.isObscured || !inUse || inBackground {
+            let needsPrivacyCover = !inUse || inBackground
+            if (appLock.isEnabled && (appLock.isLocked || appLock.isObscured)) || needsPrivacyCover {
                 if appLock.isLocked { scene.windows.forEach { $0.endEditing(true) } }
                 cover(for: scene, appLock: appLock).isHidden = false
             } else {

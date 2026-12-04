@@ -198,7 +198,7 @@ struct DailyMemoryExportService {
                 """)
         }
 
-        let digest = snapshot.digest?
+        let digest = snapshot.digest.map { ScreenContextPrivacy.redact($0).text }?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let missingDigest = snapshot.digestIsOutOfDate
             ? "_The day's digest is out of date. It is added here once it is updated._"
@@ -222,15 +222,16 @@ struct DailyMemoryExportService {
     private func savedMomentsSection(_ moments: [ScreenMemorySavedMoment]) -> String {
         guard !moments.isEmpty else { return "## Saved moments\n\n_No saved moments._" }
         let rows = moments.map { moment -> String in
-            let title = moment.windowTitle.isEmpty
+            let redactedTitle = ScreenContextPrivacy.redact(moment.windowTitle).text
+            let title = redactedTitle.isEmpty
                 ? inline(moment.app)
-                : "\(inline(moment.app)) — \(inline(moment.windowTitle))"
+                : "\(inline(moment.app)) — \(inline(redactedTitle))"
             var lines = [
                 "- **\(time(moment.capturedAt))** — \(title) (`screen:\(moment.snapshotID)`)",
             ]
-            let note = singleLine(moment.note)
+            let note = singleLine(ScreenContextPrivacy.redact(moment.note).text)
             if !note.isEmpty { lines.append("  - Note: \(inline(note))") }
-            let excerpt = singleLine(moment.ocrExcerpt)
+            let excerpt = singleLine(ScreenContextPrivacy.redact(moment.ocrExcerpt).text)
             if !excerpt.isEmpty { lines.append("  - OCR: \(inline(excerpt))") }
             return lines.joined(separator: "\n")
         }

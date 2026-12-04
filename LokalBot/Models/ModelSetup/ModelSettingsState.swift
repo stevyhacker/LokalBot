@@ -202,10 +202,14 @@ enum ModelStackPreset: String, CaseIterable, Identifiable {
             return .lightweight
         }
         let preset = ModelStackPreset.recommended
-        let stackBytes = [preset.mainModelID, preset.autocompleteModelID]
+        let componentBytes = [preset.mainModelID, preset.autocompleteModelID]
             .compactMap { ModelCatalog.entry(id: $0)?.sizeBytes }
-            .reduce(Int64(1_073_741_824), +)
-        if ModelFit.evaluate(modelSizeGB: Double(stackBytes) / 1_073_741_824, capability: capability) == .comfortable {
+            + [preset.transcription.estimatedMemoryBytes]
+        let peakConcurrentBytes = componentBytes.sorted().suffix(2).reduce(Int64(0), +)
+        if ModelFit.evaluate(
+            modelSizeGB: Double(peakConcurrentBytes) / 1_073_741_824,
+            capability: capability
+        ) == .comfortable {
             return .recommended
         }
         return .lightweight

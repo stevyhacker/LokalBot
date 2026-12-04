@@ -7,6 +7,7 @@ enum MediaPlaybackController {
     struct PauseSession: Sendable {
         fileprivate let targets: [PausedTarget]
 
+        static let empty = PauseSession(targets: [])
         var isEmpty: Bool { targets.isEmpty }
         var processNames: [String] {
             Array(Set(targets.flatMap(\.processNames))).sorted()

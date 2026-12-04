@@ -30,6 +30,8 @@ enum CotypingSurfaceClassifier {
     static let codeEditorPrefixes = [
         "com.apple.dt.xcode", "com.microsoft.vscode", "com.jetbrains.",
         "com.sublimetext.", "com.panic.nova", "dev.zed.", "com.zed.",
+        "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf",
+        "com.google.antigravity", "org.gnu.emacs", "org.vim.macvim", "com.neovide.neovide",
     ]
     static let emailPrefixes = [
         "com.apple.mail", "com.readdle.smartemail", "com.airmailapp.airmail",
@@ -41,9 +43,11 @@ enum CotypingSurfaceClassifier {
         "org.whispersystems.signal-desktop",
     ]
     static let browserPrefixes = [
-        "com.apple.safari", "com.google.chrome", "org.mozilla.firefox",
+        "com.apple.safari", "com.google.chrome", "org.chromium.chromium", "org.mozilla.firefox",
         "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
-        "com.operasoftware.opera", "com.vivaldi.vivaldi",
+        "com.operasoftware.opera", "com.vivaldi.vivaldi", "ru.yandex.desktop.yandex-browser",
+        "com.kagi.kagimacos", "app.zen-browser.zen", "org.torproject.torbrowser",
+        "com.duckduckgo.macos.browser",
     ]
 
     static func isIntegratedTerminal(domClassList: [String]) -> Bool {

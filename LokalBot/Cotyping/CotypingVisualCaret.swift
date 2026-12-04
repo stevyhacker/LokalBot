@@ -304,8 +304,10 @@ nonisolated enum CotypingVisualCaretLocator {
 
     static func permitsCapture(
         appName: String, bundleID: String?, host: String?, isSecure: Bool,
-        excludedApps: [String], excludedDomains: [String]
+        excludedApps: [String], excludedDomains: [String],
+        windowTitle: String? = nil
     ) -> Bool {
+        if let windowTitle, ScreenContextPrivacy.isPrivateWindow(title: windowTitle) { return false }
         guard !isSecure,
               !ScreenContextPrivacy.isExcluded(appName: appName, bundleIdentifier: bundleID, rules: excludedApps)
         else { return false }

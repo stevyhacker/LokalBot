@@ -229,7 +229,7 @@ final class CotypingAcceptOptionsTests: XCTestCase {
         let settings = AppSettings()
         XCTAssertEqual(settings.cotypingAcceptGranularity, .word)
         XCTAssertEqual(settings.cotypingAcceptKey, .tab)
-        XCTAssertEqual(settings.cotypingFullAcceptKey, .backtick)
+        XCTAssertEqual(settings.cotypingFullAcceptKey, .doubleTap)
         XCTAssertFalse(settings.cotypingAutoAcceptTrailingPunctuation)
         XCTAssertEqual(settings.cotypingEscapeBehavior, .pause)
         XCTAssertFalse(settings.cotypingAddSpaceAfterAccept)

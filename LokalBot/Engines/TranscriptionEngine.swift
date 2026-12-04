@@ -113,6 +113,22 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         return lead
     }
 
+    var estimatedMemoryBytes: Int64 {
+        switch self {
+        case .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_744_416
+        case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
+        case .parakeetUltra: 630_000_000
+        case .parakeetV3: 600_000_000
+        case .parakeetV2: 460_000_000
+        case .graniteSpeech: 2_000_000_000
+        case .graniteSpeech5: 3_120_000_000
+        case .whisperLarge: 1_600_000_000
+        case .cohere: 2_000_000_000
+        case .funASRNano, .senseVoice, .gigaamRussian: 800_000_000
+        case .appleSpeech, .remoteServer: 0
+        }
+    }
+
     var blurb: String {
         switch self {
         case .parakeetUltra: "0.63 GB · 25 European languages, fast multilingual transcription"

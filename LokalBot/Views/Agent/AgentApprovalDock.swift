@@ -173,7 +173,7 @@ extension AgentApprovalMode {
         case .approveReadsAndEdits:
             "The agent can read, create, overwrite, and edit ordinary files anywhere this Mac account can access without showing each request. File-tool changes to LokalBot’s private data, runtime, and app bundle will still ask, as will shell commands. This choice is remembered for future sessions."
         case .fullAccess:
-            "The agent can read and change ordinary files anywhere, run shell commands, and use any other agent tool without asking. File-tool changes to LokalBot’s private data, runtime, and app bundle still ask. Shell commands and other tools may delete data, access secrets, change app files, or connect to the network. This choice is remembered for future sessions."
+            "The agent can read and change ordinary files anywhere, run shell commands, and use any other agent tool without asking. File-tool changes to LokalBot’s private data, runtime, and app bundle still ask. Shell commands and other tools may delete data, access secrets, change app files, or connect to the network. Resets to Ask before changes on the next launch."
         }
     }
 

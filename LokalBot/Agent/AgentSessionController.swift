@@ -169,8 +169,17 @@ final class AgentSessionController: ObservableObject {
          makeTransport: ((PiLaunchPlan) async throws -> PiLineTransport)? = nil,
          approvalModeDefaults: UserDefaults? = nil) {
         let defaults = approvalModeDefaults ?? Self.defaultApprovalModeDefaults
-        let restoredMode = (defaults.object(forKey: Self.approvalModeDefaultsKey) as? Int)
-            .flatMap(AgentApprovalMode.init(rawValue:)) ?? .askBeforeChanges
+        let savedMode = (defaults.object(forKey: Self.approvalModeDefaultsKey) as? Int)
+            .flatMap(AgentApprovalMode.init(rawValue:))
+        let restoredMode: AgentApprovalMode
+        if let savedMode, savedMode != .fullAccess {
+            restoredMode = savedMode
+        } else {
+            if savedMode == .fullAccess {
+                defaults.removeObject(forKey: Self.approvalModeDefaultsKey)
+            }
+            restoredMode = .askBeforeChanges
+        }
         self.settings = settings
         self.storage = storage
         self.runtimeRoot = runtimeRoot
@@ -254,7 +263,7 @@ final class AgentSessionController: ObservableObject {
                     ])
                 }
                 accessGate.removeExpiredCapabilities()
-                let capability = try accessGate.issueScopedCapability()
+                let capability = try accessGate.issueScopedCapability(validFor: 60 * 60)
                 accessCapability = capability
                 capabilityToken = capability.token
             }
@@ -609,7 +618,8 @@ final class AgentSessionController: ObservableObject {
         guard approvalMode != mode else { return }
         policy.resetSession()
         approvalMode = mode
-        approvalModeDefaults.set(mode.rawValue, forKey: Self.approvalModeDefaultsKey)
+        let persistedMode: AgentApprovalMode = mode == .fullAccess ? .askBeforeChanges : mode
+        approvalModeDefaults.set(persistedMode.rawValue, forKey: Self.approvalModeDefaultsKey)
 
         let pendingRequests = folder.items.compactMap { item -> AgentApprovalRequest? in
             if case .approval(let request) = item { return request }

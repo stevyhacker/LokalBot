@@ -177,4 +177,14 @@ final class LlamaServerTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             .write(to: folder.appendingPathComponent("replay.json"), options: .atomic)
     }
+
+    func testMainRuntimeConfigurationScalesDownForLowRAM() {
+        let gib: UInt64 = 1_073_741_824
+        let low = LlamaServer.mainRuntimeConfiguration(physicalMemoryBytes: 8 * gib)
+        let standard = LlamaServer.mainRuntimeConfiguration(physicalMemoryBytes: 16 * gib)
+        XCTAssertEqual(low.contextTokens, 16_384)
+        XCTAssertTrue(low.extraArgs.contains("512"))
+        XCTAssertLessThan(low.runtimeAllowanceBytes, standard.runtimeAllowanceBytes)
+        XCTAssertEqual(standard.contextTokens, MainLLMRuntimePolicy.contextTokens)
+    }
 }
