@@ -1070,7 +1070,6 @@ final class ReviewDeskTests: XCTestCase {
             toolCallCount: 1)
 
         let recordA = try XCTUnwrap(try store.documentRecord(id: planA.document.id))
-        let recordB = try XCTUnwrap(try store.documentRecord(id: planB.document.id))
         let parsedHidden = ReviewDeskFollowUpScanner.parseModelResponseResult(
             """
             {"followUps":[{"sourceID":"t3-code:hidden-session:999","sourceKind":"session","kind":"unfinished","title":"Hallucinated item","reason":"Not shown in prompt","excerpt":"Hidden","confidence":0.95}]}
@@ -1271,6 +1270,354 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(openAfterRetry.map(\.id), ["plan-top"])
         let dismissedAfterRetry = try retryingStore.listFollowUps(status: .dismissed)
         XCTAssertEqual(dismissedAfterRetry.map(\.id), ["kept-dismissed"])
+    }
+
+    func testCappedModelFindingRemainsEligibleForLaterAutoScanWhileCleanSourceIsSkipped() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_250_000)
+        let noted = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: "plan-noted",
+            sourceHash: "h-noted",
+            sourceLabel: "Noted plan",
+            kind: .unfinished,
+            title: "Keep migration notes",
+            reason: "User left a note",
+            excerpt: "Remember to double-check cutover",
+            confidence: 0.90)
+        let inserted = try store.upsertFollowUps([noted], now: now)
+        let notedID = try XCTUnwrap(inserted.added.first?.id)
+        _ = try store.updateFollowUp(id: notedID, note: .some("Check after lunch"), now: now)
+
+        let blockerSession = CodingAgentBurst(
+            agent: .claudeCode,
+            sessionID: "billing-blocker",
+            title: "Billing webhook fix",
+            project: "LokalBot",
+            branch: "fix/billing",
+            start: now.addingTimeInterval(-3_600),
+            end: now.addingTimeInterval(-1_800),
+            activeDuration: 1_800,
+            prompts: ["Fix billing webhook"],
+            promptCount: 1,
+            finalReply: "Webhook retry handler is still broken on 502 responses.",
+            changedFiles: ["Billing.swift"],
+            changedFileCount: 1,
+            actions: [],
+            pullRequests: [],
+            toolCallCount: 3)
+        let cleanSession = CodingAgentBurst(
+            agent: .codex,
+            sessionID: "docs-cleanup",
+            title: "Docs cleanup",
+            project: "LokalBot",
+            branch: "docs/cleanup",
+            start: now.addingTimeInterval(-3_200),
+            end: now.addingTimeInterval(-1_600),
+            activeDuration: 1_600,
+            prompts: ["Fix typo in README"],
+            promptCount: 1,
+            finalReply: "Updated README and pushed.",
+            changedFiles: ["README.md"],
+            changedFileCount: 1,
+            actions: [.commit(message: "docs: fix typo")],
+            pullRequests: [],
+            toolCallCount: 2)
+        let input = ReviewFollowUpScanInput(
+            documents: [],
+            annotationsByDocument: [:],
+            agentSessions: [blockerSession, cleanSession],
+            agentNotes: [])
+
+        var evaluatedSessionSets: [Set<String>] = []
+        let firstScan = try await ReviewDeskFollowUpScanner.scan(
+            input: input,
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                evaluatedSessionSets.append(Set(sessions.map(\.sourceID)))
+                let raw = """
+                {"followUps":[{"sourceID":"claude-code:billing-blocker","sourceKind":"session","kind":"unfinished","title":"Fix billing webhook retry on 502","reason":"Webhook retries still drop 502 events.","excerpt":"Webhook retry handler is still broken on 502 responses.","confidence":0.94}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now)
+            },
+            now: now)
+        XCTAssertEqual(evaluatedSessionSets, [Set(["claude-code:billing-blocker", "codex:docs-cleanup"])])
+        XCTAssertTrue(firstScan.report.added.isEmpty)
+        XCTAssertEqual(firstScan.report.cappedCount, 1)
+
+        let scannedAfterFirst = try store.scannedSourceHashes()
+        XCTAssertNotNil(scannedAfterFirst["codex:docs-cleanup"])
+        XCTAssertNil(scannedAfterFirst["claude-code:billing-blocker"])
+
+        _ = try store.updateFollowUp(id: notedID, status: .dismissed, now: now.addingTimeInterval(60))
+
+        let secondScan = try await ReviewDeskFollowUpScanner.scan(
+            input: input,
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                evaluatedSessionSets.append(Set(sessions.map(\.sourceID)))
+                let raw = """
+                {"followUps":[{"sourceID":"claude-code:billing-blocker","sourceKind":"session","kind":"unfinished","title":"Fix billing webhook retry on 502","reason":"Webhook retries still drop 502 events.","excerpt":"Webhook retry handler is still broken on 502 responses.","confidence":0.94}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(raw, documents: docs, sessions: sessions, now: now.addingTimeInterval(120))
+            },
+            now: now.addingTimeInterval(120))
+        XCTAssertEqual(evaluatedSessionSets.count, 2)
+        XCTAssertEqual(evaluatedSessionSets[1], Set(["claude-code:billing-blocker"]))
+        XCTAssertEqual(secondScan.report.added.count, 1)
+        XCTAssertEqual(secondScan.report.added.first?.sourceID, "claude-code:billing-blocker")
+        XCTAssertNotNil(try store.scannedSourceHashes()["claude-code:billing-blocker"])
+
+        let thirdScan = try await ReviewDeskFollowUpScanner.scan(
+            input: input,
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                evaluatedSessionSets.append(Set(sessions.map(\.sourceID)))
+                return ReviewFollowUpModelEvaluation(followUps: [])
+            },
+            now: now.addingTimeInterval(180))
+        XCTAssertEqual(evaluatedSessionSets.count, 2)
+        XCTAssertEqual(thirdScan.modelSkipReason, "no_changed_sources")
+    }
+
+    func testConcurrentV0MigrationDoesNotReRunCleanupAfterAnotherStoreMigrates() throws {
+        let raceRoot = root.appendingPathComponent("legacy-v0-race", isDirectory: true)
+        let primer = ReviewDeskStore(root: raceRoot)
+        _ = try primer.listFollowUps()
+
+        let dbURL = raceRoot
+            .appendingPathComponent(ReviewDeskStore.directoryName, isDirectory: true)
+            .appendingPathComponent(ReviewDeskStore.databaseFileName)
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        defer {
+            if let db = rawDB {
+                sqlite3_close(db)
+            }
+        }
+        let writer = try XCTUnwrap(rawDB)
+        let setupSQL = """
+        INSERT INTO follow_ups VALUES
+            ('reopened-legacy','k-reopen','session','claude-code:s1:1700000000','h1','Old session',NULL,'unfinished','Reopened legacy item','r','e',0.91,'dismissed','h1',NULL,NULL,NULL,100,100);
+        PRAGMA user_version = 0;
+        """
+        XCTAssertEqual(sqlite3_exec(writer, setupSQL, nil, nil, nil), SQLITE_OK)
+
+        XCTAssertEqual(sqlite3_exec(writer, "BEGIN IMMEDIATE;", nil, nil, nil), SQLITE_OK)
+        let migrateInFlightSQL = """
+        UPDATE follow_ups SET status = 'open', dismissed_source_hash = NULL WHERE id = 'reopened-legacy';
+        PRAGMA user_version = 1;
+        """
+        XCTAssertEqual(sqlite3_exec(writer, migrateInFlightSQL, nil, nil, nil), SQLITE_OK)
+
+        let secondStore = ReviewDeskStore(root: raceRoot)
+        let done = expectation(description: "second store waits for migration lock")
+        var loadedItems: [ReviewFollowUp] = []
+        var loadError: Error?
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                loadedItems = try secondStore.listFollowUps()
+            } catch {
+                loadError = error
+            }
+            done.fulfill()
+        }
+
+        Thread.sleep(forTimeInterval: 0.15)
+        XCTAssertEqual(sqlite3_exec(writer, "COMMIT;", nil, nil, nil), SQLITE_OK)
+        wait(for: [done], timeout: 5.0)
+
+        XCTAssertNil(loadError)
+        XCTAssertEqual(loadedItems.map(\.id), ["reopened-legacy"])
+        XCTAssertEqual(loadedItems.first?.status, .open)
+    }
+
+    func testStaleDocumentRescanResolutionDoesNotDeleteFollowUpAfterNewerRevisionSaved() async throws {
+        let now = Date(timeIntervalSince1970: 1_796_260_000)
+        let rev1 = try store.upsertMarkdownDocument(
+            title: "Cutover Plan",
+            markdown: "# Cutover Plan\n\nInitial plan with missing rollback check.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:cutover-plan",
+            sourceLabel: "Claude")
+        let initialItem = makeFollowUp(
+            sourceKind: .plan,
+            sourceID: rev1.document.id,
+            sourceHash: rev1.revision.revisionHash,
+            sourceLabel: "Cutover Plan",
+            kind: .unfinished,
+            title: "Add rollback check before cutover",
+            reason: "Rollback check missing in rev 1",
+            excerpt: "missing rollback check",
+            confidence: 0.92)
+        _ = try store.upsertFollowUps([initialItem], now: now)
+
+        let rev2 = try store.upsertMarkdownDocument(
+            title: "Cutover Plan",
+            markdown: "# Cutover Plan\n\nRollback check completed.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:cutover-plan",
+            sourceLabel: "Claude")
+        let recordV2 = try XCTUnwrap(try store.documentRecord(id: rev2.document.id))
+
+        let rev3 = try store.upsertMarkdownDocument(
+            title: "Cutover Plan",
+            markdown: "# Cutover Plan\n\nReverted rollback check for further work.",
+            kind: .plan,
+            sourceKind: .agentPlan,
+            sourceID: "claude:cutover-plan",
+            sourceLabel: "Claude")
+
+        let staleScan = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [recordV2],
+                annotationsByDocument: [:],
+                agentSessions: [],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, _, _ in
+                ReviewFollowUpModelEvaluation(followUps: [], resolvedSourceIDs: [rev2.document.id])
+            },
+            now: now.addingTimeInterval(60))
+        XCTAssertEqual(staleScan.report.discarded, 0)
+        XCTAssertEqual(try store.listFollowUps(status: .open).map(\.sourceID), [rev1.document.id])
+        XCTAssertNil(try store.scannedSourceHashes()[rev2.document.id])
+
+        let recordV3 = try XCTUnwrap(try store.documentRecord(id: rev3.document.id))
+        let currentScan = try await ReviewDeskFollowUpScanner.scan(
+            input: ReviewFollowUpScanInput(
+                documents: [recordV3],
+                annotationsByDocument: [:],
+                agentSessions: [],
+                agentNotes: []),
+            store: store,
+            scopedModelEvaluator: { _, _, _ in
+                ReviewFollowUpModelEvaluation(followUps: [], resolvedSourceIDs: [rev3.document.id])
+            },
+            now: now.addingTimeInterval(120))
+        XCTAssertEqual(currentScan.report.discarded, 1)
+        XCTAssertTrue(try store.listFollowUps(status: .open).isEmpty)
+        XCTAssertEqual(try store.scannedSourceHashes()[rev3.document.id], rev3.revision.revisionHash)
+    }
+
+    func testDistinctClaimsInSameSessionRevisionDoNotMergeAndHigherConfidenceWins() throws {
+        let now = Date(timeIntervalSince1970: 1_796_270_000)
+        let exportFailure = makeFollowUp(
+            sourceKind: .session,
+            sourceID: "claude-code:same-rev",
+            sourceHash: "rev-hash-1",
+            sourceLabel: "Claude Code · Billing",
+            kind: .unfinished,
+            title: "Export regression test failed",
+            reason: "Structured pass saw a failing export test",
+            excerpt: "CSV export regression test failed on empty header",
+            confidence: 0.90)
+        _ = try store.upsertFollowUps([exportFailure], now: now)
+
+        let billingBlocker = makeFollowUp(
+            sourceKind: .session,
+            sourceID: "claude-code:same-rev",
+            sourceHash: "rev-hash-1",
+            sourceLabel: "Claude Code · Billing",
+            kind: .contradiction,
+            title: "Fix Stripe webhook signature rejection",
+            reason: "Model found production billing webhook failure",
+            excerpt: "Stripe webhook signature check rejects valid live payloads",
+            confidence: 0.96)
+        let replaceReport = try store.upsertFollowUps([billingBlocker], now: now.addingTimeInterval(30))
+        XCTAssertEqual(replaceReport.merged, 0)
+        XCTAssertEqual(replaceReport.added.count, 1)
+        XCTAssertEqual(replaceReport.discarded, 1)
+
+        let openAfterReplace = try store.listFollowUps(status: .open)
+        XCTAssertEqual(openAfterReplace.count, 1)
+        XCTAssertEqual(openAfterReplace[0].title, "Fix Stripe webhook signature rejection")
+        XCTAssertEqual(openAfterReplace[0].confidence, 0.96, accuracy: 0.001)
+
+        let rewordedSameExcerpt = makeFollowUp(
+            sourceKind: .session,
+            sourceID: "claude-code:same-rev",
+            sourceHash: "rev-hash-1",
+            sourceLabel: "Claude Code · Billing",
+            kind: .unfinished,
+            title: "Repair live webhook validation bug",
+            reason: "Same underlying webhook issue",
+            excerpt: "Stripe webhook signature check rejects valid live payloads",
+            confidence: 0.95)
+        let mergeReport = try store.upsertFollowUps([rewordedSameExcerpt], now: now.addingTimeInterval(60))
+        XCTAssertEqual(mergeReport.merged, 1)
+        XCTAssertTrue(mergeReport.added.isEmpty)
+        XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
+    }
+
+    func testReopenedAndNotedLowConfidenceFollowUpsRemainVisibleAndCounted() throws {
+        let lowRoot = root.appendingPathComponent("low-conf-reopen", isDirectory: true)
+        let dir = lowRoot.appendingPathComponent(ReviewDeskStore.directoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dbURL = dir.appendingPathComponent(ReviewDeskStore.databaseFileName)
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        defer {
+            if let db = rawDB {
+                sqlite3_close(db)
+            }
+        }
+        let opened = try XCTUnwrap(rawDB)
+        let seedSQL = """
+        CREATE TABLE follow_ups (
+            id TEXT PRIMARY KEY,
+            dedup_key TEXT NOT NULL UNIQUE,
+            source_kind TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            source_hash TEXT NOT NULL,
+            source_label TEXT NOT NULL,
+            source_deep_link TEXT,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            excerpt TEXT NOT NULL,
+            confidence REAL NOT NULL,
+            status TEXT NOT NULL,
+            dismissed_source_hash TEXT,
+            handed_off_to TEXT,
+            handed_off_at REAL,
+            note TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        INSERT INTO follow_ups VALUES
+            ('noted-low','k1','plan','doc-1','h1','Plan 1',NULL,'unfinished','Noted legacy item','r','e',0.76,'open',NULL,NULL,NULL,'Keep this visible',100,100),
+            ('dismissed-low','k2','plan','doc-2','h2','Plan 2',NULL,'unfinished','Archived legacy item','r','e',0.78,'dismissed','h2',NULL,NULL,NULL,101,101);
+        PRAGMA user_version = 0;
+        """
+        XCTAssertEqual(sqlite3_exec(opened, seedSQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(opened)
+        rawDB = nil
+
+        let lowStore = ReviewDeskStore(root: lowRoot)
+        let beforeReopen = try lowStore.listFollowUps()
+        XCTAssertEqual(ReviewDeskWorkspaceView.visibleFollowUps(beforeReopen, tab: .all, query: "").map(\.id), ["noted-low"])
+        XCTAssertEqual(ReviewDeskWorkspaceView.visibleFollowUps(beforeReopen, tab: .followUps, query: "").map(\.id), ["noted-low"])
+        XCTAssertEqual(ReviewDeskWorkspaceView.visibleFollowUps(beforeReopen, tab: .archive, query: "").map(\.id), ["dismissed-low"])
+        XCTAssertEqual(try lowStore.summaryCounts().openFollowUps, 1)
+
+        _ = try lowStore.updateFollowUp(id: "dismissed-low", status: .open)
+        let afterReopen = try lowStore.listFollowUps()
+        XCTAssertEqual(
+            Set(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .all, query: "").map(\.id)),
+            Set(["noted-low", "dismissed-low"]))
+        XCTAssertEqual(
+            Set(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .followUps, query: "").map(\.id)),
+            Set(["noted-low", "dismissed-low"]))
+        XCTAssertTrue(ReviewDeskWorkspaceView.visibleFollowUps(afterReopen, tab: .archive, query: "").isEmpty)
+        XCTAssertEqual(try lowStore.summaryCounts().openFollowUps, 2)
+
+        _ = try lowStore.updateFollowUp(id: "noted-low", status: .dismissed)
+        let emptyScan = try lowStore.upsertFollowUps([])
+        XCTAssertEqual(emptyScan.discarded, 0)
+        XCTAssertEqual(try lowStore.listFollowUps(status: .open).map(\.id), ["dismissed-low"])
     }
 
     func testPaginatorPreservesSourceOffsetsThroughMarkdownCleanupAndWrapping() throws {

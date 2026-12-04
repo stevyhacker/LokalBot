@@ -208,6 +208,7 @@ final class ReviewDeskStore: @unchecked Sendable {
 
     private func migrateV0FollowUpsLocked(_ db: OpaquePointer) throws {
         try inTransactionLocked(db) {
+            guard try countLocked(db, sql: "PRAGMA user_version;") < 1 else { return }
             let openItems = try query(db, sql: """
                 SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
                        kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
@@ -1025,13 +1026,22 @@ final class ReviewDeskStore: @unchecked Sendable {
                 let protectedOpen = existing.filter { $0.status == .open && $0.hasUserNote }
                 let unnotedOpen = existing.filter { $0.status == .open && !$0.hasUserNote }
 
-                var resolvedOrLowOpenIDs: Set<String> = []
+                var resolvedOpenIDs: Set<String> = []
                 var survivingUnnotedOpen: [ReviewFollowUp] = []
                 for item in unnotedOpen {
-                    let resolvedByRescan = !matchedExistingIDs.contains(item.id)
-                        && resolvedSourceHashes[item.sourceID].map { $0 != item.sourceHash } == true
-                    if resolvedByRescan || item.confidence < ReviewFollowUp.minimumConfidence {
-                        resolvedOrLowOpenIDs.insert(item.id)
+                    var resolvedByRescan = false
+                    if !matchedExistingIDs.contains(item.id),
+                       let evaluatedHash = resolvedSourceHashes[item.sourceID],
+                       evaluatedHash != item.sourceHash {
+                        if let doc = try documentLocked(db, id: item.sourceID) {
+                            resolvedByRescan = doc.status != .archived
+                                && doc.currentRevisionHash == evaluatedHash
+                        } else if item.sourceKind == .session {
+                            resolvedByRescan = true
+                        }
+                    }
+                    if resolvedByRescan {
+                        resolvedOpenIDs.insert(item.id)
                     } else {
                         survivingUnnotedOpen.append(item)
                     }
@@ -1067,6 +1077,7 @@ final class ReviewDeskStore: @unchecked Sendable {
                 }
 
                 var keptExistingIDs: Set<String> = []
+                var cappedSourceIDs: Set<String> = []
                 var keptCount = 0
                 for entry in rankedPool {
                     switch entry {
@@ -1082,18 +1093,42 @@ final class ReviewDeskStore: @unchecked Sendable {
                             keptCount += 1
                         } else {
                             cappedCount += 1
+                            cappedSourceIDs.insert(item.sourceID)
                         }
                     }
                 }
 
                 for item in unnotedOpen {
-                    if resolvedOrLowOpenIDs.contains(item.id) || !keptExistingIDs.contains(item.id) {
+                    if resolvedOpenIDs.contains(item.id) || !keptExistingIDs.contains(item.id) {
                         try runStatement(db, sql: "DELETE FROM follow_ups WHERE id = ?1", params: [.text(item.id)])
                         discarded += 1
                     }
                 }
 
-                try recordScannedSourcesLocked(db, hashes: scannedSourceHashes, now: now)
+                let keptCurrentSourceIDs = Set(added.map(\.sourceID)).union(
+                    unnotedOpen.compactMap { item in
+                        keptExistingIDs.contains(item.id) && matchedExistingIDs.contains(item.id)
+                            ? item.sourceID
+                            : nil
+                    })
+                let deferredSourceIDs = cappedSourceIDs.subtracting(keptCurrentSourceIDs)
+                var scannedHashesToRecord: [String: String] = [:]
+                for (sourceID, sourceHash) in scannedSourceHashes {
+                    guard !deferredSourceIDs.contains(sourceID) else { continue }
+                    if let doc = try documentLocked(db, id: sourceID),
+                       doc.status == .archived || doc.currentRevisionHash != sourceHash {
+                        continue
+                    }
+                    scannedHashesToRecord[sourceID] = sourceHash
+                }
+                try recordScannedSourcesLocked(db, hashes: scannedHashesToRecord, now: now)
+                for sourceID in deferredSourceIDs {
+                    guard let scannedHash = scannedSourceHashes[sourceID] else { continue }
+                    try runStatement(
+                        db,
+                        sql: "DELETE FROM follow_up_scan_state WHERE source_id = ?1 AND source_hash = ?2",
+                        params: [.text(sourceID), .text(scannedHash)])
+                }
 
                 return ReviewFollowUpUpsertReport(
                     added: added,
@@ -1120,14 +1155,9 @@ final class ReviewDeskStore: @unchecked Sendable {
             let rhs = ReviewFollowUp.normalizeClaim(candidate.excerpt)
             return lhs.count >= 12 && lhs == rhs
         }()
-        if existingItem.sourceID == candidate.sourceID {
-            if existingItem.sourceKind == .session && candidate.sourceKind == .session
-                && existingItem.sourceHash == candidate.sourceHash {
-                return true
-            }
-            if titleSimilarity >= 0.55 || sameNormalizedExcerpt {
-                return true
-            }
+        if existingItem.sourceID == candidate.sourceID,
+           titleSimilarity >= 0.55 || sameNormalizedExcerpt {
+            return true
         }
         if let existingFamily = ReviewFollowUp.sessionFamilyID(from: existingItem.sourceID),
            let candidateFamily = ReviewFollowUp.sessionFamilyID(from: candidate.sourceID),
@@ -1228,8 +1258,8 @@ final class ReviewDeskStore: @unchecked Sendable {
                 SELECT COUNT(*) FROM documents WHERE kind = 'result' AND status = 'ready'
                 """)
             let followUps = try countLocked(db, sql: """
-                SELECT COUNT(*) FROM follow_ups WHERE status = 'open' AND confidence >= ?1
-                """, params: [.double(ReviewFollowUp.minimumConfidence)])
+                SELECT COUNT(*) FROM follow_ups WHERE status = 'open'
+                """)
             return ReviewDeskSummaryCounts(
                 plansAwaitingSignOff: plans,
                 resultsToCheck: results,
