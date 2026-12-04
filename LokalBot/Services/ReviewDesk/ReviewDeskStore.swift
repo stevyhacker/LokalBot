@@ -7,6 +7,7 @@ enum ReviewDeskStoreError: LocalizedError, Equatable {
     case revisionNotFound(documentID: String, revisionHash: String)
     case annotationConflict(id: String)
     case followUpNotFound(String)
+    case openFollowUpSlotOccupied
     case invalidInput(String)
 
     var errorDescription: String? {
@@ -18,6 +19,8 @@ enum ReviewDeskStoreError: LocalizedError, Equatable {
         case .annotationConflict(let id):
             "Annotation \(id) already belongs to a different document or revision."
         case .followUpNotFound(let id): "Follow-up not found: \(id)"
+        case .openFollowUpSlotOccupied:
+            "Dismiss the current open follow-up before reopening another one."
         case .invalidInput(let message): message
         }
     }
@@ -34,6 +37,8 @@ struct ReviewUpsertOutcome: Equatable, Sendable {
 struct ReviewFollowUpUpsertReport: Equatable, Sendable {
     var added: [ReviewFollowUp]
     var merged: Int
+    var discarded: Int = 0
+    var resolved: Int = 0
     var skippedDismissed: Int
     var skippedLowConfidence: Int
     var cappedCount: Int
@@ -92,103 +97,160 @@ final class ReviewDeskStore: @unchecked Sendable {
         try? FileManager.default.setAttributes(
             [.posixPermissions: 0o600],
             ofItemAtPath: databaseURL.path)
-        sqlite3_busy_timeout(opened, 5_000)
-        try execute(opened, sql: """
-            PRAGMA journal_mode = WAL;
-            PRAGMA foreign_keys = ON;
-            CREATE TABLE IF NOT EXISTS documents (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                source_kind TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_label TEXT NOT NULL,
-                source_deep_link TEXT,
-                project_name TEXT,
-                status TEXT NOT NULL,
-                current_revision_hash TEXT NOT NULL,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                archived_at REAL
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_source
-                ON documents(source_kind, source_id);
-            CREATE TABLE IF NOT EXISTS revisions (
-                document_id TEXT NOT NULL,
-                revision_hash TEXT NOT NULL,
-                short_hash TEXT NOT NULL,
-                source_markdown TEXT NOT NULL,
-                pdf_relative_path TEXT,
-                page_preset TEXT NOT NULL,
-                pages_json TEXT NOT NULL,
-                laid_out_page_count INTEGER NOT NULL,
-                truncated INTEGER NOT NULL,
-                remainder_hash TEXT,
-                over_one_page_warning INTEGER NOT NULL,
-                created_at REAL NOT NULL,
-                PRIMARY KEY (document_id, revision_hash),
-                FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
-            );
-            CREATE TABLE IF NOT EXISTS annotations (
-                id TEXT PRIMARY KEY,
-                document_id TEXT NOT NULL,
-                revision_hash TEXT NOT NULL,
-                page_index INTEGER NOT NULL,
-                kind TEXT NOT NULL,
-                rect_json TEXT,
-                strokes_json TEXT NOT NULL,
-                pencil_kit_data_base64 TEXT,
-                text_range_json TEXT,
-                excerpt TEXT,
-                typed_text TEXT,
-                transcribed_text TEXT,
-                transcription_accepted INTEGER NOT NULL DEFAULT 0,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL,
-                source_device TEXT,
-                FOREIGN KEY (document_id, revision_hash)
-                    REFERENCES revisions(document_id, revision_hash) ON DELETE CASCADE
-            );
-            CREATE INDEX IF NOT EXISTS idx_annotations_doc_rev
-                ON annotations(document_id, revision_hash, page_index);
-            CREATE TABLE IF NOT EXISTS follow_ups (
-                id TEXT PRIMARY KEY,
-                dedup_key TEXT NOT NULL UNIQUE,
-                source_kind TEXT NOT NULL,
-                source_id TEXT NOT NULL,
-                source_hash TEXT NOT NULL,
-                source_label TEXT NOT NULL,
-                source_deep_link TEXT,
-                kind TEXT NOT NULL,
-                title TEXT NOT NULL,
-                reason TEXT NOT NULL,
-                excerpt TEXT NOT NULL,
-                confidence REAL NOT NULL,
-                status TEXT NOT NULL,
-                dismissed_source_hash TEXT,
-                handed_off_to TEXT,
-                handed_off_at REAL,
-                note TEXT,
-                created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS submit_log (
-                id TEXT PRIMARY KEY,
-                timestamp REAL NOT NULL,
-                agent_id TEXT NOT NULL,
-                agent_label TEXT NOT NULL,
-                title TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                outcome TEXT NOT NULL,
-                laid_out_page_count INTEGER NOT NULL,
-                rejection_reason TEXT
-            );
-            CREATE INDEX IF NOT EXISTS idx_submit_log_timestamp
-                ON submit_log(timestamp DESC);
-            """)
-        db = opened
-        return opened
+        do {
+            sqlite3_busy_timeout(opened, 5_000)
+            try execute(opened, sql: """
+                PRAGMA journal_mode = WAL;
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE IF NOT EXISTS documents (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    source_kind TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    source_label TEXT NOT NULL,
+                    source_deep_link TEXT,
+                    project_name TEXT,
+                    status TEXT NOT NULL,
+                    current_revision_hash TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    archived_at REAL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_source
+                    ON documents(source_kind, source_id);
+                CREATE TABLE IF NOT EXISTS revisions (
+                    document_id TEXT NOT NULL,
+                    revision_hash TEXT NOT NULL,
+                    short_hash TEXT NOT NULL,
+                    source_markdown TEXT NOT NULL,
+                    pdf_relative_path TEXT,
+                    page_preset TEXT NOT NULL,
+                    pages_json TEXT NOT NULL,
+                    laid_out_page_count INTEGER NOT NULL,
+                    truncated INTEGER NOT NULL,
+                    remainder_hash TEXT,
+                    over_one_page_warning INTEGER NOT NULL,
+                    created_at REAL NOT NULL,
+                    PRIMARY KEY (document_id, revision_hash),
+                    FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS annotations (
+                    id TEXT PRIMARY KEY,
+                    document_id TEXT NOT NULL,
+                    revision_hash TEXT NOT NULL,
+                    page_index INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    rect_json TEXT,
+                    strokes_json TEXT NOT NULL,
+                    pencil_kit_data_base64 TEXT,
+                    text_range_json TEXT,
+                    excerpt TEXT,
+                    typed_text TEXT,
+                    transcribed_text TEXT,
+                    transcription_accepted INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    source_device TEXT,
+                    FOREIGN KEY (document_id, revision_hash)
+                        REFERENCES revisions(document_id, revision_hash) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_annotations_doc_rev
+                    ON annotations(document_id, revision_hash, page_index);
+                CREATE TABLE IF NOT EXISTS follow_ups (
+                    id TEXT PRIMARY KEY,
+                    dedup_key TEXT NOT NULL UNIQUE,
+                    source_kind TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    source_hash TEXT NOT NULL,
+                    source_label TEXT NOT NULL,
+                    source_deep_link TEXT,
+                    kind TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    excerpt TEXT NOT NULL,
+                    confidence REAL NOT NULL,
+                    status TEXT NOT NULL,
+                    dismissed_source_hash TEXT,
+                    handed_off_to TEXT,
+                    handed_off_at REAL,
+                    note TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS follow_up_scan_state (
+                    source_id TEXT PRIMARY KEY,
+                    source_hash TEXT NOT NULL,
+                    scanned_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS submit_log (
+                    id TEXT PRIMARY KEY,
+                    timestamp REAL NOT NULL,
+                    agent_id TEXT NOT NULL,
+                    agent_label TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    laid_out_page_count INTEGER NOT NULL,
+                    rejection_reason TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_submit_log_timestamp
+                    ON submit_log(timestamp DESC);
+                """)
+            let schemaVersion = try countLocked(opened, sql: "PRAGMA user_version;")
+            if schemaVersion < 1 {
+                try migrateV0FollowUpsLocked(opened)
+            }
+            db = opened
+            return opened
+        } catch {
+            sqlite3_close_v2(opened)
+            throw error
+        }
+    }
+
+    private func migrateV0FollowUpsLocked(_ db: OpaquePointer) throws {
+        try inTransactionLocked(db) {
+            guard try countLocked(db, sql: "PRAGMA user_version;") < 1 else { return }
+            let openItems = try query(db, sql: """
+                SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
+                       kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
+                       handed_off_to, handed_off_at, note, created_at, updated_at
+                FROM follow_ups
+                WHERE status = 'open'
+                """, row: Self.decodeFollowUp)
+
+            var survivingUnnoted: [ReviewFollowUp] = []
+            var protectedCount = 0
+            var idsToDelete: [String] = []
+
+            for item in openItems {
+                if item.hasUserNote {
+                    protectedCount += 1
+                    continue
+                }
+                let isLegacySpam = item.sourceKind == .agentNote
+                    || (item.sourceKind == .session && ReviewFollowUp.isLegacyBurstSourceID(item.sourceID))
+                    || item.confidence < ReviewFollowUp.minimumConfidence
+                if isLegacySpam {
+                    idsToDelete.append(item.id)
+                } else {
+                    survivingUnnoted.append(item)
+                }
+            }
+
+            let allowedUnnoted = max(0, ReviewFollowUp.maxOpenItems - protectedCount)
+            let rankedUnnoted = survivingUnnoted.sorted { ReviewFollowUp.isMoreImportant($0, than: $1) }
+            for item in rankedUnnoted.dropFirst(allowedUnnoted) {
+                idsToDelete.append(item.id)
+            }
+
+            for id in idsToDelete {
+                try runStatement(db, sql: "DELETE FROM follow_ups WHERE id = ?1", params: [.text(id)])
+            }
+            try execute(db, sql: "PRAGMA user_version = 1;")
+        }
     }
 
     private func withDatabase<T>(_ body: (OpaquePointer) throws -> T) throws -> T {
@@ -827,88 +889,320 @@ final class ReviewDeskStore: @unchecked Sendable {
         }
     }
 
+    func scannedSourceHashes() throws -> [String: String] {
+        try withDatabase { db in
+            let rows = try query(db, sql: """
+                SELECT source_id, source_hash FROM follow_up_scan_state
+                """) { (Self.text($0, 0), Self.text($0, 1)) }
+            return Dictionary(uniqueKeysWithValues: rows)
+        }
+    }
+
+    func recordScannedSources(_ hashes: [String: String], now: Date = Date()) throws {
+        guard !hashes.isEmpty else { return }
+        try withDatabase { db in
+            try inTransactionLocked(db) {
+                try recordScannedSourcesLocked(db, hashes: hashes, now: now)
+            }
+        }
+    }
+
+    private func recordScannedSourcesLocked(
+        _ db: OpaquePointer,
+        hashes: [String: String],
+        now: Date
+    ) throws {
+        guard !hashes.isEmpty else { return }
+        let timestamp = now.timeIntervalSince1970
+        for (sourceID, sourceHash) in hashes {
+            try runStatement(db, sql: """
+                INSERT INTO follow_up_scan_state (source_id, source_hash, scanned_at)
+                VALUES (?1, ?2, ?3)
+                ON CONFLICT(source_id) DO UPDATE SET
+                    source_hash = excluded.source_hash,
+                    scanned_at = excluded.scanned_at
+                """, params: [
+                    .text(sourceID),
+                    .text(sourceHash),
+                    .double(timestamp),
+                ])
+        }
+    }
+
+    func dismissedSessionSourceHashes() throws -> [String: String] {
+        try withDatabase { db in
+            let rows = try query(db, sql: """
+                SELECT source_id,
+                       CASE status WHEN 'dismissed' THEN dismissed_source_hash ELSE source_hash END
+                FROM follow_ups
+                WHERE source_kind = 'session'
+                  AND ((status = 'dismissed' AND dismissed_source_hash IS NOT NULL) OR status = 'handedOff')
+                ORDER BY updated_at DESC
+                """) { (Self.text($0, 0), Self.text($0, 1)) }
+            var map: [String: String] = [:]
+            for (sourceID, hash) in rows where map[sourceID] == nil {
+                map[sourceID] = hash
+            }
+            return map
+        }
+    }
+
     func upsertFollowUps(
         _ candidates: [ReviewFollowUp],
         maxNewPerScan: Int = ReviewFollowUp.maxNewItemsPerScan,
+        maxOpen: Int = ReviewFollowUp.maxOpenItems,
+        resolvedSourceHashes: [String: String] = [:],
+        scannedSourceHashes: [String: String] = [:],
         now: Date = Date()
     ) throws -> ReviewFollowUpUpsertReport {
         try withDatabase { db in
-            var existing = try query(db, sql: """
-                SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
-                       kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
-                       handed_off_to, handed_off_at, note, created_at, updated_at
-                FROM follow_ups
-                """, row: Self.decodeFollowUp)
+            try inTransactionLocked(db) {
+                var existing = try query(db, sql: """
+                    SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
+                           kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
+                           handed_off_to, handed_off_at, note, created_at, updated_at
+                    FROM follow_ups
+                    """, row: Self.decodeFollowUp)
 
-            var added: [ReviewFollowUp] = []
-            var merged = 0
-            var skippedDismissed = 0
-            var skippedLowConfidence = 0
-            var cappedCount = 0
+                var added: [ReviewFollowUp] = []
+                var merged = 0
+                var discarded = 0
+                var skippedDismissed = 0
+                var skippedLowConfidence = 0
+                var cappedCount = 0
+                var matchedExistingIDs: Set<String> = []
+                var freshCandidates: [ReviewFollowUp] = []
 
-            let sorted = candidates.sorted { $0.confidence > $1.confidence }
-            for raw in sorted {
-                guard raw.confidence >= ReviewFollowUp.minimumConfidence else {
-                    skippedLowConfidence += 1
-                    continue
-                }
-                let dedupKey = raw.dedupKey.isEmpty
-                    ? ReviewFollowUp.makeDedupKey(sourceID: raw.sourceID, kind: raw.kind, claim: raw.title)
-                    : raw.dedupKey
-
-                if let matchIdx = existing.firstIndex(where: { item in
-                    item.dedupKey == dedupKey
-                        || (item.sourceID == raw.sourceID
-                            && item.kind == raw.kind
-                            && ReviewFollowUp.claimTokenSimilarity(item.title, raw.title) >= 0.75)
-                }) {
-                    var current = existing[matchIdx]
-                    if current.status == .dismissed, current.dismissedSourceHash == raw.sourceHash {
-                        skippedDismissed += 1
+                let sorted = candidates.sorted { ReviewFollowUp.isMoreImportant($0, than: $1) }
+                for raw in sorted {
+                    guard raw.confidence >= ReviewFollowUp.minimumConfidence else {
+                        skippedLowConfidence += 1
                         continue
                     }
-                    if current.status == .dismissed, current.dismissedSourceHash != raw.sourceHash {
-                        current.status = .open
-                        current.dismissedSourceHash = nil
+                    if let doc = try documentLocked(db, id: raw.sourceID),
+                       doc.status == .archived || doc.currentRevisionHash != raw.sourceHash {
+                        continue
                     }
-                    let sourceChanged = current.sourceHash != raw.sourceHash
-                    current.sourceHash = raw.sourceHash
-                    current.confidence = max(current.confidence, raw.confidence)
-                    if sourceChanged {
-                        current.excerpt = raw.excerpt
-                        current.reason = raw.reason
-                        current.sourceDeepLink = raw.sourceDeepLink
-                    } else if raw.excerpt.count > current.excerpt.count {
-                        current.excerpt = raw.excerpt
+                    let dedupKey = raw.dedupKey.isEmpty
+                        ? ReviewFollowUp.makeDedupKey(sourceID: raw.sourceID, kind: raw.kind, claim: raw.title)
+                        : raw.dedupKey
+
+                    if let matchIdx = existing.firstIndex(where: { item in
+                        Self.matchesExisting(item, candidate: raw, dedupKey: dedupKey)
+                    }) {
+                        var current = existing[matchIdx]
+                        if current.status == .dismissed, current.dismissedSourceHash == raw.sourceHash {
+                            skippedDismissed += 1
+                            continue
+                        }
+                        if current.status == .dismissed, current.dismissedSourceHash != raw.sourceHash {
+                            current.status = .open
+                            current.dismissedSourceHash = nil
+                        }
+                        let sourceChanged = current.sourceHash != raw.sourceHash
+                        current.sourceID = raw.sourceID
+                        current.sourceHash = raw.sourceHash
+                        current.confidence = max(current.confidence, raw.confidence)
+                        if sourceChanged {
+                            current.excerpt = raw.excerpt
+                            current.reason = raw.reason
+                            current.sourceDeepLink = raw.sourceDeepLink
+                        } else if raw.excerpt.count > current.excerpt.count {
+                            current.excerpt = raw.excerpt
+                        }
+                        current.updatedAt = now
+                        try saveFollowUpLocked(db, current)
+                        existing[matchIdx] = current
+                        matchedExistingIDs.insert(current.id)
+                        merged += 1
+                        continue
                     }
-                    current.updatedAt = now
-                    try saveFollowUpLocked(db, current)
-                    existing[matchIdx] = current
-                    merged += 1
-                    continue
+
+                    if freshCandidates.contains(where: { item in
+                        Self.matchesExisting(item, candidate: raw, dedupKey: dedupKey)
+                    }) {
+                        merged += 1
+                        continue
+                    }
+
+                    var fresh = raw
+                    fresh.dedupKey = dedupKey
+                    fresh.createdAt = now
+                    fresh.updatedAt = now
+                    freshCandidates.append(fresh)
                 }
 
-                if added.count >= maxNewPerScan {
-                    cappedCount += 1
-                    continue
+                let protectedOpen = existing.filter { $0.status == .open && $0.hasUserNote }
+                let unnotedOpen = existing.filter { $0.status == .open && !$0.hasUserNote }
+
+                var resolvedOpenIDs: Set<String> = []
+                var survivingUnnotedOpen: [ReviewFollowUp] = []
+                for item in unnotedOpen {
+                    var resolvedByRescan = false
+                    let evaluatedHash = resolvedSourceHashes[item.sourceID]
+                        ?? (item.sourceKind == .session
+                            ? ReviewFollowUp.sessionFamilyID(from: item.sourceID).flatMap { resolvedSourceHashes[$0] }
+                            : nil)
+                    if !matchedExistingIDs.contains(item.id),
+                       let evaluatedHash,
+                       evaluatedHash != item.sourceHash {
+                        if let doc = try documentLocked(db, id: item.sourceID) {
+                            resolvedByRescan = doc.status != .archived
+                                && doc.currentRevisionHash == evaluatedHash
+                        } else if item.sourceKind == .session {
+                            resolvedByRescan = true
+                        }
+                    }
+                    if resolvedByRescan {
+                        resolvedOpenIDs.insert(item.id)
+                    } else {
+                        survivingUnnotedOpen.append(item)
+                    }
                 }
 
-                var fresh = raw
-                fresh.dedupKey = dedupKey
-                fresh.createdAt = now
-                fresh.updatedAt = now
-                try saveFollowUpLocked(db, fresh)
-                existing.append(fresh)
-                added.append(fresh)
+                enum RankedEntry {
+                    case existing(ReviewFollowUp)
+                    case fresh(ReviewFollowUp)
+
+                    var item: ReviewFollowUp {
+                        switch self {
+                        case .existing(let value): value
+                        case .fresh(let value): value
+                        }
+                    }
+
+                    var isExisting: Bool {
+                        if case .existing = self { return true }
+                        return false
+                    }
+                }
+
+                let openBudget = max(0, maxOpen - protectedOpen.count)
+                let newBudget = max(0, maxNewPerScan)
+                let combinedPool: [RankedEntry] = survivingUnnotedOpen.map { .existing($0) }
+                    + freshCandidates.map { .fresh($0) }
+                let rankedPool = combinedPool.sorted { lhs, rhs in
+                    if ReviewFollowUp.hasEqualImportanceTier(lhs.item, rhs.item),
+                       lhs.isExisting != rhs.isExisting {
+                        return lhs.isExisting
+                    }
+                    return ReviewFollowUp.isMoreImportant(lhs.item, than: rhs.item)
+                }
+
+                var keptExistingIDs: Set<String> = []
+                var cappedSourceIDs: Set<String> = []
+                var keptCount = 0
+                for entry in rankedPool {
+                    switch entry {
+                    case .existing(let item):
+                        if keptCount < openBudget {
+                            keptExistingIDs.insert(item.id)
+                            keptCount += 1
+                        }
+                    case .fresh(let item):
+                        if keptCount < openBudget && added.count < newBudget {
+                            try saveFollowUpLocked(db, item)
+                            added.append(item)
+                            keptCount += 1
+                        } else {
+                            cappedCount += 1
+                            cappedSourceIDs.insert(item.sourceID)
+                        }
+                    }
+                }
+
+                var resolved = 0
+                var evictedItems: [ReviewFollowUp] = []
+                for item in unnotedOpen {
+                    if resolvedOpenIDs.contains(item.id) || !keptExistingIDs.contains(item.id) {
+                        try runStatement(db, sql: "DELETE FROM follow_ups WHERE id = ?1", params: [.text(item.id)])
+                        discarded += 1
+                        if resolvedOpenIDs.contains(item.id) {
+                            resolved += 1
+                        } else {
+                            evictedItems.append(item)
+                        }
+                    }
+                }
+
+                let keptCurrentSourceIDs = Set(added.map(\.sourceID)).union(
+                    unnotedOpen.compactMap { item in
+                        keptExistingIDs.contains(item.id) && matchedExistingIDs.contains(item.id)
+                            ? item.sourceID
+                            : nil
+                    })
+                let deferredSourceIDs = cappedSourceIDs.subtracting(keptCurrentSourceIDs)
+                var evictedSourceHashesByID: [String: Set<String>] = [:]
+                for item in evictedItems where !keptCurrentSourceIDs.contains(item.sourceID) {
+                    evictedSourceHashesByID[item.sourceID, default: []].insert(item.sourceHash)
+                }
+
+                var scannedHashesToRecord: [String: String] = [:]
+                for (sourceID, sourceHash) in scannedSourceHashes {
+                    guard !deferredSourceIDs.contains(sourceID) else { continue }
+                    if evictedSourceHashesByID[sourceID]?.contains(sourceHash) == true {
+                        continue
+                    }
+                    if let doc = try documentLocked(db, id: sourceID),
+                       doc.status == .archived || doc.currentRevisionHash != sourceHash {
+                        continue
+                    }
+                    scannedHashesToRecord[sourceID] = sourceHash
+                }
+                try recordScannedSourcesLocked(db, hashes: scannedHashesToRecord, now: now)
+                for sourceID in deferredSourceIDs {
+                    guard let scannedHash = scannedSourceHashes[sourceID] else { continue }
+                    try runStatement(
+                        db,
+                        sql: "DELETE FROM follow_up_scan_state WHERE source_id = ?1 AND source_hash = ?2",
+                        params: [.text(sourceID), .text(scannedHash)])
+                }
+                for (sourceID, hashes) in evictedSourceHashesByID {
+                    for sourceHash in hashes {
+                        try runStatement(
+                            db,
+                            sql: "DELETE FROM follow_up_scan_state WHERE source_id = ?1 AND source_hash = ?2",
+                            params: [.text(sourceID), .text(sourceHash)])
+                    }
+                }
+
+                return ReviewFollowUpUpsertReport(
+                    added: added,
+                    merged: merged,
+                    discarded: discarded,
+                    resolved: resolved,
+                    skippedDismissed: skippedDismissed,
+                    skippedLowConfidence: skippedLowConfidence,
+                    cappedCount: cappedCount)
             }
-
-            return ReviewFollowUpUpsertReport(
-                added: added,
-                merged: merged,
-                skippedDismissed: skippedDismissed,
-                skippedLowConfidence: skippedLowConfidence,
-                cappedCount: cappedCount)
         }
+    }
+
+    private static func matchesExisting(
+        _ existingItem: ReviewFollowUp,
+        candidate: ReviewFollowUp,
+        dedupKey: String
+    ) -> Bool {
+        if existingItem.dedupKey == dedupKey {
+            return true
+        }
+        let titleSimilarity = ReviewFollowUp.significantTokenSimilarity(existingItem.title, candidate.title)
+        let sameNormalizedExcerpt: Bool = {
+            let lhs = ReviewFollowUp.normalizeClaim(existingItem.excerpt)
+            let rhs = ReviewFollowUp.normalizeClaim(candidate.excerpt)
+            return lhs.count >= 12 && lhs == rhs
+        }()
+        if existingItem.sourceID == candidate.sourceID,
+           titleSimilarity >= 0.55 || sameNormalizedExcerpt {
+            return true
+        }
+        if let existingFamily = ReviewFollowUp.sessionFamilyID(from: existingItem.sourceID),
+           let candidateFamily = ReviewFollowUp.sessionFamilyID(from: candidate.sourceID),
+           existingFamily == candidateFamily,
+           titleSimilarity >= 0.55 || sameNormalizedExcerpt {
+            return true
+        }
+        return false
     }
 
     func updateFollowUp(
@@ -919,29 +1213,46 @@ final class ReviewDeskStore: @unchecked Sendable {
         now: Date = Date()
     ) throws -> ReviewFollowUp {
         try withDatabase { db in
-            guard var item = try followUpLocked(db, id: id) else {
-                throw ReviewDeskStoreError.followUpNotFound(id)
-            }
-            if let status {
-                item.status = status
-                if status == .dismissed {
-                    item.dismissedSourceHash = item.sourceHash
-                } else if status == .open {
-                    item.dismissedSourceHash = nil
+            try inTransactionLocked(db) {
+                guard var item = try followUpLocked(db, id: id) else {
+                    throw ReviewDeskStoreError.followUpNotFound(id)
                 }
+                if let note {
+                    let cleaned = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    item.note = (cleaned?.isEmpty == false) ? cleaned : nil
+                }
+                let isReopening = status == .open && item.status != .open && handedOffTo == nil
+                if isReopening {
+                    let openOthers = try query(db, sql: """
+                        SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
+                               kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
+                               handed_off_to, handed_off_at, note, created_at, updated_at
+                        FROM follow_ups
+                        WHERE status = 'open' AND id != ?1
+                        """, params: [.text(id)], row: Self.decodeFollowUp)
+                    let notedOpen = openOthers.filter(\.hasUserNote).count + (item.hasUserNote ? 1 : 0)
+                    let unnotedOpen = openOthers.filter { !$0.hasUserNote }.count + (item.hasUserNote ? 0 : 1)
+                    if unnotedOpen > max(0, ReviewFollowUp.maxOpenItems - notedOpen) {
+                        throw ReviewDeskStoreError.openFollowUpSlotOccupied
+                    }
+                }
+                if let status {
+                    item.status = status
+                    if status == .dismissed {
+                        item.dismissedSourceHash = item.sourceHash
+                    } else if status == .open {
+                        item.dismissedSourceHash = nil
+                    }
+                }
+                if let handedOffTo {
+                    item.handedOffTo = handedOffTo
+                    item.handedOffAt = now
+                    item.status = .handedOff
+                }
+                item.updatedAt = now
+                try saveFollowUpLocked(db, item)
+                return item
             }
-            if let note {
-                let cleaned = note?.trimmingCharacters(in: .whitespacesAndNewlines)
-                item.note = (cleaned?.isEmpty == false) ? cleaned : nil
-            }
-            if let handedOffTo {
-                item.handedOffTo = handedOffTo
-                item.handedOffAt = now
-                item.status = .handedOff
-            }
-            item.updatedAt = now
-            try saveFollowUpLocked(db, item)
-            return item
         }
     }
 
@@ -1001,8 +1312,8 @@ final class ReviewDeskStore: @unchecked Sendable {
                 SELECT COUNT(*) FROM documents WHERE kind = 'result' AND status = 'ready'
                 """)
             let followUps = try countLocked(db, sql: """
-                SELECT COUNT(*) FROM follow_ups WHERE status = 'open' AND confidence >= ?1
-                """, params: [.double(ReviewFollowUp.minimumConfidence)])
+                SELECT COUNT(*) FROM follow_ups WHERE status = 'open'
+                """)
             return ReviewDeskSummaryCounts(
                 plansAwaitingSignOff: plans,
                 resultsToCheck: results,
@@ -1139,6 +1450,7 @@ final class ReviewDeskStore: @unchecked Sendable {
                 handed_off_to, handed_off_at, note, created_at, updated_at
             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
             ON CONFLICT(id) DO UPDATE SET
+                source_id = excluded.source_id,
                 source_hash = excluded.source_hash,
                 source_label = excluded.source_label,
                 source_deep_link = excluded.source_deep_link,

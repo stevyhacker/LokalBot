@@ -52,17 +52,31 @@ struct ReviewDeskWorkspaceView: View {
         }
     }
 
-    private var filteredFollowUps: [ReviewFollowUp] {
+    static func visibleFollowUps(
+        _ items: [ReviewFollowUp],
+        tab: ReviewDeskQueueTab,
+        query: String
+    ) -> [ReviewFollowUp] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return desk.followUps.filter { item in
-            guard item.confidence >= ReviewFollowUp.minimumConfidence else { return false }
-            if tab != .followUps && item.status == .dismissed { return false }
+        return items.filter { item in
+            switch tab {
+            case .all, .followUps:
+                guard item.status != .dismissed else { return false }
+            case .archive:
+                guard item.status == .dismissed else { return false }
+            case .plans, .results:
+                return false
+            }
             guard !q.isEmpty else { return true }
             return item.title.lowercased().contains(q)
                 || item.reason.lowercased().contains(q)
                 || item.sourceLabel.lowercased().contains(q)
                 || item.excerpt.lowercased().contains(q)
         }
+    }
+
+    private var filteredFollowUps: [ReviewFollowUp] {
+        Self.visibleFollowUps(desk.followUps, tab: tab, query: query)
     }
 
     private var selectedDocument: ReviewDocumentRecord? {
@@ -278,6 +292,21 @@ struct ReviewDeskWorkspaceView: View {
                                 desk.selectedDocumentID == rec.document.id
                                     ? Brand.teal.opacity(0.14)
                                     : Color.clear)
+                    }
+                    if tab == .all || tab == .archive {
+                        ForEach(filteredFollowUps) { item in
+                            followUpRow(item)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    desk.selectedFollowUpID = item.id
+                                    desk.selectedDocumentID = nil
+                                    desk.selectedRevisionHash = nil
+                                }
+                                .listRowBackground(
+                                    desk.selectedFollowUpID == item.id
+                                        ? Brand.teal.opacity(0.14)
+                                        : Color.clear)
+                        }
                     }
                 }
             }
