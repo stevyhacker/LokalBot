@@ -38,6 +38,7 @@ struct ReviewFollowUpUpsertReport: Equatable, Sendable {
     var added: [ReviewFollowUp]
     var merged: Int
     var discarded: Int = 0
+    var resolved: Int = 0
     var skippedDismissed: Int
     var skippedLowConfidence: Int
     var cappedCount: Int
@@ -1110,12 +1111,15 @@ final class ReviewDeskStore: @unchecked Sendable {
                     }
                 }
 
+                var resolved = 0
                 var evictedItems: [ReviewFollowUp] = []
                 for item in unnotedOpen {
                     if resolvedOpenIDs.contains(item.id) || !keptExistingIDs.contains(item.id) {
                         try runStatement(db, sql: "DELETE FROM follow_ups WHERE id = ?1", params: [.text(item.id)])
                         discarded += 1
-                        if !resolvedOpenIDs.contains(item.id) {
+                        if resolvedOpenIDs.contains(item.id) {
+                            resolved += 1
+                        } else {
                             evictedItems.append(item)
                         }
                     }
@@ -1166,6 +1170,7 @@ final class ReviewDeskStore: @unchecked Sendable {
                     added: added,
                     merged: merged,
                     discarded: discarded,
+                    resolved: resolved,
                     skippedDismissed: skippedDismissed,
                     skippedLowConfidence: skippedLowConfidence,
                     cappedCount: cappedCount)
@@ -1217,12 +1222,17 @@ final class ReviewDeskStore: @unchecked Sendable {
                     item.note = (cleaned?.isEmpty == false) ? cleaned : nil
                 }
                 let isReopening = status == .open && item.status != .open && handedOffTo == nil
-                if isReopening && !item.hasUserNote {
-                    let openOthers = try countLocked(
-                        db,
-                        sql: "SELECT COUNT(*) FROM follow_ups WHERE status = 'open' AND id != ?1",
-                        params: [.text(id)])
-                    if openOthers >= ReviewFollowUp.maxOpenItems {
+                if isReopening {
+                    let openOthers = try query(db, sql: """
+                        SELECT id, dedup_key, source_kind, source_id, source_hash, source_label, source_deep_link,
+                               kind, title, reason, excerpt, confidence, status, dismissed_source_hash,
+                               handed_off_to, handed_off_at, note, created_at, updated_at
+                        FROM follow_ups
+                        WHERE status = 'open' AND id != ?1
+                        """, params: [.text(id)], row: Self.decodeFollowUp)
+                    let notedOpen = openOthers.filter(\.hasUserNote).count + (item.hasUserNote ? 1 : 0)
+                    let unnotedOpen = openOthers.filter { !$0.hasUserNote }.count + (item.hasUserNote ? 0 : 1)
+                    if unnotedOpen > max(0, ReviewFollowUp.maxOpenItems - notedOpen) {
                         throw ReviewDeskStoreError.openFollowUpSlotOccupied
                     }
                 }

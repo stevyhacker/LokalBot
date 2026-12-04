@@ -529,8 +529,10 @@ final class ReviewDeskController: ObservableObject {
                 lastActionNotice = count == 1
                     ? "Found 1 important follow-up."
                     : "Found \(count) follow-ups."
-            } else if summary.report.discarded > 0 {
+            } else if summary.report.resolved > 0 && summary.report.resolved == summary.report.discarded {
                 lastActionNotice = "Follow-up scan complete — cleared resolved items."
+            } else if summary.report.discarded > 0 {
+                lastActionNotice = "Follow-up scan complete — updated top follow-up."
             } else {
                 lastActionNotice = "Follow-up scan complete — no new items."
             }

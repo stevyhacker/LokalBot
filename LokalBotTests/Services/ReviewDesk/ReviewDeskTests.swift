@@ -1639,6 +1639,15 @@ final class ReviewDeskTests: XCTestCase {
         let emptyScan = try lowStore.upsertFollowUps([])
         XCTAssertEqual(emptyScan.discarded, 0)
         XCTAssertEqual(try lowStore.listFollowUps(status: .open).map(\.id), ["dismissed-low"])
+
+        XCTAssertThrowsError(try lowStore.updateFollowUp(id: "noted-low", status: .open)) { error in
+            XCTAssertEqual(error as? ReviewDeskStoreError, .openFollowUpSlotOccupied)
+        }
+        XCTAssertEqual(try lowStore.followUp(id: "noted-low")?.status, .dismissed)
+
+        _ = try lowStore.updateFollowUp(id: "dismissed-low", status: .dismissed)
+        _ = try lowStore.updateFollowUp(id: "noted-low", status: .open)
+        XCTAssertEqual(try lowStore.listFollowUps(status: .open).map(\.id), ["noted-low"])
     }
 
     func testReopenedLegacySessionFollowUpUpdatesSourceIDAndResolvesWhenSessionChanges() async throws {
@@ -1818,6 +1827,7 @@ final class ReviewDeskTests: XCTestCase {
             now: now.addingTimeInterval(60))
         XCTAssertEqual(scan2.report.added.map(\.sourceID), ["codex:session-b"])
         XCTAssertEqual(scan2.report.discarded, 1)
+        XCTAssertEqual(scan2.report.resolved, 0)
         XCTAssertNil(try store.scannedSourceHashes()["claude-code:session-a"])
         XCTAssertNotNil(try store.scannedSourceHashes()["codex:session-b"])
 
@@ -1994,9 +2004,9 @@ final class ReviewDeskTests: XCTestCase {
         let initialFU = makeFollowUp(
             sourceKind: .plan,
             sourceID: first.document.id,
-            sourceHash: "hash-v1",
+            sourceHash: second.revision.revisionHash,
             sourceLabel: "Plan A",
-            sourceDeepLink: "lokalbot://review-desk/\(first.document.id)?rev=hash-v1",
+            sourceDeepLink: "lokalbot://review-desk/\(first.document.id)?rev=\(second.revision.revisionHash)",
             kind: .missed,
             title: "Verify rollback script",
             reason: "Old reason from revision 1",
@@ -2006,12 +2016,20 @@ final class ReviewDeskTests: XCTestCase {
         let storedID = try XCTUnwrap(added.added.first?.id)
         _ = try store.updateFollowUp(id: storedID, status: .dismissed, note: .some("Keep my note"))
 
+        let third = try store.upsertMarkdownDocument(
+            title: "Plan A",
+            markdown: "# Plan A\n\nRevision three.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/plan-a.md",
+            sourceLabel: "plan-a.md")
+
         let reopenedCandidate = makeFollowUp(
             sourceKind: .plan,
             sourceID: first.document.id,
-            sourceHash: "hash-v2",
+            sourceHash: third.revision.revisionHash,
             sourceLabel: "Plan A",
-            sourceDeepLink: "lokalbot://review-desk/\(first.document.id)?rev=hash-v2",
+            sourceDeepLink: "lokalbot://review-desk/\(first.document.id)?rev=\(third.revision.revisionHash)",
             kind: .missed,
             title: "Verify rollback script",
             reason: "New reason from revision 2",
@@ -2020,16 +2038,24 @@ final class ReviewDeskTests: XCTestCase {
         _ = try store.upsertFollowUps([reopenedCandidate])
         let refreshed = try XCTUnwrap(try store.followUp(id: storedID))
         XCTAssertEqual(refreshed.status, .open)
-        XCTAssertEqual(refreshed.sourceHash, "hash-v2")
-        XCTAssertEqual(refreshed.sourceDeepLink, "lokalbot://review-desk/\(first.document.id)?rev=hash-v2")
+        XCTAssertEqual(refreshed.sourceHash, third.revision.revisionHash)
+        XCTAssertEqual(refreshed.sourceDeepLink, "lokalbot://review-desk/\(first.document.id)?rev=\(third.revision.revisionHash)")
         XCTAssertEqual(refreshed.reason, "New reason from revision 2")
         XCTAssertEqual(refreshed.excerpt, "Short rev2 excerpt")
         XCTAssertEqual(refreshed.note, "Keep my note")
 
+        let fourth = try store.upsertMarkdownDocument(
+            title: "Plan A",
+            markdown: "# Plan A\n\nRevision four.",
+            kind: .plan,
+            sourceKind: .file,
+            sourceID: "/tmp/plan-a.md",
+            sourceLabel: "plan-a.md")
+
         let clearedLinkCandidate = makeFollowUp(
             sourceKind: .plan,
             sourceID: first.document.id,
-            sourceHash: "hash-v3",
+            sourceHash: fourth.revision.revisionHash,
             sourceLabel: "Plan A",
             sourceDeepLink: nil,
             kind: .missed,
