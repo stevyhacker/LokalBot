@@ -215,4 +215,19 @@ final class AudioRecoveryJournalTests: XCTestCase {
 
         XCTAssertNil(AudioRecoveryJournal.committedDuration(previewURL: preview))
     }
+
+    func testCommittedDurationRejectsMismatchedFrameCountManifest() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, frames: 8_000, value: 0.25))
+        journal.close()
+
+        let manifestURL = AudioRecoveryJournal.directory(for: preview).appendingPathComponent("manifest.json")
+        let raw = try String(contentsOf: manifestURL, encoding: .utf8)
+        let truncated = raw.replacingOccurrences(of: "\"frames\":8000", with: "\"frames\":4000")
+        try truncated.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        XCTAssertNil(AudioRecoveryJournal.committedDuration(previewURL: preview))
+    }
 }

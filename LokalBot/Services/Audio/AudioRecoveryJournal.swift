@@ -161,14 +161,15 @@ final class AudioRecoveryJournal {
         var expectedFrame: Int64 = 0
         for segment in sortedSegments {
             guard segment.frames > 0, segment.startFrame == expectedFrame else { return nil }
+            guard let chunkFile = try? AVAudioFile(forReading: directory.appendingPathComponent(segment.file)),
+                  chunkFile.processingFormat.sampleRate == manifest.sampleRate,
+                  chunkFile.processingFormat.channelCount == manifest.channels,
+                  chunkFile.length == segment.frames else {
+                return nil
+            }
             expectedFrame += segment.frames
         }
-        guard expectedFrame > 0,
-              let firstFile = try? AVAudioFile(forReading: directory.appendingPathComponent(sortedSegments[0].file)),
-              firstFile.processingFormat.sampleRate == manifest.sampleRate,
-              firstFile.processingFormat.channelCount == manifest.channels else {
-            return nil
-        }
+        guard expectedFrame > 0 else { return nil }
         return TimeInterval(expectedFrame) / manifest.sampleRate
     }
 

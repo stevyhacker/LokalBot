@@ -227,18 +227,22 @@ enum LiveAnswerTools {
     }
 
     static func documentText(_ url: URL) async throws -> String {
-        switch url.pathExtension.lowercased() {
+        let resolved = url.standardizedFileURL.resolvingSymlinksInPath()
+        let ext = resolved.pathExtension.isEmpty
+            ? url.pathExtension.lowercased()
+            : resolved.pathExtension.lowercased()
+        switch ext {
         case "pdf":
-            guard let document = PDFDocument(url: url) else { return "" }
+            guard let document = PDFDocument(url: resolved) else { return "" }
             return (0..<document.pageCount).compactMap { index in
                 document.page(at: index)?.string.map { "Page \(index + 1):\n\($0)" }
             }.joined(separator: "\n")
         case "docx", "doc", "rtf", "rtfd", "odt", "html", "htm", "webarchive":
-            return try await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", url.path], in: nil)
+            return try await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", resolved.path], in: nil)
         case "xlsx":
-            return try await spreadsheetText(url)
+            return try await spreadsheetText(resolved)
         default:
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            let data = try Data(contentsOf: resolved, options: .mappedIfSafe)
             return String(decoding: data.prefix(2_000_000), as: UTF8.self)
         }
     }

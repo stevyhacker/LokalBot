@@ -52,11 +52,17 @@ export function isPlainLokalBotCLICommand(command: string): boolean {
 }
 
 export function isSensitiveWorkspacePath(filePath: string, workspaceRoot: string): boolean {
-  const rel = relative(workspaceRoot, filePath);
-  const parts = rel.split(sep).filter(Boolean);
-  for (const part of parts) {
+  const absoluteParts = filePath.split(/[/\\]+/).filter(Boolean);
+  for (const part of absoluteParts) {
     const lower = part.toLowerCase();
     if (lower === ".ssh" || lower === ".aws" || lower === ".gnupg") return true;
+  }
+  const rel = relative(workspaceRoot, filePath);
+  const parts = rel.split(/[/\\]+/).filter(Boolean);
+  const base = basename(filePath);
+  if (base) parts.push(base);
+  for (const part of parts) {
+    const lower = part.toLowerCase();
     if (SECRET_READ_NAMES.has(lower)) return true;
     if (lower.startsWith("credentials.") || lower.startsWith("secrets.")) return true;
     if (SECRET_READ_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;

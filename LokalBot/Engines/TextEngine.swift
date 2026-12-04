@@ -779,7 +779,10 @@ struct OpenAICompatibleEngine: TextEngine {
         let (bytes, response) = try await llmSession.bytes(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             var errorBody = Data()
-            for try await byte in bytes where errorBody.count < 65_536 { errorBody.append(byte) }
+            for try await byte in bytes {
+                errorBody.append(byte)
+                if errorBody.count >= 65_536 { break }
+            }
             let httpResponse = response as? HTTPURLResponse
             let error = TextEngineError.fromHTTPResponse(httpResponse, data: errorBody)
             if let httpResponse, [405, 501].contains(httpResponse.statusCode) {

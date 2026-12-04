@@ -569,4 +569,22 @@ final class LiveAnswersTests: XCTestCase {
         XCTAssertTrue(output.text.contains("[REDACTED_PRIVATE_KEY]"))
         XCTAssertTrue(output.text.contains("    6| let port = 443"), output.text)
     }
+
+    func testReadDocumentConvertsExtensionlessSymlinkUsingResolvedExtension() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("live-answer-doc-symlink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let target = dir.appendingPathComponent("brief.html")
+        try Data("<html><body><h1>Migration Brief</h1><p>Launch on Monday</p></body></html>".utf8).write(to: target)
+        let alias = dir.appendingPathComponent("brief")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: target)
+
+        let place = LiveAnswerPlace(name: "Docs", url: dir, isRepository: false, gitHub: nil)
+        let output = try await LiveAnswerTools.readDocument("Docs/brief", query: "Launch", places: [place])
+        XCTAssertTrue(output.text.contains("Docs/brief"), output.text)
+        XCTAssertTrue(output.text.contains("Launch on Monday"), output.text)
+        XCTAssertFalse(output.text.contains("<h1>"), output.text)
+    }
 }

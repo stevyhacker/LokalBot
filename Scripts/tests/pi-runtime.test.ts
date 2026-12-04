@@ -1073,6 +1073,7 @@ test("Agent extension asks before reading private keys and credential files insi
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/id_rsa", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/server.pem", "/tmp/ws")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/credentials.json", "/tmp/ws")).toBe(true);
+  expect(boundary.isSensitiveWorkspacePath("/tmp/.ssh/deploy_key", "/tmp/.ssh")).toBe(true);
   expect(boundary.isSensitiveWorkspacePath("/tmp/ws/README.md", "/tmp/ws")).toBe(false);
 
   await withExtensionFixture(async ({ workspace, call, approvals }) => {
