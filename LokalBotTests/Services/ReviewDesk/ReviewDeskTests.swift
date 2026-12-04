@@ -720,15 +720,73 @@ final class ReviewDeskTests: XCTestCase {
         let failedModelScan = try await ReviewDeskFollowUpScanner.scan(
             input: inputV2,
             store: store,
-            modelEvaluator: { _ in nil },
+            scopedModelEvaluator: { _, _, _ in nil },
             now: now)
         XCTAssertEqual(failedModelScan.report.discarded, 0)
+        XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
+
+        let filteredLowConfidenceScan = try await ReviewDeskFollowUpScanner.scan(
+            input: inputV2,
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"claude-code:pr-retarget","sourceKind":"session","kind":"unfinished","title":"Low confidence item","reason":"Below threshold","excerpt":"Merged PR 617","confidence":0.72}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(
+                    raw,
+                    documents: docs,
+                    sessions: sessions,
+                    now: now)
+            },
+            forceModelRescan: true,
+            now: now)
+        XCTAssertEqual(filteredLowConfidenceScan.report.discarded, 0)
+        XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
+
+        let filteredUnknownSourceScan = try await ReviewDeskFollowUpScanner.scan(
+            input: inputV2,
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                let raw = """
+                {"followUps":[{"sourceID":"t3-code:not-in-prompt","sourceKind":"session","kind":"unfinished","title":"Unknown source","reason":"Hallucinated","excerpt":"x","confidence":0.95}]}
+                """
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(
+                    raw,
+                    documents: docs,
+                    sessions: sessions,
+                    now: now)
+            },
+            forceModelRescan: true,
+            now: now)
+        XCTAssertEqual(filteredUnknownSourceScan.report.discarded, 0)
+        XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
+
+        let explicitEmptyWithoutResolution = try await ReviewDeskFollowUpScanner.scan(
+            input: inputV2,
+            store: store,
+            scopedModelEvaluator: { _, docs, sessions in
+                ReviewDeskFollowUpScanner.parseModelEvaluation(
+                    #"{"followUps":[]}"#,
+                    documents: docs,
+                    sessions: sessions,
+                    now: now)
+            },
+            forceModelRescan: true,
+            now: now)
+        XCTAssertEqual(explicitEmptyWithoutResolution.report.discarded, 0)
         XCTAssertEqual(try store.listFollowUps(status: .open).count, 1)
 
         let resolvedScan = try await ReviewDeskFollowUpScanner.scan(
             input: inputV2,
             store: store,
-            modelEvaluator: { _ in [] },
+            scopedModelEvaluator: { _, docs, sessions in
+                ReviewDeskFollowUpScanner.parseModelEvaluation(
+                    #"{"followUps":[],"resolvedSourceIDs":["claude-code:pr-retarget"]}"#,
+                    documents: docs,
+                    sessions: sessions,
+                    now: now)
+            },
+            forceModelRescan: true,
             now: now)
         XCTAssertEqual(resolvedScan.report.discarded, 1)
         XCTAssertTrue(try store.listFollowUps(status: .open).isEmpty)
@@ -1050,7 +1108,7 @@ final class ReviewDeskTests: XCTestCase {
                 let raw = """
                 {"followUps":[{"sourceID":"\(planA.document.id)","sourceKind":"plan","kind":"unfinished","title":"Blocker in plan A","reason":"Picked plan A for the 1 slot","excerpt":"Initial plan A.","confidence":0.93}]}
                 """
-                return ReviewDeskFollowUpScanner.parseModelResponseResult(
+                return ReviewDeskFollowUpScanner.parseModelEvaluation(
                     raw,
                     documents: docs,
                     sessions: sessions,
@@ -1102,6 +1160,99 @@ final class ReviewDeskTests: XCTestCase {
         XCTAssertEqual(openItems[0].sourceLabel, "Plan B")
         XCTAssertEqual(openItems[0].sourceHash, "hash-plan-b")
         XCTAssertEqual(openItems[0].sourceDeepLink, "review-desk/plan-b-id?rev=hash-b")
+    }
+
+    func testV0MigrationRollsBackAndRetriesAfterPartialFailure() throws {
+        let retryRoot = root.appendingPathComponent("legacy-v0-retry", isDirectory: true)
+        let dir = retryRoot.appendingPathComponent(ReviewDeskStore.directoryName, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dbURL = dir.appendingPathComponent(ReviewDeskStore.databaseFileName)
+
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        defer {
+            if let db = rawDB {
+                sqlite3_close(db)
+            }
+        }
+        let opened = try XCTUnwrap(rawDB)
+
+        let seedSQL = """
+        CREATE TABLE follow_ups (
+            id TEXT PRIMARY KEY,
+            dedup_key TEXT NOT NULL UNIQUE,
+            source_kind TEXT NOT NULL,
+            source_id TEXT NOT NULL,
+            source_hash TEXT NOT NULL,
+            source_label TEXT NOT NULL,
+            source_deep_link TEXT,
+            kind TEXT NOT NULL,
+            title TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            excerpt TEXT NOT NULL,
+            confidence REAL NOT NULL,
+            status TEXT NOT NULL,
+            dismissed_source_hash TEXT,
+            handed_off_to TEXT,
+            handed_off_at REAL,
+            note TEXT,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        INSERT INTO follow_ups VALUES
+            ('legacy-1','k1','session','t3-code:08e1a630:1795698464','h1','Review Qwen3.5',NULL,'unfinished','Finish v6 evals 1','r','e',0.92,'open',NULL,NULL,NULL,NULL,100,100),
+            ('legacy-2','k2','session','t3-code:08e1a630:1795702658','h2','Review Qwen3.5',NULL,'unfinished','Finish v6 evals 2','r','e',0.90,'open',NULL,NULL,NULL,NULL,101,101),
+            ('plan-top','k3','plan','doc-3','h3','Plan 3',NULL,'contradiction','Top priority item','r','e',0.91,'open',NULL,NULL,NULL,NULL,102,102),
+            ('kept-dismissed','k4','session','t3-code:old:1795600000','h4','Old session',NULL,'unfinished','Dismissed item','r','e',0.88,'dismissed','h4',NULL,NULL,NULL,103,103);
+        CREATE TRIGGER fail_second_delete BEFORE DELETE ON follow_ups
+        WHEN OLD.id = 'legacy-2'
+        BEGIN
+            SELECT RAISE(ABORT, 'injected migration failure');
+        END;
+        PRAGMA user_version = 0;
+        """
+        XCTAssertEqual(sqlite3_exec(opened, seedSQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(opened)
+        rawDB = nil
+
+        let retryingStore = ReviewDeskStore(root: retryRoot)
+        XCTAssertThrowsError(try retryingStore.listFollowUps()) { error in
+            guard case ReviewDeskStoreError.database(let message) = error else {
+                XCTFail("Expected database error, got \(error)")
+                return
+            }
+            XCTAssertTrue(message.contains("injected migration failure"), message)
+        }
+
+        var checkDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &checkDB), SQLITE_OK)
+        defer {
+            if let db = checkDB {
+                sqlite3_close(db)
+            }
+        }
+        let inspected = try XCTUnwrap(checkDB)
+
+        var countStmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(inspected, "SELECT COUNT(*) FROM follow_ups WHERE id = 'legacy-1';", -1, &countStmt, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(countStmt), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int64(countStmt, 0), 1)
+        sqlite3_finalize(countStmt)
+
+        var versionStmt: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(inspected, "PRAGMA user_version;", -1, &versionStmt, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_step(versionStmt), SQLITE_ROW)
+        XCTAssertEqual(sqlite3_column_int64(versionStmt, 0), 0)
+        sqlite3_finalize(versionStmt)
+
+        XCTAssertEqual(sqlite3_exec(inspected, "DROP TRIGGER fail_second_delete;", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(inspected)
+        checkDB = nil
+
+        let openAfterRetry = try retryingStore.listFollowUps(status: .open)
+        XCTAssertEqual(openAfterRetry.map(\.id), ["plan-top"])
+        let dismissedAfterRetry = try retryingStore.listFollowUps(status: .dismissed)
+        XCTAssertEqual(dismissedAfterRetry.map(\.id), ["kept-dismissed"])
     }
 
     func testPaginatorPreservesSourceOffsetsThroughMarkdownCleanupAndWrapping() throws {

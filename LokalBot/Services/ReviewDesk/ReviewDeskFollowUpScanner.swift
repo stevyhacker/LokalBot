@@ -22,6 +22,11 @@ struct PreparedAgentSession: Equatable, Sendable {
     var merged: CodingAgentBurst
 }
 
+struct ReviewFollowUpModelEvaluation: Equatable, Sendable {
+    var followUps: [ReviewFollowUp]
+    var resolvedSourceIDs: Set<String> = []
+}
+
 enum ReviewDeskFollowUpScanner {
     static let maxRecentSessions = 6
     static let maxSessionAge: TimeInterval = 48 * 3_600
@@ -38,6 +43,7 @@ enum ReviewDeskFollowUpScanner {
 
     private struct ModelResponse: Codable {
         var followUps: [ModelFinding]
+        var resolvedSourceIDs: [String]?
     }
 
     static func shouldSkipModelPass(
@@ -123,7 +129,7 @@ enum ReviewDeskFollowUpScanner {
         input: ReviewFollowUpScanInput,
         store: ReviewDeskStore,
         modelEvaluator: ((String) async -> [ReviewFollowUp]?)? = nil,
-        scopedModelEvaluator: ((String, [ReviewDocumentRecord], [PreparedAgentSession]) async -> [ReviewFollowUp]?)? = nil,
+        scopedModelEvaluator: ((String, [ReviewDocumentRecord], [PreparedAgentSession]) async -> ReviewFollowUpModelEvaluation?)? = nil,
         modelSkipReason: String? = nil,
         forceModelRescan: Bool = false,
         now: Date = Date()
@@ -153,18 +159,20 @@ enum ReviewDeskFollowUpScanner {
                 effectiveSkipReason = "no_changed_sources"
             } else {
                 usedModel = true
-                let evaluated: [ReviewFollowUp]?
+                let evaluated: ReviewFollowUpModelEvaluation?
                 if let scopedModelEvaluator {
                     evaluated = await scopedModelEvaluator(promptContext, modelDocs, modelSessions)
                 } else if let modelEvaluator {
-                    evaluated = await modelEvaluator(promptContext)
+                    evaluated = await modelEvaluator(promptContext).map {
+                        ReviewFollowUpModelEvaluation(followUps: $0)
+                    }
                 } else {
                     evaluated = nil
                 }
-                if let modelFound = evaluated {
+                if let evaluation = evaluated {
                     let allowedSourceIDs = Set(modelDocs.map(\.document.id))
                         .union(modelSessions.map(\.sourceID))
-                    let scopedFindings = modelFound.filter { allowedSourceIDs.contains($0.sourceID) }
+                    let scopedFindings = evaluation.followUps.filter { allowedSourceIDs.contains($0.sourceID) }
                     modelCount = scopedFindings.count
                     candidates.append(contentsOf: scopedFindings)
                     for doc in modelDocs {
@@ -173,8 +181,12 @@ enum ReviewDeskFollowUpScanner {
                     for session in modelSessions {
                         scannedSourceHashes[session.sourceID] = session.sourceHash
                     }
-                    if modelFound.isEmpty {
-                        resolvedSourceHashes = scannedSourceHashes
+                    let findingSourceIDs = Set(scopedFindings.map(\.sourceID))
+                    for resolvedID in evaluation.resolvedSourceIDs
+                    where allowedSourceIDs.contains(resolvedID) && !findingSourceIDs.contains(resolvedID) {
+                        if let hash = scannedSourceHashes[resolvedID] {
+                            resolvedSourceHashes[resolvedID] = hash
+                        }
                     }
                 }
             }
@@ -594,7 +606,7 @@ enum ReviewDeskFollowUpScanner {
         settings: AppSettings,
         thinkExecution: ThinkExecution,
         now: Date = Date()
-    ) async -> [ReviewFollowUp]? {
+    ) async -> ReviewFollowUpModelEvaluation? {
         guard let engine = try? await thinkExecution.makeTextEngine(
             settings,
             server: .shared,
@@ -608,10 +620,12 @@ enum ReviewDeskFollowUpScanner {
             that still requires user action. Discard everything else.
             Return JSON only:
             {"followUps":[{"sourceID":"...","sourceKind":"plan|result|session","kind":"unfinished|missed|contradiction",\
-            "title":"short actionable title","reason":"why this is the single most important follow-up","excerpt":"exact short quote","confidence":0.90}]}
+            "title":"short actionable title","reason":"why this is the single most important follow-up","excerpt":"exact short quote","confidence":0.90}],\
+            "resolvedSourceIDs":["sourceID whose earlier work is explicitly confirmed complete"]}
             Rules:
-            - Return at most 1 item in followUps. Return {"followUps":[]} if nothing is genuinely critical and concretely unresolved.
+            - Return at most 1 item in followUps. Return {"followUps":[],"resolvedSourceIDs":[]} if nothing is genuinely critical and concretely unresolved.
             - Only return items with confidence >= 0.85.
+            - Only include a sourceID in resolvedSourceIDs when the latest evidence in that source explicitly confirms its previously unfinished work is now complete.
             - Never emit speculative checks ("verify/confirm/check that X was submitted, saved, pushed, deleted, or finished") just because logs are brief.
             - Never emit follow-ups for background CI/training/eval jobs that were merely still running unless a concrete failure or manual blocker remains.
             - Never emit follow-ups for work completed or superseded by later actions, commits, PR merges, or reports in the session.
@@ -623,7 +637,7 @@ enum ReviewDeskFollowUpScanner {
             prompt: context,
             context: [],
             options: options) else { return nil }
-        return parseModelResponseResult(raw, documents: documents, sessions: sessions, now: now)
+        return parseModelEvaluation(raw, documents: documents, sessions: sessions, now: now)
     }
 
     static func evaluateWithThinkModel(
@@ -641,7 +655,7 @@ enum ReviewDeskFollowUpScanner {
             sessions: sessions,
             settings: settings,
             thinkExecution: thinkExecution,
-            now: now)
+            now: now)?.followUps
     }
 
     static func parseModelResponse(
@@ -659,7 +673,7 @@ enum ReviewDeskFollowUpScanner {
     ) -> [ReviewFollowUp]? {
         let documents = Array(input.documents.filter { $0.document.status != .archived }.prefix(8))
         let sessions = prepareAgentSessions(input.agentSessions, now: now)
-        return parseModelResponseResult(raw, documents: documents, sessions: sessions, now: now)
+        return parseModelEvaluation(raw, documents: documents, sessions: sessions, now: now)?.followUps
     }
 
     static func parseModelResponseResult(
@@ -668,6 +682,15 @@ enum ReviewDeskFollowUpScanner {
         sessions: [PreparedAgentSession],
         now: Date = Date()
     ) -> [ReviewFollowUp]? {
+        parseModelEvaluation(raw, documents: documents, sessions: sessions, now: now)?.followUps
+    }
+
+    static func parseModelEvaluation(
+        _ raw: String,
+        documents: [ReviewDocumentRecord],
+        sessions: [PreparedAgentSession],
+        now: Date = Date()
+    ) -> ReviewFollowUpModelEvaluation? {
         let cleaned = extractJSONObject(raw)
         guard let data = cleaned.data(using: .utf8),
               let decoded = try? JSONDecoder().decode(ModelResponse.self, from: data) else {
@@ -717,7 +740,25 @@ enum ReviewDeskFollowUpScanner {
             }
         }
         results.sort { ReviewFollowUp.isMoreImportant($0, than: $1) }
-        return Array(results.prefix(ReviewFollowUp.maxOpenItems))
+        let kept = Array(results.prefix(ReviewFollowUp.maxOpenItems))
+        let emittedSourceIDs = Set(kept.map(\.sourceID))
+
+        var resolvedSourceIDs: Set<String> = []
+        for rawSourceID in decoded.resolvedSourceIDs ?? [] {
+            let resolvedID: String?
+            if let doc = docMap[rawSourceID] {
+                resolvedID = doc.document.id
+            } else if let session = sessionMap[rawSourceID]
+                ?? ReviewFollowUp.sessionFamilyID(from: rawSourceID).flatMap({ sessionFamilyMap[$0] }) {
+                resolvedID = session.sourceID
+            } else {
+                resolvedID = nil
+            }
+            if let resolvedID, !emittedSourceIDs.contains(resolvedID) {
+                resolvedSourceIDs.insert(resolvedID)
+            }
+        }
+        return ReviewFollowUpModelEvaluation(followUps: kept, resolvedSourceIDs: resolvedSourceIDs)
     }
 
     private static func extractJSONObject(_ raw: String) -> String {
