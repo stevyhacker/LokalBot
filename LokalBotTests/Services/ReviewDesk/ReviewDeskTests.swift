@@ -1222,7 +1222,7 @@ final class ReviewDeskTests: XCTestCase {
             ('plan-top','k3','plan','doc-3','h3','Plan 3',NULL,'contradiction','Top priority item','r','e',0.91,'open',NULL,NULL,NULL,NULL,102,102),
             ('kept-dismissed','k4','session','t3-code:old:1795600000','h4','Old session',NULL,'unfinished','Dismissed item','r','e',0.88,'dismissed','h4',NULL,NULL,NULL,103,103);
         CREATE TRIGGER fail_second_delete BEFORE DELETE ON follow_ups
-        WHEN OLD.id = 'legacy-2'
+        WHEN (SELECT COUNT(*) FROM follow_ups WHERE id IN ('legacy-1', 'legacy-2')) = 1
         BEGIN
             SELECT RAISE(ABORT, 'injected migration failure');
         END;
@@ -1251,9 +1251,16 @@ final class ReviewDeskTests: XCTestCase {
         let inspected = try XCTUnwrap(checkDB)
 
         var countStmt: OpaquePointer?
-        XCTAssertEqual(sqlite3_prepare_v2(inspected, "SELECT COUNT(*) FROM follow_ups WHERE id = 'legacy-1';", -1, &countStmt, nil), SQLITE_OK)
+        XCTAssertEqual(
+            sqlite3_prepare_v2(
+                inspected,
+                "SELECT COUNT(*) FROM follow_ups WHERE id IN ('legacy-1', 'legacy-2');",
+                -1,
+                &countStmt,
+                nil),
+            SQLITE_OK)
         XCTAssertEqual(sqlite3_step(countStmt), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int64(countStmt, 0), 1)
+        XCTAssertEqual(sqlite3_column_int64(countStmt, 0), 2)
         sqlite3_finalize(countStmt)
 
         var versionStmt: OpaquePointer?
