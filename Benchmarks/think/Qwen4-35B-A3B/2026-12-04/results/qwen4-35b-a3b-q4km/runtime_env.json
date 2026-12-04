@@ -1,0 +1,161 @@
+{
+  "utc": "2026-12-04T14:56:05Z",
+  "model_name": "qwen4-35b-a3b-q4km",
+  "extra_body": {
+    "min_p": 0.0,
+    "top_k": 20
+  },
+  "model_path": "/root/eval/models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+  "model_size_bytes": 32897838496,
+  "model_shards": [
+    {
+      "filename": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+      "size_bytes": 10948032,
+      "sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"
+    },
+    {
+      "filename": "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+      "size_bytes": 27989660224,
+      "sha256": "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"
+    },
+    {
+      "filename": "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+      "size_bytes": 4897230240,
+      "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
+    }
+  ],
+  "model_sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
+  "llama_version": "version: 1.1.1-dev (build 12977, commit 1579b0254)\nbuilt with GNU 13.3.0 for Linux x86_64",
+  "gpu_before": "NVIDIA RTX 5000 Ada Generation, 580.178.04, 32760 MiB, 0 MiB, 32229 MiB",
+  "startup_seconds": 6.032,
+  "server_cmd": [
+    "/root/eval/llama/llama-b12977/llama-server",
+    "-m",
+    "/root/eval/models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+    "-a",
+    "qwen4-35b-a3b-q4km",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18090",
+    "-c",
+    "98304",
+    "-ngl",
+    "99",
+    "-fa",
+    "on",
+    "--jinja",
+    "--no-webui",
+    "--parallel",
+    "3",
+    "--reasoning",
+    "auto",
+    "--min-p",
+    "0",
+    "--top-k",
+    "20"
+  ],
+  "gpu_loaded": "NVIDIA RTX 5000 Ada Generation, 580.178.04, 32760 MiB, 23007 MiB, 9223 MiB",
+  "props": {
+    "default_generation_settings": {
+      "params": {
+        "seed": 4294967295,
+        "temperature": 1.0,
+        "dynatemp_range": 0.0,
+        "dynatemp_exponent": 1.0,
+        "top_k": 20,
+        "top_p": 0.949999988079071,
+        "min_p": 0.0,
+        "top_n_sigma": -1.0,
+        "xtc_probability": 0.0,
+        "xtc_threshold": 0.10000000149011612,
+        "typical_p": 1.0,
+        "repeat_last_n": 64,
+        "repeat_penalty": 1.0,
+        "presence_penalty": 0.0,
+        "frequency_penalty": 0.0,
+        "dry_multiplier": 0.0,
+        "dry_base": 1.75,
+        "dry_allowed_length": 2,
+        "dry_penalty_last_n": 64,
+        "mirostat": 0,
+        "mirostat_tau": 5.0,
+        "mirostat_eta": 0.10000000149011612,
+        "adaptive_target": -1.0,
+        "adaptive_decay": 0.8999999761581421,
+        "max_tokens": -1,
+        "n_predict": -1,
+        "n_keep": 0,
+        "n_discard": 0,
+        "ignore_eos": false,
+        "stream": false,
+        "n_probs": 0,
+        "min_keep": 0,
+        "chat_format": "Content-only",
+        "reasoning_format": "none",
+        "reasoning_in_content": false,
+        "generation_prompt": "",
+        "samplers": [
+          "penalties",
+          "dry",
+          "top_n_sigma",
+          "top_k",
+          "typ_p",
+          "top_p",
+          "min_p",
+          "xtc",
+          "temperature"
+        ],
+        "speculative.types": "none",
+        "timings_per_token": false,
+        "post_sampling_probs": false,
+        "backend_sampling": false,
+        "lora": []
+      },
+      "n_ctx": 32768
+    },
+    "total_slots": 3,
+    "model_alias": "qwen4-35b-a3b-q4km",
+    "model_ftype": "Q4_K - Medium",
+    "model_path": "/root/eval/models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+    "modalities": {
+      "vision": false,
+      "video": false,
+      "audio": false
+    },
+    "media_marker": "<__media_UaEUYhjqPbObzbFATZ5dhKPbyJNTj2m8__>",
+    "endpoint_slots": true,
+    "endpoint_props": false,
+    "endpoint_metrics": false,
+    "ui": false,
+    "ui_settings": {},
+    "chat_template": "{#- Qwen4 Jinja chat template for compatibility only. Deliberate omissions:\n    - tool-result ordering is limited to text-only runs with explicit tool_call_id.\n      Media runs keep input order: HF collects media before rendering this template.\n      Missing/null tool_call_id never falls back to id: newer HF versions strip null\n      fields before rendering, so these cases cannot be distinguished here.\n      For full Python ordering semantics, reorder messages before media collection.\n    - tool_calls[].function.arguments is only read as a dict; other types cause exceptions.\n    - no anti-injection: the encoder tokenizes data with allow_special=false, so message\n      text can never become a control token. A flat string cannot express that, and\n      re-tokenizing it does not reproduce the encoder's token ids -- use the Qwen4\n      tokenizer's apply_chat_template(tokenize=True) for exact ids.\n    - the generation blocks (return_assistant_tokens_mask) cover a whole assistant\n      body; the encoder additionally masks out media placeholders inside it.\n-#}\n{%- macro render_content(content) -%}\n    {%- if content is string -%}\n        {{- content -}}\n    {%- elif content is iterable and content is not mapping -%}\n        {%- for item in content -%}\n            {%- if item is string -%}\n                {{- item -}}\n            {%- elif item.get('type') == 'text' -%}\n                {{- item.get('text', '') | default('', true) -}}\n            {%- elif item.get('type') in ('image', 'image_url') -%}\n                {{- '<|vision_start|><|image_pad|><|vision_end|>' -}}\n            {%- elif item.get('type') in ('video', 'video_url') -%}\n                {{- '<|vision_start|><|video_pad|><|vision_end|>' -}}\n            {%- elif item.get('type') in ('audio', 'audio_url') -%}\n                {{- '<|audio_start|><|audio_pad|><|audio_end|>' -}}\n            {%- else -%}\n                {{- raise_exception('Unexpected content part type ' ~ item.get('type') ~ '. Supported types are text, image, image_url, video, video_url, audio and audio_url.') -}}\n            {%- endif -%}\n        {%- endfor -%}\n    {%- elif content is not none -%}\n        {{- content | tojson -}}\n    {%- endif -%}\n{%- endmacro -%}\n{%- macro render_reasoning(reasoning) -%}\n    {%- if reasoning is string -%}\n        {{- reasoning -}}\n    {%- elif reasoning is iterable and reasoning is not mapping -%}\n        {%- for item in reasoning -%}\n            {%- if item is string -%}\n                {{- item -}}\n            {%- elif item.get('type') in (none, 'text') -%}\n                {{- item.get('text', '') | default('', true) -}}\n            {%- else -%}\n                {{- item | tojson -}}\n            {%- endif -%}\n        {%- endfor -%}\n    {%- elif reasoning is not none -%}\n        {{- reasoning | tojson -}}\n    {%- endif -%}\n{%- endmacro -%}\n{%- macro render_tools(tools) -%}\n    {{- '# Tools\\n\\nYou may call one or more functions to assist with the user query.\\n\\nYou are provided with function signatures within <tools></tools> XML tags:\\n<tools>\\n' -}}\n    {%- for tool in tools -%}\n        {%- if tool is not mapping -%}\n            {{- raise_exception('Unexpected tool spec ' ~ tool ~ '. Expected a function schema dict.') -}}\n        {%- elif tool.get('type') == 'function' and 'function' in tool -%}\n            {{- tool | tojson -}}\n        {%- elif 'function' in tool -%}\n            {{- ({'type': 'function', 'function': tool['function']}) | tojson -}}\n        {%- else -%}\n            {{- ({'type': 'function', 'function': tool}) | tojson -}}\n        {%- endif -%}\n        {{- '\\n' -}}\n    {%- endfor -%}\n    {{- '</tools>\\n\\nIf you choose to call a function, use exactly this format:\\n' -}}\n    {{- '<tool_call>\\n<function={function-name}>\\n<parameter={parameter-name}>\\n{parameter-value}\\n</parameter>\\n</function>\\n</tool_call>' -}}\n{%- endmacro -%}\n{%- macro render_tool_calls(tool_calls) -%}\n    {%- for tool_call in tool_calls -%}\n        {%- if tool_call.function is mapping -%}\n            {%- set name = tool_call.function.get('name', '') -%}\n            {%- set arguments = tool_call.function.get('arguments') -%}\n        {%- else -%}\n            {%- set name = tool_call.get('name', '') -%}\n            {%- set arguments = tool_call.get('arguments') -%}\n        {%- endif -%}\n        {{- '<tool_call>\\n<function=' ~ name ~ '>\\n' -}}\n        {%- if arguments is mapping -%}\n            {%- for arg_name, arg_value in arguments | items -%}\n                {{- '<parameter=' ~ (arg_name if arg_name is string else arg_name | tojson) ~ '>\\n' -}}\n                {{- arg_value if arg_value is string else arg_value | tojson -}}\n                {{- '\\n</parameter>\\n' -}}\n            {%- endfor -%}\n        {%- elif arguments is not none and (arguments is not string or (arguments | trim) != '')  -%}\n            {{- raise_exception('Unexpected argument types. Expected dict.') -}}\n        {%- endif -%}\n        {{- '</function>\\n</tool_call>' -}}\n    {%- endfor -%}\n{%- endmacro -%}\n{%- set enable_thinking = enable_thinking | default(none) -%}\n{%- if enable_thinking is not none and enable_thinking is not boolean -%}\n    {{- raise_exception('Unexpected enable_thinking ' ~ enable_thinking ~ '. Expected true, false or none.') -}}\n{%- endif -%}\n{%- set reasoning_effort = reasoning_effort | default(none) -%}\n{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}\n    {{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort ~ '. Supported efforts are xhigh, high, low and off.') -}}\n{%- endif -%}\n{%- if enable_thinking is none -%}\n    {%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}\n{%- elif enable_thinking -%}\n    {%- if reasoning_effort == 'off' -%}\n        {{- raise_exception('Conflicting thinking settings: enable_thinking=true with reasoning_effort=off.') -}}\n    {%- endif -%}\n    {%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}\n{%- else -%}\n    {%- if reasoning_effort is not none and reasoning_effort != 'off' -%}\n        {{- raise_exception('Conflicting thinking settings: enable_thinking=false with reasoning_effort=' ~ reasoning_effort ~ '.') -}}\n    {%- endif -%}\n    {%- set effort = 'off' -%}\n{%- endif -%}\n{%- set preserve_thinking = preserve_thinking | default(true) -%}\n{%- if preserve_thinking is not none and preserve_thinking is not boolean -%}\n    {{- raise_exception('Unexpected preserve_thinking ' ~ preserve_thinking ~ '. Expected true, false or none.') -}}\n{%- endif -%}\n{%- set preserve_thinking = true if preserve_thinking is none else preserve_thinking -%}\n{{- '<|im_start|>system\\n' + 'Reasoning effort is set to ' + effort + '.' -}}\n{%- if tools -%}\n    {{- '\\n\\n' -}}\n    {{- render_tools(tools) -}}\n{%- endif -%}\n{{- '<|im_end|>\\n' -}}\n{#- Sort text-only tool-result runs only when every explicit tool_call_id resolves. -#}\n{%- set order = namespace(messages=[], call_ids=[], pending=[], unresolved=false) -%}\n{%- for message in messages + [none] -%}\n    {%- if message is none or message.get('role') != 'tool' -%}\n        {%- if not order.unresolved -%}\n            {%- set order.pending = order.pending | sort(attribute='position') -%}\n        {%- endif -%}\n        {%- for item in order.pending -%}\n            {%- set order.messages = order.messages + [item.message] -%}\n        {%- endfor -%}\n        {%- set order.pending = [] -%}\n        {%- set order.unresolved = false -%}\n        {%- if message is not none -%}\n            {%- if message.get('role') == 'assistant' -%}\n                {%- set order.call_ids = [] -%}\n                {%- for call in message.get('tool_calls') or [] -%}\n                    {%- if call is mapping and call.get('id') is not none -%}\n                        {%- set order.call_ids = order.call_ids + [call.id | string] -%}\n                    {%- endif -%}\n                {%- endfor -%}\n            {%- endif -%}\n            {%- set order.messages = order.messages + [message] -%}\n        {%- endif -%}\n    {%- else -%}\n        {#- Do not reorder media independently of the processor's already-collected inputs. -#}\n        {%- set content = message.get('content') -%}\n        {%- if content is iterable and content is not string and content is not mapping -%}\n            {%- for part in content -%}\n                {%- if part is not string and (part is not mapping or part.get('type') != 'text') -%}\n                    {%- set order.unresolved = true -%}\n                {%- endif -%}\n            {%- endfor -%}\n        {%- elif content is not none and content is not string -%}\n            {%- set order.unresolved = true -%}\n        {%- endif -%}\n        {%- set cid = message.get('tool_call_id') -%}\n        {%- set match = namespace(position=none) -%}\n        {%- for call_id in order.call_ids -%}\n            {%- if cid is not none and call_id == (cid | string) and match.position is none -%}\n                {%- set match.position = loop.index0 -%}\n            {%- endif -%}\n        {%- endfor -%}\n        {%- if match.position is none -%}\n            {%- set order.unresolved = true -%}\n        {%- endif -%}\n        {%- set order.pending = order.pending + [{'position': match.position, 'message': message}] -%}\n    {%- endif -%}\n{%- endfor -%}\n{%- set messages = order.messages -%}\n{#- with preserve_thinking=false, reasoning survives only on and after the last user turn -#}\n{%- set ns = namespace(last_user=-1) -%}\n{%- if not preserve_thinking -%}\n    {%- for message in messages -%}\n        {%- if message.get('role') == 'user' -%}\n            {%- set ns.last_user = loop.index0 -%}\n        {%- endif -%}\n    {%- endfor -%}\n{%- endif -%}\n{%- for message in messages -%}\n    {%- set role = 'system' if message.get('role') == 'developer' else message.get('role') -%}\n    {%- if role in ('system', 'user') -%}\n        {{- '<|im_start|>' + role + '\\n' + render_content(message.get('content')) + '<|im_end|>\\n' -}}\n    {%- elif role == 'assistant' -%}\n        {%- if not preserve_thinking and loop.index0 < ns.last_user -%}\n            {%- set reasoning = '' -%}\n        {%- elif 'reasoning_content' in message -%}\n            {%- set reasoning = render_reasoning(message['reasoning_content']) | trim -%}\n        {%- elif 'reasoning' in message -%}\n            {%- set reasoning = render_reasoning(message['reasoning']) | trim -%}\n        {%- else -%}\n            {%- set reasoning = '' -%}\n        {%- endif -%}\n        {%- set content = render_content(message.get('content')) | trim -%}\n        {{- '<|im_start|>assistant\\n<think>' -}}\n        {#- Keep prefilled tags outside the assistant loss mask. -#}\n        {%- if effort == 'off' and not reasoning -%}\n            {{- '</think>' -}}\n            {%- set think_completion = '' -%}\n        {%- else -%}\n            {%- set think_completion = reasoning + '</think>' -%}\n        {%- endif -%}\n        {%- generation -%}\n        {{- think_completion + content -}}\n        {%- if message.get('tool_calls') -%}\n            {{- render_tool_calls(message['tool_calls']) -}}\n        {%- endif -%}\n        {{- '<|im_end|>' -}}\n        {%- endgeneration -%}\n        {{- '\\n' -}}\n    {%- elif role == 'tool' -%}\n        {{- '<|im_start|>tool\\n' + render_content(message.get('content')) + '\\n<|im_end|>\\n' -}}\n    {%- else -%}\n        {{- raise_exception('Unexpected message role ' ~ message.get('role') ~ '. Supported roles are system, developer, user, assistant and tool.') -}}\n    {%- endif -%}\n{%- endfor -%}\n{%- if add_generation_prompt -%}\n    {{- '<|im_start|>assistant\\n' -}}\n    {{- '<think>' -}}\n    {%- if effort == 'off' -%}\n        {{- '</think>' -}}\n    {%- endif -%}\n{%- endif -%}",
+    "chat_template_caps": {
+      "supports_object_arguments": true,
+      "supports_parallel_tool_calls": true,
+      "supports_preserve_reasoning": true,
+      "supports_reasoning_effort": true,
+      "supports_string_content": true,
+      "supports_system_role": true,
+      "supports_tool_calls": true,
+      "supports_tools": true,
+      "supports_typed_content": true,
+      "reasoning_effort_levels": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "reasoning_effort_rejected": [
+        "minimal",
+        "medium",
+        "max"
+      ]
+    },
+    "bos_token": ",",
+    "eos_token": "<|im_end|>",
+    "build_info": "b12977-1579b0254",
+    "is_sleeping": false,
+    "cors_proxy_enabled": false,
+    "ui_agent": false
+  }
+}

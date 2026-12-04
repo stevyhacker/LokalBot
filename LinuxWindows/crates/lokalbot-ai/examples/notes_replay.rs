@@ -37,6 +37,7 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&checkpoint_dir)?;
     let options = NotesOptions {
         checkpoint_dir: Some(checkpoint_dir),
+        metrics_dir: Some(out.clone()),
         ..NotesOptions::default()
     };
     let started = Instant::now();

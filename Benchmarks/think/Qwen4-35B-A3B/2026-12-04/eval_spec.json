@@ -1,0 +1,48 @@
+{
+  "llama_tag": "b12977",
+  "description": "Paired evaluation of Qwen4-35B-A3B (ggml-org Q4_K_M, 3-shard split with lazy-loaded 20B PLE n-gram table) vs Qwen3.5-4B-LokalBot-v4 baseline on identical Colab GPU, llama.cpp v1.1.1 (b12977) CUDA, and instrumented Rust notes_replay.",
+  "models": [
+    {
+      "label": "qwen4-35b-a3b-q4km",
+      "model_id": "qwen4-35b-a3b",
+      "gguf_files": [
+        {
+          "filename": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+          "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+          "sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"
+        },
+        {
+          "filename": "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+          "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+          "sha256": "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"
+        },
+        {
+          "filename": "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+          "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+          "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
+        }
+      ],
+      "server_extra_args": "--min-p 0 --top-k 20",
+      "extra_body": {"min_p": 0.0, "top_k": 20},
+      "public_suites": ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"],
+      "notes_suites": ["golden6", "private28", "blind21"],
+      "notes_reasoning_levels": ["off", "low"],
+      "notes_overrides": {"min_p": 0.0, "top_k": 20},
+      "daydigest_runs": 5
+    },
+    {
+      "label": "qwen35-4b-lokalbot-v4",
+      "model_id": "qwen3.5-4b-lokalbot-v4",
+      "gguf_filename": "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+      "gguf_sha256": "678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
+      "server_extra_args": "",
+      "extra_body": {},
+      "public_suites": ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"],
+      "notes_suites": ["golden6", "private28", "blind21"],
+      "notes_reasoning_levels": ["off"],
+      "notes_overrides": {},
+      "daydigest_runs": 5
+    }
+  ]
+}
