@@ -1,0 +1,69 @@
+{
+  "claims": [
+    {
+      "quote": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0000-0000000000-0000012000",
+      "speaker_id": "me",
+      "text": "Atlas release scheduled for Friday, pending regression test results and clear ownership."
+    },
+    {
+      "quote": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0000-0000000000-0000012000",
+      "speaker_id": "me",
+      "text": "Team assigned specific deliverables with strict deadlines for installation guide, regression tests, and onboarding checklist."
+    },
+    {
+      "quote": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0000-0000000000-0000012000",
+      "speaker_id": "me",
+      "text": "Release notes will be published only after all regression tests successfully pass."
+    },
+    {
+      "quote": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist.",
+      "section": "Decisions",
+      "source_segment_id": "segment-0000-0000000000-0000012000",
+      "speaker_id": "me",
+      "text": "Publishing the Atlas release is conditional on regression tests passing."
+    },
+    {
+      "quote": "The dashboard was updated yesterday. That work is complete.",
+      "section": "Key points",
+      "source_segment_id": "segment-0009-0000270000-0000282000",
+      "speaker_id": "them 3",
+      "text": "Dashboard updates were completed yesterday and are fully finished."
+    },
+    {
+      "quote": "The customer export can wait; no one is assigned to implement it.",
+      "section": "Key points",
+      "source_segment_id": "segment-0013-0000420000-0000432000",
+      "speaker_id": "them 2",
+      "text": "Customer export feature implementation is on hold with no assigned owner."
+    },
+    {
+      "quote": "We could automate screenshots later. That's an idea, not an agreed task.",
+      "section": "Key points",
+      "source_segment_id": "segment-0010-0000300000-0000312000",
+      "speaker_id": "me",
+      "text": "Automating screenshots is proposed but remains an idea without formal assignment."
+    },
+    {
+      "quote": "Someone needs to reconcile the support ticket totals before launch. No owner has been assigned.",
+      "section": "Open questions",
+      "source_segment_id": "segment-0011-0000330000-0000342000",
+      "speaker_id": "them 4",
+      "text": "Support ticket totals require reconciliation before launch, but no owner has been assigned yet."
+    },
+    {
+      "quote": "The customer export can wait; no one is assigned to implement it.",
+      "section": "Open questions",
+      "source_segment_id": "segment-0013-0000420000-0000432000",
+      "speaker_id": "them 2",
+      "text": "Customer export implementation lacks an assigned owner and remains unimplemented."
+    }
+  ],
+  "transcriptRevision": "beef82ee8ddd031b17e5ccb26c51f8ca7d897f75bea9ef607f27628f98d61162",
+  "version": 1
+}

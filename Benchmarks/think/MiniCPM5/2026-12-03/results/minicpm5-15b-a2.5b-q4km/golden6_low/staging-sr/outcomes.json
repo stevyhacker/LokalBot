@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "5b79873b32396edd898add5c8477334ce6f16b18eb43802214dec7ebff12c6d2",
+  "actionItems": [
+    {
+      "id": "b162b0211a6b5d7f",
+      "schemaVersion": 4,
+      "text": "Исправљам извјештај о тестирању: шаљем га у сриједу до 11:30, умјесто у уторак.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 5,
+      "citations": [
+        {
+          "meetingID": "0DFCFF47-14D6-4628-9A55-F492D7FDAF1D",
+          "segmentID": "segment-0001-0000016000-0000021000",
+          "start": 16.0,
+          "end": 21.0,
+          "speaker": "me",
+          "excerpt": "Послаћу извјештај о тестирању до уторка у 11:30."
+        },
+        {
+          "meetingID": "0DFCFF47-14D6-4628-9A55-F492D7FDAF1D",
+          "segmentID": "segment-0003-0000043000-0000048000",
+          "start": 43.0,
+          "end": 48.0,
+          "speaker": "me",
+          "excerpt": "Исправка за мој извјештај о тестирању: шаљем га у сриједу до 11:30, умјесто у уторак."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Послаћу извјештај о тестирању до уторка у 11:30."
+      }
+    },
+    {
+      "id": "2246a65ae73ffac7",
+      "schemaVersion": 4,
+      "text": "Ажурити упутство за инсталацију послије састанка.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 5,
+      "citations": [
+        {
+          "meetingID": "0DFCFF47-14D6-4628-9A55-F492D7FDAF1D",
+          "segmentID": "segment-0005-0000067000-0000072000",
+          "start": 67.0,
+          "end": 72.0,
+          "speaker": "me",
+          "excerpt": "Важи, послаћу ти списак. Такође ћу ажурирати упутство за инсталацију послије састанка."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Такође ћу ажурирати упутство за инсталацију послије састанка."
+      }
+    },
+    {
+      "id": "f501eaed58126801",
+      "schemaVersion": 4,
+      "text": "Послаћу ти списак преосталих багова.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 5,
+      "citations": [
+        {
+          "meetingID": "0DFCFF47-14D6-4628-9A55-F492D7FDAF1D",
+          "segmentID": "segment-0005-0000067000-0000072000",
+          "start": 67.0,
+          "end": 72.0,
+          "speaker": "me",
+          "excerpt": "Важи, послаћу ти списак. Такође ћу ажурирати упутство за инсталацију послије састанка."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Важи, послаћу ти списак."
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "17c4d69a989d23b5",
+      "schemaVersion": 4,
+      "text": "Пустити нову верзију на пет одсто саобраћаја у четвртак у 14:00 CET, уз услов провjeре поновног учитавања; не пустити за викенд.",
+      "citations": [
+        {
+          "meetingID": "0DFCFF47-14D6-4628-9A55-F492D7FDAF1D",
+          "segmentID": "segment-0000-0000000000-0000005000",
+          "start": 0.0,
+          "end": 5.0,
+          "speaker": "them 1",
+          "excerpt": "Договорили смо се да у четвртак у 14:00 CET пустимо нову верзију на пет одсто саобраћаја, под условом да провјера поновног учитавања прође. Нећемо је пустити за викенд."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 1",
+        "speakerLabel": "Јелена",
+        "identity": "other",
+        "quote": "Договорили смо се да у четвртак у 14:00 CET пустимо нову верзију на пет одсто саобраћаја, под условом да провјера поновног учитавања прође. Нећемо је пустити за викенд."
+      }
+    }
+  ],
+  "openQuestions": [
+    "Марко: Јелена пита да ли је послано списак преосталих багова до сјутра у 16:00; одговор је позитиван, али још неје потврђено да је лист послан."
+  ]
+}

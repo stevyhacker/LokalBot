@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "bd6f1e42e6604a66ab776215345d592f0fbe27b1e284bd3b05440ffe7c01bf20",
+  "actionItems": [
+    {
+      "id": "f154a45794333f32",
+      "schemaVersion": 4,
+      "text": "Update the incident timeline by Tuesday at 10:00 UTC.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 2,
+      "citations": [
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0001-0000016000-0000021000",
+          "start": 16.0,
+          "end": 21.0,
+          "speaker": "me",
+          "excerpt": "I'll update the incident timeline by Tuesday at 10:00 UTC."
+        },
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0000-0000000000-0000005000",
+          "start": 0.0,
+          "end": 5.0,
+          "speaker": "them 2",
+          "excerpt": "The Monday rollout is canceled. We agreed to start the canary Wednesday at 18:00 UTC, conditional on the restore check passing."
+        },
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0002-0000028000-0000033000",
+          "start": 28.0,
+          "end": 33.0,
+          "speaker": "them 1",
+          "excerpt": "I will verify the backup restore before Wednesday at 17:00 UTC."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "I'll update the incident timeline by Tuesday at 10:00 UTC."
+      }
+    },
+    {
+      "id": "a1b0d3ca22cc065c",
+      "schemaVersion": 4,
+      "text": "Upload the redacted trace by noon tomorrow.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 2,
+      "citations": [
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0003-0000042000-0000047000",
+          "start": 42.0,
+          "end": 47.0,
+          "speaker": "them 3",
+          "excerpt": "Can you upload the redacted trace by noon tomorrow?"
+        },
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0004-0000049000-0000054000",
+          "start": 49.0,
+          "end": 54.0,
+          "speaker": "me",
+          "excerpt": "Yes, I'll upload it. I'll also write a two-paragraph handoff after the on-call rotation ends."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "request",
+        "quote": "Can you upload the redacted trace by noon tomorrow?"
+      }
+    },
+    {
+      "id": "bfbfbdfb3f2d1615",
+      "schemaVersion": 4,
+      "text": "Upload the redacted trace by noon tomorrow and write a two-paragraph handoff after the on-call rotation ends.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 2,
+      "citations": [
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0004-0000049000-0000054000",
+          "start": 49.0,
+          "end": 54.0,
+          "speaker": "me",
+          "excerpt": "Yes, I'll upload it. I'll also write a two-paragraph handoff after the on-call rotation ends."
+        },
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0003-0000042000-0000047000",
+          "start": 42.0,
+          "end": 47.0,
+          "speaker": "them 3",
+          "excerpt": "Can you upload the redacted trace by noon tomorrow?"
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Yes, I'll upload it."
+      }
+    },
+    {
+      "id": "dd311893ff553526",
+      "schemaVersion": 4,
+      "text": "Notify support after Priya confirms the restore check passed.",
+      "owner": "Dana",
+      "isForUser": false,
+      "importance": 2,
+      "citations": [
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0005-0000063000-0000068000",
+          "start": 63.0,
+          "end": 68.0,
+          "speaker": "them 2",
+          "excerpt": "I'll notify support after Priya confirms the restore check passed."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 2",
+        "basis": "commitment",
+        "quote": "I'll notify support after Priya confirms the restore check passed."
+      }
+    },
+    {
+      "id": "0920b8c8ccd9ccde",
+      "schemaVersion": 4,
+      "text": "Confirm the container image digest by Thursday.",
+      "owner": "Omar",
+      "isForUser": false,
+      "importance": 2,
+      "citations": [
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0006-0000077000-0000082000",
+          "start": 77.0,
+          "end": 82.0,
+          "speaker": "them 3",
+          "excerpt": "I will confirm the container image digest by Thursday. Friday is when the temporary certificate expires."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 3",
+        "basis": "commitment",
+        "quote": "I will confirm the container image digest by Thursday."
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "453bec7a7be9c9e4",
+      "schemaVersion": 4,
+      "text": "Start the canary Wednesday at 18:00 UTC, conditional on the restore check passing.",
+      "citations": [
+        {
+          "meetingID": "9FFF3DEE-8160-47EA-9240-9F985A77B992",
+          "segmentID": "segment-0000-0000000000-0000005000",
+          "start": 0.0,
+          "end": 5.0,
+          "speaker": "them 2",
+          "excerpt": "The Monday rollout is canceled. We agreed to start the canary Wednesday at 18:00 UTC, conditional on the restore check passing."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 2",
+        "speakerLabel": "Dana",
+        "identity": "other",
+        "quote": "The Monday rollout is canceled. We agreed to start the canary Wednesday at 18:00 UTC, conditional on the restore check passing."
+      }
+    }
+  ],
+  "openQuestions": [
+    "Priya: Who will replace the alerting platform?",
+    "You: Will a fallback ticket be created, and who will own it?"
+  ]
+}

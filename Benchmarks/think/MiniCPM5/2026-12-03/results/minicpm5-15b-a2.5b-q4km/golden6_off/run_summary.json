@@ -1,0 +1,186 @@
+{
+  "suite": "golden6",
+  "reasoning_level": "off",
+  "overrides": {
+    "min_p": 0.0
+  },
+  "completed": 6,
+  "total": 6,
+  "proxy": {
+    "requests": 7,
+    "status_counts": {
+      "200": 7
+    },
+    "finish_counts": {
+      "stop": 7
+    },
+    "requests_with_reasoning": 0,
+    "think_tag_leaks_in_content": 0,
+    "raw_zero_action_schema_calls": 0,
+    "raw_nonzero_action_schema_calls": 7,
+    "median_decode_tok_s": 69.63,
+    "median_prefill_tok_s": 1112.17
+  },
+  "rows": [
+    {
+      "name": "release-handoff",
+      "complete": true,
+      "test_exit": 0,
+      "elapsed_seconds": 21.25,
+      "actions_count": 5,
+      "decisions_count": 2,
+      "error": null,
+      "metrics": {
+        "present": true,
+        "outcome": "complete",
+        "requests": 1,
+        "repair_calls": 0,
+        "truncated_calls": 0,
+        "raw_notes": 12,
+        "raw_actions": 6,
+        "raw_decisions": 3,
+        "accepted_notes": 12,
+        "accepted_actions": 5,
+        "accepted_decisions": 3,
+        "rejections": {
+          "unsupported_commitment": 1
+        },
+        "total_rejections": 1,
+        "input_tokens": 1374,
+        "output_tokens": 748
+      }
+    },
+    {
+      "name": "vault-risk",
+      "complete": true,
+      "test_exit": 0,
+      "elapsed_seconds": 20.11,
+      "actions_count": 5,
+      "decisions_count": 2,
+      "error": null,
+      "metrics": {
+        "present": true,
+        "outcome": "complete",
+        "requests": 1,
+        "repair_calls": 0,
+        "truncated_calls": 0,
+        "raw_notes": 12,
+        "raw_actions": 6,
+        "raw_decisions": 2,
+        "accepted_notes": 12,
+        "accepted_actions": 6,
+        "accepted_decisions": 2,
+        "rejections": {},
+        "total_rejections": 0,
+        "input_tokens": 1356,
+        "output_tokens": 715
+      }
+    },
+    {
+      "name": "multilingual-corrections",
+      "complete": true,
+      "test_exit": 0,
+      "elapsed_seconds": 29.05,
+      "actions_count": 5,
+      "decisions_count": 0,
+      "error": null,
+      "metrics": {
+        "present": true,
+        "outcome": "complete",
+        "requests": 1,
+        "repair_calls": 0,
+        "truncated_calls": 0,
+        "raw_notes": 7,
+        "raw_actions": 5,
+        "raw_decisions": 0,
+        "accepted_notes": 7,
+        "accepted_actions": 5,
+        "accepted_decisions": 0,
+        "rejections": {},
+        "total_rejections": 0,
+        "input_tokens": 1503,
+        "output_tokens": 703
+      }
+    },
+    {
+      "name": "atlas",
+      "complete": true,
+      "test_exit": 0,
+      "elapsed_seconds": 35.54,
+      "actions_count": 6,
+      "decisions_count": 1,
+      "error": null,
+      "metrics": {
+        "present": true,
+        "outcome": "complete",
+        "requests": 2,
+        "repair_calls": 1,
+        "truncated_calls": 0,
+        "raw_notes": 12,
+        "raw_actions": 8,
+        "raw_decisions": 1,
+        "accepted_notes": 12,
+        "accepted_actions": 7,
+        "accepted_decisions": 1,
+        "rejections": {
+          "distant_action_context": 1
+        },
+        "total_rejections": 1,
+        "input_tokens": 2465,
+        "output_tokens": 765
+      }
+    },
+    {
+      "name": "incident-en",
+      "complete": true,
+      "test_exit": 0,
+      "elapsed_seconds": 26.84,
+      "actions_count": 5,
+      "decisions_count": 1,
+      "error": null,
+      "metrics": {
+        "present": true,
+        "outcome": "complete",
+        "requests": 1,
+        "repair_calls": 0,
+        "truncated_calls": 0,
+        "raw_notes": 7,
+        "raw_actions": 5,
+        "raw_decisions": 1,
+        "accepted_notes": 7,
+        "accepted_actions": 5,
+        "accepted_decisions": 1,
+        "rejections": {},
+        "total_rejections": 0,
+        "input_tokens": 1377,
+        "output_tokens": 582
+      }
+    },
+    {
+      "name": "staging-sr",
+      "complete": true,
+      "test_exit": 0,
+      "elapsed_seconds": 28.69,
+      "actions_count": 5,
+      "decisions_count": 2,
+      "error": null,
+      "metrics": {
+        "present": true,
+        "outcome": "complete",
+        "requests": 1,
+        "repair_calls": 0,
+        "truncated_calls": 0,
+        "raw_notes": 12,
+        "raw_actions": 5,
+        "raw_decisions": 2,
+        "accepted_notes": 12,
+        "accepted_actions": 5,
+        "accepted_decisions": 2,
+        "rejections": {},
+        "total_rejections": 0,
+        "input_tokens": 1582,
+        "output_tokens": 1192
+      }
+    }
+  ]
+}

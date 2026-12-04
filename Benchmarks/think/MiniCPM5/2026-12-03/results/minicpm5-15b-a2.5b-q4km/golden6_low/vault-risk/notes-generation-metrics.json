@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "attemptId": "ac0baaa9-b2f9-4e08-8f05-5a10ebd20bd1",
+  "startedAt": "2026-12-03T22:29:29.181287+00:00",
+  "model": "server|http://127.0.0.1:60381/v1|minicpm5-15b-a2.5b|LlamaServer",
+  "transcriptRevision": "3c5a3b5ec025439f1b5f8c872611b9922f0aa4cad01076ca7ba57afd07b2f660",
+  "plannedParts": 1,
+  "mayReason": true,
+  "outcome": "complete",
+  "elapsedSeconds": 22.451,
+  "requests": 1,
+  "reservedInputTokens": 2875,
+  "accountedOutputTokens": 1122,
+  "calls": [
+    {
+      "stage": "extract-1",
+      "outcome": "ok",
+      "wallSeconds": 16.562,
+      "inputTokens": 1354,
+      "outputTokens": 1122,
+      "truncated": false,
+      "contentChars": 2357
+    }
+  ],
+  "validations": [
+    {
+      "stage": "extract-1",
+      "completeEnvelope": true,
+      "hasMore": false,
+      "truncated": false,
+      "rawNotes": 8,
+      "rawActions": 3,
+      "rawDecisions": 2,
+      "notes": 8,
+      "actions": 3,
+      "decisions": 2,
+      "openQuestions": 1,
+      "rejections": {}
+    }
+  ]
+}

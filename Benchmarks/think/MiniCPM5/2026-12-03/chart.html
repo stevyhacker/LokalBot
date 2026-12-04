@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniCPM5-15B-A2.5B vs Qwen3.5-4B-LokalBot-v4 (llama.cpp b12963)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground);
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .kpi {
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .kpi-label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .kpi-val {
+    font-size: 18px;
+    font-weight: 700;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .kpi-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    line-height: 1.3;
+  }
+  .good { color: var(--success); }
+  .warn { color: var(--warning); }
+  .bad { color: var(--destructive); }
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .panel-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .panel-note {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 12px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+  }
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .c1 { background: var(--chart-1); }
+  .c2 { background: var(--chart-2); }
+  .c3 { background: var(--chart-3); }
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .metric-row {
+    display: grid;
+    grid-template-columns: 170px minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+  }
+  @media (max-width: 540px) {
+    .metric-row { grid-template-columns: 1fr; gap: 4px; }
+  }
+  .m-label {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .m-sub {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .bar-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 50px;
+    align-items: center;
+    gap: 8px;
+  }
+  .track {
+    height: 9px;
+    background: var(--secondary);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    border-radius: 3px;
+  }
+  .val {
+    font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    text-align: right;
+    color: var(--foreground);
+    white-space: nowrap;
+  }
+  .diag-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 600px) {
+    .diag-grid { grid-template-columns: 1fr; }
+  }
+  .diag-box {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    background: var(--secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .diag-title {
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .diag-stat {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 11.5px;
+    gap: 8px;
+  }
+  .diag-stat span:first-child { color: var(--muted-foreground); white-space: nowrap; }
+  .diag-stat span:last-child {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-weight: 600;
+    text-align: right;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kpis">
+    <div class="card kpi">
+      <div class="kpi-label">Decode Speed (T4)</div>
+      <div class="kpi-val good">76.7 tok/s</div>
+      <div class="kpi-sub">MiniCPM5 vs 46.4 Qwen v4 (1.65x faster)</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Disk / 65K VRAM</div>
+      <div class="kpi-val warn">8.5/10.4 GiB</div>
+      <div class="kpi-sub">vs 2.6 / 4.9 GiB Qwen v4 (3.3x disk)</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Frontier Actions</div>
+      <div class="kpi-val good">58.3%</div>
+      <div class="kpi-sub">MiniCPM5 low (21/36) vs 52.8% Qwen v4</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Decisions / SR Mem</div>
+      <div class="kpi-val bad">2.5% / 9/24</div>
+      <div class="kpi-sub">vs 42.5% Blind21 dec &amp; 24/24 SR Qwen v4</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Paired Benchmark Scores (llama.cpp b12963, Tesla T4)</h2>
+      <span class="panel-note">Percentage of cases or references passed</span>
+    </div>
+    <div class="legend">
+      <span class="leg-item"><span class="swatch c1"></span>Qwen3.5-4B LokalBot v4 (off)</span>
+      <span class="leg-item"><span class="swatch c3"></span>MiniCPM5-15B-A2.5B (off)</span>
+      <span class="leg-item"><span class="swatch c2"></span>MiniCPM5-15B-A2.5B (low / on)</span>
+    </div>
+    <div class="rows" id="bars-root"></div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Real-Meeting Telemetry (Private28 + Blind21 = 49 Meetings)</h2>
+      <span class="panel-note">From Rust notes-generation-metrics.json &amp; proxy logs</span>
+    </div>
+    <div class="diag-grid">
+      <div class="diag-box">
+        <div class="diag-title"><span class="swatch c1"></span>Qwen3.5-4B v4 (off)</div>
+        <div class="diag-stat"><span>Completed</span><span class="good">49/49</span></div>
+        <div class="diag-stat"><span>Raw / Accepted Act</span><span>565 / 423</span></div>
+        <div class="diag-stat"><span>Rejections</span><span class="good">145</span></div>
+        <div class="diag-stat"><span>Empty-Act Calls</span><span class="good">14/201 (7%)</span></div>
+        <div class="diag-stat"><span>Zero-Act Meetings</span><span class="good">0</span></div>
+        <div class="diag-stat"><span>Raw / Final Dec</span><span class="good">189 / 178</span></div>
+        <div class="diag-stat"><span>Decision Mtgs Hit</span><span class="good">31/31</span></div>
+      </div>
+      <div class="diag-box">
+        <div class="diag-title"><span class="swatch c3"></span>MiniCPM5 (off)</div>
+        <div class="diag-stat"><span>Completed</span><span class="bad">44/49</span></div>
+        <div class="diag-stat"><span>Raw / Accepted Act</span><span class="bad">214 / 153</span></div>
+        <div class="diag-stat"><span>Rejections</span><span>85</span></div>
+        <div class="diag-stat"><span>Empty-Act Calls</span><span class="bad">123/181 (68%)</span></div>
+        <div class="diag-stat"><span>Zero-Act Meetings</span><span class="bad">23 (18e, 5f)</span></div>
+        <div class="diag-stat"><span>Raw / Final Dec</span><span class="bad">30 / 27</span></div>
+        <div class="diag-stat"><span>Decision Mtgs Hit</span><span class="bad">12/31</span></div>
+      </div>
+      <div class="diag-box">
+        <div class="diag-title"><span class="swatch c2"></span>MiniCPM5 (low, 512)</div>
+        <div class="diag-stat"><span>Completed</span><span class="good">49/49</span></div>
+        <div class="diag-stat"><span>Raw / Accepted Act</span><span>778 / 452</span></div>
+        <div class="diag-stat"><span>Rejections</span><span class="warn">379 (2.6x)</span></div>
+        <div class="diag-stat"><span>Empty-Act Calls</span><span>38/212 (18%)</span></div>
+        <div class="diag-stat"><span>Zero-Act Meetings</span><span class="good">2 (2e, 0f)</span></div>
+        <div class="diag-stat"><span>Raw / Final Dec</span><span class="bad">43 / 30</span></div>
+        <div class="diag-stat"><span>Decision Mtgs Hit</span><span class="bad">17/31</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const metrics = [
+  { label: "Private28 All Actions", sub: "147 refs (McNemar low p=0.24)", vals: [51.0, 21.8, 44.2] },
+  { label: "Private28 Frontier Tier", sub: "36 Claude/GPT refs", vals: [52.8, 22.2, 58.3] },
+  { label: "Private28 User Actions", sub: "18 user-owned refs", vals: [83.3, 38.9, 94.4] },
+  { label: "Blind21 2-Word Actions", sub: "85 refs (McNemar low p=0.86)", vals: [42.4, 28.2, 42.4] },
+  { label: "Blind21 User Actions", sub: "11 user-owned refs", vals: [72.7, 81.8, 90.9] },
+  { label: "Real Decisions Overlap", sub: "Private28 + Blind21 (98 refs)", vals: [29.6, 4.1, 2.0] },
+  { label: "Golden6 Rubric Facts", sub: "44 facts (synthetic)", vals: [95.5, 97.7, 100.0] },
+  { label: "Memory120 English", sub: "96 cases (off)", vals: [96.9, 88.5, null] },
+  { label: "Memory120 Serbian", sub: "24 cases (off)", vals: [100.0, 37.5, null] },
+  { label: "DayDigest Status", sub: "off vs t=256 (Qwen t=256: 93.4%)", vals: [87.5, 60.0, 85.5] },
+  { label: "Ask & Agent (24 cases)", sub: "off vs on (Qwen on: 87.5%)", vals: [62.5, 91.7, 79.2] }
+];
+const classes = ["c1", "c3", "c2"];
+const root = document.getElementById("bars-root");
+for (const m of metrics) {
+  const row = document.createElement("div");
+  row.className = "metric-row";
+  const lbl = document.createElement("div");
+  lbl.className = "m-label";
+  lbl.innerHTML = `${m.label}<span class="m-sub">${m.sub}</span>`;
+  const bars = document.createElement("div");
+  bars.className = "bars";
+  for (let i = 0; i < m.vals.length; i++) {
+    const v = m.vals[i];
+    if (v === null) continue;
+    const line = document.createElement("div");
+    line.className = "bar-line";
+    line.innerHTML = `<div class="track"><div class="fill ${classes[i]}" style="width:${Math.max(1.5, v)}%"></div></div><div class="val">${v.toFixed(1)}%</div>`;
+    bars.appendChild(line);
+  }
+  row.appendChild(lbl);
+  row.appendChild(bars);
+  root.appendChild(row);
+}
+</script>
+</body>
+</html>

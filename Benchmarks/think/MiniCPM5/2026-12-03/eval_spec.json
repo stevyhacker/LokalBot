@@ -1,0 +1,34 @@
+{
+  "llama_tag": "b12963",
+  "description": "Paired apples-to-apples evaluation of Qwen3.5 4B (LokalBot v4) baseline vs MiniCPM5-15B-A2.5B Q4_K_M on identical Colab GPU, llama.cpp b12963 CUDA, and instrumented Rust notes_replay.",
+  "models": [
+    {
+      "label": "qwen35-4b-lokalbot-v4",
+      "model_id": "qwen3.5-4b-lokalbot-v4",
+      "gguf_filename": "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+      "gguf_sha256": "678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
+      "server_extra_args": "",
+      "extra_body": {},
+      "public_suites": ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"],
+      "notes_suites": ["golden6", "private28", "blind21"],
+      "notes_reasoning_levels": ["off"],
+      "notes_overrides": {},
+      "daydigest_runs": 5
+    },
+    {
+      "label": "minicpm5-15b-a2.5b-q4km",
+      "model_id": "minicpm5-15b-a2.5b",
+      "gguf_filename": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B-GGUF/resolve/6604966d8a5436b4b530087b2659f54b2d912404/MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+      "gguf_sha256": "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523",
+      "server_extra_args": "--min-p 0",
+      "extra_body": {"min_p": 0.0},
+      "public_suites": ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"],
+      "notes_suites": ["golden6", "private28", "blind21"],
+      "notes_reasoning_levels": ["off", "low"],
+      "notes_overrides": {"min_p": 0.0},
+      "daydigest_runs": 5
+    }
+  ]
+}

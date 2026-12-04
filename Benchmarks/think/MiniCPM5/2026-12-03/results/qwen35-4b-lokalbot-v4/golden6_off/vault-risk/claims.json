@@ -1,0 +1,83 @@
+{
+  "claims": [
+    {
+      "quote": "The approved initial deposit ceiling is 2.5 million USDC. Five million remains a proposal until risk signs off.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0000-0000008000-0000013000",
+      "speaker_id": "them 1",
+      "text": "Initial deposit ceiling approved at 2.5 million USDC; five million pending risk sign-off."
+    },
+    {
+      "quote": "Transferable shares do not become permissioned just because deposits are allowlisted. We have not decided on transfer restrictions.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0003-0000070000-0000075000",
+      "speaker_id": "them 1",
+      "text": "Transferable shares do not automatically become permissioned upon deposit allowlisting; transfer restrictions remain undecided."
+    },
+    {
+      "quote": "I will schedule the external review next week. No production deployment is authorized today.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0008-0000185000-0000190000",
+      "speaker_id": "them 1",
+      "text": "No production deployment authorized today; external review scheduled for next week."
+    },
+    {
+      "quote": "The approved initial deposit ceiling is 2.5 million USDC. Five million remains a proposal until risk signs off.",
+      "section": "Decisions",
+      "source_segment_id": "segment-0000-0000008000-0000013000",
+      "speaker_id": "them 1",
+      "text": "Approved initial deposit ceiling is set at 2.5 million USDC. Five million remains a proposal pending risk sign-off."
+    },
+    {
+      "quote": "I will schedule the external review next week. No production deployment is authorized today.",
+      "section": "Decisions",
+      "source_segment_id": "segment-0008-0000185000-0000190000",
+      "speaker_id": "them 1",
+      "text": "No production deployment is authorized today. External review is scheduled for next week."
+    },
+    {
+      "quote": "I will document the fee-token configuration before Thursday's review.",
+      "section": "Key points",
+      "source_segment_id": "segment-0001-0000025000-0000030000",
+      "speaker_id": "me",
+      "text": "Fee-token configuration documentation is required before Thursday's review."
+    },
+    {
+      "quote": "I will verify both the allowance and the bridge fee quote on the staging deployment tomorrow.",
+      "section": "Key points",
+      "source_segment_id": "segment-0002-0000049000-0000054000",
+      "speaker_id": "them 2",
+      "text": "Allowance and bridge fee quote verification on staging deployment is scheduled for tomorrow."
+    },
+    {
+      "quote": "Please do not assign the contract patch to me. Bojan owns it; I am reviewing the specification.",
+      "section": "Key points",
+      "source_segment_id": "segment-0004-0000098000-0000103000",
+      "speaker_id": "me",
+      "text": "Contract patch ownership belongs to Bojan; user is reviewing the specification and will not receive the patch."
+    },
+    {
+      "quote": "Yes, and I will add a regression case for a fee quote increasing between preview and execution.",
+      "section": "Key points",
+      "source_segment_id": "segment-0007-0000164000-0000169000",
+      "speaker_id": "me",
+      "text": "A regression case will be added to test fee quote increases between preview and execution phases."
+    },
+    {
+      "quote": "Transferable shares do not become permissioned just because deposits are allowlisted. We have not decided on transfer restrictions.",
+      "section": "Open questions",
+      "source_segment_id": "segment-0003-0000070000-0000075000",
+      "speaker_id": "them 1",
+      "text": "Transfer restrictions for transferable shares have not been decided and require further discussion."
+    },
+    {
+      "quote": "The approved initial deposit ceiling is 2.5 million USDC. Five million remains a proposal until risk signs off.",
+      "section": "Open questions",
+      "source_segment_id": "segment-0000-0000008000-0000013000",
+      "speaker_id": "them 1",
+      "text": "The five million USDC deposit proposal requires formal risk sign-off before approval."
+    }
+  ],
+  "transcriptRevision": "3c5a3b5ec025439f1b5f8c872611b9922f0aa4cad01076ca7ba57afd07b2f660",
+  "version": 1
+}

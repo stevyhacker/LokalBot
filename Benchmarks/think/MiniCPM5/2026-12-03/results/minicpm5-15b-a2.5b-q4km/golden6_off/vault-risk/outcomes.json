@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "3c5a3b5ec025439f1b5f8c872611b9922f0aa4cad01076ca7ba57afd07b2f660",
+  "actionItems": [
+    {
+      "id": "166cca7ee2fd63ad",
+      "schemaVersion": 4,
+      "text": "Add a regression case for a fee quote increasing between preview and execution.",
+      "owner": "Me",
+      "due": "Thursday",
+      "isForUser": true,
+      "importance": 5,
+      "citations": [
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0001-0000025000-0000030000",
+          "start": 25.0,
+          "end": 30.0,
+          "speaker": "me",
+          "excerpt": "I will document the fee-token configuration before Thursday's review."
+        },
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0007-0000164000-0000169000",
+          "start": 164.0,
+          "end": 169.0,
+          "speaker": "me",
+          "excerpt": "Yes, and I will add a regression case for a fee quote increasing between preview and execution."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "I will document the fee-token configuration before Thursday's review."
+      }
+    },
+    {
+      "id": "ee310050557b281c",
+      "schemaVersion": 4,
+      "text": "Send risk the cap table by 16:00 today.",
+      "isForUser": false,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0006-0000148000-0000153000",
+          "start": 148.0,
+          "end": 153.0,
+          "speaker": "them 1",
+          "excerpt": "Me, please send risk the cap table by 16:00 today."
+        }
+      ],
+      "attribution": {
+        "resolution": "unresolved",
+        "speakerID": "me",
+        "basis": "unclear",
+        "rejectionReason": "targetNotExplicit"
+      }
+    },
+    {
+      "id": "290eaa981f14aa8d",
+      "schemaVersion": 4,
+      "text": "Deliver the contract patch by Friday.",
+      "owner": "Bojan",
+      "isForUser": false,
+      "importance": 5,
+      "citations": [
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0005-0000125000-0000130000",
+          "start": 125.0,
+          "end": 130.0,
+          "speaker": "them 2",
+          "excerpt": "Confirmed, I will deliver the contract patch by Friday."
+        },
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0004-0000098000-0000103000",
+          "start": 98.0,
+          "end": 103.0,
+          "speaker": "me",
+          "excerpt": "Please do not assign the contract patch to me. Bojan owns it; I am reviewing the specification."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 2",
+        "basis": "commitment",
+        "quote": "Confirmed, I will deliver the contract patch by Friday."
+      }
+    },
+    {
+      "id": "a7007186f22ff36d",
+      "schemaVersion": 4,
+      "text": "Verify both the allowance and the bridge fee quote on the staging deployment tomorrow.",
+      "owner": "Bojan",
+      "due": "tomorrow",
+      "isForUser": false,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0002-0000049000-0000054000",
+          "start": 49.0,
+          "end": 54.0,
+          "speaker": "them 2",
+          "excerpt": "I will verify both the allowance and the bridge fee quote on the staging deployment tomorrow."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 2",
+        "basis": "commitment",
+        "quote": "I will verify both the allowance and the bridge fee quote on the staging deployment tomorrow."
+      }
+    },
+    {
+      "id": "c4a4f7d2c537fe4b",
+      "schemaVersion": 4,
+      "text": "Schedule the external review next week.",
+      "owner": "Ana",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0008-0000185000-0000190000",
+          "start": 185.0,
+          "end": 190.0,
+          "speaker": "them 1",
+          "excerpt": "I will schedule the external review next week. No production deployment is authorized today."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 1",
+        "basis": "commitment",
+        "quote": "I will schedule the external review next week."
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "8392eab86a868949",
+      "schemaVersion": 4,
+      "text": "The approved initial deposit ceiling is 2.5 million USDC; five million remains a proposal until risk signs off.",
+      "citations": [
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0000-0000008000-0000013000",
+          "start": 8.0,
+          "end": 13.0,
+          "speaker": "them 1",
+          "excerpt": "The approved initial deposit ceiling is 2.5 million USDC. Five million remains a proposal until risk signs off."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 1",
+        "speakerLabel": "Ana",
+        "identity": "other",
+        "quote": "The approved initial deposit ceiling is 2.5 million USDC. Five million remains a proposal until risk signs off."
+      }
+    },
+    {
+      "id": "e3bbc9de48eb5392",
+      "schemaVersion": 4,
+      "text": "No production deployment is authorized today.",
+      "citations": [
+        {
+          "meetingID": "191DF3A7-3B6A-4835-8B86-7DECD7F6F391",
+          "segmentID": "segment-0008-0000185000-0000190000",
+          "start": 185.0,
+          "end": 190.0,
+          "speaker": "them 1",
+          "excerpt": "I will schedule the external review next week. No production deployment is authorized today."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 1",
+        "speakerLabel": "Ana",
+        "identity": "other",
+        "quote": "I will schedule the external review next week. No production deployment is authorized today."
+      }
+    }
+  ],
+  "openQuestions": [
+    "Ana: Transfer restrictions for transferable shares remain undecided."
+  ]
+}

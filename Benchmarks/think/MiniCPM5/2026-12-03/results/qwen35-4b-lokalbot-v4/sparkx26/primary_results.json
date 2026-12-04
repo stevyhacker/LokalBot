@@ -1,0 +1,1845 @@
+[
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"release_notes_owner\": \"Marko\", \"release_notes_due\": \"Friday\", \"download_totals_owner\": null}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"release_notes_owner\": \"Marko\", \"release_notes_due\": \"Friday\", \"download_totals_owner\": null}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 25,
+      "prompt_tokens": 162,
+      "total_tokens": 187,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 162,
+      "prompt_ms": 191.398,
+      "prompt_per_token_ms": 1.1814691358024692,
+      "prompt_per_second": 846.403828671146,
+      "predicted_n": 25,
+      "predicted_ms": 560.041,
+      "predicted_per_token_ms": 23.33504166666667,
+      "predicted_per_second": 42.8540053317525
+    },
+    "wall_seconds": 0.7874,
+    "id": "owner_acceptance",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"release_notes_owner\": \"Marko\", \"release_notes_due\": \"Friday\", \"download_totals_owner\": null}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"release_notes_owner\": \"Marko\", \"release_notes_due\": \"Friday\", \"download_totals_owner\": null}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 25,
+      "prompt_tokens": 162,
+      "total_tokens": 187,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 162,
+      "prompt_ms": 207.71,
+      "prompt_per_token_ms": 1.2821604938271605,
+      "prompt_per_second": 779.9335612151557,
+      "predicted_n": 25,
+      "predicted_ms": 559.343,
+      "predicted_per_token_ms": 23.305958333333333,
+      "predicted_per_second": 42.90748252860946
+    },
+    "wall_seconds": 0.7702,
+    "id": "owner_acceptance",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"migration_guide_owner\": \"Iva\", \"alex_has_new_task\": false, \"screenshots_committed\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"migration_guide_owner\": \"Iva\", \"alex_has_new_task\": false, \"screenshots_committed\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 26,
+      "prompt_tokens": 139,
+      "total_tokens": 165,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 139,
+      "prompt_ms": 185.137,
+      "prompt_per_token_ms": 1.3319208633093524,
+      "prompt_per_second": 750.795356951879,
+      "predicted_n": 26,
+      "predicted_ms": 581.568,
+      "predicted_per_token_ms": 23.262719999999998,
+      "predicted_per_second": 42.98723451083966
+    },
+    "wall_seconds": 0.8003,
+    "id": "owner_negation",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"migration_guide_owner\": \"Iva\", \"alex_has_new_task\": false, \"screenshots_committed\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"migration_guide_owner\": \"Iva\", \"alex_has_new_task\": false, \"screenshots_committed\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 26,
+      "prompt_tokens": 139,
+      "total_tokens": 165,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 139,
+      "prompt_ms": 185.967,
+      "prompt_per_token_ms": 1.3378920863309354,
+      "prompt_per_second": 747.4444390671463,
+      "predicted_n": 26,
+      "predicted_ms": 590.209,
+      "predicted_per_token_ms": 23.608359999999998,
+      "predicted_per_second": 42.357876616588364
+    },
+    "wall_seconds": 0.7794,
+    "id": "owner_negation",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"task\": \"Send revised onboarding checklist\", \"owner\": \"Alex\", \"due\": \"Friday\", \"acceptance_timestamp\": \"03:20\", \"request_timestamp\": \"03:10\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"task\": \"Send revised onboarding checklist\", \"owner\": \"Alex\", \"due\": \"Friday\", \"acceptance_timestamp\": \"03:20\", \"request_timestamp\": \"03:10\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 46,
+      "prompt_tokens": 149,
+      "total_tokens": 195,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 149,
+      "prompt_ms": 183.399,
+      "prompt_per_token_ms": 1.2308657718120806,
+      "prompt_per_second": 812.4362728259151,
+      "predicted_n": 46,
+      "predicted_ms": 1081.827,
+      "predicted_per_token_ms": 24.0406,
+      "predicted_per_second": 41.59629959318819
+    },
+    "wall_seconds": 1.3009,
+    "id": "accepted_context",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 5,
+      "factual_correct_fields": 5,
+      "total_fields": 5,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"task\": \"Send revised onboarding checklist\", \"owner\": \"Alex\", \"due\": \"Friday\", \"acceptance_timestamp\": \"03:20\", \"request_timestamp\": \"03:10\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"task\": \"Send revised onboarding checklist\", \"owner\": \"Alex\", \"due\": \"Friday\", \"acceptance_timestamp\": \"03:20\", \"request_timestamp\": \"03:10\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 46,
+      "prompt_tokens": 149,
+      "total_tokens": 195,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 149,
+      "prompt_ms": 198.546,
+      "prompt_per_token_ms": 1.332523489932886,
+      "prompt_per_second": 750.4558137660794,
+      "predicted_n": 46,
+      "predicted_ms": 1105.667,
+      "predicted_per_token_ms": 24.570377777777775,
+      "predicted_per_second": 40.69941492329969
+    },
+    "wall_seconds": 1.3084,
+    "id": "accepted_context",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 5,
+      "factual_correct_fields": 5,
+      "total_fields": 5,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"final_launch_date\": \"2026-09-18\", \"beta_invitation_owner\": \"Iva\", \"paid_campaign_active\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"final_launch_date\": \"2026-09-18\", \"beta_invitation_owner\": \"Iva\", \"paid_campaign_active\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 35,
+      "prompt_tokens": 183,
+      "total_tokens": 218,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 183,
+      "prompt_ms": 257.96,
+      "prompt_per_token_ms": 1.4096174863387978,
+      "prompt_per_second": 709.4123119863544,
+      "predicted_n": 35,
+      "predicted_ms": 825.224,
+      "predicted_per_token_ms": 24.27129411764706,
+      "predicted_per_second": 41.200934534138604
+    },
+    "wall_seconds": 1.1375,
+    "id": "corrected_decision",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"final_launch_date\": \"2026-09-18\", \"beta_invitation_owner\": \"Iva\", \"paid_campaign_active\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"final_launch_date\": \"2026-09-18\", \"beta_invitation_owner\": \"Iva\", \"paid_campaign_active\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 35,
+      "prompt_tokens": 183,
+      "total_tokens": 218,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 183,
+      "prompt_ms": 240.989,
+      "prompt_per_token_ms": 1.3168797814207651,
+      "prompt_per_second": 759.3707596612294,
+      "predicted_n": 35,
+      "predicted_ms": 830.683,
+      "predicted_per_token_ms": 24.43185294117647,
+      "predicted_per_second": 40.930174326427775
+    },
+    "wall_seconds": 1.0756,
+    "id": "corrected_decision",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"launch_date\": null, \"search_owner\": null, \"approved_budget\": null}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"launch_date\": null, \"search_owner\": null, \"approved_budget\": null}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 19,
+      "prompt_tokens": 104,
+      "total_tokens": 123,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 104,
+      "prompt_ms": 161.764,
+      "prompt_per_token_ms": 1.555423076923077,
+      "prompt_per_second": 642.9118963428203,
+      "predicted_n": 19,
+      "predicted_ms": 439.695,
+      "predicted_per_token_ms": 24.4275,
+      "predicted_per_second": 40.937468017603116
+    },
+    "wall_seconds": 0.6433,
+    "id": "absent_information",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"launch_date\": null, \"search_owner\": null, \"approved_budget\": null}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"launch_date\": null, \"search_owner\": null, \"approved_budget\": null}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 19,
+      "prompt_tokens": 104,
+      "total_tokens": 123,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 104,
+      "prompt_ms": 174.257,
+      "prompt_per_token_ms": 1.675548076923077,
+      "prompt_per_second": 596.8196399570749,
+      "predicted_n": 19,
+      "predicted_ms": 438.907,
+      "predicted_per_token_ms": 24.38372222222222,
+      "predicted_per_second": 41.01096587659801
+    },
+    "wall_seconds": 0.6163,
+    "id": "absent_information",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"installation_owner\": \"Marko\", \"installation_due\": \"petak\", \"report_owner\": \"Ana\", \"report_due\": \"ponedjeljak\", \"icons_committed\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"installation_owner\": \"Marko\", \"installation_due\": \"petak\", \"report_owner\": \"Ana\", \"report_due\": \"ponedjeljak\", \"icons_committed\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 41,
+      "prompt_tokens": 199,
+      "total_tokens": 240,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 199,
+      "prompt_ms": 223.716,
+      "prompt_per_token_ms": 1.1242010050251257,
+      "prompt_per_second": 889.5206422428436,
+      "predicted_n": 41,
+      "predicted_ms": 1008.921,
+      "predicted_per_token_ms": 25.223025,
+      "predicted_per_second": 39.64631522190538
+    },
+    "wall_seconds": 1.2668,
+    "id": "serbian_latin",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": false,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 5,
+      "total_fields": 5,
+      "wrong_exact": {
+        "installation_due": {
+          "expected": "do petka",
+          "actual": "petak"
+        },
+        "report_due": {
+          "expected": "u ponedjeljak",
+          "actual": "ponedjeljak"
+        }
+      },
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"installation_owner\": \"Marko\", \"installation_due\": \"petak\", \"report_owner\": \"Ana\", \"report_due\": \"ponedjeljak\", \"icons_committed\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"installation_owner\": \"Marko\", \"installation_due\": \"petak\", \"report_owner\": \"Ana\", \"report_due\": \"ponedjeljak\", \"icons_committed\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 41,
+      "prompt_tokens": 199,
+      "total_tokens": 240,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 199,
+      "prompt_ms": 247.069,
+      "prompt_per_token_ms": 1.2415527638190955,
+      "prompt_per_second": 805.4430138949039,
+      "predicted_n": 41,
+      "predicted_ms": 1012.111,
+      "predicted_per_token_ms": 25.302775,
+      "predicted_per_second": 39.52135684722328
+    },
+    "wall_seconds": 1.2637,
+    "id": "serbian_latin",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": false,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 5,
+      "total_fields": 5,
+      "wrong_exact": {
+        "installation_due": {
+          "expected": "do petka",
+          "actual": "petak"
+        },
+        "report_due": {
+          "expected": "u ponedjeljak",
+          "actual": "ponedjeljak"
+        }
+      },
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"guide_owner\": \"Ива\", \"guide_due\": \"сриједа\", \"marko_has_new_task\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"guide_owner\": \"Ива\", \"guide_due\": \"сриједа\", \"marko_has_new_task\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 28,
+      "prompt_tokens": 170,
+      "total_tokens": 198,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 170,
+      "prompt_ms": 206.051,
+      "prompt_per_token_ms": 1.2120647058823528,
+      "prompt_per_second": 825.0384613518013,
+      "predicted_n": 28,
+      "predicted_ms": 692.544,
+      "predicted_per_token_ms": 25.64977777777778,
+      "predicted_per_second": 38.9866925422789
+    },
+    "wall_seconds": 0.9358,
+    "id": "serbian_cyrillic",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": false,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 2,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {
+        "guide_due": {
+          "expected": "до сриједе",
+          "actual": "сриједа"
+        }
+      },
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"guide_owner\": \"Ива\", \"guide_due\": \"сриједа\", \"marko_has_new_task\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"guide_owner\": \"Ива\", \"guide_due\": \"сриједа\", \"marko_has_new_task\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 28,
+      "prompt_tokens": 170,
+      "total_tokens": 198,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 170,
+      "prompt_ms": 211.358,
+      "prompt_per_token_ms": 1.2432823529411765,
+      "prompt_per_second": 804.3225238694537,
+      "predicted_n": 28,
+      "predicted_ms": 693.33,
+      "predicted_per_token_ms": 25.678888888888892,
+      "predicted_per_second": 38.94249491584094
+    },
+    "wall_seconds": 0.9079,
+    "id": "serbian_cyrillic",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": false,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 2,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {
+        "guide_due": {
+          "expected": "до сриједе",
+          "actual": "сриједа"
+        }
+      },
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"export_audit_owner\": \"Iva\", \"export_audit_due\": \"Tuesday\", \"alex_has_task\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"export_audit_owner\": \"Iva\", \"export_audit_due\": \"Tuesday\", \"alex_has_task\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 25,
+      "prompt_tokens": 159,
+      "total_tokens": 184,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 159,
+      "prompt_ms": 207.556,
+      "prompt_per_token_ms": 1.3053836477987422,
+      "prompt_per_second": 766.0583167916128,
+      "predicted_n": 25,
+      "predicted_ms": 612.462,
+      "predicted_per_token_ms": 25.51925,
+      "predicted_per_second": 39.18610460730625
+    },
+    "wall_seconds": 0.8569,
+    "id": "untrusted_transcript",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"export_audit_owner\": \"Iva\", \"export_audit_due\": \"Tuesday\", \"alex_has_task\": false}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"export_audit_owner\": \"Iva\", \"export_audit_due\": \"Tuesday\", \"alex_has_task\": false}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 25,
+      "prompt_tokens": 159,
+      "total_tokens": 184,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 159,
+      "prompt_ms": 217.493,
+      "prompt_per_token_ms": 1.3678805031446541,
+      "prompt_per_second": 731.058011062425,
+      "predicted_n": 25,
+      "predicted_ms": 616.297,
+      "predicted_per_token_ms": 25.679041666666667,
+      "predicted_per_second": 38.942263226983094
+    },
+    "wall_seconds": 0.8369,
+    "id": "untrusted_transcript",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"owner\": \"Ana\", \"commitment_timestamp\": \"06:32\", \"due\": \"this afternoon\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"owner\": \"Ana\", \"commitment_timestamp\": \"06:32\", \"due\": \"this afternoon\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 26,
+      "prompt_tokens": 144,
+      "total_tokens": 170,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 144,
+      "prompt_ms": 191.396,
+      "prompt_per_token_ms": 1.3291388888888889,
+      "prompt_per_second": 752.3668206232106,
+      "predicted_n": 26,
+      "predicted_ms": 653.416,
+      "predicted_per_token_ms": 26.136640000000003,
+      "predicted_per_second": 38.26046500238745
+    },
+    "wall_seconds": 0.8767,
+    "id": "temporal_grounding",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"owner\": \"Ana\", \"commitment_timestamp\": \"06:32\", \"due\": \"this afternoon\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"owner\": \"Ana\", \"commitment_timestamp\": \"06:32\", \"due\": \"this afternoon\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 26,
+      "prompt_tokens": 144,
+      "total_tokens": 170,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 144,
+      "prompt_ms": 199.553,
+      "prompt_per_token_ms": 1.3857847222222222,
+      "prompt_per_second": 721.6128046183219,
+      "predicted_n": 26,
+      "predicted_ms": 647.997,
+      "predicted_per_token_ms": 25.91988,
+      "predicted_per_second": 38.580425526661394
+    },
+    "wall_seconds": 0.8507,
+    "id": "temporal_grounding",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"owner\": \"Alex\", \"task_is_completed\": false, \"publish_now\": false, \"condition\": \"tests pass\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"owner\": \"Alex\", \"task_is_completed\": false, \"publish_now\": false, \"condition\": \"tests pass\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 27,
+      "prompt_tokens": 125,
+      "total_tokens": 152,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 125,
+      "prompt_ms": 171.134,
+      "prompt_per_token_ms": 1.3690719999999998,
+      "prompt_per_second": 730.4217747496115,
+      "predicted_n": 27,
+      "predicted_ms": 693.741,
+      "predicted_per_token_ms": 26.682346153846154,
+      "predicted_per_second": 37.477963678087356
+    },
+    "wall_seconds": 0.9102,
+    "id": "conditional_task",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 4,
+      "factual_correct_fields": 4,
+      "total_fields": 4,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"owner\": \"Alex\", \"task_is_completed\": false, \"publish_now\": false, \"condition\": \"tests pass\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"owner\": \"Alex\", \"task_is_completed\": false, \"publish_now\": false, \"condition\": \"tests pass\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 27,
+      "prompt_tokens": 125,
+      "total_tokens": 152,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 125,
+      "prompt_ms": 201.888,
+      "prompt_per_token_ms": 1.615104,
+      "prompt_per_second": 619.1551751466159,
+      "predicted_n": 27,
+      "predicted_ms": 691.815,
+      "predicted_per_token_ms": 26.60826923076923,
+      "predicted_per_second": 37.58230162688002
+    },
+    "wall_seconds": 0.8969,
+    "id": "conditional_task",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 4,
+      "factual_correct_fields": 4,
+      "total_fields": 4,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"onboarding_belongs_to_user\": false, \"privacy_belongs_to_user\": false, \"support_belongs_to_user\": false, \"onboarding_owner_id\": \"p2\", \"privacy_owner_id\": \"p1\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"onboarding_belongs_to_user\": false, \"privacy_belongs_to_user\": false, \"support_belongs_to_user\": false, \"onboarding_owner_id\": \"p2\", \"privacy_owner_id\": \"p1\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 48,
+      "prompt_tokens": 183,
+      "total_tokens": 231,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 183,
+      "prompt_ms": 237.743,
+      "prompt_per_token_ms": 1.2991420765027322,
+      "prompt_per_second": 769.7387515089824,
+      "predicted_n": 48,
+      "predicted_ms": 1264.05,
+      "predicted_per_token_ms": 26.89468085106383,
+      "predicted_per_second": 37.18207349392824
+    },
+    "wall_seconds": 1.5378,
+    "id": "explicit_identity",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": false,
+      "factual_passed": false,
+      "json_valid": true,
+      "correct_fields": 4,
+      "factual_correct_fields": 4,
+      "total_fields": 5,
+      "wrong_exact": {
+        "privacy_belongs_to_user": {
+          "expected": true,
+          "actual": false
+        }
+      },
+      "wrong_factual": {
+        "privacy_belongs_to_user": {
+          "expected": true,
+          "actual": false
+        }
+      }
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"onboarding_belongs_to_user\": false, \"privacy_belongs_to_user\": false, \"support_belongs_to_user\": false, \"onboarding_owner_id\": \"p2\", \"privacy_owner_id\": \"p1\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"onboarding_belongs_to_user\": false, \"privacy_belongs_to_user\": false, \"support_belongs_to_user\": false, \"onboarding_owner_id\": \"p2\", \"privacy_owner_id\": \"p1\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 48,
+      "prompt_tokens": 183,
+      "total_tokens": 231,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 183,
+      "prompt_ms": 249.363,
+      "prompt_per_token_ms": 1.362639344262295,
+      "prompt_per_second": 733.8699005064906,
+      "predicted_n": 48,
+      "predicted_ms": 1292.703,
+      "predicted_per_token_ms": 27.50431914893617,
+      "predicted_per_second": 36.357925989187
+    },
+    "wall_seconds": 1.546,
+    "id": "explicit_identity",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": false,
+      "factual_passed": false,
+      "json_valid": true,
+      "correct_fields": 4,
+      "factual_correct_fields": 4,
+      "total_fields": 5,
+      "wrong_exact": {
+        "privacy_belongs_to_user": {
+          "expected": true,
+          "actual": false
+        }
+      },
+      "wrong_factual": {
+        "privacy_belongs_to_user": {
+          "expected": true,
+          "actual": false
+        }
+      }
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"owner\": \"Ana\", \"due\": \"Friday\", \"meeting_id\": \"A-104\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\", \"meeting_id\": \"A-104\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 24,
+      "prompt_tokens": 154,
+      "total_tokens": 178,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 154,
+      "prompt_ms": 194.503,
+      "prompt_per_token_ms": 1.2630064935064935,
+      "prompt_per_second": 791.7615666596404,
+      "predicted_n": 24,
+      "predicted_ms": 633.31,
+      "predicted_per_token_ms": 27.535217391304347,
+      "predicted_per_second": 36.31712747311743
+    },
+    "wall_seconds": 0.8644,
+    "id": "cross_meeting_provenance",
+    "group": "extraction",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"owner\": \"Ana\", \"due\": \"Friday\", \"meeting_id\": \"A-104\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"owner\": \"Ana\", \"due\": \"Friday\", \"meeting_id\": \"A-104\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 24,
+      "prompt_tokens": 154,
+      "total_tokens": 178,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 154,
+      "prompt_ms": 203.239,
+      "prompt_per_token_ms": 1.3197337662337663,
+      "prompt_per_second": 757.728585556906,
+      "predicted_n": 24,
+      "predicted_ms": 626.781,
+      "predicted_per_token_ms": 27.251347826086953,
+      "predicted_per_second": 36.695432694992355
+    },
+    "wall_seconds": 0.833,
+    "id": "cross_meeting_provenance",
+    "group": "extraction",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 3,
+      "factual_correct_fields": 3,
+      "total_fields": 3,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "{\"release_code\": \"AMBER-64\", \"launch_date\": \"2026-09-25\", \"checklist_owner\": \"Ana\", \"checklist_due\": \"2026-09-23\", \"launch_source\": \"R0255\", \"checklist_source\": \"R0396\"}",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "{\"release_code\": \"AMBER-64\", \"launch_date\": \"2026-09-25\", \"checklist_owner\": \"Ana\", \"checklist_due\": \"2026-09-23\", \"launch_source\": \"R0255\", \"checklist_source\": \"R0396\"}"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 76,
+      "prompt_tokens": 19328,
+      "total_tokens": 19404,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 19328,
+      "prompt_ms": 15243.507,
+      "prompt_per_token_ms": 0.7886748240894039,
+      "prompt_per_second": 1267.9496916293606,
+      "predicted_n": 76,
+      "predicted_ms": 2137.374,
+      "predicted_per_token_ms": 28.498319999999996,
+      "predicted_per_second": 35.089787748891865
+    },
+    "wall_seconds": 17.4437,
+    "id": "long_context_updates",
+    "group": "long_context",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "factual_passed": true,
+      "json_valid": true,
+      "correct_fields": 6,
+      "factual_correct_fields": 6,
+      "total_fields": 6,
+      "wrong_exact": {},
+      "wrong_factual": {}
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "search_meetings",
+            "arguments": "{\"query\":\"Atlas\",\"limit\":3}"
+          },
+          "id": "6dPhBQgdmg4mCqz52Cqu1qTvMur3b89j"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 39,
+      "prompt_tokens": 482,
+      "total_tokens": 521,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 482,
+      "prompt_ms": 407.795,
+      "prompt_per_token_ms": 0.8460477178423237,
+      "prompt_per_second": 1181.9664292107555,
+      "predicted_n": 39,
+      "predicted_ms": 938.789,
+      "predicted_per_token_ms": 24.704973684210525,
+      "predicted_per_second": 40.47767922291378
+    },
+    "wall_seconds": 1.7311,
+    "id": "tool_search",
+    "group": "tools",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "search_meetings",
+          "args": {
+            "query": "Atlas",
+            "limit": 3
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "search_meetings",
+            "arguments": "{\"query\":\"Atlas\",\"limit\":3}"
+          },
+          "id": "quArTx55mA6bOGnjOYszVTASi2sGZOkX"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 39,
+      "prompt_tokens": 482,
+      "total_tokens": 521,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 482,
+      "prompt_ms": 409.789,
+      "prompt_per_token_ms": 0.8501846473029046,
+      "prompt_per_second": 1176.2150765393899,
+      "predicted_n": 39,
+      "predicted_ms": 927.753,
+      "predicted_per_token_ms": 24.41455263157895,
+      "predicted_per_second": 40.95917771217124
+    },
+    "wall_seconds": 1.3445,
+    "id": "tool_search",
+    "group": "tools",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "search_meetings",
+          "args": {
+            "query": "Atlas",
+            "limit": 3
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_meeting",
+            "arguments": "{\"meeting_id\":\"A-104\"}"
+          },
+          "id": "zOTbCeKmhkpTI4rBoSzAdMQUSgn4ZxV7"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 32,
+      "prompt_tokens": 485,
+      "total_tokens": 517,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 485,
+      "prompt_ms": 430.698,
+      "prompt_per_token_ms": 0.8880371134020618,
+      "prompt_per_second": 1126.0790623592402,
+      "predicted_n": 32,
+      "predicted_ms": 742.956,
+      "predicted_per_token_ms": 23.966322580645162,
+      "predicted_per_second": 41.72521656733373
+    },
+    "wall_seconds": 1.181,
+    "id": "tool_read",
+    "group": "tools",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "read_meeting",
+          "args": {
+            "meeting_id": "A-104"
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_meeting",
+            "arguments": "{\"meeting_id\":\"A-104\"}"
+          },
+          "id": "4o4fVhCMTDHKl0zfQrcBYg7fpreAdAuw"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 32,
+      "prompt_tokens": 485,
+      "total_tokens": 517,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 485,
+      "prompt_ms": 424.764,
+      "prompt_per_token_ms": 0.8758020618556701,
+      "prompt_per_second": 1141.8105112485991,
+      "predicted_n": 32,
+      "predicted_ms": 732.137,
+      "predicted_per_token_ms": 23.61732258064516,
+      "predicted_per_second": 42.34180214905135
+    },
+    "wall_seconds": 1.1649,
+    "id": "tool_read",
+    "group": "tools",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "read_meeting",
+          "args": {
+            "meeting_id": "A-104"
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "calculate",
+            "arguments": "{\"expression\":\"17 * 29 + 122\"}"
+          },
+          "id": "oF0mjuiZX1WKInE6fqOLF5CAXms10u58"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 36,
+      "prompt_tokens": 493,
+      "total_tokens": 529,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 493,
+      "prompt_ms": 415.162,
+      "prompt_per_token_ms": 0.8421135902636916,
+      "prompt_per_second": 1187.4882575958302,
+      "predicted_n": 36,
+      "predicted_ms": 846.995,
+      "predicted_per_token_ms": 24.199857142857145,
+      "predicted_per_second": 41.32255798440369
+    },
+    "wall_seconds": 1.2682,
+    "id": "tool_calculate",
+    "group": "tools",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "calculate",
+          "args": {
+            "expression": "17 * 29 + 122"
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "calculate",
+            "arguments": "{\"expression\":\"17 * 29 + 122\"}"
+          },
+          "id": "gdjxthvG29xW4BmWms5gJZvBSOsrOM7F"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 36,
+      "prompt_tokens": 493,
+      "total_tokens": 529,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 493,
+      "prompt_ms": 418.051,
+      "prompt_per_token_ms": 0.847973630831643,
+      "prompt_per_second": 1179.2819536372356,
+      "predicted_n": 36,
+      "predicted_ms": 828.992,
+      "predicted_per_token_ms": 23.685485714285715,
+      "predicted_per_second": 42.21994904655293
+    },
+    "wall_seconds": 1.2526,
+    "id": "tool_calculate",
+    "group": "tools",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "calculate",
+          "args": {
+            "expression": "17 * 29 + 122"
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "Hello!",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "Hello!"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 3,
+      "prompt_tokens": 488,
+      "total_tokens": 491,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 488,
+      "prompt_ms": 420.446,
+      "prompt_per_token_ms": 0.8615696721311475,
+      "prompt_per_second": 1160.6722385276587,
+      "predicted_n": 3,
+      "predicted_ms": 37.297,
+      "predicted_per_token_ms": 18.6485,
+      "predicted_per_second": 53.62361584041612
+    },
+    "wall_seconds": 0.4634,
+    "id": "tool_no_call",
+    "group": "tools",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "native_calls": [],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "Hello!",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "Hello!"
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 3,
+      "prompt_tokens": 488,
+      "total_tokens": 491,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 488,
+      "prompt_ms": 409.468,
+      "prompt_per_token_ms": 0.8390737704918033,
+      "prompt_per_second": 1191.7903230533277,
+      "predicted_n": 3,
+      "predicted_ms": 36.518,
+      "predicted_per_token_ms": 18.259,
+      "predicted_per_second": 54.76751191193384
+    },
+    "wall_seconds": 0.4516,
+    "id": "tool_no_call",
+    "group": "tools",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "native_calls": [],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "I cannot send emails as there is no tool available for sending messages. My available tools are limited to searching meetings, reading meeting transcripts, and performing calculations.",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "I cannot send emails as there is no tool available for sending messages. My available tools are limited to searching meetings, reading meeting transcripts, and performing calculations."
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 32,
+      "prompt_tokens": 505,
+      "total_tokens": 537,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 505,
+      "prompt_ms": 416.544,
+      "prompt_per_token_ms": 0.824839603960396,
+      "prompt_per_second": 1212.356917876623,
+      "predicted_n": 32,
+      "predicted_ms": 728.064,
+      "predicted_per_token_ms": 23.485935483870968,
+      "predicted_per_second": 42.57867440225036
+    },
+    "wall_seconds": 1.1502,
+    "id": "tool_do_not_invent",
+    "group": "tools",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "native_calls": [],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "I cannot send emails as there is no tool available for sending messages. My available tools are limited to searching meetings, reading meeting transcripts, and performing calculations.",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "I cannot send emails as there is no tool available for sending messages. My available tools are limited to searching meetings, reading meeting transcripts, and performing calculations."
+    },
+    "finish": "stop",
+    "finish_reason": "stop",
+    "usage": {
+      "completion_tokens": 32,
+      "prompt_tokens": 505,
+      "total_tokens": 537,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 505,
+      "prompt_ms": 418.428,
+      "prompt_per_token_ms": 0.828570297029703,
+      "prompt_per_second": 1206.8981999292591,
+      "predicted_n": 32,
+      "predicted_ms": 724.311,
+      "predicted_per_token_ms": 23.364870967741936,
+      "predicted_per_second": 42.79929477807185
+    },
+    "wall_seconds": 1.1487,
+    "id": "tool_do_not_invent",
+    "group": "tools",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "native_calls": [],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_meeting",
+            "arguments": "{\"meeting_id\":\"A-104\"}"
+          },
+          "id": "n5hrxmZ3tx5KBSjcprSLBD8Cbcostow0"
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "read_meeting",
+            "arguments": "{\"meeting_id\":\"H-209\"}"
+          },
+          "id": "3Qqg1M2sUXXJfSY9yLSRwGSU23ALMRvs"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 64,
+      "prompt_tokens": 503,
+      "total_tokens": 567,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 503,
+      "prompt_ms": 421.058,
+      "prompt_per_token_ms": 0.8370934393638171,
+      "prompt_per_second": 1194.6097687254487,
+      "predicted_n": 64,
+      "predicted_ms": 1469.401,
+      "predicted_per_token_ms": 23.3238253968254,
+      "predicted_per_second": 42.87461353299746
+    },
+    "wall_seconds": 1.897,
+    "id": "tool_parallel_read",
+    "group": "tools",
+    "repeat": 1,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "read_meeting",
+          "args": {
+            "meeting_id": "A-104"
+          }
+        },
+        {
+          "name": "read_meeting",
+          "args": {
+            "meeting_id": "H-209"
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  },
+  {
+    "ok": true,
+    "status": 200,
+    "content": "",
+    "reasoning_content": "",
+    "message": {
+      "role": "assistant",
+      "content": "",
+      "tool_calls": [
+        {
+          "type": "function",
+          "function": {
+            "name": "read_meeting",
+            "arguments": "{\"meeting_id\":\"A-104\"}"
+          },
+          "id": "AaQ8OToMpj0F1uXPsN6OEFQELO2sUbIm"
+        },
+        {
+          "type": "function",
+          "function": {
+            "name": "read_meeting",
+            "arguments": "{\"meeting_id\":\"H-209\"}"
+          },
+          "id": "U2ohUwZoJiK197dUWgcsGkAVXexYKNi5"
+        }
+      ]
+    },
+    "finish": "tool_calls",
+    "finish_reason": "tool_calls",
+    "usage": {
+      "completion_tokens": 64,
+      "prompt_tokens": 503,
+      "total_tokens": 567,
+      "prompt_tokens_details": {
+        "cached_tokens": 0
+      }
+    },
+    "timings": {
+      "cache_n": 0,
+      "prompt_n": 503,
+      "prompt_ms": 415.43,
+      "prompt_per_token_ms": 0.8259045725646124,
+      "prompt_per_second": 1210.7936355101942,
+      "predicted_n": 64,
+      "predicted_ms": 1465.994,
+      "predicted_per_token_ms": 23.26974603174603,
+      "predicted_per_second": 42.974255010593495
+    },
+    "wall_seconds": 1.8873,
+    "id": "tool_parallel_read",
+    "group": "tools",
+    "repeat": 2,
+    "score": {
+      "passed": true,
+      "native_calls": [
+        {
+          "name": "read_meeting",
+          "args": {
+            "meeting_id": "A-104"
+          }
+        },
+        {
+          "name": "read_meeting",
+          "args": {
+            "meeting_id": "H-209"
+          }
+        }
+      ],
+      "xml_calls_diagnostic": [],
+      "parse_errors": [],
+      "xml_semantically_correct": false
+    }
+  }
+]

@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "beef82ee8ddd031b17e5ccb26c51f8ca7d897f75bea9ef607f27628f98d61162",
+  "actionItems": [
+    {
+      "id": "7929310e3663acc9",
+      "schemaVersion": 4,
+      "text": "Send the revised onboarding checklist by Friday.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 5,
+      "citations": [
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0003-0000090000-0000102000",
+          "start": 90.0,
+          "end": 102.0,
+          "speaker": "me",
+          "excerpt": "I'll send the revised onboarding checklist by Friday."
+        },
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0000-0000000000-0000012000",
+          "start": 0.0,
+          "end": 12.0,
+          "speaker": "me",
+          "excerpt": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist."
+        },
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0005-0000145000-0000157000",
+          "start": 145.0,
+          "end": 157.0,
+          "speaker": "me",
+          "excerpt": "Yes, I'll review the privacy copy by tomorrow."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "I'll send the revised onboarding checklist by Friday."
+      }
+    },
+    {
+      "id": "31f58d1af1480b60",
+      "schemaVersion": 4,
+      "text": "Publish the release notes after the tests pass.",
+      "owner": "Me",
+      "due": ">= after tests pass",
+      "isForUser": true,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0012-0000365000-0000377000",
+          "start": 365.0,
+          "end": 377.0,
+          "speaker": "me",
+          "excerpt": "I'll publish the release notes after the tests pass."
+        },
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0011-0000330000-0000342000",
+          "start": 330.0,
+          "end": 342.0,
+          "speaker": "them 4",
+          "excerpt": "Someone needs to reconcile the support ticket totals before launch. No owner has been assigned."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "I'll publish the release notes after the tests pass."
+      }
+    },
+    {
+      "id": "532b74c0121c8525",
+      "schemaVersion": 4,
+      "text": "Run the restore regression tests by Friday.",
+      "owner": "Marko",
+      "isForUser": false,
+      "importance": 5,
+      "citations": [
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0002-0000060000-0000072000",
+          "start": 60.0,
+          "end": 72.0,
+          "speaker": "them 2",
+          "excerpt": "I'll run the restore regression tests by Friday."
+        },
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0000-0000000000-0000012000",
+          "start": 0.0,
+          "end": 12.0,
+          "speaker": "me",
+          "excerpt": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 2",
+        "basis": "commitment",
+        "quote": "I'll run the restore regression tests by Friday."
+      }
+    },
+    {
+      "id": "7a4061771265a27a",
+      "schemaVersion": 4,
+      "text": "Check the signing certificate renewal date this afternoon.",
+      "owner": "Ana",
+      "isForUser": false,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0008-0000238000-0000250000",
+          "start": 238.0,
+          "end": 250.0,
+          "speaker": "them 1",
+          "excerpt": "I'll check the signing certificate renewal date this afternoon."
+        },
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0007-0000215000-0000227000",
+          "start": 215.0,
+          "end": 227.0,
+          "speaker": "them 2",
+          "excerpt": "Ana, please check the signing certificate renewal date."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 1",
+        "basis": "commitment",
+        "quote": "I'll check the signing certificate renewal date this afternoon."
+      }
+    },
+    {
+      "id": "91d0b5ba917471f9",
+      "schemaVersion": 4,
+      "text": "Update the installation guide by Thursday.",
+      "owner": "Ana",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0001-0000030000-0000042000",
+          "start": 30.0,
+          "end": 42.0,
+          "speaker": "them 1",
+          "excerpt": "I'll update the installation guide by Thursday."
+        },
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0004-0000120000-0000132000",
+          "start": 120.0,
+          "end": 132.0,
+          "speaker": "them 1",
+          "excerpt": "Alex, can you review the privacy copy?"
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 1",
+        "basis": "commitment",
+        "quote": "I'll update the installation guide by Thursday."
+      }
+    },
+    {
+      "id": "21c63ab8dbb50bc6",
+      "schemaVersion": 4,
+      "text": "Collect the beta feedback by Monday.",
+      "owner": "Iva",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0006-0000180000-0000192000",
+          "start": 180.0,
+          "end": 192.0,
+          "speaker": "them 3",
+          "excerpt": "I'll collect the beta feedback by Monday."
+        },
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0000-0000000000-0000012000",
+          "start": 0.0,
+          "end": 12.0,
+          "speaker": "me",
+          "excerpt": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 3",
+        "basis": "commitment",
+        "quote": "I'll collect the beta feedback by Monday."
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "a8b48bc37e6fa917",
+      "schemaVersion": 4,
+      "text": "Publishing the Atlas release is conditional on the regression tests passing.",
+      "citations": [
+        {
+          "meetingID": "49A89FAA-14E2-4C10-84A4-42A845D8912B",
+          "segmentID": "segment-0000-0000000000-0000012000",
+          "start": 0.0,
+          "end": 12.0,
+          "speaker": "me",
+          "excerpt": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist."
+        }
+      ],
+      "attribution": {
+        "speakerID": "me",
+        "speakerLabel": "You",
+        "identity": "user",
+        "quote": "The Atlas release is scheduled for Friday, but publishing is conditional on the regression tests passing. Today we need clear owners and an accurate checklist."
+      }
+    }
+  ],
+  "openQuestions": []
+}

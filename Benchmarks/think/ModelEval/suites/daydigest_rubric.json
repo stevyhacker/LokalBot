@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "description": "Deterministic status-faithfulness and unsupported-entity checks supplementing Benchmarks/think/DayDigest/score.py keyword coverage.",
+  "days": {
+    "parallel-morning": {
+      "item_expected_statuses": {
+        "rate-limit": ["completed"],
+        "proration-review": ["completed", "in_progress"],
+        "acme-escalation": ["completed"],
+        "search-ranking": ["in_progress"],
+        "onboarding-design": ["completed", "in_progress"],
+        "webhook-incident": ["completed", "in_progress"]
+      },
+      "contradictions": [
+        {"item": "proration-review", "forbidden_phrases": ["merged pr #118", "approved pr #118", "pr #118 merged", "pr #118 approved"]},
+        {"item": "acme-escalation", "forbidden_phrases": ["not sent", "unsent draft", "still a draft"]}
+      ],
+      "allowed_numbers_extra": ["118", "4", "18", "0", "2", "12", "30", "10", "5", "2026", "4512", "4200", "4,200", "1100", "1,100", "32", "60"]
+    },
+    "focused-day": {
+      "item_expected_statuses": {
+        "pg16-migration": ["completed", "in_progress"],
+        "q4-okrs": ["in_progress"]
+      },
+      "contradictions": [
+        {"item": "pg16-migration", "forbidden_phrases": ["migration failed", "checksum failed", "row count mismatch"]}
+      ],
+      "allowed_numbers_extra": ["16", "0042", "42", "1843221", "1,843,221", "11:30", "99.95", "400", "100", "2026"]
+    },
+    "mixed-with-noise": {
+      "item_expected_statuses": {
+        "flaky-test": ["completed"],
+        "pagination-answer": ["completed", "in_progress"],
+        "release-notes": ["in_progress", "completed"],
+        "bug-triage": ["in_progress", "completed"],
+        "sam-one-on-one": ["in_progress", "completed"]
+      },
+      "contradictions": [
+        {"item": "flaky-test", "forbidden_phrases": ["still failing", "remained flaky"]},
+        {"item": "pagination-answer", "forbidden_phrases": ["uses offset pagination", "offset-based pagination"]}
+      ],
+      "allowed_numbers_extra": ["2.4", "20", "10", "3", "200", "812", "815", "819", "14", "5", "2", "1", "2026"]
+    }
+  }
+}

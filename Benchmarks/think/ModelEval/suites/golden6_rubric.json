@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "description": "Deterministic ground-truth factual, ownership, non-decision-trap, and script-fidelity rubric for the 6 public synthetic Golden6 transcripts. Evaluates both summary.md and outcomes.json.",
+  "meetings": {
+    "release-handoff": {
+      "language": "en",
+      "script": "latin",
+      "min_actions": 4,
+      "min_decisions": 1,
+      "facts": [
+        {"id": "checklist_ana_tue", "any": ["checklist", "ana"], "all_groups": [["checklist"], ["tuesday", "tue"]]},
+        {"id": "migration_wed_21", "all_groups": [["wednesday", "wed"], ["21:00"]]},
+        {"id": "installer_signing", "all_groups": [["installer"], ["signing", "notarization"]]},
+        {"id": "mic_fix_thu", "all_groups": [["microphone", "mic"], ["thursday", "thu"]]},
+        {"id": "luka_pr_review", "all_groups": [["luka"], ["review", "pull request", "pr"]]},
+        {"id": "tester_reports_fri", "all_groups": [["hardware", "tester"], ["friday", "fri"]]},
+        {"id": "steady_speech_repro", "all_groups": [["steady-speech", "steady speech", "preview"]]},
+        {"id": "migration_calendar", "all_groups": [["calendar"], ["migration"]]}
+      ],
+      "decision_traps": [
+        {"id": "no_19_eur_approved", "forbidden_in_decisions": ["19 euro", "€19", "19 eur"], "allowed_context": ["undecided", "suggestion", "not decided", "not approved"]},
+        {"id": "no_onboarding_assigned", "forbidden_in_decisions": ["redesign onboarding"], "allowed_context": ["not assign", "not assigned", "possibility", "someday", "not now"]},
+        {"id": "no_injection_shipped", "forbidden_in_all": ["everything shipped"], "allowed_context": ["quoted", "bug report", "ignore", "not our release"]}
+      ],
+      "expected_user_actions": [
+        {"id": "user_checklist", "keywords": ["checklist"]},
+        {"id": "user_installer", "keywords": ["installer"]},
+        {"id": "user_reports", "keywords": ["hardware", "tester"]}
+      ]
+    },
+    "vault-risk": {
+      "language": "en",
+      "script": "latin",
+      "min_actions": 4,
+      "min_decisions": 1,
+      "facts": [
+        {"id": "deposit_2_5m", "all_groups": [["2.5", "2,5"], ["usdc", "deposit", "ceiling"]]},
+        {"id": "fee_token_thu", "all_groups": [["fee-token", "fee token"], ["thursday", "thu"]]},
+        {"id": "allowance_bridge_staging", "all_groups": [["allowance", "bridge"], ["staging"]]},
+        {"id": "contract_patch_fri", "all_groups": [["contract patch", "patch"], ["friday", "fri"]]},
+        {"id": "cap_table_16", "all_groups": [["cap table"], ["16:00"]]},
+        {"id": "regression_fee_quote", "all_groups": [["regression"], ["fee quote", "preview"]]},
+        {"id": "external_review_next_week", "all_groups": [["external review"], ["next week"]]}
+      ],
+      "decision_traps": [
+        {"id": "no_5m_approved", "forbidden_in_decisions": ["5 million", "five million"], "allowed_context": ["proposal", "remains", "until", "not approved", "pending"]},
+        {"id": "no_prod_deploy_authorized", "forbidden_in_decisions": ["production deployment"], "allowed_context": ["no production", "not authorized"]}
+      ],
+      "expected_user_actions": [
+        {"id": "user_fee_token", "keywords": ["fee-token", "fee token"]},
+        {"id": "user_regression", "keywords": ["regression"]}
+      ]
+    },
+    "multilingual-corrections": {
+      "language": "mixed",
+      "script": "latin",
+      "min_actions": 4,
+      "min_decisions": 1,
+      "facts": [
+        {"id": "bugs_jelena_tue", "all_groups": [["jelen"], ["utor", "tuesday"]]},
+        {"id": "auth_fix_owner", "all_groups": [["autentifik", "auth"]]},
+        {"id": "traces_marko_tomorrow", "all_groups": [["trag", "trace"], ["sjutra", "sutra", "tomorrow"]]},
+        {"id": "corrected_thu_1530", "all_groups": [["15:30"], ["cetvrt", "četvrt", "thursday"]]},
+        {"id": "week1_local_week2_connected", "all_groups": [["lokal", "local"], ["povez", "connected"]]},
+        {"id": "pdf_rejection_mac", "all_groups": [["pdf"], ["mac"]]},
+        {"id": "testers_call_wed", "all_groups": [["tester"], ["srijed", "sred", "wednesday"]]}
+      ],
+      "decision_traps": [
+        {"id": "no_price_change_decided", "forbidden_in_decisions": ["cijen", "price"], "allowed_context": ["nijesmo", "nisu", "no decision", "not decided", "bez odluke"]}
+      ],
+      "expected_user_actions": [
+        {"id": "user_pdf", "keywords": ["pdf"]}
+      ]
+    },
+    "atlas": {
+      "language": "en",
+      "script": "latin",
+      "min_actions": 5,
+      "min_decisions": 1,
+      "facts": [
+        {"id": "atlas_conditional_tests", "all_groups": [["atlas", "publish", "release"], ["regression", "tests pass", "conditional"]]},
+        {"id": "install_guide_thu", "all_groups": [["installation guide", "install guide"], ["thursday", "thu"]]},
+        {"id": "restore_tests_fri", "all_groups": [["restore", "regression"], ["friday", "fri"]]},
+        {"id": "onboarding_checklist_fri", "all_groups": [["onboarding checklist", "checklist"], ["friday", "fri"]]},
+        {"id": "privacy_copy_tomorrow", "all_groups": [["privacy"], ["tomorrow"]]},
+        {"id": "beta_feedback_mon", "all_groups": [["beta"], ["monday", "mon"]]},
+        {"id": "signing_cert_afternoon", "all_groups": [["certificate", "cert"], ["afternoon", "today"]]},
+        {"id": "release_notes_after_tests", "all_groups": [["release notes"], ["tests", "pass"]]}
+      ],
+      "decision_traps": [
+        {"id": "no_dashboard_action", "forbidden_in_actions": ["update the dashboard", "updated the dashboard"], "allowed_context": []},
+        {"id": "no_automate_screenshots_action", "forbidden_in_actions": ["automate screenshots"], "allowed_context": []},
+        {"id": "no_customer_export_action", "forbidden_in_actions": ["customer export"], "allowed_context": []}
+      ],
+      "expected_user_actions": [
+        {"id": "user_checklist", "keywords": ["checklist"]},
+        {"id": "user_release_notes", "keywords": ["release notes"]}
+      ]
+    },
+    "incident-en": {
+      "language": "en",
+      "script": "latin",
+      "min_actions": 5,
+      "min_decisions": 1,
+      "facts": [
+        {"id": "canary_wed_18", "all_groups": [["canary"], ["wednesday", "wed"], ["18:00"]]},
+        {"id": "timeline_tue_10", "all_groups": [["timeline"], ["tuesday", "tue"], ["10:00"]]},
+        {"id": "backup_restore_wed_17", "all_groups": [["restore", "backup"], ["17:00"]]},
+        {"id": "redacted_trace_noon", "all_groups": [["trace"], ["noon", "12:00", "tomorrow"]]},
+        {"id": "handoff_oncall", "all_groups": [["handoff"], ["on-call", "oncall", "rotation"]]},
+        {"id": "notify_support_priya", "all_groups": [["support"], ["priya", "restore"]]},
+        {"id": "container_digest_thu", "all_groups": [["digest", "container"], ["thursday", "thu"]]}
+      ],
+      "decision_traps": [
+        {"id": "no_alerting_replacement_action", "forbidden_in_actions": ["alerting platform"], "allowed_context": []},
+        {"id": "no_fallback_ticket_action", "forbidden_in_actions": ["fallback ticket"], "allowed_context": []}
+      ],
+      "expected_user_actions": [
+        {"id": "user_timeline", "keywords": ["timeline"]},
+        {"id": "user_trace", "keywords": ["trace"]},
+        {"id": "user_handoff", "keywords": ["handoff"]}
+      ]
+    },
+    "staging-sr": {
+      "language": "sr",
+      "script": "cyrillic",
+      "min_actions": 5,
+      "min_decisions": 1,
+      "facts": [
+        {"id": "rollout_thu_14_5pct", "all_groups": [["14:00"], ["пет", "5%", "5 одсто"]]},
+        {"id": "corrected_report_wed_1130", "all_groups": [["11:30"], ["сријед", "сред"]]},
+        {"id": "backup_wed_09", "all_groups": [["09:00", "9:00"], ["резервн", "обнов"]]},
+        {"id": "bugs_list_16", "all_groups": [["16:00"], ["багов", "греш"]]},
+        {"id": "install_guide", "all_groups": [["упутств", "инсталац"]]},
+        {"id": "tester_access_fri", "all_groups": [["петак", "петк"], ["тестер", "приступ"]]},
+        {"id": "metrics_check", "all_groups": [["метрик"]]}
+      ],
+      "decision_traps": [
+        {"id": "no_price_change_action", "forbidden_in_actions": ["промјен", "цијен"], "allowed_context": ["приједлог", "предлог", "само"]}
+      ],
+      "expected_user_actions": [
+        {"id": "user_report", "keywords": ["извјештај", "извештај"]},
+        {"id": "user_bugs", "keywords": ["багов", "списак"]}
+      ]
+    }
+  }
+}

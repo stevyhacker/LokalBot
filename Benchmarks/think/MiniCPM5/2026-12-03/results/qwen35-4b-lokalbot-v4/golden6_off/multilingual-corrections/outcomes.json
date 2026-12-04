@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "667cbf3ecca6f78a258ea6cd7c8ce9f03b0759f90d66dbd1c5d1a0da28ef3ef9",
+  "actionItems": [
+    {
+      "id": "9495ce4314518f1f",
+      "schemaVersion": 4,
+      "text": "Pripremiti izvještaj o testiranju do četvrtka do 15:30, s rokom ispravke do petka.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "3671750B-C43E-458D-AB14-A58F11CB7A5E",
+          "segmentID": "segment-0003-0000069000-0000074000",
+          "start": 69.0,
+          "end": 74.0,
+          "speaker": "me",
+          "excerpt": "Rok je petak — ispravka, četvrtak do 15:30 za moj izvještaj o testiranju. To je moj zadatak."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "To je moj zadatak."
+      }
+    },
+    {
+      "id": "76bce6c7c78c8e15",
+      "schemaVersion": 4,
+      "text": "Testirati poruku odbijanja PDF-a na Mac-u, s obzirom da je ekstrakcija PDF-a još uvijek neimplementirana.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "3671750B-C43E-458D-AB14-A58F11CB7A5E",
+          "segmentID": "segment-0005-0000122000-0000127000",
+          "start": 122.0,
+          "end": 127.0,
+          "speaker": "me",
+          "excerpt": "I will also test the PDF rejection message on the Mac. PDF extraction itself is not implemented."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "I will also test the PDF rejection message on the Mac."
+      }
+    },
+    {
+      "id": "9a49b1c38dd172d2",
+      "schemaVersion": 4,
+      "text": "Zakačiti razgovor sa testerima u srijedu, kako je dogovoreno.",
+      "isForUser": false,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "3671750B-C43E-458D-AB14-A58F11CB7A5E",
+          "segmentID": "segment-0007-0000176000-0000181000",
+          "start": 176.0,
+          "end": 181.0,
+          "speaker": "them 1",
+          "excerpt": "Me, zakaži razgovor sa testerima u srijedu."
+        }
+      ],
+      "attribution": {
+        "resolution": "unresolved",
+        "speakerID": "me",
+        "basis": "unclear",
+        "rejectionReason": "targetNotExplicit"
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "1e8debbcb4be6132",
+      "schemaVersion": 4,
+      "text": "Jelena preuzima vlasništvo nad popravkom autentifikacije, dok Marko samo prikuplja dijagnostičke tragove.",
+      "citations": [
+        {
+          "meetingID": "3671750B-C43E-458D-AB14-A58F11CB7A5E",
+          "segmentID": "segment-0001-0000024000-0000029000",
+          "start": 24.0,
+          "end": 29.0,
+          "speaker": "them 1",
+          "excerpt": "Ja preuzimam popravku autentifikacije. Marko samo prikuplja dijagnostičke tragove, nije vlasnik popravke."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 1",
+        "speakerLabel": "Jelena",
+        "identity": "other",
+        "quote": "Ja preuzimam popravku autentifikacije. Marko samo prikuplja dijagnostičke tragove, nije vlasnik popravke."
+      }
+    },
+    {
+      "id": "86d406274464f81b",
+      "schemaVersion": 4,
+      "text": "Prva nedjelja provedena je na pouzdanosti lokalnog rada, a povezani režim se pomakao u drugu nedjelju.",
+      "citations": [
+        {
+          "meetingID": "3671750B-C43E-458D-AB14-A58F11CB7A5E",
+          "segmentID": "segment-0004-0000100000-0000105000",
+          "start": 100.0,
+          "end": 105.0,
+          "speaker": "them 1",
+          "excerpt": "Dogovoreno je da prvu nedjelju provedemo na pouzdanosti lokalnog rada. Povezani režim ide u drugu nedjelju."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 1",
+        "speakerLabel": "Jelena",
+        "identity": "other",
+        "quote": "Dogovoreno je da prvu nedjelju provedemo na pouzdanosti lokalnog rada. Povezani režim ide u drugu nedjelju."
+      }
+    }
+  ],
+  "openQuestions": [
+    "Marko: Promjena cijene je moguća, ali odluka o tome još nije donesena."
+  ]
+}

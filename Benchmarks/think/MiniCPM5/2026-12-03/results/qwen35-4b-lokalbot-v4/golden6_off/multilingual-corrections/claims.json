@@ -1,0 +1,69 @@
+{
+  "claims": [
+    {
+      "quote": "Dogovoreno je da prvu nedjelju provedemo na pouzdanosti lokalnog rada. Povezani režim ide u drugu nedjelju.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0004-0000100000-0000105000",
+      "speaker_id": "them 1",
+      "text": "Prva nedjelja provedena je na pouzdanosti lokalnog rada, a povezani režim se pomakao u drugu nedjelju."
+    },
+    {
+      "quote": "Ja preuzimam popravku autentifikacije. Marko samo prikuplja dijagnostičke tragove, nije vlasnik popravke.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0001-0000024000-0000029000",
+      "speaker_id": "them 1",
+      "text": "Jelena preuzima vlasništvo nad popravkom autentifikacije, dok Marko samo prikuplja dijagnostičke tragove."
+    },
+    {
+      "quote": "Rok je petak — ispravka, četvrtak do 15:30 za moj izvještaj o testiranju. To je moj zadatak.",
+      "section": "TL;DR",
+      "source_segment_id": "segment-0003-0000069000-0000074000",
+      "speaker_id": "me",
+      "text": "Rok za ispravku je petak, a izvještaj o testiranju mora biti dostavljen četvrtkom do 15:30."
+    },
+    {
+      "quote": "Dogovoreno je da prvu nedjelju provedemo na pouzdanosti lokalnog rada. Povezani režim ide u drugu nedjelju.",
+      "section": "Decisions",
+      "source_segment_id": "segment-0004-0000100000-0000105000",
+      "speaker_id": "them 1",
+      "text": "Prva nedjelja provedena je na pouzdanosti lokalnog rada, a povezani režim se pomakao u drugu nedjelju."
+    },
+    {
+      "quote": "Ja preuzimam popravku autentifikacije. Marko samo prikuplja dijagnostičke tragove, nije vlasnik popravke.",
+      "section": "Decisions",
+      "source_segment_id": "segment-0001-0000024000-0000029000",
+      "speaker_id": "them 1",
+      "text": "Jelena preuzima vlasništvo nad popravkom autentifikacije, dok Marko samo prikuplja dijagnostičke tragove."
+    },
+    {
+      "quote": "Poslaću Jeleni spisak preostalih grešaka do utorka.",
+      "section": "Key points",
+      "source_segment_id": "segment-0000-0000005000-0000010000",
+      "speaker_id": "me",
+      "text": "Poslan je spisak preostalih grešaka do utorka, a rok za ispravku je petak."
+    },
+    {
+      "quote": "Dostaviću tragove Jeleni sjutra. Neću slati klijentu poruku bez njenog odobrenja.",
+      "section": "Key points",
+      "source_segment_id": "segment-0002-0000048000-0000053000",
+      "speaker_id": "them 2",
+      "text": "Marko dostavlja dijagnostičke tragove Jeleni sjutra i ne šalje klijentu poruku bez njenog odobrenja."
+    },
+    {
+      "quote": "I will also test the PDF rejection message on the Mac. PDF extraction itself is not implemented.",
+      "section": "Key points",
+      "source_segment_id": "segment-0005-0000122000-0000127000",
+      "speaker_id": "me",
+      "text": "PDF ekstrakcija još uvijek nije implementirana, a testiranje poruke odbijanja PDF-a na Mac-u je u tijeku."
+    },
+    {
+      "quote": "Možda bismo mogli promijeniti cijenu, ali danas nijesmo donijeli odluku o tome.",
+      "section": "Open questions",
+      "source_segment_id": "segment-0006-0000152000-0000157000",
+      "speaker_id": "them 2",
+      "text": "Promjena cijene je moguća, ali odluka o tome još nije donesena."
+    }
+  ],
+  "transcriptRevision": "667cbf3ecca6f78a258ea6cd7c8ce9f03b0759f90d66dbd1c5d1a0da28ef3ef9",
+  "version": 1
+}

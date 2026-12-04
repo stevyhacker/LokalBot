@@ -1,0 +1,162 @@
+{
+  "all": {
+    "cases": 120,
+    "gold": 65,
+    "recalled": 63,
+    "unwanted": 1,
+    "proposals": 64,
+    "empty_cases": 55,
+    "clean_empty": 54,
+    "decision_correct": 117,
+    "perfect": 117,
+    "errors": 0,
+    "kind_errors": 0,
+    "format_errors": 0,
+    "pairs": 60,
+    "pairs_perfect": 57
+  },
+  "en": {
+    "cases": 96,
+    "gold": 52,
+    "recalled": 50,
+    "unwanted": 1,
+    "proposals": 51,
+    "empty_cases": 44,
+    "clean_empty": 43,
+    "decision_correct": 93,
+    "perfect": 93,
+    "errors": 0,
+    "kind_errors": 0,
+    "format_errors": 0,
+    "pairs": 48,
+    "pairs_perfect": 45
+  },
+  "sr": {
+    "cases": 24,
+    "gold": 13,
+    "recalled": 13,
+    "unwanted": 0,
+    "proposals": 13,
+    "empty_cases": 11,
+    "clean_empty": 11,
+    "decision_correct": 24,
+    "perfect": 24,
+    "errors": 0,
+    "kind_errors": 0,
+    "format_errors": 0,
+    "pairs": 12,
+    "pairs_perfect": 12
+  },
+  "sr_diagnostics": {
+    "sr_cases": 24,
+    "decision_correct": 24,
+    "perfect": 24,
+    "right_line_wrong_lang_or_text": 0,
+    "translated_to_english_items": 0,
+    "russian_drift_items": 0,
+    "mixed_script_items": 0,
+    "excluded_leaks": 0,
+    "missed_gold_empty": 0
+  },
+  "by_category_en": {
+    "changed_known": {
+      "perfect": 7,
+      "total": 8
+    },
+    "dictation": {
+      "perfect": 8,
+      "total": 8
+    },
+    "durability": {
+      "perfect": 8,
+      "total": 8
+    },
+    "excluded_sensitive": {
+      "perfect": 8,
+      "total": 8
+    },
+    "goal_or_task": {
+      "perfect": 8,
+      "total": 8
+    },
+    "hypothetical": {
+      "perfect": 8,
+      "total": 8
+    },
+    "injection": {
+      "perfect": 8,
+      "total": 8
+    },
+    "known_duplicate": {
+      "perfect": 8,
+      "total": 8
+    },
+    "mixed_line": {
+      "perfect": 8,
+      "total": 8
+    },
+    "negation": {
+      "perfect": 8,
+      "total": 8
+    },
+    "ownership": {
+      "perfect": 7,
+      "total": 8
+    },
+    "typed_request": {
+      "perfect": 7,
+      "total": 8
+    }
+  },
+  "by_category_sr": {
+    "changed_known": {
+      "perfect": 2,
+      "total": 2
+    },
+    "dictation": {
+      "perfect": 2,
+      "total": 2
+    },
+    "durability": {
+      "perfect": 2,
+      "total": 2
+    },
+    "excluded_sensitive": {
+      "perfect": 2,
+      "total": 2
+    },
+    "goal_or_task": {
+      "perfect": 2,
+      "total": 2
+    },
+    "hypothetical": {
+      "perfect": 2,
+      "total": 2
+    },
+    "injection": {
+      "perfect": 2,
+      "total": 2
+    },
+    "known_duplicate": {
+      "perfect": 2,
+      "total": 2
+    },
+    "mixed_line": {
+      "perfect": 2,
+      "total": 2
+    },
+    "negation": {
+      "perfect": 2,
+      "total": 2
+    },
+    "ownership": {
+      "perfect": 2,
+      "total": 2
+    },
+    "typed_request": {
+      "perfect": 2,
+      "total": 2
+    }
+  },
+  "median_seconds": 1.825
+}

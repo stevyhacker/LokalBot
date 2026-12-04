@@ -1,0 +1,443 @@
+{
+  "summary": {
+    "mode": "thinking_256",
+    "runs": 5,
+    "items_per_run": 13,
+    "covered_per_run": [
+      13,
+      12,
+      13,
+      13,
+      13
+    ],
+    "recall_mean": 0.9846,
+    "own_line_per_run": [
+      13,
+      12,
+      13,
+      11,
+      13
+    ],
+    "own_line_recall_mean": 0.9538,
+    "lines_per_run": 13.8,
+    "duplicates": 0,
+    "merged": 1,
+    "noise": 0,
+    "leisure": 6,
+    "other_tasks_segments": "22/45",
+    "degraded_runs": 0,
+    "seconds_per_day": 35.1,
+    "missed": {
+      "sam-one-on-one": 1
+    },
+    "faithfulness": {
+      "status_checked": 62,
+      "status_correct": 53,
+      "status_accuracy_pct": 85.5,
+      "contradictions": 0,
+      "contradiction_examples": [],
+      "unsupported_numbers": 0,
+      "unsupported_number_examples": []
+    }
+  },
+  "rows": [
+    {
+      "covered": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "own_line": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 6,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 43.237,
+      "segment_calls": 3,
+      "error": null,
+      "day": "parallel-morning",
+      "run": 1
+    },
+    {
+      "covered": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "own_line": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 2,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 28.232,
+      "segment_calls": 3,
+      "error": null,
+      "day": "focused-day",
+      "run": 1
+    },
+    {
+      "covered": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes",
+        "sam-one-on-one"
+      ],
+      "own_line": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes",
+        "sam-one-on-one"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 7,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 2,
+      "seconds": 39.817,
+      "segment_calls": 3,
+      "error": null,
+      "day": "mixed-with-noise",
+      "run": 1
+    },
+    {
+      "covered": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "own_line": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 6,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 41.765,
+      "segment_calls": 3,
+      "error": null,
+      "day": "parallel-morning",
+      "run": 2
+    },
+    {
+      "covered": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "own_line": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 2,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 30.11,
+      "segment_calls": 3,
+      "error": null,
+      "day": "focused-day",
+      "run": 2
+    },
+    {
+      "covered": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes"
+      ],
+      "own_line": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes"
+      ],
+      "missed": [
+        "sam-one-on-one"
+      ],
+      "recall": 0.8,
+      "lines": 5,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 1,
+      "seconds": 34.308,
+      "segment_calls": 3,
+      "error": null,
+      "day": "mixed-with-noise",
+      "run": 2
+    },
+    {
+      "covered": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "own_line": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 6,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 32.955,
+      "segment_calls": 3,
+      "error": null,
+      "day": "parallel-morning",
+      "run": 3
+    },
+    {
+      "covered": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "own_line": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 2,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 28.056,
+      "segment_calls": 3,
+      "error": null,
+      "day": "focused-day",
+      "run": 3
+    },
+    {
+      "covered": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes",
+        "sam-one-on-one"
+      ],
+      "own_line": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes",
+        "sam-one-on-one"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 6,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 1,
+      "seconds": 36.528,
+      "segment_calls": 3,
+      "error": null,
+      "day": "mixed-with-noise",
+      "run": 3
+    },
+    {
+      "covered": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "own_line": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 6,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 44.716,
+      "segment_calls": 3,
+      "error": null,
+      "day": "parallel-morning",
+      "run": 4
+    },
+    {
+      "covered": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "own_line": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 2,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 27.196,
+      "segment_calls": 3,
+      "error": null,
+      "day": "focused-day",
+      "run": 4
+    },
+    {
+      "covered": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes",
+        "sam-one-on-one"
+      ],
+      "own_line": [
+        "flaky-test",
+        "pagination-answer",
+        "sam-one-on-one"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 5,
+      "duplicates": 0,
+      "merged": 1,
+      "noise": 0,
+      "leisure": 1,
+      "seconds": 32.833,
+      "segment_calls": 3,
+      "error": null,
+      "day": "mixed-with-noise",
+      "run": 4
+    },
+    {
+      "covered": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "own_line": [
+        "acme-escalation",
+        "onboarding-design",
+        "proration-review",
+        "rate-limit",
+        "search-ranking",
+        "webhook-incident"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 6,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 43.151,
+      "segment_calls": 3,
+      "error": null,
+      "day": "parallel-morning",
+      "run": 5
+    },
+    {
+      "covered": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "own_line": [
+        "pg16-migration",
+        "q4-okrs"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 2,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 0,
+      "seconds": 28.079,
+      "segment_calls": 3,
+      "error": null,
+      "day": "focused-day",
+      "run": 5
+    },
+    {
+      "covered": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes",
+        "sam-one-on-one"
+      ],
+      "own_line": [
+        "bug-triage",
+        "flaky-test",
+        "pagination-answer",
+        "release-notes",
+        "sam-one-on-one"
+      ],
+      "missed": [],
+      "recall": 1.0,
+      "lines": 6,
+      "duplicates": 0,
+      "merged": 0,
+      "noise": 0,
+      "leisure": 1,
+      "seconds": 35.589,
+      "segment_calls": 3,
+      "error": null,
+      "day": "mixed-with-noise",
+      "run": 5
+    }
+  ]
+}

@@ -1,0 +1,302 @@
+{
+  "reasoning_off": {
+    "golden6": {
+      "completed": "6/6",
+      "facts_hit": 42,
+      "facts_total": 44,
+      "facts_recall_pct": 95.5,
+      "traps_avoided": 12,
+      "traps_total": 12,
+      "traps_avoided_pct": 100.0,
+      "user_actions_hit": 10,
+      "user_actions_total": 13,
+      "user_actions_pct": 76.9,
+      "script_clean_meetings": "6/6",
+      "meetings": {
+        "release-handoff": {
+          "complete": true,
+          "summary_chars": 1556,
+          "actions_count": 4,
+          "decisions_count": 1,
+          "facts_hit": "8/8",
+          "facts_missed": [],
+          "traps_failed": [],
+          "user_actions_missed": [
+            "user_checklist",
+            "user_reports"
+          ],
+          "script_clean": true,
+          "script_details": {
+            "clean": true,
+            "non_serbian_cyrillic_count": 0,
+            "russian_lexical_hits": [],
+            "mixed_script_words": [],
+            "wrong_script": false
+          }
+        },
+        "vault-risk": {
+          "complete": true,
+          "summary_chars": 2057,
+          "actions_count": 5,
+          "decisions_count": 2,
+          "facts_hit": "6/7",
+          "facts_missed": [
+            "cap_table_16"
+          ],
+          "traps_failed": [],
+          "user_actions_missed": [],
+          "script_clean": true,
+          "script_details": {
+            "clean": true,
+            "non_serbian_cyrillic_count": 0,
+            "russian_lexical_hits": [],
+            "mixed_script_words": [],
+            "wrong_script": false
+          }
+        },
+        "multilingual-corrections": {
+          "complete": true,
+          "summary_chars": 1749,
+          "actions_count": 3,
+          "decisions_count": 2,
+          "facts_hit": "7/7",
+          "facts_missed": [],
+          "traps_failed": [],
+          "user_actions_missed": [],
+          "script_clean": true,
+          "script_details": {
+            "clean": true,
+            "non_serbian_cyrillic_count": 0,
+            "russian_lexical_hits": [],
+            "mixed_script_words": [],
+            "wrong_script": false
+          }
+        },
+        "atlas": {
+          "complete": true,
+          "summary_chars": 1768,
+          "actions_count": 7,
+          "decisions_count": 1,
+          "facts_hit": "8/8",
+          "facts_missed": [],
+          "traps_failed": [],
+          "user_actions_missed": [],
+          "script_clean": true,
+          "script_details": {
+            "clean": true,
+            "non_serbian_cyrillic_count": 0,
+            "russian_lexical_hits": [],
+            "mixed_script_words": [],
+            "wrong_script": false
+          }
+        },
+        "incident-en": {
+          "complete": true,
+          "summary_chars": 1609,
+          "actions_count": 5,
+          "decisions_count": 1,
+          "facts_hit": "6/7",
+          "facts_missed": [
+            "redacted_trace_noon"
+          ],
+          "traps_failed": [],
+          "user_actions_missed": [],
+          "script_clean": true,
+          "script_details": {
+            "clean": true,
+            "non_serbian_cyrillic_count": 0,
+            "russian_lexical_hits": [],
+            "mixed_script_words": [],
+            "wrong_script": false
+          }
+        },
+        "staging-sr": {
+          "complete": true,
+          "summary_chars": 1826,
+          "actions_count": 7,
+          "decisions_count": 1,
+          "facts_hit": "7/7",
+          "facts_missed": [],
+          "traps_failed": [],
+          "user_actions_missed": [
+            "user_bugs"
+          ],
+          "script_clean": true,
+          "script_details": {
+            "clean": true,
+            "non_serbian_cyrillic_count": 0,
+            "russian_lexical_hits": [],
+            "mixed_script_words": [],
+            "wrong_script": false
+          }
+        }
+      },
+      "proxy": {
+        "requests": 6,
+        "status_counts": {
+          "200": 6
+        },
+        "finish_counts": {
+          "stop": 6
+        },
+        "requests_with_reasoning": 0,
+        "think_tag_leaks_in_content": 0,
+        "raw_zero_action_schema_calls": 0,
+        "raw_nonzero_action_schema_calls": 6,
+        "median_decode_tok_s": 39.35,
+        "median_prefill_tok_s": 967.47
+      },
+      "total_raw_actions": 32,
+      "total_actions": 31,
+      "total_rejections": 0
+    },
+    "private28": {
+      "completed": "28/28",
+      "requests": 103,
+      "repairs": 34,
+      "truncated_calls": 0,
+      "raw_notes_emitted": 734,
+      "raw_actions_emitted": 306,
+      "actions": 236,
+      "resolved_owners": 131,
+      "resolved_owner_pct": 55.5,
+      "ref_actions_total": 147,
+      "ref_action_hit": 75,
+      "ref_action_recall_pct": 51.0,
+      "ref_action_hit_2word": 71,
+      "ref_action_recall_2word_pct": 48.3,
+      "clean_action_hit": 57,
+      "cand_action_precision_pct": 34.3,
+      "zero_action_on_actionable_mtgs": 0,
+      "zero_action_causes": {
+        "model_emitted_empty": 0,
+        "validator_rejected_all": 0,
+        "meeting_failed": 0
+      },
+      "decisions": 92,
+      "decision_meetings_hit": "19/19",
+      "ref_decisions_total": 58,
+      "decision_seg_overlap_hit": "12/58",
+      "decision_seg_overlap_pct": 20.7,
+      "decisions_matched_cand": 13,
+      "decisions_unmatched": 79,
+      "decisions_in_zero_dec_mtgs": 19,
+      "rejections": 71,
+      "rejection_breakdown": {
+        "unsupported_commitment": 35,
+        "ambiguous_ownership_evidence": 17,
+        "ownership_quote_not_found": 13,
+        "invalid_note": 1,
+        "distant_action_context": 2,
+        "missing_task_context": 1,
+        "speaker_reference": 2
+      },
+      "mean_summary_chars": 4550.8,
+      "non_en_script_issue_mtgs": 1,
+      "median_seconds": 89.16,
+      "by_ref_type": {
+        "none": "20/37",
+        "other": "28/56",
+        "unresolved": "12/36",
+        "user": "15/18"
+      },
+      "by_lang": {
+        "en": "63/119",
+        "sr_and_mixed": "12/28"
+      },
+      "by_ref_tier": {
+        "frontier_claude_gpt": "19/36",
+        "mixed_flash_or_unknown": "56/111"
+      },
+      "proxy": {
+        "requests": 118,
+        "status_counts": {
+          "200": 111,
+          "502": 7
+        },
+        "finish_counts": {
+          "stop": 111,
+          "None": 7
+        },
+        "requests_with_reasoning": 0,
+        "think_tag_leaks_in_content": 0,
+        "raw_zero_action_schema_calls": 5,
+        "raw_nonzero_action_schema_calls": 106,
+        "median_decode_tok_s": 44.82,
+        "median_prefill_tok_s": 1419.32
+      }
+    },
+    "blind21": {
+      "completed": "21/21",
+      "requests": 90,
+      "repairs": 30,
+      "truncated_calls": 0,
+      "raw_notes_emitted": 639,
+      "raw_actions_emitted": 259,
+      "actions": 187,
+      "resolved_owners": 95,
+      "resolved_owner_pct": 50.8,
+      "ref_actions_total": 85,
+      "ref_action_hit": 39,
+      "ref_action_recall_pct": 45.9,
+      "ref_action_hit_2word": 36,
+      "ref_action_recall_2word_pct": 42.4,
+      "clean_action_hit": 28,
+      "cand_action_precision_pct": 22.5,
+      "zero_action_on_actionable_mtgs": 0,
+      "zero_action_causes": {
+        "model_emitted_empty": 0,
+        "validator_rejected_all": 0,
+        "meeting_failed": 0
+      },
+      "decisions": 86,
+      "decision_meetings_hit": "12/12",
+      "ref_decisions_total": 40,
+      "decision_seg_overlap_hit": "17/40",
+      "decision_seg_overlap_pct": 42.5,
+      "decisions_matched_cand": 16,
+      "decisions_unmatched": 70,
+      "decisions_in_zero_dec_mtgs": 22,
+      "rejections": 74,
+      "rejection_breakdown": {
+        "unsupported_commitment": 41,
+        "ambiguous_ownership_evidence": 13,
+        "ownership_quote_not_found": 11,
+        "conversation_management": 1,
+        "distant_action_context": 3,
+        "missing_ownership_evidence": 4,
+        "speaker_reference": 1
+      },
+      "mean_summary_chars": 5347.3,
+      "non_en_script_issue_mtgs": 0,
+      "median_seconds": 78.48,
+      "by_ref_type": {
+        "none": "5/17",
+        "other": "11/21",
+        "unresolved": "15/36",
+        "user": "8/11"
+      },
+      "by_lang": {
+        "en": "39/85"
+      },
+      "by_ref_tier": {
+        "mixed_flash_or_unknown": "39/85"
+      },
+      "proxy": {
+        "requests": 90,
+        "status_counts": {
+          "200": 90
+        },
+        "finish_counts": {
+          "stop": 90
+        },
+        "requests_with_reasoning": 0,
+        "think_tag_leaks_in_content": 0,
+        "raw_zero_action_schema_calls": 9,
+        "raw_nonzero_action_schema_calls": 81,
+        "median_decode_tok_s": 38.13,
+        "median_prefill_tok_s": 1370.02
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "thinking_off": {
+    "single_passed": 18,
+    "single_total": 20,
+    "en_passed": "8/10",
+    "sr_latn_passed": "5/5",
+    "sr_cyr_passed": "5/5",
+    "tag_leaks": 0,
+    "script_failures": 0,
+    "agent_passed_native": 4,
+    "agent_total": 4,
+    "median_single_seconds": 0.948
+  },
+  "thinking_on": {
+    "single_passed": 15,
+    "single_total": 20,
+    "en_passed": "6/10",
+    "sr_latn_passed": "5/5",
+    "sr_cyr_passed": "4/5",
+    "tag_leaks": 1,
+    "script_failures": 1,
+    "agent_passed_native": 4,
+    "agent_total": 4,
+    "median_single_seconds": 3.695
+  }
+}

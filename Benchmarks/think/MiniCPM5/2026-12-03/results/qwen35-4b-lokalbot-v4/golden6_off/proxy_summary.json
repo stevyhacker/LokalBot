@@ -1,0 +1,15 @@
+{
+  "requests": 6,
+  "status_counts": {
+    "200": 6
+  },
+  "finish_counts": {
+    "stop": 6
+  },
+  "requests_with_reasoning": 0,
+  "think_tag_leaks_in_content": 0,
+  "raw_zero_action_schema_calls": 0,
+  "raw_nonzero_action_schema_calls": 6,
+  "median_decode_tok_s": 39.35,
+  "median_prefill_tok_s": 967.47
+}

@@ -1,0 +1,41 @@
+{
+  "version": 2,
+  "attemptId": "8201da43-dc31-49ad-a974-6752a0f5b6b1",
+  "startedAt": "2026-12-03T18:54:56.141258+00:00",
+  "model": "server|http://127.0.0.1:53180/v1|qwen3.5-4b-lokalbot-v4|LlamaServer",
+  "transcriptRevision": "bd6f1e42e6604a66ab776215345d592f0fbe27b1e284bd3b05440ffe7c01bf20",
+  "plannedParts": 1,
+  "mayReason": false,
+  "outcome": "complete",
+  "elapsedSeconds": 35.682,
+  "requests": 1,
+  "reservedInputTokens": 2938,
+  "accountedOutputTokens": 680,
+  "calls": [
+    {
+      "stage": "extract-1",
+      "outcome": "ok",
+      "wallSeconds": 19.55,
+      "inputTokens": 1418,
+      "outputTokens": 680,
+      "truncated": false,
+      "contentChars": 2444
+    }
+  ],
+  "validations": [
+    {
+      "stage": "extract-1",
+      "completeEnvelope": true,
+      "hasMore": false,
+      "truncated": false,
+      "rawNotes": 8,
+      "rawActions": 5,
+      "rawDecisions": 1,
+      "notes": 8,
+      "actions": 5,
+      "decisions": 1,
+      "openQuestions": 2,
+      "rejections": {}
+    }
+  ]
+}

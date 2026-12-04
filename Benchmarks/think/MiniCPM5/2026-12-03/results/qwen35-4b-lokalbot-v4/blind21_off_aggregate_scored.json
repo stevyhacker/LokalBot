@@ -1,0 +1,72 @@
+{
+  "completed": "21/21",
+  "requests": 90,
+  "repairs": 30,
+  "truncated_calls": 0,
+  "raw_notes_emitted": 639,
+  "raw_actions_emitted": 259,
+  "actions": 187,
+  "resolved_owners": 95,
+  "resolved_owner_pct": 50.8,
+  "ref_actions_total": 85,
+  "ref_action_hit": 39,
+  "ref_action_recall_pct": 45.9,
+  "ref_action_hit_2word": 36,
+  "ref_action_recall_2word_pct": 42.4,
+  "clean_action_hit": 28,
+  "cand_action_precision_pct": 22.5,
+  "zero_action_on_actionable_mtgs": 0,
+  "zero_action_causes": {
+    "model_emitted_empty": 0,
+    "validator_rejected_all": 0,
+    "meeting_failed": 0
+  },
+  "decisions": 86,
+  "decision_meetings_hit": "12/12",
+  "ref_decisions_total": 40,
+  "decision_seg_overlap_hit": "17/40",
+  "decision_seg_overlap_pct": 42.5,
+  "decisions_matched_cand": 16,
+  "decisions_unmatched": 70,
+  "decisions_in_zero_dec_mtgs": 22,
+  "rejections": 74,
+  "rejection_breakdown": {
+    "unsupported_commitment": 41,
+    "ambiguous_ownership_evidence": 13,
+    "ownership_quote_not_found": 11,
+    "conversation_management": 1,
+    "distant_action_context": 3,
+    "missing_ownership_evidence": 4,
+    "speaker_reference": 1
+  },
+  "mean_summary_chars": 5347.3,
+  "non_en_script_issue_mtgs": 0,
+  "median_seconds": 78.48,
+  "by_ref_type": {
+    "none": "5/17",
+    "other": "11/21",
+    "unresolved": "15/36",
+    "user": "8/11"
+  },
+  "by_lang": {
+    "en": "39/85"
+  },
+  "by_ref_tier": {
+    "mixed_flash_or_unknown": "39/85"
+  },
+  "proxy": {
+    "requests": 90,
+    "status_counts": {
+      "200": 90
+    },
+    "finish_counts": {
+      "stop": 90
+    },
+    "requests_with_reasoning": 0,
+    "think_tag_leaks_in_content": 0,
+    "raw_zero_action_schema_calls": 9,
+    "raw_nonzero_action_schema_calls": 81,
+    "median_decode_tok_s": 38.13,
+    "median_prefill_tok_s": 1370.02
+  }
+}

@@ -24,7 +24,9 @@ use crate::error::AiError;
 use crate::think::{ChatRequest, TaskReasoning, ThinkClient};
 use crate::{json as model_json, language, prompts, sanitize};
 
-use budget::{AllowanceGrant, Budget, Limits};
+use std::time::Instant;
+
+use budget::{AllowanceGrant, Budget, CallTelemetry, Limits, ValidationTelemetry};
 use evidence::{Claim, Evidence, Record, Rejection, Unit, Validated};
 use view::View;
 
@@ -47,6 +49,7 @@ pub struct Incomplete {
 #[derive(Clone, Default)]
 pub struct NotesOptions {
     pub checkpoint_dir: Option<PathBuf>,
+    pub metrics_dir: Option<PathBuf>,
     pub retrying_stopped_parts: bool,
     pub cancel: Option<Arc<AtomicBool>>,
     pub screen_titles: Vec<String>,
@@ -185,6 +188,7 @@ pub fn generate_meeting_notes_with(
         .collect();
     budget.record_plan(chunks.len(), scales.iter().sum());
     let revision = view::evidence_revision(transcript);
+    budget.record_metadata(think.checkpoint_identity(), revision.clone());
     let fingerprint = {
         let mut parts = vec![
             "notes-v1".to_string(),
@@ -253,6 +257,15 @@ pub fn generate_meeting_notes_with(
             })
             .collect()
     };
+    let metrics_target = options
+        .metrics_dir
+        .as_ref()
+        .or(options.checkpoint_dir.as_ref());
+    let save_metrics = |outcome: &str| {
+        if let Some(dir) = metrics_target {
+            budget.lock().save_metrics(dir, outcome);
+        }
+    };
     let extraction_error = match run_phase(
         &extraction_indices,
         extraction_concurrency,
@@ -294,7 +307,12 @@ pub fn generate_meeting_notes_with(
     ) {
         Ok(()) => None,
         Err(err) => {
-            if crate::error::is_cancelled(&err) || err.is::<budget::Exhausted>() {
+            if crate::error::is_cancelled(&err) {
+                save_metrics("cancelled");
+                return Err(err);
+            }
+            if err.is::<budget::Exhausted>() {
+                save_metrics("exhausted");
                 return Err(err);
             }
             Some(err)
@@ -347,16 +365,31 @@ pub fn generate_meeting_notes_with(
     );
     match (extraction_error, repair_result) {
         (Some(_), Err(repair_err)) if crate::error::is_cancelled(&repair_err) => {
+            save_metrics("cancelled");
             return Err(repair_err);
         }
-        (Some(extract_err), _) => return Err(extract_err),
-        (None, Err(repair_err)) => return Err(repair_err),
+        (Some(extract_err), _) => {
+            save_metrics("failed");
+            return Err(extract_err);
+        }
+        (None, Err(repair_err)) => {
+            let outcome = if crate::error::is_cancelled(&repair_err) {
+                "cancelled"
+            } else if repair_err.is::<budget::Exhausted>() {
+                "exhausted"
+            } else {
+                "failed"
+            };
+            save_metrics(outcome);
+            return Err(repair_err);
+        }
         (None, Ok(())) => {}
     }
 
     let checkpoint = checkpoint.into_inner();
     let completed = checkpoint.parts.values().filter(|p| p.complete).count();
     if completed != chunks.len() {
+        save_metrics("incomplete");
         return Err(Incomplete {
             completed,
             total: chunks.len(),
@@ -372,6 +405,7 @@ pub fn generate_meeting_notes_with(
         think,
     );
     let claims_value = json!({"version": 1, "transcriptRevision": revision, "claims": claims});
+    save_metrics("complete");
     progress("Notes ready");
     Ok(MeetingNotes {
         summary_markdown: format!("{header}{body}"),
@@ -828,6 +862,71 @@ impl BudgetRef<'_> {
             Self::Shared(budget) => budget.lock().finish(reserved, actual),
         }
     }
+
+    fn record_call(&mut self, call: CallTelemetry) {
+        match self {
+            #[cfg(test)]
+            Self::Exclusive(budget) => budget.record_call(call),
+            Self::Shared(budget) => budget.lock().record_call(call),
+        }
+    }
+}
+
+fn raw_envelope_counts(raw: &str) -> (usize, usize, usize) {
+    let Some(obj) =
+        model_json::extract_json_object(raw).and_then(|s| serde_json::from_str::<Value>(s).ok())
+    else {
+        return (0, 0, 0);
+    };
+    let notes = obj
+        .get("notes")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let actions = obj
+        .get("actions")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let decisions = obj
+        .get("notes")
+        .and_then(Value::as_array)
+        .map_or(0, |items| {
+            items
+                .iter()
+                .filter(|item| {
+                    item.get("section")
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| s.eq_ignore_ascii_case("decisions"))
+                })
+                .count()
+        });
+    (notes, actions, decisions)
+}
+
+fn build_validation_telemetry(
+    stage: &str,
+    raw: &str,
+    validated: &Validated,
+    truncated: bool,
+) -> ValidationTelemetry {
+    let (raw_notes, raw_actions, raw_decisions) = raw_envelope_counts(raw);
+    let mut rejections = BTreeMap::new();
+    for rej in &validated.rejected {
+        *rejections.entry(rej.reason.clone()).or_insert(0) += 1;
+    }
+    ValidationTelemetry {
+        stage: stage.to_string(),
+        complete_envelope: validated.complete,
+        has_more: validated.has_more,
+        truncated,
+        raw_notes,
+        raw_actions,
+        raw_decisions,
+        notes: validated.claims.len(),
+        actions: validated.outcomes.action_items.len(),
+        decisions: validated.outcomes.decision_records.len(),
+        open_questions: validated.outcomes.open_questions.len(),
+        rejections,
+    }
 }
 
 #[cfg(test)]
@@ -905,10 +1004,20 @@ fn request_with_budget(
         reserved,
     )?;
     let single_attempt = request.clone().keep_truncated();
+    let call_started = Instant::now();
     let mut completion = match think.complete_full(&single_attempt) {
         Ok(completion) => completion,
         Err(err) => {
             budget.finish(reserved, None);
+            budget.record_call(CallTelemetry {
+                stage: stage.to_string(),
+                outcome: "error".into(),
+                wall_seconds: (call_started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
+                input_tokens: None,
+                output_tokens: None,
+                truncated: false,
+                content_chars: 0,
+            });
             return Err(err);
         }
     };
@@ -916,6 +1025,19 @@ fn request_with_budget(
         reserved,
         completion.usage.as_ref().and_then(|u| u.completion_tokens),
     );
+    budget.record_call(CallTelemetry {
+        stage: stage.to_string(),
+        outcome: if completion.truncated {
+            "truncated".into()
+        } else {
+            "ok".into()
+        },
+        wall_seconds: (call_started.elapsed().as_secs_f64() * 1000.0).round() / 1000.0,
+        input_tokens: completion.usage.as_ref().and_then(|u| u.prompt_tokens),
+        output_tokens: completion.usage.as_ref().and_then(|u| u.completion_tokens),
+        truncated: completion.truncated,
+        content_chars: completion.text.len(),
+    });
     if think.falls_back(&request, &completion) {
         let retry_reserved = u64::from(tokens);
         if budget
@@ -923,20 +1045,55 @@ fn request_with_budget(
             .is_ok()
         {
             log::info!("notes {stage}: reply was all reasoning, retrying once with reasoning off");
+            let retry_started = Instant::now();
             match think.complete_full(&single_attempt.reasoning(TaskReasoning::Off)) {
                 Ok(retry) => {
                     budget.finish(
                         retry_reserved,
                         retry.usage.as_ref().and_then(|u| u.completion_tokens),
                     );
+                    budget.record_call(CallTelemetry {
+                        stage: format!("{stage}-reasoning-off-retry"),
+                        outcome: if retry.truncated {
+                            "truncated".into()
+                        } else {
+                            "ok".into()
+                        },
+                        wall_seconds: (retry_started.elapsed().as_secs_f64() * 1000.0).round()
+                            / 1000.0,
+                        input_tokens: retry.usage.as_ref().and_then(|u| u.prompt_tokens),
+                        output_tokens: retry.usage.as_ref().and_then(|u| u.completion_tokens),
+                        truncated: retry.truncated,
+                        content_chars: retry.text.len(),
+                    });
                     completion = retry;
                 }
                 Err(err) if crate::error::is_cancelled(&err) => {
                     budget.finish(retry_reserved, None);
+                    budget.record_call(CallTelemetry {
+                        stage: format!("{stage}-reasoning-off-retry"),
+                        outcome: "cancelled".into(),
+                        wall_seconds: (retry_started.elapsed().as_secs_f64() * 1000.0).round()
+                            / 1000.0,
+                        input_tokens: None,
+                        output_tokens: None,
+                        truncated: false,
+                        content_chars: 0,
+                    });
                     return Err(err);
                 }
                 Err(err) => {
                     budget.finish(retry_reserved, None);
+                    budget.record_call(CallTelemetry {
+                        stage: format!("{stage}-reasoning-off-retry"),
+                        outcome: "error".into(),
+                        wall_seconds: (retry_started.elapsed().as_secs_f64() * 1000.0).round()
+                            / 1000.0,
+                        input_tokens: None,
+                        output_tokens: None,
+                        truncated: false,
+                        content_chars: 0,
+                    });
                     log::warn!(
                         "notes {stage}: reasoning-off retry failed, keeping initial truncated reply: {err}"
                     );
@@ -1497,6 +1654,9 @@ fn extract_part(
             maximum_notes,
             maximum_actions,
         );
+        budget.lock().record_validation(build_validation_telemetry(
+            &stage, &raw, &validated, truncated,
+        ));
         let previous_count = recovery.records.len();
         accept(&mut part, &mut recovery, &validated);
         if part.claims.is_empty() && part.outcomes.is_empty() && word_count > 500 {
@@ -1679,6 +1839,9 @@ fn repair_part(
             let fixed =
                 job.evidence
                     .validate(&raw, &repair_units, job.template, note_limit, action_limit);
+            budget
+                .lock()
+                .record_validation(build_validation_telemetry(&stage, &raw, &fixed, truncated));
             let repair_sources: HashSet<&str> =
                 repair_units.iter().map(|u| u.source.as_str()).collect();
             if fixed.rejected.iter().any(|r| {

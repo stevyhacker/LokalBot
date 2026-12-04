@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 4,
+  "transcriptRevision": "16c4c46b878ab5635c16ad232ac5ade14518828b37b1317656e50a15be3d92ff",
+  "actionItems": [
+    {
+      "id": "0d43018ba4d66d35",
+      "schemaVersion": 4,
+      "text": "Verify the public installer after upload, including signing and notarization.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "FEABA0B2-C90F-46C5-9378-435873B55009",
+          "segmentID": "segment-0000-0000010000-0000015000",
+          "start": 10.0,
+          "end": 15.0,
+          "speaker": "me",
+          "excerpt": "I will send the release checklist to Ana by Tuesday."
+        },
+        {
+          "meetingID": "FEABA0B2-C90F-46C5-9378-435873B55009",
+          "segmentID": "segment-0002-0000045000-0000050000",
+          "start": 45.0,
+          "end": 50.0,
+          "speaker": "me",
+          "excerpt": "I will verify the public installer after the upload, including signing and notarization."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "I will send the release checklist to Ana by Tuesday."
+      }
+    },
+    {
+      "id": "9df83779f5352167",
+      "schemaVersion": 4,
+      "text": "Reproduce the steady-speech preview issue tomorrow.",
+      "owner": "Me",
+      "isForUser": true,
+      "importance": 3,
+      "citations": [
+        {
+          "meetingID": "FEABA0B2-C90F-46C5-9378-435873B55009",
+          "segmentID": "segment-0007-0000148000-0000153000",
+          "start": 148.0,
+          "end": 153.0,
+          "speaker": "me",
+          "excerpt": "Agreed. I will collect them. Also, I will reproduce the steady-speech preview issue tomorrow."
+        }
+      ],
+      "attribution": {
+        "resolution": "user",
+        "speakerID": "me",
+        "basis": "commitment",
+        "quote": "Also, I will reproduce the steady-speech preview issue tomorrow."
+      }
+    },
+    {
+      "id": "976ed5a6c51c79b1",
+      "schemaVersion": 4,
+      "text": "Collect the three tester hardware reports by Friday.",
+      "isForUser": false,
+      "importance": 4,
+      "citations": [
+        {
+          "meetingID": "FEABA0B2-C90F-46C5-9378-435873B55009",
+          "segmentID": "segment-0006-0000124000-0000129000",
+          "start": 124.0,
+          "end": 129.0,
+          "speaker": "them 1",
+          "excerpt": "Please collect the three tester hardware reports by Friday, Me."
+        }
+      ],
+      "attribution": {
+        "resolution": "unresolved",
+        "speakerID": "me",
+        "basis": "unclear",
+        "rejectionReason": "ambiguousName"
+      }
+    },
+    {
+      "id": "75e80b01f2f55a1e",
+      "schemaVersion": 4,
+      "text": "Update the migration calendar today.",
+      "owner": "Ana",
+      "isForUser": false,
+      "importance": 2,
+      "citations": [
+        {
+          "meetingID": "FEABA0B2-C90F-46C5-9378-435873B55009",
+          "segmentID": "segment-0009-0000191000-0000196000",
+          "start": 191.0,
+          "end": 196.0,
+          "speaker": "them 1",
+          "excerpt": "I will update the migration calendar today. Pricing is still undecided; 19 euros is only a suggestion."
+        }
+      ],
+      "attribution": {
+        "resolution": "other",
+        "speakerID": "them 1",
+        "basis": "commitment",
+        "quote": "I will update the migration calendar today."
+      }
+    }
+  ],
+  "decisionRecords": [
+    {
+      "id": "fa018cabd4ff2dc1",
+      "schemaVersion": 4,
+      "text": "Monday migration is canceled. Wednesday at 21:00 UTC is the agreed new time.",
+      "citations": [
+        {
+          "meetingID": "FEABA0B2-C90F-46C5-9378-435873B55009",
+          "segmentID": "segment-0001-0000028000-0000033000",
+          "start": 28.0,
+          "end": 33.0,
+          "speaker": "them 1",
+          "excerpt": "Monday's migration is canceled. We agreed on Wednesday at 21:00 UTC instead."
+        }
+      ],
+      "attribution": {
+        "speakerID": "them 1",
+        "speakerLabel": "Ana",
+        "identity": "other",
+        "quote": "Monday's migration is canceled. We agreed on Wednesday at 21:00 UTC instead."
+      }
+    }
+  ],
+  "openQuestions": [
+    "Ana: Pricing remains undecided; 19 euros is only a suggestion pending final confirmation."
+  ]
+}
