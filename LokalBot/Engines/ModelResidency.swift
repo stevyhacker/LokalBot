@@ -169,13 +169,37 @@ final class ModelResidency: ObservableObject {
         }
     }
 
-    private static func saturatingAdd(_ lhs: Int64, _ rhs: Int64) -> Int64 {
+    private nonisolated static func saturatingAdd(_ lhs: Int64, _ rhs: Int64) -> Int64 {
         let result = lhs.addingReportingOverflow(rhs)
         return result.overflow ? .max : result.partialValue
     }
 
     nonisolated static func weightBytes(at url: URL) -> Int64 {
-        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64) ?? 0
+        let name = url.lastPathComponent
+        if let entry = ModelCatalog.entries.first(where: { $0.fileName == name }),
+           let residentGB = entry.residentSizeGB, residentGB.isFinite, residentGB > 0 {
+            return Int64(residentGB * 1_000_000_000)
+        }
+        if let splitTotal = splitGGUFWeightBytes(at: url) {
+            return splitTotal
+        }
+        return ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64) ?? 0
+    }
+
+    private nonisolated static func splitGGUFWeightBytes(at url: URL) -> Int64? {
+        let name = url.lastPathComponent
+        guard let match = name.wholeMatch(of: /^(.+)-(\d{5})-of-(\d{5})\.gguf$/),
+              let total = Int(match.3), total > 1 else { return nil }
+        let prefix = String(match.1)
+        let folder = url.deletingLastPathComponent()
+        var sum: Int64 = 0
+        for index in 1...total {
+            let shardName = String(format: "%@-%05d-of-%05d.gguf", prefix, index, total)
+            let shardURL = folder.appendingPathComponent(shardName)
+            let bytes = ((try? FileManager.default.attributesOfItem(atPath: shardURL.path)[.size]) as? Int64) ?? 0
+            sum = saturatingAdd(sum, bytes)
+        }
+        return sum > 0 ? sum : nil
     }
 }
 

@@ -186,7 +186,7 @@ fn download_from(
     Ok(())
 }
 
-fn stashed_bytes(part: &Path, size: u64) -> u64 {
+pub(crate) fn stashed_bytes(part: &Path, size: u64) -> u64 {
     let Ok(metadata) = fs::metadata(part) else {
         return 0;
     };
@@ -223,7 +223,7 @@ fn is_pinned_hugging_face(url: &str) -> bool {
         .is_some_and(|rev| rev.len() == 40 && rev.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-fn installed(dest: &Path, size: u64, sha256: &str) -> bool {
+pub(crate) fn installed(dest: &Path, size: u64, sha256: &str) -> bool {
     fs::metadata(dest).is_ok_and(|m| m.len() == size)
         && read_sidecar(dest).is_some_and(|digest| digest.eq_ignore_ascii_case(sha256))
 }
@@ -677,7 +677,7 @@ pub fn write_sidecar(path: &Path, digest: &str) -> Result<()> {
     .with_context(|| format!("recording the digest of {}", path.display()))
 }
 
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path
         .file_name()
         .map(|n| n.to_os_string())
@@ -697,7 +697,7 @@ fn is_gguf_name(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
 }
 
-fn gigabytes(bytes: u64) -> String {
+pub(crate) fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }
 

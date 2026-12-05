@@ -8,7 +8,7 @@ final class ModelCatalogTests: XCTestCase {
     }
 
     func testCatalogFileNamesAreUnique() {
-        let names = ModelCatalog.entries.map(\.fileName)
+        let names = ModelCatalog.entries.flatMap(\.files).map(\.fileName)
         XCTAssertEqual(names.count, Set(names).count)
     }
 
@@ -34,11 +34,15 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(previousV4.fileName, "Gemma-4-E2B-LokalBot-v4-i1-Q6_K.gguf")
         XCTAssertEqual(previousV4.sizeBytes, 3_845_323_008)
         XCTAssertEqual(previousV4.sha256, "ea8c01dd28abaae0a6664eb9c1324f6bf6cd0ffef99dace496510f7cceb40581")
-        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: []).contains(previousV4))
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).contains(previousV4))
+        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: [previousV4.id]).contains(previousV4))
+        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: [], keeping: previousV4.id).contains(previousV4))
         XCTAssertFalse(ModelCatalog.mainLLMEntries(custom: []).contains(previousV4))
         let stock = try XCTUnwrap(ModelCatalog.entry(id: ModelCatalog.previousQualityCotypingID))
         XCTAssertEqual(stock.fileName, "gemma-4-E2B.i1-Q6_K.gguf")
-        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: []).contains(stock))
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).contains(stock))
+        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: [stock.id]).contains(stock))
+        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: [], keeping: stock.id).contains(stock))
         XCTAssertFalse(ModelCatalog.mainLLMEntries(custom: []).contains(stock))
         XCTAssertEqual(AppSettings().cotypingBuiltInModelID, entry.id)
         XCTAssertEqual(ModelCatalog.recommendedCotypingID, entry.id)
@@ -261,17 +265,31 @@ final class ModelCatalogTests: XCTestCase {
 
     func testCatalogDownloadsAreImmutableAndIntegrityPinned() throws {
         for entry in ModelCatalog.entries {
-            XCTAssertFalse(entry.url.contains("/resolve/main/"),
-                           "\(entry.id) must pin an immutable Hugging Face revision")
-            let digest = try XCTUnwrap(entry.sha256, "\(entry.id) needs a SHA-256 digest")
-            XCTAssertNotNil(digest.range(of: #"^[0-9a-f]{64}$"#,
-                                         options: .regularExpression),
-                            "\(entry.id) has an invalid SHA-256 digest")
+            for file in entry.files {
+                XCTAssertFalse(file.url.contains("/resolve/main/"),
+                               "\(entry.id)/\(file.fileName) must pin an immutable Hugging Face revision")
+                let digest = try XCTUnwrap(file.sha256, "\(entry.id)/\(file.fileName) needs a SHA-256 digest")
+                XCTAssertNotNil(digest.range(of: #"^[0-9a-f]{64}$"#,
+                                             options: .regularExpression),
+                                "\(entry.id)/\(file.fileName) has an invalid SHA-256 digest")
+            }
+            if let projector = entry.visionProjector {
+                XCTAssertFalse(projector.url.contains("/resolve/main/"),
+                               "\(entry.id) projector must pin an immutable revision")
+                XCTAssertNotNil(projector.sha256.range(of: #"^[0-9a-f]{64}$"#,
+                                                       options: .regularExpression),
+                                "\(entry.id) projector has an invalid SHA-256 digest")
+            }
         }
     }
 
     func testKeystrokeScaleEntriesOmitHeavyAndLegacyModels() {
         let ids = ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id)
+        XCTAssertEqual(ids, [
+            ModelCatalog.recommendedCotypingID,
+            ModelCatalog.lightweightCotypingID,
+        ])
+        XCTAssertFalse(ids.contains("qwen4-35b-a3b"))
         XCTAssertFalse(ids.contains("qwen3.6-35b-a3b"), "17 GB models are not keystroke-scale")
         XCTAssertFalse(ids.contains("qwen3.6-27b"))
         XCTAssertFalse(ids.contains("gemma4-12b"))
@@ -280,9 +298,122 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertFalse(ids.contains("granite-4.1-3b"), "Main LLM experiments are not for cotyping")
         XCTAssertFalse(ids.contains("ministral-3-3b-instruct-2512"),
                        "Main LLM experiments are not for cotyping")
-        XCTAssertTrue(ids.contains(ModelCatalog.recommendedCotypingID))
-        XCTAssertTrue(ids.contains("qwen3.5-2b"))
-        XCTAssertTrue(ids.contains("lfm2.5-1.2b-instruct"))
+        XCTAssertFalse(ids.contains("qwen3.5-2b"), "legacy models stay hidden until downloaded or selected")
+        XCTAssertFalse(ids.contains("qwen3.5-0.8b"))
+        XCTAssertFalse(ids.contains("qwen3.5-4b"))
+        XCTAssertFalse(ids.contains("lfm2.5-8b-a1b"))
+    }
+
+    func testSuggestedListsPreserveCuratedOrderAndRevealDownloadedLegacyByRole() {
+        XCTAssertEqual(ModelCatalog.mainLLMEntries(custom: []).map(\.id), [
+            "qwen3.5-4b-lokalbot-v4",
+            "qwen3.5-0.8b",
+            "gemma4-12b",
+            "qwen4-35b-a3b",
+            "inkling-2-mini",
+        ])
+        XCTAssertEqual(ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id), [
+            "gemma4-e2b-lokalbot-v4-q5",
+            "lfm2.5-1.2b-instruct",
+        ])
+
+        XCTAssertTrue(ModelCatalog.mainLLMEntries(custom: [], downloadedIDs: ["qwen3.6-35b-a3b"])
+            .map(\.id).contains("qwen3.6-35b-a3b"))
+        XCTAssertTrue(ModelCatalog.mainLLMEntries(custom: [], keeping: ["qwen3.6-27b"])
+            .map(\.id).contains("qwen3.6-27b"))
+        XCTAssertFalse(ModelCatalog.mainLLMEntries(custom: [], downloadedIDs: ["gemma4-e4b-q5-xl", "lfm2.5-1.2b-instruct"])
+            .map(\.id).contains("gemma4-e4b-q5-xl"))
+        XCTAssertFalse(ModelCatalog.mainLLMEntries(custom: [], downloadedIDs: ["lfm2.5-1.2b-instruct"])
+            .map(\.id).contains("lfm2.5-1.2b-instruct"))
+
+        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["gemma4-e4b-q5-xl"])
+            .map(\.id).contains("gemma4-e4b-q5-xl"))
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["qwen3.5-4b", "qwen3.5-0.8b", "lfm2.5-8b-a1b"])
+            .map(\.id).contains("qwen3.5-4b"))
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["qwen3.5-0.8b"])
+            .map(\.id).contains("qwen3.5-0.8b"))
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["lfm2.5-8b-a1b"])
+            .map(\.id).contains("lfm2.5-8b-a1b"))
+
+        XCTAssertTrue(ModelCatalog.mainLLMEntries(custom: [], downloadedIDs: ["qwen3.5-2b"])
+            .map(\.id).contains("qwen3.5-2b"))
+        XCTAssertTrue(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["qwen3.5-2b"])
+            .map(\.id).contains("qwen3.5-2b"))
+    }
+
+    func testQwen4IsRecommendedMultiShardModelWithLazyPLEResidency() throws {
+        XCTAssertEqual(ModelCatalog.recommendedSummarizationID, "qwen4-35b-a3b")
+        let entry = try XCTUnwrap(ModelCatalog.entry(id: "qwen4-35b-a3b"))
+        XCTAssertEqual(entry.displayName, "Qwen4 35B-A3B")
+        XCTAssertEqual(entry.files.count, 3)
+        XCTAssertEqual(entry.sizeBytes, 32_897_838_496)
+        XCTAssertEqual(entry.primaryFileSizeBytes, 10_948_032)
+        XCTAssertEqual(entry.files.compactMap(\.sizeBytes).reduce(0, +), 32_897_838_496)
+        XCTAssertEqual(entry.residentSizeGB, 18.0)
+        XCTAssertEqual(entry.memorySizeGB, 18.0)
+        XCTAssertFalse(entry.isLegacy)
+
+        let projector = try XCTUnwrap(entry.visionProjector)
+        XCTAssertEqual(projector.fileName, "mmproj-Qwen4-35B-A3B-Q8_0.gguf")
+        XCTAssertEqual(projector.sizeBytes, 614_194_208)
+
+        let overrides = MainLLMRuntimePolicy.requestOverrides(for: entry.id)
+        XCTAssertEqual(overrides["min_p"] as? Double, 0.0)
+        XCTAssertEqual(overrides["top_k"] as? Int, 20)
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qwen4-shards-\(UUID().uuidString)", isDirectory: true)
+        let storage = StorageManager(rootURL: root)
+        let models = root.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertNil(ModelCatalog.localURL(for: entry, storage: storage))
+        for file in entry.files.prefix(2) {
+            try Data("GGUFxxxx".utf8).write(to: models.appendingPathComponent(file.fileName))
+        }
+        XCTAssertNil(ModelCatalog.localURL(for: entry, storage: storage))
+        try Data("GGUFxxxx".utf8).write(to: models.appendingPathComponent(entry.files[2].fileName))
+        XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage)?.lastPathComponent, entry.fileName)
+    }
+
+    func testSuggestedTranscriptionChoicesKeepOnlyCuratedFiveByDefault() {
+        let suggested = TranscriptionModelChoice.allCases.filter { !$0.isLegacy && !$0.isRemote }
+        XCTAssertEqual(suggested, [
+            .qwenASR17BLokalBotV3,
+            .qwenASR06BLokalBotV1,
+            .parakeetUltra,
+            .whisperLarge,
+            .appleSpeech,
+        ])
+        for legacy: TranscriptionModelChoice in [
+            .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2,
+            .graniteSpeech5, .graniteSpeech, .senseVoice, .gigaamRussian,
+            .funASRNano, .cohere,
+        ] {
+            XCTAssertTrue(legacy.isLegacy, legacy.rawValue)
+        }
+    }
+
+    func testCustomEntryDecodesLegacyJSONWithoutOptionalFields() throws {
+        let payload = """
+        {
+          "id": "hf:org/repo/model.gguf",
+          "displayName": "Custom Model",
+          "fileName": "model.gguf",
+          "url": "https://huggingface.co/org/repo/resolve/0123456789abcdef0123456789abcdef01234567/model.gguf",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sizeBytes": 12345,
+          "sizeGB": 1.23,
+          "blurb": "Custom",
+          "disablesThinking": false
+        }
+        """
+        let decoded = try JSONDecoder().decode(ModelCatalog.Entry.self, from: Data(payload.utf8))
+        XCTAssertTrue(decoded.additionalFiles.isEmpty)
+        XCTAssertFalse(decoded.isLegacy)
+        XCTAssertNil(decoded.residentSizeGB)
+        XCTAssertEqual(decoded.memorySizeGB, 1.23)
     }
 
     func testKeystrokeScaleEntriesKeepTheActiveSelection() {

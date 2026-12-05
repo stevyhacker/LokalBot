@@ -688,6 +688,7 @@ fn the_level_file_says_whether_the_template_takes_an_effort() {
         file["effortTemplate"].as_bool().unwrap()
     };
     assert!(effort_template("inkling-2-mini"));
+    assert!(!effort_template("qwen4-35b-a3b"));
     assert!(!effort_template("qwen3.6-35b-a3b"));
 }
 

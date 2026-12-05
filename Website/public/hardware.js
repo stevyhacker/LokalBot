@@ -45,19 +45,6 @@
         note: 'Fastest multilingual option on Apple Neural Engine and CPU; auto language detection.'
       },
       {
-        id: 'parakeet-v2',
-        name: 'Parakeet TDT 0.6B v2',
-        format: 'Core ML / sherpa-onnx',
-        platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 0.46, windows: 0.48, linux: 0.48 },
-        activeGb: { mac: 0.75, windows: 0.78, linux: 0.78 },
-        minRamGb: 8,
-        tier: 'lightweight',
-        metric: 'English-only · fast ANE',
-        benchHash: 'stt-small-engines',
-        note: 'Smallest English-only transcription option with strong recall and word timings.'
-      },
-      {
         id: 'whisper-turbo',
         name: 'Whisper large-v3 turbo',
         format: 'Core ML / sherpa-onnx',
@@ -115,20 +102,6 @@
         note: 'Compact built-in fallback for 8 GB Macs and lightweight laptops.'
       },
       {
-        id: 'qwen3.5-2b',
-        name: 'Qwen3.5 2B',
-        format: 'GGUF Q4_K_M',
-        platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 1.28, windows: 1.28, linux: 1.28 },
-        activeGb: { mac: 2.80, windows: 2.80, linux: 2.80 },
-        fullKvGb: 4.28,
-        minRamGb: 8,
-        tier: 'lightweight',
-        metric: '1.28 GB weights · multilingual',
-        benchHash: 'summaries-mac-extraction',
-        note: 'Compact multilingual option that leaves generous headroom on 8-16 GB machines.'
-      },
-      {
         id: 'qwen3.5-4b',
         name: 'Qwen3.5 4B (LokalBot v4)',
         format: 'GGUF Q4_K_M (32K ctx)',
@@ -141,20 +114,6 @@
         metric: '118/120 memory · 1.78x faster · 6/6 tools',
         benchHash: 'summaries-lokalbot-v4',
         note: 'v0.14.0 Apache-2.0 fine-tuned default Think model. 60.6% fewer validator rejections, 45% Blind21 decisions, 6/6 native tool calls.'
-      },
-      {
-        id: 'lfm2.5-8b-a1b',
-        name: 'LFM2.5 8B-A1B (MoE)',
-        format: 'GGUF Q4_K_M (32K ctx)',
-        platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 5.16, windows: 5.16, linux: 5.16 },
-        activeGb: { mac: 8.16, windows: 8.16, linux: 8.16 },
-        fullKvGb: 8.16,
-        minRamGb: 16,
-        tier: 'balanced',
-        metric: '~1B active MoE · fast summaries',
-        benchHash: 'summaries-mac-extraction',
-        note: 'Sparse MoE option for fast long-meeting summaries on 16-24 GB machines.'
       },
       {
         id: 'gemma4-12b',
@@ -171,32 +130,32 @@
         note: 'Stronger 12B dense option for 24 GB Macs and 12-16 GB VRAM GPUs.'
       },
       {
-        id: 'qwen3.6-27b',
-        name: 'Qwen3.6 27B',
-        format: 'GGUF Q4_K_M (32K ctx)',
+        id: 'inkling-2-mini',
+        name: 'Inkling 2 Mini',
+        format: 'GGUF IQ4_NL (32K ctx)',
         platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 16.82, windows: 16.82, linux: 16.82 },
-        activeGb: { mac: 19.82, windows: 19.82, linux: 19.82 },
-        fullKvGb: 19.82,
-        minRamGb: 48,
+        diskGb: { mac: 17.63, windows: 17.63, linux: 17.63 },
+        activeGb: { mac: 20.63, windows: 20.63, linux: 20.63 },
+        fullKvGb: 20.63,
+        minRamGb: 32,
         tier: 'quality',
-        metric: '16.82 GB dense · 32-48 GB+ Macs',
+        metric: '17.63 GB · strong reasoning notes',
         benchHash: 'summaries-mac-extraction',
-        note: 'Maximum-quality dense summaries; best on 48 GB+ Macs or 24 GB+ VRAM GPUs.'
+        note: 'Strong local reasoning notes (including Serbian); thinks by default, so slower. Targets 32-48 GB+ machines.'
       },
       {
-        id: 'qwen3.6-35b-a3b',
-        name: 'Qwen3.6 35B-A3B (MoE)',
-        format: 'GGUF UD-IQ4_XS (32K ctx)',
+        id: 'qwen4-35b-a3b',
+        name: 'Qwen4 35B-A3B (MoE)',
+        format: 'GGUF Q4_K_M (32K ctx, lazy PLE)',
         platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 17.73, windows: 17.73, linux: 17.73 },
-        activeGb: { mac: 20.73, windows: 20.73, linux: 20.73 },
-        fullKvGb: 20.73,
-        minRamGb: 48,
+        diskGb: { mac: 32.90, windows: 32.90, linux: 32.90 },
+        activeGb: { mac: 22.50, windows: 22.50, linux: 22.50 },
+        fullKvGb: 22.50,
+        minRamGb: 32,
         tier: 'quality',
-        metric: '~3B active MoE · top long-meeting tier',
+        metric: '~3B active MoE · ~22.5 GB active (lazy PLE)',
         benchHash: 'summaries-mac-extraction',
-        note: 'Highest-quality long-meeting catalog model (~3B active params); targets 32-48 GB+ Macs.'
+        note: 'High-performance MoE option (~3B active params, 32.90 GB on disk, ~22.5 GB in memory via lazy PLE); targets 32-48 GB+ Macs or 24 GB+ VRAM GPUs.'
       }
     ],
     auto: [
@@ -214,43 +173,17 @@
         note: 'Ultra-fast English-first autocomplete under 1 GB. Best choice for 8 GB machines.'
       },
       {
-        id: 'qwen3.5-2b-auto',
-        name: 'Qwen3.5 2B',
-        format: 'GGUF Q4_K_M (4K ctx)',
-        platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 1.28, windows: 1.28, linux: 1.28 },
-        activeGb: { mac: 2.03, windows: 2.03, linux: 2.03 },
-        minRamGb: 8,
-        tier: 'lightweight',
-        metric: '1.28 GB weights · multilingual',
-        benchHash: 'autocomplete-engine',
-        note: 'Lightweight multilingual inline completion option for 8-16 GB machines.'
-      },
-      {
         id: 'gemma4-e2b-q6',
         name: 'Gemma 4 E2B (LokalBot v4)',
-        format: 'GGUF i1-Q6_K (4K ctx)',
+        format: 'GGUF i1-Q5_K_M + pleQ4K (4K ctx)',
         platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 3.85, windows: 3.85, linux: 3.85 },
-        activeGb: { mac: 4.60, windows: 4.60, linux: 4.60 },
+        diskGb: { mac: 3.02, windows: 3.02, linux: 3.02 },
+        activeGb: { mac: 3.77, windows: 3.77, linux: 3.77 },
         minRamGb: 16,
         tier: 'balanced',
         metric: '56/56 memory+visible · 52.2% prec · 20.2 ms',
         benchHash: 'autocomplete-lokalbot-v4',
         note: 'v0.14.0 Apache-2.0 fine-tuned default autocomplete on 16 GB+ machines. 100% grounding across 7 suites, 80.0% email precision, 0 unsafe.'
-      },
-      {
-        id: 'gemma4-e4b-q5',
-        name: 'Gemma 4 E4B',
-        format: 'GGUF UD-Q5_K_XL (4K ctx)',
-        platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 6.66, windows: 6.66, linux: 6.66 },
-        activeGb: { mac: 7.41, windows: 7.41, linux: 7.41 },
-        minRamGb: 24,
-        tier: 'quality',
-        metric: '6.66 GB · higher capacity',
-        benchHash: 'autocomplete-engine',
-        note: 'Higher-capacity cotyping choice for 24-48 GB+ systems.'
       }
     ],
     search: [
@@ -359,10 +292,10 @@
     picks.diar = os === 'mac' ? 'nemotron-3' : 'pyannote-titanet';
 
     if (effectiveProfile === 'lightweight') {
-      picks.llm = ramGb <= 8 ? 'qwen3.5-0.8b' : 'qwen3.5-2b';
+      picks.llm = 'qwen3.5-0.8b';
     } else if (effectiveProfile === 'quality') {
       if (ramGb >= 48 && (os === 'mac' || vramGb >= 24)) {
-        picks.llm = 'qwen3.6-35b-a3b';
+        picks.llm = 'qwen4-35b-a3b';
       } else if (ramGb >= 24 && (os === 'mac' || vramGb >= 12)) {
         picks.llm = 'gemma4-12b';
       } else {
@@ -515,7 +448,7 @@
         gpuSummary = {
           mode: 'spill-vram',
           label: `Mostly CPU/RAM (${vramGb} GB VRAM too small)`,
-          note: `~${largestGguf.toFixed(1)} GB is much larger than ${vramGb} GB VRAM. Expect CPU-bound generation speeds unless you step down to Qwen3.5 4B or 2B.`
+          note: `~${largestGguf.toFixed(1)} GB is much larger than ${vramGb} GB VRAM. Expect CPU-bound generation speeds unless you step down to Qwen3.5 4B or 0.8B.`
         };
       }
     }

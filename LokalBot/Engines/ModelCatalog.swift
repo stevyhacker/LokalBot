@@ -2,6 +2,20 @@ import Foundation
 
 struct ModelCatalog {
 
+    struct FileShard: Codable, Equatable, Hashable, Sendable {
+        let fileName: String
+        let url: String
+        let sha256: String
+        let sizeBytes: Int64
+    }
+
+    struct ModelFile: Equatable, Hashable, Sendable {
+        let fileName: String
+        let url: String
+        let sha256: String?
+        let sizeBytes: Int64?
+    }
+
     struct VisionProjector: Codable, Equatable, Hashable, Sendable {
         let id: String
         let fileName: String
@@ -35,12 +49,23 @@ struct ModelCatalog {
         let blurb: String
         let disablesThinking: Bool
         let visionProjector: VisionProjector?
+        let additionalFiles: [FileShard]
+        let isLegacy: Bool
+        let residentSizeGB: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case id, displayName, fileName, url, sha256, sizeBytes, sizeGB, blurb,
+                 disablesThinking, visionProjector, additionalFiles, isLegacy, residentSizeGB
+        }
 
         init(id: String, displayName: String, fileName: String, url: String,
              sha256: String? = nil, sizeBytes: Int64? = nil,
              sizeGB: Double, blurb: String,
              disablesThinking: Bool,
-             visionProjector: VisionProjector? = nil) {
+             visionProjector: VisionProjector? = nil,
+             additionalFiles: [FileShard] = [],
+             isLegacy: Bool = false,
+             residentSizeGB: Double? = nil) {
             self.id = id
             self.displayName = displayName
             self.fileName = fileName
@@ -51,6 +76,43 @@ struct ModelCatalog {
             self.blurb = blurb
             self.disablesThinking = disablesThinking
             self.visionProjector = visionProjector
+            self.additionalFiles = additionalFiles
+            self.isLegacy = isLegacy
+            self.residentSizeGB = residentSizeGB
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            displayName = try c.decode(String.self, forKey: .displayName)
+            fileName = try c.decode(String.self, forKey: .fileName)
+            url = try c.decode(String.self, forKey: .url)
+            sha256 = try c.decodeIfPresent(String.self, forKey: .sha256)
+            sizeBytes = try c.decodeIfPresent(Int64.self, forKey: .sizeBytes)
+            sizeGB = try c.decode(Double.self, forKey: .sizeGB)
+            blurb = try c.decode(String.self, forKey: .blurb)
+            disablesThinking = try c.decode(Bool.self, forKey: .disablesThinking)
+            visionProjector = try c.decodeIfPresent(VisionProjector.self, forKey: .visionProjector)
+            additionalFiles = try c.decodeIfPresent([FileShard].self, forKey: .additionalFiles) ?? []
+            isLegacy = try c.decodeIfPresent(Bool.self, forKey: .isLegacy) ?? false
+            residentSizeGB = try c.decodeIfPresent(Double.self, forKey: .residentSizeGB)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(displayName, forKey: .displayName)
+            try c.encode(fileName, forKey: .fileName)
+            try c.encode(url, forKey: .url)
+            try c.encodeIfPresent(sha256, forKey: .sha256)
+            try c.encodeIfPresent(sizeBytes, forKey: .sizeBytes)
+            try c.encode(sizeGB, forKey: .sizeGB)
+            try c.encode(blurb, forKey: .blurb)
+            try c.encode(disablesThinking, forKey: .disablesThinking)
+            try c.encodeIfPresent(visionProjector, forKey: .visionProjector)
+            if !additionalFiles.isEmpty { try c.encode(additionalFiles, forKey: .additionalFiles) }
+            if isLegacy { try c.encode(isLegacy, forKey: .isLegacy) }
+            try c.encodeIfPresent(residentSizeGB, forKey: .residentSizeGB)
         }
 
         var expectedSHA256: String? {
@@ -65,6 +127,28 @@ struct ModelCatalog {
             return sizeBytes
         }
 
+        var primaryFileSizeBytes: Int64? {
+            guard let total = expectedSizeBytes else { return nil }
+            guard !additionalFiles.isEmpty else { return total }
+            let extra = additionalFiles.reduce(Int64(0)) { $0 + $1.sizeBytes }
+            let primary = total - extra
+            return primary > 0 ? primary : nil
+        }
+
+        var files: [ModelFile] {
+            let primary = ModelFile(
+                fileName: fileName,
+                url: url,
+                sha256: expectedSHA256,
+                sizeBytes: primaryFileSizeBytes)
+            let extras = additionalFiles.map {
+                ModelFile(fileName: $0.fileName, url: $0.url, sha256: $0.sha256, sizeBytes: $0.sizeBytes)
+            }
+            return [primary] + extras
+        }
+
+        var memorySizeGB: Double { residentSizeGB ?? sizeGB }
+
         private static func normalizedSHA256(_ candidate: String?) -> String? {
             guard let digest = candidate?.lowercased(),
                   digest.count == 64,
@@ -74,7 +158,7 @@ struct ModelCatalog {
     }
 
     static let compactFallbackID = "qwen3.5-0.8b"
-    static let recommendedSummarizationID = "qwen3.6-35b-a3b"
+    static let recommendedSummarizationID = "qwen4-35b-a3b"
     static let previousQualityCotypingID = "gemma4-e2b-base-q6"
     static let previousV4QualityCotypingID = "gemma4-e2b-lokalbot-v4"
     static let qualityCotypingID = "gemma4-e2b-lokalbot-v4-q5"
@@ -89,15 +173,20 @@ struct ModelCatalog {
 
     private static let autocompleteOnlyIDs: Set<String> = [
         qualityCotypingID,
+        lightweightCotypingID,
         previousV4QualityCotypingID,
         previousQualityCotypingID,
+        "gemma4-e4b-q5-xl",
     ]
 
     private static let excludedCotypingIDs: Set<String> = [
+        compactFallbackID,
         defaultSummarizationID,
+        previousDefaultSummarizationID,
         "gemma4-e4b",
         "granite-4.1-3b",
         "lfm2.5-2.6b",
+        "lfm2.5-8b-a1b",
         "ministral-3-3b-instruct-2512",
     ]
 
@@ -110,12 +199,19 @@ struct ModelCatalog {
         sizeGB: 0.99)
 
     static let entries: [Entry] = [
+        Entry(id: defaultSummarizationID, displayName: "Qwen3.5 4B (LokalBot v4)",
+              fileName: "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+              url: "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+              sha256: "678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
+              sizeBytes: 2_741_241_952,
+              sizeGB: 2.74, blurb: "Default Think model fine-tuned for LokalBot notes, memory, and Ask. 16 GB Macs.",
+              disablesThinking: true),
         Entry(id: compactFallbackID, displayName: "Qwen3.5 0.8B",
               fileName: "Qwen3.5-0.8B-Q4_K_M.gguf",
               url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
               sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
               sizeBytes: 532_517_120,
-              sizeGB: 0.53, blurb: "Tiny downloadable fallback for short meetings and cotyping.",
+              sizeGB: 0.53, blurb: "Tiny downloadable fallback for short meetings and 8 GB Macs.",
               disablesThinking: true,
               visionProjector: VisionProjector(
                   id: "qwen3.5-0.8b-mmproj",
@@ -124,12 +220,53 @@ struct ModelCatalog {
                   sha256: "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
                   sizeBytes: 204_987_232,
                   sizeGB: 0.20)),
-        Entry(id: lightweightCotypingID, displayName: "LFM2.5 1.2B Instruct",
-              fileName: "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
-              url: "https://huggingface.co/unsloth/LFM2.5-1.2B-Instruct-GGUF/resolve/bf1ebe055f24ddd24f3622d933a63b42606773f3/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
-              sha256: "856aeee6d85ac684b1db8dee48795b44fc06731ecda03aee36ece682413a9b9a",
-              sizeBytes: 730_895_584,
-              sizeGB: 0.73, blurb: "Lightweight, English-first autocomplete alternative. Under 1 GB.",
+        Entry(id: "gemma4-12b", displayName: "Gemma 4 12B",
+              fileName: "gemma-4-12b-it-Q4_K_M.gguf",
+              url: "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/d997c805aafe035a8024f961c6e1afd6b30d79a5/gemma-4-12b-it-Q4_K_M.gguf",
+              sha256: "43fec98c5102b1c446b4ddd0a9439f1db3a2e1f2e0b8cd143ce1ea619a9403d6",
+              sizeBytes: 7_121_860_000,
+              sizeGB: 7.12, blurb: "Multimodal-family summary option for screenshot/slide workflows. 24 GB+ Macs.",
+              disablesThinking: false,
+              visionProjector: VisionProjector(
+                  id: "gemma4-12b-mmproj",
+                  fileName: "gemma-4-12b-it-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/d997c805aafe035a8024f961c6e1afd6b30d79a5/mmproj-F16.gguf",
+                  sha256: "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e",
+                  sizeBytes: 175_115_840,
+                  sizeGB: 0.18)),
+        Entry(id: recommendedSummarizationID, displayName: "Qwen4 35B-A3B",
+              fileName: "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+              url: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+              sha256: "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
+              sizeBytes: 32_897_838_496,
+              sizeGB: 32.90, blurb: "High-performance local option; ~3B active, ~23 GB in memory (lazy PLE on disk). 32 GB+ Macs.",
+              disablesThinking: true,
+              visionProjector: VisionProjector(
+                  id: "qwen4-35b-a3b-mmproj",
+                  fileName: "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                  url: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                  sha256: "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491",
+                  sizeBytes: 614_194_208,
+                  sizeGB: 0.61),
+              additionalFiles: [
+                  FileShard(
+                      fileName: "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+                      url: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+                      sha256: "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634",
+                      sizeBytes: 27_989_660_224),
+                  FileShard(
+                      fileName: "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+                      url: "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+                      sha256: "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7",
+                      sizeBytes: 4_897_230_240),
+              ],
+              residentSizeGB: 18.0),
+        Entry(id: "inkling-2-mini", displayName: "Inkling 2 Mini",
+              fileName: "Inkling-2-Mini-IQ4_NL.gguf",
+              url: "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/e8a2cecf0e78914f07cc27b9be711a9b2c7561d9/Inkling-2-Mini-IQ4_NL.gguf",
+              sha256: "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+              sizeBytes: 17_627_940_768,
+              sizeGB: 17.63, blurb: "Strong local reasoning notes, Serbian included; thinks by default, so slower. 32 GB+ Macs.",
               disablesThinking: false),
         Entry(id: qualityCotypingID, displayName: "Gemma 4 E2B (LokalBot v4)",
               fileName: "Gemma-4-E2B-LokalBot-v4-i1-Q5_K_M-pleQ4K.gguf",
@@ -138,41 +275,13 @@ struct ModelCatalog {
               sizeBytes: 3_021_725_952,
               sizeGB: 3.02, blurb: "Default autocomplete model fine-tuned for LokalBot completions and memory grounding. 16 GB+ Macs.",
               disablesThinking: false),
-        Entry(id: previousV4QualityCotypingID, displayName: "Gemma 4 E2B (LokalBot v4, Q6)",
-              fileName: "Gemma-4-E2B-LokalBot-v4-i1-Q6_K.gguf",
-              url: "https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF/resolve/e089648312aee558514a13dbbd4efb19a0b3eb25/Gemma-4-E2B-LokalBot-v4-i1-Q6_K.gguf",
-              sha256: "ea8c01dd28abaae0a6664eb9c1324f6bf6cd0ffef99dace496510f7cceb40581",
-              sizeBytes: 3_845_323_008,
-              sizeGB: 3.85, blurb: "Higher-bit Q6_K variant of Gemma 4 E2B (LokalBot v4). 16 GB+ Macs.",
+        Entry(id: lightweightCotypingID, displayName: "LFM2.5 1.2B Instruct",
+              fileName: "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+              url: "https://huggingface.co/unsloth/LFM2.5-1.2B-Instruct-GGUF/resolve/bf1ebe055f24ddd24f3622d933a63b42606773f3/LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+              sha256: "856aeee6d85ac684b1db8dee48795b44fc06731ecda03aee36ece682413a9b9a",
+              sizeBytes: 730_895_584,
+              sizeGB: 0.73, blurb: "Lightweight, English-first autocomplete alternative. Under 1 GB.",
               disablesThinking: false),
-        Entry(id: previousQualityCotypingID, displayName: "Gemma 4 E2B Base (Autocomplete)",
-              fileName: "gemma-4-E2B.i1-Q6_K.gguf",
-              url: "https://huggingface.co/mradermacher/gemma-4-E2B-i1-GGUF/resolve/a9bf638e53783fc93778f357cc5c672eab5393b1/gemma-4-E2B.i1-Q6_K.gguf",
-              sha256: "20f49b221691c71d955e1d5a840b6e26329db4a5e1626f702fa4226e80a9c629",
-              sizeBytes: 3_845_328_608,
-              sizeGB: 3.85, blurb: "Stock Gemma 4 E2B Base autocomplete baseline. 16 GB+ Macs.",
-              disablesThinking: false),
-        Entry(id: "qwen3.5-2b", displayName: "Qwen3.5 2B",
-              fileName: "Qwen3.5-2B-Q4_K_M.gguf",
-              url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
-              sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
-              sizeBytes: 1_280_835_840,
-              sizeGB: 1.28, blurb: "Lightweight multilingual cotyping option. Any Apple Silicon Mac.",
-              disablesThinking: true,
-              visionProjector: VisionProjector(
-                  id: "qwen3.5-2b-mmproj",
-                  fileName: "Qwen3.5-2B-mmproj-F16.gguf",
-                  url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf",
-                  sha256: "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
-                  sizeBytes: 668_227_264,
-                  sizeGB: 0.67)),
-        Entry(id: defaultSummarizationID, displayName: "Qwen3.5 4B (LokalBot v4)",
-              fileName: "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
-              url: "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
-              sha256: "678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
-              sizeBytes: 2_741_241_952,
-              sizeGB: 2.74, blurb: "Default Think model fine-tuned for LokalBot notes, memory, and Ask. 16 GB Macs.",
-              disablesThinking: true),
         Entry(id: previousDefaultSummarizationID, displayName: "Qwen3.5 4B",
               fileName: "Qwen3.5-4B-Q4_K_M.gguf",
               url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf",
@@ -186,58 +295,14 @@ struct ModelCatalog {
                   url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf",
                   sha256: "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
                   sizeBytes: 672_423_616,
-                  sizeGB: 0.67)),
-        Entry(id: "lfm2.5-2.6b", displayName: "LFM2.5 2.6B Reasoning",
-              fileName: "LFM2.5-2.6B-Q4_K_M.gguf",
-              url: "https://huggingface.co/LiquidAI/LFM2.5-2.6B-GGUF/resolve/b22e29ebf6249a8c9fcdda36914743e9980595c4/LFM2.5-2.6B-Q4_K_M.gguf",
-              sha256: "79fdf00351b46cf26f020aead28d01889886be87c55fa0eb907e6f9b00bfee14",
-              sizeBytes: 1_674_454_848,
-              sizeGB: 1.67, blurb: "Experimental compact reasoning model for summaries and extraction. 16 GB Macs.",
-              disablesThinking: false),
-        Entry(id: "granite-4.1-3b", displayName: "Granite 4.1 3B (Experimental)",
-              fileName: "granite-4.1-3b-Q4_K_M.gguf",
-              url: "https://huggingface.co/ibm-granite/granite-4.1-3b-GGUF/resolve/ab4701481089b58a082ef63cc1cee738887293ff/granite-4.1-3b-Q4_K_M.gguf",
-              sha256: "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29",
-              sizeBytes: 2_099_501_664,
-              sizeGB: 2.10, blurb: "Experimental 3B Think model for summaries, extraction, and JSON. 16 GB Macs.",
-              disablesThinking: false),
-        Entry(id: "ministral-3-3b-instruct-2512",
-              displayName: "Ministral 3 3B Instruct (Experimental)",
-              fileName: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
-              url: "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/eb599d408350ea2bb60452cb86be7c7b2fc28227/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
-              sha256: "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8",
-              sizeBytes: 2_147_023_008,
-              sizeGB: 2.15, blurb: "Experimental 3B Think model with native JSON and long context. 16 GB Macs.",
-              disablesThinking: false),
-        Entry(id: "gemma4-e4b", displayName: "Gemma 4 E4B (Legacy)",
-              fileName: "gemma-4-E4B-it-Q4_K_M.gguf",
-              url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/0720adb23527c2cd5ea01d1db067cd960327fdac/gemma-4-E4B-it-Q4_K_M.gguf",
-              sha256: "519b9793ed6ce0ff530f1b7c96e848e08e49e7af4d57bb97f76215963a54146d",
-              sizeBytes: 4_977_169_568,
-              sizeGB: 4.98, blurb: "Legacy edge-optimized option. 16 GB Macs.",
-              disablesThinking: false,
-              visionProjector: gemma4E4BVisionProjector),
-        Entry(id: "gemma4-e4b-q5-xl", displayName: "Gemma 4 · E4B",
-              fileName: "gemma-4-E4B-it-UD-Q5_K_XL.gguf",
-              url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/0720adb23527c2cd5ea01d1db067cd960327fdac/gemma-4-E4B-it-UD-Q5_K_XL.gguf",
-              sha256: "5fb55145c335edd0c2e0cdd7505ed1557cd346787449479be65094c6f5b016c6",
-              sizeBytes: 6_656_152_736,
-              sizeGB: 6.66, blurb: "Higher-capacity cotyping option (Q5 XL quant). 16 GB+ Macs.",
-              disablesThinking: false,
-              visionProjector: gemma4E4BVisionProjector),
-        Entry(id: "lfm2.5-8b-a1b", displayName: "LFM2.5 8B (MoE)",
-              fileName: "LFM2.5-8B-A1B-Q4_K_M.gguf",
-              url: "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/dfd5fdcad7a1c0d31473fb4ca443b8befbacddf0/LFM2.5-8B-A1B-Q4_K_M.gguf",
-              sha256: "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0",
-              sizeBytes: 5_155_564_768,
-              sizeGB: 5.16, blurb: "Fast meeting summaries; ~1B active. 16 GB Macs.",
-              disablesThinking: false),
-        Entry(id: recommendedSummarizationID, displayName: "Qwen 3.6 · 35B-A3B",
+                  sizeGB: 0.67),
+              isLegacy: true),
+        Entry(id: "qwen3.6-35b-a3b", displayName: "Qwen3.6 35B-A3B",
               fileName: "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
               url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
               sha256: "649d7508507b84638732c4f52c24c8b15843c6dca2f3ff793ae07c14a67ebbb3",
               sizeBytes: 17_730_509_792,
-              sizeGB: 17.73, blurb: "Higher-quality long-meeting option; ~3B active. 32 GB+ Macs.",
+              sizeGB: 17.73, blurb: "Previous 35B MoE option (~3B active), superseded by Qwen4 35B-A3B. 32 GB+ Macs.",
               disablesThinking: true,
               visionProjector: VisionProjector(
                   id: "qwen3.6-35b-a3b-mmproj",
@@ -245,13 +310,14 @@ struct ModelCatalog {
                   url: "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF/resolve/a483e9e6cbd595906af30beda3187c2663a1118c/mmproj-F16.gguf",
                   sha256: "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f",
                   sizeBytes: 899_283_680,
-                  sizeGB: 0.90)),
+                  sizeGB: 0.90),
+              isLegacy: true),
         Entry(id: "qwen3.6-27b", displayName: "Qwen3.6 27B",
               fileName: "Qwen3.6-27B-Q4_K_M.gguf",
               url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/Qwen3.6-27B-Q4_K_M.gguf",
               sha256: "5ed60d0af4650a854b1755bd392f9aef4872643dc25a254bc68043fa638392a0",
               sizeBytes: 16_817_244_384,
-              sizeGB: 16.8, blurb: "Maximum-quality dense summaries. Best on 32 GB+ Macs.",
+              sizeGB: 16.8, blurb: "Legacy dense summary option. Best on 32 GB+ Macs.",
               disablesThinking: true,
               visionProjector: VisionProjector(
                   id: "qwen3.6-27b-mmproj",
@@ -259,28 +325,90 @@ struct ModelCatalog {
                   url: "https://huggingface.co/unsloth/Qwen3.6-27B-GGUF/resolve/82d411acf4a06cfb8d9b073a5211bf410bfc29bf/mmproj-F16.gguf",
                   sha256: "eacf610d1ee4bd5ed0197a0777dd8f4fceb8eefa27009067c7d496cb68fbde45",
                   sizeBytes: 927_607_360,
-                  sizeGB: 0.93)),
-        Entry(id: "inkling-2-mini", displayName: "Inkling 2 Mini",
-              fileName: "Inkling-2-Mini-IQ4_NL.gguf",
-              url: "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/e8a2cecf0e78914f07cc27b9be711a9b2c7561d9/Inkling-2-Mini-IQ4_NL.gguf",
-              sha256: "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
-              sizeBytes: 17_627_940_768,
-              sizeGB: 17.63, blurb: "Best local notes in our tests, Serbian included; thinks by default, so slower. 32 GB+ Macs.",
-              disablesThinking: false),
-        Entry(id: "gemma4-12b", displayName: "Gemma 4 12B",
-              fileName: "gemma-4-12b-it-Q4_K_M.gguf",
-              url: "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/d997c805aafe035a8024f961c6e1afd6b30d79a5/gemma-4-12b-it-Q4_K_M.gguf",
-              sha256: "43fec98c5102b1c446b4ddd0a9439f1db3a2e1f2e0b8cd143ce1ea619a9403d6",
-              sizeBytes: 7_121_860_000,
-              sizeGB: 7.12, blurb: "Multimodal-family summary option for screenshot/slide workflows.",
-              disablesThinking: false,
+                  sizeGB: 0.93),
+              isLegacy: true),
+        Entry(id: "qwen3.5-2b", displayName: "Qwen3.5 2B",
+              fileName: "Qwen3.5-2B-Q4_K_M.gguf",
+              url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf",
+              sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+              sizeBytes: 1_280_835_840,
+              sizeGB: 1.28, blurb: "Lightweight multilingual option. Any Apple Silicon Mac.",
+              disablesThinking: true,
               visionProjector: VisionProjector(
-                  id: "gemma4-12b-mmproj",
-                  fileName: "gemma-4-12b-it-mmproj-F16.gguf",
-                  url: "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/d997c805aafe035a8024f961c6e1afd6b30d79a5/mmproj-F16.gguf",
-                  sha256: "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e",
-                  sizeBytes: 175_115_840,
-                  sizeGB: 0.18)),
+                  id: "qwen3.5-2b-mmproj",
+                  fileName: "Qwen3.5-2B-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf",
+                  sha256: "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+                  sizeBytes: 668_227_264,
+                  sizeGB: 0.67),
+              isLegacy: true),
+        Entry(id: previousV4QualityCotypingID, displayName: "Gemma 4 E2B (LokalBot v4, Q6)",
+              fileName: "Gemma-4-E2B-LokalBot-v4-i1-Q6_K.gguf",
+              url: "https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF/resolve/e089648312aee558514a13dbbd4efb19a0b3eb25/Gemma-4-E2B-LokalBot-v4-i1-Q6_K.gguf",
+              sha256: "ea8c01dd28abaae0a6664eb9c1324f6bf6cd0ffef99dace496510f7cceb40581",
+              sizeBytes: 3_845_323_008,
+              sizeGB: 3.85, blurb: "Higher-bit Q6_K variant of Gemma 4 E2B (LokalBot v4). 16 GB+ Macs.",
+              disablesThinking: false,
+              isLegacy: true),
+        Entry(id: previousQualityCotypingID, displayName: "Gemma 4 E2B Base (Autocomplete)",
+              fileName: "gemma-4-E2B.i1-Q6_K.gguf",
+              url: "https://huggingface.co/mradermacher/gemma-4-E2B-i1-GGUF/resolve/a9bf638e53783fc93778f357cc5c672eab5393b1/gemma-4-E2B.i1-Q6_K.gguf",
+              sha256: "20f49b221691c71d955e1d5a840b6e26329db4a5e1626f702fa4226e80a9c629",
+              sizeBytes: 3_845_328_608,
+              sizeGB: 3.85, blurb: "Stock Gemma 4 E2B Base autocomplete baseline. 16 GB+ Macs.",
+              disablesThinking: false,
+              isLegacy: true),
+        Entry(id: "gemma4-e4b-q5-xl", displayName: "Gemma 4 E4B (Q5 XL)",
+              fileName: "gemma-4-E4B-it-UD-Q5_K_XL.gguf",
+              url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/0720adb23527c2cd5ea01d1db067cd960327fdac/gemma-4-E4B-it-UD-Q5_K_XL.gguf",
+              sha256: "5fb55145c335edd0c2e0cdd7505ed1557cd346787449479be65094c6f5b016c6",
+              sizeBytes: 6_656_152_736,
+              sizeGB: 6.66, blurb: "Higher-capacity cotyping option (Q5 XL quant). 16 GB+ Macs.",
+              disablesThinking: false,
+              visionProjector: gemma4E4BVisionProjector,
+              isLegacy: true),
+        Entry(id: "lfm2.5-8b-a1b", displayName: "LFM2.5 8B (MoE)",
+              fileName: "LFM2.5-8B-A1B-Q4_K_M.gguf",
+              url: "https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/dfd5fdcad7a1c0d31473fb4ca443b8befbacddf0/LFM2.5-8B-A1B-Q4_K_M.gguf",
+              sha256: "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0",
+              sizeBytes: 5_155_564_768,
+              sizeGB: 5.16, blurb: "Fast meeting summaries; ~1B active. 16 GB Macs.",
+              disablesThinking: false,
+              isLegacy: true),
+        Entry(id: "gemma4-e4b", displayName: "Gemma 4 E4B (Legacy)",
+              fileName: "gemma-4-E4B-it-Q4_K_M.gguf",
+              url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/0720adb23527c2cd5ea01d1db067cd960327fdac/gemma-4-E4B-it-Q4_K_M.gguf",
+              sha256: "519b9793ed6ce0ff530f1b7c96e848e08e49e7af4d57bb97f76215963a54146d",
+              sizeBytes: 4_977_169_568,
+              sizeGB: 4.98, blurb: "Legacy edge-optimized option. 16 GB Macs.",
+              disablesThinking: false,
+              visionProjector: gemma4E4BVisionProjector,
+              isLegacy: true),
+        Entry(id: "lfm2.5-2.6b", displayName: "LFM2.5 2.6B Reasoning",
+              fileName: "LFM2.5-2.6B-Q4_K_M.gguf",
+              url: "https://huggingface.co/LiquidAI/LFM2.5-2.6B-GGUF/resolve/b22e29ebf6249a8c9fcdda36914743e9980595c4/LFM2.5-2.6B-Q4_K_M.gguf",
+              sha256: "79fdf00351b46cf26f020aead28d01889886be87c55fa0eb907e6f9b00bfee14",
+              sizeBytes: 1_674_454_848,
+              sizeGB: 1.67, blurb: "Experimental compact reasoning model for summaries and extraction. 16 GB Macs.",
+              disablesThinking: false,
+              isLegacy: true),
+        Entry(id: "granite-4.1-3b", displayName: "Granite 4.1 3B (Experimental)",
+              fileName: "granite-4.1-3b-Q4_K_M.gguf",
+              url: "https://huggingface.co/ibm-granite/granite-4.1-3b-GGUF/resolve/ab4701481089b58a082ef63cc1cee738887293ff/granite-4.1-3b-Q4_K_M.gguf",
+              sha256: "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29",
+              sizeBytes: 2_099_501_664,
+              sizeGB: 2.10, blurb: "Experimental 3B Think model for summaries, extraction, and JSON. 16 GB Macs.",
+              disablesThinking: false,
+              isLegacy: true),
+        Entry(id: "ministral-3-3b-instruct-2512",
+              displayName: "Ministral 3 3B Instruct (Experimental)",
+              fileName: "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+              url: "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/eb599d408350ea2bb60452cb86be7c7b2fc28227/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+              sha256: "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8",
+              sizeBytes: 2_147_023_008,
+              sizeGB: 2.15, blurb: "Experimental 3B Think model with native JSON and long context. 16 GB Macs.",
+              disablesThinking: false,
+              isLegacy: true),
     ]
 
     static func entry(id: String) -> Entry? { entries.first { $0.id == id } }
@@ -291,18 +419,31 @@ struct ModelCatalog {
         }
     }
 
-    static func mainLLMEntries(custom: [Entry]) -> [Entry] {
-        selectableEntries(custom: custom).filter { !autocompleteOnlyIDs.contains($0.id) }
+    static func mainLLMEntries(custom: [Entry],
+                               keeping selectedIDs: Set<String> = [],
+                               downloadedIDs: Set<String> = []) -> [Entry] {
+        let customIDs = Set(custom.map(\.id))
+        return selectableEntries(custom: custom).filter { entry in
+            if selectedIDs.contains(entry.id) { return true }
+            if customIDs.contains(entry.id) { return true }
+            return !autocompleteOnlyIDs.contains(entry.id)
+                && (!entry.isLegacy || downloadedIDs.contains(entry.id))
+        }
     }
 
     static func keystrokeScaleEntries(custom: [Entry],
-                                      keeping selectedID: String? = nil) -> [Entry] {
+                                      keeping selectedID: String? = nil,
+                                      keepingIDs: Set<String> = [],
+                                      downloadedIDs: Set<String> = []) -> [Entry] {
         let customIDs = Set(custom.map(\.id))
+        var kept = keepingIDs
+        if let selectedID { kept.insert(selectedID) }
         return selectableEntries(custom: custom).filter { entry in
-            if entry.id == selectedID { return true }
+            if kept.contains(entry.id) { return true }
             if customIDs.contains(entry.id) { return true }
             return entry.sizeGB < keystrokeScaleMaxGB
                 && !excludedCotypingIDs.contains(entry.id)
+                && (!entry.isLegacy || downloadedIDs.contains(entry.id))
         }
     }
 
@@ -311,9 +452,12 @@ struct ModelCatalog {
     }
 
     static func localURL(for entry: Entry, storage: StorageManager) -> URL? {
-        let downloaded = storage.rootURL.appendingPathComponent("models/\(entry.fileName)")
-        if ModelFileValidator.looksLikeGGUF(downloaded) { return downloaded }
-        return nil
+        let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        for file in entry.files {
+            let downloaded = folder.appendingPathComponent(file.fileName)
+            guard ModelFileValidator.looksLikeGGUF(downloaded) else { return nil }
+        }
+        return folder.appendingPathComponent(entry.fileName)
     }
 
     static func localVisionProjectorURL(for entry: Entry, storage: StorageManager) -> URL? {
