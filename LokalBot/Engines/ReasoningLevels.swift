@@ -202,7 +202,7 @@ extension ReasoningSupport {
             return .init(levels: [], defaultLevel: .off)
         case "lfm2.5-2.6b":
             return .init(levels: [.low, .medium, .high], defaultLevel: .high)
-        case "qwen3.5-4b", "qwen3.6-35b-a3b", "qwen3.6-27b":
+        case "qwen3.5-4b", "qwen3.6-35b-a3b", "qwen3.6-27b", "qwen4-35b-a3b":
             return .init(levels: adjustable, defaultLevel: .high)
         case "inkling-2-mini":
             return .init(levels: adjustable, defaultLevel: .high, templateTakesEffort: true)

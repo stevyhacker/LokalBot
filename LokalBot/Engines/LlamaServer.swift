@@ -15,6 +15,11 @@ enum MainLLMRuntimePolicy {
 
     static func requestOverrides(for modelID: String) -> [String: Any] {
         switch modelID {
+        case "qwen4-35b-a3b":
+            return [
+                "min_p": 0.0,
+                "top_k": 20,
+            ]
         case "lfm2.5-2.6b":
             return [
                 "temperature": 0.1,

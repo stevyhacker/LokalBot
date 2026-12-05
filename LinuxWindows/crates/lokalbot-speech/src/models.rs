@@ -43,6 +43,7 @@ pub struct SpeechModel {
     pub summary: &'static str,
     pub license: &'static str,
     pub supports_prompt: bool,
+    pub legacy: bool,
 }
 
 impl SpeechModel {
@@ -105,6 +106,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "30 languages and 22 Chinese dialects. Uses meeting names and terms as hints.",
         license: "Apache-2.0",
         supports_prompt: true,
+        legacy: false,
     },
     SpeechModel {
         id: "parakeet-v3",
@@ -126,22 +128,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "Fast, with word timings. 25 European languages, detected automatically.",
         license: "CC-BY-4.0",
         supports_prompt: false,
-    },
-    SpeechModel {
-        id: "sense-voice",
-        display_name: "SenseVoice (zh/ja/ko/yue/en)",
-        kind: ModelKind::Transcription(Family::SenseVoice),
-        languages: SENSE_VOICE_LANGUAGES,
-        archive: DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
-            sha256: "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63",
-            size: 165_783_878,
-            archive_root: Some("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"),
-        },
-        files: &["model.int8.onnx", "tokens.txt"],
-        summary: "Chinese, Japanese, Korean, Cantonese and English. Very fast.",
-        license: "FunASR Model License",
-        supports_prompt: false,
+        legacy: false,
     },
     SpeechModel {
         id: "whisper-large-v3-turbo",
@@ -162,6 +149,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "About 100 languages. Slower on most computers.",
         license: "MIT",
         supports_prompt: false,
+        legacy: false,
     },
     SpeechModel {
         id: "parakeet-v2",
@@ -183,6 +171,24 @@ static MODELS: [SpeechModel; 10] = [
         summary: "English only, slightly higher recall.",
         license: "CC-BY-4.0",
         supports_prompt: false,
+        legacy: true,
+    },
+    SpeechModel {
+        id: "sense-voice",
+        display_name: "SenseVoice (zh/ja/ko/yue/en)",
+        kind: ModelKind::Transcription(Family::SenseVoice),
+        languages: SENSE_VOICE_LANGUAGES,
+        archive: DownloadInfo {
+            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
+            sha256: "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63",
+            size: 165_783_878,
+            archive_root: Some("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"),
+        },
+        files: &["model.int8.onnx", "tokens.txt"],
+        summary: "Chinese, Japanese, Korean, Cantonese and English. Very fast.",
+        license: "FunASR Model License",
+        supports_prompt: false,
+        legacy: true,
     },
     SpeechModel {
         id: "gigaam-russian",
@@ -199,6 +205,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "Russian only.",
         license: "MIT",
         supports_prompt: false,
+        legacy: true,
     },
     SpeechModel {
         id: VAD_MODEL,
@@ -215,6 +222,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "Finds speech in recordings.",
         license: "MIT",
         supports_prompt: false,
+        legacy: false,
     },
     SpeechModel {
         id: SEGMENTATION_MODEL,
@@ -231,6 +239,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "Finds where each voice speaks.",
         license: "MIT",
         supports_prompt: false,
+        legacy: false,
     },
     SpeechModel {
         id: EMBEDDING_MODEL,
@@ -247,6 +256,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "Tells voices apart.",
         license: "Apache-2.0",
         supports_prompt: false,
+        legacy: false,
     },
     SpeechModel {
         id: KOKORO_MODEL,
@@ -270,6 +280,7 @@ static MODELS: [SpeechModel; 10] = [
         summary: "Reads summaries and answers aloud.",
         license: "Apache-2.0",
         supports_prompt: false,
+        legacy: false,
     },
 ];
 
@@ -282,6 +293,15 @@ pub fn all() -> &'static [SpeechModel] {
 
 pub fn transcription_models() -> &'static [SpeechModel] {
     &MODELS[..6]
+}
+
+pub fn visible_transcription_models<'a>(
+    keeping: Option<&'a str>,
+    installed: &'a [String],
+) -> impl Iterator<Item = &'static SpeechModel> + 'a {
+    transcription_models().iter().filter(move |m| {
+        !m.legacy || keeping == Some(m.id) || installed.iter().any(|id| id == m.id)
+    })
 }
 
 pub fn vad_model() -> &'static SpeechModel {
@@ -587,5 +607,31 @@ mod tests {
         assert!(is_installed(&paths, vad));
         uninstall(&paths, vad).unwrap();
         assert!(!is_installed(&paths, vad));
+    }
+
+    #[test]
+    fn visible_transcription_models_hides_legacy_until_installed_or_selected() {
+        let suggested: Vec<_> = visible_transcription_models(None, &[])
+            .map(|m| m.id)
+            .collect();
+        assert_eq!(
+            suggested,
+            vec!["qwen3-asr-0.6b", "parakeet-v3", "whisper-large-v3-turbo"]
+        );
+        let with_installed: Vec<_> =
+            visible_transcription_models(Some("parakeet-v2"), &["sense-voice".to_string()])
+                .map(|m| m.id)
+                .collect();
+        assert_eq!(
+            with_installed,
+            vec![
+                "qwen3-asr-0.6b",
+                "parakeet-v3",
+                "whisper-large-v3-turbo",
+                "parakeet-v2",
+                "sense-voice",
+            ]
+        );
+        assert!(find("gigaam-russian").is_some());
     }
 }

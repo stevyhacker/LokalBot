@@ -17,7 +17,7 @@ final class ModelsSettingsUITests: XCTestCase {
         fixture?.cleanUp()
     }
 
-    func testGraniteSpeech5IsOfferedAndCancelKeepsTheCurrentModel() throws {
+    func testParakeetUltraIsOfferedAndCancelKeepsTheCurrentModel() throws {
         try launch(approved: true)
         let change = app.buttons["models.stack.change.transcribe"]
         XCTAssertTrue(change.waitForExistence(timeout: 8))
@@ -28,18 +28,18 @@ final class ModelsSettingsUITests: XCTestCase {
         let search = app.textFields["models.picker.search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.click()
-        search.typeText("Granite Speech 5.0 2B")
+        search.typeText("Parakeet Ultra 0.6B")
         let choice = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@",
-                        "Granite Speech 5.0 2B", "Granite Speech 5.0 2B")).firstMatch
+                        "Parakeet Ultra 0.6B (multilingual)", "Parakeet Ultra 0.6B (multilingual)")).firstMatch
         XCTAssertTrue(choice.waitForExistence(timeout: 5))
         choice.click()
-        let details = app.staticTexts["3.12 GB · English, French, German, Spanish, Portuguese, Japanese · vocabulary prompts and punctuation"]
+        let details = app.staticTexts["0.63 GB · 25 European languages, fast multilingual transcription"]
         XCTAssertTrue(details.waitForExistence(timeout: 5))
         let apply = app.buttons["models.picker.apply"]
         XCTAssertTrue(apply.isEnabled)
         XCTAssertEqual(apply.label, "Download and use", "The optional model must be downloaded before activation")
-        capture("models-granite-speech5-option")
+        capture("models-parakeet-ultra-option")
 
         app.buttons["models.picker.cancel"].click()
         change.click()

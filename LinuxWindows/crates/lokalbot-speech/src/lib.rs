@@ -20,7 +20,9 @@ pub use bleed_gate::BleedGate;
 pub use diarize::{CLUSTER_THRESHOLD, Diarizer};
 pub use echo::{EchoCanceller, EchoRemoval, remove_echo};
 pub use echo_evidence::EchoAnalysis;
-pub use models::{SpeechModel, diarization_models, transcription_models, vad_model};
+pub use models::{
+    SpeechModel, diarization_models, transcription_models, vad_model, visible_transcription_models,
+};
 pub use sanitize::{SanitizeReport, sanitize};
 pub use text::{PromptEcho, normalized_text, prompt_terms};
 pub use transcriber::{

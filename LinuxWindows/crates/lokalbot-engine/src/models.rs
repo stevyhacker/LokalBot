@@ -412,8 +412,7 @@ impl Models {
         };
         match model {
             ModelRef::Gguf(entry) => {
-                let spec = lokalbot_ai::catalog::download_spec(&paths, entry);
-                lokalbot_ai::download::download(&spec, cancel, &mut progress)
+                lokalbot_ai::catalog::download_model(&paths, entry, cancel, &mut progress)
             }
             ModelRef::Speech(model) => {
                 let info = lokalbot_speech::models::download_info(model);

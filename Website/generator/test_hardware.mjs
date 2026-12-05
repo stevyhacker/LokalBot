@@ -31,14 +31,14 @@ test('hardware calculator covers Mac, Windows, and Linux tiers with v0.14.0 fine
   assert.equal(mac24.status, 'comfortable');
 
   const mac48 = hw.evaluateStack({ os: 'mac', ramGb: 48, profile: 'quality' });
-  assert.equal(mac48.rows.find((r) => r.roleKey === 'llm').model.id, 'qwen3.6-35b-a3b');
+  assert.equal(mac48.rows.find((r) => r.roleKey === 'llm').model.id, 'qwen4-35b-a3b');
   assert.ok(['comfortable', 'lru'].includes(mac48.status));
 
   const bad16 = hw.evaluateStack({
     os: 'mac',
     ramGb: 16,
     profile: 'balanced',
-    overrides: { llm: 'qwen3.6-35b-a3b' }
+    overrides: { llm: 'qwen4-35b-a3b' }
   });
   assert.equal(bad16.status, 'exceeds');
 

@@ -337,8 +337,8 @@ enum ModelSettingsPresentation {
     }
 
     static func memoryNeed(_ entry: ModelCatalog.Entry) -> String? {
-        guard entry.sizeGB.isFinite, entry.sizeGB > 0 else { return nil }
-        let bytes = entry.sizeGB * 1.3 * 1_000_000_000
+        guard entry.memorySizeGB.isFinite, entry.memorySizeGB > 0 else { return nil }
+        let bytes = entry.memorySizeGB * 1.3 * 1_000_000_000
         guard bytes < Double(Int64.max) else { return nil }
         return ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }

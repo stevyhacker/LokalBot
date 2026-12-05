@@ -456,7 +456,8 @@ final class TextEngineTests: XCTestCase {
         }
         XCTAssertTrue(ReasoningSupport.known(provider: .builtIn, model: "inkling-2-mini").templateTakesEffort)
         XCTAssertFalse(ReasoningSupport.known(provider: .builtIn, model: "qwen3.5-4b").templateTakesEffort)
-        for model in ["qwen3.5-4b", "qwen3.6-35b-a3b", "qwen3.6-27b", "lfm2.5-2.6b", "inkling-2-mini"] {
+        XCTAssertFalse(ReasoningSupport.known(provider: .builtIn, model: "qwen4-35b-a3b").templateTakesEffort)
+        for model in ["qwen3.5-4b", "qwen4-35b-a3b", "qwen3.6-35b-a3b", "qwen3.6-27b", "lfm2.5-2.6b", "inkling-2-mini"] {
             XCTAssertEqual(builtInDefault(model), .high, model)
         }
         for model in ["qwen3.5-0.8b", "qwen3.5-2b", "qwen3.5-4b-lokalbot-v4", "gemma4-e4b", "gemma4-e4b-q5-xl", "gemma4-12b",

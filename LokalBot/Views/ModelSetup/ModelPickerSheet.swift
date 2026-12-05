@@ -467,25 +467,34 @@ struct ModelPickerSheet: View {
     }
 
     private var entries: [ModelCatalog.Entry] {
+        let downloadedIDs = Set(
+            ModelCatalog.entries
+                .filter { ModelCatalog.localURL(for: $0, storage: app.storage) != nil }
+                .map(\.id))
+        let kept = Set([Self.assignedID(for: role, in: app.settings), selectedID].filter { !$0.isEmpty })
         let all = role == .autocomplete
-            ? ModelCatalog.keystrokeScaleEntries(custom: app.settings.customBuiltInModels,
-                                                 keeping: app.settings.cotypingBuiltInModelID)
-            : ModelCatalog.mainLLMEntries(custom: app.settings.customBuiltInModels)
-        return all.filter { entry in
+            ? ModelCatalog.keystrokeScaleEntries(
+                custom: app.settings.customBuiltInModels,
+                keepingIDs: kept,
+                downloadedIDs: downloadedIDs)
+            : ModelCatalog.mainLLMEntries(
+                custom: app.settings.customBuiltInModels,
+                keeping: kept,
+                downloadedIDs: downloadedIDs)
+        let filtered = all.filter { entry in
             (!installedOnly || ModelCatalog.localURL(for: entry, storage: app.storage) != nil)
                 && (query.isEmpty || "\(entry.displayName) \(entry.id)".localizedCaseInsensitiveContains(query))
-        }.sorted { first, second in
-            let a = ModelCatalog.localURL(for: first, storage: app.storage) != nil
-            let b = ModelCatalog.localURL(for: second, storage: app.storage) != nil
-            return a != b ? a : first.displayName.localizedStandardCompare(second.displayName) == .orderedAscending
         }
+        let downloaded = filtered.filter { ModelCatalog.localURL(for: $0, storage: app.storage) != nil }
+        let notDownloaded = filtered.filter { ModelCatalog.localURL(for: $0, storage: app.storage) == nil }
+        return downloaded + notDownloaded
     }
 
     private var transcriptionChoices: [TranscriptionModelChoice] {
         TranscriptionModelChoice.allCases.filter { choice in
             guard !choice.isRemote else { return false }
             let downloaded = TranscriptionModelStore.isDownloaded(choice, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory)
-            return (!choice.isLegacy || downloaded || choice == app.settings.transcriptionModel)
+            return (!choice.isLegacy || downloaded || choice == app.settings.transcriptionModel || choice.id == selectedID)
                 && (!installedOnly || downloaded)
                 && (query.isEmpty || "\(choice.displayName) \(choice.blurb)".localizedCaseInsensitiveContains(query))
         }
@@ -517,7 +526,7 @@ struct ModelPickerSheet: View {
                     .font(.scaled(.callout)).foregroundStyle(.secondary)
             }
             if let entry = selectedEntry, role != .transcription {
-                let fit = ModelFit.evaluate(modelSizeGB: entry.sizeGB, capability: HardwareCapabilityProbe.current())
+                let fit = ModelFit.evaluate(modelSizeGB: entry.memorySizeGB, capability: HardwareCapabilityProbe.current())
                 if let advisory = fit.advisory {
                     Label(advisory, systemImage: "memorychip").font(.scaled(.callout)).foregroundStyle(.orange)
                 }
@@ -734,9 +743,9 @@ struct ModelPickerSheet: View {
                 if let entry = selectedEntry {
                     Text("Model ID: \(entry.id)").textSelection(.enabled)
                     Text(entry.fileName).textSelection(.enabled)
-                    if entry.sizeGB.isFinite, entry.sizeGB > 0 {
+                    if entry.memorySizeGB.isFinite, entry.memorySizeGB > 0 {
                         Text(String(format: "Estimated memory: %.1f GB. Actual use varies with context and runtime.",
-                                    entry.sizeGB * 1.3))
+                                    entry.memorySizeGB * 1.3))
                     } else {
                         Text("Memory use varies with model size, context, and runtime.")
                     }

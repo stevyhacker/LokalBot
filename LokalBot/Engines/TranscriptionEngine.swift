@@ -37,26 +37,34 @@ private func downloadProgressHandler(
 }
 
 enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
+    case qwenASR17BLokalBotV3 = "qwen3-asr-1.7b-lokalbot-v3"
+    case qwenASR06BLokalBotV1 = "qwen3-asr-0.6b-lokalbot-v1"
     case parakeetUltra = "parakeet-ultra"
+    case whisperLarge = "whisper-large-v3-turbo"
+    case appleSpeech = "apple-speech"
+    case qwenASR17B = "qwen3-asr-1.7b"
+    case qwenASR06B = "qwen3-asr-0.6b"
     case parakeetV3 = "parakeet-v3"
     case parakeetV2 = "parakeet-v2"
-    case qwenASR17BLokalBotV3 = "qwen3-asr-1.7b-lokalbot-v3"
-    case qwenASR17B = "qwen3-asr-1.7b"
-    case qwenASR06BLokalBotV1 = "qwen3-asr-0.6b-lokalbot-v1"
-    case qwenASR06B = "qwen3-asr-0.6b"
-    case graniteSpeech = "granite-speech"
     case graniteSpeech5 = "granite-speech-5.0-2b"
-    case whisperLarge = "whisper-large-v3-turbo"
-    case funASRNano = "fun-asr-nano-2512"
+    case graniteSpeech = "granite-speech"
     case senseVoice = "sense-voice"
     case gigaamRussian = "gigaam-russian"
+    case funASRNano = "fun-asr-nano-2512"
     case cohere = "cohere-transcribe"
-    case appleSpeech = "apple-speech"
     case remoteServer = "remote-server"
     var id: String { rawValue }
     static let recommended: Self = .qwenASR17BLokalBotV3
 
-    var isLegacy: Bool { self == .cohere }
+    var isLegacy: Bool {
+        switch self {
+        case .qwenASR17BLokalBotV3, .qwenASR06BLokalBotV1, .parakeetUltra, .whisperLarge, .appleSpeech, .remoteServer:
+            false
+        case .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2, .graniteSpeech5, .graniteSpeech,
+             .senseVoice, .gigaamRussian, .funASRNano, .cohere:
+            true
+        }
+    }
 
     var isRemote: Bool { self == .remoteServer }
 

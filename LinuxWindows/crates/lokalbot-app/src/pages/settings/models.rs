@@ -499,47 +499,55 @@ impl SettingsPage {
     }
 
     pub(super) fn change_button(&self, role: Role, cx: &mut Context<Self>) -> AnyElement {
-        let settings = self.data.read(cx).settings.clone();
+        let (settings, installed) = {
+            let data = self.data.read(cx);
+            (data.settings.clone(), data.models.installed.clone())
+        };
         let page = cx.entity();
         let options: Vec<ModelChoice> = match role {
-            Role::Transcribe => lokalbot_speech::models::transcription_models()
-                .iter()
-                .map(|m| {
-                    (
-                        SharedString::from(format!(
-                            "{} · {}",
-                            m.display_name,
-                            size_label(m.archive.size)
-                        )),
-                        settings.transcription_model == m.id,
-                        ModelPatch {
-                            transcription: Some(m.id.to_string()),
-                            ..Default::default()
-                        },
-                        m.display_name.to_string(),
-                    )
-                })
-                .collect(),
+            Role::Transcribe => lokalbot_speech::models::visible_transcription_models(
+                Some(&settings.transcription_model),
+                &installed,
+            )
+            .map(|m| {
+                (
+                    SharedString::from(format!(
+                        "{} · {}",
+                        m.display_name,
+                        size_label(m.archive.size)
+                    )),
+                    settings.transcription_model == m.id,
+                    ModelPatch {
+                        transcription: Some(m.id.to_string()),
+                        ..Default::default()
+                    },
+                    m.display_name.to_string(),
+                )
+            })
+            .collect(),
             Role::Think => {
-                let mut items: Vec<ModelChoice> = lokalbot_ai::catalog::think_entries()
-                    .map(|m| {
-                        (
-                            SharedString::from(format!(
-                                "{} · {}",
-                                m.display_name,
-                                size_label(m.size_bytes)
-                            )),
-                            settings.summarizer_backend == SummarizerBackend::BuiltIn
-                                && settings.built_in_model_id == m.id,
-                            ModelPatch {
-                                backend: Some(SummarizerBackend::BuiltIn),
-                                assistant_model_id: Some(m.id.to_string()),
-                                ..Default::default()
-                            },
-                            m.display_name.to_string(),
-                        )
-                    })
-                    .collect();
+                let kept = (settings.summarizer_backend == SummarizerBackend::BuiltIn)
+                    .then_some(settings.built_in_model_id.as_str());
+                let mut items: Vec<ModelChoice> =
+                    lokalbot_ai::catalog::visible_think_entries(kept, &installed)
+                        .map(|m| {
+                            (
+                                SharedString::from(format!(
+                                    "{} · {}",
+                                    m.display_name,
+                                    size_label(m.size_bytes)
+                                )),
+                                settings.summarizer_backend == SummarizerBackend::BuiltIn
+                                    && settings.built_in_model_id == m.id,
+                                ModelPatch {
+                                    backend: Some(SummarizerBackend::BuiltIn),
+                                    assistant_model_id: Some(m.id.to_string()),
+                                    ..Default::default()
+                                },
+                                m.display_name.to_string(),
+                            )
+                        })
+                        .collect();
                 let server = |title: &'static str, backend| -> ModelChoice {
                     (
                         lokalbot_i18n::tr(title).into(),
@@ -561,9 +569,10 @@ impl SettingsPage {
                 }
                 items
             }
-            Role::Autocomplete => lokalbot_ai::catalog::autocomplete_entries(Some(
-                &settings.cotyping_built_in_model_id,
-            ))
+            Role::Autocomplete => lokalbot_ai::catalog::visible_autocomplete_entries(
+                Some(&settings.cotyping_built_in_model_id),
+                &installed,
+            )
             .map(|m| {
                 (
                     SharedString::from(format!(

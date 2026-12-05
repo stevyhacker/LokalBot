@@ -100,16 +100,20 @@ final class ModelDownloadManager: ObservableObject {
     }
 
     func download(_ entry: ModelCatalog.Entry, storage: StorageManager) {
-        download(url: entry.url, fileName: entry.fileName, id: entry.id,
-                 expectedSizeGB: entry.sizeGB, expectedSHA256: entry.expectedSHA256,
-                 storage: storage)
+        if entry.additionalFiles.isEmpty {
+            download(url: entry.url, fileName: entry.fileName, id: entry.id,
+                     expectedSizeGB: entry.sizeGB, expectedSHA256: entry.expectedSHA256,
+                     storage: storage)
+        } else {
+            downloadShards(entry, storage: storage)
+        }
     }
 
     func verifiedExistingURL(_ entry: ModelCatalog.Entry,
                              storage: StorageManager) async -> URL? {
-        guard ModelCatalog.localURL(for: entry, storage: storage) != nil else { return nil }
-        guard entry.expectedSHA256 != nil else {
-            return ModelCatalog.localURL(for: entry, storage: storage)
+        guard let existing = ModelCatalog.localURL(for: entry, storage: storage) else { return nil }
+        guard entry.files.contains(where: { $0.sha256 != nil }) else {
+            return existing
         }
         if let running = verificationTasks[entry.id] {
             return await running.task.value
@@ -130,30 +134,34 @@ final class ModelDownloadManager: ObservableObject {
 
     private func verifyExistingUncoalesced(_ entry: ModelCatalog.Entry,
                                            storage: StorageManager) async -> URL? {
-        guard let existing = ModelCatalog.localURL(for: entry, storage: storage),
-              let expectedSHA256 = entry.expectedSHA256 else { return nil }
-        let isValid: Bool
-        do {
-            if let expectedBytes = entry.expectedSizeBytes {
-                isValid = try await DownloadIntegrity.verifyExisting(
-                    at: existing,
-                    expectedBytes: expectedBytes,
-                    expectedSHA256: expectedSHA256)
-            } else {
-                try Task.checkCancellation()
-                isValid = try await sha256Digest(existing).lowercased() == expectedSHA256
+        guard let existing = ModelCatalog.localURL(for: entry, storage: storage) else { return nil }
+        let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        for file in entry.files {
+            guard let expectedSHA256 = file.sha256 else { continue }
+            let target = folder.appendingPathComponent(file.fileName)
+            let isValid: Bool
+            do {
+                if let expectedBytes = file.sizeBytes {
+                    isValid = try await DownloadIntegrity.verifyExisting(
+                        at: target,
+                        expectedBytes: expectedBytes,
+                        expectedSHA256: expectedSHA256)
+                } else {
+                    try Task.checkCancellation()
+                    isValid = try await sha256Digest(target).lowercased() == expectedSHA256
+                }
+            } catch {
+                guard !Task.isCancelled else { return nil }
+                errors[entry.id] = "Could not verify the existing model: \(error.localizedDescription)"
+                return nil
             }
-        } catch {
             guard !Task.isCancelled else { return nil }
-            errors[entry.id] = "Could not verify the existing model: \(error.localizedDescription)"
-            return nil
-        }
-        guard !Task.isCancelled else { return nil }
-        guard isValid else {
-            DownloadIntegrity.removeFileAndMarker(at: existing)
-            errors[entry.id] = "The existing model failed its SHA-256 integrity check."
-            objectWillChange.send()
-            return nil
+            guard isValid else {
+                DownloadIntegrity.removeFileAndMarker(at: target)
+                errors[entry.id] = "The existing model failed its SHA-256 integrity check."
+                objectWillChange.send()
+                return nil
+            }
         }
         errors[entry.id] = nil
         return existing
@@ -256,6 +264,145 @@ final class ModelDownloadManager: ObservableObject {
         }
     }
 
+    private struct ShardDownloadSpec: Sendable {
+        let destination: URL
+        let networkURL: URL
+        let sha256: String
+        let sizeBytes: Int64
+    }
+
+    private func downloadShards(_ entry: ModelCatalog.Entry, storage: StorageManager) {
+        let id = entry.id
+        guard tasks[id] == nil else { return }
+        verificationTasks.removeValue(forKey: id)?.task.cancel()
+        let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        var specs: [ShardDownloadSpec] = []
+        for file in entry.files {
+            guard Self.isSafeFileName(file.fileName) else {
+                errors[id] = "The model filename is unsafe. Choose the file again."
+                return
+            }
+            guard let rawURL = URL(string: file.url) else {
+                errors[id] = "The model download URL is invalid."
+                return
+            }
+            let requiredSHA256 = file.sha256 ?? Self.embeddedSHA256(in: rawURL)
+            if let refusal = Self.sourceRefusal(for: rawURL, requiredSHA256: requiredSHA256) {
+                errors[id] = refusal
+                return
+            }
+            guard let networkURL = Self.networkURL(from: rawURL),
+                  let sha256 = requiredSHA256,
+                  let sizeBytes = file.sizeBytes, sizeBytes > 0 else {
+                errors[id] = "The model download metadata is incomplete."
+                return
+            }
+            specs.append(ShardDownloadSpec(
+                destination: folder.appendingPathComponent(file.fileName),
+                networkURL: networkURL,
+                sha256: sha256,
+                sizeBytes: sizeBytes))
+        }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let stashDirectory = folder.appendingPathComponent(".partial", isDirectory: true)
+        let neededBytes = specs.reduce(Int64(0)) { sum, spec in
+            if ModelFileValidator.looksLikeGGUF(spec.destination),
+               let attrs = try? FileManager.default.attributesOfItem(atPath: spec.destination.path),
+               (attrs[.size] as? NSNumber)?.int64Value == spec.sizeBytes {
+                return sum
+            }
+            let stashed = ParallelRangeDownloader.stashedByteCount(
+                for: spec.networkURL, stashDirectory: stashDirectory)
+            return sum + max(0, spec.sizeBytes - stashed)
+        }
+        if let advisory = DiskSpacePrecheck.advisory(
+            expectedBytes: neededBytes,
+            availableBytes: DiskSpacePrecheck.availableBytes(at: folder)) {
+            errors[id] = advisory
+            return
+        }
+        progress[id] = 0
+        errors[id] = nil
+        let generation = UUID()
+        generations[id] = generation
+        let session = session
+        let stagedDownloader = stagedDownloader
+        let sha256Digest = sha256Digest
+        let totalBytes = max(Int64(1), specs.reduce(Int64(0)) { $0 + $1.sizeBytes })
+        tasks[id] = Task(priority: .utility) { [weak self] in
+            var stagedURL: URL?
+            var completedBytes: Int64 = 0
+            do {
+                for spec in specs {
+                    try Task.checkCancellation()
+                    if ModelFileValidator.looksLikeGGUF(spec.destination),
+                       (try? await DownloadIntegrity.verifyExisting(
+                           at: spec.destination,
+                           expectedBytes: spec.sizeBytes,
+                           expectedSHA256: spec.sha256)) == true {
+                        completedBytes += spec.sizeBytes
+                        let fraction = Double(completedBytes) / Double(totalBytes)
+                        self?.publishProgress(id: id, generation: generation, fraction: fraction, force: true)
+                        continue
+                    }
+                    let baseBytes = completedBytes
+                    let shardBytes = spec.sizeBytes
+                    let progressHandler: @Sendable (ParallelRangeDownloader.Progress) -> Void = { [weak self] update in
+                        let fraction = (Double(baseBytes) + Double(shardBytes) * update.fractionCompleted)
+                            / Double(totalBytes)
+                        Task { @MainActor [weak self] in
+                            self?.publishProgress(id: id, generation: generation, fraction: fraction)
+                        }
+                    }
+                    let stashed = try await stagedDownloader(
+                        spec.networkURL, session, stashDirectory, spec.sha256,
+                        ProgressSink(publish: progressHandler))
+                    stagedURL = stashed
+                    try Task.checkCancellation()
+                    let digest = try await sha256Digest(stashed)
+                    try Task.checkCancellation()
+                    guard digest.lowercased() == spec.sha256.lowercased() else {
+                        DownloadFileRescuer.cleanup(stashed)
+                        throw PreparationError.failed(
+                            "The downloaded model failed its SHA-256 integrity check.")
+                    }
+                    let looksGGUF = ModelFileValidator.looksLikeGGUF(stashed)
+                    let outcome = DownloadOutcomeClassifier.classify(
+                        httpStatus: 200, error: nil, looksLikeGGUF: looksGGUF)
+                    guard case .success = outcome else {
+                        DownloadFileRescuer.cleanup(stashed)
+                        throw PreparationError.failed(outcome.userMessage)
+                    }
+                    guard self?.generations[id] == generation else {
+                        DownloadFileRescuer.cleanup(stashed)
+                        return
+                    }
+                    try DownloadFileRescuer.install(stashed: stashed, to: spec.destination)
+                    try spec.sha256.lowercased().write(
+                        to: spec.destination.appendingPathExtension("sha256"),
+                        atomically: true,
+                        encoding: .utf8)
+                    stagedURL = nil
+                    completedBytes += spec.sizeBytes
+                    let fraction = Double(completedBytes) / Double(totalBytes)
+                    self?.publishProgress(id: id, generation: generation, fraction: fraction, force: true)
+                }
+                self?.completeMultiShard(id: id, generation: generation)
+            } catch {
+                if let stagedURL { DownloadFileRescuer.cleanup(stagedURL) }
+                self?.fail(id: id, generation: generation, error: error)
+            }
+        }
+    }
+
+    private func completeMultiShard(id: String, generation: UUID) {
+        guard generations[id] == generation else { return }
+        tasks[id] = nil
+        generations[id] = nil
+        progress[id] = nil
+        lastProgressPublish[id] = nil
+    }
+
     func cancel(_ entry: ModelCatalog.Entry) { cancel(id: entry.id) }
 
     func cancel(id: String) {
@@ -269,8 +416,10 @@ final class ModelDownloadManager: ObservableObject {
 
     func delete(_ entry: ModelCatalog.Entry, storage: StorageManager) {
         verificationTasks.removeValue(forKey: entry.id)?.task.cancel()
-        DownloadIntegrity.removeFileAndMarker(
-            at: storage.rootURL.appendingPathComponent("models/\(entry.fileName)"))
+        let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        for file in entry.files {
+            DownloadIntegrity.removeFileAndMarker(at: folder.appendingPathComponent(file.fileName))
+        }
         objectWillChange.send()
     }
 
@@ -337,8 +486,13 @@ final class ModelDownloadManager: ObservableObject {
     }
 
     nonisolated static func sourceRefusal(for entry: ModelCatalog.Entry) -> String? {
-        guard let url = URL(string: entry.url) else { return "The model download URL is invalid." }
-        return sourceRefusal(for: url, requiredSHA256: entry.expectedSHA256)
+        for file in entry.files {
+            guard let url = URL(string: file.url) else { return "The model download URL is invalid." }
+            if let refusal = sourceRefusal(for: url, requiredSHA256: file.sha256 ?? embeddedSHA256(in: url)) {
+                return refusal
+            }
+        }
+        return nil
     }
 
     private nonisolated static func sourceRefusal(for rawURL: URL, requiredSHA256: String?) -> String? {

@@ -416,9 +416,12 @@ impl SettingsPage {
                 lokalbot_i18n::tr("Same as Think").to_string().into(),
             )];
             models.extend(
-                lokalbot_ai::catalog::think_entries()
-                    .filter(|entry| entry.id == chosen || installed.iter().any(|id| id == entry.id))
-                    .map(|entry| (entry.id.to_string(), entry.display_name.into())),
+                lokalbot_ai::catalog::visible_think_entries(
+                    (!chosen.is_empty()).then_some(chosen.as_str()),
+                    &installed,
+                )
+                .filter(|entry| entry.id == chosen || installed.iter().any(|id| id == entry.id))
+                .map(|entry| (entry.id.to_string(), entry.display_name.into())),
             );
             let current_model = models
                 .iter()

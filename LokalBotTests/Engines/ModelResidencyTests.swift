@@ -326,4 +326,22 @@ final class ModelResidencyTests: XCTestCase {
         XCTAssertTrue(acquired)
         residency.unpin(pin)
     }
+
+    func testWeightBytesUsesResidentSizeForQwen4AndSumsGenericSplitShards() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("split-weights-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let qwen4Entry = try XCTUnwrap(ModelCatalog.entry(id: "qwen4-35b-a3b"))
+        let qwen4Shard1 = root.appendingPathComponent(qwen4Entry.fileName)
+        try Data(repeating: 1, count: 64).write(to: qwen4Shard1)
+        XCTAssertEqual(ModelResidency.weightBytes(at: qwen4Shard1), Int64(18.0 * 1_000_000_000))
+
+        let split1 = root.appendingPathComponent("Custom-00001-of-00002.gguf")
+        let split2 = root.appendingPathComponent("Custom-00002-of-00002.gguf")
+        try Data(repeating: 1, count: 100).write(to: split1)
+        try Data(repeating: 2, count: 250).write(to: split2)
+        XCTAssertEqual(ModelResidency.weightBytes(at: split1), 350)
+    }
 }
