@@ -34,7 +34,6 @@ Before asking the user about past work, a decision, a commitment, or where somet
 - Use `search-files` (MCP: `search_files`) for something in the user's own documents, PDFs, screenshots, or pictures, such as a contract clause, a receipt, or an error they took a screenshot of.
 - Use `search-notes` (MCP: `search_agent_notes`) for what the user's coding agents already wrote down for themselves, in any project: how something is built or released, a decision and its reason, a preference the user gave another agent.
 - Use `personal-context` (MCP: `get_personal_context`) before advising on a personal decision or tailoring work to the user: it returns the facts, preferences, goals, and principles the user chose to share, most relevant to your task first.
-- Use `review` (MCP: `list_review_docs`, `get_review_doc`, `get_review_annotations`, `list_follow_ups`, `get_follow_up`, `submit_review_doc`) when the user uses the experimental Review Desk for reviewing plans, results, annotated pages, or open follow-ups.
 
 ## Discovery
 
@@ -139,23 +138,6 @@ lokalbot-cli path
 lokalbot-cli path latest                         # the newest meeting's folder
 ```
 
-## Review Desk (Experimental)
-
-When the user turns on Review Desk in Settings → General → Experimental and grants Review Desk read access, check open follow-ups and annotated plans at the start of work:
-
-```bash
-lokalbot-cli review list --status open --table
-lokalbot-cli review get <doc-id>
-lokalbot-cli review annotations <doc-id> --include-images
-lokalbot-cli review follow-ups --status open --table
-lokalbot-cli review follow-up <follow-up-id>
-lokalbot-cli review submit --agent claude-code --kind plan --title "Plan: ..." --file plan.md
-```
-
-- `review annotations` (MCP: `get_review_annotations`) returns typed notes, accepted handwriting transcriptions, anchored excerpts, and base64 PNG images of annotated pages keyed to the exact immutable `revisionHash`.
-- Keep submitted plans and results concise enough to fit on one A5 page (roughly 250–350 words: Title, Goal, Steps, Risks & open questions). Submissions over 1 page return an `over_one_page` warning; submissions over 2 pages are truncated at 2 pages with a remainder hash.
-- Submitting requires the separate per-agent **Allow external agents to submit plans and results to Review Desk** setting in Settings → AI agents (`[review_submit_disabled]` when the feature or toggle is off, `[review_submit_unauthorized]` when this agent is not granted). Tell the user which setting is off instead of working around it. External agents never dismiss follow-ups.
-
 ## Settings and status
 
 Use these when the user asks how LokalBot is set up, why something is or isn't happening (recording, capture, models), or wants a setting changed.
@@ -242,7 +224,7 @@ lokalbot-cli doctor                        # exit 0 when ready; nextSteps otherw
 
 ## MCP alternative (and ask_library)
 
-The same library is available over MCP for GUI clients and anything else that speaks it: `lokalbot-cli mcp` serves `get_briefing` (call it first; same text as `brief`), `list_meetings` (`include: "summary"` works as in `list --include summary`), `get_meeting`, `search_meetings`, `ask_library`, `get_action_items`, `list_people`, and `get_person` on stdio. It also advertises `search_screen`, `get_timeline`, `get_recent_activity`, `get_app_usage`, and `get_screenshot_detail`; those return OCR and metadata only, never decrypted pixels or screenshot paths. `get_personal_context` returns what the user shared about themselves, `search_files` searches the user's chosen folders as `search-files` does, `search_agent_notes` searches saved coding-agent notes as `search-notes` does, and `list_review_docs`, `get_review_doc`, `get_review_annotations`, `list_follow_ups`, `get_follow_up`, and `submit_review_doc` expose the experimental Review Desk, each under its own permission.
+The same library is available over MCP for GUI clients and anything else that speaks it: `lokalbot-cli mcp` serves `get_briefing` (call it first; same text as `brief`), `list_meetings` (`include: "summary"` works as in `list --include summary`), `get_meeting`, `search_meetings`, `ask_library`, `get_action_items`, `list_people`, and `get_person` on stdio. It also advertises `search_screen`, `get_timeline`, `get_recent_activity`, `get_app_usage`, and `get_screenshot_detail`; those return OCR and metadata only, never decrypted pixels or screenshot paths. `get_personal_context` returns what the user shared about themselves, `search_files` searches the user's chosen folders as `search-files` does, and `search_agent_notes` searches saved coding-agent notes as `search-notes` does, each under its own permission.
 
 ```bash
 claude mcp add lokalbot -- /Applications/LokalBot.app/Contents/Helpers/lokalbot-cli mcp
@@ -258,7 +240,7 @@ LokalBot itself does not upload library content. An external agent or MCP client
 
 Each kind of data needs its own permission, and one never implies another. On a Mac they are boxes under one switch: LokalBot → Settings → External Agents → "Allow external agents to read your LokalBot data", then Meetings, Screen memory, What I shared about myself, Files, or Agent notes. On Windows and Linux, each has its own switch under External agents in Settings → Privacy & Data: "Allow external agents to read your meeting library", "Allow external agents to read screen memory", "What I shared about myself", "Allow external agents to search your files", and "Allow external agents to search agent notes".
 
-`[access_disabled]` means meetings are off, `[screen_access_disabled]` screen memory, `[personal_context_disabled]` what the user shared, `[files_access_disabled]` Files, `[agent_notes_access_disabled]` Agent notes, `[review_desk_access_disabled]` Review Desk read access, `[review_submit_disabled]` Review Desk submissions, and `[review_submit_unauthorized]` that this agent has not been allowed to submit to Review Desk; the message names the place. Tell the user which one it is and let them choose. Don't change consent markers or work around disabled access.
+`[access_disabled]` means meetings are off, `[screen_access_disabled]` screen memory, `[personal_context_disabled]` what the user shared, `[files_access_disabled]` Files, and `[agent_notes_access_disabled]` Agent notes; the message names the place. Tell the user which one it is and let them choose. Don't change consent markers or work around disabled access.
 
 ## Evidence and privacy
 

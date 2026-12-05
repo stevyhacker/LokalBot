@@ -34,7 +34,6 @@ def mcp_tool_names() -> set:
         ("FilesAccess.swift", r'static let name = "([a-z_]+)"'),
         ("AgentNotesAccess.swift", r'static let name = "([a-z_]+)"'),
         ("PersonalContextAccess.swift", r'static let name = "([a-z_]+)"'),
-        ("ReviewDeskAccess.swift", r'static let [a-zA-Z]+ToolName = "([a-z_]+)"'),
     ):
         names.update(re.findall(pattern, (support / file).read_text(encoding="utf-8")))
     return names

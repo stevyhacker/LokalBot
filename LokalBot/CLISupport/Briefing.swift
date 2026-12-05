@@ -21,8 +21,6 @@ enum Briefing {
 
         var filesGate: FilesAccessGate { FilesAccessGate(root: root) }
         var agentNotesGate: AgentNotesAccessGate { AgentNotesAccessGate(root: root) }
-        var reviewDeskGate: ReviewDeskAccessGate { ReviewDeskAccessGate(root: root) }
-        var reviewSubmitGate: ReviewDeskSubmitGate { ReviewDeskSubmitGate(root: root) }
     }
 
     static var definition: ToolDefinition {
@@ -57,9 +55,6 @@ enum Briefing {
         }
         if context.meetingAccess, let actions = openActions(meetings, context: context) {
             sections.append(actions)
-        }
-        if context.reviewDeskGate.isEnabled, let desk = reviewDeskSummary(context) {
-            sections.append(desk)
         }
         if revocationPending {
             sections.append("LokalBot is still removing deleted material, so work memory and the timeline are "
@@ -169,49 +164,6 @@ enum Briefing {
         } else {
             lines.append("- Agent notes: off. The user can turn it on in "
                 + AgentReadAccessCopy.path(ticking: "Agent notes") + ".")
-        }
-        if context.reviewDeskGate.isEnabled {
-            let store = ReviewDeskStore(root: context.root)
-            let counts = (try? store.summaryCounts()) ?? .zero
-            lines.append("- Review Desk: on (\(counts.plansAwaitingSignOff) plans awaiting sign-off, "
-                + "\(counts.resultsToCheck) results to check, \(counts.openFollowUps) open follow-ups). "
-                + (cli
-                    ? "Commands: review list, review get, review annotations, review follow-ups, review follow-up."
-                    : "Tools: list_review_docs, get_review_doc, get_review_annotations, list_follow_ups, get_follow_up."))
-        } else {
-            lines.append("- Review Desk: off. The user can turn it on in "
-                + AgentReadAccessCopy.path(ticking: "Review Desk") + ".")
-        }
-        if context.reviewSubmitGate.isEnabled {
-            lines.append("- Review Desk submit: on (per-agent grant required). "
-                + (cli ? "Command: review submit." : "Tool: submit_review_doc."))
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    private static func reviewDeskSummary(_ context: Context) -> String? {
-        let store = ReviewDeskStore(root: context.root)
-        guard store.databaseExists else { return nil }
-        let followUps = ((try? store.listFollowUps(status: .open)) ?? [])
-            .filter { $0.confidence >= ReviewFollowUp.minimumConfidence }
-        let docs = ((try? store.listDocumentRecords(includeArchived: false)) ?? [])
-            .filter { $0.document.status == .ready }
-        guard !followUps.isEmpty || !docs.isEmpty else { return nil }
-        var lines = ["## Review Desk"]
-        if !followUps.isEmpty {
-            lines.append("Open follow-ups (\(followUps.count)):")
-            for item in followUps.prefix(5) {
-                lines.append("- [\(item.kind.rawValue), \(Int((item.confidence * 100).rounded()))%] "
-                    + "\(clean(item.title, 120)) · \(clean(item.sourceLabel, 60))")
-            }
-        }
-        if !docs.isEmpty {
-            lines.append("Documents ready for review (\(docs.count)):")
-            for rec in docs.prefix(5) {
-                let notes = rec.annotationCount > 0 ? " · \(rec.annotationCount) notes" : ""
-                lines.append("- [\(rec.document.kind.rawValue)] \(clean(rec.document.title, 100)) "
-                    + "(\(rec.currentRevision.shortHash)\(notes))")
-            }
         }
         return lines.joined(separator: "\n")
     }

@@ -562,3 +562,66 @@ fn client_construction_validates_its_config() {
         Err(SyncError::InvalidInput(_))
     ));
 }
+
+#[test]
+fn client_open_cleans_up_removed_review_desk_state() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("companion.sqlite");
+    let key = crate::generate_static_key().private_key;
+    let open = || {
+        crate::SyncClient::new(crate::ClientConfig {
+            db_path: path.to_string_lossy().into_owned(),
+            device_id: "d".into(),
+            device_name: "Phone".into(),
+            platform: "ios".into(),
+            static_private_key: key.clone(),
+        })
+        .unwrap()
+    };
+    drop(open());
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS review_op_failures (
+             op_id TEXT PRIMARY KEY,
+             op_type TEXT NOT NULL,
+             dedup_key TEXT NOT NULL,
+             body TEXT NOT NULL,
+             result TEXT NOT NULL,
+             message TEXT,
+             failed_at TEXT NOT NULL
+         );
+         INSERT INTO review_op_failures VALUES ('op-f', 'review.setStatus', 'doc-1', '{}', 'rejected', NULL, '2026-12-01T10:00:00Z');
+         INSERT INTO records (kind, key, version, seq, deleted, sort_key, body) VALUES
+             ('reviewDocument', 'doc-1', 1, 1, 0, '2026-12-01', '{\"id\":\"doc-1\"}'),
+             ('reviewFollowUp', 'fu-1', 1, 2, 0, '2026-12-01', '{\"id\":\"fu-1\"}'),
+             ('day', '2026-12-01', 1, 3, 0, '2026-12-01', '{\"date\":\"2026-12-01\"}');
+         INSERT INTO ops (op_id, meeting_id, action_id, status, body, sent, created_at) VALUES
+             ('op-r', 'review:review.setStatus', 'doc-1', 'review.setStatus', '{}', 0, '2026-12-01T10:00:00Z'),
+             ('op-a', 'm-1', 'a-1', 'done', '{\"type\":\"action.setStatus\"}', 0, '2026-12-01T10:00:00Z');",
+    )
+    .unwrap();
+    drop(conn);
+
+    let client = open();
+    assert_eq!(client.status().unwrap().pending_ops, 1);
+    assert!(client.day("2026-12-01".into()).unwrap().is_some());
+    drop(client);
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let table_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'review_op_failures'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(table_count, 0);
+    let legacy_records: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM records WHERE kind IN ('reviewDocument', 'reviewFollowUp')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(legacy_records, 0);
+}

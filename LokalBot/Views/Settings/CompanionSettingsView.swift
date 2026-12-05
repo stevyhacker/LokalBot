@@ -62,12 +62,6 @@ struct CompanionSettingsSections: View {
                               help: "Tracked projects with where they stand, actions, decisions, and time.")
             }
             .settingTarget("settings.companionShareProjects", selected: app.focusedSettingID)
-            Toggle(isOn: $app.settings.companionShareReviewDesk) {
-                SettingsLabel("Share Review Desk",
-                              help: "Plans, results, revisions, ink annotations, notes, and follow-ups for Pencil review on iPad. Off by default.")
-            }
-            .disabled(!app.settings.reviewDeskEnabled)
-            .settingTarget("settings.companionShareReviewDesk", selected: app.focusedSettingID)
             Picker(selection: $app.settings.companionHistory) {
                 ForEach(CompanionHistoryWindow.allCases) { window in
                     Text(LocalizedStringKey(window.displayName)).tag(window)

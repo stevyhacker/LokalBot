@@ -96,9 +96,6 @@ struct MainWindowView: View {
             TodayView()
         case .actions:
             ActionsWorkspaceView()
-        case .reviewDesk:
-            ReviewDeskWorkspaceView()
-                .id("workspace.reviewDesk")
         case .timeline:
             TimelineContentView(model: capture)
         case .meetings:
@@ -143,11 +140,6 @@ struct MainWindowView: View {
             sidebarDestination(
                 "Actions", section: .actions,
                 identifier: "sidebar.actions", showsOpenActionCount: true)
-            if app.settings.reviewDeskEnabled {
-                sidebarDestination(
-                    "Review Desk", section: .reviewDesk,
-                    identifier: "sidebar.reviewDesk", showsReviewDeskCount: true)
-            }
             sidebarSectionHeader("Remember")
             sidebarDestination(
                 "Meetings", section: .meetings,
@@ -196,13 +188,11 @@ struct MainWindowView: View {
         _ title: String,
         section: AppState.NavSection,
         identifier: String,
-        showsOpenActionCount: Bool = false,
-        showsReviewDeskCount: Bool = false
+        showsOpenActionCount: Bool = false
     ) -> some View {
         SidebarDestinationLabel(title: title, systemImage: section.symbol,
                                 scriptedLabelColor: isScriptedCapture ? scriptedSidebarLabelColor : nil,
-                                openActions: showsOpenActionCount ? app.outcomeIndex : nil,
-                                reviewDesk: showsReviewDeskCount ? app.reviewDesk : nil)
+                                openActions: showsOpenActionCount ? app.outcomeIndex : nil)
         .tag(section)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .listRowBackground(sidebarRowBackground(section))
@@ -262,7 +252,6 @@ private struct SidebarDestinationLabel: View {
     let systemImage: String
     let scriptedLabelColor: Color?
     var openActions: OutcomeIndex?
-    var reviewDesk: ReviewDeskController?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -277,9 +266,6 @@ private struct SidebarDestinationLabel: View {
             Spacer(minLength: 0)
             if let openActions {
                 SidebarOpenActionCount(index: openActions, scriptedLabelColor: scriptedLabelColor)
-            }
-            if let reviewDesk {
-                SidebarReviewDeskCount(controller: reviewDesk, scriptedLabelColor: scriptedLabelColor)
             }
         }
         .padding(.horizontal, 10)
@@ -299,21 +285,6 @@ private struct SidebarOpenActionCount: View {
                 .font(.scaled(.subheadline).monospacedDigit())
                 .foregroundStyle(scriptedLabelColor.map { AnyShapeStyle($0.opacity(0.6)) } ?? AnyShapeStyle(.secondary))
                 .accessibilityIdentifier("sidebar.actions.count")
-        }
-    }
-}
-
-private struct SidebarReviewDeskCount: View {
-    @ObservedObject var controller: ReviewDeskController
-    let scriptedLabelColor: Color?
-
-    var body: some View {
-        let count = controller.summaryCounts.totalAttentionCount
-        if count > 0 {
-            Text(count, format: .number)
-                .font(.scaled(.subheadline).monospacedDigit())
-                .foregroundStyle(scriptedLabelColor.map { AnyShapeStyle($0.opacity(0.6)) } ?? AnyShapeStyle(.secondary))
-                .accessibilityIdentifier("sidebar.reviewDesk.count")
         }
     }
 }

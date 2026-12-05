@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 enum AppSection: String, CaseIterable, Hashable, Identifiable, Codable {
-    case today, actions, reviewDesk, meetings, timeline, people, projects, ask, settings
+    case today, actions, meetings, timeline, people, projects, ask, settings
     case more
 
     var id: String { rawValue }
@@ -12,7 +12,6 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable, Codable {
         switch self {
         case .today: "Today"
         case .actions: "Actions"
-        case .reviewDesk: "Review Desk"
         case .meetings: "Meetings"
         case .timeline: "Timeline"
         case .people: "People"
@@ -27,7 +26,6 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable, Codable {
         switch self {
         case .today: "sun.max"
         case .actions: "checklist"
-        case .reviewDesk: "doc.text.magnifyingglass"
         case .meetings: "waveform.circle"
         case .timeline: "calendar.day.timeline.left"
         case .people: "person.2"
@@ -39,7 +37,7 @@ enum AppSection: String, CaseIterable, Hashable, Identifiable, Codable {
     }
 
     var livesUnderMore: Bool {
-        [.reviewDesk, .timeline, .people, .projects, .settings].contains(self)
+        [.timeline, .people, .projects, .settings].contains(self)
     }
 
     static let shortcutOrder: [AppSection] = [.today, .actions, .meetings, .timeline, .people, .projects, .ask]
@@ -64,8 +62,6 @@ final class AppNavigator {
     var personSelection: String?
     var projectSelection: String?
     var timelineDay: DayKey?
-    var reviewDocSelection: ReviewDocRoute?
-    var reviewFollowUpSelection: ReviewFollowUpRoute?
 
     var searchRequest = 0
     var newQuestionRequest = 0
@@ -116,41 +112,6 @@ final class AppNavigator {
         } else if moreSection == .projects, let id = projectSelection {
             morePath.append(ProjectRoute(id: id))
             projectSelection = nil
-        } else if moreSection == .reviewDesk, let doc = reviewDocSelection {
-            morePath.append(doc)
-            reviewDocSelection = nil
-        } else if moreSection == .reviewDesk, let followUp = reviewFollowUpSelection {
-            morePath.append(followUp)
-            reviewFollowUpSelection = nil
-        }
-    }
-
-    func openReviewDocument(_ id: String, revisionHash: String? = nil) {
-        reviewDocSelection = ReviewDocRoute(id: id, revisionHash: revisionHash)
-        reviewFollowUpSelection = nil
-        open(.reviewDesk)
-    }
-
-    func openReviewFollowUp(_ id: String) {
-        reviewFollowUpSelection = ReviewFollowUpRoute(id: id)
-        reviewDocSelection = nil
-        open(.reviewDesk)
-    }
-
-    func openProject(_ id: String) {
-        projectSelection = id
-        open(.projects)
-    }
-
-    func handleDeepLink(_ url: URL) {
-        guard let link = ReviewDeskDeepLink.parse(url) else { return }
-        switch link {
-        case .queue:
-            open(.reviewDesk)
-        case .document(let id, let rev):
-            openReviewDocument(id, revisionHash: rev)
-        case .followUp(let id):
-            openReviewFollowUp(id)
         }
     }
 

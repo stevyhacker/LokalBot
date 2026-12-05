@@ -28,9 +28,8 @@ final class CompanionPublisher: @unchecked Sendable {
         var meetingIDs: Set<UUID> = []
         var dayKeys: Set<String> = []
         var connections = false
-        var reviewDesk = false
 
-        var isEmpty: Bool { !full && meetingIDs.isEmpty && dayKeys.isEmpty && !connections && !reviewDesk }
+        var isEmpty: Bool { !full && meetingIDs.isEmpty && dayKeys.isEmpty && !connections }
     }
 
     private let queue = DispatchQueue(label: "me.dotenv.LokalBot.companion-publisher", qos: .utility)
@@ -93,21 +92,6 @@ final class CompanionPublisher: @unchecked Sendable {
         queue.async { [self] in enqueue { $0.connections = true } }
     }
 
-    func reviewDeskChanged() {
-        queue.async { [self] in enqueue { $0.reviewDesk = true } }
-    }
-
-    @discardableResult
-    func republishReviewDeskNow(timeout: TimeInterval = 30) -> Bool {
-        let done = DispatchSemaphore(value: 0)
-        queue.async { [self] in
-            pending.reviewDesk = true
-            _ = drain()
-            done.signal()
-        }
-        return done.wait(timeout: .now() + timeout) == .success
-    }
-
     func refreshTodayIfActive(window: TimeInterval = 15 * 60) {
         queue.async { [self] in
             let now = clock()
@@ -168,13 +152,12 @@ final class CompanionPublisher: @unchecked Sendable {
         let activity = ActivityStore(databaseURL: context.activityDatabaseURL, readOnly: true)
         let builder = CompanionRecordBuilder(library: loaded, activity: activity)
         var report = Report()
-        let records = builder.nonReviewRecords()
+        let records = builder.allRecords()
         publish(records, into: &report)
-        for kind in CompanionRecordKind.reconciled where kind != .reviewDocument && kind != .reviewFollowUp {
+        for kind in CompanionRecordKind.reconciled {
             let wanted = Set(records.filter { $0.kind == kind }.map(\.key))
             withdraw(kind: kind, keeping: wanted, into: &report)
         }
-        reconcileReviewDesk(with: builder, into: &report)
         publishManifest()
         return report
     }
@@ -216,29 +199,7 @@ final class CompanionPublisher: @unchecked Sendable {
             withdraw(kind: .person, keeping: Set(people.map(\.key)), into: &report)
             withdraw(kind: .project, keeping: Set(projects.map(\.key)), into: &report)
         }
-        if work.reviewDesk {
-            reconcileReviewDesk(with: builder, into: &report)
-        }
         return report
-    }
-
-    private func reconcileReviewDesk(with builder: CompanionRecordBuilder, into report: inout Report) {
-        do {
-            let reviewDocs = try builder.reviewDocumentRecords()
-            publish(reviewDocs, into: &report)
-            withdraw(kind: .reviewDocument, keeping: Set(reviewDocs.map(\.key)), into: &report)
-        } catch {
-            report.failed += 1
-            lokalbotLog("companion review document build failed: \(error.localizedDescription)")
-        }
-        do {
-            let followUps = try builder.reviewFollowUpRecords()
-            publish(followUps, into: &report)
-            withdraw(kind: .reviewFollowUp, keeping: Set(followUps.map(\.key)), into: &report)
-        } catch {
-            report.failed += 1
-            lokalbotLog("companion review follow-up build failed: \(error.localizedDescription)")
-        }
     }
 
     private func publishManifest() {
