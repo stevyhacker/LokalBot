@@ -252,6 +252,62 @@ fn records_survive_a_restart_of_the_server() {
     );
 }
 
+#[test]
+fn host_open_tombstones_removed_review_desk_records() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("companion.sqlite");
+    let mut store = crate::server::store::HostStore::open(&path).unwrap();
+    store
+        .publish(
+            "reviewDocument",
+            "doc-1",
+            &serde_json::json!({"id": "doc-1", "updatedAt": "2026-12-01T10:00:00Z"}),
+            "2026-12-01T10:00:00Z",
+        )
+        .unwrap();
+    store
+        .publish(
+            "reviewFollowUp",
+            "fu-1",
+            &serde_json::json!({"id": "fu-1", "updatedAt": "2026-12-01T10:00:00Z"}),
+            "2026-12-01T10:00:00Z",
+        )
+        .unwrap();
+    store
+        .publish(
+            "day",
+            "2026-12-01",
+            &serde_json::json!({"date": "2026-12-01"}),
+            "2026-12-01T10:00:00Z",
+        )
+        .unwrap();
+    drop(store);
+
+    let reopened = crate::server::store::HostStore::open(&path).unwrap();
+    assert!(reopened.record_keys("reviewDocument").unwrap().is_empty());
+    assert!(reopened.record_keys("reviewFollowUp").unwrap().is_empty());
+    assert_eq!(reopened.record_keys("day").unwrap(), ["2026-12-01"]);
+    assert!(
+        reopened
+            .envelope("reviewDocument", "doc-1")
+            .unwrap()
+            .unwrap()
+            .deleted
+    );
+    assert!(
+        reopened
+            .envelope("reviewFollowUp", "fu-1")
+            .unwrap()
+            .unwrap()
+            .deleted
+    );
+    let seq_after_cleanup = reopened.current_seq().unwrap();
+    drop(reopened);
+
+    let third = crate::server::store::HostStore::open(&path).unwrap();
+    assert_eq!(third.current_seq().unwrap(), seq_after_cleanup);
+}
+
 struct NoDelegate;
 
 impl crate::ServerDelegate for NoDelegate {

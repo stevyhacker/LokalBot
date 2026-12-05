@@ -1,24 +1,16 @@
 import Foundation
 
 struct MCPDispatcher {
-    private final class ClientState: @unchecked Sendable {
-        var identity: MCPClientIdentity?
-    }
-
     static let supportedProtocolVersions = ["2024-11-05", "2025-03-26", "2025-06-18"]
 
     static let instructions = """
         LokalBot is the user's local memory of their meetings, screen, and what they shared about \
-        themselves. At the start of a session, call get_briefing (and check list_follow_ups when Review \
-        Desk access is on). Before asking the user about past work, decisions, commitments, or where \
-        something stands, search LokalBot first.
+        themselves. At the start of a session, call get_briefing. Before asking the user about past \
+        work, decisions, commitments, or where something stands, search LokalBot first.
         """
 
     var provider: LibraryToolProvider
     var serverVersion: String
-    private let clientState = ClientState()
-
-    var clientIdentity: MCPClientIdentity? { clientState.identity }
 
     func handle(line: String) async -> String? {
         switch MCPRequest.parse(line) {
@@ -38,13 +30,6 @@ struct MCPDispatcher {
             let version = Self.supportedProtocolVersions.contains(requested ?? "")
                 ? requested!
                 : Self.supportedProtocolVersions.last!
-            if let info = request.params?["clientInfo"]?.objectValue,
-               let clientName = info["name"]?.stringValue,
-               !clientName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                clientState.identity = MCPClientIdentity(
-                    name: clientName,
-                    version: info["version"]?.stringValue)
-            }
             return MCPResponse.success(id: id, result: .object([
                 "protocolVersion": .string(version),
                 "capabilities": .object(["tools": .object([:])]),
@@ -67,8 +52,7 @@ struct MCPDispatcher {
             }
             let result = await provider.call(
                 name: name,
-                arguments: request.params?["arguments"],
-                client: clientState.identity)
+                arguments: request.params?["arguments"])
             return MCPResponse.success(id: id, result: result.json)
         case "ping":
             return MCPResponse.success(id: id, result: .object([:]))

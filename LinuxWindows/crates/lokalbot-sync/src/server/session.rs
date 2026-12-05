@@ -496,18 +496,7 @@ impl Worker<'_> {
             log::info!("companion session: ignored an op without opId");
             return Ok(());
         };
-        let allowed_op = matches!(
-            op.get("type").and_then(Value::as_str),
-            Some(
-                "action.setStatus"
-                    | "review.upsertAnnotation"
-                    | "review.deleteAnnotation"
-                    | "review.setStatus"
-                    | "review.updateFollowUp"
-                    | "review.queueAgentHandoff"
-            )
-        );
-        let outcome = if allowed_op {
+        let outcome = if op.get("type").and_then(Value::as_str) == Some("action.setStatus") {
             self.inner.delegate.apply_op(op.to_string())
         } else {
             OpOutcome {

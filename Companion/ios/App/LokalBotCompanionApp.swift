@@ -15,7 +15,6 @@ struct LokalBotCompanionApp: App {
                 .environment(environment.navigator)
                 .environment(environment.appLock)
                 .environment(environment.recording)
-                .onOpenURL { environment.navigator.handleDeepLink($0) }
                 .task { await environment.start() }
         }
         .commands { CompanionCommands() }

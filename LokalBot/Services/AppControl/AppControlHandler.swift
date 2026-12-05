@@ -211,8 +211,6 @@ final class AppControlHandler {
                 "personalContext": .bool(app.personalContextAccess.isEnabled),
                 "files": .bool(app.filesAccess.isEnabled),
                 "agentNotes": .bool(app.agentNotesAccess.isEnabled),
-                "reviewDesk": .bool(app.reviewDeskAccess.isEnabled),
-                "reviewDeskSubmit": .bool(app.reviewDeskSubmitAccess.isEnabled),
                 "settings": .bool(gate.isEnabled),
             ],
             "permissions": .object(permissions),

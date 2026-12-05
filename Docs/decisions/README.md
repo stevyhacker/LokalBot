@@ -33,7 +33,7 @@ the bar a decision has to clear.
 | [0014](0014-file-search.md) | File search | 22 |
 | [0015](0015-people-personal-model-projects-and-actions.md) | People, personal model, projects and actions | 34 |
 | [0016](0016-email-and-calendar-access.md) | Email and calendar access | 29 |
-| [0017](0017-phone-and-tablet-companion-and-sync.md) | Phone and tablet companion and sync | 40 |
+| [0017](0017-phone-and-tablet-companion-and-sync.md) | Phone and tablet companion and sync | 41 |
 | [0018](0018-cli-mcp-and-app-control.md) | CLI, MCP and app control | 44 |
 | [0019](0019-settings-onboarding-and-permissions.md) | Settings, onboarding and permissions | 22 |
 | [0020](0020-app-shell-and-ui.md) | App shell and UI | 31 |
@@ -42,4 +42,3 @@ the bar a decision has to clear.
 | [0023](0023-updates-packaging-and-release.md) | Updates, packaging and release | 47 |
 | [0024](0024-testing.md) | Testing | 25 |
 | [0025](0025-shadow-mode.md) | Shadow Mode | 6 |
-| [0026](0026-review-desk.md) | Review Desk (Experimental) | 7 |

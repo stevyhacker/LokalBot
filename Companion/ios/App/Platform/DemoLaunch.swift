@@ -22,10 +22,6 @@ enum DemoLaunch {
         let store = try? FixtureStore.sampleLibrary(configuration: .init(
             now: { now }, keepsChangesPending: true, pairedStatus: status,
             macReachable: !defaults.bool(forKey: "demoUnreachable")))
-        if defaults.bool(forKey: "demoReviewDesk"), let store,
-           let demoEnvelopes = try? ReviewDeskSampleFixture.demoEnvelopes() {
-            Task { await store.importRecords(demoEnvelopes) }
-        }
         if defaults.bool(forKey: "demoRecordings"), let store {
             let waiting = RecordingItem(id: "demo-waiting", title: "Site visit", state: .waiting,
                                         startedAt: now.addingTimeInterval(-3_000), durationSeconds: 1_834)

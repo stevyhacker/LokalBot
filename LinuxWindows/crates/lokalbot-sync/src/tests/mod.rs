@@ -5,7 +5,6 @@ mod keys;
 mod listen;
 mod pairing;
 mod recordings;
-mod review_desk;
 mod search;
 mod session;
 mod wire;

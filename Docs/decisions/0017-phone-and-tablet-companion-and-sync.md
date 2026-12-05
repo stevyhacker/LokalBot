@@ -243,6 +243,12 @@ Every thread that writes to an encrypted connection shares its sending half, and
 
 Where: `LinuxWindows/crates/lokalbot-sync/src/wire.rs` (`Channel`).
 
+### Opening the sync stores clears removed Review Desk state
+
+v0.15.0 briefly shipped an experimental Review Desk that published `reviewDocument` and `reviewFollowUp` records and queued `review:*` ops with a `review_op_failures` table on the phone. Opening `HostStore` tombstones any still-live legacy `reviewDocument` or `reviewFollowUp` rows so paired older apps withdraw them on the next sync, and opening `ClientStore` drops `review_op_failures` and deletes any leftover `reviewDocument`/`reviewFollowUp` rows and `review:*` queued ops so upgraded devices never keep retrying ops the host no longer accepts.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::open`), `LinuxWindows/crates/lokalbot-sync/src/client/store.rs` (`ClientStore::open`).
+
 ## Phone and tablet apps
 
 ### Slow sync work never holds up the screens, uploads or Ask

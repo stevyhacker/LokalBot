@@ -6,8 +6,7 @@ use serde_json::{Value, json};
 use super::store::{ActionState, ClientStore};
 use crate::error::Result;
 use crate::records::{
-    DAY, MANIFEST, MANIFEST_KEY, MEETING, PERSON, PROJECT, REVIEW_DOCUMENT, REVIEW_FOLLOW_UP,
-    TRANSCRIPT, str_field,
+    DAY, MANIFEST, MANIFEST_KEY, MEETING, PERSON, PROJECT, TRANSCRIPT, str_field,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -250,44 +249,5 @@ impl ClientStore {
 
     pub fn project(&self, id: &str) -> Result<Option<String>> {
         Ok(self.body(PROJECT, id)?.map(|body| body.to_string()))
-    }
-
-    pub fn review_documents(&self) -> Result<Vec<String>> {
-        let mut docs: Vec<(String, Value)> = self
-            .bodies(REVIEW_DOCUMENT, "key")?
-            .into_iter()
-            .map(|(_, body)| {
-                let updated = str_field(&body, "updatedAt").unwrap_or_default().to_owned();
-                (updated, body)
-            })
-            .collect();
-        docs.sort_by(|a, b| Reverse(&a.0).cmp(&Reverse(&b.0)));
-        Ok(docs.into_iter().map(|(_, body)| body.to_string()).collect())
-    }
-
-    pub fn review_document(&self, id: &str) -> Result<Option<String>> {
-        Ok(self.body(REVIEW_DOCUMENT, id)?.map(|body| body.to_string()))
-    }
-
-    pub fn review_follow_ups(&self) -> Result<Vec<String>> {
-        let mut items: Vec<(String, Value)> = self
-            .bodies(REVIEW_FOLLOW_UP, "key")?
-            .into_iter()
-            .map(|(_, body)| {
-                let updated = str_field(&body, "updatedAt").unwrap_or_default().to_owned();
-                (updated, body)
-            })
-            .collect();
-        items.sort_by(|a, b| Reverse(&a.0).cmp(&Reverse(&b.0)));
-        Ok(items
-            .into_iter()
-            .map(|(_, body)| body.to_string())
-            .collect())
-    }
-
-    pub fn review_follow_up(&self, id: &str) -> Result<Option<String>> {
-        Ok(self
-            .body(REVIEW_FOLLOW_UP, id)?
-            .map(|body| body.to_string()))
     }
 }

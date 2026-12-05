@@ -21,7 +21,6 @@ LokalBot is a private work-memory app for macOS, with a Windows and Linux app in
 | Your files | `search-files` |
 | Notes your coding agents saved | `search-notes` |
 | What you shared | `personal-context` |
-| Review Desk (Experimental) | `review` (`list`, `get`, `annotations`, `follow-ups`, `follow-up`, `submit`) |
 | Settings and setup | `config`, `secret`, `status`, `open`, `setup`, `models`, `permissions`, `doctor`, `restart` |
 
 ## Screen memory and the MCP server
@@ -42,8 +41,6 @@ It runs `lokalbot-cli mcp` over stdio, with the same tools on every platform:
 | Files | `search_files` |
 | Agent notes | `search_agent_notes` |
 | What I shared about myself | `get_personal_context` |
-| Review Desk (Experimental, read) | `list_review_docs`, `get_review_doc`, `get_review_annotations`, `list_follow_ups`, `get_follow_up` |
-| Review Desk (Experimental, per-agent submit) | `submit_review_doc` |
 
 ## Install
 

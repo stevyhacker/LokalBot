@@ -29,12 +29,12 @@ Every record travels and is stored in an envelope:
 
 | field | meaning |
 | --- | --- |
-| `kind` | `manifest`, `meeting`, `transcript`, `day`, `person`, `project`, `reviewDocument`, `reviewFollowUp` |
-| `key` | Unique within a kind: meeting UUID, `YYYY-MM-DD`, person id, project UUID, review document UUID, follow-up UUID; `manifest` uses `library` |
+| `kind` | `manifest`, `meeting`, `transcript`, `day`, `person`, `project` |
+| `key` | Unique within a kind: meeting UUID, `YYYY-MM-DD`, person id, project UUID; `manifest` uses `library` |
 | `version` | Increases by 1 each time this record's content changes |
 | `seq` | Host-wide change counter at the time of this version; strictly increasing |
 | `deleted` | `true` for a tombstone (the body is `{}`) |
-| `sortKey` | Instant or day that orders catch-up newest first (meeting `startedAt`; day `date`; a transcript its meeting's `startedAt` while the host has that meeting, so the two sort together, the meeting first; review records `updatedAt`; others the publish time) |
+| `sortKey` | Instant or day that orders catch-up newest first (meeting `startedAt`; day `date`; a transcript its meeting's `startedAt` while the host has that meeting, so the two sort together, the meeting first; others the publish time) |
 | `body` | The record below |
 
 The host computes `version`, `seq` and `sortKey`; the Mac app publishes only
@@ -53,7 +53,7 @@ interrupted catch-up repeats safely.
   "macName": "Stevan's MacBook Pro",
   "dataClasses": { "meetings": true, "transcripts": true, "digests": true,
                    "timeline": true, "windowTitles": true, "people": true,
-                   "projects": true, "reviewDesk": false },
+                   "projects": true },
   "historyDays": 0,
   "askEnabled": true,
   "recordingsEnabled": true,
@@ -168,111 +168,6 @@ they own it, `false` when the person using LokalBot owns it.
   "meetingIds": ["…"] }
 ```
 
-## reviewDocument (key = document UUID)
-
-Only published when both the experimental Review Desk feature and the
-`reviewDesk` data class are enabled. Clients that do not know this kind ignore
-it. Each document carries its laid-out immutable revisions (so older revisions
-and their ink remain readable offline) and annotations keyed by `revisionHash`.
-
-```json
-{
-  "id": "…",
-  "title": "Plan: Onboarding three-step flow",
-  "kind": "plan",
-  "status": "open",
-  "sourceKind": "agentPlan",
-  "sourceId": "claude-code",
-  "sourceLabel": "Claude Code",
-  "sourceMeetingId": "…",
-  "sourceProjectId": "…",
-  "projectName": "Onboarding",
-  "currentRevisionHash": "sha256-hex",
-  "createdAt": "2026-10-30T09:15:00.000Z",
-  "updatedAt": "2026-10-30T09:20:00.000Z",
-  "revisions": [
-    {
-      "revisionHash": "sha256-hex",
-      "shortHash": "abcdef12",
-      "sourceMarkdown": "# …",
-      "pagePreset": "a5",
-      "laidOutPageCount": 1,
-      "truncated": false,
-      "overOnePageWarning": false,
-      "createdAt": "2026-10-30T09:15:00.000Z",
-      "pages": [
-        {
-          "pageIndex": 0,
-          "widthPoints": 419.53,
-          "heightPoints": 595.28,
-          "marginPoints": 56.69,
-          "plainText": "…",
-          "lines": [
-            {
-              "blockId": "b0",
-              "kind": "heading1",
-              "text": "Plan: Onboarding three-step flow",
-              "indentLevel": 0,
-              "startOffset": 0,
-              "endOffset": 32,
-              "rect": { "x": 0.135, "y": 0.095, "width": 0.73, "height": 0.04 },
-              "isBold": true,
-              "isItalic": false,
-              "isCode": false
-            }
-          ]
-        }
-      ]
-    }
-  ],
-  "annotations": [
-    {
-      "id": "…",
-      "revisionHash": "sha256-hex",
-      "pageIndex": 0,
-      "kind": "ink",
-      "rect": { "x": 0.2, "y": 0.3, "width": 0.4, "height": 0.08 },
-      "strokes": [],
-      "pencilKitDataBase64": "…",
-      "excerpt": "Ship behind a flag first.",
-      "typedText": "Confirm rollback path.",
-      "transcribedText": "check flag default",
-      "transcriptionAccepted": true,
-      "createdAt": "2026-10-30T09:20:00.000Z",
-      "updatedAt": "2026-10-30T09:20:00.000Z",
-      "sourceDevice": "ipad"
-    }
-  ]
-}
-```
-
-## reviewFollowUp (key = follow-up UUID)
-
-Only published when both Review Desk and the `reviewDesk` data class are
-enabled.
-
-```json
-{
-  "id": "…",
-  "sourceKind": "codingAgentSession",
-  "sourceId": "burst-1",
-  "sourceHash": "sha256-hex",
-  "sourceLabel": "Claude Code · Onboarding",
-  "sourceDocumentId": "…",
-  "sourceMeetingId": "…",
-  "sourceProjectId": "…",
-  "kind": "failingTest",
-  "title": "Failing test left in export PR",
-  "reason": "Session ended with a failing unit test.",
-  "excerpt": "testExportOrdering failed on empty batch",
-  "confidence": 0.92,
-  "status": "open",
-  "note": "Check edge case before merge.",
-  "handedOffTo": "claudeCode",
-  "updatedAt": "2026-10-30T09:40:00.000Z"
-}
-```
-
 ## Ops (phone → Mac)
 
 ```json
@@ -281,20 +176,12 @@ enabled.
   "status": "done", "at": "2026-10-31T07:12:00.000Z" }
 ```
 
-The Mac applies `action.setStatus` through its existing action state store; when
-reprocessing has changed the action id it matches on `actionText`, and otherwise
-reports `unmatched`. The phone shows the new status at once, marked as waiting
-for the Mac, until the rebuilt meeting record arrives. When the Mac reports
-`unmatched` or `rejected`, the phone puts the old status back and says the
-change wasn't made (ffi.md, `syncNote`).
-
-When Review Desk sharing is enabled, devices may also send:
-
-- `review.upsertAnnotation`: `{ "type": "review.upsertAnnotation", "opId": "<uuid>", "documentId": "…", "revisionHash": "…", "annotation": { … }, "at": "…" }` — attaches or updates an annotation strictly on `revisionHash`; the Mac returns `unmatched` if the revision hash does not exist (never attaches onto a different hash).
-- `review.deleteAnnotation`: `{ "type": "review.deleteAnnotation", "opId": "<uuid>", "documentId": "…", "annotationId": "…", "at": "…" }`
-- `review.setStatus`: `{ "type": "review.setStatus", "opId": "<uuid>", "documentId": "…", "status": "open"|"reviewed"|"archived", "at": "…" }`
-- `review.updateFollowUp`: `{ "type": "review.updateFollowUp", "opId": "<uuid>", "followUpId": "…", "status": "open"|"dismissed"|"handedOff"?, "note": "…", "at": "…" }`
-- `review.queueAgentHandoff`: `{ "type": "review.queueAgentHandoff", "opId": "<uuid>", "followUpId": "…", "agent": "claudeCode"|"codex", "at": "…" }` — queued on the device until it syncs to the Mac, where the Mac prepares/records the handoff.
+The only op in version 1. The Mac applies it through its existing action
+state store; when reprocessing has changed the action id it matches on
+`actionText`, and otherwise reports `unmatched`. The phone shows the new
+status at once, marked as waiting for the Mac, until the rebuilt meeting
+record arrives. When the Mac reports `unmatched` or `rejected`, the phone puts
+the old status back and says the change wasn't made (ffi.md, `syncNote`).
 
 ## Ask
 

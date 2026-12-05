@@ -351,20 +351,13 @@ private struct WhereItStandsCard: View {
         } else if isSettling {
             ProgressView().controlSize(.small)
         } else if canWrite {
-            HStack(spacing: 8) {
-                ReviewDeskSourceBadge(
-                    sourceKind: .project,
-                    sourceID: project.id) {
-                    app.sendProjectToReviewDesk(project, summary: summary)
-                }
-                Button(summary == nil ? "Write note" : "Update") {
-                    app.writeProjectSummary(for: project, automatic: false)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .fixedSize()
-                .accessibilityIdentifier("project.summary.write")
+            Button(summary == nil ? "Write note" : "Update") {
+                app.writeProjectSummary(for: project, automatic: false)
             }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityIdentifier("project.summary.write")
         }
     }
 }

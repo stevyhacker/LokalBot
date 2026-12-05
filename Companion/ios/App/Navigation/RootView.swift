@@ -61,9 +61,6 @@ struct MainTabs: View {
             } else {
                 tab(.today)
                 tab(.actions)
-                if session.hasReviewDeskContent {
-                    tab(.reviewDesk)
-                }
                 TabSection("Remember") {
                     tab(.meetings)
                     tab(.timeline)
@@ -99,8 +96,6 @@ struct SectionHost: View {
             NavigationStack { TodayScreen().companionDestinations() }
         case .actions:
             ActionsSplit()
-        case .reviewDesk:
-            ReviewDeskSplit()
         case .meetings:
             MeetingsSplit()
         case .timeline:
@@ -120,7 +115,6 @@ struct SectionHost: View {
 }
 
 struct MoreScreen: View {
-    @Environment(CompanionSession.self) private var session
     @Environment(AppNavigator.self) private var navigator
 
     var body: some View {
@@ -128,9 +122,6 @@ struct MoreScreen: View {
         NavigationStack(path: $navigator.morePath) {
             List {
                 Section {
-                    if session.hasReviewDeskContent {
-                        row(.reviewDesk)
-                    }
                     ForEach([AppSection.timeline, .people, .projects], id: \.self) { row($0) }
                 }
                 Section {
@@ -147,7 +138,6 @@ struct MoreScreen: View {
             .navigationDestination(for: AppSection.self) { section in
                 Group {
                     switch section {
-                    case .reviewDesk: ReviewDeskList(selection: nil)
                     case .timeline: TimelineScreen()
                     case .people: PeopleList(selection: nil)
                     case .projects: ProjectsList(selection: nil)

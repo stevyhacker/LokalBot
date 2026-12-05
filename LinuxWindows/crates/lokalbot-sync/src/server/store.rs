@@ -67,7 +67,13 @@ impl HostStore {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;",
         )?;
         db.execute_batch(SCHEMA)?;
-        Ok(Self { db })
+        let mut store = Self { db };
+        for kind in ["reviewDocument", "reviewFollowUp"] {
+            for key in store.record_keys(kind)? {
+                store.remove(kind, &key)?;
+            }
+        }
+        Ok(store)
     }
 
     pub fn current_seq(&self) -> Result<u64> {
@@ -144,9 +150,6 @@ impl HostStore {
                 meeting
                     .and_then(|body| serde_json::from_str::<Value>(&body).ok())
                     .and_then(|body| str_field(&body, "startedAt").map(str::to_owned))
-            }
-            crate::records::REVIEW_DOCUMENT | crate::records::REVIEW_FOLLOW_UP => {
-                str_field(body, "updatedAt").map(str::to_owned)
             }
             _ => None,
         };

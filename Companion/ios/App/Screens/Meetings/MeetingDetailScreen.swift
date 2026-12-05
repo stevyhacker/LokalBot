@@ -12,7 +12,6 @@ struct MeetingDetailScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: MeetingDetailModel
-    @State private var linkedReviewDoc: ReviewDocument?
     @State private var appliedFocus = false
 
     init(meetingID: String, focus: Double?) {
@@ -28,9 +27,6 @@ struct MeetingDetailScreen: View {
                 if let meeting = model.meeting {
                     VStack(alignment: .leading, spacing: 18) {
                         MeetingHeader(meeting: meeting)
-                        if session.hasReviewDeskContent, let linkedReviewDoc {
-                            ReviewDeskSourceBadge(document: linkedReviewDoc)
-                        }
                         if sizeClass == .compact {
                             tabs.frame(maxWidth: 380, alignment: .leading)
                         }
@@ -60,12 +56,6 @@ struct MeetingDetailScreen: View {
         .refreshable { await session.syncNow() }
         .task(id: session.revision) {
             await model.load(session)
-            if session.hasReviewDeskContent {
-                let docs = (try? await session.store.reviewDocuments()) ?? []
-                linkedReviewDoc = docs.first { $0.sourceMeetingId == meetingID || ($0.sourceKind == "meeting" && $0.sourceId == meetingID) }
-            } else {
-                linkedReviewDoc = nil
-            }
             applyFocusOnce()
         }
         .sheet(item: $model.focusedExcerpt) { citation in

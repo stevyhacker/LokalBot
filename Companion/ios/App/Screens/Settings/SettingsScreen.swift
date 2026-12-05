@@ -156,7 +156,7 @@ struct SettingsScreen: View {
 
     private var receivesSection: some View {
         let classes = session.manifest?.dataClasses ?? .init()
-        var items: [(String, String, Bool)] = [
+        let items: [(String, String, Bool)] = [
             ("Meetings and summaries", "waveform.circle", classes.meetings),
             ("Transcripts", "text.quote", classes.transcripts),
             ("Day Digests", "sparkles", classes.digests),
@@ -165,9 +165,6 @@ struct SettingsScreen: View {
             ("People", "person.2", classes.people),
             ("Projects", "folder", classes.projects),
         ]
-        if classes.reviewDesk || session.hasReviewDeskContent {
-            items.append(("Review Desk", "doc.text.magnifyingglass", classes.reviewDesk))
-        }
         return Section {
             ForEach(items, id: \.0) { title, icon, on in
                 LabeledContent {
