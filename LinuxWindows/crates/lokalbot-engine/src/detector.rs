@@ -8,8 +8,16 @@ use parking_lot::Mutex;
 use lokalbot_core::calendar::{self as policy, CalendarEvent, SwitchAction};
 use lokalbot_core::settings::AutoRecordMode;
 use lokalbot_platform::{CalendarHint, DetectedMeeting, DetectorEvent, MeetingDetector};
+use uuid::Uuid;
 
-use crate::{Command, EngineEvent, Shared};
+use crate::{Command, Shared};
+
+#[derive(Clone)]
+pub(crate) struct DetectedCall {
+    pub id: Uuid,
+    pub current: bool,
+    pub meeting: DetectedMeeting,
+}
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -38,6 +46,7 @@ impl Detector {
 }
 
 struct Call {
+    id: Uuid,
     meeting: DetectedMeeting,
     event_id: Option<String>,
     recording: bool,
@@ -58,7 +67,7 @@ fn run(
         }
         let now = chrono::Utc::now();
         let event = shared.calendar.active_event(&settings, now);
-        let events = {
+        let (events, current) = {
             let mut detector = detector.lock();
             detector.set_stop_debounce(Duration::from_secs_f64(
                 settings.stop_debounce_seconds.clamp(5.0, 120.0),
@@ -72,58 +81,86 @@ fn run(
             }
             let events = detector.poll();
             *shared.detected_meeting.lock() = detector.active().cloned();
-            events
+            let current = detector.active_is_current();
+            (events, current)
         };
         for detected in events {
-            match detected {
-                DetectorEvent::Started(meeting) => {
-                    call = Some(Call {
-                        meeting: meeting.clone(),
-                        event_id: event.as_ref().map(|e| e.external_id.clone()),
-                        recording: false,
-                    });
-                    *shared.detected_call.lock() = Some(meeting.app_name.clone());
-                    if shared.recording_active.load(Ordering::Relaxed) {
-                        continue;
-                    }
-                    let title = title(&settings, &meeting, event.as_ref());
-                    match start_mode(settings.auto_record_mode, &meeting) {
-                        AutoRecordMode::Automatic => {
-                            if let Some(call) = &mut call {
-                                call.recording = true;
-                            }
-                            let _ = commands.send(Command::StartDetectedRecording {
-                                title,
-                                app_name: meeting.app_name,
-                                calendar: event.clone().map(Box::new),
-                            });
-                        }
-                        AutoRecordMode::Ask => {
-                            shared.emit(EngineEvent::MeetingDetected {
-                                app_name: meeting.app_name,
-                                title,
-                            });
-                        }
-                        AutoRecordMode::Manual => {}
-                    }
-                }
-                DetectorEvent::Ended(meeting) => {
-                    if let Some(ended) = call.take_if(|c| c.meeting.pid == meeting.pid) {
-                        *shared.detected_call.lock() = None;
-                        if ended.recording {
-                            let _ = commands.send(Command::CallEnded);
-                        }
-                    }
-                }
-            }
+            handle_event(
+                &shared,
+                &commands,
+                &settings,
+                &mut call,
+                event.as_ref(),
+                detected,
+            );
         }
-        if let (Some(current), Some(next)) = (&mut call, &event) {
-            hand_over(&shared, &commands, &settings, current, next);
+        if let Some(tracked) = &call
+            && let Some(published) = shared.detected_call.lock().as_mut()
+            && published.id == tracked.id
+        {
+            published.current = current;
+        }
+        if let (Some(current_call), Some(next)) = (&mut call, &event) {
+            hand_over(&shared, &commands, &settings, current_call, next);
         }
     }
 }
 
-fn start_mode(habit: AutoRecordMode, meeting: &DetectedMeeting) -> AutoRecordMode {
+fn handle_event(
+    shared: &Shared,
+    commands: &Sender<Command>,
+    settings: &lokalbot_core::Settings,
+    call: &mut Option<Call>,
+    event: Option<&CalendarEvent>,
+    detected: DetectorEvent,
+) {
+    match detected {
+        DetectorEvent::Started(meeting) => {
+            let id = Uuid::new_v4();
+            let mode = start_mode(settings.auto_record_mode, &meeting);
+            *call = Some(Call {
+                id,
+                meeting: meeting.clone(),
+                event_id: event.map(|item| item.external_id.clone()),
+                recording: false,
+            });
+            *shared.detected_call.lock() = Some(DetectedCall {
+                id,
+                current: true,
+                meeting: meeting.clone(),
+            });
+            if shared.recording_active.load(Ordering::Relaxed) {
+                return;
+            }
+            let title = title(settings, &meeting, event);
+            match mode {
+                AutoRecordMode::Automatic => {
+                    if let Some(call) = call.as_mut() {
+                        call.recording = true;
+                    }
+                    let _ = commands.send(Command::StartDetectedRecording {
+                        call_id: id,
+                        title,
+                        app_name: meeting.app_name,
+                        calendar: event.cloned().map(Box::new),
+                    });
+                }
+                AutoRecordMode::Ask => {
+                    let _ = commands.send(Command::OfferDetectedRecording { call_id: id, title });
+                }
+                AutoRecordMode::Manual => {}
+            }
+        }
+        DetectorEvent::Ended(_) => {
+            if let Some(ended) = call.take() {
+                *shared.detected_call.lock() = None;
+                let _ = commands.send(Command::CallEnded(ended.id));
+            }
+        }
+    }
+}
+
+pub(crate) fn start_mode(habit: AutoRecordMode, meeting: &DetectedMeeting) -> AutoRecordMode {
     if meeting.needs_confirmation && habit == AutoRecordMode::Automatic {
         AutoRecordMode::Ask
     } else {
@@ -157,6 +194,7 @@ fn hand_over(
         SwitchAction::Split => {
             log::info!("calendar handoff: splitting the recording for the next event");
             let _ = commands.send(Command::SplitForCalendarHandoff {
+                call_id: call.id,
                 title: title(settings, &call.meeting, Some(next)),
                 app_name: call.meeting.app_name.clone(),
                 calendar: Box::new(next.clone()),
@@ -165,6 +203,7 @@ fn hand_over(
         SwitchAction::Start => {
             call.recording = true;
             let _ = commands.send(Command::StartDetectedRecording {
+                call_id: call.id,
                 title: title(settings, &call.meeting, Some(next)),
                 app_name: call.meeting.app_name.clone(),
                 calendar: Some(Box::new(next.clone())),
@@ -232,6 +271,80 @@ mod tests {
             microphone_detected: false,
             needs_confirmation: false,
         }
+    }
+
+    #[test]
+    fn an_asked_call_reports_its_end_even_if_the_audio_pid_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let settings = lokalbot_core::Settings::default();
+        let shared = Shared::for_tests(library, settings.clone(), |_| {});
+        let (commands, received) = crossbeam_channel::unbounded();
+        let mut call = None;
+        let meeting = meet(None);
+        handle_event(
+            &shared,
+            &commands,
+            &settings,
+            &mut call,
+            None,
+            DetectorEvent::Started(meeting.clone()),
+        );
+        let id = shared.detected_call.lock().as_ref().unwrap().id;
+        assert!(
+            matches!(received.try_recv(), Ok(Command::OfferDetectedRecording { call_id, .. }) if call_id == id)
+        );
+
+        let mut ended = meeting;
+        ended.pid += 1;
+        handle_event(
+            &shared,
+            &commands,
+            &settings,
+            &mut call,
+            None,
+            DetectorEvent::Ended(ended),
+        );
+        assert!(matches!(received.try_recv(), Ok(Command::CallEnded(ended)) if ended == id));
+        assert!(shared.detected_call.lock().is_none());
+        assert!(call.is_none());
+    }
+
+    #[test]
+    fn automatic_recording_keeps_the_same_call_id_until_the_call_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let settings = lokalbot_core::Settings {
+            auto_record_mode: AutoRecordMode::Automatic,
+            ..lokalbot_core::Settings::default()
+        };
+        let shared = Shared::for_tests(library, settings.clone(), |_| {});
+        let (commands, received) = crossbeam_channel::unbounded();
+        let mut call = None;
+        let meeting = meet(None);
+        handle_event(
+            &shared,
+            &commands,
+            &settings,
+            &mut call,
+            None,
+            DetectorEvent::Started(meeting),
+        );
+        let id = shared.detected_call.lock().as_ref().unwrap().id;
+        assert!(
+            matches!(received.try_recv(), Ok(Command::StartDetectedRecording { call_id, .. }) if call_id == id)
+        );
+        handle_event(
+            &shared,
+            &commands,
+            &settings,
+            &mut call,
+            None,
+            DetectorEvent::Ended(meet(None)),
+        );
+        assert!(matches!(received.try_recv(), Ok(Command::CallEnded(ended)) if ended == id));
     }
 
     #[test]

@@ -465,8 +465,8 @@ fn handle_event(data: &Entity<AppData>, event: &AppEvent, cx: &mut App) {
             apply_launch_at_login(data, cx);
         }
         AppEvent::OpenOnboarding => windows::onboarding::open(cx),
-        AppEvent::MeetingDetected { app_name, title } => {
-            desktop::notify_meeting_detected(app_name.clone(), title.clone(), cx)
+        AppEvent::MeetingDetected { call_id, title } => {
+            desktop::notify_meeting_detected(*call_id, title.clone(), cx)
         }
         AppEvent::SaveApiKey(key) => {
             let key = key.clone();

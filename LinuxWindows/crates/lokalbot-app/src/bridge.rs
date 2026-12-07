@@ -359,8 +359,8 @@ fn apply(data: &mut AppData, event: EngineEvent, cx: &mut Context<AppData>) {
                 data.show_message(text, cx);
             }
         }
-        EngineEvent::MeetingDetected { app_name, title } => {
-            cx.emit(AppEvent::MeetingDetected { app_name, title });
+        EngineEvent::MeetingDetected { call_id, title } => {
+            cx.emit(AppEvent::MeetingDetected { call_id, title });
         }
         EngineEvent::Autocomplete(update) => crate::autocomplete::engine_update(update, cx),
         EngineEvent::LivePreview(preview) => data.live_preview = preview,

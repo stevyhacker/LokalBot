@@ -83,6 +83,12 @@ A recording the user starts for the call the detector is tracking joins that ses
 
 Where: `LokalBot/AppState.swift` (`AppState.detectorSession(following:)`).
 
+### Windows and Linux stop the recording bound to that call, including one accepted from the notification
+
+The detector gives each call an ID. Automatic recording and accepting the detection notification store that ID on the recording. When that same call ends, only the recording carrying the ID stops, after the stop debounce, or at once when the browser shows the call is over. A recording started from the Record button is not bound, so the call's end leaves it running. The silence watch still ends any recording, bound or not, after 15 minutes with no one talking. A notification accepted after that call is no longer current does not start.
+
+Where: `LinuxWindows/crates/lokalbot-engine/src/detector.rs` (`handle_event`), `LinuxWindows/crates/lokalbot-engine/src/recording.rs` (`Recording::follows_call`).
+
 ## Calendar matching
 
 ### Calendar events are keyed per occurrence

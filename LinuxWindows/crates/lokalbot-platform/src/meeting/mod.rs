@@ -911,6 +911,13 @@ impl MeetingDetector {
             .map(|active| &active.candidate.meeting)
     }
 
+    pub fn active_is_current(&self) -> bool {
+        self.core
+            .active
+            .as_ref()
+            .is_some_and(|active| active.stop_at.is_none())
+    }
+
     pub fn limitation(&self) -> Option<String> {
         self.source.limitation()
     }

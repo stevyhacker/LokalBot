@@ -29,8 +29,8 @@ enum DesktopEvent {
     Shortcut(ShortcutEvent),
     Ipc(IpcCommand),
     RecordDetected {
+        call_id: uuid::Uuid,
         title: String,
-        app_name: String,
     },
     ShowUpdate,
     ShortcutsApplied(Vec<ShortcutOutcome>),
@@ -658,13 +658,9 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
                 }
             }
         },
-        DesktopEvent::RecordDetected { title, app_name } => crate::bridge::send(
-            Command::StartRecording {
-                title: Some(title),
-                app_name: Some(app_name),
-            },
-            cx,
-        ),
+        DesktopEvent::RecordDetected { call_id, title } => {
+            crate::bridge::send(Command::AcceptDetectedRecording { call_id, title }, cx)
+        }
         DesktopEvent::ShowUpdate => data.update(cx, |data, cx| {
             data.open_settings(SettingsCategory::General, cx)
         }),
@@ -730,7 +726,17 @@ pub fn show_main_window(cx: &mut App) {
     crate::open_main_window(AppData::global(cx), cx);
 }
 
-pub fn notify_meeting_detected(app_name: String, title: String, cx: &mut App) {
+fn detected_action(action: &str, call_id: uuid::Uuid, title: &str) -> Option<DesktopEvent> {
+    match action {
+        "record" | "default" => Some(DesktopEvent::RecordDetected {
+            call_id,
+            title: title.to_string(),
+        }),
+        _ => None,
+    }
+}
+
+pub fn notify_meeting_detected(call_id: uuid::Uuid, title: String, cx: &mut App) {
     let Some(desktop) = desktop(cx) else { return };
     let tx = desktop.sender.clone();
     std::thread::spawn(move || {
@@ -744,11 +750,8 @@ pub fn notify_meeting_detected(app_name: String, title: String, cx: &mut App) {
                 ("ignore", lokalbot_i18n::tr("Ignore")),
             ],
             Some(Box::new(move |action| {
-                if action == "record" || action == "default" {
-                    let _ = tx.send_blocking(DesktopEvent::RecordDetected {
-                        title: callback_title.clone(),
-                        app_name: app_name.clone(),
-                    });
+                if let Some(event) = detected_action(&action, call_id, &callback_title) {
+                    let _ = tx.send_blocking(event);
                 }
             })),
             Some(lokalbot_platform::notify::MEETING_PROMPT_LIFETIME),
@@ -830,6 +833,18 @@ mod tests {
         assert!(syncs.begin(call));
         syncs.finish(call, shortcuts, true);
         syncs
+    }
+
+    #[test]
+    fn record_on_the_notification_keeps_the_call_id() {
+        let id = uuid::Uuid::new_v4();
+        assert!(
+            matches!(detected_action("record", id, "Teams meeting"), Some(DesktopEvent::RecordDetected { call_id, title }) if call_id == id && title == "Teams meeting")
+        );
+        assert!(
+            matches!(detected_action("default", id, "Teams meeting"), Some(DesktopEvent::RecordDetected { call_id, .. }) if call_id == id)
+        );
+        assert!(detected_action("ignore", id, "Teams meeting").is_none());
     }
 
     #[test]
