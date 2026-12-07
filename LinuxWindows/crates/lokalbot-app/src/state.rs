@@ -1188,7 +1188,7 @@ pub enum AppEvent {
     ToggleDictation,
     CancelDictation,
     MeetingDetected {
-        app_name: String,
+        call_id: Uuid,
         title: String,
     },
     SaveApiKey(String),

@@ -80,7 +80,7 @@ pub(crate) struct Shared {
     background: Mutex<Vec<BackgroundItem>>,
     pub shutting_down: AtomicBool,
     pub calendar: calendar::Calendar,
-    pub detected_call: Mutex<Option<String>>,
+    pub detected_call: Mutex<Option<detector::DetectedCall>>,
     pub detected_meeting: Mutex<Option<lokalbot_platform::DetectedMeeting>>,
     pub coding_agents: coding_agents::Ingestor,
     pub agent_notes: agent_notes::Ingestor,
@@ -383,6 +383,14 @@ fn newly_recording(
     after.filter(|folder| before.as_ref() != Some(folder))
 }
 
+fn detected_app_name(shared: &Shared) -> Option<String> {
+    shared
+        .detected_call
+        .lock()
+        .as_ref()
+        .map(|call| call.meeting.app_name.clone())
+}
+
 fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<Command>) {
     let models = models::Models::new(shared.clone());
     models.finish_runtime_update();
@@ -436,7 +444,7 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
         }
         match command {
             Command::StartRecording { title, app_name } => {
-                let app_name = app_name.or_else(|| shared.detected_call.lock().clone());
+                let app_name = app_name.or_else(|| detected_app_name(&shared));
                 let calendar = app_name
                     .as_ref()
                     .and_then(|_| shared.calendar.active_event(&shared.settings(), Utc::now()));
@@ -446,6 +454,7 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                     app_name,
                     calendar,
                     source: StartSource::User,
+                    call_id: None,
                 });
                 if let Some(folder) = newly_recording(before, recording.active_folder()) {
                     live.prepare(folder);
@@ -455,15 +464,17 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                 let before = recording.active_folder();
                 recording.start(RecordingStart {
                     title: None,
-                    app_name: shared.detected_call.lock().clone(),
+                    app_name: detected_app_name(&shared),
                     calendar: Some(*event),
                     source: StartSource::User,
+                    call_id: None,
                 });
                 if let Some(folder) = newly_recording(before, recording.active_folder()) {
                     live.prepare(folder);
                 }
             }
             Command::StartDetectedRecording {
+                call_id,
                 title,
                 app_name,
                 calendar,
@@ -474,29 +485,60 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                     app_name: Some(app_name),
                     calendar: calendar.map(|event| *event),
                     source: StartSource::Detector,
+                    call_id: Some(call_id),
                 });
                 if let Some(folder) = newly_recording(before, recording.active_folder()) {
                     live.prepare(folder);
                 }
             }
-            Command::CallEnded => {
-                if recording.is_automatic() {
-                    live.stop();
+            Command::OfferDetectedRecording { call_id, title } => {
+                let current = shared.detected_call.lock().clone();
+                if !shared.recording_active.load(Ordering::Relaxed)
+                    && current.is_some_and(|call| {
+                        call.id == call_id
+                            && call.current
+                            && detector::start_mode(
+                                shared.settings().auto_record_mode,
+                                &call.meeting,
+                            ) == lokalbot_core::settings::AutoRecordMode::Ask
+                    })
+                {
+                    shared.emit(EngineEvent::MeetingDetected { call_id, title });
                 }
-                recording.call_ended();
+            }
+            Command::AcceptDetectedRecording { call_id, title } => {
+                let before = recording.active_folder();
+                recording.start(RecordingStart {
+                    title: Some(title),
+                    app_name: detected_app_name(&shared),
+                    calendar: shared.calendar.active_event(&shared.settings(), Utc::now()),
+                    source: StartSource::Confirmed,
+                    call_id: Some(call_id),
+                });
+                if let Some(folder) = newly_recording(before, recording.active_folder()) {
+                    live.prepare(folder);
+                }
+            }
+            Command::CallEnded(call_id) => {
+                if recording.follows_call(call_id) {
+                    live.stop();
+                    recording.call_ended();
+                }
             }
             Command::SplitForCalendarHandoff {
+                call_id,
                 title,
                 app_name,
                 calendar,
             } => {
-                if recording.is_automatic() {
+                if recording.follows_call(call_id) {
                     live.stop();
                     recording.split_for_calendar_handoff(RecordingStart {
                         title: Some(title),
                         app_name: Some(app_name),
                         calendar: Some(*calendar),
                         source: StartSource::CalendarHandoff,
+                        call_id: Some(call_id),
                     });
                     if let Some(folder) = recording.active_folder() {
                         live.prepare(folder);
