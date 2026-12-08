@@ -578,6 +578,7 @@ enum SettingRegistry {
                   .init("qwenASR17BLokalBotV3", stored: "qwen3-asr-1.7b-lokalbot-v3"),
                   .init("qwenASR06BLokalBotV1", stored: "qwen3-asr-0.6b-lokalbot-v1"),
                   .init("parakeetUltra", stored: "parakeet-ultra"),
+                  .init("cohere2Nano", stored: "cohere-transcribe-2.0-nano"),
                   .init("whisperLarge", stored: "whisper-large-v3-turbo"),
                   .init("appleSpeech", stored: "apple-speech"),
                   .init("qwenASR17B", stored: "qwen3-asr-1.7b"),

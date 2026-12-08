@@ -34,6 +34,7 @@ final class ModelStorageCopyTests: XCTestCase {
         }
         let downloads: [(TranscriptionModelChoice, Int64)] = try [
             (.parakeetUltra, total([.catalog("parakeetUltra")])),
+            (.cohere2Nano, total([.catalog("cohere2Nano")])),
             (.parakeetV3, total([.catalog("parakeetV3")])),
             (.parakeetV2, total([.catalog("parakeetV2")])),
             (.qwenASR17BLokalBotV3, QwenLlamaASR.accuracyLokalBotV3.totalBytes),

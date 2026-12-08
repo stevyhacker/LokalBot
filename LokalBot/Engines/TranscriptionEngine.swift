@@ -40,6 +40,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     case qwenASR17BLokalBotV3 = "qwen3-asr-1.7b-lokalbot-v3"
     case qwenASR06BLokalBotV1 = "qwen3-asr-0.6b-lokalbot-v1"
     case parakeetUltra = "parakeet-ultra"
+    case cohere2Nano = "cohere-transcribe-2.0-nano"
     case whisperLarge = "whisper-large-v3-turbo"
     case appleSpeech = "apple-speech"
     case qwenASR17B = "qwen3-asr-1.7b"
@@ -58,7 +59,8 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
 
     var isLegacy: Bool {
         switch self {
-        case .qwenASR17BLokalBotV3, .qwenASR06BLokalBotV1, .parakeetUltra, .whisperLarge, .appleSpeech, .remoteServer:
+        case .qwenASR17BLokalBotV3, .qwenASR06BLokalBotV1, .parakeetUltra, .cohere2Nano,
+             .whisperLarge, .appleSpeech, .remoteServer:
             false
         case .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2, .graniteSpeech5, .graniteSpeech,
              .senseVoice, .gigaamRussian, .funASRNano, .cohere:
@@ -73,6 +75,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .parakeetUltra: "Parakeet Ultra 0.6B (multilingual)"
+        case .cohere2Nano: "Cohere Transcribe 2 Nano (14 languages)"
         case .parakeetV3: "Parakeet TDT 0.6B v3 (multilingual)"
         case .parakeetV2: "Parakeet TDT 0.6B v2 (English)"
         case .qwenASR17BLokalBotV3: "Qwen3-ASR 1.7B (LokalBot v3)"
@@ -126,6 +129,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_744_416
         case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
         case .parakeetUltra: 630_000_000
+        case .cohere2Nano: 529_794_507
         case .parakeetV3: 600_000_000
         case .parakeetV2: 460_000_000
         case .graniteSpeech: 2_000_000_000
@@ -140,6 +144,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     var blurb: String {
         switch self {
         case .parakeetUltra: "0.63 GB · 25 European languages, fast multilingual transcription"
+        case .cohere2Nano: "0.53 GB · 14 languages, fast CoreML, auto language detection (no vocab prompts)"
         case .parakeetV3: "0.6 GB · 25 European languages, ~190× realtime"
         case .parakeetV2: "0.46 GB · English only, slightly higher recall"
         case .qwenASR17BLokalBotV3: "2.52 GB · llama.cpp, 52 languages/dialects, default LokalBot fine-tune"
@@ -161,6 +166,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     var engine: TranscriptionEngine {
         switch self {
         case .parakeetUltra: ParakeetEngine.ultra
+        case .cohere2Nano: CohereEngine.transcribe2Nano
         case .parakeetV3: ParakeetEngine.v3
         case .parakeetV2: ParakeetEngine.v2
         case .qwenASR17BLokalBotV3: QwenASREngine.accuracyLokalBotV3
@@ -667,8 +673,99 @@ actor WhisperEngine: TranscriptionEngine {
 }
 
 actor CohereEngine: TranscriptionEngine {
-    static let shared = CohereEngine()
-    nonisolated let displayName = "Cohere Transcribe"
+    enum Variant: CaseIterable, Sendable {
+        case legacy
+        case transcribe2Nano
+
+        var choice: TranscriptionModelChoice {
+            switch self {
+            case .legacy: .cohere
+            case .transcribe2Nano: .cohere2Nano
+            }
+        }
+
+        var displayName: String {
+            switch self {
+            case .legacy: "Cohere Transcribe"
+            case .transcribe2Nano: "Cohere Transcribe 2 Nano"
+            }
+        }
+
+        var runtimeID: String {
+            switch self {
+            case .legacy: "transcription:cohere"
+            case .transcribe2Nano: "transcription:cohere-2-nano"
+            }
+        }
+
+        var snapshotName: String {
+            switch self {
+            case .legacy: "cohere"
+            case .transcribe2Nano: "cohere2Nano"
+            }
+        }
+
+        var repository: Repo {
+            switch self {
+            case .legacy: .cohereTranscribeCoreml
+            case .transcribe2Nano: .cohereTranscribe2NanoCoreml
+            }
+        }
+
+        var model: CohereAsrConfig.Model {
+            switch self {
+            case .legacy: .transcribeMarch2026
+            case .transcribe2Nano: .transcribe2Nano
+            }
+        }
+
+        var decoderVariant: CoherePipeline.DecoderVariant {
+            switch self {
+            case .legacy: .v2
+            case .transcribe2Nano: .v3
+            }
+        }
+
+        var estimatedMemoryBytes: UInt64 {
+            switch self {
+            case .legacy: ModelRuntimeRegistry.gibibytes(2.1)
+            case .transcribe2Nano: ModelRuntimeRegistry.gibibytes(0.6)
+            }
+        }
+
+        var supportsAutoLanguage: Bool {
+            switch self {
+            case .legacy: false
+            case .transcribe2Nano: true
+            }
+        }
+
+        var transcriptEngine: String {
+            switch self {
+            case .legacy: "cohere-transcribe-03-2026 (FluidAudio)"
+            case .transcribe2Nano: "cohere-transcribe-2.0-nano (FluidAudio)"
+            }
+        }
+
+        var vadSegmentedEngine: String {
+            switch self {
+            case .legacy: "cohere-transcribe-03-2026 (FluidAudio, vad-segmented)"
+            case .transcribe2Nano: "cohere-transcribe-2.0-nano (FluidAudio, vad-segmented)"
+            }
+        }
+
+        func resolvedLanguage(_ code: String?) -> CohereAsrConfig.Language? {
+            let trimmed = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let parsed = trimmed.flatMap { CohereAsrConfig.Language(rawValue: $0) }
+            return supportsAutoLanguage ? parsed : (parsed ?? .english)
+        }
+    }
+
+    static let shared = CohereEngine(variant: .legacy)
+    static let transcribe2Nano = CohereEngine(variant: .transcribe2Nano)
+
+    nonisolated let variant: Variant
+    nonisolated var displayName: String { variant.displayName }
     nonisolated let supportsStreaming = false
 
     private var models: CoherePipeline.LoadedModels?
@@ -676,6 +773,10 @@ actor CohereEngine: TranscriptionEngine {
     private var activeUses = 0
     private let pipeline = CoherePipeline()
     private lazy var idle = IdleTimer(seconds: 120) { [weak self] in await self?.unload() }
+
+    init(variant: Variant = .legacy) {
+        self.variant = variant
+    }
 
     func prepare(progress: ModelPreparationProgressHandler? = nil) async throws {
         guard models == nil else { return }
@@ -691,23 +792,27 @@ actor CohereEngine: TranscriptionEngine {
 
     private func performPreparation(progress: ModelPreparationProgressHandler?) async throws {
         guard models == nil else { return }
-        let runtimeID = "transcription:cohere"
-        let estimatedBytes = ModelRuntimeRegistry.gibibytes(2.1)
+        let runtimeID = variant.runtimeID
+        let estimatedBytes = variant.estimatedMemoryBytes
         await ModelRuntimeRegistry.shared.reserve(
-            id: runtimeID, role: "Transcribe", label: "Cohere Transcribe",
+            id: runtimeID, role: "Transcribe", label: variant.displayName,
             estimatedBytes: estimatedBytes)
         do {
             try Task.checkCancellation()
             let base = AppDirectories.fluidAudioRoot
-            let repoDir = base.appendingPathComponent(Repo.cohereTranscribeCoreml.folderName)
-            try await PinnedModelSnapshot.catalog("cohere").prepare(in: repoDir, progress: progress)
+            let repoDir = base.appendingPathComponent(variant.repository.folderName)
+            try await PinnedModelSnapshot.catalog(variant.snapshotName).prepare(in: repoDir, progress: progress)
             reportPreparationUpdate(.init(fractionCompleted: nil, status: "Loading..."),
                                     to: progress)
             models = try await CoherePipeline.loadModels(
-                encoderDir: repoDir, decoderDir: repoDir, vocabDir: repoDir)
+                encoderDir: repoDir,
+                decoderDir: repoDir,
+                vocabDir: repoDir,
+                model: variant.model,
+                decoderVariant: variant.decoderVariant)
             try Task.checkCancellation()
             await ModelRuntimeRegistry.shared.register(
-                id: runtimeID, role: "Transcribe", label: "Cohere Transcribe",
+                id: runtimeID, role: "Transcribe", label: variant.displayName,
                 estimatedBytes: estimatedBytes)
         } catch {
             models = nil
@@ -719,34 +824,39 @@ actor CohereEngine: TranscriptionEngine {
     private func unload() async {
         guard activeUses == 0, !(await preparation.isRunning) else { return }
         models = nil
-        await ModelRuntimeRegistry.shared.unregister(id: "transcription:cohere")
+        await ModelRuntimeRegistry.shared.unregister(id: variant.runtimeID)
     }
 
     func transcribe(audio url: URL, language: String?) async throws -> Transcript {
-        try TranscriptionModelChoice.cohere.validateLanguage(language)
+        try variant.choice.validateLanguage(language)
         activeUses += 1
         defer { finishUse() }
         try await prepare()
         guard let models else { throw TranscriptionEngineError.notLoaded }
-        let lang = language.flatMap { CohereAsrConfig.Language(rawValue: $0) } ?? .english
+        let lang = variant.resolvedLanguage(language)
+        let languageLabel = lang?.rawValue ?? "auto"
         let sampleRate = CohereAsrConfig.sampleRate
+        let maxVADSpan: TimeInterval? = variant.supportsAutoLanguage ? 30 : nil
 
-        if let spans = await SpeechActivity.shared.vadSpans(in: url, maxSegmentSeconds: nil) {
+        if let spans = await SpeechActivity.shared.vadSpans(in: url, maxSegmentSeconds: maxVADSpan) {
             guard !spans.isEmpty else {
-                return Transcript(segments: [], engine: "cohere-transcribe-03-2026 (FluidAudio, vad-segmented)")
+                return Transcript(segments: [], engine: variant.vadSegmentedEngine)
             }
             let started = Date()
             let segments = try await SpanTranscription.segments(in: url, spans: spans) { samples, _ in
                 try await self.pipeline.transcribe(
-                    audio: samples, models: models, language: lang).text
+                    audio: samples, models: models, language: lang, transcriptMode: .verbatim).text
             }
             if !segments.isEmpty {
                 let total = spans.last?.end ?? 0
                 let elapsed = Date().timeIntervalSince(started)
                 lokalbotLog(
-                    "cohere profile mode=vad-segmented duration=\(Self.formatSeconds(total)) regions=\(spans.count) segments=\(segments.count) elapsed=\(Self.formatSeconds(elapsed)) rtfx=\(Self.formatMultiplier(elapsed > 0 ? total / elapsed : 0)) language=\(lang.rawValue)")
-                return Transcript(segments: segments,
-                                  engine: "cohere-transcribe-03-2026 (FluidAudio, vad-segmented)")
+                    "cohere profile model=\(variant.choice.rawValue) mode=vad-segmented "
+                        + "duration=\(Self.formatSeconds(total)) regions=\(spans.count) "
+                        + "segments=\(segments.count) elapsed=\(Self.formatSeconds(elapsed)) "
+                        + "rtfx=\(Self.formatMultiplier(elapsed > 0 ? total / elapsed : 0)) "
+                        + "language=\(languageLabel)")
+                return Transcript(segments: segments, engine: variant.vadSegmentedEngine)
             }
         }
 
@@ -755,16 +865,28 @@ actor CohereEngine: TranscriptionEngine {
         let conversionSeconds = Date().timeIntervalSince(conversionStarted)
         let duration = Double(samples.count) / Double(sampleRate)
         let pipelineStarted = Date()
-        let result = try await pipeline.transcribeLong(audio: samples, models: models, language: lang)
+        let chunking: CoherePipeline.ChunkingMode =
+            variant.supportsAutoLanguage && lang == nil ? .pauseAligned(maxSeconds: 20) : .automatic
+        let result = try await pipeline.transcribeLong(
+            audio: samples,
+            models: models,
+            language: lang,
+            transcriptMode: .verbatim,
+            chunking: chunking,
+            skipSilentWindows: variant.supportsAutoLanguage)
         let pipelineSeconds = Date().timeIntervalSince(pipelineStarted)
         let totalSeconds = conversionSeconds + pipelineSeconds
         let rtfx = totalSeconds > 0 ? duration / totalSeconds : 0
         lokalbotLog(
-            "cohere profile mode=whole-track duration=\(Self.formatSeconds(duration)) convert=\(Self.formatSeconds(conversionSeconds)) pipeline=\(Self.formatSeconds(pipelineSeconds)) encoder=\(Self.formatSeconds(result.encoderSeconds)) decoder=\(Self.formatSeconds(result.decoderSeconds)) total=\(Self.formatSeconds(totalSeconds)) rtfx=\(Self.formatMultiplier(rtfx)) language=\(lang.rawValue)")
+            "cohere profile model=\(variant.choice.rawValue) mode=whole-track "
+                + "duration=\(Self.formatSeconds(duration)) convert=\(Self.formatSeconds(conversionSeconds)) "
+                + "pipeline=\(Self.formatSeconds(pipelineSeconds)) encoder=\(Self.formatSeconds(result.encoderSeconds)) "
+                + "decoder=\(Self.formatSeconds(result.decoderSeconds)) total=\(Self.formatSeconds(totalSeconds)) "
+                + "rtfx=\(Self.formatMultiplier(rtfx)) language=\(languageLabel)")
         return Transcript(
             segments: ParakeetEngine.singleSegment(text: result.text, duration: duration,
                                                    speaker: "speaker"),
-            engine: "cohere-transcribe-03-2026 (FluidAudio)")
+            engine: variant.transcriptEngine)
     }
 
     private func finishUse() {

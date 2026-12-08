@@ -78,6 +78,7 @@ final class TranscriptionModelStoreTests: XCTestCase {
         try writeGraniteModel(in: environment)
         try writeWhisperModel(in: environment)
         try writeFluidAudioCohere(in: environment)
+        try writeFluidAudioCohere2Nano(in: environment)
         try writeOnnxModel(
             folderName: "sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16",
             in: environment)
@@ -89,6 +90,7 @@ final class TranscriptionModelStoreTests: XCTestCase {
         XCTAssertTrue(downloaded.contains(TranscriptionModelChoice.graniteSpeech.id))
         XCTAssertTrue(downloaded.contains(TranscriptionModelChoice.whisperLarge.id))
         XCTAssertTrue(downloaded.contains(TranscriptionModelChoice.cohere.id))
+        XCTAssertTrue(downloaded.contains(TranscriptionModelChoice.cohere2Nano.id))
         XCTAssertTrue(downloaded.contains(TranscriptionModelChoice.gigaamRussian.id))
         XCTAssertFalse(downloaded.contains(TranscriptionModelChoice.parakeetV2.id))
         XCTAssertFalse(downloaded.contains(TranscriptionModelChoice.senseVoice.id))
@@ -328,13 +330,43 @@ final class TranscriptionModelStoreTests: XCTestCase {
     private func writeFluidAudioComponent(_ url: URL) throws {
         guard url.pathExtension == "mlmodelc" else { return try writeEmptyFile(url) }
         try writeEmptyFile(url.appendingPathComponent("coremldata.bin"))
+        try Data("{}".utf8).write(to: url.appendingPathComponent("model.mil"))
     }
 
     private func writeFluidAudioCohere(in environment: TranscriptionModelStore.Environment) throws {
         let directory = environment.fluidAudioRoot.appendingPathComponent(Repo.cohereTranscribeCoreml.folderName)
+        for fileName in ModelNames.CohereTranscribe.requiredModelsV2 {
+            try writeEmptyFile(directory.appendingPathComponent(fileName))
+        }
+    }
+
+    private func writeFluidAudioCohere2Nano(in environment: TranscriptionModelStore.Environment) throws {
+        let directory = environment.fluidAudioRoot.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
         for fileName in ModelNames.CohereTranscribe.requiredModels {
             try writeEmptyFile(directory.appendingPathComponent(fileName))
         }
+    }
+
+    func testCohere2NanoDownloadDetectionAndDeletionStayIsolatedFromLegacyCohere() throws {
+        let (root, environment) = try makeEnvironment()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.cohere, environment: environment))
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
+
+        try writeFluidAudioCohere(in: environment)
+        try writeFluidAudioCohere2Nano(in: environment)
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.cohere, environment: environment))
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
+
+        try TranscriptionModelStore.delete(.cohere2Nano, environment: environment)
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.cohere, environment: environment))
+
+        try writeFluidAudioCohere2Nano(in: environment)
+        try TranscriptionModelStore.delete(.cohere, environment: environment)
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.cohere, environment: environment))
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
     }
 
     private func writeQwenModel(modelID: String, in environment: TranscriptionModelStore.Environment) throws {

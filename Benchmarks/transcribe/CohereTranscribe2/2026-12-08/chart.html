@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cohere Transcribe 2 &amp; Nano vs LokalBot ASR Baselines</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground);
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .kpi {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .kpi-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .kpi-val {
+    font-size: 14.5px;
+    font-weight: 700;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .kpi-sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    line-height: 1.3;
+  }
+  .good { color: var(--success); }
+  .warn { color: var(--warning); }
+  .bad { color: var(--destructive); }
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .panel-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .panel-note {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    flex: none;
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 12px;
+  }
+  .group:last-child { margin-bottom: 0; }
+  .group-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .group-sub {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 128px 1fr 56px;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+  .two-col .bar-row {
+    grid-template-columns: 92px 1fr 54px;
+    gap: 6px;
+  }
+  .bar-label {
+    color: var(--muted-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bar-label.hi {
+    color: var(--foreground);
+    font-weight: 600;
+  }
+  .bar-track {
+    height: 14px;
+    background: var(--secondary);
+    border-radius: 3px;
+    overflow: hidden;
+    position: relative;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 3px;
+    min-width: 2px;
+  }
+  .bar-val {
+    text-align: right;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .bar-val.hi {
+    font-weight: 700;
+    color: var(--foreground);
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 620px) {
+    .two-col { grid-template-columns: 1fr; }
+  }
+  .mini-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+  }
+  .mini-table th, .mini-table td {
+    text-align: left;
+    padding: 6px 5px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mini-table th {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .mini-table tr:last-child td { border-bottom: none; }
+  .mono { font-family: var(--font-mono, ui-monospace, monospace); }
+  .pill {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill-good { background: var(--accent-surface, var(--secondary)); color: var(--success); }
+  .pill-warn { background: var(--warning-surface, var(--secondary)); color: var(--warning); }
+  .pill-bad { background: var(--destructive-surface, var(--secondary)); color: var(--destructive); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kpis">
+    <div class="card kpi">
+      <div class="kpi-label">Long Dictation (32)</div>
+      <div class="kpi-val good">1.86% / 2.58%</div>
+      <div class="kpi-sub">2B / Nano vs 3.15% Qwen v3</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">AMI Close / Far (400)</div>
+      <div class="kpi-val good">5.52% / 20.87%</div>
+      <div class="kpi-sub">2B Whisper WER (-2.36 / -2.30 pp)</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">EN/DE/FR/ES (160)</div>
+      <div class="kpi-val good">2.95% / 4.17%</div>
+      <div class="kpi-sub">2B beats v3; Nano ties 4.20%</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">SR / HR / BS / RU</div>
+      <div class="kpi-val bad">94–137% WER</div>
+      <div class="kpi-sub">Hard 14-lang wall + EN/DE drop</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h3 class="panel-title">Supported English &amp; European Benchmarks (WER %, lower is better)</h3>
+      <span class="panel-note">Paired frozen audio; AMI &amp; Dictation use Whisper EN norm</span>
+    </div>
+    <div class="legend">
+      <span class="legend-item"><span class="swatch" style="background: var(--chart-1);"></span>Cohere 2.0 (2B)</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--chart-2);"></span>Cohere 2.0 Nano (455M)</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--chart-3);"></span>Qwen3-ASR 1.7B LokalBot v3</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--chart-4);"></span>Qwen3-ASR 0.6B LokalBot v1</span>
+      <span class="legend-item"><span class="swatch" style="background: var(--chart-5);"></span>Parakeet Ultra 0.6B</span>
+    </div>
+    <div id="supported-bars"></div>
+  </div>
+
+  <div class="two-col">
+    <div class="card">
+      <div class="panel-head">
+        <h3 class="panel-title">Where Cohere Breaks (WER %, lower is better)</h3>
+        <span class="panel-note">Auto LID on holdout</span>
+      </div>
+      <div id="failure-bars"></div>
+    </div>
+
+    <div class="card">
+      <div class="panel-head">
+        <h3 class="panel-title">LokalBot Fit &amp; Runtime Matrix</h3>
+        <span class="panel-note">CoreML refs: FluidInference M5 Pro</span>
+      </div>
+      <table class="mini-table">
+        <thead>
+          <tr>
+            <th>Capability</th>
+            <th>2.0 (2B)</th>
+            <th>Nano (455M)</th>
+            <th>Qwen 1.7B v3</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Languages</td>
+            <td><span class="pill pill-warn">14 only</span></td>
+            <td><span class="pill pill-warn">14 only</span></td>
+            <td><span class="pill pill-good">52 + SR/HR</span></td>
+          </tr>
+          <tr>
+            <td>Local size</td>
+            <td class="mono bad">4.0 GB FP16</td>
+            <td class="mono good">505 MB Q8</td>
+            <td class="mono">2.52 GB Q8</td>
+          </tr>
+          <tr>
+            <td>Vocab Prompt</td>
+            <td><span class="pill pill-bad">None</span></td>
+            <td><span class="pill pill-bad">None</span></td>
+            <td><span class="pill pill-good">Yes</span></td>
+          </tr>
+          <tr>
+            <td>Timestamps</td>
+            <td><span class="pill pill-warn">PyTorch/API</span></td>
+            <td><span class="pill pill-warn">PyTorch/API</span></td>
+            <td><span class="pill pill-good">1.1 GB sep.</span></td>
+          </tr>
+          <tr>
+            <td>Silence (24)</td>
+            <td class="mono good">100% (0w)</td>
+            <td class="mono good">100% (0w)</td>
+            <td class="mono good">100% (0w)</td>
+          </tr>
+          <tr>
+            <td>Clean Mode</td>
+            <td><span class="pill pill-good">Built-in</span></td>
+            <td><span class="pill pill-good">Built-in</span></td>
+            <td>LLM pass</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const supported = [
+  {
+    title: "Long Dictation (32 clips, 30–120 s)",
+    sub: "LibriSpeech test-clean + other · 6,356 words",
+    max: 5.0,
+    rows: [
+      { label: "Cohere 2.0 (2B)", val: 1.86, color: "var(--chart-1)", hi: true },
+      { label: "Cohere 2.0 Nano", val: 2.58, color: "var(--chart-2)", hi: true },
+      { label: "Qwen3 1.7B v3", val: 3.15, color: "var(--chart-3)" },
+      { label: "Parakeet Ultra", val: 3.59, color: "var(--chart-5)" },
+    ],
+  },
+  {
+    title: "Guard EN / DE / FR / ES (160 clips, auto)",
+    sub: "FLEURS holdout · 4 supported languages pooled",
+    max: 7.5,
+    rows: [
+      { label: "Cohere 2.0 (2B)", val: 2.95, color: "var(--chart-1)", hi: true },
+      { label: "Cohere 2.0 Nano", val: 4.17, color: "var(--chart-2)", hi: true },
+      { label: "Qwen3 1.7B v3", val: 4.20, color: "var(--chart-3)" },
+      { label: "Qwen3 0.6B v1", val: 6.17, color: "var(--chart-4)" },
+    ],
+  },
+  {
+    title: "AMI Close-Mic Meetings (200 clips)",
+    sub: "IHM · Whisper EN normalizer",
+    max: 11.0,
+    rows: [
+      { label: "Cohere 2.0 (2B)", val: 5.52, color: "var(--chart-1)", hi: true },
+      { label: "Cohere 2.0 Nano", val: 7.52, color: "var(--chart-2)", hi: true },
+      { label: "Qwen3 1.7B v3", val: 7.88, color: "var(--chart-3)" },
+      { label: "Qwen3 0.6B v1", val: 9.70, color: "var(--chart-4)" },
+    ],
+  },
+  {
+    title: "AMI Far-Field Meetings (200 clips)",
+    sub: "SDM · Whisper EN normalizer",
+    max: 27.0,
+    rows: [
+      { label: "Cohere 2.0 (2B)", val: 20.87, color: "var(--chart-1)", hi: true },
+      { label: "Cohere 2.0 Nano", val: 22.28, color: "var(--chart-2)", hi: true },
+      { label: "Qwen3 1.7B v3", val: 23.17, color: "var(--chart-3)" },
+      { label: "Qwen3 0.6B v1", val: 25.21, color: "var(--chart-4)" },
+    ],
+  },
+];
+
+const failures = [
+  {
+    title: "EN+DE Switch (5 clips, both supported)",
+    sub: "4/5 clips dropped English sentence",
+    max: 120,
+    rows: [
+      { label: "Cohere 2.0", val: 42.11, color: "var(--destructive)", hi: true },
+      { label: "Cohere Nano", val: 33.49, color: "var(--warning)", hi: true },
+      { label: "Qwen3 1.7B v3", val: 3.35, color: "var(--chart-3)" },
+    ],
+  },
+  {
+    title: "Russian FLEURS (40 clips, unsup.)",
+    sub: "Phonetic Polish gibberish",
+    max: 120,
+    rows: [
+      { label: "Cohere 2.0", val: 109.53, color: "var(--destructive)", hi: true },
+      { label: "Cohere Nano", val: 110.93, color: "var(--warning)", hi: true },
+      { label: "Qwen3 1.7B v3", val: 6.10, color: "var(--chart-3)" },
+    ],
+  },
+  {
+    title: "South Slavic SR/HR/BS (120 clips)",
+    sub: "Unsupported · Polish/Italian salad",
+    max: 120,
+    rows: [
+      { label: "Cohere 2.0", val: 115.47, color: "var(--destructive)", hi: true },
+      { label: "Cohere Nano", val: 98.71, color: "var(--warning)", hi: true },
+      { label: "Qwen3 1.7B v3", val: 17.79, color: "var(--chart-3)" },
+    ],
+  },
+];
+
+function renderGroups(elId, groups) {
+  const host = document.getElementById(elId);
+  host.innerHTML = groups.map(g => {
+    const rowsHtml = g.rows.map(r => {
+      const pct = Math.min(100, (r.val / g.max) * 100);
+      return `<div class="bar-row">
+        <div class="bar-label ${r.hi ? 'hi' : ''}">${r.label}</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%;background:${r.color};"></div></div>
+        <div class="bar-val ${r.hi ? 'hi' : ''}">${r.val.toFixed(2)}%</div>
+      </div>`;
+    }).join("");
+    return `<div class="group">
+      <div class="group-head"><span>${g.title}</span><span class="group-sub">${g.sub}</span></div>
+      ${rowsHtml}
+    </div>`;
+  }).join("");
+}
+
+renderGroups("supported-bars", supported);
+renderGroups("failure-bars", failures);
+</script>
+</body>
+</html>
