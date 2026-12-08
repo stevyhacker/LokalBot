@@ -3,14 +3,26 @@ use crate::settings::Settings;
 
 pub const MODEL_ID: &str = "remote-server";
 
-const WORD_TIMING_MODELS: &[(&str, &[&str])] = &[(
-    "https://openrouter.ai",
-    &[
-        "microsoft/mai-transcribe-2",
-        "google/gemini-3.5-transcribe",
-        "openai/whisper-large-v3-turbo",
-    ],
-)];
+pub const COHERE_ORIGIN: &str = "https://api.cohere.com";
+
+const WORD_TIMING_MODELS: &[(&str, &[&str])] = &[
+    (
+        "https://openrouter.ai",
+        &[
+            "microsoft/mai-transcribe-2",
+            "google/gemini-3.5-transcribe",
+            "openai/whisper-large-v3-turbo",
+            "cohere/transcribe-2",
+            "cohere/transcribe-2-20261207",
+            "cohere/transcribe-2-nano",
+            "cohere/transcribe-2-nano-20261207",
+        ],
+    ),
+    (
+        COHERE_ORIGIN,
+        &["cohere-transcribe-2.0", "cohere-transcribe-2.0-nano"],
+    ),
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimedWord {
@@ -59,6 +71,10 @@ impl RemoteTranscription {
 
     pub fn trimmed_model(&self) -> &str {
         self.model.trim()
+    }
+
+    pub fn uses_cohere_api(&self) -> bool {
+        self.origin().as_deref() == Some(COHERE_ORIGIN)
     }
 
     pub fn requests_word_timings(&self) -> bool {
@@ -217,9 +233,25 @@ mod tests {
             "microsoft/mai-transcribe-2",
             "Google/Gemini-3.5-Transcribe ",
             "openai/whisper-large-v3-turbo",
+            "cohere/transcribe-2",
+            "cohere/transcribe-2-20261207",
+            "cohere/transcribe-2-nano",
+            "cohere/transcribe-2-nano-20261207",
         ] {
             assert!(server(openrouter, model).requests_word_timings(), "{model}");
         }
+        let cohere = "https://api.cohere.com/v2";
+        for model in ["cohere-transcribe-2.0", " Cohere-Transcribe-2.0-Nano "] {
+            let cfg = server(cohere, model);
+            assert!(cfg.requests_word_timings(), "{model}");
+            assert!(cfg.uses_cohere_api(), "{model}");
+            assert_eq!(
+                cfg.endpoint().as_deref(),
+                Some("https://api.cohere.com/v2/audio/transcriptions")
+            );
+        }
+        assert!(!server(cohere, "cohere-transcribe-03-2026").requests_word_timings());
+        assert!(!server(openrouter, "cohere/transcribe-2").uses_cohere_api());
         assert!(!server(openrouter, "openai/whisper-large-v3").requests_word_timings());
         assert!(
             !server("https://api.openai.com/v1", "openai/whisper-large-v3-turbo")

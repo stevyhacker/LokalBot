@@ -55,6 +55,7 @@ pub struct Client {
     agent: ureq::Agent,
     word_timings: bool,
     word_timing_key: String,
+    uses_cohere_api: bool,
     base_backoff: Duration,
 }
 
@@ -72,6 +73,7 @@ impl Client {
             agent,
             word_timings: server.requests_word_timings(),
             word_timing_key: server.word_timing_key(),
+            uses_cohere_api: server.uses_cohere_api(),
             base_backoff: Duration::from_secs(2),
         })
     }
@@ -119,7 +121,15 @@ impl Client {
         let mut word_timings = word_timings && self.provides_word_timings();
         let mut refused = false;
         let boundary = format!("lokalbot-{}", uuid::Uuid::new_v4());
-        let mut body = multipart_body(&boundary, &self.model, wav, language, prompt, word_timings);
+        let mut body = multipart_body(
+            &boundary,
+            &self.model,
+            wav,
+            language,
+            prompt,
+            word_timings,
+            self.uses_cohere_api,
+        );
         let mut headers = vec![
             (
                 "Content-Type",
@@ -160,7 +170,15 @@ impl Client {
                     );
                     word_timings = false;
                     refused = true;
-                    body = multipart_body(&boundary, &self.model, wav, language, prompt, false);
+                    body = multipart_body(
+                        &boundary,
+                        &self.model,
+                        wav,
+                        language,
+                        prompt,
+                        false,
+                        self.uses_cohere_api,
+                    );
                     continue;
                 }
                 Ok(reply) => {
@@ -228,6 +246,7 @@ fn multipart_body(
     language: Option<&str>,
     prompt: Option<&str>,
     word_timings: bool,
+    uses_cohere_api: bool,
 ) -> Vec<u8> {
     let mut fields: Vec<(&str, &str)> = Vec::new();
     if !model.is_empty() {
@@ -242,8 +261,10 @@ fn multipart_body(
     fields.push(("temperature", "0"));
     if let Some(language) = language.filter(|l| !l.is_empty()) {
         fields.push(("language", language));
+    } else if uses_cohere_api {
+        fields.push(("language", "auto"));
     }
-    if let Some(prompt) = prompt.filter(|p| !p.is_empty()) {
+    if !uses_cohere_api && let Some(prompt) = prompt.filter(|p| !p.is_empty()) {
         fields.push(("prompt", prompt));
     }
     let mut body = Vec::with_capacity(wav.len() + 512);
@@ -409,6 +430,37 @@ mod tests {
         let form = fields(&server.requests()[0]);
         assert!(form.contains("name=\"response_format\"\r\n\r\nverbose_json\r\n"));
         assert!(form.contains("name=\"timestamp_granularities[]\"\r\n\r\nword\r\n"));
+    }
+
+    #[test]
+    fn cohere_api_requests_send_auto_language_and_omit_prompt() {
+        let auto_body = String::from_utf8(multipart_body(
+            "B",
+            "cohere-transcribe-2.0",
+            b"wav",
+            None,
+            Some("Orion"),
+            true,
+            true,
+        ))
+        .unwrap();
+        assert!(auto_body.contains("name=\"response_format\"\r\n\r\nverbose_json\r\n"));
+        assert!(auto_body.contains("name=\"timestamp_granularities[]\"\r\n\r\nword\r\n"));
+        assert!(auto_body.contains("name=\"language\"\r\n\r\nauto\r\n"));
+        assert!(!auto_body.contains("name=\"prompt\""));
+
+        let pinned_body = String::from_utf8(multipart_body(
+            "B",
+            "cohere-transcribe-2.0-nano",
+            b"wav",
+            Some("de"),
+            Some("Orion"),
+            true,
+            true,
+        ))
+        .unwrap();
+        assert!(pinned_body.contains("name=\"language\"\r\n\r\nde\r\n"));
+        assert!(!pinned_body.contains("name=\"prompt\""));
     }
 
     #[test]

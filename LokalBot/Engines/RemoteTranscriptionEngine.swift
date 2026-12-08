@@ -27,9 +27,16 @@ struct RemoteTranscriptionConfiguration: Hashable, Sendable {
 
     var origin: String? { endpoint.flatMap(InferenceEndpointPolicy.origin(for:)) }
 
+    static let cohereOrigin = "https://api.cohere.com"
+
     static let wordTimingModels: [String: Set<String>] = [
         "https://openrouter.ai": [
             "microsoft/mai-transcribe-2", "google/gemini-3.5-transcribe", "openai/whisper-large-v3-turbo",
+            "cohere/transcribe-2", "cohere/transcribe-2-20261207",
+            "cohere/transcribe-2-nano", "cohere/transcribe-2-nano-20261207",
+        ],
+        cohereOrigin: [
+            "cohere-transcribe-2.0", "cohere-transcribe-2.0-nano",
         ],
     ]
 
@@ -355,6 +362,7 @@ struct RemoteTranscriptionEngine: TranscriptionEngine, Sendable {
         if !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
+        let isCohereAPI = InferenceEndpointPolicy.origin(for: endpoint) == RemoteTranscriptionConfiguration.cohereOrigin
         var fields: [(name: String, value: String)] = []
         if !model.isEmpty { fields.append(("model", model)) }
         if wordTimings {
@@ -364,8 +372,12 @@ struct RemoteTranscriptionEngine: TranscriptionEngine, Sendable {
             fields.append(("response_format", "json"))
         }
         fields.append(("temperature", "0"))
-        if let language, !language.isEmpty { fields.append(("language", language)) }
-        if let prompt, !prompt.isEmpty { fields.append(("prompt", prompt)) }
+        if let language, !language.isEmpty {
+            fields.append(("language", language))
+        } else if isCohereAPI {
+            fields.append(("language", "auto"))
+        }
+        if !isCohereAPI, let prompt, !prompt.isEmpty { fields.append(("prompt", prompt)) }
 
         var body = Data()
         func append(_ string: String) { body.append(Data(string.utf8)) }
