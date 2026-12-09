@@ -158,6 +158,8 @@ pub struct JsonSchemaRules {
     pub root_object_only: bool,
     pub strict_properties: bool,
     pub properties: Vec<JsonPropertyRule>,
+    pub required_mask: u64,
+    pub all_props_mask: u64,
 }
 
 impl Default for JsonSchemaRules {
@@ -166,6 +168,8 @@ impl Default for JsonSchemaRules {
             root_object_only: true,
             strict_properties: false,
             properties: Vec::new(),
+            required_mask: 0,
+            all_props_mask: 0,
         }
     }
 }
@@ -213,23 +217,54 @@ impl JsonSchemaRules {
         }
         let strict_properties = !properties.is_empty()
             && value.get("additionalProperties").and_then(|v| v.as_bool()) == Some(false);
+        let all_props_mask = if properties.len() >= 64 {
+            u64::MAX
+        } else if properties.is_empty() {
+            0
+        } else {
+            (1u64 << properties.len()) - 1
+        };
+        let mut required_mask = 0u64;
+        if let Some(req_arr) = value.get("required").and_then(|r| r.as_array()) {
+            for item in req_arr {
+                if let Some(name) = item.as_str()
+                    && let Some(idx) = properties.iter().position(|p| p.name == name)
+                    && idx < 64
+                {
+                    required_mask |= 1u64 << idx;
+                }
+            }
+        }
         Self {
             root_object_only,
             strict_properties,
             properties,
+            required_mask,
+            all_props_mask,
         }
     }
 
-    fn has_key_prefix(&self, prefix: &[u8]) -> bool {
-        self.properties
-            .iter()
-            .any(|p| p.name.as_bytes().starts_with(prefix))
+    fn has_unseen_key_prefix(&self, prefix: &[u8], seen_props: u64) -> bool {
+        self.properties.iter().enumerate().any(|(idx, p)| {
+            (idx >= 64 || (seen_props & (1u64 << idx)) == 0)
+                && p.name.as_bytes().starts_with(prefix)
+        })
     }
 
     fn find_property(&self, name: &[u8]) -> Option<u8> {
         self.properties
             .iter()
             .position(|p| p.name.as_bytes() == name)
+            .and_then(|idx| u8::try_from(idx).ok())
+    }
+
+    fn find_unseen_property(&self, name: &[u8], seen_props: u64) -> Option<u8> {
+        self.properties
+            .iter()
+            .enumerate()
+            .position(|(idx, p)| {
+                (idx >= 64 || (seen_props & (1u64 << idx)) == 0) && p.name.as_bytes() == name
+            })
             .and_then(|idx| u8::try_from(idx).ok())
     }
 
@@ -295,6 +330,7 @@ pub struct JsonPrefixState {
     stack: [ContainerState; MAX_JSON_DEPTH],
     atom: AtomState,
     active_prop: u8,
+    seen_props: u64,
     key_len: u8,
     key_overflow: bool,
     key_buf: [u8; MAX_KEY_BYTES],
@@ -310,6 +346,7 @@ impl JsonPrefixState {
             stack: [ContainerState::ObjectStart; MAX_JSON_DEPTH],
             atom: AtomState::None,
             active_prop: u8::MAX,
+            seen_props: 0,
             key_len: 0,
             key_overflow: false,
             key_buf: [0u8; MAX_KEY_BYTES],
@@ -489,6 +526,8 @@ impl JsonPrefixState {
             root_object_only: self.root_object_only,
             strict_properties: false,
             properties: Vec::new(),
+            required_mask: 0,
+            all_props_mask: 0,
         };
         self.advance_byte_with_rules(b, &rules)
     }
@@ -559,11 +598,21 @@ impl JsonPrefixState {
                     if checking_top_key {
                         let matched = if self.key_overflow {
                             None
+                        } else if rules.strict_properties {
+                            rules.find_unseen_property(
+                                &self.key_buf[..self.key_len as usize],
+                                self.seen_props,
+                            )
                         } else {
                             rules.find_property(&self.key_buf[..self.key_len as usize])
                         };
                         if rules.strict_properties && matched.is_none() {
                             return false;
+                        }
+                        if let Some(idx) = matched
+                            && (idx as usize) < 64
+                        {
+                            self.seen_props |= 1u64 << idx;
                         }
                         self.active_prop = matched.unwrap_or(u8::MAX);
                         self.reset_key_buf();
@@ -585,7 +634,10 @@ impl JsonPrefixState {
                 self.push_key_byte(b);
                 if rules.strict_properties
                     && (self.key_overflow
-                        || !rules.has_key_prefix(&self.key_buf[..self.key_len as usize]))
+                        || !rules.has_unseen_key_prefix(
+                            &self.key_buf[..self.key_len as usize],
+                            self.seen_props,
+                        ))
                 {
                     return false;
                 }
@@ -671,6 +723,11 @@ impl JsonPrefixState {
             None => self.start_value_byte_with_rules(b, rules),
             Some(ContainerState::ObjectStart) => match b {
                 b'}' => {
+                    if self.depth == 1
+                        && (self.seen_props & rules.required_mask) != rules.required_mask
+                    {
+                        return false;
+                    }
                     self.stack_pop();
                     self.finish_value();
                     true
@@ -716,12 +773,23 @@ impl JsonPrefixState {
             Some(ContainerState::ObjectValue) => self.start_value_byte_with_rules(b, rules),
             Some(ContainerState::ObjectCommaOrEnd) => match b {
                 b',' => {
+                    if self.depth == 1
+                        && rules.strict_properties
+                        && (self.seen_props & rules.all_props_mask) == rules.all_props_mask
+                    {
+                        return false;
+                    }
                     if let Some(top) = self.stack_last_mut() {
                         *top = ContainerState::ObjectKey;
                     }
                     true
                 }
                 b'}' => {
+                    if self.depth == 1
+                        && (self.seen_props & rules.required_mask) != rules.required_mask
+                    {
+                        return false;
+                    }
                     self.stack_pop();
                     self.finish_value();
                     true
@@ -779,8 +847,7 @@ impl JsonPrefixState {
     pub fn advance_str(&mut self, piece: &str) -> bool {
         let rules = JsonSchemaRules {
             root_object_only: self.root_object_only,
-            strict_properties: false,
-            properties: Vec::new(),
+            ..Default::default()
         };
         self.advance_str_with_rules(piece, &rules)
     }
@@ -802,8 +869,7 @@ impl JsonPrefixState {
     pub fn can_accept(&self, piece: &str) -> bool {
         let rules = JsonSchemaRules {
             root_object_only: self.root_object_only,
-            strict_properties: false,
-            properties: Vec::new(),
+            ..Default::default()
         };
         self.can_accept_with_rules(piece, &rules)
     }
@@ -1052,6 +1118,7 @@ mod tests {
                 "count": {"type": "integer"},
                 "done": {"type": "boolean"}
             },
+            "required": ["day", "count", "done"],
             "additionalProperties": false
         }"#;
         let vocab = vec![
@@ -1065,6 +1132,8 @@ mod tests {
             "true".to_string(),
             "\"count\"".to_string(),
             "\"done\"".to_string(),
+            "}".to_string(),
+            ",".to_string(),
         ];
         let spec = GrammarSpec {
             kind: GrammarKind::JsonSchema,
@@ -1080,6 +1149,7 @@ mod tests {
         assert!(!bit(&key_mask, 2));
         assert!(bit(&key_mask, 8));
         assert!(bit(&key_mask, 9));
+        assert!(!bit(&key_mask, 10));
 
         assert!(matcher.advance("\"day\":"));
         let enum_mask = matcher.build_bitmask(&vocab, |t| t == 0);
@@ -1087,7 +1157,18 @@ mod tests {
         assert!(!bit(&enum_mask, 4));
         assert!(!bit(&enum_mask, 5));
 
-        assert!(matcher.advance("\"Monday\",\"count\":"));
+        assert!(matcher.advance("\"Monday\""));
+        let after_first = matcher.build_bitmask(&vocab, |t| t == 0);
+        assert!(!bit(&after_first, 10));
+        assert!(bit(&after_first, 11));
+
+        assert!(matcher.advance(","));
+        let second_key_mask = matcher.build_bitmask(&vocab, |t| t == 0);
+        assert!(!bit(&second_key_mask, 1));
+        assert!(bit(&second_key_mask, 8));
+        assert!(bit(&second_key_mask, 9));
+
+        assert!(matcher.advance("\"count\":"));
         let int_mask = matcher.build_bitmask(&vocab, |t| t == 0);
         assert!(bit(&int_mask, 5));
         assert!(!bit(&int_mask, 6));
@@ -1098,7 +1179,12 @@ mod tests {
         assert!(bit(&bool_mask, 7));
         assert!(!bit(&bool_mask, 5));
 
-        assert!(matcher.advance("true}"));
+        assert!(matcher.advance("true"));
+        let after_all = matcher.build_bitmask(&vocab, |t| t == 0);
+        assert!(bit(&after_all, 10));
+        assert!(!bit(&after_all, 11));
+
+        assert!(matcher.advance("}"));
         assert!(matcher.is_finished());
     }
 
