@@ -13,6 +13,17 @@ use lokalbot_infer_proto::{
 pub trait IpcHandler: Send + Sync + 'static {
     fn backend_id(&self) -> String;
     fn loaded_models(&self) -> Vec<String>;
+    fn context_tokens(&self, _model: Option<&str>) -> Option<u32> {
+        None
+    }
+    fn tokenize(
+        &self,
+        _model: Option<&str>,
+        _content: &str,
+        _add_special: bool,
+    ) -> Result<Vec<i32>> {
+        Err(anyhow!("tokenization is not supported by this backend"))
+    }
     fn submit(&self, request: InferRequest, emit: &mut dyn FnMut(InferEvent)) -> Result<()>;
     fn embed(&self, model: &str, inputs: &[String]) -> Result<Vec<Vec<f32>>>;
     fn abort(&self, request_id: u64) -> bool;
@@ -204,6 +215,7 @@ fn serve_connection<S: Read + Write, H: IpcHandler>(
                             text: String::new(),
                             stats: Default::default(),
                             error: Some(err.to_string()),
+                            token_prob: None,
                         }),
                         &mut stream,
                     );
@@ -356,6 +368,7 @@ mod tests {
                 text: request.prompt,
                 stats: InferStats::default(),
                 error: None,
+                token_prob: None,
             });
             emit(InferEvent {
                 request_id: request.request_id,
@@ -364,9 +377,11 @@ mod tests {
                 stats: InferStats {
                     prompt_tokens: 8,
                     generated_tokens: 2,
+                    answer_tokens: 2,
                     ..Default::default()
                 },
                 error: None,
+                token_prob: None,
             });
             Ok(())
         }
@@ -436,6 +451,7 @@ mod tests {
                 thinking_mode: ThinkingMode::HardOff,
                 sampling: SamplingParams::default(),
                 flags: InferFlags::default(),
+                ..Default::default()
             })
             .unwrap();
         assert_eq!(events.len(), 2);

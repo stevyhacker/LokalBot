@@ -13,6 +13,8 @@ use lokalbot_infer_ggml::{
 use lokalbot_infer_proto::Role;
 use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
 
+const FALLBACK_RAM_MIB: u64 = 16_384;
+
 #[derive(Parser, Debug)]
 #[command(name = "lokalbot-inferd")]
 struct Args {
@@ -34,14 +36,125 @@ struct Args {
     role: String,
     #[arg(long, default_value_t = 4_096)]
     context_tokens: u32,
-    #[arg(long, default_value_t = 16_384)]
-    ram_mib: u64,
+    #[arg(long)]
+    ram_mib: Option<u64>,
+    #[arg(long)]
+    vram_mib: Option<u64>,
     #[arg(long)]
     token: Option<String>,
 }
 
+fn detect_system_ram_mib() -> u64 {
+    #[cfg(target_os = "macos")]
+    {
+        let mut mem_bytes: u64 = 0;
+        let mut size = std::mem::size_of::<u64>();
+        let name = c"hw.memsize";
+        let rc = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                (&raw mut mem_bytes).cast(),
+                &raw mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc == 0 && mem_bytes > 0 {
+            return (mem_bytes / 1_048_576).max(1);
+        }
+        FALLBACK_RAM_MIB
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(contents) = std::fs::read_to_string("/proc/meminfo") {
+            for line in contents.lines() {
+                if let Some(rest) = line.strip_prefix("MemTotal:")
+                    && let Some(kib_str) = rest.split_whitespace().next()
+                    && let Ok(kib) = kib_str.parse::<u64>()
+                    && kib > 0
+                {
+                    return (kib / 1_024).max(1);
+                }
+            }
+        }
+        FALLBACK_RAM_MIB
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if unsafe { GlobalMemoryStatusEx(&raw mut status) } != 0 && status.ullTotalPhys > 0 {
+            return (status.ullTotalPhys / 1_048_576).max(1);
+        }
+        FALLBACK_RAM_MIB
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        FALLBACK_RAM_MIB
+    }
+}
+
+fn current_ppid() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        let pid = unsafe { libc::getppid() };
+        u32::try_from(pid).ok()
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+fn is_owner_alive(owner_pid: u32, initial_ppid: Option<u32>) -> bool {
+    if owner_pid == 0 {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        if initial_ppid == Some(owner_pid) && current_ppid() != Some(owner_pid) {
+            return false;
+        }
+        let Ok(pid) = libc::pid_t::try_from(owner_pid) else {
+            return false;
+        };
+        let rc = unsafe { libc::kill(pid, 0) };
+        if rc == 0 {
+            return true;
+        }
+        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{
+            CloseHandle, ERROR_ACCESS_DENIED, GetLastError, STILL_ACTIVE,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let _ = initial_ppid;
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, owner_pid) };
+        if handle.is_null() {
+            return unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = unsafe { GetExitCodeProcess(handle, &raw mut exit_code) } != 0;
+        unsafe { CloseHandle(handle) };
+        ok && exit_code == STILL_ACTIVE as u32
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = initial_ppid;
+        true
+    }
+}
+
 fn default_hardware(
     ram_mib: u64,
+    vram_mib: Option<u64>,
     libllama: Option<&std::path::Path>,
 ) -> (HardwareProfile, MemoryPlatform) {
     if cfg!(target_os = "macos") {
@@ -56,8 +169,8 @@ fn default_hardware(
             HardwareProfile {
                 compute: ComputeKind::Cuda,
                 device_name: "CUDA GPU".into(),
-                total_vram_mib: Some(ram_mib),
-                free_vram_mib: Some(ram_mib),
+                total_vram_mib: vram_mib,
+                free_vram_mib: vram_mib,
                 system_ram_mib: ram_mib,
                 is_weak_igpu: false,
             },
@@ -70,8 +183,8 @@ fn default_hardware(
             HardwareProfile {
                 compute: ComputeKind::Vulkan,
                 device_name: "Vulkan GPU".into(),
-                total_vram_mib: Some(ram_mib),
-                free_vram_mib: Some(ram_mib),
+                total_vram_mib: vram_mib,
+                free_vram_mib: vram_mib,
                 system_ram_mib: ram_mib,
                 is_weak_igpu: false,
             },
@@ -110,10 +223,11 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     platform: MemoryPlatform,
     ram_mib: u64,
 ) -> Result<()> {
+    let arena_mib = hardware.total_vram_mib.unwrap_or(ram_mib);
     let engine = Arc::new(UnifiedEngine::with_hardware(
         backend,
         platform,
-        ram_mib.saturating_mul(1_048_576),
+        arena_mib.saturating_mul(1_048_576),
         hardware.clone(),
     ));
     let preload_role = parse_role(&args.role);
@@ -130,24 +244,31 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
             moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
         })?;
     }
+    let owner_pid = args.owner_pid;
+    let initial_ppid = current_ppid();
     let shutdown = engine.shutdown_flag();
     let mut daemon = RunningDaemon::start(
         DaemonConfig {
             socket_path: args.socket,
             marker_path: args.marker,
             http_port: args.http_port,
-            owner_pid: args.owner_pid,
+            owner_pid,
             authentication_token: args.token,
         },
         shutdown,
         engine,
     )?;
     log::info!(
-        "lokalbot-inferd ready pid={} http_port={:?}",
+        "lokalbot-inferd ready pid={} http_port={:?} ram_mib={}",
         std::process::id(),
-        daemon.http_port()
+        daemon.http_port(),
+        ram_mib
     );
     while !daemon.is_shutdown() {
+        if !is_owner_alive(owner_pid, initial_ppid) {
+            log::info!("owner pid {owner_pid} exited; stopping lokalbot-inferd");
+            break;
+        }
         thread::sleep(Duration::from_millis(50));
     }
     daemon.stop();
@@ -161,8 +282,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let args = Args::parse();
-    let ram_mib = args.ram_mib;
-    let (hardware, platform) = default_hardware(ram_mib, args.libllama.as_deref());
+    let ram_mib = args
+        .ram_mib
+        .filter(|&v| v > 0)
+        .unwrap_or_else(detect_system_ram_mib);
+    let vram_mib = args.vram_mib.filter(|&v| v > 0);
+    let (hardware, platform) = default_hardware(ram_mib, vram_mib, args.libllama.as_deref());
     if let Some(lib_path) = args.libllama.clone() {
         let library = Arc::new(LibLlamaLibrary::load(&lib_path)?);
         let caps = library.capabilities().clone();
@@ -177,5 +302,27 @@ fn main() -> Result<()> {
     } else {
         let backend = GgmlBackend::new(hardware.clone(), InMemoryGgmlExecutor::default());
         run_with_engine(args, backend, hardware, platform, ram_mib)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_positive_system_ram_and_monitors_owner_pid() {
+        let ram = detect_system_ram_mib();
+        assert!(ram >= 512, "expected realistic physical RAM MiB, got {ram}");
+        assert!(is_owner_alive(0, None));
+        assert!(is_owner_alive(std::process::id(), None));
+        assert!(!is_owner_alive(999_999, None));
+        #[cfg(unix)]
+        {
+            let real_ppid = current_ppid().unwrap();
+            assert!(!is_owner_alive(
+                real_ppid.wrapping_add(1).max(2),
+                Some(real_ppid.wrapping_add(1).max(2))
+            ));
+        }
     }
 }

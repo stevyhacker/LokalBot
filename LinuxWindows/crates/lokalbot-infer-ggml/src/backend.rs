@@ -27,6 +27,15 @@ pub trait GgmlExecutor: Send + Sync {
         add_special: bool,
         parse_special: bool,
     ) -> Result<Vec<i32>>;
+    fn token_to_bytes(
+        &mut self,
+        handle: ModelHandle,
+        token: i32,
+        special: bool,
+    ) -> Result<Vec<u8>> {
+        self.token_to_piece(handle, token, special)
+            .map(String::into_bytes)
+    }
     fn token_to_piece(&mut self, handle: ModelHandle, token: i32, special: bool) -> Result<String>;
     fn is_eog(&self, handle: ModelHandle, token: i32) -> bool;
     fn apply_chat_template(
@@ -36,6 +45,12 @@ pub trait GgmlExecutor: Send + Sync {
         add_generation_prompt: bool,
     ) -> Result<String>;
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>>;
+    fn vocab_token_bytes(&mut self, handle: ModelHandle) -> Result<Arc<Vec<Vec<u8>>>> {
+        let pieces = self.vocab_pieces(handle)?;
+        Ok(Arc::new(
+            pieces.iter().map(|s| s.as_bytes().to_vec()).collect(),
+        ))
+    }
     fn thinking_dialect_override(&self, _handle: ModelHandle) -> Option<ThinkingDialect> {
         None
     }
@@ -323,6 +338,21 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
                 }
             }
         };
+        let emitted_logprob = (step.n_probs > 0).then_some(-0.083_381_61f32);
+        let top_logprobs = if step.n_probs > 0 {
+            let mut list = vec![(emitted, -0.083_381_61f32)];
+            for cand in 0..IN_MEMORY_VOCAB.len() as i32 {
+                if cand != emitted && (list.len() as u16) < step.n_probs {
+                    let allowed = grammar_mask.is_none_or(|m| bitmask_allows(m, cand));
+                    if allowed {
+                        list.push((cand, -3.5 - f32::from(list.len() as u16) * 0.25));
+                    }
+                }
+            }
+            list
+        } else {
+            Vec::new()
+        };
         match &step.rows {
             DecodeRows::Exact {
                 pending_token,
@@ -335,6 +365,8 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
                     committed_tokens: committed,
                     emitted_token: emitted,
                     first_word_confidence: Some(0.92),
+                    emitted_logprob,
+                    top_logprobs,
                     verdict: AheadVerdict {
                         proposed_tokens: acceptable_proposals.clone(),
                         accepted_prefix: acceptable_proposals.len() as u32,
@@ -350,6 +382,8 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
                 committed_tokens: vec![*pending_token],
                 emitted_token: emitted,
                 first_word_confidence: None,
+                emitted_logprob,
+                top_logprobs,
                 verdict: AheadVerdict {
                     proposed_tokens: lookahead_guesses.clone(),
                     accepted_prefix: 0,
@@ -473,6 +507,14 @@ impl<E: GgmlExecutor> GgmlBackend<E> {
         self.models.get(&handle).map(|m| &m.spec)
     }
 
+    pub fn anchor_count(&self) -> usize {
+        self.anchors.len()
+    }
+
+    pub fn anchor_bytes(&self) -> usize {
+        self.anchors.values().map(|a| a.state_bytes.len()).sum()
+    }
+
     fn ensure_handle(&self, handle: ModelHandle) -> Result<()> {
         if self.models.contains_key(&handle) {
             Ok(())
@@ -533,6 +575,10 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         Ok(model.elastic_cache_bytes)
     }
 
+    fn model_context_tokens(&self, handle: ModelHandle) -> Option<u32> {
+        self.models.get(&handle).map(|m| m.spec.context_tokens)
+    }
+
     fn tokenize(
         &mut self,
         handle: ModelHandle,
@@ -543,6 +589,16 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         self.ensure_handle(handle)?;
         self.executor
             .tokenize(handle, text, add_special, parse_special)
+    }
+
+    fn token_to_bytes(
+        &mut self,
+        handle: ModelHandle,
+        token: i32,
+        special: bool,
+    ) -> Result<Vec<u8>> {
+        self.ensure_handle(handle)?;
+        self.executor.token_to_bytes(handle, token, special)
     }
 
     fn token_to_piece(&mut self, handle: ModelHandle, token: i32, special: bool) -> Result<String> {
@@ -568,6 +624,11 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
         self.ensure_handle(handle)?;
         self.executor.vocab_pieces(handle)
+    }
+
+    fn vocab_token_bytes(&mut self, handle: ModelHandle) -> Result<Arc<Vec<Vec<u8>>>> {
+        self.ensure_handle(handle)?;
+        self.executor.vocab_token_bytes(handle)
     }
 
     fn thinking_dialect_override(&self, handle: ModelHandle) -> Option<ThinkingDialect> {
@@ -668,7 +729,7 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         slot: SlotId,
         token_count: u32,
         key: AnchorKey,
-    ) -> Result<AnchorId> {
+    ) -> Result<(AnchorId, u64)> {
         self.ensure_handle(handle)?;
         let current = self
             .slot_positions
@@ -681,12 +742,13 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
             ));
         }
         let state_bytes = self.executor.save_slot_state(handle, slot)?;
+        let saved_bytes = state_bytes.len() as u64;
         if let Some(existing) = self.anchor_keys.get(&key).copied() {
             if let Some(entry) = self.anchors.get_mut(&existing) {
                 entry.token_count = token_count;
                 entry.state_bytes = state_bytes;
             }
-            return Ok(existing);
+            return Ok((existing, saved_bytes));
         }
         let id = AnchorId(self.next_anchor);
         self.next_anchor = self.next_anchor.saturating_add(1);
@@ -699,7 +761,13 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
             },
         );
         self.anchor_keys.insert(key, id);
-        Ok(id)
+        Ok((id, saved_bytes))
+    }
+
+    fn evict_prefix_anchor(&mut self, anchor: AnchorId) -> Result<()> {
+        self.anchors.remove(&anchor);
+        self.anchor_keys.retain(|_, id| *id != anchor);
+        Ok(())
     }
 
     fn restore_prefix_anchor(
@@ -786,7 +854,7 @@ mod tests {
         assert!(first.yielded);
         assert_eq!(first.next_position, PREFILL_CHUNK_TOKENS);
 
-        let anchor = backend
+        let (anchor, saved_bytes) = backend
             .save_prefix_anchor(
                 handle,
                 SlotId(1),
@@ -797,6 +865,8 @@ mod tests {
                 },
             )
             .unwrap();
+        assert!(saved_bytes > 0);
+        assert_eq!(backend.anchor_count(), 1);
 
         yield_flag.store(false, Ordering::Release);
         let rest = backend
@@ -817,6 +887,15 @@ mod tests {
             .restore_prefix_anchor(handle, SlotId(1), anchor)
             .unwrap();
         assert_eq!(restored_pos, PREFILL_CHUNK_TOKENS);
+
+        backend.evict_prefix_anchor(anchor).unwrap();
+        assert_eq!(backend.anchor_count(), 0);
+        assert_eq!(backend.anchor_bytes(), 0);
+        assert!(
+            backend
+                .restore_prefix_anchor(handle, SlotId(1), anchor)
+                .is_err()
+        );
 
         let resized = backend
             .resize_elastic_cache(handle, 6_144 * 1_048_576)
@@ -842,6 +921,7 @@ mod tests {
                             acceptable_proposals: vec![11, 12],
                         },
                         sampling: SamplingParams::default(),
+                        n_probs: 0,
                     },
                     DecodeSlotStep {
                         slot: SlotId(1),
@@ -851,6 +931,7 @@ mod tests {
                             lookahead_guesses: vec![21, 22, 23],
                         },
                         sampling: SamplingParams::default(),
+                        n_probs: 0,
                     },
                 ],
                 &[None, None],

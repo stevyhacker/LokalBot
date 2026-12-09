@@ -83,6 +83,7 @@ final class UnifiedInferClientTests: XCTestCase {
             port: 17_872,
             contextTokens: 32_768,
             authenticationToken: "tok-secret",
+            physicalMemoryBytes: 48 * 1_073_741_824,
             environment: env,
             bundleHelpersURL: nil,
             supportDirectory: dir))
@@ -93,6 +94,8 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertTrue(plan.arguments.contains("Qwen3.5-4B-Q4_K_M.gguf"))
         XCTAssertTrue(plan.arguments.contains("--role"))
         XCTAssertTrue(plan.arguments.contains("think"))
+        XCTAssertTrue(plan.arguments.contains("--ram-mib"))
+        XCTAssertTrue(plan.arguments.contains("49152"))
         XCTAssertTrue(plan.arguments.contains("--token"))
         XCTAssertTrue(plan.arguments.contains("tok-secret"))
         XCTAssertEqual(plan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)

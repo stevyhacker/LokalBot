@@ -68,6 +68,7 @@ enum UnifiedInferMode {
         port: Int,
         contextTokens: Int,
         authenticationToken: String,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         bundleHelpersURL: URL? = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers"),
         supportDirectory: URL = AppDirectories.localServerSupport
@@ -88,6 +89,7 @@ enum UnifiedInferMode {
         let socketURL = supportDirectory.appendingPathComponent("lokalbot-inferd-\(port).sock")
         let markerURL = supportDirectory.appendingPathComponent("lokalbot-inferd-\(port).pid.json")
         let modelID = modelURL.lastPathComponent
+        let ramMiB = max(1, physicalMemoryBytes / 1_048_576)
         let arguments = [
             "--socket", socketURL.path,
             "--marker", markerURL.path,
@@ -98,6 +100,7 @@ enum UnifiedInferMode {
             "--model-id", modelID,
             "--role", roleArg,
             "--context-tokens", String(max(512, contextTokens)),
+            "--ram-mib", String(ramMiB),
             "--token", authenticationToken,
         ]
         var dyldPath = libDir.path

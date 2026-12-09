@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use lokalbot_infer_proto::{
     ChatMessage, GrammarKind, GrammarSpec, InferEventKind, InferFlags, InferRequest, InferStats,
-    Priority, Role, SamplingParams, ThinkingMode,
+    Priority, Role, SamplingParams, ThinkingMode, TokenProbStep,
 };
 use serde_json::{Value, json};
 
@@ -140,11 +140,57 @@ fn handle_http_connection<H: IpcHandler>(
                 &json!({"status": "ok", "backend": handler.backend_id()}),
             );
         }
+        ("GET", "/props") => {
+            let n_ctx = handler.context_tokens(None).unwrap_or(4_096);
+            let _ = write_json_response(
+                &mut stream,
+                200,
+                &json!({
+                    "n_ctx": n_ctx,
+                    "default_generation_settings": {
+                        "n_ctx": n_ctx
+                    }
+                }),
+            );
+        }
+        ("POST", "/tokenize") => {
+            let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
+                let _ = write_json_response(&mut stream, 400, &json!({"error": "invalid JSON"}));
+                return;
+            };
+            let Some(content) = payload.get("content").and_then(Value::as_str) else {
+                let _ = write_json_response(&mut stream, 400, &json!({"error": "missing content"}));
+                return;
+            };
+            let add_special = payload
+                .get("add_special")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let model = payload.get("model").and_then(Value::as_str);
+            match handler.tokenize(model, content, add_special) {
+                Ok(tokens) => {
+                    let _ = write_json_response(&mut stream, 200, &json!({"tokens": tokens}));
+                }
+                Err(err) => {
+                    let _ =
+                        write_json_response(&mut stream, 500, &json!({"error": err.to_string()}));
+                }
+            }
+        }
         ("GET", "/v1/models") => {
             let models: Vec<Value> = handler
                 .loaded_models()
                 .into_iter()
-                .map(|id| json!({"id": id, "object": "model"}))
+                .map(|id| {
+                    let mut entry = json!({"id": id, "object": "model"});
+                    if let Some(n_ctx) = handler.context_tokens(Some(&id))
+                        && let Some(obj) = entry.as_object_mut()
+                    {
+                        obj.insert("n_ctx".into(), json!(n_ctx));
+                        obj.insert("max_model_len".into(), json!(n_ctx));
+                    }
+                    entry
+                })
                 .collect();
             let _ =
                 write_json_response(&mut stream, 200, &json!({"object": "list", "data": models}));
@@ -158,7 +204,6 @@ fn handle_http_connection<H: IpcHandler>(
             let wants_stream = payload.get("stream").and_then(Value::as_bool) == Some(true);
             let request = chat_payload_to_request(request_id, &payload);
             let model_name = request.model_id.clone();
-            let max_answer_tokens = request.max_answer_tokens;
 
             if wants_stream {
                 handle_streaming_chat(
@@ -167,7 +212,6 @@ fn handle_http_connection<H: IpcHandler>(
                     request,
                     request_id,
                     &model_name,
-                    max_answer_tokens,
                 );
                 return;
             }
@@ -192,12 +236,11 @@ fn handle_http_connection<H: IpcHandler>(
                 let _ = write_json_response(&mut stream, 500, &json!({"error": error}));
                 return;
             }
-            let finish_reason =
-                if max_answer_tokens > 0 && final_stats.generated_tokens >= max_answer_tokens {
-                    "length"
-                } else {
-                    "stop"
-                };
+            let finish_reason = if final_stats.hit_length_limit {
+                "length"
+            } else {
+                "stop"
+            };
             let mut message = json!({
                 "role": "assistant",
                 "content": answer,
@@ -206,6 +249,19 @@ fn handle_http_connection<H: IpcHandler>(
                 && let Some(obj) = message.as_object_mut()
             {
                 obj.insert("reasoning_content".into(), Value::String(thinking));
+            }
+            let mut usage = json!({
+                "prompt_tokens": final_stats.prompt_tokens,
+                "completion_tokens": final_stats.generated_tokens,
+                "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens)
+            });
+            if final_stats.thinking_tokens > 0
+                && let Some(obj) = usage.as_object_mut()
+            {
+                obj.insert(
+                    "completion_tokens_details".into(),
+                    json!({"reasoning_tokens": final_stats.thinking_tokens}),
+                );
             }
             let response = json!({
                 "id": format!("chatcmpl-{request_id}"),
@@ -216,12 +272,100 @@ fn handle_http_connection<H: IpcHandler>(
                     "message": message,
                     "finish_reason": finish_reason
                 }],
-                "usage": {
-                    "prompt_tokens": final_stats.prompt_tokens,
-                    "completion_tokens": final_stats.generated_tokens,
-                    "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens)
+                "usage": usage,
+                "timings": {
+                    "prompt_n": final_stats.prompt_tokens,
+                    "cache_n": final_stats.cached_tokens,
+                    "prompt_ms": final_stats.prompt_ms,
+                    "predicted_n": final_stats.generated_tokens
                 }
             });
+            let _ = write_json_response(&mut stream, 200, &response);
+        }
+        ("POST", "/completion") => {
+            let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
+                let _ = write_json_response(&mut stream, 400, &json!({"error": "invalid JSON"}));
+                return;
+            };
+            let request_id = next_request_id.fetch_add(1, Ordering::Relaxed);
+            let wants_stream = payload.get("stream").and_then(Value::as_bool) == Some(true);
+            let stops = extract_stop_sequences(&payload);
+            let request = llama_completion_payload_to_request(request_id, &payload);
+            if wants_stream {
+                handle_streaming_llama_completion(
+                    &mut stream,
+                    handler.as_ref(),
+                    request,
+                    request_id,
+                    &stops,
+                );
+                return;
+            }
+            let mut content = String::new();
+            let mut probs: Vec<Value> = Vec::new();
+            let mut final_stats = InferStats::default();
+            let mut failure: Option<String> = None;
+            let mut hit_stop = false;
+
+            let submit_result = handler.submit(request, &mut |event| match event.kind {
+                InferEventKind::AnswerDelta => {
+                    if hit_stop {
+                        return;
+                    }
+                    content.push_str(&event.text);
+                    if let Some(tp) = &event.token_prob {
+                        probs.push(token_prob_to_json(tp));
+                    }
+                    if let Some(cut) = find_stop_index(&content, &stops) {
+                        content.truncate(cut);
+                        hit_stop = true;
+                        let _ = handler.abort(request_id);
+                    }
+                }
+                InferEventKind::Stats | InferEventKind::Done => final_stats = event.stats,
+                InferEventKind::Error => {
+                    if !hit_stop {
+                        failure = event.error.or(Some("inference failed".into()));
+                    }
+                }
+                InferEventKind::ThinkingDelta => {}
+            });
+            if !hit_stop && let Err(err) = submit_result {
+                failure = Some(err.to_string());
+            }
+            if let Some(error) = failure {
+                let _ = write_json_response(&mut stream, 500, &json!({"error": error}));
+                return;
+            }
+            let stop_type = if hit_stop {
+                "word"
+            } else if final_stats.hit_length_limit {
+                "limit"
+            } else {
+                "eos"
+            };
+            let mut response = json!({
+                "content": content,
+                "stop": true,
+                "stop_type": stop_type,
+                "stopped_eos": stop_type == "eos",
+                "stopped_limit": stop_type == "limit",
+                "stopped_word": stop_type == "word",
+                "tokens_cached": final_stats.cached_tokens,
+                "tokens_evaluated": final_stats.prompt_tokens,
+                "tokens_predicted": final_stats.answer_tokens,
+                "timings": {
+                    "prompt_n": final_stats.prompt_tokens,
+                    "cache_n": final_stats.cached_tokens,
+                    "prompt_ms": final_stats.prompt_ms,
+                    "predicted_n": final_stats.answer_tokens
+                }
+            });
+            if !probs.is_empty()
+                && let Some(obj) = response.as_object_mut()
+            {
+                obj.insert("completion_probabilities".into(), Value::Array(probs));
+            }
             let _ = write_json_response(&mut stream, 200, &response);
         }
         ("POST", "/v1/completions") => {
@@ -486,7 +630,224 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
         thinking_mode,
         sampling,
         flags: InferFlags(flags),
+        ..Default::default()
     }
+}
+
+fn parse_llama_prompt(payload: &Value) -> (String, Vec<i32>) {
+    match payload.get("prompt") {
+        Some(Value::String(s)) => (s.clone(), Vec::new()),
+        Some(Value::Array(items)) => {
+            let mut text = String::new();
+            let mut suffix_tokens = Vec::new();
+            for item in items {
+                match item {
+                    Value::String(s) if suffix_tokens.is_empty() => text.push_str(s),
+                    Value::Number(n) => {
+                        if let Some(id) = n.as_i64()
+                            && let Ok(tok) = i32::try_from(id)
+                        {
+                            suffix_tokens.push(tok);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            (text, suffix_tokens)
+        }
+        _ => (String::new(), Vec::new()),
+    }
+}
+
+fn parse_gbnf_prefix_grammar(grammar: &str) -> Option<String> {
+    let trimmed = grammar.trim();
+    let rest = trimmed.strip_prefix("root")?.trim_start();
+    let rest = rest.strip_prefix("::=")?;
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let mut out = String::new();
+    let mut chars = rest.chars();
+    let mut closed = false;
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            closed = true;
+            break;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next()? {
+            'u' => {
+                let hex: String = (0..4).filter_map(|_| chars.next()).collect();
+                if hex.len() != 4 {
+                    return None;
+                }
+                let code = u32::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from_u32(code)?);
+            }
+            'U' => {
+                let hex: String = (0..8).filter_map(|_| chars.next()).collect();
+                if hex.len() != 8 {
+                    return None;
+                }
+                let code = u32::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from_u32(code)?);
+            }
+            'x' => {
+                let hex: String = (0..2).filter_map(|_| chars.next()).collect();
+                if hex.len() != 2 {
+                    return None;
+                }
+                let code = u8::from_str_radix(&hex, 16).ok()?;
+                out.push(char::from(code));
+            }
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            '"' => out.push('"'),
+            '\\' => out.push('\\'),
+            other => out.push(other),
+        }
+    }
+    if !closed {
+        return None;
+    }
+    let tail = chars.as_str().trim();
+    if tail == r"[^\x00]*" || tail == ".*" {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn llama_completion_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
+    let model_id = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("default")
+        .to_string();
+    let (prompt, prompt_suffix_tokens) = parse_llama_prompt(payload);
+    let raw_predict = payload
+        .get("n_predict")
+        .or_else(|| payload.get("max_tokens"))
+        .and_then(Value::as_i64)
+        .unwrap_or(128);
+    let prefill_only = raw_predict == 0;
+    let max_answer_tokens = if raw_predict < 0 {
+        1_024
+    } else {
+        (raw_predict as u64).min(u64::from(u32::MAX)) as u32
+    };
+    let n_probs = payload
+        .get("n_probs")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(256) as u16;
+    let skip_kv_reuse = payload.get("cache_prompt").and_then(Value::as_bool) == Some(false);
+    let grammar = if let Some(schema) = payload.get("json_schema") {
+        GrammarSpec {
+            kind: GrammarKind::JsonSchema,
+            payload: Some(schema.to_string()),
+        }
+    } else if let Some(raw_grammar) = payload
+        .get("grammar")
+        .and_then(Value::as_str)
+        .filter(|g| !g.trim().is_empty())
+    {
+        if let Some(prefix) = parse_gbnf_prefix_grammar(raw_grammar) {
+            GrammarSpec {
+                kind: GrammarKind::TokenHealPrefix,
+                payload: Some(prefix),
+            }
+        } else {
+            GrammarSpec {
+                kind: GrammarKind::Lark,
+                payload: Some(raw_grammar.to_string()),
+            }
+        }
+    } else {
+        GrammarSpec::default()
+    };
+    let defaults = SamplingParams::default();
+    let sampling = SamplingParams {
+        temperature: payload
+            .get("temperature")
+            .and_then(Value::as_f64)
+            .map_or(defaults.temperature, |v| v as f32),
+        top_p: payload
+            .get("top_p")
+            .and_then(Value::as_f64)
+            .map_or(defaults.top_p, |v| v as f32),
+        top_k: payload
+            .get("top_k")
+            .and_then(Value::as_i64)
+            .map_or(defaults.top_k, |v| v as i32),
+        min_p: payload
+            .get("min_p")
+            .and_then(Value::as_f64)
+            .map_or(defaults.min_p, |v| v as f32),
+        repeat_penalty: payload
+            .get("repeat_penalty")
+            .and_then(Value::as_f64)
+            .map_or(defaults.repeat_penalty, |v| v as f32),
+    };
+    let shared_prefix_key = payload
+        .get("x_lokalbot_prefix_key")
+        .and_then(Value::as_str)
+        .map(String::from);
+    let shared_prefix_bytes = payload
+        .get("x_lokalbot_prefix_bytes")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+        .min(u64::from(u32::MAX)) as u32;
+    InferRequest {
+        request_id,
+        role: Role::Autocomplete,
+        priority: Priority::Autocomplete,
+        model_id: model_id.clone(),
+        model_path: model_id,
+        projector_path: None,
+        prompt,
+        prompt_suffix_tokens,
+        messages: Vec::new(),
+        conversation_id: None,
+        shared_prefix_key,
+        shared_prefix_bytes,
+        grammar,
+        max_answer_tokens,
+        thinking_mode: ThinkingMode::HardOff,
+        sampling,
+        flags: InferFlags::default(),
+        n_probs,
+        prefill_only,
+        skip_kv_reuse,
+    }
+}
+
+fn token_prob_to_json(step: &TokenProbStep) -> Value {
+    let top: Vec<Value> = step
+        .top_logprobs
+        .iter()
+        .map(|cand| {
+            json!({
+                "id": cand.id,
+                "token": String::from_utf8_lossy(&cand.bytes),
+                "bytes": cand.bytes,
+                "logprob": cand.logprob,
+                "prob": f64::from(cand.logprob).exp()
+            })
+        })
+        .collect();
+    json!({
+        "id": step.id,
+        "token": String::from_utf8_lossy(&step.bytes),
+        "bytes": step.bytes,
+        "logprob": step.logprob,
+        "prob": f64::from(step.logprob).exp(),
+        "top_logprobs": top,
+        "top_probs": top
+    })
 }
 
 fn parse_priority(payload: &Value) -> Priority {
@@ -585,6 +946,7 @@ fn completion_payload_to_request(request_id: u64, payload: &Value) -> InferReque
         thinking_mode: ThinkingMode::HardOff,
         sampling,
         flags: InferFlags::default(),
+        ..Default::default()
     }
 }
 
@@ -637,7 +999,6 @@ fn handle_streaming_chat<H: IpcHandler>(
     request: InferRequest,
     request_id: u64,
     model_name: &str,
-    max_answer_tokens: u32,
 ) {
     let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
     if stream.write_all(header.as_bytes()).is_err() || stream.flush().is_err() {
@@ -705,12 +1066,24 @@ fn handle_streaming_chat<H: IpcHandler>(
         let _ = stream.flush();
         return;
     }
-    let finish_reason =
-        if max_answer_tokens > 0 && final_stats.generated_tokens >= max_answer_tokens {
-            "length"
-        } else {
-            "stop"
-        };
+    let finish_reason = if final_stats.hit_length_limit {
+        "length"
+    } else {
+        "stop"
+    };
+    let mut usage = json!({
+        "prompt_tokens": final_stats.prompt_tokens,
+        "completion_tokens": final_stats.generated_tokens,
+        "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens)
+    });
+    if final_stats.thinking_tokens > 0
+        && let Some(obj) = usage.as_object_mut()
+    {
+        obj.insert(
+            "completion_tokens_details".into(),
+            json!({"reasoning_tokens": final_stats.thinking_tokens}),
+        );
+    }
     let terminal = json!({
         "id": chunk_id,
         "object": "chat.completion.chunk",
@@ -720,15 +1093,158 @@ fn handle_streaming_chat<H: IpcHandler>(
             "delta": {},
             "finish_reason": finish_reason
         }],
-        "usage": {
-            "prompt_tokens": final_stats.prompt_tokens,
-            "completion_tokens": final_stats.generated_tokens,
-            "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens)
-        }
+        "usage": usage
     });
     let _ = write_sse_json(stream, &terminal);
     let _ = stream.write_all(b"data: [DONE]\n\n");
     let _ = stream.flush();
+}
+
+fn handle_streaming_llama_completion<H: IpcHandler>(
+    stream: &mut TcpStream,
+    handler: &H,
+    request: InferRequest,
+    request_id: u64,
+    stops: &[String],
+) {
+    let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n";
+    if stream.write_all(header.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+    let mut final_stats = InferStats::default();
+    let mut saw_error: Option<String> = None;
+    let mut write_failed = false;
+    let mut hit_stop = false;
+    let mut accumulated = String::new();
+    let mut emitted_bytes = 0usize;
+    let max_stop_len = stops.iter().map(String::len).max().unwrap_or(0);
+
+    let submit_result = handler.submit(request, &mut |event| {
+        if write_failed || hit_stop {
+            return;
+        }
+        match event.kind {
+            InferEventKind::AnswerDelta => {
+                if stops.is_empty() {
+                    let mut payload = json!({
+                        "content": event.text,
+                        "stop": false
+                    });
+                    if let Some(tp) = &event.token_prob
+                        && let Some(obj) = payload.as_object_mut()
+                    {
+                        obj.insert(
+                            "completion_probabilities".into(),
+                            Value::Array(vec![token_prob_to_json(tp)]),
+                        );
+                    }
+                    if write_sse_json(stream, &payload).is_err() {
+                        write_failed = true;
+                        let _ = handler.abort(request_id);
+                    }
+                    return;
+                }
+                accumulated.push_str(&event.text);
+                if let Some(cut) = find_stop_index(&accumulated, stops) {
+                    if cut > emitted_bytes {
+                        let tail = &accumulated[emitted_bytes..cut];
+                        let payload = json!({
+                            "content": tail,
+                            "stop": false
+                        });
+                        if write_sse_json(stream, &payload).is_err() {
+                            write_failed = true;
+                        }
+                        emitted_bytes = cut;
+                    }
+                    hit_stop = true;
+                    let _ = handler.abort(request_id);
+                    return;
+                }
+                let mut safe_end = accumulated
+                    .len()
+                    .saturating_sub(max_stop_len.saturating_sub(1));
+                while safe_end > emitted_bytes && !accumulated.is_char_boundary(safe_end) {
+                    safe_end -= 1;
+                }
+                if safe_end > emitted_bytes || event.token_prob.is_some() {
+                    let chunk = if safe_end > emitted_bytes {
+                        let s = &accumulated[emitted_bytes..safe_end];
+                        emitted_bytes = safe_end;
+                        s
+                    } else {
+                        ""
+                    };
+                    let mut payload = json!({
+                        "content": chunk,
+                        "stop": false
+                    });
+                    if let Some(tp) = &event.token_prob
+                        && let Some(obj) = payload.as_object_mut()
+                    {
+                        obj.insert(
+                            "completion_probabilities".into(),
+                            Value::Array(vec![token_prob_to_json(tp)]),
+                        );
+                    }
+                    if write_sse_json(stream, &payload).is_err() {
+                        write_failed = true;
+                        let _ = handler.abort(request_id);
+                    }
+                }
+            }
+            InferEventKind::Stats | InferEventKind::Done => final_stats = event.stats,
+            InferEventKind::Error => {
+                saw_error = event.error.or(Some("inference failed".into()));
+            }
+            InferEventKind::ThinkingDelta => {}
+        }
+    });
+
+    if write_failed {
+        return;
+    }
+    if !stops.is_empty() && !hit_stop && emitted_bytes < accumulated.len() {
+        let tail = &accumulated[emitted_bytes..];
+        let payload = json!({
+            "content": tail,
+            "stop": false
+        });
+        if write_sse_json(stream, &payload).is_err() {
+            return;
+        }
+    }
+    if !hit_stop
+        && let Some(error) = saw_error.or_else(|| submit_result.err().map(|err| err.to_string()))
+    {
+        let _ = write_sse_json(stream, &json!({"error": error}));
+        return;
+    }
+    let stop_type = if hit_stop {
+        "word"
+    } else if final_stats.hit_length_limit {
+        "limit"
+    } else {
+        "eos"
+    };
+    let terminal = json!({
+        "content": "",
+        "stop": true,
+        "stop_type": stop_type,
+        "stopped_eos": stop_type == "eos",
+        "stopped_limit": stop_type == "limit",
+        "stopped_word": stop_type == "word",
+        "tokens_cached": final_stats.cached_tokens,
+        "tokens_evaluated": final_stats.prompt_tokens,
+        "tokens_predicted": final_stats.answer_tokens,
+        "timings": {
+            "prompt_n": final_stats.prompt_tokens,
+            "cache_n": final_stats.cached_tokens,
+            "prompt_ms": final_stats.prompt_ms,
+            "predicted_n": final_stats.answer_tokens
+        }
+    });
+    let _ = write_sse_json(stream, &terminal);
 }
 
 fn handle_streaming_completion<H: IpcHandler>(
@@ -918,13 +1434,57 @@ mod tests {
             vec!["qwen4-35b-a3b".into()]
         }
 
+        fn context_tokens(&self, _model: Option<&str>) -> Option<u32> {
+            Some(32_768)
+        }
+
+        fn tokenize(
+            &self,
+            _model: Option<&str>,
+            content: &str,
+            _add_special: bool,
+        ) -> Result<Vec<i32>> {
+            Ok(content
+                .split_whitespace()
+                .enumerate()
+                .map(|(idx, _)| (idx as i32) + 1)
+                .collect())
+        }
+
         fn submit(&self, request: InferRequest, emit: &mut dyn FnMut(InferEvent)) -> Result<()> {
+            if request.prefill_only {
+                emit(InferEvent {
+                    request_id: request.request_id,
+                    kind: InferEventKind::Done,
+                    text: String::new(),
+                    stats: InferStats {
+                        prompt_tokens: 7,
+                        cached_tokens: 0,
+                        prompt_ms: 1.5,
+                        ..Default::default()
+                    },
+                    error: None,
+                    token_prob: None,
+                });
+                return Ok(());
+            }
             emit(InferEvent {
                 request_id: request.request_id,
                 kind: InferEventKind::ThinkingDelta,
                 text: "plan".into(),
                 stats: InferStats::default(),
                 error: None,
+                token_prob: None,
+            });
+            let token_prob = (request.n_probs > 0).then(|| TokenProbStep {
+                id: 5,
+                bytes: b" world".to_vec(),
+                logprob: -0.1,
+                top_logprobs: vec![lokalbot_infer_proto::TokenCandidateProb {
+                    id: 5,
+                    bytes: b" world".to_vec(),
+                    logprob: -0.1,
+                }],
             });
             emit(InferEvent {
                 request_id: request.request_id,
@@ -932,6 +1492,7 @@ mod tests {
                 text: format!("ok:{}", request.model_id),
                 stats: InferStats::default(),
                 error: None,
+                token_prob,
             });
             emit(InferEvent {
                 request_id: request.request_id,
@@ -939,10 +1500,14 @@ mod tests {
                 text: String::new(),
                 stats: InferStats {
                     prompt_tokens: 12,
-                    generated_tokens: 3,
+                    generated_tokens: 4,
+                    thinking_tokens: 1,
+                    answer_tokens: 3,
+                    prompt_ms: 2.0,
                     ..Default::default()
                 },
                 error: None,
+                token_prob: None,
             });
             Ok(())
         }
@@ -1061,6 +1626,46 @@ mod tests {
         assert!(cmpl_sse.contains(r#""text":"ok:qwen3.5""#));
         assert!(cmpl_sse.contains("data: [DONE]"));
 
+        let props = send(&format!(
+            "GET /props HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+        ));
+        assert!(props.starts_with("HTTP/1.1 200"));
+        assert!(props.contains(r#""n_ctx":32768"#));
+
+        let tok_body = r#"{"content":"one two three","add_special":false}"#;
+        let tok = send(&format!(
+            "POST /tokenize HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{tok_body}",
+            tok_body.len()
+        ));
+        assert!(tok.starts_with("HTTP/1.1 200"));
+        assert!(tok.contains(r#""tokens":[1,2,3]"#));
+
+        let prefill_body = r#"{"prompt":"hello","n_predict":0,"cache_prompt":true,"stream":false}"#;
+        let prefill = send(&format!(
+            "POST /completion HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{prefill_body}",
+            prefill_body.len()
+        ));
+        assert!(prefill.starts_with("HTTP/1.1 200"));
+        assert!(prefill.contains(r#""stop":true"#));
+        assert!(prefill.contains(r#""prompt_n":7"#));
+
+        let llama_cmpl_body = r#"{"prompt":["hello",42],"n_predict":8,"n_probs":20,"stream":true,"grammar":"root ::= \"\\u0020\\u0066\\u006F\" [^\\x00]*"}"#;
+        let llama_cmpl = send(&format!(
+            "POST /completion HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{llama_cmpl_body}",
+            llama_cmpl_body.len()
+        ));
+        assert!(llama_cmpl.starts_with("HTTP/1.1 200 OK"));
+        assert!(llama_cmpl.contains("completion_probabilities"));
+        assert!(llama_cmpl.contains(r#""top_logprobs""#));
+        assert!(llama_cmpl.contains(r#""stop":true"#));
+
         handle.stop();
+    }
+
+    #[test]
+    fn parses_gbnf_token_healing_prefix_grammar_including_utf8_and_emoji() {
+        let prefix = parse_gbnf_prefix_grammar(r#"root ::= "\u0020\u0161\U0001F600" [^\x00]*"#);
+        assert_eq!(prefix.as_deref(), Some(" š😀"));
+        assert_eq!(parse_gbnf_prefix_grammar("start: \"yes\" | \"no\""), None);
     }
 }

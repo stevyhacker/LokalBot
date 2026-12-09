@@ -166,6 +166,7 @@ pub unsafe extern "C" fn lb_infer_submit(
             repeat_penalty: 1.0,
         },
         flags: InferFlags(raw.flags),
+        ..Default::default()
     };
     #[cfg(unix)]
     {

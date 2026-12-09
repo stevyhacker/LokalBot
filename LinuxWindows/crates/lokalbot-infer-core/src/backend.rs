@@ -89,6 +89,8 @@ pub struct DecodeSlotStep {
     pub rows: DecodeRows,
     #[serde(default)]
     pub sampling: SamplingParams,
+    #[serde(default)]
+    pub n_probs: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +112,10 @@ pub struct VerifyOutcome {
     pub committed_tokens: Vec<i32>,
     pub emitted_token: i32,
     pub first_word_confidence: Option<f32>,
+    #[serde(default)]
+    pub emitted_logprob: Option<f32>,
+    #[serde(default)]
+    pub top_logprobs: Vec<(i32, f32)>,
     pub verdict: AheadVerdict,
 }
 
@@ -122,6 +128,11 @@ pub trait ModelBackend: Send + Sync {
 
     fn resize_elastic_cache(&mut self, handle: ModelHandle, target_bytes: u64) -> Result<u64>;
 
+    fn model_context_tokens(&self, handle: ModelHandle) -> Option<u32> {
+        let _ = handle;
+        None
+    }
+
     fn tokenize(
         &mut self,
         handle: ModelHandle,
@@ -129,6 +140,16 @@ pub trait ModelBackend: Send + Sync {
         add_special: bool,
         parse_special: bool,
     ) -> Result<Vec<i32>>;
+
+    fn token_to_bytes(
+        &mut self,
+        handle: ModelHandle,
+        token: i32,
+        special: bool,
+    ) -> Result<Vec<u8>> {
+        self.token_to_piece(handle, token, special)
+            .map(String::into_bytes)
+    }
 
     fn token_to_piece(&mut self, handle: ModelHandle, token: i32, special: bool) -> Result<String>;
 
@@ -142,6 +163,13 @@ pub trait ModelBackend: Send + Sync {
     ) -> Result<String>;
 
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>>;
+
+    fn vocab_token_bytes(&mut self, handle: ModelHandle) -> Result<Arc<Vec<Vec<u8>>>> {
+        let pieces = self.vocab_pieces(handle)?;
+        Ok(Arc::new(
+            pieces.iter().map(|s| s.as_bytes().to_vec()).collect(),
+        ))
+    }
 
     fn thinking_dialect_override(&self, handle: ModelHandle) -> Option<ThinkingDialect> {
         let _ = handle;
@@ -190,7 +218,12 @@ pub trait ModelBackend: Send + Sync {
         slot: SlotId,
         token_count: u32,
         key: AnchorKey,
-    ) -> Result<AnchorId>;
+    ) -> Result<(AnchorId, u64)>;
+
+    fn evict_prefix_anchor(&mut self, anchor: AnchorId) -> Result<()> {
+        let _ = anchor;
+        Ok(())
+    }
 
     fn restore_prefix_anchor(
         &mut self,

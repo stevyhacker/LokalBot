@@ -72,6 +72,7 @@ pub enum ThinkingPhase {
 pub enum ThinkingAction {
     EmitThinking(String),
     EmitAnswer(String),
+    EmitThinkingAndAnswer { thinking: String, answer: String },
     InjectCloseAndSwitchToAnswer(String),
     Suppress,
 }
@@ -81,6 +82,21 @@ pub struct ThinkingBudgetFsm {
     mode: ThinkingMode,
     phase: ThinkingPhase,
     thinking_tokens: u32,
+    pending_open: String,
+    pending_close: String,
+}
+
+fn trailing_prefix_overlap(haystack: &str, needle: &str) -> usize {
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    let max_len = h.len().min(n.len().saturating_sub(1));
+    for len in (1..=max_len).rev() {
+        let start = h.len() - len;
+        if haystack.is_char_boundary(start) && h[start..] == n[..len] {
+            return len;
+        }
+    }
+    0
 }
 
 impl ThinkingBudgetFsm {
@@ -100,6 +116,8 @@ impl ThinkingBudgetFsm {
             mode,
             phase,
             thinking_tokens: 0,
+            pending_open: String::new(),
+            pending_close: String::new(),
         }
     }
 
@@ -115,6 +133,10 @@ impl ThinkingBudgetFsm {
         self.thinking_tokens
     }
 
+    pub fn is_buffering_open(&self) -> bool {
+        self.phase == ThinkingPhase::WaitingOpen && !self.pending_open.is_empty()
+    }
+
     pub fn grammar_active(&self) -> bool {
         self.phase == ThinkingPhase::Answer
     }
@@ -126,33 +148,108 @@ impl ThinkingBudgetFsm {
         }
     }
 
+    pub fn flush(&mut self) -> Option<ThinkingAction> {
+        if self.phase == ThinkingPhase::WaitingOpen && !self.pending_open.is_empty() {
+            self.phase = ThinkingPhase::Answer;
+            return Some(ThinkingAction::EmitAnswer(std::mem::take(
+                &mut self.pending_open,
+            )));
+        }
+        if self.phase == ThinkingPhase::InThinking && !self.pending_close.is_empty() {
+            return Some(ThinkingAction::EmitThinking(std::mem::take(
+                &mut self.pending_close,
+            )));
+        }
+        None
+    }
+
+    fn process_in_thinking(&mut self, piece: &str) -> ThinkingAction {
+        let close = self.dialect.close_marker();
+        let close_core = close.trim_end_matches('\n');
+        self.pending_close.push_str(piece);
+
+        if !close_core.is_empty()
+            && let Some(pos) = self.pending_close.find(close_core)
+        {
+            let before = self.pending_close[..pos].to_string();
+            let after_raw = &self.pending_close[pos + close_core.len()..];
+            let after = if close.ends_with('\n') {
+                after_raw
+                    .strip_prefix('\n')
+                    .unwrap_or(after_raw)
+                    .to_string()
+            } else {
+                after_raw.to_string()
+            };
+            self.pending_close.clear();
+            self.phase = ThinkingPhase::Answer;
+            return match (before.is_empty(), after.is_empty()) {
+                (true, true) => ThinkingAction::Suppress,
+                (false, true) => ThinkingAction::EmitThinking(before),
+                (true, false) => ThinkingAction::EmitAnswer(after),
+                (false, false) => ThinkingAction::EmitThinkingAndAnswer {
+                    thinking: before,
+                    answer: after,
+                },
+            };
+        }
+
+        let hold = if close_core.is_empty() {
+            0
+        } else {
+            trailing_prefix_overlap(&self.pending_close, close_core)
+        };
+        let keep_from = self.pending_close.len().saturating_sub(hold);
+        let emit_now = self.pending_close[..keep_from].to_string();
+        self.pending_close.drain(..keep_from);
+
+        self.thinking_tokens = self.thinking_tokens.saturating_add(1);
+        if let ThinkingMode::BudgetTokens(limit) = self.mode
+            && self.thinking_tokens >= limit
+        {
+            self.pending_close.clear();
+            self.phase = ThinkingPhase::Answer;
+            return ThinkingAction::InjectCloseAndSwitchToAnswer(close.to_string());
+        }
+        if emit_now.is_empty() {
+            ThinkingAction::Suppress
+        } else {
+            ThinkingAction::EmitThinking(emit_now)
+        }
+    }
+
     pub fn on_token(&mut self, piece: &str) -> ThinkingAction {
         match self.phase {
             ThinkingPhase::Answer => ThinkingAction::EmitAnswer(piece.to_string()),
             ThinkingPhase::WaitingOpen => {
                 let open = self.dialect.open_marker();
-                if piece == open || piece.trim() == open.trim() {
+                if open.is_empty() {
+                    self.phase = ThinkingPhase::Answer;
+                    return ThinkingAction::EmitAnswer(piece.to_string());
+                }
+                self.pending_open.push_str(piece);
+                if self.pending_open == open {
+                    self.pending_open.clear();
                     self.phase = ThinkingPhase::InThinking;
                     return ThinkingAction::Suppress;
                 }
-                self.phase = ThinkingPhase::Answer;
-                ThinkingAction::EmitAnswer(piece.to_string())
-            }
-            ThinkingPhase::InThinking => {
-                let close = self.dialect.close_marker();
-                if piece == close || piece.trim() == close.trim() {
-                    self.phase = ThinkingPhase::Answer;
+                if let Some(rest) = self.pending_open.strip_prefix(open).map(str::to_owned) {
+                    self.pending_open.clear();
+                    self.phase = ThinkingPhase::InThinking;
+                    return if rest.is_empty() {
+                        ThinkingAction::Suppress
+                    } else {
+                        self.process_in_thinking(&rest)
+                    };
+                }
+                if open.starts_with(&self.pending_open) {
                     return ThinkingAction::Suppress;
                 }
-                self.thinking_tokens = self.thinking_tokens.saturating_add(1);
-                if let ThinkingMode::BudgetTokens(limit) = self.mode
-                    && self.thinking_tokens >= limit
-                {
-                    self.phase = ThinkingPhase::Answer;
-                    return ThinkingAction::InjectCloseAndSwitchToAnswer(close.to_string());
-                }
-                ThinkingAction::EmitThinking(piece.to_string())
+                let flushed = std::mem::take(&mut self.pending_open);
+                self.phase = ThinkingPhase::Answer;
+                ThinkingAction::EmitAnswer(flushed)
             }
+            ThinkingPhase::InThinking => self.process_in_thinking(piece),
         }
     }
 }
@@ -201,6 +298,50 @@ mod tests {
             fsm.on_token("{\"items\":[]}"),
             ThinkingAction::EmitAnswer("{\"items\":[]}".into())
         );
+    }
+
+    #[test]
+    fn gemma_multi_token_open_and_close_markers_do_not_leak_reasoning() {
+        let mut fsm = ThinkingBudgetFsm::new(
+            ThinkingDialect::GemmaChannelThought,
+            ThinkingMode::ModelDefault,
+        );
+        assert_eq!(fsm.on_token("<|channel>"), ThinkingAction::Suppress);
+        assert_eq!(fsm.phase(), ThinkingPhase::WaitingOpen);
+        assert!(fsm.is_buffering_open());
+        assert_eq!(fsm.on_token("thought"), ThinkingAction::Suppress);
+        assert_eq!(fsm.phase(), ThinkingPhase::WaitingOpen);
+        assert_eq!(fsm.on_token("\n"), ThinkingAction::Suppress);
+        assert_eq!(fsm.phase(), ThinkingPhase::InThinking);
+        assert!(!fsm.grammar_active());
+
+        assert_eq!(
+            fsm.on_token("checking details"),
+            ThinkingAction::EmitThinking("checking details".into())
+        );
+        assert_eq!(fsm.on_token("<channel"), ThinkingAction::Suppress);
+        assert_eq!(fsm.phase(), ThinkingPhase::InThinking);
+        assert_eq!(fsm.on_token("|>"), ThinkingAction::Suppress);
+        assert_eq!(fsm.phase(), ThinkingPhase::Answer);
+        assert!(fsm.grammar_active());
+        assert_eq!(
+            fsm.on_token("{\"ok\":true}"),
+            ThinkingAction::EmitAnswer("{\"ok\":true}".into())
+        );
+    }
+
+    #[test]
+    fn non_matching_open_prefix_flushes_cleanly_to_answer() {
+        let mut fsm = ThinkingBudgetFsm::new(
+            ThinkingDialect::GemmaChannelThought,
+            ThinkingMode::ModelDefault,
+        );
+        assert_eq!(fsm.on_token("<|channel>"), ThinkingAction::Suppress);
+        assert_eq!(
+            fsm.on_token("answer"),
+            ThinkingAction::EmitAnswer("<|channel>answer".into())
+        );
+        assert_eq!(fsm.phase(), ThinkingPhase::Answer);
     }
 
     #[test]

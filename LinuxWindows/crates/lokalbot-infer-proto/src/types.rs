@@ -189,6 +189,22 @@ pub struct ChatMessage {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TokenCandidateProb {
+    pub id: i32,
+    pub bytes: Vec<u8>,
+    pub logprob: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TokenProbStep {
+    pub id: i32,
+    pub bytes: Vec<u8>,
+    pub logprob: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub top_logprobs: Vec<TokenCandidateProb>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct InferRequest {
     pub request_id: u64,
     pub role: Role,
@@ -198,6 +214,8 @@ pub struct InferRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projector_path: Option<String>,
     pub prompt: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prompt_suffix_tokens: Vec<i32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<ChatMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,6 +232,39 @@ pub struct InferRequest {
     pub sampling: SamplingParams,
     #[serde(default)]
     pub flags: InferFlags,
+    #[serde(default)]
+    pub n_probs: u16,
+    #[serde(default)]
+    pub prefill_only: bool,
+    #[serde(default)]
+    pub skip_kv_reuse: bool,
+}
+
+impl Default for InferRequest {
+    fn default() -> Self {
+        Self {
+            request_id: 0,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: String::new(),
+            model_path: String::new(),
+            projector_path: None,
+            prompt: String::new(),
+            prompt_suffix_tokens: Vec::new(),
+            messages: Vec::new(),
+            conversation_id: None,
+            shared_prefix_key: None,
+            shared_prefix_bytes: 0,
+            grammar: GrammarSpec::default(),
+            max_answer_tokens: 1_024,
+            thinking_mode: ThinkingMode::HardOff,
+            sampling: SamplingParams::default(),
+            flags: InferFlags::default(),
+            n_probs: 0,
+            prefill_only: false,
+            skip_kv_reuse: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -233,10 +284,18 @@ pub struct InferStats {
     pub prompt_tokens: u32,
     pub cached_tokens: u32,
     pub generated_tokens: u32,
+    #[serde(default)]
+    pub thinking_tokens: u32,
+    #[serde(default)]
+    pub answer_tokens: u32,
     pub draft_accepted: u32,
     pub draft_proposed: u32,
     pub ttft_ms: f64,
+    #[serde(default)]
+    pub prompt_ms: f64,
     pub decode_tps: f64,
+    #[serde(default)]
+    pub hit_length_limit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -249,6 +308,8 @@ pub struct InferEvent {
     pub stats: InferStats,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_prob: Option<TokenProbStep>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

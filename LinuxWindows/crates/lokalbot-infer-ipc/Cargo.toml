@@ -14,7 +14,6 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
-log.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

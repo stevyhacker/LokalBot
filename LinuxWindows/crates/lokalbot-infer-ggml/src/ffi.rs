@@ -403,7 +403,15 @@ struct LiveLlamaModel {
     thinking_dialect: ThinkingDialect,
     abort_flag: Option<Arc<AtomicBool>>,
     vocab_pieces_cache: Option<Arc<Vec<String>>>,
+    vocab_bytes_cache: Option<Arc<Vec<Vec<u8>>>>,
     rng_state: u64,
+}
+
+struct SampledToken {
+    token: i32,
+    confidence: f32,
+    logprob: f32,
+    top_logprobs: Vec<(i32, f32)>,
 }
 
 unsafe impl Send for LiveLlamaModel {}
@@ -478,16 +486,48 @@ impl LibLlamaExecutor {
         Ok(())
     }
 
+    fn mask_allows(mask: &TokenBitmaskRef, idx: usize) -> bool {
+        let word = idx / 32;
+        let bit = idx % 32;
+        mask.words
+            .get(word)
+            .is_some_and(|w| (w & (1u32 << bit)) != 0)
+    }
+
+    fn collect_top_k(top: &mut Vec<(i32, f32)>, cap: usize, tok: i32, value: f32) {
+        if cap == 0 {
+            return;
+        }
+        if top.len() < cap {
+            top.push((tok, value));
+            if top.len() == cap {
+                top.sort_by(|a, b| b.1.total_cmp(&a.1));
+            }
+            return;
+        }
+        if let Some(last) = top.last()
+            && value <= last.1
+        {
+            return;
+        }
+        let pos = top.partition_point(|&(_, v)| v > value);
+        if pos < cap {
+            top.insert(pos, (tok, value));
+            top.truncate(cap);
+        }
+    }
+
     fn sample_logits(
         logits: &[f32],
         sampling: &SamplingParams,
         grammar_mask: Option<&TokenBitmaskRef>,
+        n_probs: u16,
         rng_state: &mut u64,
-    ) -> (i32, f32) {
+    ) -> SampledToken {
+        let top_cap = usize::from(n_probs);
         if sampling.temperature <= 0.0 {
             let mut best_idx: i32 = 0;
             let mut best_val = f32::NEG_INFINITY;
-            let mut second_val = f32::NEG_INFINITY;
             let mut found = false;
             if let Some(mask) = grammar_mask {
                 for (word_idx, &word) in mask.words.iter().enumerate() {
@@ -507,12 +547,9 @@ impl LibLlamaExecutor {
                             continue;
                         }
                         if value > best_val {
-                            second_val = best_val;
                             best_val = value;
                             best_idx = idx as i32;
                             found = true;
-                        } else if value > second_val {
-                            second_val = value;
                         }
                     }
                 }
@@ -522,24 +559,76 @@ impl LibLlamaExecutor {
                         continue;
                     }
                     if value > best_val {
-                        second_val = best_val;
                         best_val = value;
                         best_idx = idx as i32;
                         found = true;
-                    } else if value > second_val {
-                        second_val = value;
                     }
                 }
             }
             if !found {
-                return (0, 0.0);
+                return SampledToken {
+                    token: 0,
+                    confidence: 0.0,
+                    logprob: f32::NEG_INFINITY,
+                    top_logprobs: Vec::new(),
+                };
             }
-            let prob = if second_val.is_finite() {
-                (1.0 / (1.0 + f64::from(second_val - best_val).exp())) as f32
+            let cutoff = best_val - 20.0;
+            let mut sum_exp = 0.0f64;
+            let mut top_raw: Vec<(i32, f32)> = Vec::with_capacity(top_cap);
+            if let Some(mask) = grammar_mask {
+                for (word_idx, &word) in mask.words.iter().enumerate() {
+                    if word == 0 {
+                        continue;
+                    }
+                    let base = word_idx * 32;
+                    let mut w = word;
+                    while w != 0 {
+                        let bit = w.trailing_zeros() as usize;
+                        w &= w - 1;
+                        let idx = base + bit;
+                        let Some(&value) = logits.get(idx) else {
+                            break;
+                        };
+                        if !value.is_finite() {
+                            continue;
+                        }
+                        if value >= cutoff {
+                            sum_exp += f64::from(value - best_val).exp();
+                        }
+                        if top_cap > 0 {
+                            Self::collect_top_k(&mut top_raw, top_cap, idx as i32, value);
+                        }
+                    }
+                }
             } else {
-                1.0
+                for (idx, &value) in logits.iter().enumerate() {
+                    if !value.is_finite() {
+                        continue;
+                    }
+                    if value >= cutoff {
+                        sum_exp += f64::from(value - best_val).exp();
+                    }
+                    if top_cap > 0 {
+                        Self::collect_top_k(&mut top_raw, top_cap, idx as i32, value);
+                    }
+                }
+            }
+            let sum_exp = sum_exp.max(1.0);
+            let log_z = sum_exp.ln();
+            let confidence = (1.0 / sum_exp) as f32;
+            let logprob = (-log_z) as f32;
+            top_raw.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let top_logprobs = top_raw
+                .into_iter()
+                .map(|(tok, val)| (tok, (f64::from(val - best_val) - log_z) as f32))
+                .collect();
+            return SampledToken {
+                token: best_idx,
+                confidence,
+                logprob,
+                top_logprobs,
             };
-            return (best_idx, prob);
         }
 
         let mut max_logit = f32::NEG_INFINITY;
@@ -547,66 +636,81 @@ impl LibLlamaExecutor {
             if !value.is_finite() {
                 continue;
             }
-            if let Some(mask) = grammar_mask {
-                let word = idx / 32;
-                let bit = idx % 32;
-                if mask
-                    .words
-                    .get(word)
-                    .is_none_or(|w| (w & (1u32 << bit)) == 0)
-                {
-                    continue;
-                }
+            if let Some(mask) = grammar_mask
+                && !Self::mask_allows(mask, idx)
+            {
+                continue;
             }
             if value > max_logit {
                 max_logit = value;
             }
         }
         if !max_logit.is_finite() {
-            return (0, 0.0);
+            return SampledToken {
+                token: 0,
+                confidence: 0.0,
+                logprob: f32::NEG_INFINITY,
+                top_logprobs: Vec::new(),
+            };
         }
+        let inv_temp = 1.0 / sampling.temperature.max(1e-5);
         let cutoff = max_logit - 20.0 * sampling.temperature.max(1e-5);
         let mut candidates: Vec<(i32, f32)> = Vec::with_capacity(256);
+        let mut sum_exp_scaled = 0.0f64;
         for (idx, &value) in logits.iter().enumerate() {
             if !value.is_finite() || value < cutoff {
                 continue;
             }
-            if let Some(mask) = grammar_mask {
-                let word = idx / 32;
-                let bit = idx % 32;
-                if mask
-                    .words
-                    .get(word)
-                    .is_none_or(|w| (w & (1u32 << bit)) == 0)
-                {
-                    continue;
-                }
+            if let Some(mask) = grammar_mask
+                && !Self::mask_allows(mask, idx)
+            {
+                continue;
             }
+            sum_exp_scaled += f64::from((value - max_logit) * inv_temp).exp();
             candidates.push((idx as i32, value));
         }
         if candidates.is_empty() {
-            return (0, 0.0);
+            return SampledToken {
+                token: 0,
+                confidence: 0.0,
+                logprob: f32::NEG_INFINITY,
+                top_logprobs: Vec::new(),
+            };
         }
 
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let full_log_z = sum_exp_scaled.max(1.0).ln();
+        let top_logprobs = if top_cap > 0 {
+            candidates
+                .iter()
+                .take(top_cap)
+                .map(|&(tok, logit)| {
+                    (
+                        tok,
+                        (f64::from((logit - max_logit) * inv_temp) - full_log_z) as f32,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         if sampling.top_k > 0 && (sampling.top_k as usize) < candidates.len() {
             candidates.truncate(sampling.top_k as usize);
         }
-        let inv_temp = 1.0 / sampling.temperature.max(1e-5);
         let top_scaled = candidates[0].1 * inv_temp;
-        let mut probs: Vec<(i32, f64)> = candidates
+        let mut probs: Vec<(i32, f32, f64)> = candidates
             .iter()
-            .map(|&(tok, logit)| (tok, f64::from(logit * inv_temp - top_scaled).exp()))
+            .map(|&(tok, logit)| (tok, logit, f64::from(logit * inv_temp - top_scaled).exp()))
             .collect();
-        let total: f64 = probs.iter().map(|(_, p)| *p).sum::<f64>().max(1e-12);
-        for (_, p) in &mut probs {
+        let total: f64 = probs.iter().map(|(_, _, p)| *p).sum::<f64>().max(1e-12);
+        for (_, _, p) in &mut probs {
             *p /= total;
         }
         if sampling.min_p > 0.0 {
-            let threshold = probs[0].1 * f64::from(sampling.min_p);
+            let threshold = probs[0].2 * f64::from(sampling.min_p);
             let keep = probs
                 .iter()
-                .take_while(|(_, p)| *p >= threshold)
+                .take_while(|(_, _, p)| *p >= threshold)
                 .count()
                 .max(1);
             probs.truncate(keep);
@@ -614,7 +718,7 @@ impl LibLlamaExecutor {
         if sampling.top_p > 0.0 && sampling.top_p < 1.0 {
             let mut cumulative = 0.0;
             let mut keep = 0usize;
-            for (_, p) in &probs {
+            for (_, _, p) in &probs {
                 cumulative += *p;
                 keep += 1;
                 if cumulative >= f64::from(sampling.top_p) {
@@ -623,21 +727,33 @@ impl LibLlamaExecutor {
             }
             probs.truncate(keep.max(1));
         }
-        let norm: f64 = probs.iter().map(|(_, p)| *p).sum::<f64>().max(1e-12);
+        let norm: f64 = probs.iter().map(|(_, _, p)| *p).sum::<f64>().max(1e-12);
         *rng_state = rng_state
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         let draw = ((*rng_state >> 11) as f64) / ((1u64 << 53) as f64);
         let mut acc = 0.0;
-        for &(tok, p) in &probs {
+        for &(tok, logit, p) in &probs {
             let scaled = p / norm;
             acc += scaled;
             if draw <= acc {
-                return (tok, scaled as f32);
+                let logprob = (f64::from((logit - max_logit) * inv_temp) - full_log_z) as f32;
+                return SampledToken {
+                    token: tok,
+                    confidence: scaled as f32,
+                    logprob,
+                    top_logprobs,
+                };
             }
         }
         let last = probs[0];
-        (last.0, (last.1 / norm) as f32)
+        let logprob = (f64::from((last.1 - max_logit) * inv_temp) - full_log_z) as f32;
+        SampledToken {
+            token: last.0,
+            confidence: (last.2 / norm) as f32,
+            logprob,
+            top_logprobs,
+        }
     }
 }
 
@@ -826,6 +942,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 thinking_dialect,
                 abort_flag: None,
                 vocab_pieces_cache: None,
+                vocab_bytes_cache: None,
                 rng_state: 0x9E37_79B9_7F4A_7C15,
             },
         );
@@ -890,7 +1007,12 @@ impl GgmlExecutor for LibLlamaExecutor {
         Err(anyhow!("llama_tokenize failed after resize"))
     }
 
-    fn token_to_piece(&mut self, handle: ModelHandle, token: i32, special: bool) -> Result<String> {
+    fn token_to_bytes(
+        &mut self,
+        handle: ModelHandle,
+        token: i32,
+        special: bool,
+    ) -> Result<Vec<u8>> {
         let live = self
             .models
             .get(&handle)
@@ -911,11 +1033,16 @@ impl GgmlExecutor for LibLlamaExecutor {
             };
             if n >= 0 {
                 buf.truncate(n as usize);
-                return Ok(String::from_utf8_lossy(&buf).into_owned());
+                return Ok(buf);
             }
             cap = (-n) as usize;
         }
         Err(anyhow!("llama_token_to_piece failed for token {token}"))
+    }
+
+    fn token_to_piece(&mut self, handle: ModelHandle, token: i32, special: bool) -> Result<String> {
+        let bytes = self.token_to_bytes(handle, token, special)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
@@ -1015,11 +1142,11 @@ impl GgmlExecutor for LibLlamaExecutor {
         )
     }
 
-    fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+    fn vocab_token_bytes(&mut self, handle: ModelHandle) -> Result<Arc<Vec<Vec<u8>>>> {
         if let Some(existing) = self
             .models
             .get(&handle)
-            .and_then(|live| live.vocab_pieces_cache.as_ref())
+            .and_then(|live| live.vocab_bytes_cache.as_ref())
         {
             return Ok(Arc::clone(existing));
         }
@@ -1030,12 +1157,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
             (live.vocab, live.vocab_size)
         };
-        let to_piece = unsafe {
-            *self
-                .library
-                .library
-                .get::<FnTokenToPiece>(b"llama_token_to_piece\0")?
-        };
+        let to_piece = self.library.fn_token_to_piece;
         let mut pieces = Vec::with_capacity(vocab_size);
         let mut buf = [0u8; 64];
         for tok in 0..vocab_size {
@@ -1050,11 +1172,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 )
             };
             if n > 0 && (n as usize) <= buf.len() {
-                pieces.push(
-                    std::str::from_utf8(&buf[..n as usize])
-                        .unwrap_or("")
-                        .to_string(),
-                );
+                pieces.push(buf[..n as usize].to_vec());
             } else if n < 0 {
                 let mut wide = vec![0u8; (-n) as usize];
                 let m = unsafe {
@@ -1069,15 +1187,35 @@ impl GgmlExecutor for LibLlamaExecutor {
                 };
                 if m > 0 {
                     wide.truncate(m as usize);
-                    pieces.push(std::str::from_utf8(&wide).unwrap_or("").to_string());
+                    pieces.push(wide);
                 } else {
-                    pieces.push(String::new());
+                    pieces.push(Vec::new());
                 }
             } else {
-                pieces.push(String::new());
+                pieces.push(Vec::new());
             }
         }
         let shared = Arc::new(pieces);
+        if let Some(live) = self.models.get_mut(&handle) {
+            live.vocab_bytes_cache = Some(Arc::clone(&shared));
+        }
+        Ok(shared)
+    }
+
+    fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+        if let Some(existing) = self
+            .models
+            .get(&handle)
+            .and_then(|live| live.vocab_pieces_cache.as_ref())
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let raw = self.vocab_token_bytes(handle)?;
+        let shared = Arc::new(
+            raw.iter()
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                .collect(),
+        );
         if let Some(live) = self.models.get_mut(&handle) {
             live.vocab_pieces_cache = Some(Arc::clone(&shared));
         }
@@ -1195,7 +1333,8 @@ impl GgmlExecutor for LibLlamaExecutor {
             } => (*pending_token, acceptable_proposals.as_slice()),
             DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[]),
         };
-        let use_spec = can_speculate && grammar_mask.is_none() && !proposals.is_empty();
+        let use_spec =
+            can_speculate && grammar_mask.is_none() && step.n_probs == 0 && !proposals.is_empty();
         if !use_spec {
             self.decode_tokens(ctx, step.slot, &[pending_token], step.position, true, false)?;
             let logits_ptr = unsafe { (self.library.fn_get_logits_ith)(ctx, -1) };
@@ -1207,13 +1346,20 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .models
                 .get_mut(&handle)
                 .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-            let (emitted, confidence) =
-                Self::sample_logits(logits, &step.sampling, grammar_mask, &mut live.rng_state);
+            let sampled = Self::sample_logits(
+                logits,
+                &step.sampling,
+                grammar_mask,
+                step.n_probs,
+                &mut live.rng_state,
+            );
             return Ok(VerifyOutcome {
                 slot: step.slot,
                 committed_tokens: vec![pending_token],
-                emitted_token: emitted,
-                first_word_confidence: Some(confidence),
+                emitted_token: sampled.token,
+                first_word_confidence: Some(sampled.confidence),
+                emitted_logprob: Some(sampled.logprob),
+                top_logprobs: sampled.top_logprobs,
                 verdict: AheadVerdict {
                     proposed_tokens: Vec::new(),
                     accepted_prefix: 0,
@@ -1238,20 +1384,23 @@ impl GgmlExecutor for LibLlamaExecutor {
                 return Err(anyhow!("llama_get_logits_ith({row}) returned null"));
             }
             let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
-            let (sampled, confidence) = {
+            let sampled = {
                 let live = self
                     .models
                     .get_mut(&handle)
                     .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-                Self::sample_logits(logits, &step.sampling, None, &mut live.rng_state)
+                Self::sample_logits(logits, &step.sampling, None, 0, &mut live.rng_state)
             };
             if row == 0 {
-                first_confidence = Some(confidence);
+                first_confidence = Some(sampled.confidence);
             }
-            if row < capped.len() && sampled == capped[row] && !self.is_eog(handle, sampled) {
+            if row < capped.len()
+                && sampled.token == capped[row]
+                && !self.is_eog(handle, sampled.token)
+            {
                 accepted += 1;
             } else {
-                emitted = sampled;
+                emitted = sampled.token;
                 break;
             }
         }
@@ -1277,6 +1426,8 @@ impl GgmlExecutor for LibLlamaExecutor {
             committed_tokens: batch_tokens[..kept].to_vec(),
             emitted_token: emitted,
             first_word_confidence: first_confidence,
+            emitted_logprob: None,
+            top_logprobs: Vec::new(),
             verdict: AheadVerdict {
                 proposed_tokens: capped.to_vec(),
                 accepted_prefix: accepted as u32,
@@ -1365,13 +1516,20 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .models
                 .get_mut(&handle)
                 .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-            let (emitted, confidence) =
-                Self::sample_logits(logits, &step.sampling, mask, &mut live.rng_state);
+            let sampled = Self::sample_logits(
+                logits,
+                &step.sampling,
+                mask,
+                step.n_probs,
+                &mut live.rng_state,
+            );
             outcomes.push(VerifyOutcome {
                 slot: step.slot,
                 committed_tokens: vec![token_buf[idx]],
-                emitted_token: emitted,
-                first_word_confidence: Some(confidence),
+                emitted_token: sampled.token,
+                first_word_confidence: Some(sampled.confidence),
+                emitted_logprob: Some(sampled.logprob),
+                top_logprobs: sampled.top_logprobs,
                 verdict: AheadVerdict {
                     proposed_tokens: Vec::new(),
                     accepted_prefix: 0,
@@ -1635,17 +1793,42 @@ mod tests {
             temperature: 0.0,
             ..Default::default()
         };
-        let (tok, prob) = LibLlamaExecutor::sample_logits(&logits, &greedy, None, &mut rng);
-        assert_eq!(tok, 1);
-        assert!(prob > 0.98);
+        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 3, &mut rng);
+        assert_eq!(sampled.token, 1);
+        assert!(sampled.confidence > 0.98);
+        assert_eq!(sampled.top_logprobs.len(), 3);
+        assert_eq!(sampled.top_logprobs[0].0, 1);
+        assert_eq!(sampled.top_logprobs[1].0, 2);
+        assert_eq!(sampled.top_logprobs[2].0, 3);
 
         let mask = TokenBitmaskRef {
             vocab_size: 4,
             words: vec![0b1101],
         };
-        let (masked_tok, _) =
-            LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), &mut rng);
-        assert_eq!(masked_tok, 2);
+        let masked = LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), 2, &mut rng);
+        assert_eq!(masked.token, 2);
+        assert!(masked.top_logprobs.iter().all(|&(id, _)| id != 1));
+    }
+
+    #[test]
+    fn greedy_confidence_uses_full_softmax_below_half_on_flat_distribution() {
+        let mut logits = vec![0.0f32; 100];
+        logits[7] = 0.05;
+        let mut rng = 1u64;
+        let greedy = SamplingParams {
+            temperature: 0.0,
+            ..Default::default()
+        };
+        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 5, &mut rng);
+        assert_eq!(sampled.token, 7);
+        assert!(
+            sampled.confidence < 0.02,
+            "expected ~0.0105, got {}",
+            sampled.confidence
+        );
+        assert!(sampled.confidence > 0.009);
+        assert_eq!(sampled.top_logprobs.len(), 5);
+        assert_eq!(sampled.top_logprobs[0].0, 7);
     }
 
     #[test]

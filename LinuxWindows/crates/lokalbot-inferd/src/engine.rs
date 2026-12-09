@@ -8,15 +8,16 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Result, anyhow};
 use lokalbot_infer_core::{
     AnchorId, AnchorKey, ArenaAction, DecodeRows, DecodeSlotStep, ElasticAllocation,
-    ElasticMemoryArena, GrammarCache, GrammarMatcher, MemoryBudget, MemoryPlatform, ModelBackend,
-    ModelHandle, ModelLoadSpec, NgramDrafter, PREFILL_CHUNK_TOKENS, PrefixAnchorStore,
-    PriorityScheduler, SlotId, SlotKind, SpecDraftController, ThinkingAction, ThinkingBudgetFsm,
-    ThinkingDialect, ThinkingPhase, TokenBitmaskRef, WorkPhase,
+    ElasticMemoryArena, GrammarCache, GrammarFactory, GrammarMatcher, MemoryBudget, MemoryPlatform,
+    ModelBackend, ModelHandle, ModelLoadSpec, NgramDrafter, PREFILL_CHUNK_TOKENS,
+    PrefixAnchorStore, PriorityScheduler, SlotId, SlotKind, SpecDraftController, ThinkingAction,
+    ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase, TokenBitmaskRef, Utf8StreamDecoder,
+    WorkPhase,
 };
 use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan};
 use lokalbot_infer_proto::{
     InferEvent, InferEventKind, InferRequest, InferStats, Priority, ResidencySnapshot, Role,
-    SpecMode,
+    SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -37,6 +38,7 @@ struct EngineState<B: ModelBackend> {
     arena: ElasticMemoryArena,
     anchors: PrefixAnchorStore,
     grammars: GrammarCache,
+    grammar_factories: HashMap<ModelHandle, Arc<GrammarFactory>>,
     loaded: HashMap<String, ModelHandle>,
     slot_live_tokens: HashMap<(ModelHandle, SlotId), Vec<i32>>,
     slot_checkpoints: HashMap<(ModelHandle, SlotId), Vec<SlotPromptCheckpoint>>,
@@ -79,11 +81,14 @@ enum SlotStage {
     Decode {
         pending_token: i32,
         generated_tokens: u32,
+        thinking_tokens: u32,
+        answer_tokens: u32,
         draft_accepted: u32,
         draft_proposed: u32,
         first_word_confidence: f32,
         step_idx: u32,
         ttft_ms: f64,
+        prompt_ms: f64,
         history: Vec<i32>,
         draft: SpecDraftController,
     },
@@ -103,8 +108,11 @@ struct ActiveSlot {
     pos: u32,
     fsm: ThinkingBudgetFsm,
     matcher: Option<GrammarMatcher>,
-    vocab_pieces: Option<Arc<Vec<String>>>,
-    open_think_token: Option<i32>,
+    utf8: Utf8StreamDecoder,
+    vocab_size: usize,
+    open_think_tokens: Vec<i32>,
+    open_think_idx: usize,
+    model_context_tokens: u32,
     stage: SlotStage,
 }
 
@@ -158,6 +166,7 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             arena,
             anchors: PrefixAnchorStore::new(anchor_budget),
             grammars: GrammarCache::new(64),
+            grammar_factories: HashMap::new(),
             loaded: HashMap::new(),
             slot_live_tokens: HashMap::new(),
             slot_checkpoints: HashMap::new(),
@@ -259,6 +268,7 @@ fn preload_model_locked<B: ModelBackend>(
                     state
                         .slot_checkpoint_cursor
                         .retain(|(h, _), _| *h != handle);
+                    state.grammar_factories.remove(&handle);
                     let _ = state.backend.unload_model(handle);
                 }
                 state.arena.apply_action(action);
@@ -373,6 +383,38 @@ fn common_prefix_len(a: &[i32], b: &[i32]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
 }
 
+fn grammar_factory_locked<B: ModelBackend>(
+    state: &mut EngineState<B>,
+    handle: ModelHandle,
+) -> Result<Arc<GrammarFactory>> {
+    if let Some(existing) = state.grammar_factories.get(&handle) {
+        return Ok(Arc::clone(existing));
+    }
+    let vocab_bytes = state.backend.vocab_token_bytes(handle)?;
+    let eog_tokens: Vec<i32> = (0..vocab_bytes.len())
+        .filter_map(|idx| {
+            let tok = idx as i32;
+            state.backend.is_eog(handle, tok).then_some(tok)
+        })
+        .collect();
+    let factory = Arc::new(GrammarFactory::new(vocab_bytes, eog_tokens)?);
+    state.grammar_factories.insert(handle, Arc::clone(&factory));
+    Ok(factory)
+}
+
+fn singleton_mask(vocab_size: usize, token: i32) -> Option<TokenBitmaskRef> {
+    if token < 0 || (token as usize) >= vocab_size || vocab_size == 0 {
+        return None;
+    }
+    let mut words = vec![0u32; vocab_size.div_ceil(32)];
+    let idx = token as usize;
+    words[idx / 32] |= 1u32 << (idx % 32);
+    Some(TokenBitmaskRef {
+        vocab_size: vocab_size as u32,
+        words,
+    })
+}
+
 fn admit_job<B: ModelBackend>(
     state: &mut EngineState<B>,
     job: SubmittedJob,
@@ -380,6 +422,7 @@ fn admit_job<B: ModelBackend>(
 ) -> Result<ActiveSlot> {
     let started = Instant::now();
     let handle = ensure_model_loaded_locked(state, &job.request)?;
+    let model_context_tokens = state.backend.model_context_tokens(handle).unwrap_or(4_096);
 
     let dialect = if job.request.messages.is_empty() {
         ThinkingDialect::None
@@ -410,24 +453,36 @@ fn admit_job<B: ModelBackend>(
         format!("{base_prompt}{prefix}")
     };
 
-    let matcher = GrammarMatcher::from_spec(&job.request.grammar);
-    let mut tokens = state.backend.tokenize(handle, &full_prompt, true, true)?;
+    let (matcher, vocab_size) =
+        if job.request.grammar.kind != lokalbot_infer_proto::GrammarKind::None {
+            let factory = grammar_factory_locked(state, handle)?;
+            let vocab_size = factory.vocab_size();
+            let matcher = GrammarMatcher::from_spec(&factory, &job.request.grammar)?;
+            (matcher, vocab_size)
+        } else {
+            (None, 0)
+        };
+    let mut tokens = if full_prompt.is_empty() && !job.request.prompt_suffix_tokens.is_empty() {
+        Vec::new()
+    } else {
+        state.backend.tokenize(handle, &full_prompt, true, true)?
+    };
+    if !job.request.prompt_suffix_tokens.is_empty() {
+        tokens.extend_from_slice(&job.request.prompt_suffix_tokens);
+    }
     if tokens.is_empty() {
         tokens.push(1);
     }
-    let vocab_pieces = if matcher.is_some() {
-        Some(state.backend.vocab_pieces(handle)?)
-    } else {
-        None
-    };
-    let open_think_token = if matcher.is_some() && fsm.phase() == ThinkingPhase::WaitingOpen {
+    let open_think_tokens = if matcher.is_some()
+        && fsm.phase() == ThinkingPhase::WaitingOpen
+        && !open_marker.is_empty()
+    {
         state
             .backend
             .tokenize(handle, open_marker, false, true)
-            .ok()
-            .and_then(|v| (v.len() == 1).then(|| v[0]))
+            .unwrap_or_default()
     } else {
-        None
+        Vec::new()
     };
     let prompt_tokens = tokens.len() as u32;
 
@@ -445,11 +500,17 @@ fn admit_job<B: ModelBackend>(
             spec.payload.as_ref().map_or(0, String::len)
         });
 
-    let prefill_end = tokens.len().saturating_sub(1);
+    let prefill_end = if job.request.prefill_only {
+        tokens.len()
+    } else {
+        tokens.len().saturating_sub(1)
+    };
     let slot_key = (handle, slot_id);
     let mut cached_tokens = 0u32;
     let mut hit_explicit_anchor = false;
-    if let Some(prefix_key) = &job.request.shared_prefix_key {
+    if !job.request.skip_kv_reuse
+        && let Some(prefix_key) = &job.request.shared_prefix_key
+    {
         let key = AnchorKey {
             model_hash: job.request.model_id.clone(),
             prefix_key: prefix_key.clone(),
@@ -475,7 +536,7 @@ fn admit_job<B: ModelBackend>(
             }
         }
     }
-    if cached_tokens == 0 && prefill_end > 0 {
+    if !job.request.skip_kv_reuse && cached_tokens == 0 && prefill_end > 0 {
         let live_lcp = state
             .slot_live_tokens
             .get(&slot_key)
@@ -496,7 +557,8 @@ fn admit_job<B: ModelBackend>(
             }
         }
     }
-    if cached_tokens == 0
+    if !job.request.skip_kv_reuse
+        && cached_tokens == 0
         && prefill_end > 0
         && let Some((anchor_id, cp_len)) = state.slot_checkpoints.get(&slot_key).and_then(|list| {
             list.iter()
@@ -543,7 +605,7 @@ fn admit_job<B: ModelBackend>(
         None
     };
 
-    let stage = if (cached_tokens as usize) < prefill_end {
+    let stage = if job.request.prefill_only || (cached_tokens as usize) < prefill_end {
         SlotStage::Prefill {
             cursor: cached_tokens as usize,
             prefix_anchor_end,
@@ -556,14 +618,18 @@ fn admit_job<B: ModelBackend>(
         } else {
             SpecDraftController::for_model(&job.request.model_id, false)
         };
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1_000.0;
         SlotStage::Decode {
             pending_token,
             generated_tokens: 0,
+            thinking_tokens: 0,
+            answer_tokens: 0,
             draft_accepted: 0,
             draft_proposed: 0,
             first_word_confidence: 0.0,
             step_idx: 0,
-            ttft_ms: started.elapsed().as_secs_f64() * 1_000.0,
+            ttft_ms: elapsed_ms,
+            prompt_ms: elapsed_ms,
             history: tokens.clone(),
             draft,
         }
@@ -583,8 +649,11 @@ fn admit_job<B: ModelBackend>(
         pos: cached_tokens,
         fsm,
         matcher,
-        vocab_pieces,
-        open_think_token,
+        utf8: Utf8StreamDecoder::default(),
+        vocab_size,
+        open_think_tokens,
+        open_think_idx: 0,
+        model_context_tokens,
         stage,
     })
 }
@@ -604,14 +673,14 @@ fn run_prefill_step<B: ModelBackend>(
     state_lock: &Arc<Mutex<EngineState<B>>>,
     worker: &Arc<SharedWorker>,
     slot: &mut ActiveSlot,
-) -> Result<()> {
+) -> Result<bool> {
     let SlotStage::Prefill {
         cursor,
         prefix_anchor_end,
         prefill_end,
     } = &mut slot.stage
     else {
-        return Ok(());
+        return Ok(false);
     };
     let chunk_limit = match *prefix_anchor_end {
         Some(anchor_end) if *cursor < anchor_end => anchor_end,
@@ -624,55 +693,58 @@ fn run_prefill_step<B: ModelBackend>(
     let end = (*cursor + slice_cap).min(chunk_limit);
     let chunk = &slot.tokens[*cursor..end];
 
-    {
-        let mut inbox = worker.inbox.lock();
-        inbox.active_prefill_priority = Some(slot.request.priority);
-        worker.yield_signal.store(false, Ordering::Release);
-    }
-
-    let progress = {
-        let mut state = state_lock.lock();
-        state
-            .scheduler
-            .begin_active(slot.request.priority, WorkPhase::Prefill);
-        state
-            .backend
-            .set_abort_flag(slot.handle, Some(Arc::clone(&slot.abort_flag)))?;
-        let res = state.backend.prefill_chunk(
-            slot.handle,
-            slot.slot_id,
-            chunk,
-            &[],
-            slot.pos,
-            &worker.yield_signal,
-        );
-        let _ = state.backend.set_abort_flag(slot.handle, None);
-        res
-    };
-
-    worker.inbox.lock().active_prefill_priority = None;
-
-    let progress = match progress {
-        Ok(p) => p,
-        Err(err) => {
-            state_lock
-                .lock()
-                .slot_live_tokens
-                .remove(&(slot.handle, slot.slot_id));
-            return Err(err);
+    let mut processed = 0usize;
+    if !chunk.is_empty() {
+        {
+            let mut inbox = worker.inbox.lock();
+            inbox.active_prefill_priority = Some(slot.request.priority);
+            worker.yield_signal.store(false, Ordering::Release);
         }
-    };
-    let processed = (progress.tokens_processed as usize).min(chunk.len());
-    {
-        let mut state = state_lock.lock();
-        state
-            .slot_live_tokens
-            .entry((slot.handle, slot.slot_id))
-            .or_default()
-            .extend_from_slice(&chunk[..processed]);
+
+        let progress = {
+            let mut state = state_lock.lock();
+            state
+                .scheduler
+                .begin_active(slot.request.priority, WorkPhase::Prefill);
+            state
+                .backend
+                .set_abort_flag(slot.handle, Some(Arc::clone(&slot.abort_flag)))?;
+            let res = state.backend.prefill_chunk(
+                slot.handle,
+                slot.slot_id,
+                chunk,
+                &[],
+                slot.pos,
+                &worker.yield_signal,
+            );
+            let _ = state.backend.set_abort_flag(slot.handle, None);
+            res
+        };
+
+        worker.inbox.lock().active_prefill_priority = None;
+
+        let progress = match progress {
+            Ok(p) => p,
+            Err(err) => {
+                state_lock
+                    .lock()
+                    .slot_live_tokens
+                    .remove(&(slot.handle, slot.slot_id));
+                return Err(err);
+            }
+        };
+        processed = (progress.tokens_processed as usize).min(chunk.len());
+        {
+            let mut state = state_lock.lock();
+            state
+                .slot_live_tokens
+                .entry((slot.handle, slot.slot_id))
+                .or_default()
+                .extend_from_slice(&chunk[..processed]);
+        }
+        *cursor = cursor.saturating_add(processed);
+        slot.pos = progress.next_position;
     }
-    *cursor = cursor.saturating_add(processed);
-    slot.pos = progress.next_position;
 
     if let Some(anchor_end) = *prefix_anchor_end
         && *cursor >= anchor_end
@@ -684,18 +756,19 @@ fn run_prefill_step<B: ModelBackend>(
                 prefix_key: prefix_key.clone(),
             };
             let anchor_tokens = slot.pos.min(anchor_end as u32);
-            let anchor_id = state.backend.save_prefix_anchor(
+            let (anchor_id, saved_bytes) = state.backend.save_prefix_anchor(
                 slot.handle,
                 slot.slot_id,
                 anchor_tokens,
                 key.clone(),
             )?;
-            let approx_bytes = u64::from(anchor_tokens) * 1024;
-            let evicted = state
-                .anchors
-                .insert_with_id(anchor_id, key, anchor_tokens, approx_bytes);
+            let evicted =
+                state
+                    .anchors
+                    .insert_with_id(anchor_id, key, anchor_tokens, saved_bytes.max(1));
             for evicted_id in evicted {
                 state.anchor_tokens.remove(&evicted_id);
+                let _ = state.backend.evict_prefix_anchor(evicted_id);
             }
             state
                 .anchor_tokens
@@ -704,7 +777,7 @@ fn run_prefill_step<B: ModelBackend>(
         *prefix_anchor_end = None;
     }
 
-    if *cursor >= *prefill_end || progress.tokens_processed == 0 {
+    if *cursor >= *prefill_end || processed == 0 {
         if *cursor >= *prefill_end
             && (AUTO_CHECKPOINT_MIN_TOKENS..=AUTO_CHECKPOINT_MAX_TOKENS).contains(prefill_end)
         {
@@ -730,7 +803,7 @@ fn run_prefill_step<B: ModelBackend>(
                             slot.handle.0, slot.slot_id.0, ring_slot
                         ),
                     };
-                    if let Ok(anchor_id) = state.backend.save_prefix_anchor(
+                    if let Ok((anchor_id, _)) = state.backend.save_prefix_anchor(
                         slot.handle,
                         slot.slot_id,
                         *prefill_end as u32,
@@ -752,6 +825,24 @@ fn run_prefill_step<B: ModelBackend>(
                 }
             }
         }
+        let elapsed_ms = slot.started.elapsed().as_secs_f64() * 1_000.0;
+        if slot.request.prefill_only {
+            let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                request_id: slot.request.request_id,
+                kind: InferEventKind::Done,
+                text: String::new(),
+                stats: InferStats {
+                    prompt_tokens: slot.prompt_tokens,
+                    cached_tokens: slot.cached_tokens,
+                    ttft_ms: elapsed_ms,
+                    prompt_ms: elapsed_ms,
+                    ..Default::default()
+                },
+                error: None,
+                token_prob: None,
+            }));
+            return Ok(true);
+        }
         let pending_token = *slot.tokens.last().unwrap_or(&1);
         let draft = if slot.request.flags.enable_speculative() {
             SpecDraftController::with_mode(SpecMode::NgramMod)
@@ -761,15 +852,160 @@ fn run_prefill_step<B: ModelBackend>(
         slot.stage = SlotStage::Decode {
             pending_token,
             generated_tokens: 0,
+            thinking_tokens: 0,
+            answer_tokens: 0,
             draft_accepted: 0,
             draft_proposed: 0,
             first_word_confidence: 0.0,
             step_idx: 0,
-            ttft_ms: slot.started.elapsed().as_secs_f64() * 1_000.0,
+            ttft_ms: elapsed_ms,
+            prompt_ms: elapsed_ms,
             history: slot.tokens.clone(),
             draft,
         };
     }
+    Ok(false)
+}
+
+fn flush_slot_tail(slot: &mut ActiveSlot) {
+    let tail_utf8 = slot.utf8.finish();
+    if !tail_utf8.is_empty() {
+        match slot.fsm.on_token(&tail_utf8) {
+            ThinkingAction::EmitThinking(text) => {
+                if slot.request.flags.stream_thinking() && !text.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::ThinkingDelta,
+                        text,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+            }
+            ThinkingAction::EmitAnswer(text) => {
+                if !text.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::AnswerDelta,
+                        text,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+            }
+            ThinkingAction::EmitThinkingAndAnswer { thinking, answer } => {
+                if slot.request.flags.stream_thinking() && !thinking.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::ThinkingDelta,
+                        text: thinking,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+                if !answer.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::AnswerDelta,
+                        text: answer,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+            }
+            ThinkingAction::InjectCloseAndSwitchToAnswer(_) | ThinkingAction::Suppress => {}
+        }
+    }
+    if let Some(action) = slot.fsm.flush() {
+        match action {
+            ThinkingAction::EmitThinking(text) => {
+                if slot.request.flags.stream_thinking() && !text.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::ThinkingDelta,
+                        text,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+            }
+            ThinkingAction::EmitAnswer(text) => {
+                if !text.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::AnswerDelta,
+                        text,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+            }
+            ThinkingAction::EmitThinkingAndAnswer { thinking, answer } => {
+                if slot.request.flags.stream_thinking() && !thinking.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::ThinkingDelta,
+                        text: thinking,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+                if !answer.is_empty() {
+                    let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                        request_id: slot.request.request_id,
+                        kind: InferEventKind::AnswerDelta,
+                        text: answer,
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    }));
+                }
+            }
+            ThinkingAction::InjectCloseAndSwitchToAnswer(_) | ThinkingAction::Suppress => {}
+        }
+    }
+}
+
+fn inject_close_sequence<B: ModelBackend>(
+    state: &mut EngineState<B>,
+    slot_key: (ModelHandle, SlotId),
+    slot_pos: &mut u32,
+    pending_token: &mut i32,
+    history: &mut Vec<i32>,
+    fallback_tok: i32,
+    close_seq: &str,
+) -> Result<()> {
+    let (target_handle, slot_id) = slot_key;
+    let close_tokens = state
+        .backend
+        .tokenize(target_handle, close_seq, false, true)?;
+    if close_tokens.len() > 1 {
+        let no_yield = AtomicBool::new(false);
+        let progress = state.backend.prefill_chunk(
+            target_handle,
+            slot_id,
+            &close_tokens[..close_tokens.len() - 1],
+            &[],
+            *slot_pos,
+            &no_yield,
+        )?;
+        let added = (progress.tokens_processed as usize).min(close_tokens.len() - 1);
+        state
+            .slot_live_tokens
+            .entry((target_handle, slot_id))
+            .or_default()
+            .extend_from_slice(&close_tokens[..added]);
+        *slot_pos = progress.next_position;
+    }
+    *pending_token = *close_tokens.last().unwrap_or(&fallback_tok);
+    history.extend_from_slice(&close_tokens);
     Ok(())
 }
 
@@ -791,14 +1027,15 @@ fn run_decode_batch_step<B: ModelBackend>(
         .scheduler
         .begin_active(lead_priority, WorkPhase::Decode);
 
+    let mut valid_indices: Vec<usize> = Vec::with_capacity(batch_indices.len());
     let mut steps: Vec<DecodeSlotStep> = Vec::with_capacity(batch_indices.len());
     let mut masks: Vec<Option<TokenBitmaskRef>> = Vec::with_capacity(batch_indices.len());
 
     for &idx in batch_indices {
-        let slot = &active[idx];
+        let slot = &mut active[idx];
         let SlotStage::Decode {
             pending_token,
-            generated_tokens,
+            answer_tokens,
             history,
             draft,
             ..
@@ -807,30 +1044,51 @@ fn run_decode_batch_step<B: ModelBackend>(
             continue;
         };
         let max_steps = slot.request.max_answer_tokens.max(1);
-        let remaining_after_one = max_steps
-            .saturating_sub(*generated_tokens)
-            .saturating_sub(1) as usize;
-        let grammar_mask = match (&slot.matcher, &slot.vocab_pieces) {
-            (Some(m), Some(pieces))
-                if m.needs_mask()
-                    && (slot.fsm.grammar_active()
-                        || slot.fsm.phase() == ThinkingPhase::WaitingOpen) =>
-            {
-                let mut mask = m.build_bitmask(pieces, |t| state.backend.is_eog(target_handle, t));
-                if slot.fsm.phase() == ThinkingPhase::WaitingOpen
-                    && let Some(open_id) = slot.open_think_token
-                    && open_id >= 0
-                    && (open_id as usize) < mask.vocab_size as usize
-                {
-                    let bit_idx = open_id as usize;
-                    mask.words[bit_idx / 32] |= 1u32 << (bit_idx % 32);
+        let remaining_after_one =
+            max_steps.saturating_sub(*answer_tokens).saturating_sub(1) as usize;
+        let grammar_mask = if let Some(m) = slot.matcher.as_mut()
+            && m.needs_mask()
+        {
+            if slot.fsm.grammar_active() {
+                match m.build_bitmask() {
+                    Ok(mask) => Some(mask),
+                    Err(err) => {
+                        completed.push((idx, Err(err)));
+                        continue;
+                    }
                 }
-                Some(mask)
+            } else if slot.fsm.phase() == ThinkingPhase::WaitingOpen {
+                if slot.fsm.is_buffering_open() {
+                    slot.open_think_tokens
+                        .get(slot.open_think_idx)
+                        .and_then(|&tok| singleton_mask(slot.vocab_size, tok))
+                } else {
+                    match m.build_bitmask() {
+                        Ok(mut mask) => {
+                            if let Some(&open_id) = slot.open_think_tokens.first()
+                                && open_id >= 0
+                                && (open_id as usize) < mask.vocab_size as usize
+                            {
+                                let bit_idx = open_id as usize;
+                                mask.words[bit_idx / 32] |= 1u32 << (bit_idx % 32);
+                            }
+                            Some(mask)
+                        }
+                        Err(err) => {
+                            completed.push((idx, Err(err)));
+                            continue;
+                        }
+                    }
+                }
+            } else {
+                None
             }
-            _ => None,
+        } else {
+            None
         };
         let proposals = if batch_indices.len() == 1
             && grammar_mask.is_none()
+            && slot.request.n_probs == 0
             && draft.active_mode() != SpecMode::Disabled
             && remaining_after_one > 0
         {
@@ -847,20 +1105,26 @@ fn run_decode_batch_step<B: ModelBackend>(
                 acceptable_proposals: proposals,
             },
             sampling: slot.request.sampling,
+            n_probs: slot.request.n_probs,
         });
         masks.push(grammar_mask);
+        valid_indices.push(idx);
     }
 
-    if batch_indices.len() == 1 {
+    if valid_indices.is_empty() {
+        return completed;
+    }
+
+    if valid_indices.len() == 1 {
         let _ = state.backend.set_abort_flag(
             target_handle,
-            Some(Arc::clone(&active[first_idx].abort_flag)),
+            Some(Arc::clone(&active[valid_indices[0]].abort_flag)),
         );
     }
     let outcomes = state
         .backend
         .verify_and_sample(target_handle, &steps, &masks);
-    if batch_indices.len() == 1 {
+    if valid_indices.len() == 1 {
         let _ = state.backend.set_abort_flag(target_handle, None);
     }
 
@@ -868,7 +1132,7 @@ fn run_decode_batch_step<B: ModelBackend>(
         Ok(list) => list,
         Err(err) => {
             let msg = err.to_string();
-            for &idx in batch_indices {
+            for &idx in &valid_indices {
                 state
                     .slot_live_tokens
                     .remove(&(target_handle, active[idx].slot_id));
@@ -878,17 +1142,24 @@ fn run_decode_batch_step<B: ModelBackend>(
         }
     };
 
-    for (&idx, outcome) in batch_indices.iter().zip(outcomes) {
+    for (&idx, outcome) in valid_indices.iter().zip(outcomes) {
         let slot = &mut active[idx];
         let max_steps = slot.request.max_answer_tokens.max(1);
+        let model_default_thinking_cap = slot
+            .model_context_tokens
+            .saturating_sub(slot.prompt_tokens.saturating_add(max_steps))
+            .max(max_steps);
         let SlotStage::Decode {
             pending_token,
             generated_tokens,
+            thinking_tokens,
+            answer_tokens,
             draft_accepted,
             draft_proposed,
             first_word_confidence,
             step_idx,
             ttft_ms,
+            prompt_ms,
             history,
             draft,
         } = &mut slot.stage
@@ -925,50 +1196,77 @@ fn run_decode_batch_step<B: ModelBackend>(
         step_emitted.push(outcome.emitted_token);
 
         let mut stop_now = false;
+        let mut hit_length_limit = false;
         let mut slot_err: Option<anyhow::Error> = None;
-        for tok in step_emitted {
+        let last_emitted_idx = step_emitted.len().saturating_sub(1);
+        for (emit_pos, tok) in step_emitted.into_iter().enumerate() {
             if state.backend.is_eog(target_handle, tok) {
                 stop_now = true;
                 break;
             }
-            *generated_tokens = generated_tokens.saturating_add(1);
             history.push(tok);
-            let piece =
+            let piece_bytes =
                 match state
                     .backend
-                    .token_to_piece(target_handle, tok, !slot.fsm.grammar_active())
+                    .token_to_bytes(target_handle, tok, !slot.fsm.grammar_active())
                 {
-                    Ok(p) => p,
+                    Ok(b) => b,
                     Err(err) => {
                         slot_err = Some(err);
                         stop_now = true;
                         break;
                     }
                 };
-            match slot.fsm.on_token(&piece) {
-                ThinkingAction::EmitThinking(text) => {
-                    if slot.request.flags.stream_thinking() && !text.is_empty() {
-                        let _ = slot.sender.send(StreamItem::Event(InferEvent {
-                            request_id: slot.request.request_id,
-                            kind: InferEventKind::ThinkingDelta,
-                            text,
-                            stats: InferStats::default(),
-                            error: None,
-                        }));
-                    }
-                    *pending_token = tok;
+            let token_prob = if slot.request.n_probs > 0 && emit_pos == last_emitted_idx {
+                let mut top_candidates = Vec::with_capacity(outcome.top_logprobs.len());
+                for &(cand_id, cand_lp) in &outcome.top_logprobs {
+                    let cand_bytes = if state.backend.is_eog(target_handle, cand_id) {
+                        Vec::new()
+                    } else {
+                        state
+                            .backend
+                            .token_to_bytes(target_handle, cand_id, false)
+                            .unwrap_or_default()
+                    };
+                    top_candidates.push(TokenCandidateProb {
+                        id: cand_id,
+                        bytes: cand_bytes,
+                        logprob: cand_lp,
+                    });
                 }
-                ThinkingAction::EmitAnswer(text) => {
-                    if !text.is_empty() {
-                        if let Some(m) = slot.matcher.as_mut() {
-                            let _ = m.advance(&text);
-                        }
+                Some(TokenProbStep {
+                    id: tok,
+                    bytes: piece_bytes.clone(),
+                    logprob: outcome.emitted_logprob.unwrap_or(0.0),
+                    top_logprobs: top_candidates,
+                })
+            } else {
+                None
+            };
+
+            let phase_before = slot.fsm.phase();
+            let open_idx_before = slot.open_think_idx;
+            let piece = slot.utf8.push(&piece_bytes);
+
+            if piece.is_empty() {
+                if phase_before == ThinkingPhase::Answer {
+                    *answer_tokens = answer_tokens.saturating_add(1);
+                    *generated_tokens = generated_tokens.saturating_add(1);
+                    if let Some(m) = slot.matcher.as_mut()
+                        && let Err(err) = m.consume_token(tok, &piece_bytes)
+                    {
+                        slot_err = Some(err);
+                        stop_now = true;
+                        break;
+                    }
+                    if token_prob.is_some() {
                         let _ = slot.sender.send(StreamItem::Event(InferEvent {
                             request_id: slot.request.request_id,
                             kind: InferEventKind::AnswerDelta,
-                            text,
+                            text: String::new(),
                             stats: InferStats::default(),
                             error: None,
+                            token_prob,
                         }));
                     }
                     *pending_token = tok;
@@ -980,79 +1278,205 @@ fn run_decode_batch_step<B: ModelBackend>(
                         stop_now = true;
                         break;
                     }
+                    if *answer_tokens >= max_steps {
+                        hit_length_limit = true;
+                        stop_now = true;
+                        break;
+                    }
+                } else {
+                    *thinking_tokens = thinking_tokens.saturating_add(1);
+                    *generated_tokens = generated_tokens.saturating_add(1);
+                    *pending_token = tok;
                 }
-                ThinkingAction::InjectCloseAndSwitchToAnswer(close_seq) => {
-                    match state
-                        .backend
-                        .tokenize(target_handle, &close_seq, false, true)
+                continue;
+            }
+
+            match slot.fsm.on_token(&piece) {
+                ThinkingAction::EmitThinking(text) => {
+                    *thinking_tokens = thinking_tokens.saturating_add(1);
+                    *generated_tokens = generated_tokens.saturating_add(1);
+                    if slot.request.flags.stream_thinking() && !text.is_empty() {
+                        let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                            request_id: slot.request.request_id,
+                            kind: InferEventKind::ThinkingDelta,
+                            text,
+                            stats: InferStats::default(),
+                            error: None,
+                            token_prob: None,
+                        }));
+                    }
+                    *pending_token = tok;
+                    if slot.request.thinking_mode == ThinkingMode::ModelDefault
+                        && *thinking_tokens >= model_default_thinking_cap
                     {
-                        Ok(close_tokens) => {
-                            if close_tokens.len() > 1 {
-                                let no_yield = AtomicBool::new(false);
-                                match state.backend.prefill_chunk(
-                                    target_handle,
-                                    slot.slot_id,
-                                    &close_tokens[..close_tokens.len() - 1],
-                                    &[],
-                                    slot.pos,
-                                    &no_yield,
-                                ) {
-                                    Ok(progress) => {
-                                        let added = (progress.tokens_processed as usize)
-                                            .min(close_tokens.len() - 1);
-                                        state
-                                            .slot_live_tokens
-                                            .entry((target_handle, slot.slot_id))
-                                            .or_default()
-                                            .extend_from_slice(&close_tokens[..added]);
-                                        slot.pos = progress.next_position;
-                                    }
-                                    Err(err) => {
-                                        slot_err = Some(err);
-                                        stop_now = true;
-                                        break;
-                                    }
-                                }
+                        let close_seq = slot.fsm.dialect().close_marker().to_string();
+                        if !close_seq.is_empty() {
+                            if let Err(err) = inject_close_sequence(
+                                &mut state,
+                                (target_handle, slot.slot_id),
+                                &mut slot.pos,
+                                pending_token,
+                                history,
+                                tok,
+                                &close_seq,
+                            ) {
+                                slot_err = Some(err);
+                                stop_now = true;
+                                break;
                             }
-                            *pending_token = *close_tokens.last().unwrap_or(&tok);
-                            history.extend_from_slice(&close_tokens);
+                            let _ = slot.fsm.on_token(&close_seq);
                         }
-                        Err(err) => {
+                    }
+                }
+                ThinkingAction::EmitAnswer(text) => {
+                    *answer_tokens = answer_tokens.saturating_add(1);
+                    *generated_tokens = generated_tokens.saturating_add(1);
+                    slot.open_think_idx = 0;
+                    if let Some(m) = slot.matcher.as_mut() {
+                        let res = if phase_before == ThinkingPhase::Answer
+                            || (phase_before == ThinkingPhase::WaitingOpen && open_idx_before == 0)
+                        {
+                            m.consume_token(tok, &piece_bytes)
+                        } else {
+                            m.consume_bytes(text.as_bytes())
+                        };
+                        if let Err(err) = res {
                             slot_err = Some(err);
                             stop_now = true;
                             break;
                         }
                     }
+                    if !text.is_empty() || token_prob.is_some() {
+                        let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                            request_id: slot.request.request_id,
+                            kind: InferEventKind::AnswerDelta,
+                            text,
+                            stats: InferStats::default(),
+                            error: None,
+                            token_prob,
+                        }));
+                    }
+                    *pending_token = tok;
+                    if slot
+                        .matcher
+                        .as_ref()
+                        .is_some_and(GrammarMatcher::is_finished)
+                    {
+                        stop_now = true;
+                        break;
+                    }
+                    if *answer_tokens >= max_steps {
+                        hit_length_limit = true;
+                        stop_now = true;
+                        break;
+                    }
+                }
+                ThinkingAction::EmitThinkingAndAnswer { thinking, answer } => {
+                    *thinking_tokens = thinking_tokens.saturating_add(1);
+                    *answer_tokens = answer_tokens.saturating_add(1);
+                    *generated_tokens = generated_tokens.saturating_add(1);
+                    slot.open_think_idx = 0;
+                    if slot.request.flags.stream_thinking() && !thinking.is_empty() {
+                        let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                            request_id: slot.request.request_id,
+                            kind: InferEventKind::ThinkingDelta,
+                            text: thinking,
+                            stats: InferStats::default(),
+                            error: None,
+                            token_prob: None,
+                        }));
+                    }
+                    if let Some(m) = slot.matcher.as_mut()
+                        && let Err(err) = m.consume_bytes(answer.as_bytes())
+                    {
+                        slot_err = Some(err);
+                        stop_now = true;
+                        break;
+                    }
+                    if !answer.is_empty() || token_prob.is_some() {
+                        let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                            request_id: slot.request.request_id,
+                            kind: InferEventKind::AnswerDelta,
+                            text: answer,
+                            stats: InferStats::default(),
+                            error: None,
+                            token_prob,
+                        }));
+                    }
+                    *pending_token = tok;
+                    if slot
+                        .matcher
+                        .as_ref()
+                        .is_some_and(GrammarMatcher::is_finished)
+                    {
+                        stop_now = true;
+                        break;
+                    }
+                    if *answer_tokens >= max_steps {
+                        hit_length_limit = true;
+                        stop_now = true;
+                        break;
+                    }
+                }
+                ThinkingAction::InjectCloseAndSwitchToAnswer(close_seq) => {
+                    *thinking_tokens = thinking_tokens.saturating_add(1);
+                    *generated_tokens = generated_tokens.saturating_add(1);
+                    slot.open_think_idx = 0;
+                    if let Err(err) = inject_close_sequence(
+                        &mut state,
+                        (target_handle, slot.slot_id),
+                        &mut slot.pos,
+                        pending_token,
+                        history,
+                        tok,
+                        &close_seq,
+                    ) {
+                        slot_err = Some(err);
+                        stop_now = true;
+                        break;
+                    }
                 }
                 ThinkingAction::Suppress => {
+                    if phase_before == ThinkingPhase::WaitingOpen && slot.fsm.is_buffering_open() {
+                        slot.open_think_idx = slot.open_think_idx.saturating_add(1);
+                    } else {
+                        slot.open_think_idx = 0;
+                    }
+                    if phase_before == ThinkingPhase::InThinking {
+                        *thinking_tokens = thinking_tokens.saturating_add(1);
+                    }
+                    *generated_tokens = generated_tokens.saturating_add(1);
                     *pending_token = tok;
                 }
-            }
-            if *generated_tokens >= max_steps {
-                stop_now = true;
-                break;
             }
         }
 
         if let Some(err) = slot_err {
             completed.push((idx, Err(err)));
         } else if stop_now {
-            let total_secs = slot.started.elapsed().as_secs_f64().max(1e-6);
+            let final_stats = InferStats {
+                first_word_confidence: *first_word_confidence,
+                prompt_tokens: slot.prompt_tokens,
+                cached_tokens: slot.cached_tokens,
+                generated_tokens: *generated_tokens,
+                thinking_tokens: *thinking_tokens,
+                answer_tokens: *answer_tokens,
+                draft_accepted: *draft_accepted,
+                draft_proposed: *draft_proposed,
+                ttft_ms: *ttft_ms,
+                prompt_ms: *prompt_ms,
+                decode_tps: f64::from(*generated_tokens)
+                    / slot.started.elapsed().as_secs_f64().max(1e-6),
+                hit_length_limit,
+            };
+            flush_slot_tail(slot);
             let _ = slot.sender.send(StreamItem::Event(InferEvent {
                 request_id: slot.request.request_id,
                 kind: InferEventKind::Done,
                 text: String::new(),
-                stats: InferStats {
-                    first_word_confidence: *first_word_confidence,
-                    prompt_tokens: slot.prompt_tokens,
-                    cached_tokens: slot.cached_tokens,
-                    generated_tokens: *generated_tokens,
-                    draft_accepted: *draft_accepted,
-                    draft_proposed: *draft_proposed,
-                    ttft_ms: *ttft_ms,
-                    decode_tps: f64::from(*generated_tokens) / total_secs,
-                },
+                stats: final_stats,
                 error: None,
+                token_prob: None,
             }));
             completed.push((idx, Ok(())));
         }
@@ -1189,11 +1613,18 @@ fn worker_loop<B: ModelBackend>(state_lock: Arc<Mutex<EngineState<B>>>, worker: 
                 let Some(idx) = urgent_prefill.or(best_prefill) else {
                     continue;
                 };
-                let res = run_prefill_step(&state_lock, &worker, &mut active[idx]);
-                if let Err(err) = res {
-                    let slot = active.remove(idx);
-                    let mut state = state_lock.lock();
-                    finish_slot(&mut state, &worker, slot, Err(err));
+                match run_prefill_step(&state_lock, &worker, &mut active[idx]) {
+                    Ok(true) => {
+                        let slot = active.remove(idx);
+                        let mut state = state_lock.lock();
+                        finish_slot(&mut state, &worker, slot, Ok(()));
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        let slot = active.remove(idx);
+                        let mut state = state_lock.lock();
+                        finish_slot(&mut state, &worker, slot, Err(err));
+                    }
                 }
             }
             WorkPhase::Decode => {
@@ -1240,6 +1671,23 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
         let mut ids: Vec<String> = self.state.lock().loaded.keys().cloned().collect();
         ids.sort();
         ids
+    }
+
+    fn context_tokens(&self, model: Option<&str>) -> Option<u32> {
+        let state = self.state.lock();
+        let handle = model
+            .and_then(|id| state.loaded.get(id).copied())
+            .or_else(|| state.loaded.values().next().copied())?;
+        state.backend.model_context_tokens(handle)
+    }
+
+    fn tokenize(&self, model: Option<&str>, content: &str, add_special: bool) -> Result<Vec<i32>> {
+        let mut state = self.state.lock();
+        let handle = model
+            .and_then(|id| state.loaded.get(id).copied())
+            .or_else(|| state.loaded.values().next().copied())
+            .ok_or_else(|| anyhow!("no model loaded for tokenization"))?;
+        state.backend.tokenize(handle, content, add_special, true)
     }
 
     fn submit(&self, request: InferRequest, emit: &mut dyn FnMut(InferEvent)) -> Result<()> {
@@ -1296,6 +1744,7 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
             thinking_mode: lokalbot_infer_proto::ThinkingMode::HardOff,
             sampling: Default::default(),
             flags: Default::default(),
+            ..Default::default()
         };
         let handle = self.ensure_model_loaded(&dummy)?;
         let mut state = self.state.lock();

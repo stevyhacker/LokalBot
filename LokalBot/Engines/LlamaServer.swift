@@ -355,7 +355,8 @@ actor LlamaServer {
                 projectorURL: projectorURL,
                 port: port,
                 contextTokens: contextTokens,
-                authenticationToken: authenticationToken)
+                authenticationToken: authenticationToken,
+                physicalMemoryBytes: physicalMemoryBytes)
             let launchedBinary = unifiedPlan?.executableURL ?? binary
             let process = Process()
             process.executableURL = launchedBinary

@@ -407,6 +407,7 @@ mod tests {
             thinking_mode: ThinkingMode::HardOff,
             sampling: SamplingParams::default(),
             flags: InferFlags::default(),
+            ..Default::default()
         }
     }
 

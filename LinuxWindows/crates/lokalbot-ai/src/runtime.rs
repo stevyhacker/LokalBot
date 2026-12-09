@@ -1708,6 +1708,7 @@ impl ServerInner {
                 .projector_args(&catalog::model_path(paths, catalog::projector_entry())),
         );
         let context = self.role.context_tokens();
+        let mut detected_vram_mib: Option<u64> = None;
         if backend == LlamaBackend::Cuda {
             if let Some(marker) = read_marker(paths, self.port)
                 && marker.gpu_offloaded
@@ -1735,28 +1736,28 @@ impl ServerInner {
             let device = self.installer.device(binary, backend).context(
                 "CUDA found no usable GPU. Press Check again under Settings → Models → llama.cpp, or choose Automatic, Vulkan or CPU.",
             )?;
+            detected_vram_mib = device.total_vram_mib();
             extra_args.extend(self.role.moe_cache_args(
                 &record.flags,
                 backend,
                 model_id,
-                device.total_vram_mib(),
+                detected_vram_mib,
             ));
             extra_args.extend(cuda_launch_args(&device.id));
-        } else if backend == LlamaBackend::Vulkan
-            && self.role == Role::Main
-            && large_moe_profile(model_id).is_some()
-        {
-            let total_vram_mib = self
+        } else if backend == LlamaBackend::Vulkan {
+            detected_vram_mib = self
                 .installer
                 .device(binary, backend)
                 .ok()
                 .and_then(|device| device.total_vram_mib());
-            extra_args.extend(self.role.moe_cache_args(
-                &record.flags,
-                backend,
-                model_id,
-                total_vram_mib,
-            ));
+            if self.role == Role::Main && large_moe_profile(model_id).is_some() {
+                extra_args.extend(self.role.moe_cache_args(
+                    &record.flags,
+                    backend,
+                    model_id,
+                    detected_vram_mib,
+                ));
+            }
         }
         let expected_binary =
             if inferd::cli_role_name(self.role).is_some() && inferd::unified_enabled() {
@@ -1783,7 +1784,15 @@ impl ServerInner {
         }
         let token = new_token();
         let unified_plan = inferd::role_server_launch_plan(
-            self.role, paths, binary, model_id, model_path, self.port, context, &token,
+            self.role,
+            paths,
+            binary,
+            model_id,
+            model_path,
+            self.port,
+            context,
+            &token,
+            detected_vram_mib,
         );
         let (launched_binary, mut command) = if let Some(plan) = unified_plan {
             let mut cmd = Command::new(&plan.binary);

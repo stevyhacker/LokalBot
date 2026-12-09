@@ -61,10 +61,13 @@ impl PrefixAnchorStore {
         token_count: u32,
         approx_bytes: u64,
     ) -> Vec<AnchorId> {
+        let mut evicted = Vec::new();
         if let Some(previous) = self.entries.remove(&key) {
             self.used_bytes = self.used_bytes.saturating_sub(previous.approx_bytes);
+            if previous.id != id {
+                evicted.push(previous.id);
+            }
         }
-        let mut evicted = Vec::new();
         while self.used_bytes.saturating_add(approx_bytes) > self.max_bytes
             && !self.entries.is_empty()
         {

@@ -103,6 +103,57 @@ pub fn cli_role_name(role: super::Role) -> Option<&'static str> {
     }
 }
 
+fn detect_system_ram_mib() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut mem_bytes: u64 = 0;
+        let mut size = std::mem::size_of::<u64>();
+        let name = c"hw.memsize";
+        let rc = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                (&raw mut mem_bytes).cast(),
+                &raw mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc == 0 && mem_bytes > 0 {
+            return Some((mem_bytes / 1_048_576).max(1));
+        }
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let contents = std::fs::read_to_string("/proc/meminfo").ok()?;
+        for line in contents.lines() {
+            if let Some(rest) = line.strip_prefix("MemTotal:")
+                && let Some(kib_str) = rest.split_whitespace().next()
+                && let Ok(kib) = kib_str.parse::<u64>()
+                && kib > 0
+            {
+                return Some((kib / 1_024).max(1));
+            }
+        }
+        None
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+        let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if unsafe { GlobalMemoryStatusEx(&raw mut status) } != 0 && status.ullTotalPhys > 0 {
+            return Some((status.ullTotalPhys / 1_048_576).max(1));
+        }
+        None
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+    {
+        None
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn build_role_launch_plan(
     role: super::Role,
@@ -114,6 +165,7 @@ pub fn build_role_launch_plan(
     context_tokens: u32,
     token: &str,
     inferd_binary: &Path,
+    total_vram_mib: Option<u64>,
 ) -> Option<UnifiedProcessLaunchPlan> {
     let role_arg = cli_role_name(role)?;
     let lib_dir = llama_server_binary.parent()?.to_path_buf();
@@ -122,7 +174,7 @@ pub fn build_role_launch_plan(
     let marker_path = paths
         .root()
         .join(format!("lokalbot-inferd-{port}.pid.json"));
-    let args = vec![
+    let mut args = vec![
         "--socket".into(),
         socket_path.to_string_lossy().into_owned(),
         "--marker".into(),
@@ -144,6 +196,14 @@ pub fn build_role_launch_plan(
         "--token".into(),
         token.to_string(),
     ];
+    if let Some(ram_mib) = detect_system_ram_mib() {
+        args.push("--ram-mib".into());
+        args.push(ram_mib.to_string());
+    }
+    if let Some(vram_mib) = total_vram_mib.filter(|&v| v > 0) {
+        args.push("--vram-mib".into());
+        args.push(vram_mib.to_string());
+    }
     Some(UnifiedProcessLaunchPlan {
         binary: inferd_binary.to_path_buf(),
         args,
@@ -172,6 +232,7 @@ pub fn build_main_launch_plan(
         context_tokens,
         token,
         inferd_binary,
+        None,
     )
 }
 
@@ -185,6 +246,7 @@ pub fn role_server_launch_plan(
     port: u16,
     context_tokens: u32,
     token: &str,
+    total_vram_mib: Option<u64>,
 ) -> Option<UnifiedProcessLaunchPlan> {
     if !unified_enabled() {
         return None;
@@ -200,9 +262,11 @@ pub fn role_server_launch_plan(
         context_tokens,
         token,
         &inferd_binary,
+        total_vram_mib,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn main_server_launch_plan(
     paths: &LibraryPaths,
     llama_server_binary: &Path,
@@ -221,6 +285,7 @@ pub fn main_server_launch_plan(
         port,
         context_tokens,
         token,
+        None,
     )
 }
 
@@ -584,6 +649,7 @@ mod tests {
         assert!(plan.args.contains(&"think".to_string()));
         assert!(plan.args.contains(&"--token".to_string()));
         assert!(plan.args.contains(&"secret-tok".to_string()));
+        assert!(plan.args.contains(&"--ram-mib".to_string()));
 
         let auto_plan = build_role_launch_plan(
             super::super::Role::Autocomplete,
@@ -595,9 +661,12 @@ mod tests {
             4_096,
             "tok-a",
             &inferd_bin,
+            Some(8_192),
         )
         .unwrap();
         assert!(auto_plan.args.contains(&"autocomplete".to_string()));
+        assert!(auto_plan.args.contains(&"--vram-mib".to_string()));
+        assert!(auto_plan.args.contains(&"8192".to_string()));
 
         let emb_plan = build_role_launch_plan(
             super::super::Role::Embedder,
@@ -609,6 +678,7 @@ mod tests {
             2_048,
             "tok-e",
             &inferd_bin,
+            None,
         )
         .unwrap();
         assert!(emb_plan.args.contains(&"embedder".to_string()));
@@ -624,6 +694,7 @@ mod tests {
                 2_048,
                 "tok-m",
                 &inferd_bin,
+                None,
             )
             .is_none()
         );
@@ -697,6 +768,7 @@ mod tests {
             thinking_mode: ThinkingMode::HardOff,
             sampling: SamplingParams::default(),
             flags: InferFlags::default(),
+            ..Default::default()
         };
 
         let first = client.complete(req.clone()).unwrap();
@@ -748,6 +820,26 @@ mod tests {
 
         let residency = client.residency().unwrap();
         assert!(residency.total_budget_bytes > 0);
+
+        let root_url = base_url.trim_end_matches("/v1");
+        let completer =
+            crate::autocomplete::client::Completer::new(root_url, endpoint.bearer_token());
+        let auto_req = crate::autocomplete::prompt::Request {
+            prompt: "I wanted to follow up on the.".into(),
+            prefix: "I wanted to follow up on the.".into(),
+            after: String::new(),
+            multi_line: false,
+            max_tokens: 4,
+            max_words: 4,
+            sampling: crate::autocomplete::prompt::Sampling::default(),
+            force_word_continuation: false,
+            word_prefix: String::new(),
+            word_prefix_is_valid_word: false,
+            conditioning_preface: None,
+        };
+        completer.prefill(&auto_req).unwrap();
+        let completion = completer.complete(&auto_req, &|| false).unwrap();
+        assert!(completion.timings.prompt_tokens.unwrap_or(0) > 0);
 
         daemon.stop();
     }

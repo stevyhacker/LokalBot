@@ -8,5 +8,5 @@ pub use frame::{
 pub use types::{
     ABI_VERSION, BackendCapabilities, ChatMessage, GrammarKind, GrammarSpec, InferEvent,
     InferEventKind, InferFlags, InferRequest, InferStats, KvQuant, Priority, ResidencySnapshot,
-    ResidentEntry, Role, SamplingParams, SpecMode, ThinkingMode,
+    ResidentEntry, Role, SamplingParams, SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
 };

@@ -112,6 +112,7 @@ mod tests {
             thinking_mode: ThinkingMode::BudgetTokens(512),
             sampling: SamplingParams::default(),
             flags: InferFlags(InferFlags::STREAM_THINKING),
+            ..Default::default()
         };
         let frame = ClientFrame::Submit(Box::new(req));
         let mut wire = Vec::new();
@@ -130,6 +131,7 @@ mod tests {
                 ..Default::default()
             },
             error: None,
+            token_prob: None,
         });
         let mut server_wire = Vec::new();
         encode_frame(&reply, &mut server_wire).unwrap();

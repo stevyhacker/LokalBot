@@ -6,6 +6,7 @@ pub mod prefix;
 pub mod scheduler;
 pub mod switch;
 pub mod thinking;
+pub mod utf8;
 
 pub use arena::{
     ArenaAction, ElasticAllocation, ElasticMemoryArena, MACOS_WIRED_CAP_PERCENT, MemoryPlatform,
@@ -18,8 +19,7 @@ pub use backend::{
 };
 pub use draft::{ModelArchClass, NgramDrafter, SpecDraftController};
 pub use grammar::{
-    CompiledGrammarHandle, GrammarCache, GrammarCacheKey, GrammarMatcher, JsonPrefixState,
-    JsonPropertyRule, JsonSchemaRules, JsonValueType,
+    CompiledGrammarHandle, GrammarCache, GrammarCacheKey, GrammarFactory, GrammarMatcher,
 };
 pub use prefix::{PrefixAnchor, PrefixAnchorStore};
 pub use scheduler::{
@@ -29,3 +29,4 @@ pub use scheduler::{
 };
 pub use switch::{LEGACY_ENV_VAR, RuntimeMode};
 pub use thinking::{ThinkingAction, ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase};
+pub use utf8::Utf8StreamDecoder;
