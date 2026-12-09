@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use clap::Parser;
 use lokalbot_infer_core::{MemoryPlatform, ModelLoadSpec, RuntimeMode};
 use lokalbot_infer_ggml::{
@@ -42,6 +42,8 @@ struct Args {
     vram_mib: Option<u64>,
     #[arg(long)]
     token: Option<String>,
+    #[arg(long, default_value_t = false)]
+    in_memory_backend: bool,
 }
 
 fn detect_system_ram_mib() -> u64 {
@@ -229,7 +231,7 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
         platform,
         arena_mib.saturating_mul(1_048_576),
         hardware.clone(),
-    ));
+    )?);
     let preload_role = parse_role(&args.role);
     if let Some(model_path) = &args.model {
         let plan = build_launch_plan(preload_role, &args.model_id, &hardware, false);
@@ -299,9 +301,13 @@ fn main() -> Result<()> {
         );
         let backend = GgmlBackend::new(hardware.clone(), LibLlamaExecutor::new(library));
         run_with_engine(args, backend, hardware, platform, ram_mib)
-    } else {
+    } else if args.in_memory_backend {
         let backend = GgmlBackend::new(hardware.clone(), InMemoryGgmlExecutor::default());
         run_with_engine(args, backend, hardware, platform, ram_mib)
+    } else {
+        Err(anyhow!(
+            "--libllama is required (pass --in-memory-backend only for synthetic tests)"
+        ))
     }
 }
 

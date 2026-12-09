@@ -20,6 +20,7 @@ pub use backend::{
 pub use draft::{ModelArchClass, NgramDrafter, SpecDraftController};
 pub use grammar::{
     CompiledGrammarHandle, GrammarCache, GrammarCacheKey, GrammarFactory, GrammarMatcher,
+    gbnf_to_lark,
 };
 pub use prefix::{PrefixAnchor, PrefixAnchorStore};
 pub use scheduler::{

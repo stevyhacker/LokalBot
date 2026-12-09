@@ -1,7 +1,7 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -13,9 +13,19 @@ use lokalbot_infer_proto::{
 use serde_json::{Value, json};
 
 use crate::auth::constant_time_eq;
-use crate::transport::IpcHandler;
+use crate::transport::{IpcHandler, next_unique_request_id};
 
 const MAX_HTTP_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_HTTP_REQUEST_LINE_BYTES: usize = 16 * 1024;
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+const MAX_HTTP_HEADER_COUNT: usize = 128;
+
+enum HttpReadError {
+    Malformed(&'static str),
+    UriTooLong,
+    HeadersTooLarge,
+    BodyTooLarge,
+}
 
 pub struct LoopbackHttpHandle {
     addr: SocketAddr,
@@ -60,7 +70,6 @@ impl LoopbackHttpServer {
         }
         let listener = TcpListener::bind(SocketAddr::new(ip, port))?;
         let addr = listener.local_addr()?;
-        let next_request_id = Arc::new(AtomicU64::new(10_000));
         let stop_flag = Arc::clone(&shutdown);
         let join = thread::Builder::new()
             .name("lokalbot-inferd-http".into())
@@ -76,10 +85,9 @@ impl LoopbackHttpServer {
                             let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
                             let token = bearer_token.clone();
                             let h = Arc::clone(&handler);
-                            let seq = Arc::clone(&next_request_id);
                             let _ = thread::Builder::new()
                                 .name("lokalbot-inferd-http-req".into())
-                                .spawn(move || handle_http_connection(stream, &token, h, seq));
+                                .spawn(move || handle_http_connection(stream, &token, h));
                         }
                         Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
@@ -113,15 +121,30 @@ fn handle_http_connection<H: IpcHandler>(
     mut stream: TcpStream,
     expected_token: &str,
     handler: Arc<H>,
-    next_request_id: Arc<AtomicU64>,
 ) {
-    let Ok((method, path, auth_header, body)) = read_http_request(&mut stream) else {
-        let _ = write_json_response(
-            &mut stream,
-            400,
-            &json!({"error": "malformed HTTP request"}),
-        );
-        return;
+    let (method, path, auth_header, body) = match read_http_request(&mut stream) {
+        Ok(parsed) => parsed,
+        Err(HttpReadError::UriTooLong) => {
+            let _ =
+                write_json_response(&mut stream, 414, &json!({"error": "request line too long"}));
+            return;
+        }
+        Err(HttpReadError::HeadersTooLarge) => {
+            let _ = write_json_response(
+                &mut stream,
+                431,
+                &json!({"error": "request header fields too large"}),
+            );
+            return;
+        }
+        Err(HttpReadError::BodyTooLarge) => {
+            let _ = write_json_response(&mut stream, 413, &json!({"error": "payload too large"}));
+            return;
+        }
+        Err(HttpReadError::Malformed(msg)) => {
+            let _ = write_json_response(&mut stream, 400, &json!({"error": msg}));
+            return;
+        }
     };
     let supplied = auth_header
         .as_deref()
@@ -200,7 +223,7 @@ fn handle_http_connection<H: IpcHandler>(
                 let _ = write_json_response(&mut stream, 400, &json!({"error": "invalid JSON"}));
                 return;
             };
-            let request_id = next_request_id.fetch_add(1, Ordering::Relaxed);
+            let request_id = next_unique_request_id();
             let wants_stream = payload.get("stream").and_then(Value::as_bool) == Some(true);
             let request = chat_payload_to_request(request_id, &payload);
             let model_name = request.model_id.clone();
@@ -287,7 +310,7 @@ fn handle_http_connection<H: IpcHandler>(
                 let _ = write_json_response(&mut stream, 400, &json!({"error": "invalid JSON"}));
                 return;
             };
-            let request_id = next_request_id.fetch_add(1, Ordering::Relaxed);
+            let request_id = next_unique_request_id();
             let wants_stream = payload.get("stream").and_then(Value::as_bool) == Some(true);
             let stops = extract_stop_sequences(&payload);
             let request = llama_completion_payload_to_request(request_id, &payload);
@@ -373,7 +396,7 @@ fn handle_http_connection<H: IpcHandler>(
                 let _ = write_json_response(&mut stream, 400, &json!({"error": "invalid JSON"}));
                 return;
             };
-            let request_id = next_request_id.fetch_add(1, Ordering::Relaxed);
+            let request_id = next_unique_request_id();
             let wants_stream = payload.get("stream").and_then(Value::as_bool) == Some(true);
             let stops = extract_stop_sequences(&payload);
             let request = completion_payload_to_request(request_id, &payload);
@@ -950,45 +973,91 @@ fn completion_payload_to_request(request_id: u64, payload: &Value) -> InferReque
     }
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Result<(String, String, Option<String>, Vec<u8>)> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut request_line = String::new();
-    if reader.read_line(&mut request_line)? == 0 {
-        return Err(anyhow!("empty request"));
+fn read_bounded_line<R: std::io::BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<String>, HttpReadError> {
+    let mut buf = Vec::new();
+    let mut limited = reader.take((max_bytes + 1) as u64);
+    let n = limited
+        .read_until(b'\n', &mut buf)
+        .map_err(|_| HttpReadError::Malformed("failed to read HTTP header"))?;
+    if n == 0 {
+        return Ok(None);
     }
+    if buf.len() > max_bytes || (!buf.ends_with(b"\n") && buf.len() == max_bytes) {
+        return Err(HttpReadError::HeadersTooLarge);
+    }
+    let line =
+        String::from_utf8(buf).map_err(|_| HttpReadError::Malformed("non-UTF8 HTTP header"))?;
+    Ok(Some(line))
+}
+
+fn read_http_request(
+    stream: &mut TcpStream,
+) -> Result<(String, String, Option<String>, Vec<u8>), HttpReadError> {
+    let cloned = stream
+        .try_clone()
+        .map_err(|_| HttpReadError::Malformed("stream clone failed"))?;
+    let mut reader = BufReader::new(cloned);
+    let Some(request_line) =
+        read_bounded_line(&mut reader, MAX_HTTP_REQUEST_LINE_BYTES).map_err(|err| match err {
+            HttpReadError::HeadersTooLarge => HttpReadError::UriTooLong,
+            other => other,
+        })?
+    else {
+        return Err(HttpReadError::Malformed("empty request"));
+    };
     let mut parts = request_line.split_whitespace();
     let method = parts
         .next()
-        .ok_or_else(|| anyhow!("missing method"))?
+        .ok_or(HttpReadError::Malformed("missing method"))?
         .to_string();
-    let raw_path = parts.next().ok_or_else(|| anyhow!("missing path"))?;
+    let raw_path = parts
+        .next()
+        .ok_or(HttpReadError::Malformed("missing path"))?;
     let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
 
     let mut content_length: usize = 0;
     let mut auth_header: Option<String> = None;
+    let mut total_header_bytes: usize = 0;
+    let mut header_count: usize = 0;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
-            break;
+        let remaining = MAX_HTTP_HEADER_BYTES.saturating_sub(total_header_bytes);
+        if remaining == 0 {
+            return Err(HttpReadError::HeadersTooLarge);
         }
+        let Some(line) = read_bounded_line(&mut reader, remaining)? else {
+            break;
+        };
+        total_header_bytes = total_header_bytes.saturating_add(line.len());
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
         }
+        header_count += 1;
+        if header_count > MAX_HTTP_HEADER_COUNT {
+            return Err(HttpReadError::HeadersTooLarge);
+        }
         if let Some((name, value)) = trimmed.split_once(':') {
             if name.eq_ignore_ascii_case("content-length") {
-                content_length = value.trim().parse().unwrap_or(0);
+                content_length = value
+                    .trim()
+                    .parse()
+                    .map_err(|_| HttpReadError::Malformed("invalid content-length"))?;
             } else if name.eq_ignore_ascii_case("authorization") {
                 auth_header = Some(value.trim().to_string());
             }
         }
     }
     if content_length > MAX_HTTP_BODY_BYTES {
-        return Err(anyhow!("body too large"));
+        return Err(HttpReadError::BodyTooLarge);
     }
     let mut body = vec![0u8; content_length];
     if content_length > 0 {
-        reader.read_exact(&mut body)?;
+        reader
+            .read_exact(&mut body)
+            .map_err(|_| HttpReadError::Malformed("incomplete HTTP body"))?;
     }
     Ok((method, path, auth_header, body))
 }
@@ -1406,6 +1475,9 @@ fn write_json_response(stream: &mut TcpStream, status: u16, body: &Value) -> Res
         400 => "Bad Request",
         401 => "Unauthorized",
         404 => "Not Found",
+        413 => "Payload Too Large",
+        414 => "URI Too Long",
+        431 => "Request Header Fields Too Large",
         _ => "Internal Server Error",
     };
     let header = format!(
@@ -1658,6 +1730,20 @@ mod tests {
         assert!(llama_cmpl.contains("completion_probabilities"));
         assert!(llama_cmpl.contains(r#""top_logprobs""#));
         assert!(llama_cmpl.contains(r#""stop":true"#));
+
+        let long_uri = format!(
+            "GET /{} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+            "a".repeat(20_000)
+        );
+        let uri_resp = send(&long_uri);
+        assert!(uri_resp.starts_with("HTTP/1.1 414"));
+
+        let big_hdr = format!(
+            "GET /health HTTP/1.1\r\nX-Pad: {}\r\n\r\n",
+            "b".repeat(70_000)
+        );
+        let hdr_resp = send(&big_hdr);
+        assert!(hdr_resp.starts_with("HTTP/1.1 431"));
 
         handle.stop();
     }

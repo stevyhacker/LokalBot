@@ -125,6 +125,23 @@ final class UnifiedInferClientTests: XCTestCase {
             bundleHelpersURL: nil,
             supportDirectory: dir))
         XCTAssertTrue(embPlan.arguments.contains("embedder"))
+
+        let qwen4Shard = dir.appendingPathComponent("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf")
+        try Data("#!/bin/sh\n".utf8).write(to: qwen4Shard)
+        let qwen4Plan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: qwen4Shard,
+            projectorURL: nil,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationToken: "tok-qwen4",
+            physicalMemoryBytes: 24 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertTrue(qwen4Plan.arguments.contains("qwen4-35b-a3b"))
+        XCTAssertFalse(qwen4Plan.arguments.contains("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"))
     }
 
     func testDaemonMarkerDecodesCamelCaseJSONAndBuildsLoopbackURL() throws {

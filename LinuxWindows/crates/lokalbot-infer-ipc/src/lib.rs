@@ -7,4 +7,6 @@ pub use auth::{
     write_marker,
 };
 pub use http_compat::{LoopbackHttpHandle, LoopbackHttpServer};
-pub use transport::{IpcClient, IpcHandler, IpcServerHandle, UnixIpcServer};
+pub use transport::{
+    IpcClient, IpcHandler, IpcServerHandle, UnixIpcServer, next_unique_request_id,
+};

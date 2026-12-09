@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use lokalbot_infer_ipc::{
     DaemonMarker, IpcHandler, IpcServerHandle, LoopbackHttpHandle, LoopbackHttpServer,
     UnixIpcServer, generate_bearer_token, remove_marker_if_pid, write_marker,
@@ -33,9 +33,15 @@ impl RunningDaemon {
         shutdown: Arc<AtomicBool>,
         handler: Arc<H>,
     ) -> Result<Self> {
-        let token = config
-            .authentication_token
-            .unwrap_or_else(generate_bearer_token);
+        let token = match config.authentication_token {
+            Some(tok) if tok.trim().is_empty() => {
+                return Err(anyhow!(
+                    "authentication token must not be empty when explicitly configured"
+                ));
+            }
+            Some(tok) => tok,
+            None => generate_bearer_token(),
+        };
         let ipc = if cfg!(unix) {
             Some(UnixIpcServer::bind(
                 config.socket_path.clone(),
@@ -131,11 +137,9 @@ mod tests {
             HardwareProfile::metal("Apple M4 Pro", 24_576),
             InMemoryGgmlExecutor::default(),
         );
-        let engine = Arc::new(UnifiedEngine::new(
-            backend,
-            MemoryPlatform::MacOsUnified,
-            24 * 1_073_741_824,
-        ));
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
         let shutdown = engine.shutdown_flag();
         let mut daemon = RunningDaemon::start(
             DaemonConfig {
@@ -271,7 +275,8 @@ mod tests {
             HardwareProfile::metal("Apple M4", 2_048),
             InMemoryGgmlExecutor::default(),
         );
-        let engine = UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 2 * 1_073_741_824);
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 2 * 1_073_741_824).unwrap();
         let _ = engine
             .preload_model(&ModelLoadSpec {
                 model_id: "moe-a".into(),
@@ -505,11 +510,9 @@ mod tests {
             prefill_slots_order: Vec::new(),
         };
         let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
-        let engine = Arc::new(UnifiedEngine::new(
-            backend,
-            MemoryPlatform::MacOsUnified,
-            24 * 1_073_741_824,
-        ));
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
 
         let long_prompt = vec!["meeting"; 1_200].join(" ");
         let barrier = Arc::new(Barrier::new(2));
@@ -617,7 +620,8 @@ mod tests {
             exec.reject_partial_truncate = reject_partial;
             let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
             let engine =
-                UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824);
+                UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824)
+                    .unwrap();
 
             let make_req = |id: u64, prompt: &str| InferRequest {
                 request_id: id,
@@ -805,7 +809,8 @@ mod tests {
             state_size: 40 * 1_048_576,
         };
         let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 512), exec);
-        let engine = UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 512 * 1_048_576);
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 512 * 1_048_576).unwrap();
 
         for i in 0..4u64 {
             let req = InferRequest {
@@ -1039,7 +1044,8 @@ mod tests {
             };
             let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
             let engine =
-                UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824);
+                UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824)
+                    .unwrap();
 
             let req = InferRequest {
                 request_id: 9,
@@ -1086,11 +1092,9 @@ mod tests {
             HardwareProfile::metal("Apple M4", 24_576),
             InMemoryGgmlExecutor::default(),
         );
-        let engine = Arc::new(UnifiedEngine::new(
-            backend,
-            MemoryPlatform::MacOsUnified,
-            24 * 1_073_741_824,
-        ));
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
         engine
             .preload_model(&lokalbot_infer_core::ModelLoadSpec {
                 model_id: "lfm2.5-1.2b".into(),
@@ -1165,5 +1169,34 @@ mod tests {
         assert!(cmpl.contains(r#""stop":true"#));
 
         daemon.stop();
+    }
+
+    #[test]
+    fn rejects_empty_explicit_bearer_token_before_binding() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("empty-tok.sock");
+        let marker = dir.path().join("empty-tok.pid.json");
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        let shutdown = engine.shutdown_flag();
+        let err = RunningDaemon::start(
+            DaemonConfig {
+                socket_path: sock.clone(),
+                marker_path: marker.clone(),
+                http_port: Some(0),
+                owner_pid: std::process::id(),
+                authentication_token: Some("   ".into()),
+            },
+            shutdown,
+            engine,
+        );
+        assert!(err.is_err());
+        assert!(!sock.exists());
+        assert!(!marker.exists());
     }
 }

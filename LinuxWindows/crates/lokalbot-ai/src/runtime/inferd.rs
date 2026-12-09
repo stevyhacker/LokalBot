@@ -1,13 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use lokalbot_core::LibraryPaths;
 use lokalbot_infer_core::{LEGACY_ENV_VAR, RuntimeMode};
-use lokalbot_infer_ipc::{DaemonMarker, read_marker};
+use lokalbot_infer_ipc::{DaemonMarker, next_unique_request_id, read_marker};
 use lokalbot_infer_proto::{
     ABI_VERSION, InferEvent, InferEventKind, InferRequest, InferStats, ResidencySnapshot,
 };
@@ -418,7 +417,6 @@ pub struct UnifiedCompletion {
 
 pub struct UnifiedRuntimeClient {
     marker: DaemonMarker,
-    next_request_id: AtomicU64,
     #[cfg(unix)]
     connection: Mutex<lokalbot_infer_ipc::IpcClient<std::os::unix::net::UnixStream>>,
     #[cfg(not(unix))]
@@ -442,7 +440,6 @@ impl UnifiedRuntimeClient {
             )?;
             Ok(Self {
                 marker,
-                next_request_id: AtomicU64::new(1),
                 connection: Mutex::new(conn),
             })
         }
@@ -450,7 +447,6 @@ impl UnifiedRuntimeClient {
         {
             Ok(Self {
                 marker,
-                next_request_id: AtomicU64::new(1),
                 _lock: Mutex::new(()),
             })
         }
@@ -479,7 +475,7 @@ impl UnifiedRuntimeClient {
     }
 
     pub fn next_request_id(&self) -> u64 {
-        self.next_request_id.fetch_add(1, Ordering::Relaxed)
+        next_unique_request_id()
     }
 
     pub fn submit_stream<F>(
@@ -496,28 +492,29 @@ impl UnifiedRuntimeClient {
         let req_id = request.request_id;
         #[cfg(unix)]
         {
+            let _ = req_id;
             let mut conn = self.connection.lock();
-            let events = conn.submit_collect(request)?;
             let mut out = UnifiedCompletion::default();
-            for event in &events {
-                if !on_event(event) {
-                    let _ = conn.abort(req_id);
-                    break;
-                }
+            let mut stream_err: Option<String> = None;
+            conn.submit_stream(request, |event| {
+                let keep_going = on_event(event);
                 match event.kind {
                     InferEventKind::ThinkingDelta => out.thinking.push_str(&event.text),
                     InferEventKind::AnswerDelta => out.answer.push_str(&event.text),
                     InferEventKind::Stats | InferEventKind::Done => out.stats = event.stats,
                     InferEventKind::Error => {
-                        return Err(anyhow!(
-                            "{}",
+                        stream_err = Some(
                             event
                                 .error
-                                .as_deref()
-                                .unwrap_or("lokalbot-inferd inference error")
-                        ));
+                                .clone()
+                                .unwrap_or_else(|| "lokalbot-inferd inference error".into()),
+                        );
                     }
                 }
+                keep_going
+            })?;
+            if let Some(err) = stream_err {
+                return Err(anyhow!("{err}"));
             }
             Ok(out)
         }
@@ -553,7 +550,11 @@ impl UnifiedRuntimeClient {
     pub fn residency(&self) -> Result<ResidencySnapshot> {
         #[cfg(unix)]
         {
-            self.connection.lock().residency()
+            let mut aux = lokalbot_infer_ipc::IpcClient::connect_unix(
+                &self.marker.socket_path,
+                &self.marker.authentication_token,
+            )?;
+            aux.residency()
         }
         #[cfg(not(unix))]
         {
@@ -721,11 +722,9 @@ mod tests {
             HardwareProfile::metal("Apple M4 Pro", 24_576),
             InMemoryGgmlExecutor::default(),
         );
-        let engine = Arc::new(UnifiedEngine::new(
-            backend,
-            MemoryPlatform::MacOsUnified,
-            24 * 1_073_741_824,
-        ));
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
         let shutdown = engine.shutdown_flag();
         let mut daemon = RunningDaemon::start(
             DaemonConfig {

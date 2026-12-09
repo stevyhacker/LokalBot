@@ -206,10 +206,15 @@ impl GrammarMatcher {
                     .as_deref()
                     .filter(|s| !s.trim().is_empty())
                     .ok_or_else(|| anyhow!("Lark grammar payload is empty"))?;
-                let grammar = TopLevelGrammar::from_lark(raw.to_string());
+                let lark = if looks_like_gbnf(raw) {
+                    gbnf_to_lark(raw)?
+                } else {
+                    raw.to_string()
+                };
+                let grammar = TopLevelGrammar::from_lark(lark);
                 let matcher = LlgMatcher::new(factory.factory.create_parser(grammar));
                 if let Some(err) = matcher.get_error() {
-                    return Err(anyhow!("failed to compile Lark grammar: {err}"));
+                    return Err(anyhow!("failed to compile grammar: {err}"));
                 }
                 Ok(Some(Self::Llg {
                     matcher: Box::new(matcher),
@@ -389,6 +394,266 @@ fn consume_prefix_bytes(remaining: &mut Vec<u8>, piece: &[u8]) -> Result<()> {
     }
 }
 
+fn looks_like_gbnf(input: &str) -> bool {
+    let mut in_string = false;
+    let mut in_class = false;
+    let mut escaped = false;
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if in_string {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_class {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == b']' {
+                in_class = false;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'#' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' {
+            in_string = true;
+            i += 1;
+            continue;
+        }
+        if b == b'[' {
+            in_class = true;
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"::=") {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn strip_gbnf_line_comment(line: &str) -> &str {
+    let mut in_string = false;
+    let mut in_class = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_string {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if in_class {
+            if ch == '\\' {
+                escaped = true;
+            } else if ch == ']' {
+                in_class = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '[' => in_class = true,
+            '#' => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}
+
+fn gbnf_rule_name_to_lark(name: &str) -> String {
+    if name == "root" {
+        return "start".to_string();
+    }
+    let normalized: String = name
+        .chars()
+        .map(|c| {
+            if c == '-' {
+                '_'
+            } else {
+                c.to_ascii_lowercase()
+            }
+        })
+        .collect();
+    if normalized == "start" {
+        "gbnf_start".to_string()
+    } else if normalized
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+    {
+        normalized
+    } else {
+        format!("r_{normalized}")
+    }
+}
+
+fn split_gbnf_rule_header(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim_start();
+    let ident_len = trimmed
+        .bytes()
+        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+        .count();
+    if ident_len == 0 {
+        return None;
+    }
+    let name = &trimmed[..ident_len];
+    let after_name = trimmed[ident_len..].trim_start();
+    let rhs = after_name.strip_prefix("::=")?;
+    Some((name, rhs.trim()))
+}
+
+fn translate_gbnf_rhs(rhs: &str, names: &HashMap<String, String>) -> Result<String> {
+    let mut out = String::with_capacity(rhs.len() + 16);
+    let chars: Vec<char> = rhs.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        match ch {
+            '"' => {
+                out.push('"');
+                i += 1;
+                let mut closed = false;
+                while i < chars.len() {
+                    let c = chars[i];
+                    out.push(c);
+                    i += 1;
+                    if c == '\\' {
+                        if i < chars.len() {
+                            out.push(chars[i]);
+                            i += 1;
+                        }
+                    } else if c == '"' {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return Err(anyhow!("unterminated GBNF string literal"));
+                }
+            }
+            '[' => {
+                out.push('/');
+                out.push('[');
+                i += 1;
+                let mut closed = false;
+                while i < chars.len() {
+                    let c = chars[i];
+                    i += 1;
+                    if c == '\\' {
+                        out.push('\\');
+                        if i < chars.len() {
+                            out.push(chars[i]);
+                            i += 1;
+                        }
+                    } else if c == '/' {
+                        out.push('\\');
+                        out.push('/');
+                    } else if c == ']' {
+                        out.push(']');
+                        closed = true;
+                        break;
+                    } else {
+                        out.push(c);
+                    }
+                }
+                if !closed {
+                    return Err(anyhow!("unterminated GBNF character class"));
+                }
+                if i < chars.len() && matches!(chars[i], '*' | '+' | '?') {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+                out.push('/');
+            }
+            '.' => {
+                out.push_str("/./");
+                i += 1;
+            }
+            c if c.is_ascii_alphabetic() || c == '_' => {
+                let start = i;
+                while i < chars.len()
+                    && (chars[i].is_ascii_alphanumeric() || chars[i] == '-' || chars[i] == '_')
+                {
+                    i += 1;
+                }
+                let ident: String = chars[start..i].iter().collect();
+                if let Some(mapped) = names.get(&ident) {
+                    out.push_str(mapped);
+                } else {
+                    out.push_str(&gbnf_rule_name_to_lark(&ident));
+                }
+            }
+            _ => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn gbnf_to_lark(gbnf: &str) -> Result<String> {
+    let mut rules: Vec<(String, String)> = Vec::new();
+    for raw_line in gbnf.lines() {
+        let stripped = strip_gbnf_line_comment(raw_line).trim();
+        if stripped.is_empty() {
+            continue;
+        }
+        if let Some((name, rhs)) = split_gbnf_rule_header(stripped) {
+            rules.push((name.to_string(), rhs.to_string()));
+        } else if let Some((_, prev_rhs)) = rules.last_mut() {
+            prev_rhs.push(' ');
+            prev_rhs.push_str(stripped);
+        } else {
+            return Err(anyhow!("invalid GBNF grammar line before first rule"));
+        }
+    }
+    if rules.is_empty() {
+        return Err(anyhow!("GBNF grammar contains no rules"));
+    }
+    let mut names = HashMap::with_capacity(rules.len());
+    for (name, _) in &rules {
+        names.insert(name.clone(), gbnf_rule_name_to_lark(name));
+    }
+    if !names.contains_key("root") {
+        return Err(anyhow!("GBNF grammar must define a root rule"));
+    }
+    let mut out = String::new();
+    for (name, rhs) in &rules {
+        let lark_name = &names[name];
+        let lark_rhs = translate_gbnf_rhs(rhs, &names)?;
+        out.push_str(lark_name);
+        out.push_str(": ");
+        out.push_str(&lark_rhs);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -562,5 +827,37 @@ mod tests {
         assert!(mask_allows(&mask, i32::from(b'y')));
         assert!(mask_allows(&mask, i32::from(b'n')));
         assert!(!mask_allows(&mask, i32::from(b'a')));
+    }
+
+    #[test]
+    fn translates_gbnf_rules_to_lark_for_llguidance() {
+        let factory = byte_factory();
+        let spec = GrammarSpec {
+            kind: GrammarKind::Lark,
+            payload: Some("root ::= \"a\" | \"b\"".into()),
+        };
+        let mut matcher = GrammarMatcher::from_spec(&factory, &spec).unwrap().unwrap();
+        let mask = matcher.build_bitmask().unwrap();
+        assert!(mask_allows(&mask, i32::from(b'a')));
+        assert!(mask_allows(&mask, i32::from(b'b')));
+        assert!(!mask_allows(&mask, i32::from(b'c')));
+
+        let multi = GrammarSpec {
+            kind: GrammarKind::Lark,
+            payload: Some(
+                "# comment\nroot ::= item-list\nitem-list ::= [a-z]+ (\",\" [a-z]+)*\n".into(),
+            ),
+        };
+        let mut m2 = GrammarMatcher::from_spec(&factory, &multi)
+            .unwrap()
+            .unwrap();
+        let mask2 = m2.build_bitmask().unwrap();
+        assert!(mask_allows(&mask2, i32::from(b'a')));
+        assert!(!mask_allows(&mask2, i32::from(b'1')));
+        m2.consume_token(i32::from(b'a'), b"a").unwrap();
+        let mask3 = m2.build_bitmask().unwrap();
+        assert!(mask_allows(&mask3, i32::from(b',')));
+        assert!(mask_allows(&mask3, i32::from(b'z')));
+        assert!(mask_allows(&mask3, factory.eog_tokens()[0]));
     }
 }

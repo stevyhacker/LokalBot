@@ -352,6 +352,7 @@ actor LlamaServer {
                 role: role,
                 llamaServerBinary: binary,
                 modelURL: url,
+                modelID: MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
                 projectorURL: projectorURL,
                 port: port,
                 contextTokens: contextTokens,

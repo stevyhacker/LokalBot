@@ -3,7 +3,6 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use lokalbot_infer_proto::abi::{LbInferEvent, LbInferRequest};
 use lokalbot_infer_proto::{
@@ -18,7 +17,6 @@ pub struct LbInferClient {
     socket_path: PathBuf,
     #[cfg(unix)]
     bearer_token: String,
-    next_request_id: AtomicU64,
     #[cfg(unix)]
     connection: Mutex<lokalbot_infer_ipc::IpcClient<std::os::unix::net::UnixStream>>,
     #[cfg(not(unix))]
@@ -96,7 +94,6 @@ pub unsafe extern "C" fn lb_infer_client_connect(
         Box::into_raw(Box::new(LbInferClient {
             socket_path: path,
             bearer_token: token,
-            next_request_id: AtomicU64::new(1),
             connection: Mutex::new(conn),
         }))
     }
@@ -135,7 +132,7 @@ pub unsafe extern "C" fn lb_infer_submit(
     let Some(prompt) = c_bytes_utf8(raw.prompt_utf8, raw.prompt_len) else {
         return 0;
     };
-    let request_id = client_ref.next_request_id.fetch_add(1, Ordering::Relaxed);
+    let request_id = lokalbot_infer_ipc::next_unique_request_id();
     let model_id = PathBuf::from(&model_path)
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
@@ -171,14 +168,11 @@ pub unsafe extern "C" fn lb_infer_submit(
     #[cfg(unix)]
     {
         let mut conn = client_ref.connection.lock();
-        let Ok(events) = conn.submit_collect(infer_req) else {
+        if conn
+            .submit_stream(infer_req, |event| emit_c_event(event, cb, user_data))
+            .is_err()
+        {
             return 0;
-        };
-        for event in &events {
-            if !emit_c_event(event, cb, user_data) {
-                let _ = conn.abort(request_id);
-                break;
-            }
         }
         request_id
     }
@@ -221,8 +215,13 @@ pub unsafe extern "C" fn lb_infer_residency_snapshot(
     let client_ref = unsafe { &*client };
     #[cfg(unix)]
     {
-        let mut conn = client_ref.connection.lock();
-        let Ok(snapshot) = conn.residency() else {
+        let Ok(mut aux) = lokalbot_infer_ipc::IpcClient::connect_unix(
+            &client_ref.socket_path,
+            &client_ref.bearer_token,
+        ) else {
+            return -2;
+        };
+        let Ok(snapshot) = aux.residency() else {
             return -2;
         };
         let Ok(json) = serde_json::to_string(&snapshot) else {
@@ -259,13 +258,23 @@ mod tests {
     use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
 
     struct Collected {
+        client: *mut LbInferClient,
         chunks: Vec<String>,
         done_seen: bool,
+        residency_checked_in_cb: bool,
     }
 
     unsafe extern "C" fn test_cb(event: *const LbInferEvent, user_data: *mut c_void) -> c_int {
         let ev = unsafe { &*event };
         let state = unsafe { &mut *(user_data as *mut Collected) };
+        if !state.residency_checked_in_cb && !state.client.is_null() {
+            let mut json_ptr: *mut c_char = ptr::null_mut();
+            let rc = unsafe { lb_infer_residency_snapshot(state.client, &mut json_ptr) };
+            assert_eq!(rc, 0);
+            assert!(!json_ptr.is_null());
+            unsafe { lb_infer_string_free(json_ptr) };
+            state.residency_checked_in_cb = true;
+        }
         if !ev.text_utf8.is_null() && ev.text_len > 0 {
             let bytes =
                 unsafe { std::slice::from_raw_parts(ev.text_utf8 as *const u8, ev.text_len) };
@@ -288,11 +297,9 @@ mod tests {
             HardwareProfile::metal("Apple M4 Pro", 24_576),
             InMemoryGgmlExecutor::default(),
         );
-        let engine = Arc::new(UnifiedEngine::new(
-            backend,
-            MemoryPlatform::MacOsUnified,
-            24 * 1_073_741_824,
-        ));
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
         let shutdown = engine.shutdown_flag();
         let mut daemon = RunningDaemon::start(
             DaemonConfig {
@@ -335,8 +342,10 @@ mod tests {
             flags: 0,
         };
         let mut collected = Collected {
+            client,
             chunks: Vec::new(),
             done_seen: false,
+            residency_checked_in_cb: false,
         };
         let id = unsafe {
             lb_infer_submit(
@@ -346,9 +355,30 @@ mod tests {
                 &mut collected as *mut Collected as *mut c_void,
             )
         };
-        assert_eq!(id, 1);
+        assert_ne!(id, 0);
         assert!(collected.done_seen);
+        assert!(collected.residency_checked_in_cb);
         assert!(!collected.chunks.is_empty());
+
+        let client2 = unsafe { lb_infer_client_connect(c_sock.as_ptr(), c_tok.as_ptr()) };
+        assert!(!client2.is_null());
+        let mut collected2 = Collected {
+            client: client2,
+            chunks: Vec::new(),
+            done_seen: false,
+            residency_checked_in_cb: false,
+        };
+        let id2 = unsafe {
+            lb_infer_submit(
+                client2,
+                &req,
+                Some(test_cb),
+                &mut collected2 as *mut Collected as *mut c_void,
+            )
+        };
+        assert_ne!(id2, 0);
+        assert_ne!(id2, id);
+        unsafe { lb_infer_client_free(client2) };
 
         let mut json_ptr: *mut c_char = ptr::null_mut();
         let rc = unsafe { lb_infer_residency_snapshot(client, &mut json_ptr) };

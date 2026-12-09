@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 
 use anyhow::{Result, anyhow};
@@ -9,6 +9,22 @@ use lokalbot_infer_proto::{
     ABI_VERSION, ClientFrame, InferEvent, InferEventKind, InferRequest, ResidencySnapshot,
     ServerFrame, decode_frame, encode_frame,
 };
+
+pub fn next_unique_request_id() -> u64 {
+    static PREFIX: OnceLock<u64> = OnceLock::new();
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let hi = *PREFIX.get_or_init(|| {
+        let bytes = uuid::Uuid::new_v4().into_bytes();
+        let random_hi = u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]);
+        let pid_mix = u64::from(std::process::id()).rotate_left(32);
+        (random_hi ^ pid_mix) & 0xFFFF_FFFF_0000_0000
+    });
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed) & 0x0000_0000_FFFF_FFFF;
+    let id = hi | seq.max(1);
+    if id == 0 { 1 } else { id }
+}
 
 pub trait IpcHandler: Send + Sync + 'static {
     fn backend_id(&self) -> String;
@@ -35,6 +51,7 @@ pub struct IpcServerHandle {
     socket_path: PathBuf,
     shutdown: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
+    _lock_file: Option<std::fs::File>,
 }
 
 impl IpcServerHandle {
@@ -52,7 +69,15 @@ impl IpcServerHandle {
             let _ = join.join();
         }
         let _ = std::fs::remove_file(&self.socket_path);
+        self._lock_file.take();
     }
+}
+
+#[cfg(unix)]
+fn socket_lock_path(socket_path: &Path) -> PathBuf {
+    let mut os = socket_path.as_os_str().to_os_string();
+    os.push(".lock");
+    PathBuf::from(os)
 }
 
 impl Drop for IpcServerHandle {
@@ -77,7 +102,31 @@ impl UnixIpcServer {
         if let Some(parent) = socket_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let lock_path = socket_lock_path(&socket_path);
+        let lock_file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock_path)?;
+        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600));
+        match lock_file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(anyhow!(
+                    "IPC socket {} is already locked by another running daemon",
+                    socket_path.display()
+                ));
+            }
+            Err(std::fs::TryLockError::Error(err)) => return Err(err.into()),
+        }
         if socket_path.exists() {
+            if std::os::unix::net::UnixStream::connect(&socket_path).is_ok() {
+                return Err(anyhow!(
+                    "IPC socket {} is already active",
+                    socket_path.display()
+                ));
+            }
             let _ = std::fs::remove_file(&socket_path);
         }
         let listener = UnixListener::bind(&socket_path)?;
@@ -111,6 +160,7 @@ impl UnixIpcServer {
             socket_path: path_for_handle,
             shutdown,
             join: Some(join),
+            _lock_file: Some(lock_file),
         })
     }
 
@@ -205,9 +255,10 @@ fn serve_connection<S: Read + Write, H: IpcHandler>(
                         && encode_frame(&ServerFrame::Event(event), &mut stream).is_err()
                     {
                         write_failed = true;
+                        let _ = handler.abort(req_id);
                     }
                 });
-                if let Err(err) = result {
+                if !write_failed && let Err(err) = result {
                     let _ = encode_frame(
                         &ServerFrame::Event(InferEvent {
                             request_id: req_id,
@@ -250,13 +301,55 @@ pub struct IpcClient<S: Read + Write> {
     stream: S,
     daemon_pid: u32,
     backend_id: String,
+    #[cfg(unix)]
+    reconnect: Option<(PathBuf, String)>,
 }
 
 #[cfg(unix)]
 impl IpcClient<std::os::unix::net::UnixStream> {
     pub fn connect_unix(socket_path: &Path, bearer_token: &str) -> Result<Self> {
         let stream = std::os::unix::net::UnixStream::connect(socket_path)?;
-        Self::handshake(stream, bearer_token)
+        let mut client = Self::handshake(stream, bearer_token)?;
+        client.reconnect = Some((socket_path.to_path_buf(), bearer_token.to_string()));
+        Ok(client)
+    }
+
+    pub fn submit_stream<F>(&mut self, request: InferRequest, mut on_event: F) -> Result<bool>
+    where
+        F: FnMut(&InferEvent) -> bool,
+    {
+        let req_id = request.request_id;
+        encode_frame(&ClientFrame::Submit(Box::new(request)), &mut self.stream)?;
+        loop {
+            match decode_frame::<ServerFrame, _>(&mut self.stream)? {
+                ServerFrame::Event(event) => {
+                    let terminal =
+                        matches!(event.kind, InferEventKind::Done | InferEventKind::Error);
+                    let keep_going = on_event(&event);
+                    if terminal {
+                        return Ok(keep_going);
+                    }
+                    if !keep_going {
+                        if let Some((path, token)) = self.reconnect.clone() {
+                            if let Ok(mut aux) = Self::connect_unix(&path, &token) {
+                                let _ = aux.abort(req_id);
+                            }
+                            let replacement = Self::connect_unix(&path, &token)?;
+                            self.stream = replacement.stream;
+                            self.daemon_pid = replacement.daemon_pid;
+                            self.backend_id = replacement.backend_id;
+                        } else {
+                            self.drain_until_terminal()?;
+                        }
+                        return Ok(false);
+                    }
+                }
+                ServerFrame::Error { code, message } => {
+                    return Err(anyhow!("IPC error {code}: {message}"));
+                }
+                other => return Err(anyhow!("unexpected stream frame: {other:?}")),
+            }
+        }
     }
 }
 
@@ -278,6 +371,8 @@ impl<S: Read + Write> IpcClient<S> {
                 stream,
                 daemon_pid,
                 backend_id,
+                #[cfg(unix)]
+                reconnect: None,
             }),
             ServerFrame::Error { code, message } => Err(anyhow!("IPC error {code}: {message}")),
             other => Err(anyhow!("unexpected handshake response: {other:?}")),
@@ -292,17 +387,12 @@ impl<S: Read + Write> IpcClient<S> {
         &self.backend_id
     }
 
-    pub fn submit_collect(&mut self, request: InferRequest) -> Result<Vec<InferEvent>> {
-        encode_frame(&ClientFrame::Submit(Box::new(request)), &mut self.stream)?;
-        let mut events = Vec::new();
+    fn drain_until_terminal(&mut self) -> Result<()> {
         loop {
             match decode_frame::<ServerFrame, _>(&mut self.stream)? {
                 ServerFrame::Event(event) => {
-                    let terminal =
-                        matches!(event.kind, InferEventKind::Done | InferEventKind::Error);
-                    events.push(event);
-                    if terminal {
-                        break;
+                    if matches!(event.kind, InferEventKind::Done | InferEventKind::Error) {
+                        return Ok(());
                     }
                 }
                 ServerFrame::Error { code, message } => {
@@ -311,6 +401,53 @@ impl<S: Read + Write> IpcClient<S> {
                 other => return Err(anyhow!("unexpected stream frame: {other:?}")),
             }
         }
+    }
+
+    pub fn submit_stream_with_abort<F, A>(
+        &mut self,
+        request: InferRequest,
+        mut on_event: F,
+        mut on_cancel: A,
+    ) -> Result<bool>
+    where
+        F: FnMut(&InferEvent) -> bool,
+        A: FnMut(u64),
+    {
+        let req_id = request.request_id;
+        encode_frame(&ClientFrame::Submit(Box::new(request)), &mut self.stream)?;
+        loop {
+            match decode_frame::<ServerFrame, _>(&mut self.stream)? {
+                ServerFrame::Event(event) => {
+                    let terminal =
+                        matches!(event.kind, InferEventKind::Done | InferEventKind::Error);
+                    let keep_going = on_event(&event);
+                    if terminal {
+                        return Ok(keep_going);
+                    }
+                    if !keep_going {
+                        on_cancel(req_id);
+                        self.drain_until_terminal()?;
+                        return Ok(false);
+                    }
+                }
+                ServerFrame::Error { code, message } => {
+                    return Err(anyhow!("IPC error {code}: {message}"));
+                }
+                other => return Err(anyhow!("unexpected stream frame: {other:?}")),
+            }
+        }
+    }
+
+    pub fn submit_collect(&mut self, request: InferRequest) -> Result<Vec<InferEvent>> {
+        let mut events = Vec::new();
+        self.submit_stream_with_abort(
+            request,
+            |ev| {
+                events.push(ev.clone());
+                true
+            },
+            |_| {},
+        )?;
         Ok(events)
     }
 
@@ -465,5 +602,60 @@ mod tests {
         client.shutdown().unwrap();
         server.stop();
         assert!(!sock.exists());
+    }
+
+    #[test]
+    fn second_bind_does_not_unlink_live_daemon_socket_and_stream_cancels_live() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("live.sock");
+        let token = crate::auth::generate_bearer_token();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let handler = Arc::new(EchoHandler {
+            aborted: parking_lot::Mutex::new(Vec::new()),
+        });
+        let mut server = UnixIpcServer::bind(
+            sock.clone(),
+            token.clone(),
+            Arc::clone(&shutdown),
+            Arc::clone(&handler),
+        )
+        .unwrap();
+
+        let second = UnixIpcServer::bind(
+            sock.clone(),
+            token.clone(),
+            Arc::new(AtomicBool::new(false)),
+            Arc::clone(&handler),
+        );
+        assert!(second.is_err());
+        assert!(sock.exists());
+
+        let mut client = IpcClient::connect_unix(&sock, &token).unwrap();
+        let mut seen = Vec::new();
+        let req_id = next_unique_request_id();
+        let completed = client
+            .submit_stream(
+                InferRequest {
+                    request_id: req_id,
+                    role: Role::Think,
+                    priority: Priority::Interactive,
+                    model_id: "m".into(),
+                    model_path: "/m.gguf".into(),
+                    prompt: "first".into(),
+                    max_answer_tokens: 16,
+                    ..Default::default()
+                },
+                |ev| {
+                    seen.push(ev.kind);
+                    false
+                },
+            )
+            .unwrap();
+        assert!(!completed);
+        assert_eq!(seen, vec![InferEventKind::AnswerDelta]);
+        assert!(handler.aborted.lock().contains(&req_id));
+        assert_eq!(client.residency().unwrap().total_budget_bytes, 2048);
+
+        server.stop();
     }
 }

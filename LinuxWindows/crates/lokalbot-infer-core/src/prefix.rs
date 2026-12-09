@@ -109,6 +109,23 @@ impl PrefixAnchorStore {
         }
         self.entries.get(key)
     }
+
+    pub fn remove_for_model(&mut self, model_hash: &str) -> Vec<AnchorId> {
+        let keys: Vec<AnchorKey> = self
+            .entries
+            .keys()
+            .filter(|k| k.model_hash == model_hash)
+            .cloned()
+            .collect();
+        let mut removed = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(entry) = self.entries.remove(&key) {
+                self.used_bytes = self.used_bytes.saturating_sub(entry.approx_bytes);
+                removed.push(entry.id);
+            }
+        }
+        removed
+    }
 }
 
 #[cfg(test)]

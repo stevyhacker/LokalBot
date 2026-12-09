@@ -57,6 +57,9 @@ pub trait GgmlExecutor: Send + Sync {
     fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
         true
     }
+    fn supports_dynamic_elastic_resize(&self) -> bool {
+        false
+    }
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()>;
     fn truncate_slot_kv(
         &mut self,
@@ -256,6 +259,10 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         Ok(Arc::new(
             IN_MEMORY_VOCAB.iter().map(|s| (*s).to_string()).collect(),
         ))
+    }
+
+    fn supports_dynamic_elastic_resize(&self) -> bool {
+        true
     }
 
     fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
@@ -532,7 +539,7 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
     fn capabilities(&self) -> BackendCapabilities {
         BackendCapabilities {
             supports_cooperative_yield: true,
-            supports_elastic_cache_resize: true,
+            supports_elastic_cache_resize: self.executor.supports_dynamic_elastic_resize(),
             supports_kv_prefix_anchor: true,
             supports_speculative_verify: true,
             supports_media_borrow: true,
@@ -567,11 +574,14 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
     }
 
     fn resize_elastic_cache(&mut self, handle: ModelHandle, target_bytes: u64) -> Result<u64> {
+        let can_resize = self.executor.supports_dynamic_elastic_resize();
         let model = self
             .models
             .get_mut(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-        model.elastic_cache_bytes = target_bytes;
+        if can_resize {
+            model.elastic_cache_bytes = target_bytes;
+        }
         Ok(model.elastic_cache_bytes)
     }
 
@@ -922,6 +932,7 @@ mod tests {
                         },
                         sampling: SamplingParams::default(),
                         n_probs: 0,
+                        compute_confidence: true,
                     },
                     DecodeSlotStep {
                         slot: SlotId(1),
@@ -932,6 +943,7 @@ mod tests {
                         },
                         sampling: SamplingParams::default(),
                         n_probs: 0,
+                        compute_confidence: false,
                     },
                 ],
                 &[None, None],

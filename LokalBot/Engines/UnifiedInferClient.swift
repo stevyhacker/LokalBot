@@ -64,6 +64,7 @@ enum UnifiedInferMode {
         role: LlamaServerRole?,
         llamaServerBinary: URL,
         modelURL: URL,
+        modelID: String? = nil,
         projectorURL: URL?,
         port: Int,
         contextTokens: Int,
@@ -88,7 +89,9 @@ enum UnifiedInferMode {
         }
         let socketURL = supportDirectory.appendingPathComponent("lokalbot-inferd-\(port).sock")
         let markerURL = supportDirectory.appendingPathComponent("lokalbot-inferd-\(port).pid.json")
-        let modelID = modelURL.lastPathComponent
+        let resolvedModelID = modelID
+            ?? MainLLMRuntimePolicy.catalogModelID(forModelURL: modelURL)
+            ?? modelURL.lastPathComponent
         let ramMiB = max(1, physicalMemoryBytes / 1_048_576)
         let arguments = [
             "--socket", socketURL.path,
@@ -97,7 +100,7 @@ enum UnifiedInferMode {
             "--owner-pid", String(getpid()),
             "--libllama", libllama.path,
             "--model", modelURL.path,
-            "--model-id", modelID,
+            "--model-id", resolvedModelID,
             "--role", roleArg,
             "--context-tokens", String(max(512, contextTokens)),
             "--ram-mib", String(ramMiB),

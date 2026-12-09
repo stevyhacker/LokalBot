@@ -91,6 +91,8 @@ pub struct DecodeSlotStep {
     pub sampling: SamplingParams,
     #[serde(default)]
     pub n_probs: u16,
+    #[serde(default)]
+    pub compute_confidence: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

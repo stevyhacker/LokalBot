@@ -522,6 +522,7 @@ impl LibLlamaExecutor {
         sampling: &SamplingParams,
         grammar_mask: Option<&TokenBitmaskRef>,
         n_probs: u16,
+        compute_confidence: bool,
         rng_state: &mut u64,
     ) -> SampledToken {
         let top_cap = usize::from(n_probs);
@@ -570,6 +571,14 @@ impl LibLlamaExecutor {
                     token: 0,
                     confidence: 0.0,
                     logprob: f32::NEG_INFINITY,
+                    top_logprobs: Vec::new(),
+                };
+            }
+            if !compute_confidence && top_cap == 0 {
+                return SampledToken {
+                    token: best_idx,
+                    confidence: 1.0,
+                    logprob: 0.0,
                     top_logprobs: Vec::new(),
                 };
             }
@@ -1351,6 +1360,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 &step.sampling,
                 grammar_mask,
                 step.n_probs,
+                step.compute_confidence,
                 &mut live.rng_state,
             );
             return Ok(VerifyOutcome {
@@ -1389,7 +1399,14 @@ impl GgmlExecutor for LibLlamaExecutor {
                     .models
                     .get_mut(&handle)
                     .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-                Self::sample_logits(logits, &step.sampling, None, 0, &mut live.rng_state)
+                Self::sample_logits(
+                    logits,
+                    &step.sampling,
+                    None,
+                    0,
+                    step.compute_confidence && row == 0,
+                    &mut live.rng_state,
+                )
             };
             if row == 0 {
                 first_confidence = Some(sampled.confidence);
@@ -1521,6 +1538,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 &step.sampling,
                 mask,
                 step.n_probs,
+                step.compute_confidence,
                 &mut live.rng_state,
             );
             outcomes.push(VerifyOutcome {
@@ -1630,6 +1648,15 @@ impl GgmlExecutor for LibLlamaExecutor {
             }
             vec
         };
+
+        for (idx, tokens) in inputs.iter().enumerate() {
+            if tokens.len() > n_batch {
+                return Err(anyhow!(
+                    "embedding input {idx} has {} tokens, exceeding embedder batch limit {n_batch}",
+                    tokens.len()
+                ));
+            }
+        }
 
         let mut results = Vec::with_capacity(inputs.len());
         let mut cursor = 0usize;
@@ -1793,7 +1820,7 @@ mod tests {
             temperature: 0.0,
             ..Default::default()
         };
-        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 3, &mut rng);
+        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 3, true, &mut rng);
         assert_eq!(sampled.token, 1);
         assert!(sampled.confidence > 0.98);
         assert_eq!(sampled.top_logprobs.len(), 3);
@@ -1801,11 +1828,16 @@ mod tests {
         assert_eq!(sampled.top_logprobs[1].0, 2);
         assert_eq!(sampled.top_logprobs[2].0, 3);
 
+        let fast = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 0, false, &mut rng);
+        assert_eq!(fast.token, 1);
+        assert!(fast.top_logprobs.is_empty());
+
         let mask = TokenBitmaskRef {
             vocab_size: 4,
             words: vec![0b1101],
         };
-        let masked = LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), 2, &mut rng);
+        let masked =
+            LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), 2, true, &mut rng);
         assert_eq!(masked.token, 2);
         assert!(masked.top_logprobs.iter().all(|&(id, _)| id != 1));
     }
@@ -1819,7 +1851,7 @@ mod tests {
             temperature: 0.0,
             ..Default::default()
         };
-        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 5, &mut rng);
+        let sampled = LibLlamaExecutor::sample_logits(&logits, &greedy, None, 5, true, &mut rng);
         assert_eq!(sampled.token, 7);
         assert!(
             sampled.confidence < 0.02,

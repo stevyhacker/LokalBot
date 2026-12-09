@@ -379,6 +379,14 @@ impl PriorityScheduler {
         slot.slot_id
     }
 
+    pub fn release_slot(&mut self, request_id: u64) {
+        for slot in &mut self.slots {
+            if slot.active_request == Some(request_id) {
+                slot.active_request = None;
+            }
+        }
+    }
+
     pub fn slot(&self, kind: SlotKind) -> &SlotState {
         &self.slots[kind as usize]
     }

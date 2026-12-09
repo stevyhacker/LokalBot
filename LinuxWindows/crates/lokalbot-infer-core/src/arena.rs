@@ -119,6 +119,18 @@ impl ElasticMemoryArena {
         }
     }
 
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) {
+        if let Some(existing) = self.allocations.iter_mut().find(|a| a.id == id) {
+            existing.pinned = pinned;
+        }
+    }
+
+    pub fn set_elastic_cache_bytes(&mut self, id: &str, new_cache_bytes: u64) {
+        if let Some(existing) = self.allocations.iter_mut().find(|a| a.id == id) {
+            existing.elastic_cache_bytes = new_cache_bytes;
+        }
+    }
+
     pub fn unregister(&mut self, id: &str) {
         self.allocations.retain(|a| a.id != id);
     }

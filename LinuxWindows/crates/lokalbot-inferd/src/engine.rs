@@ -44,6 +44,7 @@ struct EngineState<B: ModelBackend> {
     slot_checkpoints: HashMap<(ModelHandle, SlotId), Vec<SlotPromptCheckpoint>>,
     slot_checkpoint_cursor: HashMap<(ModelHandle, SlotId), usize>,
     anchor_tokens: HashMap<AnchorId, Vec<i32>>,
+    active_model_refs: HashMap<String, usize>,
 }
 
 enum StreamItem {
@@ -98,6 +99,7 @@ struct ActiveSlot {
     job_id: u64,
     request: InferRequest,
     handle: ModelHandle,
+    resident_model_id: String,
     slot_id: SlotId,
     abort_flag: Arc<AtomicBool>,
     sender: mpsc::Sender<StreamItem>,
@@ -125,7 +127,7 @@ pub struct UnifiedEngine<B: ModelBackend + 'static> {
 }
 
 impl<B: ModelBackend + 'static> UnifiedEngine<B> {
-    pub fn new(backend: B, platform: MemoryPlatform, total_memory_bytes: u64) -> Self {
+    pub fn new(backend: B, platform: MemoryPlatform, total_memory_bytes: u64) -> Result<Self> {
         let ram_mib = total_memory_bytes / 1_048_576;
         let hardware = match platform {
             MemoryPlatform::MacOsUnified => HardwareProfile::metal("Apple Silicon", ram_mib),
@@ -154,7 +156,7 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
         platform: MemoryPlatform,
         total_memory_bytes: u64,
         hardware: HardwareProfile,
-    ) -> Self {
+    ) -> Result<Self> {
         let arena = ElasticMemoryArena::for_platform(platform, total_memory_bytes);
         let anchor_budget = (arena.budget_bytes() / 8).max(64 * 1_048_576);
         let scheduler = PriorityScheduler::default();
@@ -172,6 +174,7 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             slot_checkpoints: HashMap::new(),
             slot_checkpoint_cursor: HashMap::new(),
             anchor_tokens: HashMap::new(),
+            active_model_refs: HashMap::new(),
         }));
         let worker = Arc::new(SharedWorker {
             inbox: Mutex::new(WorkerInbox {
@@ -189,14 +192,14 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
         let handle = thread::Builder::new()
             .name("lokalbot-inferd-sched".into())
             .spawn(move || worker_loop(worker_state, worker_shared))
-            .ok();
-        Self {
+            .map_err(|err| anyhow!("failed to spawn inference scheduler worker: {err}"))?;
+        Ok(Self {
             state,
             worker,
             next_job_id: AtomicU64::new(1),
             shutdown: Arc::new(AtomicBool::new(false)),
-            join: Mutex::new(handle),
-        }
+            join: Mutex::new(Some(handle)),
+        })
     }
 
     pub fn with_backend_ref<R>(&self, f: impl FnOnce(&B) -> R) -> R {
@@ -213,7 +216,7 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
     }
 
     pub fn ensure_model_loaded(&self, request: &InferRequest) -> Result<ModelHandle> {
-        ensure_model_loaded_locked(&mut self.state.lock(), request)
+        ensure_model_loaded_locked(&mut self.state.lock(), request).map(|(handle, _)| handle)
     }
 }
 
@@ -256,10 +259,12 @@ fn preload_model_locked<B: ModelBackend>(
                 new_cache_bytes,
                 ..
             } => {
-                if let Some(&handle) = state.loaded.get(id) {
-                    let _ = state.backend.resize_elastic_cache(handle, *new_cache_bytes);
+                if let Some(&handle) = state.loaded.get(id)
+                    && let Ok(actual_bytes) =
+                        state.backend.resize_elastic_cache(handle, *new_cache_bytes)
+                {
+                    state.arena.set_elastic_cache_bytes(id, actual_bytes);
                 }
-                state.arena.apply_action(action);
             }
             ArenaAction::Evict { id, .. } => {
                 if let Some(handle) = state.loaded.remove(id) {
@@ -269,6 +274,9 @@ fn preload_model_locked<B: ModelBackend>(
                         .slot_checkpoint_cursor
                         .retain(|(h, _), _| *h != handle);
                     state.grammar_factories.remove(&handle);
+                    for removed_id in state.anchors.remove_for_model(id) {
+                        state.anchor_tokens.remove(&removed_id);
+                    }
                     let _ = state.backend.unload_model(handle);
                 }
                 state.arena.apply_action(action);
@@ -281,6 +289,7 @@ fn preload_model_locked<B: ModelBackend>(
         allow_direct_ssd_stream: true,
     };
     let handle = state.backend.load_model(spec, &budget)?;
+    let supports_resize = state.backend.capabilities().supports_elastic_cache_resize;
     state.loaded.insert(spec.model_id.clone(), handle);
     state.arena.register(ElasticAllocation {
         id: spec.model_id.clone(),
@@ -288,7 +297,11 @@ fn preload_model_locked<B: ModelBackend>(
         model_id: spec.model_id.clone(),
         base_bytes,
         elastic_cache_bytes,
-        min_elastic_cache_bytes: 0,
+        min_elastic_cache_bytes: if supports_resize {
+            0
+        } else {
+            elastic_cache_bytes
+        },
         pinned: false,
         last_used_seq: 0,
     });
@@ -298,17 +311,19 @@ fn preload_model_locked<B: ModelBackend>(
 fn ensure_model_loaded_locked<B: ModelBackend>(
     state: &mut EngineState<B>,
     request: &InferRequest,
-) -> Result<ModelHandle> {
+) -> Result<(ModelHandle, String)> {
     if let Some(handle) = state.loaded.get(&request.model_id).copied() {
         state.arena.touch(&request.model_id);
-        return Ok(handle);
+        return Ok((handle, request.model_id.clone()));
     }
     if request.model_path == request.model_id
         && !PathBuf::from(&request.model_path).is_file()
         && state.loaded.len() == 1
-        && let Some(&single) = state.loaded.values().next()
+        && let Some((loaded_id, &single)) = state.loaded.iter().next()
     {
-        return Ok(single);
+        let id = loaded_id.clone();
+        state.arena.touch(&id);
+        return Ok((single, id));
     }
     let plan = build_launch_plan(request.role, &request.model_id, &state.hardware, false);
     let context_tokens = match request.role {
@@ -333,7 +348,8 @@ fn ensure_model_loaded_locked<B: ModelBackend>(
         spec_mode: plan.spec_mode,
         moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
     };
-    preload_model_locked(state, &spec)
+    let handle = preload_model_locked(state, &spec)?;
+    Ok((handle, spec.model_id))
 }
 
 fn target_slot_for_job<B: ModelBackend>(
@@ -421,7 +437,7 @@ fn admit_job<B: ModelBackend>(
     now_secs: u64,
 ) -> Result<ActiveSlot> {
     let started = Instant::now();
-    let handle = ensure_model_loaded_locked(state, &job.request)?;
+    let (handle, resident_model_id) = ensure_model_loaded_locked(state, &job.request)?;
     let model_context_tokens = state.backend.model_context_tokens(handle).unwrap_or(4_096);
 
     let dialect = if job.request.messages.is_empty() {
@@ -506,104 +522,122 @@ fn admit_job<B: ModelBackend>(
         tokens.len().saturating_sub(1)
     };
     let slot_key = (handle, slot_id);
-    let mut cached_tokens = 0u32;
-    let mut hit_explicit_anchor = false;
-    if !job.request.skip_kv_reuse
-        && let Some(prefix_key) = &job.request.shared_prefix_key
-    {
-        let key = AnchorKey {
-            model_hash: job.request.model_id.clone(),
-            prefix_key: prefix_key.clone(),
-        };
-        if let Some(anchor) = state.anchors.lookup(&key).cloned() {
-            let tokens_match = state.anchor_tokens.get(&anchor.id).is_none_or(|saved| {
-                saved.len() <= prefill_end && tokens[..saved.len()] == saved[..]
-            });
-            if tokens_match {
-                let restored = state
-                    .backend
-                    .restore_prefix_anchor(handle, slot_id, anchor.id)?;
-                cached_tokens = restored.min(prefill_end as u32);
-                if restored > cached_tokens {
-                    state
-                        .backend
-                        .clear_slot_kv(handle, slot_id, cached_tokens)?;
-                }
-                state
-                    .slot_live_tokens
-                    .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
-                hit_explicit_anchor = true;
-            }
-        }
-    }
-    if !job.request.skip_kv_reuse && cached_tokens == 0 && prefill_end > 0 {
-        let live_lcp = state
-            .slot_live_tokens
-            .get(&slot_key)
-            .map(|prev| (common_prefix_len(&tokens[..prefill_end], prev), prev.len()));
-        if let Some((lcp, prev_len)) = live_lcp
-            && lcp > 0
+    let kv_setup = (|| -> Result<(u32, Option<usize>)> {
+        let mut cached_tokens = 0u32;
+        let mut hit_explicit_anchor = false;
+        if !job.request.skip_kv_reuse
+            && let Some(prefix_key) = &job.request.shared_prefix_key
         {
-            if lcp == prev_len {
-                cached_tokens = lcp as u32;
-            } else if state
-                .backend
-                .truncate_slot_kv(handle, slot_id, lcp as u32)?
-            {
-                if let Some(live) = state.slot_live_tokens.get_mut(&slot_key) {
-                    live.truncate(lcp);
+            let key = AnchorKey {
+                model_hash: resident_model_id.clone(),
+                prefix_key: format!("explicit:{prefix_key}"),
+            };
+            if let Some(anchor) = state.anchors.lookup(&key).cloned() {
+                let tokens_match = state.anchor_tokens.get(&anchor.id).is_none_or(|saved| {
+                    saved.len() <= prefill_end && tokens[..saved.len()] == saved[..]
+                });
+                if tokens_match {
+                    let restored = state
+                        .backend
+                        .restore_prefix_anchor(handle, slot_id, anchor.id)?;
+                    cached_tokens = restored.min(prefill_end as u32);
+                    if restored > cached_tokens {
+                        state
+                            .backend
+                            .clear_slot_kv(handle, slot_id, cached_tokens)?;
+                    }
+                    state
+                        .slot_live_tokens
+                        .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
+                    hit_explicit_anchor = true;
                 }
-                cached_tokens = lcp as u32;
             }
         }
-    }
-    if !job.request.skip_kv_reuse
-        && cached_tokens == 0
-        && prefill_end > 0
-        && let Some((anchor_id, cp_len)) = state.slot_checkpoints.get(&slot_key).and_then(|list| {
-            list.iter()
-                .filter(|cp| {
-                    !cp.tokens.is_empty()
-                        && cp.tokens.len() <= prefill_end
-                        && tokens[..cp.tokens.len()] == cp.tokens[..]
-                })
-                .max_by_key(|cp| cp.tokens.len())
-                .map(|cp| (cp.anchor_id, cp.tokens.len()))
-        })
-        && let Ok(restored) = state
-            .backend
-            .restore_prefix_anchor(handle, slot_id, anchor_id)
-    {
-        cached_tokens = restored.min(cp_len as u32);
-        state
-            .slot_live_tokens
-            .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
-    }
-    if cached_tokens == 0 {
-        state.backend.clear_slot_kv(handle, slot_id, 0)?;
-        state.slot_live_tokens.entry(slot_key).or_default().clear();
-    }
-    let prefix_anchor_end = if !hit_explicit_anchor
-        && job.request.shared_prefix_key.is_some()
-        && job.request.shared_prefix_bytes > 0
-        && prefill_end > 0
-    {
-        let mut valid_cut = (job.request.shared_prefix_bytes as usize).min(full_prompt.len());
-        while valid_cut > 0 && !full_prompt.is_char_boundary(valid_cut) {
-            valid_cut -= 1;
+        if !job.request.skip_kv_reuse && cached_tokens == 0 && prefill_end > 0 {
+            let live_lcp = state
+                .slot_live_tokens
+                .get(&slot_key)
+                .map(|prev| (common_prefix_len(&tokens[..prefill_end], prev), prev.len()));
+            if let Some((lcp, prev_len)) = live_lcp
+                && lcp > 0
+            {
+                if lcp == prev_len {
+                    cached_tokens = lcp as u32;
+                } else if state
+                    .backend
+                    .truncate_slot_kv(handle, slot_id, lcp as u32)?
+                {
+                    if let Some(live) = state.slot_live_tokens.get_mut(&slot_key) {
+                        live.truncate(lcp);
+                    }
+                    cached_tokens = lcp as u32;
+                }
+            }
         }
-        let prefix_len = if valid_cut > 0 {
-            let pt = state
+        if !job.request.skip_kv_reuse
+            && cached_tokens == 0
+            && prefill_end > 0
+            && let Some((anchor_id, cp_len)) =
+                state.slot_checkpoints.get(&slot_key).and_then(|list| {
+                    list.iter()
+                        .filter(|cp| {
+                            !cp.tokens.is_empty()
+                                && cp.tokens.len() <= prefill_end
+                                && tokens[..cp.tokens.len()] == cp.tokens[..]
+                        })
+                        .max_by_key(|cp| cp.tokens.len())
+                        .map(|cp| (cp.anchor_id, cp.tokens.len()))
+                })
+            && let Ok(restored) = state
                 .backend
-                .tokenize(handle, &full_prompt[..valid_cut], true, true)?;
-            pt.len().clamp(1, prefill_end)
+                .restore_prefix_anchor(handle, slot_id, anchor_id)
+        {
+            cached_tokens = restored.min(cp_len as u32);
+            state
+                .slot_live_tokens
+                .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
+        }
+        if cached_tokens == 0 {
+            state.backend.clear_slot_kv(handle, slot_id, 0)?;
+            state.slot_live_tokens.entry(slot_key).or_default().clear();
+        }
+        let prefix_anchor_end = if !hit_explicit_anchor
+            && job.request.shared_prefix_key.is_some()
+            && job.request.shared_prefix_bytes > 0
+            && prefill_end > 0
+        {
+            let mut valid_cut = (job.request.shared_prefix_bytes as usize).min(full_prompt.len());
+            while valid_cut > 0 && !full_prompt.is_char_boundary(valid_cut) {
+                valid_cut -= 1;
+            }
+            let prefix_len = if valid_cut > 0 {
+                let pt = state
+                    .backend
+                    .tokenize(handle, &full_prompt[..valid_cut], true, true)?;
+                pt.len().clamp(1, prefill_end)
+            } else {
+                prefill_end
+            };
+            (prefix_len > cached_tokens as usize).then_some(prefix_len)
         } else {
-            prefill_end
+            None
         };
-        (prefix_len > cached_tokens as usize).then_some(prefix_len)
-    } else {
-        None
+        Ok((cached_tokens, prefix_anchor_end))
+    })();
+    let (cached_tokens, prefix_anchor_end) = match kv_setup {
+        Ok(pair) => pair,
+        Err(err) => {
+            state.scheduler.release_slot(job.job_id);
+            return Err(err);
+        }
     };
+
+    let refs = state
+        .active_model_refs
+        .entry(resident_model_id.clone())
+        .or_insert(0);
+    *refs = refs.saturating_add(1);
+    state.arena.set_pinned(&resident_model_id, true);
 
     let stage = if job.request.prefill_only || (cached_tokens as usize) < prefill_end {
         SlotStage::Prefill {
@@ -639,6 +673,7 @@ fn admit_job<B: ModelBackend>(
         job_id: job.job_id,
         request: job.request,
         handle,
+        resident_model_id,
         slot_id,
         abort_flag: job.abort_flag,
         sender: job.sender,
@@ -664,6 +699,13 @@ fn finish_slot<B: ModelBackend>(
     slot: ActiveSlot,
     outcome: Result<()>,
 ) {
+    if let Some(count) = state.active_model_refs.get_mut(&slot.resident_model_id) {
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            state.active_model_refs.remove(&slot.resident_model_id);
+            state.arena.set_pinned(&slot.resident_model_id, false);
+        }
+    }
     state.scheduler.finish_active(slot.job_id);
     cleanup_inbox_job(worker, slot.job_id, slot.request.request_id);
     let _ = slot.sender.send(StreamItem::Finished(outcome));
@@ -752,8 +794,8 @@ fn run_prefill_step<B: ModelBackend>(
         if let Some(prefix_key) = &slot.request.shared_prefix_key {
             let mut state = state_lock.lock();
             let key = AnchorKey {
-                model_hash: slot.request.model_id.clone(),
-                prefix_key: prefix_key.clone(),
+                model_hash: slot.resident_model_id.clone(),
+                prefix_key: format!("explicit:{prefix_key}"),
             };
             let anchor_tokens = slot.pos.min(anchor_end as u32);
             let (anchor_id, saved_bytes) = state.backend.save_prefix_anchor(
@@ -797,9 +839,9 @@ fn run_prefill_step<B: ModelBackend>(
                         chosen
                     };
                     let auto_key = AnchorKey {
-                        model_hash: slot.request.model_id.clone(),
+                        model_hash: slot.resident_model_id.clone(),
                         prefix_key: format!(
-                            "__slot_auto_{}_{}_{}",
+                            "auto:{}:{}:{}",
                             slot.handle.0, slot.slot_id.0, ring_slot
                         ),
                     };
@@ -979,32 +1021,36 @@ fn inject_close_sequence<B: ModelBackend>(
     slot_pos: &mut u32,
     pending_token: &mut i32,
     history: &mut Vec<i32>,
-    fallback_tok: i32,
+    sampled_tok: i32,
     close_seq: &str,
 ) -> Result<()> {
     let (target_handle, slot_id) = slot_key;
     let close_tokens = state
         .backend
         .tokenize(target_handle, close_seq, false, true)?;
-    if close_tokens.len() > 1 {
+    let mut sequence = Vec::with_capacity(1 + close_tokens.len());
+    sequence.push(sampled_tok);
+    sequence.extend_from_slice(&close_tokens);
+    if sequence.len() > 1 {
+        let prefill_slice = &sequence[..sequence.len() - 1];
         let no_yield = AtomicBool::new(false);
         let progress = state.backend.prefill_chunk(
             target_handle,
             slot_id,
-            &close_tokens[..close_tokens.len() - 1],
+            prefill_slice,
             &[],
             *slot_pos,
             &no_yield,
         )?;
-        let added = (progress.tokens_processed as usize).min(close_tokens.len() - 1);
+        let added = (progress.tokens_processed as usize).min(prefill_slice.len());
         state
             .slot_live_tokens
             .entry((target_handle, slot_id))
             .or_default()
-            .extend_from_slice(&close_tokens[..added]);
+            .extend_from_slice(&prefill_slice[..added]);
         *slot_pos = progress.next_position;
     }
-    *pending_token = *close_tokens.last().unwrap_or(&fallback_tok);
+    *pending_token = *sequence.last().unwrap_or(&sampled_tok);
     history.extend_from_slice(&close_tokens);
     Ok(())
 }
@@ -1036,6 +1082,7 @@ fn run_decode_batch_step<B: ModelBackend>(
         let SlotStage::Decode {
             pending_token,
             answer_tokens,
+            step_idx,
             history,
             draft,
             ..
@@ -1106,6 +1153,7 @@ fn run_decode_batch_step<B: ModelBackend>(
             },
             sampling: slot.request.sampling,
             n_probs: slot.request.n_probs,
+            compute_confidence: *step_idx == 0,
         });
         masks.push(grammar_mask);
         valid_indices.push(idx);
@@ -1147,8 +1195,7 @@ fn run_decode_batch_step<B: ModelBackend>(
         let max_steps = slot.request.max_answer_tokens.max(1);
         let model_default_thinking_cap = slot
             .model_context_tokens
-            .saturating_sub(slot.prompt_tokens.saturating_add(max_steps))
-            .max(max_steps);
+            .saturating_sub(slot.prompt_tokens.saturating_add(max_steps));
         let SlotStage::Decode {
             pending_token,
             generated_tokens,
