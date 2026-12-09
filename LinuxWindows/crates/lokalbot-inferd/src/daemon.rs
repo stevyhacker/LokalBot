@@ -34,9 +34,13 @@ impl RunningDaemon {
         handler: Arc<H>,
     ) -> Result<Self> {
         let token = match config.authentication_token {
-            Some(tok) if tok.trim().is_empty() => {
+            Some(tok)
+                if tok.is_empty()
+                    || tok.trim() != tok
+                    || tok.bytes().any(|b| b.is_ascii_control()) =>
+            {
                 return Err(anyhow!(
-                    "authentication token must not be empty when explicitly configured"
+                    "authentication token must be non-empty without surrounding whitespace or control characters"
                 ));
             }
             Some(tok) => tok,
@@ -1184,18 +1188,20 @@ mod tests {
             UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
         );
         let shutdown = engine.shutdown_flag();
-        let err = RunningDaemon::start(
-            DaemonConfig {
-                socket_path: sock.clone(),
-                marker_path: marker.clone(),
-                http_port: Some(0),
-                owner_pid: std::process::id(),
-                authentication_token: Some("   ".into()),
-            },
-            shutdown,
-            engine,
-        );
-        assert!(err.is_err());
+        for invalid in ["   ", " secret ", "tok\r\n"] {
+            let err = RunningDaemon::start(
+                DaemonConfig {
+                    socket_path: sock.clone(),
+                    marker_path: marker.clone(),
+                    http_port: Some(0),
+                    owner_pid: std::process::id(),
+                    authentication_token: Some(invalid.into()),
+                },
+                Arc::clone(&shutdown),
+                Arc::clone(&engine),
+            );
+            assert!(err.is_err());
+        }
         assert!(!sock.exists());
         assert!(!marker.exists());
     }

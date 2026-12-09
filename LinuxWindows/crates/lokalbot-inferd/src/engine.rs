@@ -114,6 +114,7 @@ struct ActiveSlot {
     vocab_size: usize,
     open_think_tokens: Vec<i32>,
     open_think_idx: usize,
+    close_think_tokens_len: u32,
     model_context_tokens: u32,
     stage: SlotStage,
 }
@@ -282,6 +283,20 @@ fn preload_model_locked<B: ModelBackend>(
                 state.arena.apply_action(action);
             }
         }
+    }
+    if !state.loaded.is_empty()
+        && state.arena.used_bytes().saturating_add(incoming_total) > state.arena.budget_bytes()
+    {
+        return Err(anyhow!(
+            "insufficient memory headroom for model {} ({} MiB needed, {} MiB free while active models are pinned)",
+            spec.model_id,
+            incoming_total / 1_048_576,
+            state
+                .arena
+                .budget_bytes()
+                .saturating_sub(state.arena.used_bytes())
+                / 1_048_576
+        ));
     }
     let budget = MemoryBudget {
         gpu_bytes: state.arena.budget_bytes(),
@@ -500,6 +515,14 @@ fn admit_job<B: ModelBackend>(
     } else {
         Vec::new()
     };
+    let close_think_tokens_len = if close_marker.is_empty() {
+        0
+    } else {
+        state
+            .backend
+            .tokenize(handle, close_marker, false, true)
+            .map_or(1, |v| v.len().max(1) as u32)
+    };
     let prompt_tokens = tokens.len() as u32;
 
     let slot_id = state.scheduler.allocate_slot(
@@ -688,6 +711,7 @@ fn admit_job<B: ModelBackend>(
         vocab_size,
         open_think_tokens,
         open_think_idx: 0,
+        close_think_tokens_len,
         model_context_tokens,
         stage,
     })
@@ -1134,6 +1158,7 @@ fn run_decode_batch_step<B: ModelBackend>(
             None
         };
         let proposals = if batch_indices.len() == 1
+            && slot.fsm.phase() == ThinkingPhase::Answer
             && grammar_mask.is_none()
             && slot.request.n_probs == 0
             && draft.active_mode() != SpecMode::Disabled
@@ -1193,9 +1218,11 @@ fn run_decode_batch_step<B: ModelBackend>(
     for (&idx, outcome) in valid_indices.iter().zip(outcomes) {
         let slot = &mut active[idx];
         let max_steps = slot.request.max_answer_tokens.max(1);
-        let model_default_thinking_cap = slot
-            .model_context_tokens
-            .saturating_sub(slot.prompt_tokens.saturating_add(max_steps));
+        let model_default_thinking_cap = slot.model_context_tokens.saturating_sub(
+            slot.prompt_tokens
+                .saturating_add(max_steps)
+                .saturating_add(slot.close_think_tokens_len),
+        );
         let SlotStage::Decode {
             pending_token,
             generated_tokens,
@@ -1358,6 +1385,13 @@ fn run_decode_batch_step<B: ModelBackend>(
                     {
                         let close_seq = slot.fsm.dialect().close_marker().to_string();
                         if !close_seq.is_empty() {
+                            let required_after_close =
+                                slot.pos.saturating_add(1 + slot.close_think_tokens_len);
+                            if required_after_close > slot.model_context_tokens {
+                                hit_length_limit = true;
+                                stop_now = true;
+                                break;
+                            }
                             if let Err(err) = inject_close_sequence(
                                 &mut state,
                                 (target_handle, slot.slot_id),
@@ -1469,6 +1503,13 @@ fn run_decode_batch_step<B: ModelBackend>(
                     *thinking_tokens = thinking_tokens.saturating_add(1);
                     *generated_tokens = generated_tokens.saturating_add(1);
                     slot.open_think_idx = 0;
+                    if slot.pos.saturating_add(1 + slot.close_think_tokens_len)
+                        > slot.model_context_tokens
+                    {
+                        hit_length_limit = true;
+                        stop_now = true;
+                        break;
+                    }
                     if let Err(err) = inject_close_sequence(
                         &mut state,
                         (target_handle, slot.slot_id),

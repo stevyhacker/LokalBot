@@ -499,8 +499,16 @@ impl UnifiedRuntimeClient {
             conn.submit_stream(request, |event| {
                 let keep_going = on_event(event);
                 match event.kind {
-                    InferEventKind::ThinkingDelta => out.thinking.push_str(&event.text),
-                    InferEventKind::AnswerDelta => out.answer.push_str(&event.text),
+                    InferEventKind::ThinkingDelta => {
+                        if keep_going {
+                            out.thinking.push_str(&event.text);
+                        }
+                    }
+                    InferEventKind::AnswerDelta => {
+                        if keep_going {
+                            out.answer.push_str(&event.text);
+                        }
+                    }
                     InferEventKind::Stats | InferEventKind::Done => out.stats = event.stats,
                     InferEventKind::Error => {
                         stream_err = Some(

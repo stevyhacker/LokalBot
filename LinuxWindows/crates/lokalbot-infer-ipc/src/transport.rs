@@ -52,6 +52,7 @@ pub struct IpcServerHandle {
     shutdown: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
     _lock_file: Option<std::fs::File>,
+    stopped: bool,
 }
 
 impl IpcServerHandle {
@@ -60,6 +61,10 @@ impl IpcServerHandle {
     }
 
     pub fn stop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
         self.shutdown.store(true, Ordering::Release);
         #[cfg(unix)]
         {
@@ -161,6 +166,7 @@ impl UnixIpcServer {
             shutdown,
             join: Some(join),
             _lock_file: Some(lock_file),
+            stopped: false,
         })
     }
 
@@ -298,7 +304,7 @@ fn serve_connection<S: Read + Write, H: IpcHandler>(
 }
 
 pub struct IpcClient<S: Read + Write> {
-    stream: S,
+    stream: Option<S>,
     daemon_pid: u32,
     backend_id: String,
     #[cfg(unix)]
@@ -314,14 +320,38 @@ impl IpcClient<std::os::unix::net::UnixStream> {
         Ok(client)
     }
 
+    fn ensure_connected_unix(&mut self) -> Result<&mut std::os::unix::net::UnixStream> {
+        if self.stream.is_none() {
+            let (path, token) = self
+                .reconnect
+                .clone()
+                .ok_or_else(|| anyhow!("IPC stream is closed and cannot reconnect"))?;
+            let replacement = Self::connect_unix(&path, &token)?;
+            self.stream = replacement.stream;
+            self.daemon_pid = replacement.daemon_pid;
+            self.backend_id = replacement.backend_id;
+        }
+        self.stream
+            .as_mut()
+            .ok_or_else(|| anyhow!("IPC stream unavailable"))
+    }
+
     pub fn submit_stream<F>(&mut self, request: InferRequest, mut on_event: F) -> Result<bool>
     where
         F: FnMut(&InferEvent) -> bool,
     {
         let req_id = request.request_id;
-        encode_frame(&ClientFrame::Submit(Box::new(request)), &mut self.stream)?;
+        let stream = self.ensure_connected_unix()?;
+        encode_frame(&ClientFrame::Submit(Box::new(request)), stream)?;
         loop {
-            match decode_frame::<ServerFrame, _>(&mut self.stream)? {
+            let frame = {
+                let stream = self
+                    .stream
+                    .as_mut()
+                    .ok_or_else(|| anyhow!("IPC stream unavailable"))?;
+                decode_frame::<ServerFrame, _>(stream)?
+            };
+            match frame {
                 ServerFrame::Event(event) => {
                     let terminal =
                         matches!(event.kind, InferEventKind::Done | InferEventKind::Error);
@@ -331,6 +361,7 @@ impl IpcClient<std::os::unix::net::UnixStream> {
                     }
                     if !keep_going {
                         if let Some((path, token)) = self.reconnect.clone() {
+                            self.stream.take();
                             if let Ok(mut aux) = Self::connect_unix(&path, &token) {
                                 let _ = aux.abort(req_id);
                             }
@@ -368,7 +399,7 @@ impl<S: Read + Write> IpcClient<S> {
                 daemon_pid,
                 backend_id,
             } if abi_version == ABI_VERSION => Ok(Self {
-                stream,
+                stream: Some(stream),
                 daemon_pid,
                 backend_id,
                 #[cfg(unix)]
@@ -387,9 +418,15 @@ impl<S: Read + Write> IpcClient<S> {
         &self.backend_id
     }
 
+    fn stream_mut(&mut self) -> Result<&mut S> {
+        self.stream
+            .as_mut()
+            .ok_or_else(|| anyhow!("IPC stream is disconnected"))
+    }
+
     fn drain_until_terminal(&mut self) -> Result<()> {
         loop {
-            match decode_frame::<ServerFrame, _>(&mut self.stream)? {
+            match decode_frame::<ServerFrame, _>(self.stream_mut()?)? {
                 ServerFrame::Event(event) => {
                     if matches!(event.kind, InferEventKind::Done | InferEventKind::Error) {
                         return Ok(());
@@ -414,9 +451,9 @@ impl<S: Read + Write> IpcClient<S> {
         A: FnMut(u64),
     {
         let req_id = request.request_id;
-        encode_frame(&ClientFrame::Submit(Box::new(request)), &mut self.stream)?;
+        encode_frame(&ClientFrame::Submit(Box::new(request)), self.stream_mut()?)?;
         loop {
-            match decode_frame::<ServerFrame, _>(&mut self.stream)? {
+            match decode_frame::<ServerFrame, _>(self.stream_mut()?)? {
                 ServerFrame::Event(event) => {
                     let terminal =
                         matches!(event.kind, InferEventKind::Done | InferEventKind::Error);
@@ -452,8 +489,8 @@ impl<S: Read + Write> IpcClient<S> {
     }
 
     pub fn abort(&mut self, request_id: u64) -> Result<()> {
-        encode_frame(&ClientFrame::Abort { request_id }, &mut self.stream)?;
-        match decode_frame::<ServerFrame, _>(&mut self.stream)? {
+        encode_frame(&ClientFrame::Abort { request_id }, self.stream_mut()?)?;
+        match decode_frame::<ServerFrame, _>(self.stream_mut()?)? {
             ServerFrame::Ack { .. } => Ok(()),
             ServerFrame::Error { code, message } => Err(anyhow!("IPC error {code}: {message}")),
             other => Err(anyhow!("unexpected abort ack: {other:?}")),
@@ -461,8 +498,8 @@ impl<S: Read + Write> IpcClient<S> {
     }
 
     pub fn residency(&mut self) -> Result<ResidencySnapshot> {
-        encode_frame(&ClientFrame::ResidencyQuery, &mut self.stream)?;
-        match decode_frame::<ServerFrame, _>(&mut self.stream)? {
+        encode_frame(&ClientFrame::ResidencyQuery, self.stream_mut()?)?;
+        match decode_frame::<ServerFrame, _>(self.stream_mut()?)? {
             ServerFrame::Residency(snapshot) => Ok(snapshot),
             ServerFrame::Error { code, message } => Err(anyhow!("IPC error {code}: {message}")),
             other => Err(anyhow!("unexpected residency frame: {other:?}")),
@@ -470,8 +507,8 @@ impl<S: Read + Write> IpcClient<S> {
     }
 
     pub fn shutdown(&mut self) -> Result<()> {
-        encode_frame(&ClientFrame::Shutdown, &mut self.stream)?;
-        let _ = decode_frame::<ServerFrame, _>(&mut self.stream);
+        encode_frame(&ClientFrame::Shutdown, self.stream_mut()?)?;
+        let _ = decode_frame::<ServerFrame, _>(self.stream_mut()?);
         Ok(())
     }
 }
@@ -657,5 +694,17 @@ mod tests {
         assert_eq!(client.residency().unwrap().total_budget_bytes, 2048);
 
         server.stop();
+
+        let mut replacement = UnixIpcServer::bind(
+            sock.clone(),
+            token.clone(),
+            Arc::new(AtomicBool::new(false)),
+            Arc::clone(&handler),
+        )
+        .unwrap();
+        drop(server);
+        assert!(sock.exists());
+        assert!(IpcClient::connect_unix(&sock, &token).is_ok());
+        replacement.stop();
     }
 }

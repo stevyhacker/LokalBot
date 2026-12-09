@@ -90,8 +90,11 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertEqual(plan.executableURL, inferdBin)
         XCTAssertTrue(plan.arguments.contains("--http-port"))
         XCTAssertTrue(plan.arguments.contains("17872"))
+        XCTAssertTrue(plan.arguments.contains("--model"))
+        XCTAssertTrue(plan.arguments.contains(modelURL.path))
         XCTAssertTrue(plan.arguments.contains("--model-id"))
-        XCTAssertTrue(plan.arguments.contains("Qwen3.5-4B-Q4_K_M.gguf"))
+        XCTAssertTrue(plan.arguments.contains("qwen3.5-4b"))
+        XCTAssertFalse(plan.arguments.contains("Qwen3.5-4B-Q4_K_M.gguf"))
         XCTAssertTrue(plan.arguments.contains("--role"))
         XCTAssertTrue(plan.arguments.contains("think"))
         XCTAssertTrue(plan.arguments.contains("--ram-mib"))
@@ -99,6 +102,21 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertTrue(plan.arguments.contains("--token"))
         XCTAssertTrue(plan.arguments.contains("tok-secret"))
         XCTAssertEqual(plan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)
+
+        let customModel = dir.appendingPathComponent("custom-local-model.gguf")
+        try Data("#!/bin/sh\n".utf8).write(to: customModel)
+        let customPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: customModel,
+            projectorURL: nil,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationToken: "tok-custom",
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertTrue(customPlan.arguments.contains("custom-local-model.gguf"))
 
         let autoPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
             role: .cotyping,

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -395,58 +395,9 @@ fn consume_prefix_bytes(remaining: &mut Vec<u8>, piece: &[u8]) -> Result<()> {
 }
 
 fn looks_like_gbnf(input: &str) -> bool {
-    let mut in_string = false;
-    let mut in_class = false;
-    let mut escaped = false;
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        if in_string {
-            if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_string = false;
-            }
-            i += 1;
-            continue;
-        }
-        if in_class {
-            if b == b'\\' {
-                escaped = true;
-            } else if b == b']' {
-                in_class = false;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'#' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if b == b'"' {
-            in_string = true;
-            i += 1;
-            continue;
-        }
-        if b == b'[' {
-            in_class = true;
-            i += 1;
-            continue;
-        }
-        if bytes[i..].starts_with(b"::=") {
-            return true;
-        }
-        i += 1;
-    }
-    false
+    input
+        .lines()
+        .any(|line| split_gbnf_rule_header(strip_gbnf_line_comment(line)).is_some())
 }
 
 fn strip_gbnf_line_comment(line: &str) -> &str {
@@ -526,6 +477,31 @@ fn split_gbnf_rule_header(line: &str) -> Option<(&str, &str)> {
     Some((name, rhs.trim()))
 }
 
+fn push_lark_string_char(out: &mut String, ch: char) {
+    match ch {
+        '"' => out.push_str("\\\""),
+        '\\' => out.push_str("\\\\"),
+        '\n' => out.push_str("\\n"),
+        '\r' => out.push_str("\\r"),
+        '\t' => out.push_str("\\t"),
+        c if (c as u32) < 0x20 || c as u32 == 0x7F => {
+            out.push_str(&format!("\\x{:02x}", c as u32));
+        }
+        c => out.push(c),
+    }
+}
+
+fn decode_hex_escape(chars: &[char], idx: &mut usize, digits: usize) -> Result<char> {
+    if *idx + digits > chars.len() {
+        return Err(anyhow!("truncated GBNF hex escape"));
+    }
+    let hex: String = chars[*idx..*idx + digits].iter().collect();
+    *idx += digits;
+    let code =
+        u32::from_str_radix(&hex, 16).map_err(|_| anyhow!("invalid GBNF hex escape: {hex}"))?;
+    char::from_u32(code).ok_or_else(|| anyhow!("invalid Unicode scalar value: {hex}"))
+}
+
 fn translate_gbnf_rhs(rhs: &str, names: &HashMap<String, String>) -> Result<String> {
     let mut out = String::with_capacity(rhs.len() + 16);
     let chars: Vec<char> = rhs.chars().collect();
@@ -539,21 +515,45 @@ fn translate_gbnf_rhs(rhs: &str, names: &HashMap<String, String>) -> Result<Stri
                 let mut closed = false;
                 while i < chars.len() {
                     let c = chars[i];
-                    out.push(c);
                     i += 1;
-                    if c == '\\' {
-                        if i < chars.len() {
-                            out.push(chars[i]);
-                            i += 1;
-                        }
-                    } else if c == '"' {
+                    if c == '"' {
                         closed = true;
                         break;
+                    }
+                    if c == '\\' {
+                        if i >= chars.len() {
+                            return Err(anyhow!("unterminated GBNF string escape"));
+                        }
+                        let esc = chars[i];
+                        i += 1;
+                        match esc {
+                            'n' => out.push_str("\\n"),
+                            'r' => out.push_str("\\r"),
+                            't' => out.push_str("\\t"),
+                            '"' => out.push_str("\\\""),
+                            '\\' => out.push_str("\\\\"),
+                            'x' => {
+                                let decoded = decode_hex_escape(&chars, &mut i, 2)?;
+                                push_lark_string_char(&mut out, decoded);
+                            }
+                            'u' => {
+                                let decoded = decode_hex_escape(&chars, &mut i, 4)?;
+                                push_lark_string_char(&mut out, decoded);
+                            }
+                            'U' => {
+                                let decoded = decode_hex_escape(&chars, &mut i, 8)?;
+                                push_lark_string_char(&mut out, decoded);
+                            }
+                            other => push_lark_string_char(&mut out, other),
+                        }
+                    } else {
+                        push_lark_string_char(&mut out, c);
                     }
                 }
                 if !closed {
                     return Err(anyhow!("unterminated GBNF string literal"));
                 }
+                out.push('"');
             }
             '[' => {
                 out.push('/');
@@ -636,8 +636,25 @@ pub fn gbnf_to_lark(gbnf: &str) -> Result<String> {
         return Err(anyhow!("GBNF grammar contains no rules"));
     }
     let mut names = HashMap::with_capacity(rules.len());
+    let mut used = HashSet::with_capacity(rules.len());
     for (name, _) in &rules {
-        names.insert(name.clone(), gbnf_rule_name_to_lark(name));
+        if names.contains_key(name) {
+            continue;
+        }
+        let base = gbnf_rule_name_to_lark(name);
+        let candidate = if used.insert(base.clone()) {
+            base
+        } else {
+            let mut suffix = 2usize;
+            loop {
+                let next = format!("{base}_{suffix}");
+                if used.insert(next.clone()) {
+                    break next;
+                }
+                suffix += 1;
+            }
+        };
+        names.insert(name.clone(), candidate);
     }
     if !names.contains_key("root") {
         return Err(anyhow!("GBNF grammar must define a root rule"));
@@ -859,5 +876,42 @@ mod tests {
         assert!(mask_allows(&mask3, i32::from(b',')));
         assert!(mask_allows(&mask3, i32::from(b'z')));
         assert!(mask_allows(&mask3, factory.eog_tokens()[0]));
+
+        let lark_regex = GrammarSpec {
+            kind: GrammarKind::Lark,
+            payload: Some("start: /::=/".into()),
+        };
+        let mut m3 = GrammarMatcher::from_spec(&factory, &lark_regex)
+            .unwrap()
+            .unwrap();
+        let mask_r = m3.build_bitmask().unwrap();
+        assert!(mask_allows(&mask_r, i32::from(b':')));
+        assert!(!mask_allows(&mask_r, i32::from(b'a')));
+
+        let case_collision = GrammarSpec {
+            kind: GrammarKind::Lark,
+            payload: Some("root ::= A a\nA ::= \"x\"\na ::= \"y\"\n".into()),
+        };
+        let mut m4 = GrammarMatcher::from_spec(&factory, &case_collision)
+            .unwrap()
+            .unwrap();
+        let mask_c1 = m4.build_bitmask().unwrap();
+        assert!(mask_allows(&mask_c1, i32::from(b'x')));
+        assert!(!mask_allows(&mask_c1, i32::from(b'y')));
+        m4.consume_token(i32::from(b'x'), b"x").unwrap();
+        let mask_c2 = m4.build_bitmask().unwrap();
+        assert!(mask_allows(&mask_c2, i32::from(b'y')));
+
+        let unicode_gbnf = GrammarSpec {
+            kind: GrammarKind::Lark,
+            payload: Some("root ::= \"\\U0001F600\" | \"x\"".into()),
+        };
+        let mut m5 = GrammarMatcher::from_spec(&factory, &unicode_gbnf)
+            .unwrap()
+            .unwrap();
+        let mask_u = m5.build_bitmask().unwrap();
+        assert!(mask_allows(&mask_u, 0xF0));
+        assert!(mask_allows(&mask_u, i32::from(b'x')));
+        assert!(!mask_allows(&mask_u, i32::from(b'z')));
     }
 }
