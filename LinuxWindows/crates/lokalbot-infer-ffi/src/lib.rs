@@ -178,7 +178,7 @@ pub unsafe extern "C" fn lb_infer_submit(
     }
     #[cfg(not(unix))]
     {
-        let _ = (infer_req, cb, user_data, emit_c_event);
+        let _ = (client_ref, infer_req, cb, user_data, emit_c_event);
         0
     }
 }
