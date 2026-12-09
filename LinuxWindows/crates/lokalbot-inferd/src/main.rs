@@ -40,11 +40,42 @@ struct Args {
     token: Option<String>,
 }
 
-fn default_hardware(ram_mib: u64) -> (HardwareProfile, MemoryPlatform) {
+fn default_hardware(
+    ram_mib: u64,
+    libllama: Option<&std::path::Path>,
+) -> (HardwareProfile, MemoryPlatform) {
     if cfg!(target_os = "macos") {
         (
             HardwareProfile::metal("Apple Silicon", ram_mib),
             MemoryPlatform::MacOsUnified,
+        )
+    } else if let Some(dir) = libllama.and_then(std::path::Path::parent)
+        && (dir.join("ggml-cuda.dll").is_file() || dir.join("libggml-cuda.so").is_file())
+    {
+        (
+            HardwareProfile {
+                compute: ComputeKind::Cuda,
+                device_name: "CUDA GPU".into(),
+                total_vram_mib: Some(ram_mib),
+                free_vram_mib: Some(ram_mib),
+                system_ram_mib: ram_mib,
+                is_weak_igpu: false,
+            },
+            MemoryPlatform::DiscreteGpu,
+        )
+    } else if let Some(dir) = libllama.and_then(std::path::Path::parent)
+        && (dir.join("ggml-vulkan.dll").is_file() || dir.join("libggml-vulkan.so").is_file())
+    {
+        (
+            HardwareProfile {
+                compute: ComputeKind::Vulkan,
+                device_name: "Vulkan GPU".into(),
+                total_vram_mib: Some(ram_mib),
+                free_vram_mib: Some(ram_mib),
+                system_ram_mib: ram_mib,
+                is_weak_igpu: false,
+            },
+            MemoryPlatform::DiscreteGpu,
         )
     } else {
         (
@@ -131,7 +162,7 @@ fn main() -> Result<()> {
     }
     let args = Args::parse();
     let ram_mib = args.ram_mib;
-    let (hardware, platform) = default_hardware(ram_mib);
+    let (hardware, platform) = default_hardware(ram_mib, args.libllama.as_deref());
     if let Some(lib_path) = args.libllama.clone() {
         let library = Arc::new(LibLlamaLibrary::load(&lib_path)?);
         let caps = library.capabilities().clone();

@@ -22,7 +22,9 @@ const GGML_TYPE_F16: c_int = 1;
 const GGML_TYPE_Q5_0: c_int = 6;
 const GGML_TYPE_Q8_0: c_int = 8;
 const LLAMA_FLASH_ATTN_TYPE_AUTO: c_int = -1;
+const LLAMA_FLASH_ATTN_TYPE_DISABLED: c_int = 0;
 const LLAMA_FLASH_ATTN_TYPE_ENABLED: c_int = 1;
+const MAX_DECODE_OUTPUT_ROWS: u32 = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -198,6 +200,7 @@ pub struct LibLlamaLibrary {
     path: PathBuf,
     library: Library,
     _ggml_library: Option<Library>,
+    has_vulkan_backend: bool,
     capabilities: LibLlamaCapabilities,
     fn_tokenize: FnTokenize,
     fn_decode: FnDecode,
@@ -253,6 +256,14 @@ impl LibLlamaLibrary {
                 }
             }
         }
+
+        let has_vulkan_backend = path.parent().is_some_and(|dir| {
+            let has_vulkan =
+                dir.join("ggml-vulkan.dll").is_file() || dir.join("libggml-vulkan.so").is_file();
+            let has_cuda =
+                dir.join("ggml-cuda.dll").is_file() || dir.join("libggml-cuda.so").is_file();
+            has_vulkan && !has_cuda
+        });
 
         let library = unsafe { Library::new(path) }
             .with_context(|| format!("failed to load libllama from {}", path.display()))?;
@@ -318,6 +329,7 @@ impl LibLlamaLibrary {
             path: path.to_path_buf(),
             library,
             _ggml_library: ggml_library,
+            has_vulkan_backend,
             capabilities,
             fn_tokenize,
             fn_decode,
@@ -339,6 +351,10 @@ impl LibLlamaLibrary {
 
     pub fn capabilities(&self) -> &LibLlamaCapabilities {
         &self.capabilities
+    }
+
+    pub fn has_vulkan_backend(&self) -> bool {
+        self.has_vulkan_backend
     }
 
     pub fn init_backend(&self) -> Result<()> {
@@ -680,6 +696,11 @@ impl GgmlExecutor for LibLlamaExecutor {
         cparams.n_ctx = spec.context_tokens.max(512);
         cparams.n_batch = if is_embedder { cparams.n_ctx } else { 2_048 };
         cparams.n_ubatch = cparams.n_batch;
+        cparams.n_outputs_max = if is_embedder {
+            cparams.n_batch
+        } else {
+            MAX_DECODE_OUTPUT_ROWS
+        };
         cparams.n_seq_max = if is_embedder {
             if cparams.n_batch.is_multiple_of(4) {
                 4
@@ -697,6 +718,8 @@ impl GgmlExecutor for LibLlamaExecutor {
         cparams.type_v = type_v;
         cparams.flash_attn_type = if spec.kv_quant != KvQuant::Fp16 {
             LLAMA_FLASH_ATTN_TYPE_ENABLED
+        } else if spec.role == Role::Autocomplete && self.library.has_vulkan_backend() {
+            LLAMA_FLASH_ATTN_TYPE_DISABLED
         } else {
             LLAMA_FLASH_ATTN_TYPE_AUTO
         };
