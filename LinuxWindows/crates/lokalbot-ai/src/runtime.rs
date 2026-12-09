@@ -17,6 +17,7 @@ use crate::error::{AiError, check_cancelled};
 use crate::process;
 
 mod cuda;
+pub mod inferd;
 
 pub const LLAMA_BUILD: &str = "b12977";
 pub const MAIN_MAX_CONCURRENT_REQUESTS: usize = 2;
@@ -1757,9 +1758,19 @@ impl ServerInner {
                 total_vram_mib,
             ));
         }
-        if let Some(running) =
-            self.reclaim(model_id, model_path, binary, context, &extra_args, backend)?
-        {
+        let expected_binary = if self.role == Role::Main && inferd::unified_enabled() {
+            inferd::find_inferd_binary(paths).unwrap_or_else(|| binary.to_path_buf())
+        } else {
+            binary.to_path_buf()
+        };
+        if let Some(running) = self.reclaim(
+            model_id,
+            model_path,
+            &expected_binary,
+            context,
+            &extra_args,
+            backend,
+        )? {
             return Ok(running);
         }
         if std::net::TcpListener::bind(("127.0.0.1", self.port)).is_err() {
@@ -1770,37 +1781,60 @@ impl ServerInner {
             .into());
         }
         let token = new_token();
-        let mut args: Vec<String> = vec![
-            "-m".into(),
-            model_path.to_string_lossy().into_owned(),
-            "--host".into(),
-            "127.0.0.1".into(),
-            "--port".into(),
-            self.port.to_string(),
-            "-c".into(),
-            context.to_string(),
-            "-ngl".into(),
-            "99".into(),
-        ];
-        if record.flags.iter().any(|f| f == "--jinja") || record.flags.is_empty() {
-            args.push("--jinja".into());
-        }
-        if record.flags.iter().any(|f| f == "--no-ui") {
-            args.push("--no-ui".into());
-        } else if record.flags.iter().any(|f| f == "--no-webui") {
-            args.push("--no-webui".into());
-        }
-        args.extend(["--api-key".into(), token.clone()]);
-        args.extend(extra_args.iter().cloned());
-
-        let mut command = server_command(binary);
+        let unified_plan = if self.role == Role::Main {
+            inferd::main_server_launch_plan(
+                paths, binary, model_id, model_path, self.port, context, &token,
+            )
+        } else {
+            None
+        };
+        let (launched_binary, mut command) = if let Some(plan) = unified_plan {
+            let mut cmd = Command::new(&plan.binary);
+            cmd.current_dir(&plan.lib_dir);
+            let extra = if cuda::is_runtime_dir(&plan.lib_dir) {
+                cuda::library_dirs()
+            } else {
+                Vec::new()
+            };
+            configure_library_path(&mut cmd, &plan.lib_dir, extra);
+            cmd.args(&plan.args);
+            (plan.binary, cmd)
+        } else {
+            let mut args: Vec<String> = vec![
+                "-m".into(),
+                model_path.to_string_lossy().into_owned(),
+                "--host".into(),
+                "127.0.0.1".into(),
+                "--port".into(),
+                self.port.to_string(),
+                "-c".into(),
+                context.to_string(),
+                "-ngl".into(),
+                "99".into(),
+            ];
+            if record.flags.iter().any(|f| f == "--jinja") || record.flags.is_empty() {
+                args.push("--jinja".into());
+            }
+            if record.flags.iter().any(|f| f == "--no-ui") {
+                args.push("--no-ui".into());
+            } else if record.flags.iter().any(|f| f == "--no-webui") {
+                args.push("--no-webui".into());
+            }
+            args.extend(["--api-key".into(), token.clone()]);
+            args.extend(extra_args.iter().cloned());
+            let mut cmd = server_command(binary);
+            cmd.args(&args);
+            (binary.to_path_buf(), cmd)
+        };
         command
-            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut child = process::spawn_tied(command).map_err(|err| {
-            AiError::ServerStart(format!("could not run {}: {err}", binary.display()))
+            AiError::ServerStart(format!(
+                "could not run {}: {err}",
+                launched_binary.display()
+            ))
         })?;
         let pid = child.id();
         let tail = Arc::new(Mutex::new(OutputTail::default()));
@@ -1826,7 +1860,7 @@ impl ServerInner {
             &ServerMarker {
                 pid,
                 port: self.port,
-                binary_path: binary.to_string_lossy().into_owned(),
+                binary_path: launched_binary.to_string_lossy().into_owned(),
                 model_path: model_path.to_string_lossy().into_owned(),
                 context_tokens: context,
                 extra_args: extra_args.clone(),
@@ -1836,7 +1870,12 @@ impl ServerInner {
             },
         );
         log::info!(
-            "llama-server {} starting pid={pid} port={} model={} backend={}",
+            "{} {} starting pid={pid} port={} model={} backend={}",
+            if launched_binary == binary {
+                "llama-server"
+            } else {
+                "lokalbot-inferd"
+            },
             self.role.label(),
             self.port,
             model_path
@@ -1919,7 +1958,7 @@ impl ServerInner {
                     borrowed: false,
                     model_path: model_path.to_path_buf(),
                     model_id: model_id.to_string(),
-                    binary: binary.to_path_buf(),
+                    binary: launched_binary,
                     token,
                     tail,
                     backend,

@@ -163,6 +163,9 @@ jobs:
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
 
+      - name: Build lokalbot-infer
+        uses: ./.github/actions/lokalbot-infer
+
       - name: Generate project
         run: xcodegen generate
 

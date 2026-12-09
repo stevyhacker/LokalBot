@@ -1,0 +1,28 @@
+name: Build lokalbot-infer
+description: Install the pinned Rust toolchain and build Vendor/lokalbot-infer.
+runs:
+  using: composite
+  steps:
+    - name: Install rustup
+      shell: bash
+      run: |
+        if ! command -v rustup >/dev/null; then
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        fi
+
+    - name: Cache Rust build
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          LinuxWindows/target
+        key: lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-infer-proto/**', 'LinuxWindows/crates/lokalbot-infer-ipc/**', 'LinuxWindows/crates/lokalbot-infer-ffi/**', 'Scripts/build/build-infer-xcframework.sh') }}
+        restore-keys: |
+          lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Build the Swift package
+      shell: bash
+      run: bash Scripts/build/build-infer-xcframework.sh

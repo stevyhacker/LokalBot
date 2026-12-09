@@ -201,6 +201,10 @@ jobs:
         if: steps.prepared.outputs.reused != 'true'
         uses: ./.github/actions/lokalbot-sync
 
+      - name: Build lokalbot-infer
+        if: steps.prepared.outputs.reused != 'true'
+        uses: ./.github/actions/lokalbot-infer
+
       - name: Generate project
         if: steps.prepared.outputs.reused != 'true'
         run: xcodegen generate

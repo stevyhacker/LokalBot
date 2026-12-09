@@ -1,0 +1,18 @@
+[package]
+name = "lokalbot-infer-core"
+description = "Unified inference control plane: priority and decode-debt scheduler, elastic 3-tier memory arena, CoW prefix anchors, grammar cache, thinking FSM, and draft controller."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lokalbot-infer-proto.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+parking_lot.workspace = true

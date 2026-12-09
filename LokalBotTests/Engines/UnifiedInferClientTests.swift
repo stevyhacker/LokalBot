@@ -1,0 +1,275 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import LokalBot
+
+final class UnifiedInferClientTests: XCTestCase {
+    func testLegacySwitchAlwaysOverridesUnifiedOptIn() {
+        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [:]))
+        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "0"]))
+        XCTAssertTrue(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "1"]))
+        XCTAssertTrue(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "true"]))
+        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [
+            "LOKALBOT_INFER_LEGACY": "1",
+            "LOKALBOT_INFER_UNIFIED": "1",
+        ]))
+        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [
+            "LOKALBOT_INFER_LEGACY": "true",
+            "LOKALBOT_INFER_UNIFIED": "on",
+        ]))
+    }
+
+    func testLaunchPlanRequiresUnifiedOptInMainRoleAndExecutables() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unified-plan-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let llamaBin = dir.appendingPathComponent("llama-server")
+        let libllama = dir.appendingPathComponent("libllama.dylib")
+        let inferdBin = dir.appendingPathComponent("lokalbot-inferd")
+        let modelURL = dir.appendingPathComponent("Qwen3.5-4B-Q4_K_M.gguf")
+        for file in [llamaBin, libllama, inferdBin, modelURL] {
+            try Data("#!/bin/sh\n".utf8).write(to: file)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: inferdBin.path)
+
+        XCTAssertNil(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: modelURL,
+            projectorURL: nil,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationToken: "tok",
+            environment: ["LOKALBOT_INFERD_PATH": inferdBin.path],
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+
+        XCTAssertNil(UnifiedInferMode.launchPlan(
+            role: .embedder,
+            llamaServerBinary: llamaBin,
+            modelURL: modelURL,
+            projectorURL: nil,
+            port: 17_873,
+            contextTokens: 2_048,
+            authenticationToken: "tok",
+            environment: [
+                "LOKALBOT_INFER_UNIFIED": "1",
+                "LOKALBOT_INFERD_PATH": inferdBin.path,
+            ],
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+
+        let plan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: modelURL,
+            projectorURL: nil,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationToken: "tok-secret",
+            environment: [
+                "LOKALBOT_INFER_UNIFIED": "1",
+                "LOKALBOT_INFERD_PATH": inferdBin.path,
+            ],
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertEqual(plan.executableURL, inferdBin)
+        XCTAssertTrue(plan.arguments.contains("--http-port"))
+        XCTAssertTrue(plan.arguments.contains("17872"))
+        XCTAssertTrue(plan.arguments.contains("--model-id"))
+        XCTAssertTrue(plan.arguments.contains("Qwen3.5-4B-Q4_K_M.gguf"))
+        XCTAssertTrue(plan.arguments.contains("--token"))
+        XCTAssertTrue(plan.arguments.contains("tok-secret"))
+        XCTAssertEqual(plan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)
+    }
+
+    func testDaemonMarkerDecodesCamelCaseJSONAndBuildsLoopbackURL() throws {
+        let json = """
+        {
+          "pid": 4242,
+          "ownerPid": 1001,
+          "abiVersion": 1,
+          "backendId": "lokalbot-infer-ggml",
+          "socketPath": "/tmp/lokalbot-inferd.sock",
+          "httpPort": 17872,
+          "authenticationToken": "secret-token"
+        }
+        """
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unified-marker-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let markerURL = tempDir.appendingPathComponent("lokalbot-inferd.pid.json")
+        try Data(json.utf8).write(to: markerURL)
+
+        let marker = try UnifiedDaemonMarker.load(from: markerURL)
+        XCTAssertEqual(marker.pid, 4242)
+        XCTAssertEqual(marker.ownerPid, 1001)
+        XCTAssertEqual(marker.abiVersion, 1)
+        XCTAssertEqual(marker.backendId, "lokalbot-infer-ggml")
+        XCTAssertEqual(marker.httpBaseURL?.absoluteString, "http://127.0.0.1:17872/v1")
+    }
+
+    func testFFIRejectsMissingSocketAndStreamsOverUnixDomainSocket() throws {
+        let missingPath = "/tmp/lokalbot-missing-\(UUID().uuidString).sock"
+        XCTAssertThrowsError(try UnifiedInferClient(socketPath: missingPath, bearerToken: "tok")) { error in
+            XCTAssertEqual(error as? UnifiedInferError, .connectionFailed(missingPath))
+        }
+
+        let socketPath = "/tmp/lb-ffi-\(UUID().uuidString.prefix(8)).sock"
+        defer { Darwin.unlink(socketPath) }
+
+        let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(serverFD, 0)
+        defer { Darwin.close(serverFD) }
+
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(socketPath.utf8CString)
+        withUnsafeMutableBytes(of: &addr.sun_path) { rawBuf in
+            for (idx, byte) in pathBytes.enumerated() where idx < rawBuf.count {
+                rawBuf[idx] = UInt8(bitPattern: byte)
+            }
+        }
+        let bindResult = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.bind(serverFD, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        XCTAssertEqual(bindResult, 0)
+        XCTAssertEqual(Darwin.listen(serverFD, 4), 0)
+
+        let expectedToken = "test-bearer-token-64"
+        let serverDone = expectation(description: "mock unix ipc server finished")
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { serverDone.fulfill() }
+            let clientFD = Darwin.accept(serverFD, nil, nil)
+            guard clientFD >= 0 else { return }
+            defer { Darwin.close(clientFD) }
+
+            guard let hello = Self.readFrame(fd: clientFD),
+                  hello["op"] as? String == "hello",
+                  hello["bearer_token"] as? String == expectedToken else { return }
+            Self.writeFrame(fd: clientFD, object: [
+                "op": "ready",
+                "abi_version": 1,
+                "daemon_pid": 9999,
+                "backend_id": "lokalbot-infer-ggml",
+            ])
+
+            while let frame = Self.readFrame(fd: clientFD) {
+                let op = frame["op"] as? String ?? ""
+                if op == "submit" {
+                    let reqID = (frame["request_id"] as? NSNumber)?.uint64Value ?? 1
+                    Self.writeFrame(fd: clientFD, object: [
+                        "op": "event",
+                        "request_id": reqID,
+                        "kind": "thinking_delta",
+                        "text": "check",
+                    ])
+                    Self.writeFrame(fd: clientFD, object: [
+                        "op": "event",
+                        "request_id": reqID,
+                        "kind": "answer_delta",
+                        "text": "{\"ok\":true}",
+                    ])
+                    Self.writeFrame(fd: clientFD, object: [
+                        "op": "event",
+                        "request_id": reqID,
+                        "kind": "done",
+                        "stats": [
+                            "first_word_confidence": 0.94,
+                            "prompt_tokens": 42,
+                            "cached_tokens": 30,
+                            "generated_tokens": 5,
+                            "draft_accepted": 2,
+                            "draft_proposed": 2,
+                            "ttft_ms": 18.5,
+                            "decode_tps": 95.0,
+                        ],
+                    ])
+                } else if op == "residency_query" {
+                    Self.writeFrame(fd: clientFD, object: [
+                        "op": "residency",
+                        "total_budget_bytes": 16_000_000_000,
+                        "used_bytes": 4_000_000_000,
+                        "borrowed_media_bytes": 0,
+                        "active_slots": 1,
+                        "residents": [],
+                    ])
+                    break
+                }
+            }
+        }
+
+        let client = try UnifiedInferClient(socketPath: socketPath, bearerToken: expectedToken)
+        var seenKinds: [UnifiedInferEventKind] = []
+        let completion = try client.submit(
+            UnifiedInferRequest(
+                role: .think,
+                priority: .interactive,
+                modelPath: "/models/qwen4-35b-a3b.gguf",
+                prompt: "Return JSON",
+                sharedPrefixKey: "meeting-1",
+                sharedPrefixBytes: 11,
+                grammar: .jsonSchema("{\"type\":\"object\"}"),
+                maxAnswerTokens: 64,
+                maxThinkingTokens: 0
+            )
+        ) { event in
+            seenKinds.append(event.kind)
+            return true
+        }
+
+        XCTAssertEqual(completion.requestID, 1)
+        XCTAssertEqual(completion.thinking, "check")
+        XCTAssertEqual(completion.answer, "{\"ok\":true}")
+        XCTAssertEqual(completion.stats.cachedTokens, 30)
+        XCTAssertEqual(completion.stats.promptTokens, 42)
+        XCTAssertEqual(completion.stats.firstWordConfidence, 0.94, accuracy: 0.001)
+        XCTAssertEqual(seenKinds, [.thinkingDelta, .answerDelta, .done])
+
+        let snapshot = try client.residencySnapshotJSON()
+        XCTAssertTrue(snapshot.contains("16000000000"))
+
+        wait(for: [serverDone], timeout: 5.0)
+    }
+
+    private static func readExact(fd: Int32, count: Int) -> Data? {
+        var buffer = Data(count: count)
+        var offset = 0
+        while offset < count {
+            let received = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress!.advanced(by: offset), count - offset)
+            }
+            if received <= 0 { return nil }
+            offset += received
+        }
+        return buffer
+    }
+
+    private static func readFrame(fd: Int32) -> [String: Any]? {
+        guard let header = readExact(fd: fd, count: 4) else { return nil }
+        let len = header.withUnsafeBytes { $0.load(as: UInt32.self).littleEndian }
+        guard len > 0, let payload = readExact(fd: fd, count: Int(len)) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+    }
+
+    private static func writeFrame(fd: Int32, object: [String: Any]) {
+        guard let payload = try? JSONSerialization.data(withJSONObject: object) else { return }
+        var len = UInt32(payload.count).littleEndian
+        var framed = Data(bytes: &len, count: 4)
+        framed.append(payload)
+        var offset = 0
+        while offset < framed.count {
+            let written = framed.withUnsafeBytes { raw in
+                Darwin.write(fd, raw.baseAddress!.advanced(by: offset), framed.count - offset)
+            }
+            if written <= 0 { return }
+            offset += written
+        }
+    }
+}

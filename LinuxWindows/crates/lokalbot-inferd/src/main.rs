@@ -1,0 +1,133 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use anyhow::Result;
+use clap::Parser;
+use lokalbot_infer_core::{MemoryPlatform, ModelLoadSpec, RuntimeMode};
+use lokalbot_infer_ggml::{
+    ComputeKind, GgmlBackend, HardwareProfile, InMemoryGgmlExecutor, LibLlamaExecutor,
+    LibLlamaLibrary,
+};
+use lokalbot_infer_proto::{KvQuant, Role, SpecMode};
+use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
+
+#[derive(Parser, Debug)]
+#[command(name = "lokalbot-inferd")]
+struct Args {
+    #[arg(long)]
+    socket: PathBuf,
+    #[arg(long)]
+    marker: PathBuf,
+    #[arg(long)]
+    http_port: Option<u16>,
+    #[arg(long, default_value_t = 0)]
+    owner_pid: u32,
+    #[arg(long)]
+    libllama: Option<PathBuf>,
+    #[arg(long)]
+    model: Option<PathBuf>,
+    #[arg(long, default_value = "default")]
+    model_id: String,
+    #[arg(long, default_value_t = 4_096)]
+    context_tokens: u32,
+    #[arg(long, default_value_t = 16_384)]
+    ram_mib: u64,
+    #[arg(long)]
+    token: Option<String>,
+}
+
+fn default_hardware(ram_mib: u64) -> (HardwareProfile, MemoryPlatform) {
+    if cfg!(target_os = "macos") {
+        (
+            HardwareProfile::metal("Apple Silicon", ram_mib),
+            MemoryPlatform::MacOsUnified,
+        )
+    } else {
+        (
+            HardwareProfile {
+                compute: ComputeKind::Cpu,
+                device_name: "CPU".into(),
+                total_vram_mib: None,
+                free_vram_mib: None,
+                system_ram_mib: ram_mib,
+                is_weak_igpu: false,
+            },
+            MemoryPlatform::CpuOnly,
+        )
+    }
+}
+
+fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
+    args: Args,
+    backend: B,
+    platform: MemoryPlatform,
+    ram_mib: u64,
+) -> Result<()> {
+    let engine = Arc::new(UnifiedEngine::new(
+        backend,
+        platform,
+        ram_mib.saturating_mul(1_048_576),
+    ));
+    if let Some(model_path) = &args.model {
+        engine.preload_model(&ModelLoadSpec {
+            model_id: args.model_id.clone(),
+            model_path: model_path.clone(),
+            projector_path: None,
+            role: Role::Think,
+            context_tokens: args.context_tokens,
+            kv_quant: KvQuant::Q8_0,
+            spec_mode: SpecMode::Disabled,
+            moe_cache_bytes: None,
+        })?;
+    }
+    let shutdown = engine.shutdown_flag();
+    let mut daemon = RunningDaemon::start(
+        DaemonConfig {
+            socket_path: args.socket,
+            marker_path: args.marker,
+            http_port: args.http_port,
+            owner_pid: args.owner_pid,
+            authentication_token: args.token,
+        },
+        shutdown,
+        engine,
+    )?;
+    log::info!(
+        "lokalbot-inferd ready pid={} http_port={:?}",
+        std::process::id(),
+        daemon.http_port()
+    );
+    while !daemon.is_shutdown() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    daemon.stop();
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    env_logger::init();
+    if RuntimeMode::from_env().is_legacy() {
+        log::info!("LOKALBOT_INFER_LEGACY is set; exiting unified daemon");
+        return Ok(());
+    }
+    let args = Args::parse();
+    let ram_mib = args.ram_mib;
+    let (hardware, platform) = default_hardware(ram_mib);
+    if let Some(lib_path) = args.libllama.clone() {
+        let library = Arc::new(LibLlamaLibrary::load(&lib_path)?);
+        let caps = library.capabilities().clone();
+        log::info!(
+            "loaded libllama gpu_offload={} max_devices={} symbols={}",
+            caps.supports_gpu_offload,
+            caps.max_devices,
+            caps.core_symbols_resolved
+        );
+        let backend = GgmlBackend::new(hardware, LibLlamaExecutor::new(library));
+        run_with_engine(args, backend, platform, ram_mib)
+    } else {
+        let backend = GgmlBackend::new(hardware, InMemoryGgmlExecutor::default());
+        run_with_engine(args, backend, platform, ram_mib)
+    }
+}

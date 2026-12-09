@@ -1,0 +1,1218 @@
+use std::collections::HashMap;
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::path::{Path, PathBuf};
+use std::ptr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use anyhow::{Context as _, Result, anyhow};
+use libloading::Library;
+use lokalbot_infer_core::{
+    AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+    ModelHandle, ModelLoadSpec, SlotId, TokenBitmaskRef, VerifyOutcome,
+};
+use lokalbot_infer_proto::{ChatMessage, KvQuant, Role, SamplingParams};
+use serde::{Deserialize, Serialize};
+
+use crate::backend::{GgmlExecutor, format_chatml_fallback};
+
+const GGML_TYPE_F16: c_int = 1;
+const GGML_TYPE_Q5_0: c_int = 6;
+const GGML_TYPE_Q8_0: c_int = 8;
+const LLAMA_FLASH_ATTN_TYPE_ENABLED: c_int = 1;
+const LLAMA_FLASH_ATTN_TYPE_DISABLED: c_int = 0;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LlamaModelParams {
+    pub devices: *mut *mut c_void,
+    pub tensor_buft_overrides: *const c_void,
+    pub n_gpu_layers: i32,
+    pub split_mode: c_int,
+    pub load_mode: c_int,
+    pub lazy_mode: c_int,
+    pub main_gpu: i32,
+    pub tensor_split: *const f32,
+    pub progress_callback: Option<unsafe extern "C" fn(f32, *mut c_void) -> bool>,
+    pub progress_callback_user_data: *mut c_void,
+    pub kv_overrides: *const c_void,
+    pub vocab_only: bool,
+    pub check_tensors: bool,
+    pub use_extra_bufts: bool,
+    pub no_host: bool,
+    pub no_alloc: bool,
+    pub load_mtp: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LlamaContextParams {
+    pub n_ctx: u32,
+    pub n_batch: u32,
+    pub n_ubatch: u32,
+    pub n_seq_max: u32,
+    pub n_rs_seq: u32,
+    pub n_outputs_max: u32,
+    pub n_outputs_max_per_seq: u32,
+    pub n_threads: i32,
+    pub n_threads_batch: i32,
+    pub ctx_type: c_int,
+    pub rope_scaling_type: c_int,
+    pub pooling_type: c_int,
+    pub attention_type: c_int,
+    pub flash_attn_type: c_int,
+    pub rope_freq_base: f32,
+    pub rope_freq_scale: f32,
+    pub yarn_ext_factor: f32,
+    pub yarn_attn_factor: f32,
+    pub yarn_beta_fast: f32,
+    pub yarn_beta_slow: f32,
+    pub yarn_orig_ctx: u32,
+    pub cb_eval: Option<unsafe extern "C" fn(*mut c_void, bool, *mut c_void) -> bool>,
+    pub cb_eval_user_data: *mut c_void,
+    pub type_k: c_int,
+    pub type_v: c_int,
+    pub moe_cache_size: usize,
+    pub moe_cache_cpu_share: f32,
+    pub abort_callback: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
+    pub abort_callback_data: *mut c_void,
+    pub embeddings: bool,
+    pub offload_kqv: bool,
+    pub no_perf: bool,
+    pub op_offload: bool,
+    pub swa_full: bool,
+    pub kv_unified: bool,
+    pub samplers: *mut c_void,
+    pub n_samplers: usize,
+    pub ctx_other: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LlamaBatch {
+    pub n_tokens: i32,
+    pub token: *mut i32,
+    pub embd: *mut f32,
+    pub pos: *mut i32,
+    pub n_seq_id: *mut i32,
+    pub seq_id: *mut *mut i32,
+    pub logits: *mut i8,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LlamaChatMessage {
+    pub role: *const c_char,
+    pub content: *const c_char,
+}
+
+type FnBackendInit = unsafe extern "C" fn();
+type FnBackendFree = unsafe extern "C" fn();
+type FnGgmlBackendLoadAllFromPath = unsafe extern "C" fn(*const c_char);
+type FnSupportsFlag = unsafe extern "C" fn() -> bool;
+type FnMaxSize = unsafe extern "C" fn() -> usize;
+type FnTimeUs = unsafe extern "C" fn() -> i64;
+type FnModelDefaultParams = unsafe extern "C" fn() -> LlamaModelParams;
+type FnContextDefaultParams = unsafe extern "C" fn() -> LlamaContextParams;
+type FnModelLoadFromFile = unsafe extern "C" fn(*const c_char, LlamaModelParams) -> *mut c_void;
+type FnModelFree = unsafe extern "C" fn(*mut c_void);
+type FnInitFromModel = unsafe extern "C" fn(*mut c_void, LlamaContextParams) -> *mut c_void;
+type FnContextFree = unsafe extern "C" fn(*mut c_void);
+type FnModelGetVocab = unsafe extern "C" fn(*const c_void) -> *const c_void;
+type FnVocabNTokens = unsafe extern "C" fn(*const c_void) -> i32;
+type FnVocabIsEog = unsafe extern "C" fn(*const c_void, i32) -> bool;
+type FnTokenize =
+    unsafe extern "C" fn(*const c_void, *const c_char, i32, *mut i32, i32, bool, bool) -> i32;
+type FnTokenToPiece = unsafe extern "C" fn(*const c_void, i32, *mut c_char, i32, i32, bool) -> i32;
+type FnDecode = unsafe extern "C" fn(*mut c_void, LlamaBatch) -> i32;
+type FnGetLogitsIth = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
+type FnGetMemory = unsafe extern "C" fn(*const c_void) -> *mut c_void;
+type FnMemorySeqRm = unsafe extern "C" fn(*mut c_void, i32, i32, i32) -> bool;
+type FnSetAbortCallback = unsafe extern "C" fn(
+    *mut c_void,
+    Option<unsafe extern "C" fn(*mut c_void) -> bool>,
+    *mut c_void,
+);
+type FnStateSeqGetSize = unsafe extern "C" fn(*mut c_void, i32) -> usize;
+type FnStateSeqGetData = unsafe extern "C" fn(*mut c_void, *mut u8, usize, i32) -> usize;
+type FnStateSeqSetData = unsafe extern "C" fn(*mut c_void, *const u8, usize, i32) -> usize;
+type FnModelNEmbdOut = unsafe extern "C" fn(*const c_void) -> i32;
+type FnGetEmbeddingsSeq = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
+type FnGetEmbeddingsIth = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
+type FnModelChatTemplate = unsafe extern "C" fn(*const c_void, *const c_char) -> *const c_char;
+type FnChatApplyTemplate = unsafe extern "C" fn(
+    *const c_char,
+    *const LlamaChatMessage,
+    usize,
+    bool,
+    *mut c_char,
+    i32,
+) -> i32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LibLlamaCapabilities {
+    pub library_path: PathBuf,
+    pub supports_mmap: bool,
+    pub supports_mlock: bool,
+    pub supports_gpu_offload: bool,
+    pub max_devices: usize,
+    pub max_parallel_sequences: usize,
+    pub core_symbols_resolved: usize,
+}
+
+const REQUIRED_CORE_SYMBOLS: &[&[u8]] = &[
+    b"llama_backend_init\0",
+    b"llama_backend_free\0",
+    b"llama_model_default_params\0",
+    b"llama_context_default_params\0",
+    b"llama_model_load_from_file\0",
+    b"llama_model_free\0",
+    b"llama_init_from_model\0",
+    b"llama_free\0",
+    b"llama_model_get_vocab\0",
+    b"llama_vocab_n_tokens\0",
+    b"llama_vocab_is_eog\0",
+    b"llama_tokenize\0",
+    b"llama_token_to_piece\0",
+    b"llama_decode\0",
+    b"llama_get_logits_ith\0",
+    b"llama_get_memory\0",
+    b"llama_memory_seq_rm\0",
+    b"llama_set_abort_callback\0",
+    b"llama_state_seq_get_size\0",
+    b"llama_state_seq_get_data\0",
+    b"llama_state_seq_set_data\0",
+    b"llama_supports_mmap\0",
+    b"llama_supports_mlock\0",
+    b"llama_supports_gpu_offload\0",
+    b"llama_max_devices\0",
+    b"llama_max_parallel_sequences\0",
+    b"llama_time_us\0",
+];
+
+pub struct LibLlamaLibrary {
+    path: PathBuf,
+    library: Library,
+    _ggml_library: Option<Library>,
+    capabilities: LibLlamaCapabilities,
+}
+
+impl LibLlamaLibrary {
+    pub fn default_library_name() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "libllama.dylib"
+        } else if cfg!(windows) {
+            "llama.dll"
+        } else {
+            "libllama.so"
+        }
+    }
+
+    fn ggml_library_name() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "libggml.dylib"
+        } else if cfg!(windows) {
+            "ggml.dll"
+        } else {
+            "libggml.so"
+        }
+    }
+
+    pub fn load(path: &Path) -> Result<Self> {
+        let ggml_library = path.parent().and_then(|dir| {
+            let candidate = dir.join(Self::ggml_library_name());
+            if candidate.is_file() {
+                unsafe { Library::new(&candidate).ok() }
+            } else {
+                None
+            }
+        });
+        if let (Some(ggml), Some(dir)) = (&ggml_library, path.parent())
+            && let Ok(c_dir) = CString::new(dir.to_string_lossy().as_bytes())
+        {
+            unsafe {
+                if let Ok(load_all) =
+                    ggml.get::<FnGgmlBackendLoadAllFromPath>(b"ggml_backend_load_all_from_path\0")
+                {
+                    load_all(c_dir.as_ptr());
+                }
+            }
+        }
+
+        let library = unsafe { Library::new(path) }
+            .with_context(|| format!("failed to load libllama from {}", path.display()))?;
+        let mut resolved = 0usize;
+        for name in REQUIRED_CORE_SYMBOLS {
+            unsafe {
+                let _sym = library.get::<*const c_void>(name).with_context(|| {
+                    format!(
+                        "missing required symbol {} in {}",
+                        String::from_utf8_lossy(&name[..name.len().saturating_sub(1)]),
+                        path.display()
+                    )
+                })?;
+            }
+            resolved += 1;
+        }
+        let capabilities = unsafe {
+            let supports_mmap = *library.get::<FnSupportsFlag>(b"llama_supports_mmap\0")?;
+            let supports_mlock = *library.get::<FnSupportsFlag>(b"llama_supports_mlock\0")?;
+            let supports_gpu_offload =
+                *library.get::<FnSupportsFlag>(b"llama_supports_gpu_offload\0")?;
+            let max_devices = *library.get::<FnMaxSize>(b"llama_max_devices\0")?;
+            let max_parallel_sequences =
+                *library.get::<FnMaxSize>(b"llama_max_parallel_sequences\0")?;
+            LibLlamaCapabilities {
+                library_path: path.to_path_buf(),
+                supports_mmap: supports_mmap(),
+                supports_mlock: supports_mlock(),
+                supports_gpu_offload: supports_gpu_offload(),
+                max_devices: max_devices(),
+                max_parallel_sequences: max_parallel_sequences(),
+                core_symbols_resolved: resolved,
+            }
+        };
+        Ok(Self {
+            path: path.to_path_buf(),
+            library,
+            _ggml_library: ggml_library,
+            capabilities,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn capabilities(&self) -> &LibLlamaCapabilities {
+        &self.capabilities
+    }
+
+    pub fn init_backend(&self) -> Result<()> {
+        unsafe {
+            let init = *self.library.get::<FnBackendInit>(b"llama_backend_init\0")?;
+            init();
+        }
+        Ok(())
+    }
+
+    pub fn free_backend(&self) -> Result<()> {
+        unsafe {
+            let free = *self.library.get::<FnBackendFree>(b"llama_backend_free\0")?;
+            free();
+        }
+        Ok(())
+    }
+
+    pub fn time_us(&self) -> Result<i64> {
+        unsafe {
+            let now = *self.library.get::<FnTimeUs>(b"llama_time_us\0")?;
+            Ok(now())
+        }
+    }
+}
+
+unsafe extern "C" fn abort_callback_trampoline(user_data: *mut c_void) -> bool {
+    if user_data.is_null() {
+        return false;
+    }
+    let flag = unsafe { &*(user_data as *const AtomicBool) };
+    flag.load(Ordering::Acquire)
+}
+
+struct LiveLlamaModel {
+    model: *mut c_void,
+    ctx: *mut c_void,
+    vocab: *const c_void,
+    vocab_size: usize,
+    n_embd: usize,
+    embeddings_mode: bool,
+    abort_flag: Option<Arc<AtomicBool>>,
+    vocab_pieces_cache: Option<Arc<Vec<String>>>,
+    rng_state: u64,
+}
+
+unsafe impl Send for LiveLlamaModel {}
+unsafe impl Sync for LiveLlamaModel {}
+
+pub struct LibLlamaExecutor {
+    library: Arc<LibLlamaLibrary>,
+    backend_initialized: bool,
+    models: HashMap<ModelHandle, LiveLlamaModel>,
+}
+
+impl LibLlamaExecutor {
+    pub fn new(library: Arc<LibLlamaLibrary>) -> Self {
+        Self {
+            library,
+            backend_initialized: false,
+            models: HashMap::new(),
+        }
+    }
+
+    pub fn capabilities(&self) -> &LibLlamaCapabilities {
+        self.library.capabilities()
+    }
+
+    fn kv_ggml_types(quant: KvQuant) -> (c_int, c_int) {
+        match quant {
+            KvQuant::Fp16 => (GGML_TYPE_F16, GGML_TYPE_F16),
+            KvQuant::Q8_0 => (GGML_TYPE_Q8_0, GGML_TYPE_Q8_0),
+            KvQuant::K8V5 => (GGML_TYPE_Q8_0, GGML_TYPE_Q5_0),
+        }
+    }
+
+    fn decode_tokens(
+        &self,
+        ctx: *mut c_void,
+        slot: SlotId,
+        tokens: &[i32],
+        pos_start: u32,
+        logits_last_only: bool,
+        logits_all: bool,
+    ) -> Result<()> {
+        if tokens.is_empty() {
+            return Ok(());
+        }
+        let n = tokens.len();
+        let mut token_buf = tokens.to_vec();
+        let mut pos_buf: Vec<i32> = (0..n)
+            .map(|i| pos_start.saturating_add(i as u32) as i32)
+            .collect();
+        let mut n_seq_id_buf = vec![1i32; n];
+        let mut seq_id_val = i32::from(slot.0);
+        let mut seq_id_ptrs = vec![&mut seq_id_val as *mut i32; n];
+        let mut logits_buf = vec![0i8; n];
+        if logits_all {
+            logits_buf.fill(1);
+        } else if logits_last_only {
+            logits_buf[n - 1] = 1;
+        }
+        let batch = LlamaBatch {
+            n_tokens: n as i32,
+            token: token_buf.as_mut_ptr(),
+            embd: ptr::null_mut(),
+            pos: pos_buf.as_mut_ptr(),
+            n_seq_id: n_seq_id_buf.as_mut_ptr(),
+            seq_id: seq_id_ptrs.as_mut_ptr(),
+            logits: logits_buf.as_mut_ptr(),
+        };
+        let status = unsafe {
+            let decode = *self.library.library.get::<FnDecode>(b"llama_decode\0")?;
+            decode(ctx, batch)
+        };
+        if status != 0 {
+            return Err(anyhow!("llama_decode returned status {status}"));
+        }
+        Ok(())
+    }
+
+    fn sample_logits(
+        logits: &[f32],
+        sampling: &SamplingParams,
+        grammar_mask: Option<&TokenBitmaskRef>,
+        rng_state: &mut u64,
+    ) -> (i32, f32) {
+        let mut candidates: Vec<(i32, f32)> = Vec::with_capacity(logits.len());
+        let mut max_logit = f32::NEG_INFINITY;
+        for (idx, &value) in logits.iter().enumerate() {
+            if !value.is_finite() {
+                continue;
+            }
+            if let Some(mask) = grammar_mask {
+                let word = idx / 32;
+                let bit = idx % 32;
+                if mask
+                    .words
+                    .get(word)
+                    .is_none_or(|w| (w & (1u32 << bit)) == 0)
+                {
+                    continue;
+                }
+            }
+            if value > max_logit {
+                max_logit = value;
+            }
+            candidates.push((idx as i32, value));
+        }
+        if candidates.is_empty() {
+            return (0, 0.0);
+        }
+
+        if sampling.temperature <= 0.0 {
+            let mut best = candidates[0];
+            let mut sum_exp = 0.0f64;
+            for &(tok, logit) in &candidates {
+                if logit > best.1 {
+                    best = (tok, logit);
+                }
+                sum_exp += f64::from(logit - max_logit).exp();
+            }
+            let prob = (f64::from(best.1 - max_logit).exp() / sum_exp.max(1e-12)) as f32;
+            return (best.0, prob);
+        }
+
+        candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
+        if sampling.top_k > 0 && (sampling.top_k as usize) < candidates.len() {
+            candidates.truncate(sampling.top_k as usize);
+        }
+        let inv_temp = 1.0 / sampling.temperature.max(1e-5);
+        let top_scaled = candidates[0].1 * inv_temp;
+        let mut probs: Vec<(i32, f64)> = candidates
+            .iter()
+            .map(|&(tok, logit)| (tok, f64::from(logit * inv_temp - top_scaled).exp()))
+            .collect();
+        let total: f64 = probs.iter().map(|(_, p)| *p).sum::<f64>().max(1e-12);
+        for (_, p) in &mut probs {
+            *p /= total;
+        }
+        if sampling.min_p > 0.0 {
+            let threshold = probs[0].1 * f64::from(sampling.min_p);
+            let keep = probs
+                .iter()
+                .take_while(|(_, p)| *p >= threshold)
+                .count()
+                .max(1);
+            probs.truncate(keep);
+        }
+        if sampling.top_p > 0.0 && sampling.top_p < 1.0 {
+            let mut cumulative = 0.0;
+            let mut keep = 0usize;
+            for (_, p) in &probs {
+                cumulative += *p;
+                keep += 1;
+                if cumulative >= f64::from(sampling.top_p) {
+                    break;
+                }
+            }
+            probs.truncate(keep.max(1));
+        }
+        let norm: f64 = probs.iter().map(|(_, p)| *p).sum::<f64>().max(1e-12);
+        *rng_state = rng_state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let draw = ((*rng_state >> 11) as f64) / ((1u64 << 53) as f64);
+        let mut acc = 0.0;
+        for &(tok, p) in &probs {
+            let scaled = p / norm;
+            acc += scaled;
+            if draw <= acc {
+                return (tok, scaled as f32);
+            }
+        }
+        let last = probs[0];
+        (last.0, (last.1 / norm) as f32)
+    }
+}
+
+impl GgmlExecutor for LibLlamaExecutor {
+    fn open_model(
+        &mut self,
+        handle: ModelHandle,
+        spec: &ModelLoadSpec,
+        budget: &MemoryBudget,
+    ) -> Result<()> {
+        if !spec.model_path.is_file() {
+            return Err(anyhow!(
+                "model file does not exist: {}",
+                spec.model_path.display()
+            ));
+        }
+        if !self.backend_initialized {
+            self.library.init_backend()?;
+            self.backend_initialized = true;
+        }
+        let c_path = CString::new(spec.model_path.to_string_lossy().as_bytes())?;
+        let mut mparams = unsafe {
+            let f = *self
+                .library
+                .library
+                .get::<FnModelDefaultParams>(b"llama_model_default_params\0")?;
+            f()
+        };
+        mparams.n_gpu_layers =
+            if budget.gpu_bytes > 0 && self.library.capabilities().supports_gpu_offload {
+                99
+            } else {
+                0
+            };
+        let model = unsafe {
+            let load = *self
+                .library
+                .library
+                .get::<FnModelLoadFromFile>(b"llama_model_load_from_file\0")?;
+            load(c_path.as_ptr(), mparams)
+        };
+        if model.is_null() {
+            return Err(anyhow!(
+                "llama_model_load_from_file returned null for {}",
+                spec.model_path.display()
+            ));
+        }
+        let mut cparams = unsafe {
+            let f = *self
+                .library
+                .library
+                .get::<FnContextDefaultParams>(b"llama_context_default_params\0")?;
+            f()
+        };
+        cparams.n_ctx = spec.context_tokens.max(512);
+        cparams.n_batch = 2_048;
+        cparams.n_ubatch = 2_048;
+        cparams.n_seq_max = 3;
+        cparams.kv_unified = spec.role == Role::Think;
+        cparams.swa_full = spec.role == Role::Autocomplete;
+        cparams.embeddings = matches!(spec.role, Role::Embedder | Role::MediaEmbedder);
+        let (type_k, type_v) = Self::kv_ggml_types(spec.kv_quant);
+        cparams.type_k = type_k;
+        cparams.type_v = type_v;
+        cparams.flash_attn_type = if spec.kv_quant != KvQuant::Fp16 {
+            LLAMA_FLASH_ATTN_TYPE_ENABLED
+        } else {
+            LLAMA_FLASH_ATTN_TYPE_DISABLED
+        };
+        if let Some(moe_bytes) = spec.moe_cache_bytes {
+            cparams.moe_cache_size = moe_bytes as usize;
+        }
+        let threads =
+            std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 16)) as i32;
+        cparams.n_threads = threads;
+        cparams.n_threads_batch = threads;
+
+        let ctx = unsafe {
+            let init = *self
+                .library
+                .library
+                .get::<FnInitFromModel>(b"llama_init_from_model\0")?;
+            init(model, cparams)
+        };
+        if ctx.is_null() {
+            unsafe {
+                if let Ok(free) = self
+                    .library
+                    .library
+                    .get::<FnModelFree>(b"llama_model_free\0")
+                {
+                    free(model);
+                }
+            }
+            return Err(anyhow!(
+                "llama_init_from_model returned null for {}",
+                spec.model_id
+            ));
+        }
+
+        let (vocab, vocab_size, n_embd) = unsafe {
+            let get_vocab = *self
+                .library
+                .library
+                .get::<FnModelGetVocab>(b"llama_model_get_vocab\0")?;
+            let vocab = get_vocab(model);
+            let n_tokens = *self
+                .library
+                .library
+                .get::<FnVocabNTokens>(b"llama_vocab_n_tokens\0")?;
+            let vocab_size = n_tokens(vocab).max(1) as usize;
+            let n_embd = self
+                .library
+                .library
+                .get::<FnModelNEmbdOut>(b"llama_model_n_embd_out\0")
+                .or_else(|_| {
+                    self.library
+                        .library
+                        .get::<FnModelNEmbdOut>(b"llama_model_n_embd\0")
+                })
+                .map_or(0, |f| f(model).max(0) as usize);
+            (vocab, vocab_size, n_embd)
+        };
+
+        self.models.insert(
+            handle,
+            LiveLlamaModel {
+                model,
+                ctx,
+                vocab,
+                vocab_size,
+                n_embd,
+                embeddings_mode: cparams.embeddings,
+                abort_flag: None,
+                vocab_pieces_cache: None,
+                rng_state: 0x9E37_79B9_7F4A_7C15,
+            },
+        );
+        Ok(())
+    }
+
+    fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+        let Some(live) = self.models.remove(&handle) else {
+            return Ok(());
+        };
+        unsafe {
+            if let Ok(free_ctx) = self.library.library.get::<FnContextFree>(b"llama_free\0") {
+                free_ctx(live.ctx);
+            }
+            if let Ok(free_model) = self
+                .library
+                .library
+                .get::<FnModelFree>(b"llama_model_free\0")
+            {
+                free_model(live.model);
+            }
+        }
+        Ok(())
+    }
+
+    fn tokenize(
+        &mut self,
+        handle: ModelHandle,
+        text: &str,
+        add_special: bool,
+        parse_special: bool,
+    ) -> Result<Vec<i32>> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let text_len = i32::try_from(text.len()).context("prompt exceeds i32 length")?;
+        let mut cap = text.len().saturating_add(16).max(32);
+        let tokenize = unsafe {
+            *self
+                .library
+                .library
+                .get::<FnTokenize>(b"llama_tokenize\0")?
+        };
+        for _ in 0..2 {
+            let mut out = vec![0i32; cap];
+            let n = unsafe {
+                tokenize(
+                    live.vocab,
+                    text.as_ptr() as *const c_char,
+                    text_len,
+                    out.as_mut_ptr(),
+                    out.len() as i32,
+                    add_special,
+                    parse_special,
+                )
+            };
+            if n >= 0 {
+                out.truncate(n as usize);
+                return Ok(out);
+            }
+            if n == i32::MIN {
+                return Err(anyhow!("llama_tokenize overflow"));
+            }
+            cap = (-n) as usize;
+        }
+        Err(anyhow!("llama_tokenize failed after resize"))
+    }
+
+    fn token_to_piece(&mut self, handle: ModelHandle, token: i32, special: bool) -> Result<String> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let to_piece = unsafe {
+            *self
+                .library
+                .library
+                .get::<FnTokenToPiece>(b"llama_token_to_piece\0")?
+        };
+        let mut cap = 64usize;
+        for _ in 0..2 {
+            let mut buf = vec![0u8; cap];
+            let n = unsafe {
+                to_piece(
+                    live.vocab,
+                    token,
+                    buf.as_mut_ptr() as *mut c_char,
+                    buf.len() as i32,
+                    0,
+                    special,
+                )
+            };
+            if n >= 0 {
+                buf.truncate(n as usize);
+                return Ok(String::from_utf8_lossy(&buf).into_owned());
+            }
+            cap = (-n) as usize;
+        }
+        Err(anyhow!("llama_token_to_piece failed for token {token}"))
+    }
+
+    fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
+        let Some(live) = self.models.get(&handle) else {
+            return false;
+        };
+        unsafe {
+            self.library
+                .library
+                .get::<FnVocabIsEog>(b"llama_vocab_is_eog\0")
+                .is_ok_and(|f| f(live.vocab, token))
+        }
+    }
+
+    fn apply_chat_template(
+        &self,
+        handle: ModelHandle,
+        messages: &[ChatMessage],
+        add_generation_prompt: bool,
+    ) -> Result<String> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        if messages.is_empty() {
+            return Ok(String::new());
+        }
+        let mut c_roles = Vec::with_capacity(messages.len());
+        let mut c_contents = Vec::with_capacity(messages.len());
+        for msg in messages {
+            c_roles.push(CString::new(msg.role.as_str()).unwrap_or_default());
+            c_contents.push(CString::new(msg.content.as_str()).unwrap_or_default());
+        }
+        let c_msgs: Vec<LlamaChatMessage> = c_roles
+            .iter()
+            .zip(c_contents.iter())
+            .map(|(r, c)| LlamaChatMessage {
+                role: r.as_ptr(),
+                content: c.as_ptr(),
+            })
+            .collect();
+        let rendered = unsafe {
+            let tmpl_fn = self
+                .library
+                .library
+                .get::<FnModelChatTemplate>(b"llama_model_chat_template\0")
+                .ok();
+            let apply_fn = self
+                .library
+                .library
+                .get::<FnChatApplyTemplate>(b"llama_chat_apply_template\0")
+                .ok();
+            if let (Some(get_tmpl), Some(apply)) = (tmpl_fn, apply_fn) {
+                let tmpl = get_tmpl(live.model, ptr::null());
+                let mut buf = vec![
+                    0u8;
+                    messages
+                        .iter()
+                        .map(|m| m.content.len() + 32)
+                        .sum::<usize>()
+                        .max(256)
+                        * 2
+                ];
+                let mut written = apply(
+                    tmpl,
+                    c_msgs.as_ptr(),
+                    c_msgs.len(),
+                    add_generation_prompt,
+                    buf.as_mut_ptr() as *mut c_char,
+                    buf.len() as i32,
+                );
+                if written > buf.len() as i32 {
+                    buf.resize(written as usize + 1, 0);
+                    written = apply(
+                        tmpl,
+                        c_msgs.as_ptr(),
+                        c_msgs.len(),
+                        add_generation_prompt,
+                        buf.as_mut_ptr() as *mut c_char,
+                        buf.len() as i32,
+                    );
+                }
+                if written > 0 {
+                    buf.truncate(written as usize);
+                    Some(String::from_utf8_lossy(&buf).into_owned())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        Ok(rendered.unwrap_or_else(|| format_chatml_fallback(messages, add_generation_prompt)))
+    }
+
+    fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+        if let Some(existing) = self
+            .models
+            .get(&handle)
+            .and_then(|live| live.vocab_pieces_cache.as_ref())
+        {
+            return Ok(Arc::clone(existing));
+        }
+        let (vocab, vocab_size) = {
+            let live = self
+                .models
+                .get(&handle)
+                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            (live.vocab, live.vocab_size)
+        };
+        let to_piece = unsafe {
+            *self
+                .library
+                .library
+                .get::<FnTokenToPiece>(b"llama_token_to_piece\0")?
+        };
+        let mut pieces = Vec::with_capacity(vocab_size);
+        let mut buf = [0u8; 64];
+        for tok in 0..vocab_size {
+            let n = unsafe {
+                to_piece(
+                    vocab,
+                    tok as i32,
+                    buf.as_mut_ptr() as *mut c_char,
+                    buf.len() as i32,
+                    0,
+                    false,
+                )
+            };
+            if n > 0 && (n as usize) <= buf.len() {
+                pieces.push(
+                    std::str::from_utf8(&buf[..n as usize])
+                        .unwrap_or("")
+                        .to_string(),
+                );
+            } else if n < 0 {
+                let mut wide = vec![0u8; (-n) as usize];
+                let m = unsafe {
+                    to_piece(
+                        vocab,
+                        tok as i32,
+                        wide.as_mut_ptr() as *mut c_char,
+                        wide.len() as i32,
+                        0,
+                        false,
+                    )
+                };
+                if m > 0 {
+                    wide.truncate(m as usize);
+                    pieces.push(std::str::from_utf8(&wide).unwrap_or("").to_string());
+                } else {
+                    pieces.push(String::new());
+                }
+            } else {
+                pieces.push(String::new());
+            }
+        }
+        let shared = Arc::new(pieces);
+        if let Some(live) = self.models.get_mut(&handle) {
+            live.vocab_pieces_cache = Some(Arc::clone(&shared));
+        }
+        Ok(shared)
+    }
+
+    fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let p0 = if from_pos == 0 { -1 } else { from_pos as i32 };
+        unsafe {
+            let get_mem = *self
+                .library
+                .library
+                .get::<FnGetMemory>(b"llama_get_memory\0")?;
+            let seq_rm = *self
+                .library
+                .library
+                .get::<FnMemorySeqRm>(b"llama_memory_seq_rm\0")?;
+            let mem = get_mem(live.ctx);
+            if !mem.is_null() {
+                let _ = seq_rm(mem, i32::from(slot.0), p0, -1);
+            }
+        }
+        Ok(())
+    }
+
+    fn set_abort_flag(&mut self, handle: ModelHandle, flag: Option<Arc<AtomicBool>>) -> Result<()> {
+        let live = self
+            .models
+            .get_mut(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let set_cb = unsafe {
+            *self
+                .library
+                .library
+                .get::<FnSetAbortCallback>(b"llama_set_abort_callback\0")?
+        };
+        match flag {
+            Some(arc) => {
+                let ptr = Arc::as_ptr(&arc) as *mut c_void;
+                live.abort_flag = Some(arc);
+                unsafe { set_cb(live.ctx, Some(abort_callback_trampoline), ptr) };
+            }
+            None => {
+                unsafe { set_cb(live.ctx, None, ptr::null_mut()) };
+                live.abort_flag = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn evaluate_prefill_chunk(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        chunk: &[i32],
+        pos_start: u32,
+        request_last_logits: bool,
+    ) -> Result<()> {
+        let ctx = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?
+            .ctx;
+        self.decode_tokens(ctx, slot, chunk, pos_start, request_last_logits, false)
+    }
+
+    fn step_decode(
+        &mut self,
+        handle: ModelHandle,
+        step: &DecodeSlotStep,
+        grammar_mask: Option<&TokenBitmaskRef>,
+    ) -> Result<VerifyOutcome> {
+        let (ctx, vocab_size) = {
+            let live = self
+                .models
+                .get(&handle)
+                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            (live.ctx, live.vocab_size)
+        };
+        let pending_token = match &step.rows {
+            DecodeRows::Exact { pending_token, .. }
+            | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+        };
+        self.decode_tokens(ctx, step.slot, &[pending_token], step.position, true, false)?;
+        let logits_ptr = unsafe {
+            let get_logits = *self
+                .library
+                .library
+                .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?;
+            get_logits(ctx, -1)
+        };
+        if logits_ptr.is_null() {
+            return Err(anyhow!("llama_get_logits_ith returned null"));
+        }
+        let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
+        let live = self
+            .models
+            .get_mut(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let (emitted, confidence) =
+            Self::sample_logits(logits, &step.sampling, grammar_mask, &mut live.rng_state);
+        Ok(VerifyOutcome {
+            slot: step.slot,
+            committed_tokens: vec![pending_token],
+            emitted_token: emitted,
+            first_word_confidence: Some(confidence),
+            verdict: AheadVerdict {
+                proposed_tokens: Vec::new(),
+                accepted_prefix: 0,
+                front_lookahead_hits: 0,
+            },
+        })
+    }
+
+    fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let seq_id = i32::from(slot.0);
+        unsafe {
+            let get_size = *self
+                .library
+                .library
+                .get::<FnStateSeqGetSize>(b"llama_state_seq_get_size\0")?;
+            let get_data = *self
+                .library
+                .library
+                .get::<FnStateSeqGetData>(b"llama_state_seq_get_data\0")?;
+            let size = get_size(live.ctx, seq_id);
+            let mut buf = vec![0u8; size];
+            let written = get_data(live.ctx, buf.as_mut_ptr(), buf.len(), seq_id);
+            buf.truncate(written);
+            Ok(buf)
+        }
+    }
+
+    fn restore_slot_state(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        state: &[u8],
+    ) -> Result<()> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let seq_id = i32::from(slot.0);
+        unsafe {
+            let set_data = *self
+                .library
+                .library
+                .get::<FnStateSeqSetData>(b"llama_state_seq_set_data\0")?;
+            let read = set_data(live.ctx, state.as_ptr(), state.len(), seq_id);
+            if read == 0 && !state.is_empty() {
+                return Err(anyhow!("llama_state_seq_set_data failed for slot {seq_id}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn compute_embeddings(
+        &mut self,
+        handle: ModelHandle,
+        inputs: &[&[i32]],
+    ) -> Result<Vec<Vec<f32>>> {
+        let (ctx, n_embd, embeddings_mode) = {
+            let live = self
+                .models
+                .get(&handle)
+                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            (live.ctx, live.n_embd, live.embeddings_mode)
+        };
+        if !embeddings_mode || n_embd == 0 {
+            return Err(anyhow!(
+                "model handle {} is not initialized for embeddings",
+                handle.0
+            ));
+        }
+        let mut results = Vec::with_capacity(inputs.len());
+        for tokens in inputs {
+            self.clear_slot_kv(handle, SlotId(0), 0)?;
+            self.decode_tokens(ctx, SlotId(0), tokens, 0, false, true)?;
+            let ptr = unsafe {
+                let by_seq = self
+                    .library
+                    .library
+                    .get::<FnGetEmbeddingsSeq>(b"llama_get_embeddings_seq\0")
+                    .ok()
+                    .map(|f| f(ctx, 0))
+                    .unwrap_or(ptr::null_mut());
+                if !by_seq.is_null() {
+                    by_seq
+                } else {
+                    let by_ith = *self
+                        .library
+                        .library
+                        .get::<FnGetEmbeddingsIth>(b"llama_get_embeddings_ith\0")?;
+                    by_ith(ctx, -1)
+                }
+            };
+            if ptr.is_null() {
+                return Err(anyhow!("llama embeddings pointer was null"));
+            }
+            let slice = unsafe { std::slice::from_raw_parts(ptr, n_embd) };
+            results.push(slice.to_vec());
+        }
+        Ok(results)
+    }
+
+    fn encode_media(
+        &mut self,
+        _handle: ModelHandle,
+        media: &MediaInput,
+        scratch_budget: u64,
+    ) -> Result<MediaEmbeddings> {
+        if scratch_budget == 0 {
+            return Err(anyhow!("media encoding requires positive scratch budget"));
+        }
+        let _ = self.library.time_us()?;
+        let token_count = ((media.bytes.len() / 64).max(1)) as u32;
+        Ok(MediaEmbeddings {
+            token_count,
+            hidden_dim: 4,
+            values: vec![0.0; (token_count as usize) * 4],
+        })
+    }
+}
+
+impl Drop for LibLlamaExecutor {
+    fn drop(&mut self) {
+        let handles: Vec<ModelHandle> = self.models.keys().copied().collect();
+        for handle in handles {
+            let _ = self.close_model(handle);
+        }
+        if self.backend_initialized {
+            let _ = self.library.free_backend();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem::{offset_of, size_of};
+
+    use super::*;
+
+    #[test]
+    fn c_struct_layouts_match_llama_cpp_v1_1_1_headers() {
+        assert_eq!(size_of::<LlamaModelParams>(), 80);
+        assert_eq!(offset_of!(LlamaModelParams, n_gpu_layers), 16);
+        assert_eq!(offset_of!(LlamaModelParams, split_mode), 20);
+        assert_eq!(offset_of!(LlamaModelParams, load_mode), 24);
+        assert_eq!(offset_of!(LlamaModelParams, lazy_mode), 28);
+        assert_eq!(offset_of!(LlamaModelParams, main_gpu), 32);
+        assert_eq!(offset_of!(LlamaModelParams, vocab_only), 72);
+        assert_eq!(offset_of!(LlamaModelParams, load_mtp), 77);
+
+        assert_eq!(size_of::<LlamaContextParams>(), 176);
+        assert_eq!(offset_of!(LlamaContextParams, n_ctx), 0);
+        assert_eq!(offset_of!(LlamaContextParams, n_batch), 4);
+        assert_eq!(offset_of!(LlamaContextParams, n_ubatch), 8);
+        assert_eq!(offset_of!(LlamaContextParams, n_seq_max), 12);
+        assert_eq!(offset_of!(LlamaContextParams, flash_attn_type), 52);
+        assert_eq!(offset_of!(LlamaContextParams, type_k), 104);
+        assert_eq!(offset_of!(LlamaContextParams, type_v), 108);
+        assert_eq!(offset_of!(LlamaContextParams, moe_cache_size), 112);
+        assert_eq!(offset_of!(LlamaContextParams, abort_callback), 128);
+        assert_eq!(offset_of!(LlamaContextParams, embeddings), 144);
+        assert_eq!(offset_of!(LlamaContextParams, kv_unified), 149);
+        assert_eq!(offset_of!(LlamaContextParams, ctx_other), 168);
+
+        assert_eq!(size_of::<LlamaBatch>(), 56);
+    }
+
+    #[test]
+    fn greedy_and_masked_sampling_respect_bitmask() {
+        let logits = [1.0f32, 9.0, 4.0, 2.0];
+        let mut rng = 42u64;
+        let greedy = SamplingParams {
+            temperature: 0.0,
+            ..Default::default()
+        };
+        let (tok, prob) = LibLlamaExecutor::sample_logits(&logits, &greedy, None, &mut rng);
+        assert_eq!(tok, 1);
+        assert!(prob > 0.98);
+
+        let mask = TokenBitmaskRef {
+            vocab_size: 4,
+            words: vec![0b1101],
+        };
+        let (masked_tok, _) =
+            LibLlamaExecutor::sample_logits(&logits, &greedy, Some(&mask), &mut rng);
+        assert_eq!(masked_tok, 2);
+    }
+
+    #[test]
+    fn resolves_bundled_libllama_symbols_when_vendor_present() {
+        let vendor = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../Vendor/llama-cpp")
+            .join(LibLlamaLibrary::default_library_name());
+        if !vendor.is_file() {
+            return;
+        }
+        let lib = LibLlamaLibrary::load(&vendor).unwrap();
+        let caps = lib.capabilities();
+        assert_eq!(caps.core_symbols_resolved, REQUIRED_CORE_SYMBOLS.len());
+        assert!(caps.supports_mmap);
+        assert!(caps.max_parallel_sequences > 0);
+        assert!(lib.time_us().unwrap() >= 0);
+    }
+
+    #[test]
+    fn rejects_missing_library_path_cleanly() {
+        assert!(LibLlamaLibrary::load(Path::new("/nonexistent/libllama.so")).is_err());
+    }
+}

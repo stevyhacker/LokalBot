@@ -10,6 +10,9 @@ rust-version.workspace = true
 [dependencies]
 lokalbot-core.workspace = true
 lokalbot-i18n.workspace = true
+lokalbot-infer-proto.workspace = true
+lokalbot-infer-core.workspace = true
+lokalbot-infer-ipc.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 serde.workspace = true
@@ -71,3 +74,5 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 env_logger.workspace = true
+lokalbot-infer-ggml.workspace = true
+lokalbot-inferd = { path = "../lokalbot-inferd" }

@@ -1,0 +1,21 @@
+[package]
+name = "lokalbot-infer-ipc"
+description = "Private binary IPC transport (UDS/loopback), bearer authentication, mode-0600 markers, and loopback-only /v1 HTTP compatibility shim for lokalbot-inferd."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+lokalbot-infer-proto.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+parking_lot.workspace = true

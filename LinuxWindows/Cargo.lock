@@ -4575,6 +4575,11 @@ dependencies = [
  "log",
  "lokalbot-core",
  "lokalbot-i18n",
+ "lokalbot-infer-core",
+ "lokalbot-infer-ggml",
+ "lokalbot-infer-ipc",
+ "lokalbot-infer-proto",
+ "lokalbot-inferd",
  "ocrs",
  "parking_lot",
  "regex",
@@ -4750,6 +4755,88 @@ dependencies = [
  "pure-rust-locales",
  "sys-locale",
  "unicode-bidi",
+]
+
+[[package]]
+name = "lokalbot-infer-core"
+version = "0.15.1"
+dependencies = [
+ "anyhow",
+ "hex",
+ "lokalbot-infer-proto",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lokalbot-infer-ffi"
+version = "0.15.1"
+dependencies = [
+ "lokalbot-infer-core",
+ "lokalbot-infer-ggml",
+ "lokalbot-infer-ipc",
+ "lokalbot-infer-proto",
+ "lokalbot-inferd",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "lokalbot-infer-ggml"
+version = "0.15.1"
+dependencies = [
+ "anyhow",
+ "libloading",
+ "lokalbot-infer-core",
+ "lokalbot-infer-proto",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lokalbot-infer-ipc"
+version = "0.15.1"
+dependencies = [
+ "anyhow",
+ "log",
+ "lokalbot-infer-proto",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "lokalbot-infer-proto"
+version = "0.15.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lokalbot-inferd"
+version = "0.15.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "env_logger",
+ "log",
+ "lokalbot-infer-core",
+ "lokalbot-infer-ggml",
+ "lokalbot-infer-ipc",
+ "lokalbot-infer-proto",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
