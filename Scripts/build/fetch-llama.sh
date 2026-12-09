@@ -168,7 +168,8 @@ verify_sha256 "$tmp/source.tar.gz" "$SOURCE_SHA256"
 mkdir -p "$tmp/source"
 tar -xzf "$tmp/source.tar.gz" -C "$tmp/source" --strip-components=1
 
-cmake -S "$tmp/source" -B "$tmp/build" \
+env -u CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR="$tmp/build/llguidance/source/target" \
+  cmake -S "$tmp/source" -B "$tmp/build" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" \
@@ -189,7 +190,8 @@ cmake -S "$tmp/source" -B "$tmp/build" \
   -DLLAMA_USE_PREBUILT_UI=OFF \
   -DLLAMA_LLGUIDANCE=ON \
   -DLLAMA_OPENSSL=OFF
-cmake --build "$tmp/build" --config Release --target llama-server --parallel
+env -u CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR="$tmp/build/llguidance/source/target" \
+  cmake --build "$tmp/build" --config Release --target llama-server --parallel
 
 FINAL_SERVER_DIR="$SERVER_DIR"
 mkdir -p "$(dirname "$SERVER_DIR")"
