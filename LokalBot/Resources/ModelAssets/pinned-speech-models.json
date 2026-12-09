@@ -491,6 +491,80 @@
     ]
   },
   {
+    "name": "cohere2Nano",
+    "repository": "FluidInference/cohere-transcribe-2.0-nano-coreml",
+    "revision": "574e8aaca9e672429a5d55b8239ecc3252714bb0",
+    "remotePrefix": "q8/",
+    "files": [
+      {
+        "path": "cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin",
+        "bytes": 243,
+        "digest": "59e1059c7766ca10b1bb9117628781d57bbce5109e99dd43a8bef008ddcc62ad",
+        "isGitBlob": false
+      },
+      {
+        "path": "cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin",
+        "bytes": 1127,
+        "digest": "4aee9019bf9be03b38543480feb7a76e01a415762bd96474f8f2f591705dd277",
+        "isGitBlob": false
+      },
+      {
+        "path": "cohere_decoder_cache_external_v3.mlmodelc/metadata.json",
+        "bytes": 8727,
+        "digest": "90cca7ac3f65b6ea2a2a2f98b55ca0c834c73f57",
+        "isGitBlob": true
+      },
+      {
+        "path": "cohere_decoder_cache_external_v3.mlmodelc/model.mil",
+        "bytes": 198499,
+        "digest": "50d7c2bc39da4ad2219294f8ae1220fd7c1fee5f",
+        "isGitBlob": true
+      },
+      {
+        "path": "cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin",
+        "bytes": 167981120,
+        "digest": "466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f",
+        "isGitBlob": false
+      },
+      {
+        "path": "cohere_encoder.mlmodelc/analytics/coremldata.bin",
+        "bytes": 243,
+        "digest": "c150fc09c261bf8463ba41155267c03c19dbf2be7312077f32c618e26aee574d",
+        "isGitBlob": false
+      },
+      {
+        "path": "cohere_encoder.mlmodelc/coremldata.bin",
+        "bytes": 540,
+        "digest": "576fc238202d7677759121887a2fc97c904a330cafc08d40dbf77b4d83608769",
+        "isGitBlob": false
+      },
+      {
+        "path": "cohere_encoder.mlmodelc/metadata.json",
+        "bytes": 2869,
+        "digest": "83ab9043615a0ae4fd7c72e8423c66430bd59501",
+        "isGitBlob": true
+      },
+      {
+        "path": "cohere_encoder.mlmodelc/model.mil",
+        "bytes": 1301280,
+        "digest": "f36bed9981beaabbbc89fbd6a683a61d3f775f7d",
+        "isGitBlob": true
+      },
+      {
+        "path": "cohere_encoder.mlmodelc/weights/weight.bin",
+        "bytes": 359977728,
+        "digest": "6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475",
+        "isGitBlob": false
+      },
+      {
+        "path": "vocab.json",
+        "bytes": 322131,
+        "digest": "fc627b9ed1759b38fa65b18ac01be88ef9c35bcc",
+        "isGitBlob": true
+      }
+    ]
+  },
+  {
     "name": "community",
     "repository": "FluidInference/speaker-diarization-coreml",
     "revision": "df2625ac79a7ac6b65ad868fee6d80f320da4232",

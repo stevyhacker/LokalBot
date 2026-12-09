@@ -22,19 +22,29 @@ enum UkrainianTranscriptionSupport: Equatable {
 }
 
 extension TranscriptionModelChoice {
+    static let cohereSupportedLanguageCodes: Set<String> = [
+        "ar", "de", "el", "en", "es", "fr", "it",
+        "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+    ]
+
     var ukrainianSupport: UkrainianTranscriptionSupport {
         switch self {
         case .whisperLarge, .appleSpeech: .languageToken
         case .parakeetUltra, .parakeetV3: .scriptHint
         case .remoteServer: .serverDependent
         case .parakeetV2, .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B,
-             .graniteSpeech, .graniteSpeech5, .funASRNano, .senseVoice, .gigaamRussian, .cohere: .unsupported
+             .graniteSpeech, .graniteSpeech5, .funASRNano, .senseVoice, .gigaamRussian,
+             .cohere2Nano, .cohere: .unsupported
         }
     }
 
     func isLanguageSelectable(_ language: TranscriptionLanguage) -> Bool {
         if self == .appleSpeech {
             return AppleSpeechLocaleResolver.isLanguageSupported(language)
+        }
+        if self == .cohere2Nano {
+            guard let code = language.code else { return true }
+            return Self.cohereSupportedLanguageCodes.contains(code)
         }
         return language != .uk || ukrainianSupport.isAvailable
     }
@@ -46,6 +56,13 @@ extension TranscriptionModelChoice {
             }
             guard language == .language(.sr) else { return nil }
             return "Apple Speech does not support Serbian. Choose Whisper or Qwen3-ASR, or select another language."
+        }
+        if self == .cohere2Nano {
+            if language == .auto {
+                return "Cohere Transcribe 2 Nano detects only its 14 supported languages. Choose Qwen3-ASR or Whisper for other languages."
+            }
+            guard !isLanguageSelectable(language) else { return nil }
+            return "\(displayName) does not support \(language.displayName). Choose Qwen3-ASR or Whisper, or select one of its 14 supported languages."
         }
         guard language == .uk || ukrainianSupport == .unsupported else { return nil }
         return ukrainianSupport.explanation
@@ -60,8 +77,16 @@ extension TranscriptionModelChoice {
             try AppleSpeechLocaleResolver.validateLanguage(code, modelName: displayName)
             return
         }
-        guard code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "uk",
-              !ukrainianSupport.isAvailable else { return }
+        let normalized = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if self == .cohere2Nano {
+            guard let normalized, !normalized.isEmpty, normalized != "auto" else { return }
+            guard Self.cohereSupportedLanguageCodes.contains(normalized) else {
+                let languageName = LanguageCode(rawValue: normalized)?.transcriptionDisplayName ?? normalized
+                throw UnsupportedTranscriptionLanguage(language: languageName, model: displayName)
+            }
+            return
+        }
+        guard normalized == "uk", !ukrainianSupport.isAvailable else { return }
         throw UnsupportedTranscriptionLanguage(language: "Ukrainian", model: displayName)
     }
 }

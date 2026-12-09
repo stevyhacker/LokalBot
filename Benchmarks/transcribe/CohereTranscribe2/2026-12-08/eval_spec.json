@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-08",
+  "candidates": [
+    "CohereLabs/cohere-transcribe-2.0",
+    "CohereLabs/cohere-transcribe-2.0-nano"
+  ],
+  "frozen_manifests": {
+    "holdout_manifest.json": "1ce5dd24d8c84b8f7ce76dcc40ef1fff010747d810bd844d9b947cba27f56299",
+    "ami_large_manifest.json": "725d6d3d6fa164b78b457cc4ebe5504d67a920e660ee70e68a6f4e39b852a8f3",
+    "long-dictation-v1.json": "1564a18fd686ba60a1f655f2ca19d7bd37d2597ae13e5dac491874af2222391b",
+    "english-spelling.json": "6607f948be9824d2e1b2fa2223cd94c06c45afa4e05ea0e3d5e1f2bdffde2465"
+  },
+  "baselines": {
+    "qwen3_asr_1.7b_lokalbot_v3_holdout": "Local/qwen3-asr-finetune-2026-11-20/runs/v3/sweep/holdout_Qwen3-ASR-1.7B-v3_s1.15/rows.jsonl",
+    "qwen3_asr_1.7b_lokalbot_v3_ami_large": "Local/qwen3-asr-finetune-2026-11-20/runs/v3/sweep/ami_large_Qwen3-ASR-1.7B-v3_s1.15/rows.jsonl",
+    "qwen3_asr_1.7b_stock_holdout": "Local/qwen3-asr-finetune-2026-11-20/eval_stock_holdout/rows.jsonl",
+    "qwen3_asr_1.7b_stock_ami_large": "Local/qwen3-asr-finetune-2026-11-20/runs/eval_stock_ami_large/rows.jsonl",
+    "qwen3_asr_0.6b_lokalbot_v1_holdout": "Local/qwen3-asr-finetune-2026-11-20/runs/asr06b_v1/sweep/holdout_Qwen3-ASR-0.6B-v1_s1/rows.jsonl",
+    "qwen3_asr_0.6b_lokalbot_v1_ami_large": "Local/qwen3-asr-finetune-2026-11-20/runs/asr06b_v1/sweep/ami_large_Qwen3-ASR-0.6B-v1_s1/rows.jsonl",
+    "qwen3_asr_0.6b_stock_holdout": "Local/qwen3-asr-finetune-2026-11-20/eval_stock_06b_holdout/rows.jsonl",
+    "qwen3_asr_0.6b_stock_ami_large": "Local/qwen3-asr-finetune-2026-11-20/runs/eval_stock_06b_ami_large/rows.jsonl",
+    "dictation_speech_2026_11_21": "Benchmarks/transcribe/DictationSpeech/results/2026-11-21/summary.json",
+    "dictation_speech_2026_11_25": "Benchmarks/transcribe/DictationSpeech/results/2026-11-25/summary.json"
+  }
+}

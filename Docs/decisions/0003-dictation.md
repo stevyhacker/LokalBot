@@ -61,7 +61,7 @@ Where: `LokalBot/Dictation/DictationCoordinator.swift` (`DictationCoordinator.sh
 
 ### A local multilingual model stands in when the transcription server fails
 
-When the transcription server cannot transcribe, a speech model already on the Mac transcribes the same audio and the HUD says why (`DictationProblemNotice`). On 2026-11-10 OpenRouter stopped accepting a saved key: every dictation recorded, got HTTP 401 and ended with a message only LokalBot's own window shows, so in any other app the shortcut seemed to do nothing. Only multilingual models, best first, may stand in; the narrow ones (SenseVoice, GigaAM, Fun-ASR-Nano, Cohere) are left out so speech in another language never becomes wrong text in someone's document.
+When the transcription server cannot transcribe, a speech model already on the Mac transcribes the same audio and the HUD says why (`DictationProblemNotice`). On 2026-11-10 OpenRouter stopped accepting a saved key: every dictation recorded, got HTTP 401 and ended with a message only LokalBot's own window shows, so in any other app the shortcut seemed to do nothing. Only multilingual models, best first, may stand in; the narrow ones (SenseVoice, GigaAM, Fun-ASR-Nano, Cohere Transcribe, Cohere Transcribe 2 Nano) are left out so speech in another language never becomes wrong text in someone's document.
 
 Where: `LokalBot/Dictation/DictationTranscriptionFallback.swift` (`DictationTranscriptionFallback`, `DictationTranscriptionFallback.multilingual`).
 

@@ -318,6 +318,7 @@ enum ModelSettingsPresentation {
         case .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_000_000
         case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
         case .parakeetUltra: 630_000_000
+        case .cohere2Nano: 529_794_507
         case .parakeetV2, .parakeetV3: 600_000_000
         case .whisperLarge: 1_600_000_000
         case .graniteSpeech:

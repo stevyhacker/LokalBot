@@ -383,6 +383,7 @@ final class ModelCatalogTests: XCTestCase {
             .qwenASR17BLokalBotV3,
             .qwenASR06BLokalBotV1,
             .parakeetUltra,
+            .cohere2Nano,
             .whisperLarge,
             .appleSpeech,
         ])

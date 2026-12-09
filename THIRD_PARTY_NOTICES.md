@@ -32,6 +32,7 @@ has its own section, [LokalBot for Linux and Windows](#lokalbot-for-linux-and-wi
 | pi agent packages (optional, installed on request) | MIT | https://github.com/earendil-works/pi |
 | LFM models (downloaded on request) | LFM Open License v1.0 | https://docs.liquid.ai/lfm/help/model-license |
 | Parakeet Ultra (downloaded on request; moondream post-training of NVIDIA Parakeet v3, Core ML conversion by FluidInference) | CC-BY-4.0 | https://huggingface.co/moondream/parakeet-ultra / https://huggingface.co/FluidInference/parakeet-ultra-coreml |
+| Cohere Transcribe 2 Nano (downloaded on request; CohereLabs 450M speech model, Core ML conversion by FluidInference) | Apache-2.0 | https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano / https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml |
 | EmbeddingGemma 2 (downloaded on first use of search by meaning, and its image and audio projector when Files is turned on; ggml-org's GGUF conversion) | Apache-2.0 | https://huggingface.co/google/embeddinggemma-2 / https://huggingface.co/ggml-org/embeddinggemma-2-GGUF |
 | Granite Speech 5.0 2B (downloaded on request; official IBM GGUF and projector) | Apache-2.0 | https://huggingface.co/ibm-granite/granite-speech-5.0-2b / https://huggingface.co/ibm-granite/granite-speech-5.0-2b-GGUF |
 | Qwen3.5 4B (LokalBot v4) (downloaded on request; LokalBot fine-tune of Qwen/Qwen3.5-4B) | Apache-2.0 | https://huggingface.co/Qwen/Qwen3.5-4B / https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF |
