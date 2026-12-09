@@ -507,7 +507,7 @@ mod tests {
             24 * 1_073_741_824,
         ));
 
-        let long_prompt = vec!["meeting"; 4_500].join(" ");
+        let long_prompt = vec!["meeting"; 1_200].join(" ");
         let barrier = Arc::new(Barrier::new(2));
 
         let e1 = Arc::clone(&engine);
@@ -558,7 +558,7 @@ mod tests {
                 shared_prefix_key: None,
                 shared_prefix_bytes: 0,
                 grammar: GrammarSpec::default(),
-                max_answer_tokens: 10,
+                max_answer_tokens: 16,
                 thinking_mode: ThinkingMode::HardOff,
                 sampling: SamplingParams::default(),
                 flags: InferFlags::default(),

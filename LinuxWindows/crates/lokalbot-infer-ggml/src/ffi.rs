@@ -19,8 +19,8 @@ use crate::backend::{GgmlExecutor, format_chatml_fallback};
 const GGML_TYPE_F16: c_int = 1;
 const GGML_TYPE_Q5_0: c_int = 6;
 const GGML_TYPE_Q8_0: c_int = 8;
+const LLAMA_FLASH_ATTN_TYPE_AUTO: c_int = -1;
 const LLAMA_FLASH_ATTN_TYPE_ENABLED: c_int = 1;
-const LLAMA_FLASH_ATTN_TYPE_DISABLED: c_int = 0;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -139,7 +139,6 @@ type FnStateSeqSetData = unsafe extern "C" fn(*mut c_void, *const u8, usize, i32
 type FnModelNEmbdOut = unsafe extern "C" fn(*const c_void) -> i32;
 type FnModelIsRecurrent = unsafe extern "C" fn(*const c_void) -> bool;
 type FnModelIsHybrid = unsafe extern "C" fn(*const c_void) -> bool;
-type FnMemoryCanShift = unsafe extern "C" fn(*mut c_void) -> bool;
 type FnGetEmbeddingsSeq = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
 type FnGetEmbeddingsIth = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
 type FnModelChatTemplate = unsafe extern "C" fn(*const c_void, *const c_char) -> *const c_char;
@@ -198,6 +197,12 @@ pub struct LibLlamaLibrary {
     library: Library,
     _ggml_library: Option<Library>,
     capabilities: LibLlamaCapabilities,
+    fn_decode: FnDecode,
+    fn_get_logits_ith: FnGetLogitsIth,
+    fn_vocab_is_eog: FnVocabIsEog,
+    fn_token_to_piece: FnTokenToPiece,
+    fn_get_memory: FnGetMemory,
+    fn_memory_seq_rm: FnMemorySeqRm,
 }
 
 impl LibLlamaLibrary {
@@ -275,11 +280,34 @@ impl LibLlamaLibrary {
                 core_symbols_resolved: resolved,
             }
         };
+        let (
+            fn_decode,
+            fn_get_logits_ith,
+            fn_vocab_is_eog,
+            fn_token_to_piece,
+            fn_get_memory,
+            fn_memory_seq_rm,
+        ) = unsafe {
+            (
+                *library.get::<FnDecode>(b"llama_decode\0")?,
+                *library.get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?,
+                *library.get::<FnVocabIsEog>(b"llama_vocab_is_eog\0")?,
+                *library.get::<FnTokenToPiece>(b"llama_token_to_piece\0")?,
+                *library.get::<FnGetMemory>(b"llama_get_memory\0")?,
+                *library.get::<FnMemorySeqRm>(b"llama_memory_seq_rm\0")?,
+            )
+        };
         Ok(Self {
             path: path.to_path_buf(),
             library,
             _ggml_library: ggml_library,
             capabilities,
+            fn_decode,
+            fn_get_logits_ith,
+            fn_vocab_is_eog,
+            fn_token_to_piece,
+            fn_get_memory,
+            fn_memory_seq_rm,
         })
     }
 
@@ -329,6 +357,8 @@ struct LiveLlamaModel {
     vocab: *const c_void,
     vocab_size: usize,
     n_embd: usize,
+    n_batch: u32,
+    n_seq_max: u32,
     embeddings_mode: bool,
     supports_partial_kv_rollback: bool,
     abort_flag: Option<Arc<AtomicBool>>,
@@ -401,10 +431,7 @@ impl LibLlamaExecutor {
             seq_id: seq_id_ptrs.as_mut_ptr(),
             logits: logits_buf.as_mut_ptr(),
         };
-        let status = unsafe {
-            let decode = *self.library.library.get::<FnDecode>(b"llama_decode\0")?;
-            decode(ctx, batch)
-        };
+        let status = unsafe { (self.library.fn_decode)(ctx, batch) };
         if status != 0 {
             return Err(anyhow!("llama_decode returned status {status}"));
         }
@@ -417,7 +444,64 @@ impl LibLlamaExecutor {
         grammar_mask: Option<&TokenBitmaskRef>,
         rng_state: &mut u64,
     ) -> (i32, f32) {
-        let mut candidates: Vec<(i32, f32)> = Vec::with_capacity(logits.len());
+        if sampling.temperature <= 0.0 {
+            let mut best_idx: i32 = 0;
+            let mut best_val = f32::NEG_INFINITY;
+            let mut second_val = f32::NEG_INFINITY;
+            let mut found = false;
+            if let Some(mask) = grammar_mask {
+                for (word_idx, &word) in mask.words.iter().enumerate() {
+                    if word == 0 {
+                        continue;
+                    }
+                    let base = word_idx * 32;
+                    let mut w = word;
+                    while w != 0 {
+                        let bit = w.trailing_zeros() as usize;
+                        w &= w - 1;
+                        let idx = base + bit;
+                        let Some(&value) = logits.get(idx) else {
+                            break;
+                        };
+                        if !value.is_finite() {
+                            continue;
+                        }
+                        if value > best_val {
+                            second_val = best_val;
+                            best_val = value;
+                            best_idx = idx as i32;
+                            found = true;
+                        } else if value > second_val {
+                            second_val = value;
+                        }
+                    }
+                }
+            } else {
+                for (idx, &value) in logits.iter().enumerate() {
+                    if !value.is_finite() {
+                        continue;
+                    }
+                    if value > best_val {
+                        second_val = best_val;
+                        best_val = value;
+                        best_idx = idx as i32;
+                        found = true;
+                    } else if value > second_val {
+                        second_val = value;
+                    }
+                }
+            }
+            if !found {
+                return (0, 0.0);
+            }
+            let prob = if second_val.is_finite() {
+                (1.0 / (1.0 + f64::from(second_val - best_val).exp())) as f32
+            } else {
+                1.0
+            };
+            return (best_idx, prob);
+        }
+
         let mut max_logit = f32::NEG_INFINITY;
         for (idx, &value) in logits.iter().enumerate() {
             if !value.is_finite() {
@@ -437,23 +521,31 @@ impl LibLlamaExecutor {
             if value > max_logit {
                 max_logit = value;
             }
+        }
+        if !max_logit.is_finite() {
+            return (0, 0.0);
+        }
+        let cutoff = max_logit - 20.0 * sampling.temperature.max(1e-5);
+        let mut candidates: Vec<(i32, f32)> = Vec::with_capacity(256);
+        for (idx, &value) in logits.iter().enumerate() {
+            if !value.is_finite() || value < cutoff {
+                continue;
+            }
+            if let Some(mask) = grammar_mask {
+                let word = idx / 32;
+                let bit = idx % 32;
+                if mask
+                    .words
+                    .get(word)
+                    .is_none_or(|w| (w & (1u32 << bit)) == 0)
+                {
+                    continue;
+                }
+            }
             candidates.push((idx as i32, value));
         }
         if candidates.is_empty() {
             return (0, 0.0);
-        }
-
-        if sampling.temperature <= 0.0 {
-            let mut best = candidates[0];
-            let mut sum_exp = 0.0f64;
-            for &(tok, logit) in &candidates {
-                if logit > best.1 {
-                    best = (tok, logit);
-                }
-                sum_exp += f64::from(logit - max_logit).exp();
-            }
-            let prob = (f64::from(best.1 - max_logit).exp() / sum_exp.max(1e-12)) as f32;
-            return (best.0, prob);
         }
 
         candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -564,7 +656,15 @@ impl GgmlExecutor for LibLlamaExecutor {
         cparams.n_ctx = spec.context_tokens.max(512);
         cparams.n_batch = if is_embedder { cparams.n_ctx } else { 2_048 };
         cparams.n_ubatch = cparams.n_batch;
-        cparams.n_seq_max = if is_embedder { 1 } else { 3 };
+        cparams.n_seq_max = if is_embedder {
+            if cparams.n_batch.is_multiple_of(4) {
+                4
+            } else {
+                1
+            }
+        } else {
+            3
+        };
         cparams.kv_unified = spec.role == Role::Think;
         cparams.swa_full = spec.role == Role::Autocomplete;
         cparams.embeddings = is_embedder;
@@ -574,7 +674,7 @@ impl GgmlExecutor for LibLlamaExecutor {
         cparams.flash_attn_type = if spec.kv_quant != KvQuant::Fp16 {
             LLAMA_FLASH_ATTN_TYPE_ENABLED
         } else {
-            LLAMA_FLASH_ATTN_TYPE_DISABLED
+            LLAMA_FLASH_ATTN_TYPE_AUTO
         };
         if let Some(moe_bytes) = spec.moe_cache_bytes {
             cparams.moe_cache_size = moe_bytes as usize;
@@ -642,22 +742,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .library
                 .get::<FnModelIsHybrid>(b"llama_model_is_hybrid\0")
                 .is_ok_and(|f| f(model));
-            let can_shift = self
-                .library
-                .library
-                .get::<FnGetMemory>(b"llama_get_memory\0")
-                .ok()
-                .zip(
-                    self.library
-                        .library
-                        .get::<FnMemoryCanShift>(b"llama_memory_can_shift\0")
-                        .ok(),
-                )
-                .is_none_or(|(get_mem, shift)| {
-                    let mem = get_mem(ctx);
-                    !mem.is_null() && shift(mem)
-                });
-            !is_rec && !is_hyb && can_shift
+            !is_rec && !is_hyb
         };
 
         self.models.insert(
@@ -668,6 +753,8 @@ impl GgmlExecutor for LibLlamaExecutor {
                 vocab,
                 vocab_size,
                 n_embd,
+                n_batch: cparams.n_batch,
+                n_seq_max: cparams.n_seq_max,
                 embeddings_mode: cparams.embeddings,
                 supports_partial_kv_rollback,
                 abort_flag: None,
@@ -746,12 +833,7 @@ impl GgmlExecutor for LibLlamaExecutor {
             .models
             .get(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-        let to_piece = unsafe {
-            *self
-                .library
-                .library
-                .get::<FnTokenToPiece>(b"llama_token_to_piece\0")?
-        };
+        let to_piece = self.library.fn_token_to_piece;
         let mut cap = 64usize;
         for _ in 0..2 {
             let mut buf = vec![0u8; cap];
@@ -778,12 +860,7 @@ impl GgmlExecutor for LibLlamaExecutor {
         let Some(live) = self.models.get(&handle) else {
             return false;
         };
-        unsafe {
-            self.library
-                .library
-                .get::<FnVocabIsEog>(b"llama_vocab_is_eog\0")
-                .is_ok_and(|f| f(live.vocab, token))
-        }
+        unsafe { (self.library.fn_vocab_is_eog)(live.vocab, token) }
     }
 
     fn apply_chat_template(
@@ -1023,13 +1100,7 @@ impl GgmlExecutor for LibLlamaExecutor {
         let use_spec = can_speculate && grammar_mask.is_none() && !proposals.is_empty();
         if !use_spec {
             self.decode_tokens(ctx, step.slot, &[pending_token], step.position, true, false)?;
-            let logits_ptr = unsafe {
-                let get_logits = *self
-                    .library
-                    .library
-                    .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?;
-                get_logits(ctx, -1)
-            };
+            let logits_ptr = unsafe { (self.library.fn_get_logits_ith)(ctx, -1) };
             if logits_ptr.is_null() {
                 return Err(anyhow!("llama_get_logits_ith returned null"));
             }
@@ -1059,12 +1130,7 @@ impl GgmlExecutor for LibLlamaExecutor {
         batch_tokens.extend_from_slice(capped);
         self.decode_tokens(ctx, step.slot, &batch_tokens, step.position, false, true)?;
 
-        let get_logits = unsafe {
-            *self
-                .library
-                .library
-                .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?
-        };
+        let get_logits = self.library.fn_get_logits_ith;
         let mut accepted = 0usize;
         let mut first_confidence = None;
         let mut emitted = 0i32;
@@ -1095,16 +1161,14 @@ impl GgmlExecutor for LibLlamaExecutor {
         if kept < batch_tokens.len() {
             let rollback_pos = step.position.saturating_add(kept as u32);
             let rolled_back = unsafe {
-                let get_mem = *self
-                    .library
-                    .library
-                    .get::<FnGetMemory>(b"llama_get_memory\0")?;
-                let seq_rm = *self
-                    .library
-                    .library
-                    .get::<FnMemorySeqRm>(b"llama_memory_seq_rm\0")?;
-                let mem = get_mem(ctx);
-                !mem.is_null() && seq_rm(mem, i32::from(step.slot.0), rollback_pos as i32, -1)
+                let mem = (self.library.fn_get_memory)(ctx);
+                !mem.is_null()
+                    && (self.library.fn_memory_seq_rm)(
+                        mem,
+                        i32::from(step.slot.0),
+                        rollback_pos as i32,
+                        -1,
+                    )
             };
             if !rolled_back && let Some(live) = self.models.get_mut(&handle) {
                 live.supports_partial_kv_rollback = false;
@@ -1184,21 +1248,13 @@ impl GgmlExecutor for LibLlamaExecutor {
             seq_id: seq_id_ptrs.as_mut_ptr(),
             logits: logits_buf.as_mut_ptr(),
         };
-        let status = unsafe {
-            let decode = *self.library.library.get::<FnDecode>(b"llama_decode\0")?;
-            decode(ctx, batch)
-        };
+        let status = unsafe { (self.library.fn_decode)(ctx, batch) };
         if status != 0 {
             return Err(anyhow!(
                 "llama_decode multi-slot batch returned status {status}"
             ));
         }
-        let get_logits = unsafe {
-            *self
-                .library
-                .library
-                .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?
-        };
+        let get_logits = self.library.fn_get_logits_ith;
         let mut outcomes = Vec::with_capacity(n);
         for (idx, step) in steps.iter().enumerate() {
             let logits_ptr = unsafe { get_logits(ctx, idx as i32) };
@@ -1280,12 +1336,18 @@ impl GgmlExecutor for LibLlamaExecutor {
         handle: ModelHandle,
         inputs: &[&[i32]],
     ) -> Result<Vec<Vec<f32>>> {
-        let (ctx, n_embd, embeddings_mode) = {
+        let (ctx, n_embd, n_batch, n_seq_max, embeddings_mode) = {
             let live = self
                 .models
                 .get(&handle)
                 .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-            (live.ctx, live.n_embd, live.embeddings_mode)
+            (
+                live.ctx,
+                live.n_embd,
+                live.n_batch as usize,
+                live.n_seq_max as usize,
+                live.embeddings_mode,
+            )
         };
         if !embeddings_mode || n_embd == 0 {
             return Err(anyhow!(
@@ -1293,32 +1355,21 @@ impl GgmlExecutor for LibLlamaExecutor {
                 handle.0
             ));
         }
-        let mut results = Vec::with_capacity(inputs.len());
-        for tokens in inputs {
-            self.clear_slot_kv(handle, SlotId(0), 0)?;
-            self.decode_tokens(ctx, SlotId(0), tokens, 0, false, true)?;
-            let ptr = unsafe {
-                let by_seq = self
-                    .library
-                    .library
-                    .get::<FnGetEmbeddingsSeq>(b"llama_get_embeddings_seq\0")
-                    .ok()
-                    .map(|f| f(ctx, 0))
-                    .unwrap_or(ptr::null_mut());
-                if !by_seq.is_null() {
-                    by_seq
-                } else {
-                    let by_ith = *self
-                        .library
-                        .library
-                        .get::<FnGetEmbeddingsIth>(b"llama_get_embeddings_ith\0")?;
-                    by_ith(ctx, -1)
-                }
-            };
-            if ptr.is_null() {
-                return Err(anyhow!("llama embeddings pointer was null"));
-            }
-            let slice = unsafe { std::slice::from_raw_parts(ptr, n_embd) };
+        let by_seq_fn = unsafe {
+            self.library
+                .library
+                .get::<FnGetEmbeddingsSeq>(b"llama_get_embeddings_seq\0")
+                .ok()
+                .map(|f| *f)
+        };
+        let by_ith_fn = unsafe {
+            self.library
+                .library
+                .get::<FnGetEmbeddingsIth>(b"llama_get_embeddings_ith\0")
+                .ok()
+                .map(|f| *f)
+        };
+        let normalize = |slice: &[f32]| -> Vec<f32> {
             let mut vec = slice.to_vec();
             let norm = vec
                 .iter()
@@ -1331,7 +1382,94 @@ impl GgmlExecutor for LibLlamaExecutor {
                     *v *= inv;
                 }
             }
-            results.push(vec);
+            vec
+        };
+
+        let mut results = Vec::with_capacity(inputs.len());
+        let mut cursor = 0usize;
+        while cursor < inputs.len() {
+            let mut group_end = cursor;
+            let mut total_tokens = 0usize;
+            while group_end < inputs.len() && (group_end - cursor) < n_seq_max.max(1) {
+                let len = inputs[group_end].len();
+                if group_end > cursor && total_tokens + len > n_batch {
+                    break;
+                }
+                total_tokens += len;
+                group_end += 1;
+                if total_tokens >= n_batch {
+                    break;
+                }
+            }
+            let group = &inputs[cursor..group_end];
+            if group.len() > 1
+                && let Some(by_seq) = by_seq_fn
+            {
+                unsafe {
+                    let mem = (self.library.fn_get_memory)(ctx);
+                    if !mem.is_null() {
+                        let _ = (self.library.fn_memory_seq_rm)(mem, -1, -1, -1);
+                    }
+                }
+                let mut token_buf = Vec::with_capacity(total_tokens);
+                let mut pos_buf = Vec::with_capacity(total_tokens);
+                let mut n_seq_id_buf = vec![1i32; total_tokens];
+                let mut seq_storage: Vec<i32> = (0..group.len() as i32).collect();
+                let mut seq_id_ptrs: Vec<*mut i32> = Vec::with_capacity(total_tokens);
+                let mut logits_buf = vec![1i8; total_tokens];
+                for (seq_idx, tokens) in group.iter().enumerate() {
+                    let ptr_seq = &mut seq_storage[seq_idx] as *mut i32;
+                    for (pos, &tok) in tokens.iter().enumerate() {
+                        token_buf.push(tok);
+                        pos_buf.push(pos as i32);
+                        seq_id_ptrs.push(ptr_seq);
+                    }
+                }
+                let batch = LlamaBatch {
+                    n_tokens: token_buf.len() as i32,
+                    token: token_buf.as_mut_ptr(),
+                    embd: ptr::null_mut(),
+                    pos: pos_buf.as_mut_ptr(),
+                    n_seq_id: n_seq_id_buf.as_mut_ptr(),
+                    seq_id: seq_id_ptrs.as_mut_ptr(),
+                    logits: logits_buf.as_mut_ptr(),
+                };
+                let status = unsafe { (self.library.fn_decode)(ctx, batch) };
+                if status != 0 {
+                    return Err(anyhow!("llama_decode embed batch returned status {status}"));
+                }
+                for seq_idx in 0..group.len() {
+                    let ptr = unsafe { by_seq(ctx, seq_idx as i32) };
+                    if ptr.is_null() {
+                        return Err(anyhow!(
+                            "llama embeddings pointer was null for seq {seq_idx}"
+                        ));
+                    }
+                    let slice = unsafe { std::slice::from_raw_parts(ptr, n_embd) };
+                    results.push(normalize(slice));
+                }
+            } else {
+                for tokens in group {
+                    self.clear_slot_kv(handle, SlotId(0), 0)?;
+                    self.decode_tokens(ctx, SlotId(0), tokens, 0, false, true)?;
+                    let ptr = unsafe {
+                        let by_seq = by_seq_fn.map(|f| f(ctx, 0)).unwrap_or(ptr::null_mut());
+                        if !by_seq.is_null() {
+                            by_seq
+                        } else if let Some(by_ith) = by_ith_fn {
+                            by_ith(ctx, -1)
+                        } else {
+                            ptr::null_mut()
+                        }
+                    };
+                    if ptr.is_null() {
+                        return Err(anyhow!("llama embeddings pointer was null"));
+                    }
+                    let slice = unsafe { std::slice::from_raw_parts(ptr, n_embd) };
+                    results.push(normalize(slice));
+                }
+            }
+            cursor = group_end;
         }
         Ok(results)
     }

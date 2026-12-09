@@ -530,7 +530,11 @@ fn run_prefill_step<B: ModelBackend>(
         Some(anchor_end) if *cursor < anchor_end => anchor_end,
         _ => *prefill_end,
     };
-    let end = (*cursor + PREFILL_CHUNK_TOKENS as usize).min(chunk_limit);
+    let slice_cap = match slot.request.priority {
+        Priority::Processing | Priority::Background => 512usize,
+        Priority::Interactive | Priority::Autocomplete => PREFILL_CHUNK_TOKENS as usize,
+    };
+    let end = (*cursor + slice_cap).min(chunk_limit);
     let chunk = &slot.tokens[*cursor..end];
 
     {

@@ -977,17 +977,51 @@ impl GrammarMatcher {
 
         match self {
             Self::Json { state, rules } => {
-                for (idx, piece) in vocab_pieces.iter().enumerate() {
-                    let allow = if is_eog(idx as i32) {
-                        complete
-                    } else if state.finished {
-                        false
-                    } else {
-                        state.can_accept_with_rules(piece, rules)
-                    };
-                    if allow {
-                        words[idx / 32] |= 1u32 << (idx % 32);
-                        any_allowed = true;
+                if state.finished {
+                    for idx in 0..vocab_size {
+                        if is_eog(idx as i32) && complete {
+                            words[idx / 32] |= 1u32 << (idx % 32);
+                            any_allowed = true;
+                        }
+                    }
+                } else {
+                    let unconstrained = state.is_unconstrained_string(rules);
+                    let mut allowed_first = [false; 128];
+                    if !unconstrained {
+                        for (b, slot) in allowed_first.iter_mut().enumerate() {
+                            let mut probe = *state;
+                            *slot = probe.advance_byte_with_rules(b as u8, rules);
+                        }
+                    }
+                    for (idx, piece) in vocab_pieces.iter().enumerate() {
+                        if is_eog(idx as i32) {
+                            if complete {
+                                words[idx / 32] |= 1u32 << (idx % 32);
+                                any_allowed = true;
+                            }
+                            continue;
+                        }
+                        let bytes = piece.as_bytes();
+                        let Some(&first) = bytes.first() else {
+                            continue;
+                        };
+                        let allow = if unconstrained {
+                            if bytes.iter().all(|&b| b >= 0x20 && b != b'"' && b != b'\\') {
+                                true
+                            } else {
+                                state.can_accept_with_rules(piece, rules)
+                            }
+                        } else if (first as usize) >= 128 || !allowed_first[first as usize] {
+                            false
+                        } else if bytes.len() == 1 {
+                            true
+                        } else {
+                            state.can_accept_with_rules(piece, rules)
+                        };
+                        if allow {
+                            words[idx / 32] |= 1u32 << (idx % 32);
+                            any_allowed = true;
+                        }
                     }
                 }
             }
