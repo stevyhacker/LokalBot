@@ -560,13 +560,14 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .get::<FnContextDefaultParams>(b"llama_context_default_params\0")?;
             f()
         };
+        let is_embedder = matches!(spec.role, Role::Embedder | Role::MediaEmbedder);
         cparams.n_ctx = spec.context_tokens.max(512);
-        cparams.n_batch = 2_048;
-        cparams.n_ubatch = 2_048;
-        cparams.n_seq_max = 3;
+        cparams.n_batch = if is_embedder { cparams.n_ctx } else { 2_048 };
+        cparams.n_ubatch = cparams.n_batch;
+        cparams.n_seq_max = if is_embedder { 1 } else { 3 };
         cparams.kv_unified = spec.role == Role::Think;
         cparams.swa_full = spec.role == Role::Autocomplete;
-        cparams.embeddings = matches!(spec.role, Role::Embedder | Role::MediaEmbedder);
+        cparams.embeddings = is_embedder;
         let (type_k, type_v) = Self::kv_ggml_types(spec.kv_quant);
         cparams.type_k = type_k;
         cparams.type_v = type_v;
@@ -1318,7 +1319,19 @@ impl GgmlExecutor for LibLlamaExecutor {
                 return Err(anyhow!("llama embeddings pointer was null"));
             }
             let slice = unsafe { std::slice::from_raw_parts(ptr, n_embd) };
-            results.push(slice.to_vec());
+            let mut vec = slice.to_vec();
+            let norm = vec
+                .iter()
+                .map(|v| f64::from(*v) * f64::from(*v))
+                .sum::<f64>()
+                .sqrt();
+            if norm > 0.0 {
+                let inv = (1.0 / norm) as f32;
+                for v in &mut vec {
+                    *v *= inv;
+                }
+            }
+            results.push(vec);
         }
         Ok(results)
     }
