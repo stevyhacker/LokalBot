@@ -319,4 +319,282 @@ mod tests {
         assert!(loaded.contains(&"model-c".to_string()));
         assert!(!loaded.contains(&"moe-a".to_string()));
     }
+
+    #[test]
+    fn concurrent_slots_batch_decode_together_and_yield_long_prefill() {
+        use std::sync::Barrier;
+        use std::thread;
+        use std::time::Duration;
+
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, GrammarSpec, InferEventKind, InferFlags, InferRequest, Priority, Role,
+            SamplingParams, ThinkingMode,
+        };
+
+        struct SlowMultiSlotExecutor {
+            inner: InMemoryGgmlExecutor,
+            prefill_delay: Duration,
+            decode_delay: Duration,
+            max_batch: usize,
+            batched_calls: usize,
+            prefill_slots_order: Vec<u16>,
+        }
+
+        impl GgmlExecutor for SlowMultiSlotExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+            fn tokenize(
+                &mut self,
+                handle: ModelHandle,
+                text: &str,
+                add_special: bool,
+                parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                self.inner
+                    .tokenize(handle, text, add_special, parse_special)
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+            fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
+                self.inner.is_eog(handle, token)
+            }
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+            fn set_abort_flag(
+                &mut self,
+                handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.inner.set_abort_flag(handle, flag)
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                self.prefill_slots_order.push(slot.0);
+                thread::sleep(self.prefill_delay);
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    chunk,
+                    pos_start,
+                    request_last_logits,
+                )
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                let pending = match &step.rows {
+                    DecodeRows::Exact { pending_token, .. }
+                    | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+                };
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: vec![pending],
+                    emitted_token: 3,
+                    first_word_confidence: Some(0.9),
+                    verdict: AheadVerdict {
+                        proposed_tokens: Vec::new(),
+                        accepted_prefix: 0,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn step_decode_batch(
+                &mut self,
+                handle: ModelHandle,
+                steps: &[DecodeSlotStep],
+                grammar_masks: &[Option<TokenBitmaskRef>],
+            ) -> Result<Vec<VerifyOutcome>> {
+                if steps.len() > 1 {
+                    self.batched_calls += 1;
+                }
+                self.max_batch = self.max_batch.max(steps.len());
+                thread::sleep(self.decode_delay);
+                let mut out = Vec::with_capacity(steps.len());
+                for (i, step) in steps.iter().enumerate() {
+                    let mask = grammar_masks.get(i).and_then(Option::as_ref);
+                    out.push(self.step_decode(handle, step, mask)?);
+                }
+                Ok(out)
+            }
+            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+                self.inner.save_slot_state(handle, slot)
+            }
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                state: &[u8],
+            ) -> Result<()> {
+                self.inner.restore_slot_state(handle, slot, state)
+            }
+            fn compute_embeddings(
+                &mut self,
+                handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.inner.compute_embeddings(handle, inputs)
+            }
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        let exec = SlowMultiSlotExecutor {
+            inner: InMemoryGgmlExecutor::default(),
+            prefill_delay: Duration::from_millis(25),
+            decode_delay: Duration::from_millis(8),
+            max_batch: 0,
+            batched_calls: 0,
+            prefill_slots_order: Vec::new(),
+        };
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine = Arc::new(UnifiedEngine::new(
+            backend,
+            MemoryPlatform::MacOsUnified,
+            24 * 1_073_741_824,
+        ));
+
+        let long_prompt = vec!["meeting"; 4_500].join(" ");
+        let barrier = Arc::new(Barrier::new(2));
+
+        let e1 = Arc::clone(&engine);
+        let b1 = Arc::clone(&barrier);
+        let t1 = thread::spawn(move || {
+            let req = InferRequest {
+                request_id: 101,
+                role: Role::Think,
+                priority: Priority::Processing,
+                model_id: "qwen4-35b-a3b".into(),
+                model_path: "/models/qwen4.gguf".into(),
+                projector_path: None,
+                prompt: long_prompt,
+                messages: Vec::new(),
+                conversation_id: None,
+                shared_prefix_key: None,
+                shared_prefix_bytes: 0,
+                grammar: GrammarSpec::default(),
+                max_answer_tokens: 8,
+                thinking_mode: ThinkingMode::HardOff,
+                sampling: SamplingParams::default(),
+                flags: InferFlags::default(),
+            };
+            b1.wait();
+            let mut done = false;
+            e1.submit(req, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    done = true;
+                }
+            })
+            .unwrap();
+            done
+        });
+
+        let e2 = Arc::clone(&engine);
+        let b2 = Arc::clone(&barrier);
+        let t2 = thread::spawn(move || {
+            let req = InferRequest {
+                request_id: 102,
+                role: Role::Think,
+                priority: Priority::Interactive,
+                model_id: "qwen4-35b-a3b".into(),
+                model_path: "/models/qwen4.gguf".into(),
+                projector_path: None,
+                prompt: "short urgent prompt".into(),
+                messages: Vec::new(),
+                conversation_id: None,
+                shared_prefix_key: None,
+                shared_prefix_bytes: 0,
+                grammar: GrammarSpec::default(),
+                max_answer_tokens: 10,
+                thinking_mode: ThinkingMode::HardOff,
+                sampling: SamplingParams::default(),
+                flags: InferFlags::default(),
+            };
+            b2.wait();
+            thread::sleep(Duration::from_millis(10));
+            let mut done = false;
+            e2.submit(req, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    done = true;
+                }
+            })
+            .unwrap();
+            done
+        });
+
+        assert!(t1.join().unwrap());
+        assert!(t2.join().unwrap());
+
+        let (batched_calls, max_batch, order) = engine.with_backend_ref(|b| {
+            let ex = b.executor();
+            (
+                ex.batched_calls,
+                ex.max_batch,
+                ex.prefill_slots_order.clone(),
+            )
+        });
+        assert!(
+            batched_calls >= 1 && max_batch >= 2,
+            "expected multi-slot batched decode, got calls={batched_calls} max_batch={max_batch}"
+        );
+        let first_interactive = order.iter().position(|&s| s == 0).unwrap();
+        let last_processing = order.iter().rposition(|&s| s == 1).unwrap();
+        assert!(
+            first_interactive < last_processing,
+            "expected Interactive slot 0 to preempt Processing slot 1 between 2K prefill chunks: {order:?}"
+        );
+    }
 }

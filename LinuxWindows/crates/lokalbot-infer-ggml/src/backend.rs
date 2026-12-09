@@ -52,6 +52,19 @@ pub trait GgmlExecutor: Send + Sync {
         step: &DecodeSlotStep,
         grammar_mask: Option<&TokenBitmaskRef>,
     ) -> Result<VerifyOutcome>;
+    fn step_decode_batch(
+        &mut self,
+        handle: ModelHandle,
+        steps: &[DecodeSlotStep],
+        grammar_masks: &[Option<TokenBitmaskRef>],
+    ) -> Result<Vec<VerifyOutcome>> {
+        let mut outcomes = Vec::with_capacity(steps.len());
+        for (idx, step) in steps.iter().enumerate() {
+            let mask = grammar_masks.get(idx).and_then(Option::as_ref);
+            outcomes.push(self.step_decode(handle, step, mask)?);
+        }
+        Ok(outcomes)
+    }
     fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>>;
     fn restore_slot_state(&mut self, handle: ModelHandle, slot: SlotId, state: &[u8])
     -> Result<()>;
@@ -103,6 +116,8 @@ fn bitmask_allows(mask: &TokenBitmaskRef, token: i32) -> bool {
 pub struct InMemoryGgmlExecutor {
     pub prefill_chunks_executed: usize,
     pub decode_steps_executed: usize,
+    pub batched_decode_calls: usize,
+    pub max_batch_slots_seen: usize,
     decode_counts: HashMap<(ModelHandle, SlotId), u32>,
 }
 
@@ -269,6 +284,26 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
                 },
             }),
         }
+    }
+
+    fn step_decode_batch(
+        &mut self,
+        handle: ModelHandle,
+        steps: &[DecodeSlotStep],
+        grammar_masks: &[Option<TokenBitmaskRef>],
+    ) -> Result<Vec<VerifyOutcome>> {
+        if steps.len() > 1 {
+            self.batched_decode_calls += 1;
+        }
+        if steps.len() > self.max_batch_slots_seen {
+            self.max_batch_slots_seen = steps.len();
+        }
+        let mut outcomes = Vec::with_capacity(steps.len());
+        for (idx, step) in steps.iter().enumerate() {
+            let mask = grammar_masks.get(idx).and_then(Option::as_ref);
+            outcomes.push(self.step_decode(handle, step, mask)?);
+        }
+        Ok(outcomes)
     }
 
     fn save_slot_state(&mut self, _handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
@@ -516,15 +551,14 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         grammar_masks: &[Option<TokenBitmaskRef>],
     ) -> Result<Vec<VerifyOutcome>> {
         self.ensure_handle(handle)?;
-        let mut outcomes = Vec::with_capacity(batch.len());
-        for (idx, step) in batch.iter().enumerate() {
-            let mask = grammar_masks.get(idx).and_then(Option::as_ref);
-            let outcome = self.executor.step_decode(handle, step, mask)?;
+        let outcomes = self
+            .executor
+            .step_decode_batch(handle, batch, grammar_masks)?;
+        for (step, outcome) in batch.iter().zip(outcomes.iter()) {
             let next_pos = step
                 .position
                 .saturating_add(outcome.committed_tokens.len() as u32);
             self.slot_positions.insert((handle, step.slot), next_pos);
-            outcomes.push(outcome);
         }
         Ok(outcomes)
     }

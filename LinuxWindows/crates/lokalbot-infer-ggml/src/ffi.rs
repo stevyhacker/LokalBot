@@ -1122,6 +1122,111 @@ impl GgmlExecutor for LibLlamaExecutor {
         })
     }
 
+    fn step_decode_batch(
+        &mut self,
+        handle: ModelHandle,
+        steps: &[DecodeSlotStep],
+        grammar_masks: &[Option<TokenBitmaskRef>],
+    ) -> Result<Vec<VerifyOutcome>> {
+        if steps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (ctx, vocab_size, can_speculate) = {
+            let live = self
+                .models
+                .get(&handle)
+                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            (live.ctx, live.vocab_size, live.supports_partial_kv_rollback)
+        };
+        let needs_per_step = steps.len() == 1
+            || steps.iter().enumerate().any(|(idx, step)| {
+                let mask = grammar_masks.get(idx).and_then(Option::as_ref);
+                let has_proposals = matches!(
+                    &step.rows,
+                    DecodeRows::Exact {
+                        acceptable_proposals,
+                        ..
+                    } if !acceptable_proposals.is_empty()
+                );
+                can_speculate && mask.is_none() && has_proposals
+            });
+        if needs_per_step {
+            let mut outcomes = Vec::with_capacity(steps.len());
+            for (idx, step) in steps.iter().enumerate() {
+                let mask = grammar_masks.get(idx).and_then(Option::as_ref);
+                outcomes.push(self.step_decode(handle, step, mask)?);
+            }
+            return Ok(outcomes);
+        }
+
+        let n = steps.len();
+        let mut token_buf = Vec::with_capacity(n);
+        let mut pos_buf = Vec::with_capacity(n);
+        let mut n_seq_id_buf = vec![1i32; n];
+        let mut seq_ids: Vec<i32> = steps.iter().map(|s| i32::from(s.slot.0)).collect();
+        let mut seq_id_ptrs: Vec<*mut i32> = seq_ids.iter_mut().map(|s| s as *mut i32).collect();
+        let mut logits_buf = vec![1i8; n];
+        for step in steps {
+            let pending = match &step.rows {
+                DecodeRows::Exact { pending_token, .. }
+                | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+            };
+            token_buf.push(pending);
+            pos_buf.push(step.position as i32);
+        }
+        let batch = LlamaBatch {
+            n_tokens: n as i32,
+            token: token_buf.as_mut_ptr(),
+            embd: ptr::null_mut(),
+            pos: pos_buf.as_mut_ptr(),
+            n_seq_id: n_seq_id_buf.as_mut_ptr(),
+            seq_id: seq_id_ptrs.as_mut_ptr(),
+            logits: logits_buf.as_mut_ptr(),
+        };
+        let status = unsafe {
+            let decode = *self.library.library.get::<FnDecode>(b"llama_decode\0")?;
+            decode(ctx, batch)
+        };
+        if status != 0 {
+            return Err(anyhow!(
+                "llama_decode multi-slot batch returned status {status}"
+            ));
+        }
+        let get_logits = unsafe {
+            *self
+                .library
+                .library
+                .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?
+        };
+        let mut outcomes = Vec::with_capacity(n);
+        for (idx, step) in steps.iter().enumerate() {
+            let logits_ptr = unsafe { get_logits(ctx, idx as i32) };
+            if logits_ptr.is_null() {
+                return Err(anyhow!("llama_get_logits_ith({idx}) returned null"));
+            }
+            let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
+            let mask = grammar_masks.get(idx).and_then(Option::as_ref);
+            let live = self
+                .models
+                .get_mut(&handle)
+                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            let (emitted, confidence) =
+                Self::sample_logits(logits, &step.sampling, mask, &mut live.rng_state);
+            outcomes.push(VerifyOutcome {
+                slot: step.slot,
+                committed_tokens: vec![token_buf[idx]],
+                emitted_token: emitted,
+                first_word_confidence: Some(confidence),
+                verdict: AheadVerdict {
+                    proposed_tokens: Vec::new(),
+                    accepted_prefix: 0,
+                    front_lookahead_hits: 0,
+                },
+            });
+        }
+        Ok(outcomes)
+    }
+
     fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
         let live = self
             .models

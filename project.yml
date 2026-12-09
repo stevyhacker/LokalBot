@@ -133,6 +133,11 @@ targetTemplates:
           copyFiles:
             destination: resources
             subpath: Legal
+      - path: Vendor/lokalbot-infer/bin/lokalbot-inferd
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Helpers
     dependencies:
       - package: FluidAudio
       - package: WhisperKit

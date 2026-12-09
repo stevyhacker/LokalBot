@@ -47,6 +47,19 @@ enum UnifiedInferMode {
         return nil
     }
 
+    static func cliRoleName(for role: LlamaServerRole?) -> String? {
+        switch role {
+        case .main:
+            return "think"
+        case .cotyping:
+            return "autocomplete"
+        case .embedder:
+            return "embedder"
+        default:
+            return nil
+        }
+    }
+
     static func launchPlan(
         role: LlamaServerRole?,
         llamaServerBinary: URL,
@@ -60,7 +73,7 @@ enum UnifiedInferMode {
         supportDirectory: URL = AppDirectories.localServerSupport
     ) -> UnifiedInferLaunchPlan? {
         guard isUnifiedEnabled(environment: environment),
-              role == .main,
+              let roleArg = cliRoleName(for: role),
               projectorURL == nil,
               let inferd = findInferdBinary(
                 environment: environment,
@@ -83,6 +96,7 @@ enum UnifiedInferMode {
             "--libllama", libllama.path,
             "--model", modelURL.path,
             "--model-id", modelID,
+            "--role", roleArg,
             "--context-tokens", String(max(512, contextTokens)),
             "--token", authenticationToken,
         ]

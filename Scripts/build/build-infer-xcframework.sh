@@ -53,7 +53,7 @@ inputs_hash() {
   (
     cd "$ROOT"
     {
-      for crate in lokalbot-infer-proto lokalbot-infer-ipc lokalbot-infer-ffi; do
+      for crate in lokalbot-infer-proto lokalbot-infer-core lokalbot-infer-ggml lokalbot-infer-ipc lokalbot-infer-ffi lokalbot-inferd; do
         find "LinuxWindows/crates/$crate/src" -type f
         printf '%s\n' "LinuxWindows/crates/$crate/Cargo.toml"
       done
@@ -72,7 +72,8 @@ inputs_hash() {
 hash=$(inputs_hash)
 if ! $force && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$hash" ] \
   && [ -f "$OUT/Package.swift" ] \
-  && [ -f "$OUT/LokalBotInferFFI.xcframework/Info.plist" ]; then
+  && [ -f "$OUT/LokalBotInferFFI.xcframework/Info.plist" ] \
+  && [ -x "$OUT/bin/lokalbot-inferd" ]; then
   log "up to date"
   exit 0
 fi
@@ -91,6 +92,7 @@ fi
 
 log "building $TARGET"
 cargo rustc --release --locked -p lokalbot-infer-ffi --lib --target "$TARGET" --crate-type staticlib
+cargo build --release --locked -p lokalbot-inferd --bin lokalbot-inferd --target "$TARGET"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -161,7 +163,8 @@ ln -s Versions/Current/Modules "$fw/Modules"
 ln -s Versions/Current/Resources "$fw/Resources"
 
 package="$work/package"
-mkdir -p "$package"
+mkdir -p "$package/bin"
+install -m 755 "$TARGET_DIR/$TARGET/release/lokalbot-inferd" "$package/bin/lokalbot-inferd"
 xcrun xcodebuild -create-xcframework \
   -framework "$fw" \
   -output "$package/LokalBotInferFFI.xcframework" >/dev/null

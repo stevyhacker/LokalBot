@@ -94,8 +94,18 @@ pub struct UnifiedProcessLaunchPlan {
     pub lib_dir: PathBuf,
 }
 
+pub fn cli_role_name(role: super::Role) -> Option<&'static str> {
+    match role {
+        super::Role::Main => Some("think"),
+        super::Role::Autocomplete => Some("autocomplete"),
+        super::Role::Embedder => Some("embedder"),
+        super::Role::MediaEmbedder => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn build_main_launch_plan(
+pub fn build_role_launch_plan(
+    role: super::Role,
     paths: &LibraryPaths,
     llama_server_binary: &Path,
     model_id: &str,
@@ -105,6 +115,7 @@ pub fn build_main_launch_plan(
     token: &str,
     inferd_binary: &Path,
 ) -> Option<UnifiedProcessLaunchPlan> {
+    let role_arg = cli_role_name(role)?;
     let lib_dir = llama_server_binary.parent()?.to_path_buf();
     let libllama = find_libllama_in_dir(&lib_dir)?;
     let socket_path = paths.root().join(format!("lokalbot-inferd-{port}.sock"));
@@ -126,6 +137,8 @@ pub fn build_main_launch_plan(
         model_path.to_string_lossy().into_owned(),
         "--model-id".into(),
         model_id.to_string(),
+        "--role".into(),
+        role_arg.to_string(),
         "--context-tokens".into(),
         context_tokens.max(512).to_string(),
         "--token".into(),
@@ -138,7 +151,33 @@ pub fn build_main_launch_plan(
     })
 }
 
-pub fn main_server_launch_plan(
+#[allow(clippy::too_many_arguments)]
+pub fn build_main_launch_plan(
+    paths: &LibraryPaths,
+    llama_server_binary: &Path,
+    model_id: &str,
+    model_path: &Path,
+    port: u16,
+    context_tokens: u32,
+    token: &str,
+    inferd_binary: &Path,
+) -> Option<UnifiedProcessLaunchPlan> {
+    build_role_launch_plan(
+        super::Role::Main,
+        paths,
+        llama_server_binary,
+        model_id,
+        model_path,
+        port,
+        context_tokens,
+        token,
+        inferd_binary,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn role_server_launch_plan(
+    role: super::Role,
     paths: &LibraryPaths,
     llama_server_binary: &Path,
     model_id: &str,
@@ -151,7 +190,8 @@ pub fn main_server_launch_plan(
         return None;
     }
     let inferd_binary = find_inferd_binary(paths)?;
-    build_main_launch_plan(
+    build_role_launch_plan(
+        role,
         paths,
         llama_server_binary,
         model_id,
@@ -160,6 +200,27 @@ pub fn main_server_launch_plan(
         context_tokens,
         token,
         &inferd_binary,
+    )
+}
+
+pub fn main_server_launch_plan(
+    paths: &LibraryPaths,
+    llama_server_binary: &Path,
+    model_id: &str,
+    model_path: &Path,
+    port: u16,
+    context_tokens: u32,
+    token: &str,
+) -> Option<UnifiedProcessLaunchPlan> {
+    role_server_launch_plan(
+        super::Role::Main,
+        paths,
+        llama_server_binary,
+        model_id,
+        model_path,
+        port,
+        context_tokens,
+        token,
     )
 }
 
@@ -519,8 +580,53 @@ mod tests {
         assert!(plan.args.contains(&"17872".to_string()));
         assert!(plan.args.contains(&"--model-id".to_string()));
         assert!(plan.args.contains(&"qwen4-35b-a3b".to_string()));
+        assert!(plan.args.contains(&"--role".to_string()));
+        assert!(plan.args.contains(&"think".to_string()));
         assert!(plan.args.contains(&"--token".to_string()));
         assert!(plan.args.contains(&"secret-tok".to_string()));
+
+        let auto_plan = build_role_launch_plan(
+            super::super::Role::Autocomplete,
+            &paths,
+            &llama_bin,
+            "qwen3.5-0.8b",
+            &model_path,
+            17_874,
+            4_096,
+            "tok-a",
+            &inferd_bin,
+        )
+        .unwrap();
+        assert!(auto_plan.args.contains(&"autocomplete".to_string()));
+
+        let emb_plan = build_role_launch_plan(
+            super::super::Role::Embedder,
+            &paths,
+            &llama_bin,
+            "embeddinggemma-2-q8",
+            &model_path,
+            17_873,
+            2_048,
+            "tok-e",
+            &inferd_bin,
+        )
+        .unwrap();
+        assert!(emb_plan.args.contains(&"embedder".to_string()));
+
+        assert!(
+            build_role_launch_plan(
+                super::super::Role::MediaEmbedder,
+                &paths,
+                &llama_bin,
+                "qwen3-vl",
+                &model_path,
+                17_875,
+                2_048,
+                "tok-m",
+                &inferd_bin,
+            )
+            .is_none()
+        );
     }
 
     #[cfg(unix)]

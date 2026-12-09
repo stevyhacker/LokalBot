@@ -19,7 +19,7 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/git/db
           LinuxWindows/target
-        key: lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-infer-proto/**', 'LinuxWindows/crates/lokalbot-infer-ipc/**', 'LinuxWindows/crates/lokalbot-infer-ffi/**', 'Scripts/build/build-infer-xcframework.sh') }}
+        key: lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
         restore-keys: |
           lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-
 

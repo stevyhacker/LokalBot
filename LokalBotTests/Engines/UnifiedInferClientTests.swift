@@ -46,18 +46,32 @@ final class UnifiedInferClientTests: XCTestCase {
             bundleHelpersURL: nil,
             supportDirectory: dir))
 
+        let env = [
+            "LOKALBOT_INFER_UNIFIED": "1",
+            "LOKALBOT_INFERD_PATH": inferdBin.path,
+        ]
+
         XCTAssertNil(UnifiedInferMode.launchPlan(
-            role: .embedder,
+            role: .mediaEmbedder,
             llamaServerBinary: llamaBin,
             modelURL: modelURL,
             projectorURL: nil,
-            port: 17_873,
+            port: 17_875,
             contextTokens: 2_048,
             authenticationToken: "tok",
-            environment: [
-                "LOKALBOT_INFER_UNIFIED": "1",
-                "LOKALBOT_INFERD_PATH": inferdBin.path,
-            ],
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+
+        XCTAssertNil(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: modelURL,
+            projectorURL: modelURL,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationToken: "tok",
+            environment: env,
             bundleHelpersURL: nil,
             supportDirectory: dir))
 
@@ -69,10 +83,7 @@ final class UnifiedInferClientTests: XCTestCase {
             port: 17_872,
             contextTokens: 32_768,
             authenticationToken: "tok-secret",
-            environment: [
-                "LOKALBOT_INFER_UNIFIED": "1",
-                "LOKALBOT_INFERD_PATH": inferdBin.path,
-            ],
+            environment: env,
             bundleHelpersURL: nil,
             supportDirectory: dir))
         XCTAssertEqual(plan.executableURL, inferdBin)
@@ -80,9 +91,37 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertTrue(plan.arguments.contains("17872"))
         XCTAssertTrue(plan.arguments.contains("--model-id"))
         XCTAssertTrue(plan.arguments.contains("Qwen3.5-4B-Q4_K_M.gguf"))
+        XCTAssertTrue(plan.arguments.contains("--role"))
+        XCTAssertTrue(plan.arguments.contains("think"))
         XCTAssertTrue(plan.arguments.contains("--token"))
         XCTAssertTrue(plan.arguments.contains("tok-secret"))
         XCTAssertEqual(plan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)
+
+        let autoPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .cotyping,
+            llamaServerBinary: llamaBin,
+            modelURL: modelURL,
+            projectorURL: nil,
+            port: 17_874,
+            contextTokens: 4_096,
+            authenticationToken: "tok-auto",
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertTrue(autoPlan.arguments.contains("autocomplete"))
+
+        let embPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .embedder,
+            llamaServerBinary: llamaBin,
+            modelURL: modelURL,
+            projectorURL: nil,
+            port: 17_873,
+            contextTokens: 2_048,
+            authenticationToken: "tok-emb",
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertTrue(embPlan.arguments.contains("embedder"))
     }
 
     func testDaemonMarkerDecodesCamelCaseJSONAndBuildsLoopbackURL() throws {

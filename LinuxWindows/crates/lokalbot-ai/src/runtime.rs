@@ -1758,11 +1758,12 @@ impl ServerInner {
                 total_vram_mib,
             ));
         }
-        let expected_binary = if self.role == Role::Main && inferd::unified_enabled() {
-            inferd::find_inferd_binary(paths).unwrap_or_else(|| binary.to_path_buf())
-        } else {
-            binary.to_path_buf()
-        };
+        let expected_binary =
+            if inferd::cli_role_name(self.role).is_some() && inferd::unified_enabled() {
+                inferd::find_inferd_binary(paths).unwrap_or_else(|| binary.to_path_buf())
+            } else {
+                binary.to_path_buf()
+            };
         if let Some(running) = self.reclaim(
             model_id,
             model_path,
@@ -1781,13 +1782,9 @@ impl ServerInner {
             .into());
         }
         let token = new_token();
-        let unified_plan = if self.role == Role::Main {
-            inferd::main_server_launch_plan(
-                paths, binary, model_id, model_path, self.port, context, &token,
-            )
-        } else {
-            None
-        };
+        let unified_plan = inferd::role_server_launch_plan(
+            self.role, paths, binary, model_id, model_path, self.port, context, &token,
+        );
         let (launched_binary, mut command) = if let Some(plan) = unified_plan {
             let mut cmd = Command::new(&plan.binary);
             cmd.current_dir(&plan.lib_dir);

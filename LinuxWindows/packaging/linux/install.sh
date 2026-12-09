@@ -11,7 +11,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   if [ -f "$AUTOSTART" ] && grep -qF "$BIN/lokalbot" "$AUTOSTART"; then
     rm -f "$AUTOSTART"
   fi
-  rm -f "$BIN/lokalbot" "$BIN/lokalbot-cli" "$DATA/applications/$APP_ID.desktop" \
+  rm -f "$BIN/lokalbot" "$BIN/lokalbot-cli" "$BIN/lokalbot-inferd" "$DATA/applications/$APP_ID.desktop" \
     "$DATA/applications/$IM_ENTRY"
   for size in 16 24 32 48 64 128 256 512; do
     rm -f "$DATA/icons/hicolor/${size}x${size}/apps/$APP_ID.png"
@@ -21,6 +21,9 @@ if [ "${1:-}" = "--uninstall" ]; then
 fi
 install -Dm755 "$HERE/lokalbot" "$BIN/lokalbot"
 install -Dm755 "$HERE/lokalbot-cli" "$BIN/lokalbot-cli"
+if [ -f "$HERE/lokalbot-inferd" ]; then
+  install -Dm755 "$HERE/lokalbot-inferd" "$BIN/lokalbot-inferd"
+fi
 install -Dm644 "$HERE/$APP_ID.desktop" "$DATA/applications/$APP_ID.desktop"
 sed -i "s|^Exec=lokalbot|Exec=$BIN/lokalbot|" "$DATA/applications/$APP_ID.desktop"
 if [ -f "$HERE/$IM_ENTRY" ]; then

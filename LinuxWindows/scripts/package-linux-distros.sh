@@ -7,7 +7,7 @@ STAGE="${STAGE:-$ROOT/dist/LokalBot-$VERSION-linux-x86_64}"
 REPO_KEY="${LINUX_REPO_PUBLIC_KEY:-$ROOT/packaging/linux/lokalbot-archive-keyring.asc}"
 NFPM="${NFPM:-nfpm}"
 APP_ID=com.lokalbot.LokalBot
-if [ ! -x "$STAGE/lokalbot" ] || [ ! -x "$STAGE/lokalbot-cli" ]; then
+if [ ! -x "$STAGE/lokalbot" ] || [ ! -x "$STAGE/lokalbot-cli" ] || [ ! -x "$STAGE/lokalbot-inferd" ]; then
   echo "$STAGE has no binaries; run scripts/package.sh first." >&2
   exit 1
 fi
@@ -43,6 +43,9 @@ contents:
     file_info: {mode: 0755}
   - src: $STAGE/lokalbot-cli
     dst: /usr/bin/lokalbot-cli
+    file_info: {mode: 0755}
+  - src: $STAGE/lokalbot-inferd
+    dst: /usr/bin/lokalbot-inferd
     file_info: {mode: 0755}
   - src: $ROOT/packaging/linux/$APP_ID.desktop
     dst: /usr/share/applications/$APP_ID.desktop

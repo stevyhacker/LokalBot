@@ -30,6 +30,8 @@ struct Args {
     model: Option<PathBuf>,
     #[arg(long, default_value = "default")]
     model_id: String,
+    #[arg(long, default_value = "think")]
+    role: String,
     #[arg(long, default_value_t = 4_096)]
     context_tokens: u32,
     #[arg(long, default_value_t = 16_384)]
@@ -59,6 +61,17 @@ fn default_hardware(ram_mib: u64) -> (HardwareProfile, MemoryPlatform) {
     }
 }
 
+fn parse_role(raw: &str) -> Role {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "autocomplete" | "cotyping" => Role::Autocomplete,
+        "embedder" | "embeddings" => Role::Embedder,
+        "media-embedder" | "media_embedder" => Role::MediaEmbedder,
+        "asr" => Role::Asr,
+        "vision" => Role::Vision,
+        _ => Role::Think,
+    }
+}
+
 fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     args: Args,
     backend: B,
@@ -72,13 +85,14 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
         ram_mib.saturating_mul(1_048_576),
         hardware.clone(),
     ));
+    let preload_role = parse_role(&args.role);
     if let Some(model_path) = &args.model {
-        let plan = build_launch_plan(Role::Think, &args.model_id, &hardware, false);
+        let plan = build_launch_plan(preload_role, &args.model_id, &hardware, false);
         engine.preload_model(&ModelLoadSpec {
             model_id: args.model_id.clone(),
             model_path: model_path.clone(),
             projector_path: None,
-            role: Role::Think,
+            role: preload_role,
             context_tokens: args.context_tokens,
             kv_quant: plan.kv_quant,
             spec_mode: plan.spec_mode,
