@@ -1,0 +1,40 @@
+{
+  "llama_tag": "b12977",
+  "description": "Evaluation spec for Nanbeige4.3-3B (official Q6_K QAD+RL-QAT GGUF) across off/low/medium/high reasoning levels on Colab NVIDIA L4 (llama.cpp v1.1.1 / b12977 CUDA, --parallel 2, 32K ctx/slot) and instrumented Rust notes_replay, compared against frozen Qwen3.5-4B-LokalBot-v4, MiniCPM5-15B-A2.5B, and Qwen4-35B-A3B snapshots.",
+  "models": [
+    {
+      "label": "nanbeige4.3-3b-q6k",
+      "model_id": "nanbeige4.3-3b",
+      "gguf_filename": "Nanbeige4.3-3B-Q6_K.gguf",
+      "gguf_url": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/resolve/fe50591c889c2beeb957f0bc39a9bec23783846f/Nanbeige4.3-3B-Q6_K.gguf",
+      "gguf_sha256": "5d89fb9600b8ffa82a5291f13b5f1f7f6a3ff38d1c6158668621fbbff4bfca1c",
+      "server_extra_args": "--top-k 20",
+      "extra_body": {"top_k": 20},
+      "public_suites": ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"],
+      "public_reasoning_levels": ["off", "low", "medium", "high"],
+      "notes_suites": ["golden6", "private28", "blind21"],
+      "notes_reasoning_levels": ["off", "low", "medium", "high"],
+      "notes_overrides": {"top_k": 20},
+      "parallel": 2,
+      "ctx_per_slot": 32768,
+      "daydigest_runs": 5
+    },
+    {
+      "label": "qwen35-4b-lokalbot-v4",
+      "model_id": "qwen3.5-4b-lokalbot-v4",
+      "gguf_filename": "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+      "gguf_url": "https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+      "gguf_sha256": "678f3d49c92ece8cd9425bad9e30cd626d35149b00f5dc2b661cb78ad9346ab0",
+      "server_extra_args": "",
+      "extra_body": {},
+      "public_suites": ["compat", "sparkx26", "memory120", "daydigest", "ask_agent"],
+      "public_reasoning_levels": ["off", "low"],
+      "notes_suites": ["golden6", "private28", "blind21"],
+      "notes_reasoning_levels": ["off"],
+      "notes_overrides": {},
+      "parallel": 2,
+      "ctx_per_slot": 32768,
+      "daydigest_runs": 5
+    }
+  ]
+}
