@@ -167,6 +167,7 @@ pub struct InferFlags(pub u32);
 impl InferFlags {
     pub const STREAM_THINKING: u32 = 1 << 0;
     pub const RETURN_FIRST_WORD_CONFIDENCE: u32 = 1 << 1;
+    pub const ENABLE_SPECULATIVE: u32 = 1 << 2;
 
     pub fn stream_thinking(self) -> bool {
         (self.0 & Self::STREAM_THINKING) != 0
@@ -174,6 +175,10 @@ impl InferFlags {
 
     pub fn return_first_word_confidence(self) -> bool {
         (self.0 & Self::RETURN_FIRST_WORD_CONFIDENCE) != 0
+    }
+
+    pub fn enable_speculative(self) -> bool {
+        (self.0 & Self::ENABLE_SPECULATIVE) != 0
     }
 }
 

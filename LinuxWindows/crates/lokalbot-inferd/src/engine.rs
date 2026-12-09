@@ -6,19 +6,20 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use lokalbot_infer_core::{
-    AnchorKey, DecodeRows, DecodeSlotStep, ElasticAllocation, ElasticMemoryArena, GrammarCache,
-    GrammarMatcher, MemoryBudget, MemoryPlatform, ModelBackend, ModelHandle, ModelLoadSpec,
-    PrefixAnchorStore, PriorityScheduler, SpecDraftController, ThinkingAction, ThinkingBudgetFsm,
-    ThinkingDialect, ThinkingPhase, WorkPhase,
+    AnchorKey, ArenaAction, DecodeRows, DecodeSlotStep, ElasticAllocation, ElasticMemoryArena,
+    GrammarCache, GrammarMatcher, MemoryBudget, MemoryPlatform, ModelBackend, ModelHandle,
+    ModelLoadSpec, NgramDrafter, PrefixAnchorStore, PriorityScheduler, SpecDraftController,
+    ThinkingAction, ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase, WorkPhase,
 };
+use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan};
 use lokalbot_infer_proto::{
-    InferEvent, InferEventKind, InferRequest, InferStats, KvQuant, ResidencySnapshot, Role,
-    SpecMode,
+    InferEvent, InferEventKind, InferRequest, InferStats, ResidencySnapshot, Role, SpecMode,
 };
 use parking_lot::Mutex;
 
 struct EngineState<B: ModelBackend> {
     backend: B,
+    hardware: HardwareProfile,
     scheduler: PriorityScheduler,
     arena: ElasticMemoryArena,
     anchors: PrefixAnchorStore,
@@ -33,11 +34,41 @@ pub struct UnifiedEngine<B: ModelBackend> {
 
 impl<B: ModelBackend> UnifiedEngine<B> {
     pub fn new(backend: B, platform: MemoryPlatform, total_memory_bytes: u64) -> Self {
+        let ram_mib = total_memory_bytes / 1_048_576;
+        let hardware = match platform {
+            MemoryPlatform::MacOsUnified => HardwareProfile::metal("Apple Silicon", ram_mib),
+            MemoryPlatform::DiscreteGpu => HardwareProfile {
+                compute: ComputeKind::Cuda,
+                device_name: "Discrete GPU".into(),
+                total_vram_mib: Some(ram_mib),
+                free_vram_mib: Some(ram_mib),
+                system_ram_mib: ram_mib,
+                is_weak_igpu: false,
+            },
+            MemoryPlatform::CpuOnly => HardwareProfile {
+                compute: ComputeKind::Cpu,
+                device_name: "CPU".into(),
+                total_vram_mib: None,
+                free_vram_mib: None,
+                system_ram_mib: ram_mib,
+                is_weak_igpu: false,
+            },
+        };
+        Self::with_hardware(backend, platform, total_memory_bytes, hardware)
+    }
+
+    pub fn with_hardware(
+        backend: B,
+        platform: MemoryPlatform,
+        total_memory_bytes: u64,
+        hardware: HardwareProfile,
+    ) -> Self {
         let arena = ElasticMemoryArena::for_platform(platform, total_memory_bytes);
         let anchor_budget = (arena.budget_bytes() / 8).max(64 * 1_048_576);
         Self {
             state: Mutex::new(EngineState {
                 backend,
+                hardware,
                 scheduler: PriorityScheduler::default(),
                 arena,
                 anchors: PrefixAnchorStore::new(anchor_budget),
@@ -58,6 +89,31 @@ impl<B: ModelBackend> UnifiedEngine<B> {
             state.arena.touch(&spec.model_id);
             return Ok(handle);
         }
+        let base_bytes = std::fs::metadata(&spec.model_path)
+            .map_or(512 * 1_048_576, |m| m.len().max(64 * 1_048_576));
+        let elastic_cache_bytes = spec.moe_cache_bytes.unwrap_or(0);
+        let incoming_total = base_bytes.saturating_add(elastic_cache_bytes);
+        let actions = state.arena.plan_fit(&spec.model_id, incoming_total);
+        for action in &actions {
+            match action {
+                ArenaAction::ShrinkElasticCache {
+                    id,
+                    new_cache_bytes,
+                    ..
+                } => {
+                    if let Some(&handle) = state.loaded.get(id) {
+                        let _ = state.backend.resize_elastic_cache(handle, *new_cache_bytes);
+                    }
+                    state.arena.apply_action(action);
+                }
+                ArenaAction::Evict { id, .. } => {
+                    if let Some(handle) = state.loaded.remove(id) {
+                        let _ = state.backend.unload_model(handle);
+                    }
+                    state.arena.apply_action(action);
+                }
+            }
+        }
         let budget = MemoryBudget {
             gpu_bytes: state.arena.budget_bytes(),
             host_ram_bytes: state.arena.budget_bytes(),
@@ -65,14 +121,12 @@ impl<B: ModelBackend> UnifiedEngine<B> {
         };
         let handle = state.backend.load_model(spec, &budget)?;
         state.loaded.insert(spec.model_id.clone(), handle);
-        let base_bytes = std::fs::metadata(&spec.model_path)
-            .map_or(512 * 1_048_576, |m| m.len().max(64 * 1_048_576));
         state.arena.register(ElasticAllocation {
             id: spec.model_id.clone(),
             role: spec.role,
             model_id: spec.model_id.clone(),
             base_bytes,
-            elastic_cache_bytes: spec.moe_cache_bytes.unwrap_or(0),
+            elastic_cache_bytes,
             min_elastic_cache_bytes: 0,
             pinned: false,
             last_used_seq: 0,
@@ -81,7 +135,7 @@ impl<B: ModelBackend> UnifiedEngine<B> {
     }
 
     pub fn ensure_model_loaded(&self, request: &InferRequest) -> Result<ModelHandle> {
-        {
+        let hardware = {
             let mut state = self.state.lock();
             if let Some(handle) = state.loaded.get(&request.model_id).copied() {
                 state.arena.touch(&request.model_id);
@@ -94,21 +148,30 @@ impl<B: ModelBackend> UnifiedEngine<B> {
             {
                 return Ok(single);
             }
-        }
-        let draft = SpecDraftController::for_model(&request.model_id, false);
+            state.hardware.clone()
+        };
+        let plan = build_launch_plan(request.role, &request.model_id, &hardware, false);
+        let context_tokens = match request.role {
+            Role::Think => {
+                if hardware.system_ram_mib < 16_384 {
+                    16_384
+                } else {
+                    32_768
+                }
+            }
+            Role::Autocomplete => 4_096,
+            Role::Embedder | Role::MediaEmbedder => 2_048,
+            Role::Asr | Role::Vision => 4_096,
+        };
         let spec = ModelLoadSpec {
             model_id: request.model_id.clone(),
             model_path: PathBuf::from(&request.model_path),
             projector_path: request.projector_path.as_ref().map(PathBuf::from),
             role: request.role,
-            context_tokens: 32_768,
-            kv_quant: if request.role == Role::Think {
-                KvQuant::Q8_0
-            } else {
-                KvQuant::Fp16
-            },
-            spec_mode: draft.active_mode(),
-            moe_cache_bytes: None,
+            context_tokens,
+            kv_quant: plan.kv_quant,
+            spec_mode: plan.spec_mode,
+            moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
         };
         self.preload_model(&spec)
     }
@@ -334,28 +397,31 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
             }
 
             let ttft_ms = started.elapsed().as_secs_f64() * 1_000.0;
-            let mut draft = SpecDraftController::for_model(&request.model_id, false);
+            let mut draft = if request.flags.enable_speculative() {
+                SpecDraftController::with_mode(SpecMode::NgramMod)
+            } else {
+                SpecDraftController::for_model(&request.model_id, false)
+            };
+            let drafter = NgramDrafter::default();
+            let mut history = tokens.clone();
             let max_steps = request.max_answer_tokens.max(1);
             let mut pending_token = *tokens.last().unwrap_or(&1);
             let mut generated_tokens = 0u32;
             let mut draft_accepted = 0u32;
             let mut draft_proposed = 0u32;
             let mut first_word_confidence = 0.0f32;
+            let mut step_idx = 0u32;
 
             self.state
                 .lock()
                 .scheduler
                 .begin_active(request.priority, WorkPhase::Decode);
 
-            for step_idx in 0..max_steps {
+            while generated_tokens < max_steps {
                 if abort_flag.load(Ordering::Acquire) {
                     return Err(anyhow!("request {} aborted", request.request_id));
                 }
-                let proposals = if step_idx == 0 && draft.active_mode() != SpecMode::Disabled {
-                    vec![1001, 1002]
-                } else {
-                    Vec::new()
-                };
+                let remaining_after_one = (max_steps - generated_tokens).saturating_sub(1) as usize;
                 let outcomes = {
                     let mut state = self.state.lock();
                     let grammar_mask = match (&matcher, &vocab_pieces) {
@@ -377,6 +443,16 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
                             Some(mask)
                         }
                         _ => None,
+                    };
+                    let proposals = if grammar_mask.is_none()
+                        && draft.active_mode() != SpecMode::Disabled
+                        && remaining_after_one > 0
+                    {
+                        let mut p = drafter.propose(&history);
+                        p.truncate(remaining_after_one);
+                        p
+                    } else {
+                        Vec::new()
                     };
                     state.backend.verify_and_sample(
                         handle,
@@ -409,68 +485,89 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
                 {
                     first_word_confidence = conf;
                 }
-                let emitted = outcome.emitted_token;
-                if self.state.lock().backend.is_eog(handle, emitted) {
-                    break;
+                step_idx = step_idx.saturating_add(1);
+
+                let mut step_emitted = Vec::with_capacity(outcome.committed_tokens.len());
+                if outcome.committed_tokens.len() > 1 {
+                    step_emitted.extend_from_slice(&outcome.committed_tokens[1..]);
                 }
-                generated_tokens = generated_tokens.saturating_add(1);
-                let piece = self.state.lock().backend.token_to_piece(
-                    handle,
-                    emitted,
-                    !fsm.grammar_active(),
-                )?;
-                match fsm.on_token(&piece) {
-                    ThinkingAction::EmitThinking(text) => {
-                        if request.flags.stream_thinking() && !text.is_empty() {
-                            emit(InferEvent {
-                                request_id: request.request_id,
-                                kind: InferEventKind::ThinkingDelta,
-                                text,
-                                stats: InferStats::default(),
-                                error: None,
-                            });
-                        }
-                        pending_token = emitted;
+                step_emitted.push(outcome.emitted_token);
+
+                let mut stop_now = false;
+                for tok in step_emitted {
+                    if self.state.lock().backend.is_eog(handle, tok) {
+                        stop_now = true;
+                        break;
                     }
-                    ThinkingAction::EmitAnswer(text) => {
-                        if !text.is_empty() {
-                            if let Some(m) = matcher.as_mut() {
-                                let _ = m.advance(&text);
+                    generated_tokens = generated_tokens.saturating_add(1);
+                    history.push(tok);
+                    let piece = self.state.lock().backend.token_to_piece(
+                        handle,
+                        tok,
+                        !fsm.grammar_active(),
+                    )?;
+                    match fsm.on_token(&piece) {
+                        ThinkingAction::EmitThinking(text) => {
+                            if request.flags.stream_thinking() && !text.is_empty() {
+                                emit(InferEvent {
+                                    request_id: request.request_id,
+                                    kind: InferEventKind::ThinkingDelta,
+                                    text,
+                                    stats: InferStats::default(),
+                                    error: None,
+                                });
                             }
-                            emit(InferEvent {
-                                request_id: request.request_id,
-                                kind: InferEventKind::AnswerDelta,
-                                text,
-                                stats: InferStats::default(),
-                                error: None,
-                            });
+                            pending_token = tok;
                         }
-                        pending_token = emitted;
-                        if matcher.as_ref().is_some_and(GrammarMatcher::is_finished) {
-                            break;
+                        ThinkingAction::EmitAnswer(text) => {
+                            if !text.is_empty() {
+                                if let Some(m) = matcher.as_mut() {
+                                    let _ = m.advance(&text);
+                                }
+                                emit(InferEvent {
+                                    request_id: request.request_id,
+                                    kind: InferEventKind::AnswerDelta,
+                                    text,
+                                    stats: InferStats::default(),
+                                    error: None,
+                                });
+                            }
+                            pending_token = tok;
+                            if matcher.as_ref().is_some_and(GrammarMatcher::is_finished) {
+                                stop_now = true;
+                                break;
+                            }
+                        }
+                        ThinkingAction::InjectCloseAndSwitchToAnswer(close_seq) => {
+                            let close_tokens = self
+                                .state
+                                .lock()
+                                .backend
+                                .tokenize(handle, &close_seq, false, true)?;
+                            if close_tokens.len() > 1 {
+                                pos = self.prefill_slice(
+                                    handle,
+                                    slot,
+                                    &close_tokens[..close_tokens.len() - 1],
+                                    pos,
+                                    &abort_flag,
+                                    &yield_signal,
+                                )?;
+                            }
+                            pending_token = *close_tokens.last().unwrap_or(&tok);
+                            history.extend_from_slice(&close_tokens);
+                        }
+                        ThinkingAction::Suppress => {
+                            pending_token = tok;
                         }
                     }
-                    ThinkingAction::InjectCloseAndSwitchToAnswer(close_seq) => {
-                        let close_tokens = self
-                            .state
-                            .lock()
-                            .backend
-                            .tokenize(handle, &close_seq, false, true)?;
-                        if close_tokens.len() > 1 {
-                            pos = self.prefill_slice(
-                                handle,
-                                slot,
-                                &close_tokens[..close_tokens.len() - 1],
-                                pos,
-                                &abort_flag,
-                                &yield_signal,
-                            )?;
-                        }
-                        pending_token = *close_tokens.last().unwrap_or(&emitted);
+                    if generated_tokens >= max_steps {
+                        stop_now = true;
+                        break;
                     }
-                    ThinkingAction::Suppress => {
-                        pending_token = emitted;
-                    }
+                }
+                if stop_now {
+                    break;
                 }
             }
 

@@ -123,6 +123,23 @@ impl ElasticMemoryArena {
         self.allocations.retain(|a| a.id != id);
     }
 
+    pub fn apply_action(&mut self, action: &ArenaAction) {
+        match action {
+            ArenaAction::ShrinkElasticCache {
+                id,
+                new_cache_bytes,
+                ..
+            } => {
+                if let Some(existing) = self.allocations.iter_mut().find(|a| a.id == *id) {
+                    existing.elastic_cache_bytes = *new_cache_bytes;
+                }
+            }
+            ArenaAction::Evict { id, .. } => {
+                self.unregister(id);
+            }
+        }
+    }
+
     pub fn borrow_media_scratch(&mut self, bytes: u64) -> bool {
         if self.used_bytes().saturating_add(bytes) > self.budget_bytes {
             return false;

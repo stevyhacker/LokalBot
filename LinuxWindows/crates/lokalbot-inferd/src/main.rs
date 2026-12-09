@@ -8,9 +8,9 @@ use clap::Parser;
 use lokalbot_infer_core::{MemoryPlatform, ModelLoadSpec, RuntimeMode};
 use lokalbot_infer_ggml::{
     ComputeKind, GgmlBackend, HardwareProfile, InMemoryGgmlExecutor, LibLlamaExecutor,
-    LibLlamaLibrary,
+    LibLlamaLibrary, build_launch_plan,
 };
-use lokalbot_infer_proto::{KvQuant, Role, SpecMode};
+use lokalbot_infer_proto::Role;
 use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
 
 #[derive(Parser, Debug)]
@@ -62,24 +62,27 @@ fn default_hardware(ram_mib: u64) -> (HardwareProfile, MemoryPlatform) {
 fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     args: Args,
     backend: B,
+    hardware: HardwareProfile,
     platform: MemoryPlatform,
     ram_mib: u64,
 ) -> Result<()> {
-    let engine = Arc::new(UnifiedEngine::new(
+    let engine = Arc::new(UnifiedEngine::with_hardware(
         backend,
         platform,
         ram_mib.saturating_mul(1_048_576),
+        hardware.clone(),
     ));
     if let Some(model_path) = &args.model {
+        let plan = build_launch_plan(Role::Think, &args.model_id, &hardware, false);
         engine.preload_model(&ModelLoadSpec {
             model_id: args.model_id.clone(),
             model_path: model_path.clone(),
             projector_path: None,
             role: Role::Think,
             context_tokens: args.context_tokens,
-            kv_quant: KvQuant::Q8_0,
-            spec_mode: SpecMode::Disabled,
-            moe_cache_bytes: None,
+            kv_quant: plan.kv_quant,
+            spec_mode: plan.spec_mode,
+            moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
         })?;
     }
     let shutdown = engine.shutdown_flag();
@@ -124,10 +127,10 @@ fn main() -> Result<()> {
             caps.max_devices,
             caps.core_symbols_resolved
         );
-        let backend = GgmlBackend::new(hardware, LibLlamaExecutor::new(library));
-        run_with_engine(args, backend, platform, ram_mib)
+        let backend = GgmlBackend::new(hardware.clone(), LibLlamaExecutor::new(library));
+        run_with_engine(args, backend, hardware, platform, ram_mib)
     } else {
-        let backend = GgmlBackend::new(hardware, InMemoryGgmlExecutor::default());
-        run_with_engine(args, backend, platform, ram_mib)
+        let backend = GgmlBackend::new(hardware.clone(), InMemoryGgmlExecutor::default());
+        run_with_engine(args, backend, hardware, platform, ram_mib)
     }
 }

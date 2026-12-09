@@ -137,6 +137,9 @@ type FnStateSeqGetSize = unsafe extern "C" fn(*mut c_void, i32) -> usize;
 type FnStateSeqGetData = unsafe extern "C" fn(*mut c_void, *mut u8, usize, i32) -> usize;
 type FnStateSeqSetData = unsafe extern "C" fn(*mut c_void, *const u8, usize, i32) -> usize;
 type FnModelNEmbdOut = unsafe extern "C" fn(*const c_void) -> i32;
+type FnModelIsRecurrent = unsafe extern "C" fn(*const c_void) -> bool;
+type FnModelIsHybrid = unsafe extern "C" fn(*const c_void) -> bool;
+type FnMemoryCanShift = unsafe extern "C" fn(*mut c_void) -> bool;
 type FnGetEmbeddingsSeq = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
 type FnGetEmbeddingsIth = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
 type FnModelChatTemplate = unsafe extern "C" fn(*const c_void, *const c_char) -> *const c_char;
@@ -327,6 +330,7 @@ struct LiveLlamaModel {
     vocab_size: usize,
     n_embd: usize,
     embeddings_mode: bool,
+    supports_partial_kv_rollback: bool,
     abort_flag: Option<Arc<AtomicBool>>,
     vocab_pieces_cache: Option<Arc<Vec<String>>>,
     rng_state: u64,
@@ -626,6 +630,35 @@ impl GgmlExecutor for LibLlamaExecutor {
             (vocab, vocab_size, n_embd)
         };
 
+        let supports_partial_kv_rollback = unsafe {
+            let is_rec = self
+                .library
+                .library
+                .get::<FnModelIsRecurrent>(b"llama_model_is_recurrent\0")
+                .is_ok_and(|f| f(model));
+            let is_hyb = self
+                .library
+                .library
+                .get::<FnModelIsHybrid>(b"llama_model_is_hybrid\0")
+                .is_ok_and(|f| f(model));
+            let can_shift = self
+                .library
+                .library
+                .get::<FnGetMemory>(b"llama_get_memory\0")
+                .ok()
+                .zip(
+                    self.library
+                        .library
+                        .get::<FnMemoryCanShift>(b"llama_memory_can_shift\0")
+                        .ok(),
+                )
+                .is_none_or(|(get_mem, shift)| {
+                    let mem = get_mem(ctx);
+                    !mem.is_null() && shift(mem)
+                });
+            !is_rec && !is_hyb && can_shift
+        };
+
         self.models.insert(
             handle,
             LiveLlamaModel {
@@ -635,6 +668,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 vocab_size,
                 n_embd,
                 embeddings_mode: cparams.embeddings,
+                supports_partial_kv_rollback,
                 abort_flag: None,
                 vocab_pieces_cache: None,
                 rng_state: 0x9E37_79B9_7F4A_7C15,
@@ -971,43 +1005,118 @@ impl GgmlExecutor for LibLlamaExecutor {
         step: &DecodeSlotStep,
         grammar_mask: Option<&TokenBitmaskRef>,
     ) -> Result<VerifyOutcome> {
-        let (ctx, vocab_size) = {
+        let (ctx, vocab_size, can_speculate) = {
             let live = self
                 .models
                 .get(&handle)
                 .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-            (live.ctx, live.vocab_size)
+            (live.ctx, live.vocab_size, live.supports_partial_kv_rollback)
         };
-        let pending_token = match &step.rows {
-            DecodeRows::Exact { pending_token, .. }
-            | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+        let (pending_token, proposals): (i32, &[i32]) = match &step.rows {
+            DecodeRows::Exact {
+                pending_token,
+                acceptable_proposals,
+            } => (*pending_token, acceptable_proposals.as_slice()),
+            DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[]),
         };
-        self.decode_tokens(ctx, step.slot, &[pending_token], step.position, true, false)?;
-        let logits_ptr = unsafe {
-            let get_logits = *self
-                .library
-                .library
-                .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?;
-            get_logits(ctx, -1)
-        };
-        if logits_ptr.is_null() {
-            return Err(anyhow!("llama_get_logits_ith returned null"));
+        let use_spec = can_speculate && grammar_mask.is_none() && !proposals.is_empty();
+        if !use_spec {
+            self.decode_tokens(ctx, step.slot, &[pending_token], step.position, true, false)?;
+            let logits_ptr = unsafe {
+                let get_logits = *self
+                    .library
+                    .library
+                    .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?;
+                get_logits(ctx, -1)
+            };
+            if logits_ptr.is_null() {
+                return Err(anyhow!("llama_get_logits_ith returned null"));
+            }
+            let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
+            let live = self
+                .models
+                .get_mut(&handle)
+                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            let (emitted, confidence) =
+                Self::sample_logits(logits, &step.sampling, grammar_mask, &mut live.rng_state);
+            return Ok(VerifyOutcome {
+                slot: step.slot,
+                committed_tokens: vec![pending_token],
+                emitted_token: emitted,
+                first_word_confidence: Some(confidence),
+                verdict: AheadVerdict {
+                    proposed_tokens: Vec::new(),
+                    accepted_prefix: 0,
+                    front_lookahead_hits: 0,
+                },
+            });
         }
-        let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
-        let live = self
-            .models
-            .get_mut(&handle)
-            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-        let (emitted, confidence) =
-            Self::sample_logits(logits, &step.sampling, grammar_mask, &mut live.rng_state);
+
+        let capped = &proposals[..proposals.len().min(8)];
+        let mut batch_tokens = Vec::with_capacity(1 + capped.len());
+        batch_tokens.push(pending_token);
+        batch_tokens.extend_from_slice(capped);
+        self.decode_tokens(ctx, step.slot, &batch_tokens, step.position, false, true)?;
+
+        let get_logits = unsafe {
+            *self
+                .library
+                .library
+                .get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?
+        };
+        let mut accepted = 0usize;
+        let mut first_confidence = None;
+        let mut emitted = 0i32;
+        for row in 0..batch_tokens.len() {
+            let logits_ptr = unsafe { get_logits(ctx, row as i32) };
+            if logits_ptr.is_null() {
+                return Err(anyhow!("llama_get_logits_ith({row}) returned null"));
+            }
+            let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
+            let (sampled, confidence) = {
+                let live = self
+                    .models
+                    .get_mut(&handle)
+                    .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+                Self::sample_logits(logits, &step.sampling, None, &mut live.rng_state)
+            };
+            if row == 0 {
+                first_confidence = Some(confidence);
+            }
+            if row < capped.len() && sampled == capped[row] && !self.is_eog(handle, sampled) {
+                accepted += 1;
+            } else {
+                emitted = sampled;
+                break;
+            }
+        }
+        let kept = 1 + accepted;
+        if kept < batch_tokens.len() {
+            let rollback_pos = step.position.saturating_add(kept as u32);
+            let rolled_back = unsafe {
+                let get_mem = *self
+                    .library
+                    .library
+                    .get::<FnGetMemory>(b"llama_get_memory\0")?;
+                let seq_rm = *self
+                    .library
+                    .library
+                    .get::<FnMemorySeqRm>(b"llama_memory_seq_rm\0")?;
+                let mem = get_mem(ctx);
+                !mem.is_null() && seq_rm(mem, i32::from(step.slot.0), rollback_pos as i32, -1)
+            };
+            if !rolled_back && let Some(live) = self.models.get_mut(&handle) {
+                live.supports_partial_kv_rollback = false;
+            }
+        }
         Ok(VerifyOutcome {
             slot: step.slot,
-            committed_tokens: vec![pending_token],
+            committed_tokens: batch_tokens[..kept].to_vec(),
             emitted_token: emitted,
-            first_word_confidence: Some(confidence),
+            first_word_confidence: first_confidence,
             verdict: AheadVerdict {
-                proposed_tokens: Vec::new(),
-                accepted_prefix: 0,
+                proposed_tokens: capped.to_vec(),
+                accepted_prefix: accepted as u32,
                 front_lookahead_hits: 0,
             },
         })

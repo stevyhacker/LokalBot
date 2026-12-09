@@ -94,6 +94,155 @@ impl GrammarCache {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsonValueType {
+    Any,
+    String,
+    Number,
+    Integer,
+    Boolean,
+    Array,
+    Object,
+    Null,
+}
+
+impl JsonValueType {
+    fn from_schema_str(raw: Option<&str>) -> Self {
+        match raw {
+            Some("string") => Self::String,
+            Some("number") => Self::Number,
+            Some("integer") => Self::Integer,
+            Some("boolean") => Self::Boolean,
+            Some("array") => Self::Array,
+            Some("object") => Self::Object,
+            Some("null") => Self::Null,
+            _ => Self::Any,
+        }
+    }
+
+    fn allows_start_byte(self, b: u8) -> bool {
+        match self {
+            Self::Any => true,
+            Self::String => b == b'"',
+            Self::Number | Self::Integer => b == b'-' || b.is_ascii_digit(),
+            Self::Boolean => b == b't' || b == b'f',
+            Self::Array => b == b'[',
+            Self::Object => b == b'{',
+            Self::Null => b == b'n',
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsonPropertyRule {
+    pub name: String,
+    pub value_type: JsonValueType,
+    pub enum_values: Vec<String>,
+}
+
+impl JsonPropertyRule {
+    fn has_enum_prefix(&self, prefix: &[u8]) -> bool {
+        self.enum_values
+            .iter()
+            .any(|v| v.as_bytes().starts_with(prefix))
+    }
+
+    fn matches_enum(&self, candidate: &[u8]) -> bool {
+        self.enum_values.iter().any(|v| v.as_bytes() == candidate)
+    }
+}
+
+const MAX_SCHEMA_PROPERTIES: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsonSchemaRules {
+    pub root_object_only: bool,
+    pub strict_properties: bool,
+    pub properties: Vec<JsonPropertyRule>,
+}
+
+impl Default for JsonSchemaRules {
+    fn default() -> Self {
+        Self {
+            root_object_only: true,
+            strict_properties: false,
+            properties: Vec::new(),
+        }
+    }
+}
+
+impl JsonSchemaRules {
+    pub fn from_schema_json(payload: Option<&str>) -> Self {
+        let Some(raw) = payload else {
+            return Self::default();
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+            return Self::default();
+        };
+        let root_object_only = value
+            .get("type")
+            .and_then(|t| t.as_str())
+            .map(|t| t == "object")
+            .unwrap_or(true);
+        let mut properties = Vec::new();
+        if let Some(props) = value.get("properties").and_then(|p| p.as_object()) {
+            for (name, prop_val) in props.iter().take(MAX_SCHEMA_PROPERTIES) {
+                if name.len() > MAX_KEY_BYTES {
+                    continue;
+                }
+                let enum_values: Vec<String> = prop_val
+                    .get("enum")
+                    .and_then(|e| e.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|item| item.as_str().map(ToOwned::to_owned))
+                            .filter(|s| s.len() <= MAX_KEY_BYTES)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let mut value_type =
+                    JsonValueType::from_schema_str(prop_val.get("type").and_then(|t| t.as_str()));
+                if value_type == JsonValueType::Any && !enum_values.is_empty() {
+                    value_type = JsonValueType::String;
+                }
+                properties.push(JsonPropertyRule {
+                    name: name.clone(),
+                    value_type,
+                    enum_values,
+                });
+            }
+        }
+        let strict_properties = !properties.is_empty()
+            && value.get("additionalProperties").and_then(|v| v.as_bool()) == Some(false);
+        Self {
+            root_object_only,
+            strict_properties,
+            properties,
+        }
+    }
+
+    fn has_key_prefix(&self, prefix: &[u8]) -> bool {
+        self.properties
+            .iter()
+            .any(|p| p.name.as_bytes().starts_with(prefix))
+    }
+
+    fn find_property(&self, name: &[u8]) -> Option<u8> {
+        self.properties
+            .iter()
+            .position(|p| p.name.as_bytes() == name)
+            .and_then(|idx| u8::try_from(idx).ok())
+    }
+
+    fn property(&self, idx: u8) -> Option<&JsonPropertyRule> {
+        if idx == u8::MAX {
+            None
+        } else {
+            self.properties.get(idx as usize)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ContainerState {
     ObjectStart,
     ObjectKey,
@@ -135,6 +284,7 @@ enum NumberStage {
 }
 
 const MAX_JSON_DEPTH: usize = 32;
+const MAX_KEY_BYTES: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JsonPrefixState {
@@ -144,6 +294,10 @@ pub struct JsonPrefixState {
     depth: u8,
     stack: [ContainerState; MAX_JSON_DEPTH],
     atom: AtomState,
+    active_prop: u8,
+    key_len: u8,
+    key_overflow: bool,
+    key_buf: [u8; MAX_KEY_BYTES],
 }
 
 impl JsonPrefixState {
@@ -155,6 +309,10 @@ impl JsonPrefixState {
             depth: 0,
             stack: [ContainerState::ObjectStart; MAX_JSON_DEPTH],
             atom: AtomState::None,
+            active_prop: u8::MAX,
+            key_len: 0,
+            key_overflow: false,
+            key_buf: [0u8; MAX_KEY_BYTES],
         }
     }
 
@@ -193,6 +351,20 @@ impl JsonPrefixState {
         }
     }
 
+    fn reset_key_buf(&mut self) {
+        self.key_len = 0;
+        self.key_overflow = false;
+    }
+
+    fn push_key_byte(&mut self, b: u8) {
+        if (self.key_len as usize) < MAX_KEY_BYTES {
+            self.key_buf[self.key_len as usize] = b;
+            self.key_len += 1;
+        } else {
+            self.key_overflow = true;
+        }
+    }
+
     pub fn is_complete(&self) -> bool {
         if self.finished {
             return true;
@@ -217,15 +389,22 @@ impl JsonPrefixState {
     fn finish_value(&mut self) {
         self.atom = AtomState::None;
         if let Some(top) = self.stack_last_mut() {
-            *top = match *top {
+            let next = match *top {
                 ContainerState::ObjectValue => ContainerState::ObjectCommaOrEnd,
                 ContainerState::ArrayStart | ContainerState::ArrayValue => {
                     ContainerState::ArrayCommaOrEnd
                 }
                 other => other,
             };
+            *top = next;
+            if self.depth == 1 && next == ContainerState::ObjectCommaOrEnd {
+                self.active_prop = u8::MAX;
+                self.reset_key_buf();
+            }
         } else {
             self.finished = true;
+            self.active_prop = u8::MAX;
+            self.reset_key_buf();
         }
     }
 
@@ -236,8 +415,15 @@ impl JsonPrefixState {
         }
     }
 
-    fn start_value_byte(&mut self, b: u8) -> bool {
+    fn start_value_byte_with_rules(&mut self, b: u8, rules: &JsonSchemaRules) -> bool {
         if self.root_object_only && !self.started && b != b'{' {
+            return false;
+        }
+        if self.depth == 1
+            && self.stack_last() == Some(ContainerState::ObjectValue)
+            && let Some(prop) = rules.property(self.active_prop)
+            && !prop.value_type.allows_start_byte(b)
+        {
             return false;
         }
         self.started = true;
@@ -245,6 +431,9 @@ impl JsonPrefixState {
             b'{' => self.stack_push(ContainerState::ObjectStart),
             b'[' => self.stack_push(ContainerState::ArrayStart),
             b'"' => {
+                if self.depth == 1 && self.stack_last() == Some(ContainerState::ObjectValue) {
+                    self.reset_key_buf();
+                }
                 self.atom = AtomState::String {
                     escaped: false,
                     unicode_left: 0,
@@ -296,12 +485,28 @@ impl JsonPrefixState {
     }
 
     pub fn advance_byte(&mut self, b: u8) -> bool {
+        let rules = JsonSchemaRules {
+            root_object_only: self.root_object_only,
+            strict_properties: false,
+            properties: Vec::new(),
+        };
+        self.advance_byte_with_rules(b, &rules)
+    }
+
+    pub fn advance_byte_with_rules(&mut self, b: u8, rules: &JsonSchemaRules) -> bool {
         if let AtomState::String {
             mut escaped,
             mut unicode_left,
             for_key,
         } = self.atom
         {
+            let checking_top_key = self.depth == 1 && for_key && !rules.properties.is_empty();
+            let checking_enum = self.depth == 1
+                && !for_key
+                && rules
+                    .property(self.active_prop)
+                    .is_some_and(|p| !p.enum_values.is_empty());
+
             if unicode_left > 0 {
                 if !b.is_ascii_hexdigit() {
                     return false;
@@ -315,6 +520,9 @@ impl JsonPrefixState {
                 return true;
             }
             if escaped {
+                if checking_top_key && rules.strict_properties || checking_enum {
+                    return false;
+                }
                 match b {
                     b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't' => {
                         escaped = false;
@@ -336,6 +544,9 @@ impl JsonPrefixState {
                 return false;
             }
             if b == b'\\' {
+                if checking_top_key && rules.strict_properties || checking_enum {
+                    return false;
+                }
                 self.atom = AtomState::String {
                     escaped: true,
                     unicode_left: 0,
@@ -345,11 +556,47 @@ impl JsonPrefixState {
             }
             if b == b'"' {
                 if for_key {
+                    if checking_top_key {
+                        let matched = if self.key_overflow {
+                            None
+                        } else {
+                            rules.find_property(&self.key_buf[..self.key_len as usize])
+                        };
+                        if rules.strict_properties && matched.is_none() {
+                            return false;
+                        }
+                        self.active_prop = matched.unwrap_or(u8::MAX);
+                        self.reset_key_buf();
+                    }
                     self.finish_key();
                 } else {
+                    if checking_enum
+                        && let Some(prop) = rules.property(self.active_prop)
+                        && (self.key_overflow
+                            || !prop.matches_enum(&self.key_buf[..self.key_len as usize]))
+                    {
+                        return false;
+                    }
                     self.finish_value();
                 }
                 return true;
+            }
+            if checking_top_key {
+                self.push_key_byte(b);
+                if rules.strict_properties
+                    && (self.key_overflow
+                        || !rules.has_key_prefix(&self.key_buf[..self.key_len as usize]))
+                {
+                    return false;
+                }
+            } else if checking_enum {
+                self.push_key_byte(b);
+                if let Some(prop) = rules.property(self.active_prop)
+                    && (self.key_overflow
+                        || !prop.has_enum_prefix(&self.key_buf[..self.key_len as usize]))
+                {
+                    return false;
+                }
             }
             return true;
         }
@@ -371,11 +618,15 @@ impl JsonPrefixState {
         }
 
         if let AtomState::Number { stage } = self.atom {
+            let integer_only = self.depth == 1
+                && rules
+                    .property(self.active_prop)
+                    .is_some_and(|p| p.value_type == JsonValueType::Integer);
             let next_stage = match (stage, b) {
                 (NumberStage::AfterSign, b'0') => Some(NumberStage::LeadingZero),
                 (NumberStage::AfterSign, b'1'..=b'9') => Some(NumberStage::IntDigits),
                 (NumberStage::IntDigits, b'0'..=b'9') => Some(NumberStage::IntDigits),
-                (NumberStage::LeadingZero | NumberStage::IntDigits, b'.') => {
+                (NumberStage::LeadingZero | NumberStage::IntDigits, b'.') if !integer_only => {
                     Some(NumberStage::AfterDot)
                 }
                 (NumberStage::AfterDot | NumberStage::FracDigits, b'0'..=b'9') => {
@@ -384,7 +635,7 @@ impl JsonPrefixState {
                 (
                     NumberStage::LeadingZero | NumberStage::IntDigits | NumberStage::FracDigits,
                     b'e' | b'E',
-                ) => Some(NumberStage::AfterExp),
+                ) if !integer_only => Some(NumberStage::AfterExp),
                 (NumberStage::AfterExp, b'+' | b'-') => Some(NumberStage::ExpSign),
                 (
                     NumberStage::AfterExp | NumberStage::ExpSign | NumberStage::ExpDigits,
@@ -417,7 +668,7 @@ impl JsonPrefixState {
         }
 
         match self.stack_last() {
-            None => self.start_value_byte(b),
+            None => self.start_value_byte_with_rules(b, rules),
             Some(ContainerState::ObjectStart) => match b {
                 b'}' => {
                     self.stack_pop();
@@ -425,6 +676,9 @@ impl JsonPrefixState {
                     true
                 }
                 b'"' => {
+                    if self.depth == 1 {
+                        self.reset_key_buf();
+                    }
                     self.atom = AtomState::String {
                         escaped: false,
                         unicode_left: 0,
@@ -436,6 +690,9 @@ impl JsonPrefixState {
             },
             Some(ContainerState::ObjectKey) => {
                 if b == b'"' {
+                    if self.depth == 1 {
+                        self.reset_key_buf();
+                    }
                     self.atom = AtomState::String {
                         escaped: false,
                         unicode_left: 0,
@@ -456,7 +713,7 @@ impl JsonPrefixState {
                     false
                 }
             }
-            Some(ContainerState::ObjectValue) => self.start_value_byte(b),
+            Some(ContainerState::ObjectValue) => self.start_value_byte_with_rules(b, rules),
             Some(ContainerState::ObjectCommaOrEnd) => match b {
                 b',' => {
                     if let Some(top) = self.stack_last_mut() {
@@ -477,10 +734,10 @@ impl JsonPrefixState {
                     self.finish_value();
                     true
                 } else {
-                    self.start_value_byte(b)
+                    self.start_value_byte_with_rules(b, rules)
                 }
             }
-            Some(ContainerState::ArrayValue) => self.start_value_byte(b),
+            Some(ContainerState::ArrayValue) => self.start_value_byte_with_rules(b, rules),
             Some(ContainerState::ArrayCommaOrEnd) => match b {
                 b',' => {
                     if let Some(top) = self.stack_last_mut() {
@@ -498,18 +755,44 @@ impl JsonPrefixState {
         }
     }
 
-    pub fn advance_str(&mut self, piece: &str) -> bool {
-        if let AtomState::String {
+    fn is_unconstrained_string(&self, rules: &JsonSchemaRules) -> bool {
+        let AtomState::String {
             escaped: false,
             unicode_left: 0,
-            ..
+            for_key,
         } = self.atom
+        else {
+            return false;
+        };
+        if self.depth != 1 {
+            return true;
+        }
+        if for_key {
+            rules.properties.is_empty()
+        } else {
+            rules
+                .property(self.active_prop)
+                .is_none_or(|p| p.enum_values.is_empty())
+        }
+    }
+
+    pub fn advance_str(&mut self, piece: &str) -> bool {
+        let rules = JsonSchemaRules {
+            root_object_only: self.root_object_only,
+            strict_properties: false,
+            properties: Vec::new(),
+        };
+        self.advance_str_with_rules(piece, &rules)
+    }
+
+    pub fn advance_str_with_rules(&mut self, piece: &str, rules: &JsonSchemaRules) -> bool {
+        if self.is_unconstrained_string(rules)
             && piece.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\')
         {
             return true;
         }
         for b in piece.bytes() {
-            if !self.advance_byte(b) {
+            if !self.advance_byte_with_rules(b, rules) {
                 return false;
             }
         }
@@ -517,14 +800,19 @@ impl JsonPrefixState {
     }
 
     pub fn can_accept(&self, piece: &str) -> bool {
+        let rules = JsonSchemaRules {
+            root_object_only: self.root_object_only,
+            strict_properties: false,
+            properties: Vec::new(),
+        };
+        self.can_accept_with_rules(piece, &rules)
+    }
+
+    pub fn can_accept_with_rules(&self, piece: &str, rules: &JsonSchemaRules) -> bool {
         if piece.is_empty() {
             return false;
         }
-        if let AtomState::String {
-            escaped: false,
-            unicode_left: 0,
-            ..
-        } = self.atom
+        if self.is_unconstrained_string(rules)
             && piece.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\')
         {
             return true;
@@ -533,14 +821,19 @@ impl JsonPrefixState {
             return piece.bytes().all(|b| b.is_ascii_whitespace());
         }
         let mut copy = *self;
-        copy.advance_str(piece)
+        copy.advance_str_with_rules(piece, rules)
     }
 }
 
 #[derive(Clone, Debug)]
 pub enum GrammarMatcher {
-    Json(JsonPrefixState),
-    TokenHealPrefix { remaining: String },
+    Json {
+        state: JsonPrefixState,
+        rules: JsonSchemaRules,
+    },
+    TokenHealPrefix {
+        remaining: String,
+    },
 }
 
 impl GrammarMatcher {
@@ -548,17 +841,9 @@ impl GrammarMatcher {
         match spec.kind {
             GrammarKind::None => None,
             GrammarKind::JsonSchema => {
-                let root_object_only = spec
-                    .payload
-                    .as_deref()
-                    .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-                    .and_then(|v| {
-                        v.get("type")
-                            .and_then(|t| t.as_str())
-                            .map(|t| t == "object")
-                    })
-                    .unwrap_or(true);
-                Some(Self::Json(JsonPrefixState::new(root_object_only)))
+                let rules = JsonSchemaRules::from_schema_json(spec.payload.as_deref());
+                let state = JsonPrefixState::new(rules.root_object_only);
+                Some(Self::Json { state, rules })
             }
             GrammarKind::TokenHealPrefix => {
                 let prefix = spec.payload.clone().unwrap_or_default();
@@ -574,28 +859,28 @@ impl GrammarMatcher {
 
     pub fn is_complete(&self) -> bool {
         match self {
-            Self::Json(state) => state.is_complete(),
+            Self::Json { state, .. } => state.is_complete(),
             Self::TokenHealPrefix { remaining } => remaining.is_empty(),
         }
     }
 
     pub fn is_finished(&self) -> bool {
         match self {
-            Self::Json(state) => state.is_finished(),
+            Self::Json { state, .. } => state.is_finished(),
             Self::TokenHealPrefix { .. } => false,
         }
     }
 
     pub fn needs_mask(&self) -> bool {
         match self {
-            Self::Json(_) => true,
+            Self::Json { .. } => true,
             Self::TokenHealPrefix { remaining } => !remaining.is_empty(),
         }
     }
 
     pub fn advance(&mut self, piece: &str) -> bool {
         match self {
-            Self::Json(state) => state.advance_str(piece),
+            Self::Json { state, rules } => state.advance_str_with_rules(piece, rules),
             Self::TokenHealPrefix { remaining } => {
                 if remaining.is_empty() {
                     return true;
@@ -625,14 +910,14 @@ impl GrammarMatcher {
         let mut any_allowed = false;
 
         match self {
-            Self::Json(state) => {
+            Self::Json { state, rules } => {
                 for (idx, piece) in vocab_pieces.iter().enumerate() {
                     let allow = if is_eog(idx as i32) {
                         complete
                     } else if state.finished {
                         false
                     } else {
-                        state.can_accept(piece)
+                        state.can_accept_with_rules(piece, rules)
                     };
                     if allow {
                         words[idx / 32] |= 1u32 << (idx % 32);
@@ -756,6 +1041,65 @@ mod tests {
         let m_done = matcher.build_bitmask(&vocab, |t| t == 0);
         assert!(bit(&m_done, 0));
         assert!(!bit(&m_done, 1));
+    }
+
+    #[test]
+    fn json_schema_enforces_strict_properties_types_and_string_enums() {
+        let schema = r#"{
+            "type": "object",
+            "properties": {
+                "day": {"type": "string", "enum": ["Monday", "Tuesday"]},
+                "count": {"type": "integer"},
+                "done": {"type": "boolean"}
+            },
+            "additionalProperties": false
+        }"#;
+        let vocab = vec![
+            "<eos>".to_string(),
+            "\"day\"".to_string(),
+            "\"bogus\"".to_string(),
+            "\"Monday\"".to_string(),
+            "\"Friday\"".to_string(),
+            "42".to_string(),
+            "3.14".to_string(),
+            "true".to_string(),
+            "\"count\"".to_string(),
+            "\"done\"".to_string(),
+        ];
+        let spec = GrammarSpec {
+            kind: GrammarKind::JsonSchema,
+            payload: Some(schema.into()),
+        };
+        let mut matcher = GrammarMatcher::from_spec(&spec).unwrap();
+        let bit =
+            |mask: &TokenBitmaskRef, idx: usize| (mask.words[idx / 32] & (1 << (idx % 32))) != 0;
+
+        assert!(matcher.advance("{"));
+        let key_mask = matcher.build_bitmask(&vocab, |t| t == 0);
+        assert!(bit(&key_mask, 1));
+        assert!(!bit(&key_mask, 2));
+        assert!(bit(&key_mask, 8));
+        assert!(bit(&key_mask, 9));
+
+        assert!(matcher.advance("\"day\":"));
+        let enum_mask = matcher.build_bitmask(&vocab, |t| t == 0);
+        assert!(bit(&enum_mask, 3));
+        assert!(!bit(&enum_mask, 4));
+        assert!(!bit(&enum_mask, 5));
+
+        assert!(matcher.advance("\"Monday\",\"count\":"));
+        let int_mask = matcher.build_bitmask(&vocab, |t| t == 0);
+        assert!(bit(&int_mask, 5));
+        assert!(!bit(&int_mask, 6));
+        assert!(!bit(&int_mask, 7));
+
+        assert!(matcher.advance("42,\"done\":"));
+        let bool_mask = matcher.build_bitmask(&vocab, |t| t == 0);
+        assert!(bit(&bool_mask, 7));
+        assert!(!bit(&bool_mask, 5));
+
+        assert!(matcher.advance("true}"));
+        assert!(matcher.is_finished());
     }
 
     #[test]

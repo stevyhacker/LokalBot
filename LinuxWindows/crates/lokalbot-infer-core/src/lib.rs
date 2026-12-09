@@ -16,9 +16,10 @@ pub use backend::{
     MediaEmbeddings, MediaInput, MemoryBudget, ModelBackend, ModelHandle, ModelLoadSpec,
     PrefillProgress, SlotId, TokenBitmaskRef, VerifyOutcome,
 };
-pub use draft::{ModelArchClass, SpecDraftController};
+pub use draft::{ModelArchClass, NgramDrafter, SpecDraftController};
 pub use grammar::{
     CompiledGrammarHandle, GrammarCache, GrammarCacheKey, GrammarMatcher, JsonPrefixState,
+    JsonPropertyRule, JsonSchemaRules, JsonValueType,
 };
 pub use prefix::{PrefixAnchor, PrefixAnchorStore};
 pub use scheduler::{

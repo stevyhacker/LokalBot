@@ -197,12 +197,32 @@ mod tests {
             assert_eq!(parsed, serde_json::json!({"ok": true}));
             assert_eq!(first.last().unwrap().kind, InferEventKind::Done);
             assert_eq!(first.last().unwrap().stats.cached_tokens, 0);
-            assert_eq!(first.last().unwrap().stats.draft_proposed, 2);
 
             let mut second_req = req;
             second_req.request_id = 2;
             let second = client.submit_collect(second_req).unwrap();
             assert!(second.last().unwrap().stats.cached_tokens > 0);
+
+            let spec_req = InferRequest {
+                request_id: 3,
+                role: Role::Think,
+                priority: Priority::Interactive,
+                model_id: "qwen4-35b-a3b".into(),
+                model_path: "/models/qwen4.gguf".into(),
+                projector_path: None,
+                prompt: "alpha beta gamma delta epsilon alpha beta gamma".into(),
+                messages: Vec::new(),
+                conversation_id: None,
+                shared_prefix_key: None,
+                shared_prefix_bytes: 0,
+                grammar: GrammarSpec::default(),
+                max_answer_tokens: 16,
+                thinking_mode: ThinkingMode::HardOff,
+                sampling: SamplingParams::default(),
+                flags: InferFlags(InferFlags::ENABLE_SPECULATIVE),
+            };
+            let spec_events = client.submit_collect(spec_req).unwrap();
+            assert_eq!(spec_events.last().unwrap().kind, InferEventKind::Done);
         }
 
         let chat_body = r#"{"model":"qwen4-35b-a3b","messages":[{"role":"user","content":"Return JSON"}],"chat_template_kwargs":{"enable_thinking":false},"response_format":{"type":"json_schema","json_schema":{"name":"test","schema":{"type":"object"}}}}"#;
@@ -237,5 +257,66 @@ mod tests {
 
         daemon.stop();
         assert!(!marker.exists());
+    }
+
+    #[test]
+    fn preload_shrinks_elastic_cache_and_evicts_lru_model_under_pressure() {
+        use lokalbot_infer_core::ModelLoadSpec;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{KvQuant, Role, SpecMode};
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 2_048),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine = UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 2 * 1_073_741_824);
+        let _ = engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "moe-a".into(),
+                model_path: PathBuf::from("/nonexistent/moe-a.gguf"),
+                projector_path: None,
+                role: Role::Think,
+                context_tokens: 4_096,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::NgramMod,
+                moe_cache_bytes: Some(700 * 1_048_576),
+            })
+            .unwrap();
+        let snap1 = engine.residency();
+        assert_eq!(snap1.residents.len(), 1);
+        assert_eq!(snap1.residents[0].elastic_cache_bytes, 700 * 1_048_576);
+
+        let _ = engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "embed-b".into(),
+                model_path: PathBuf::from("/nonexistent/embed-b.gguf"),
+                projector_path: None,
+                role: Role::Embedder,
+                context_tokens: 2_048,
+                kv_quant: KvQuant::Fp16,
+                spec_mode: SpecMode::Disabled,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        let snap2 = engine.residency();
+        assert_eq!(snap2.residents.len(), 2);
+        let moe_after_shrink = snap2.residents.iter().find(|r| r.id == "moe-a").unwrap();
+        assert!(moe_after_shrink.elastic_cache_bytes < 700 * 1_048_576);
+
+        let _ = engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "model-c".into(),
+                model_path: PathBuf::from("/nonexistent/model-c.gguf"),
+                projector_path: None,
+                role: Role::Think,
+                context_tokens: 4_096,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::Disabled,
+                moe_cache_bytes: Some(400 * 1_048_576),
+            })
+            .unwrap();
+        let loaded = engine.loaded_models();
+        assert!(loaded.contains(&"model-c".to_string()));
+        assert!(!loaded.contains(&"moe-a".to_string()));
     }
 }
