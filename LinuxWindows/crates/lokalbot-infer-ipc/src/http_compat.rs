@@ -60,7 +60,6 @@ impl LoopbackHttpServer {
         }
         let listener = TcpListener::bind(SocketAddr::new(ip, port))?;
         let addr = listener.local_addr()?;
-        listener.set_nonblocking(true)?;
         let next_request_id = Arc::new(AtomicU64::new(10_000));
         let stop_flag = Arc::clone(&shutdown);
         let join = thread::Builder::new()
@@ -69,7 +68,10 @@ impl LoopbackHttpServer {
                 while !stop_flag.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = stream.set_nonblocking(false);
+                            if stop_flag.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let _ = stream.set_nodelay(true);
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
                             let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
                             let token = bearer_token.clone();
@@ -79,9 +81,7 @@ impl LoopbackHttpServer {
                                 .name("lokalbot-inferd-http-req".into())
                                 .spawn(move || handle_http_connection(stream, &token, h, seq));
                         }
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(10));
-                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }
@@ -874,9 +874,11 @@ fn handle_streaming_completion<H: IpcHandler>(
 
 fn write_sse_json(stream: &mut TcpStream, body: &Value) -> Result<()> {
     let bytes = serde_json::to_vec(body)?;
-    stream.write_all(b"data: ")?;
-    stream.write_all(&bytes)?;
-    stream.write_all(b"\n\n")?;
+    let mut frame = Vec::with_capacity(bytes.len() + 8);
+    frame.extend_from_slice(b"data: ");
+    frame.extend_from_slice(&bytes);
+    frame.extend_from_slice(b"\n\n");
+    stream.write_all(&frame)?;
     stream.flush()?;
     Ok(())
 }

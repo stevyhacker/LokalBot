@@ -71,7 +71,6 @@ impl UnixIpcServer {
         }
         let listener = UnixListener::bind(&socket_path)?;
         std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
 
         let path_for_handle = socket_path.clone();
         let stop_flag = Arc::clone(&shutdown);
@@ -81,7 +80,9 @@ impl UnixIpcServer {
                 while !stop_flag.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let _ = stream.set_nonblocking(false);
+                            if stop_flag.load(Ordering::Acquire) {
+                                break;
+                            }
                             let token = bearer_token.clone();
                             let h = Arc::clone(&handler);
                             let stop = Arc::clone(&stop_flag);
@@ -89,9 +90,7 @@ impl UnixIpcServer {
                                 .name("lokalbot-inferd-conn".into())
                                 .spawn(move || serve_connection(stream, &token, h, stop));
                         }
-                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(std::time::Duration::from_millis(10));
-                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }

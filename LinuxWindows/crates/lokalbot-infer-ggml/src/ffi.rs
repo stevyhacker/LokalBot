@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Arc;
@@ -9,12 +9,14 @@ use anyhow::{Context as _, Result, anyhow};
 use libloading::Library;
 use lokalbot_infer_core::{
     AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
-    ModelHandle, ModelLoadSpec, SlotId, TokenBitmaskRef, VerifyOutcome,
+    ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
 };
 use lokalbot_infer_proto::{ChatMessage, KvQuant, Role, SamplingParams};
 use serde::{Deserialize, Serialize};
 
-use crate::backend::{GgmlExecutor, format_chatml_fallback};
+use crate::backend::{
+    GgmlExecutor, format_chatml_fallback, format_gemma_turn_fallback, format_gemma4_fallback,
+};
 
 const GGML_TYPE_F16: c_int = 1;
 const GGML_TYPE_Q5_0: c_int = 6;
@@ -197,12 +199,17 @@ pub struct LibLlamaLibrary {
     library: Library,
     _ggml_library: Option<Library>,
     capabilities: LibLlamaCapabilities,
+    fn_tokenize: FnTokenize,
     fn_decode: FnDecode,
     fn_get_logits_ith: FnGetLogitsIth,
     fn_vocab_is_eog: FnVocabIsEog,
     fn_token_to_piece: FnTokenToPiece,
     fn_get_memory: FnGetMemory,
     fn_memory_seq_rm: FnMemorySeqRm,
+    fn_set_abort_callback: FnSetAbortCallback,
+    fn_state_seq_get_size: FnStateSeqGetSize,
+    fn_state_seq_get_data: FnStateSeqGetData,
+    fn_state_seq_set_data: FnStateSeqSetData,
 }
 
 impl LibLlamaLibrary {
@@ -281,20 +288,30 @@ impl LibLlamaLibrary {
             }
         };
         let (
+            fn_tokenize,
             fn_decode,
             fn_get_logits_ith,
             fn_vocab_is_eog,
             fn_token_to_piece,
             fn_get_memory,
             fn_memory_seq_rm,
+            fn_set_abort_callback,
+            fn_state_seq_get_size,
+            fn_state_seq_get_data,
+            fn_state_seq_set_data,
         ) = unsafe {
             (
+                *library.get::<FnTokenize>(b"llama_tokenize\0")?,
                 *library.get::<FnDecode>(b"llama_decode\0")?,
                 *library.get::<FnGetLogitsIth>(b"llama_get_logits_ith\0")?,
                 *library.get::<FnVocabIsEog>(b"llama_vocab_is_eog\0")?,
                 *library.get::<FnTokenToPiece>(b"llama_token_to_piece\0")?,
                 *library.get::<FnGetMemory>(b"llama_get_memory\0")?,
                 *library.get::<FnMemorySeqRm>(b"llama_memory_seq_rm\0")?,
+                *library.get::<FnSetAbortCallback>(b"llama_set_abort_callback\0")?,
+                *library.get::<FnStateSeqGetSize>(b"llama_state_seq_get_size\0")?,
+                *library.get::<FnStateSeqGetData>(b"llama_state_seq_get_data\0")?,
+                *library.get::<FnStateSeqSetData>(b"llama_state_seq_set_data\0")?,
             )
         };
         Ok(Self {
@@ -302,12 +319,17 @@ impl LibLlamaLibrary {
             library,
             _ggml_library: ggml_library,
             capabilities,
+            fn_tokenize,
             fn_decode,
             fn_get_logits_ith,
             fn_vocab_is_eog,
             fn_token_to_piece,
             fn_get_memory,
             fn_memory_seq_rm,
+            fn_set_abort_callback,
+            fn_state_seq_get_size,
+            fn_state_seq_get_data,
+            fn_state_seq_set_data,
         })
     }
 
@@ -361,6 +383,8 @@ struct LiveLlamaModel {
     n_seq_max: u32,
     embeddings_mode: bool,
     supports_partial_kv_rollback: bool,
+    chat_template: Option<String>,
+    thinking_dialect: ThinkingDialect,
     abort_flag: Option<Arc<AtomicBool>>,
     vocab_pieces_cache: Option<Arc<Vec<String>>>,
     rng_state: u64,
@@ -679,10 +703,10 @@ impl GgmlExecutor for LibLlamaExecutor {
         if let Some(moe_bytes) = spec.moe_cache_bytes {
             cparams.moe_cache_size = moe_bytes as usize;
         }
-        let threads =
-            std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 16)) as i32;
-        cparams.n_threads = threads;
-        cparams.n_threads_batch = threads;
+        let avail = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
+        let decode_cap = if mparams.n_gpu_layers > 0 { 8 } else { 16 };
+        cparams.n_threads = avail.clamp(1, decode_cap) as i32;
+        cparams.n_threads_batch = avail.clamp(1, 16) as i32;
 
         let ctx = unsafe {
             let init = *self
@@ -745,6 +769,24 @@ impl GgmlExecutor for LibLlamaExecutor {
             !is_rec && !is_hyb
         };
 
+        let chat_template = unsafe {
+            self.library
+                .library
+                .get::<FnModelChatTemplate>(b"llama_model_chat_template\0")
+                .ok()
+                .and_then(|get_tmpl| {
+                    let raw = get_tmpl(model, ptr::null());
+                    if raw.is_null() {
+                        None
+                    } else {
+                        Some(CStr::from_ptr(raw).to_string_lossy().into_owned())
+                    }
+                })
+        };
+        let thinking_dialect = chat_template
+            .as_deref()
+            .map_or(ThinkingDialect::None, ThinkingDialect::from_chat_template);
+
         self.models.insert(
             handle,
             LiveLlamaModel {
@@ -757,6 +799,8 @@ impl GgmlExecutor for LibLlamaExecutor {
                 n_seq_max: cparams.n_seq_max,
                 embeddings_mode: cparams.embeddings,
                 supports_partial_kv_rollback,
+                chat_template,
+                thinking_dialect,
                 abort_flag: None,
                 vocab_pieces_cache: None,
                 rng_state: 0x9E37_79B9_7F4A_7C15,
@@ -797,12 +841,7 @@ impl GgmlExecutor for LibLlamaExecutor {
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         let text_len = i32::try_from(text.len()).context("prompt exceeds i32 length")?;
         let mut cap = text.len().saturating_add(16).max(32);
-        let tokenize = unsafe {
-            *self
-                .library
-                .library
-                .get::<FnTokenize>(b"llama_tokenize\0")?
-        };
+        let tokenize = self.library.fn_tokenize;
         for _ in 0..2 {
             let mut out = vec![0i32; cap];
             let n = unsafe {
@@ -890,19 +929,18 @@ impl GgmlExecutor for LibLlamaExecutor {
                 content: c.as_ptr(),
             })
             .collect();
+        let c_tmpl = live
+            .chat_template
+            .as_deref()
+            .and_then(|t| CString::new(t).ok());
         let rendered = unsafe {
-            let tmpl_fn = self
-                .library
-                .library
-                .get::<FnModelChatTemplate>(b"llama_model_chat_template\0")
-                .ok();
             let apply_fn = self
                 .library
                 .library
                 .get::<FnChatApplyTemplate>(b"llama_chat_apply_template\0")
                 .ok();
-            if let (Some(get_tmpl), Some(apply)) = (tmpl_fn, apply_fn) {
-                let tmpl = get_tmpl(live.model, ptr::null());
+            if let Some(apply) = apply_fn {
+                let tmpl_ptr = c_tmpl.as_ref().map_or(ptr::null(), |s| s.as_ptr());
                 let mut buf = vec![
                     0u8;
                     messages
@@ -913,7 +951,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                         * 2
                 ];
                 let mut written = apply(
-                    tmpl,
+                    tmpl_ptr,
                     c_msgs.as_ptr(),
                     c_msgs.len(),
                     add_generation_prompt,
@@ -923,7 +961,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 if written > buf.len() as i32 {
                     buf.resize(written as usize + 1, 0);
                     written = apply(
-                        tmpl,
+                        tmpl_ptr,
                         c_msgs.as_ptr(),
                         c_msgs.len(),
                         add_generation_prompt,
@@ -941,7 +979,17 @@ impl GgmlExecutor for LibLlamaExecutor {
                 None
             }
         };
-        Ok(rendered.unwrap_or_else(|| format_chatml_fallback(messages, add_generation_prompt)))
+        Ok(
+            rendered.unwrap_or_else(|| match live.chat_template.as_deref() {
+                Some(t) if t.contains("<|turn>") => {
+                    format_gemma4_fallback(messages, add_generation_prompt)
+                }
+                Some(t) if t.contains("<start_of_turn>") => {
+                    format_gemma_turn_fallback(messages, add_generation_prompt)
+                }
+                _ => format_chatml_fallback(messages, add_generation_prompt),
+            }),
+        )
     }
 
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
@@ -1013,6 +1061,16 @@ impl GgmlExecutor for LibLlamaExecutor {
         Ok(shared)
     }
 
+    fn thinking_dialect_override(&self, handle: ModelHandle) -> Option<ThinkingDialect> {
+        self.models.get(&handle).map(|live| live.thinking_dialect)
+    }
+
+    fn supports_partial_kv_rollback(&self, handle: ModelHandle) -> bool {
+        self.models
+            .get(&handle)
+            .is_some_and(|live| live.supports_partial_kv_rollback)
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
         let live = self
             .models
@@ -1020,20 +1078,42 @@ impl GgmlExecutor for LibLlamaExecutor {
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         let p0 = if from_pos == 0 { -1 } else { from_pos as i32 };
         unsafe {
-            let get_mem = *self
-                .library
-                .library
-                .get::<FnGetMemory>(b"llama_get_memory\0")?;
-            let seq_rm = *self
-                .library
-                .library
-                .get::<FnMemorySeqRm>(b"llama_memory_seq_rm\0")?;
-            let mem = get_mem(live.ctx);
+            let mem = (self.library.fn_get_memory)(live.ctx);
             if !mem.is_null() {
-                let _ = seq_rm(mem, i32::from(slot.0), p0, -1);
+                let _ = (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), p0, -1);
             }
         }
         Ok(())
+    }
+
+    fn truncate_slot_kv(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        from_pos: u32,
+    ) -> Result<bool> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        if from_pos == 0 {
+            unsafe {
+                let mem = (self.library.fn_get_memory)(live.ctx);
+                if !mem.is_null() {
+                    let _ = (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), -1, -1);
+                }
+            }
+            return Ok(true);
+        }
+        if !live.supports_partial_kv_rollback {
+            return Ok(false);
+        }
+        let ok = unsafe {
+            let mem = (self.library.fn_get_memory)(live.ctx);
+            !mem.is_null()
+                && (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), from_pos as i32, -1)
+        };
+        Ok(ok)
     }
 
     fn set_abort_flag(&mut self, handle: ModelHandle, flag: Option<Arc<AtomicBool>>) -> Result<()> {
@@ -1041,12 +1121,7 @@ impl GgmlExecutor for LibLlamaExecutor {
             .models
             .get_mut(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-        let set_cb = unsafe {
-            *self
-                .library
-                .library
-                .get::<FnSetAbortCallback>(b"llama_set_abort_callback\0")?
-        };
+        let set_cb = self.library.fn_set_abort_callback;
         match flag {
             Some(arc) => {
                 let ptr = Arc::as_ptr(&arc) as *mut c_void;
@@ -1124,7 +1199,7 @@ impl GgmlExecutor for LibLlamaExecutor {
             });
         }
 
-        let capped = &proposals[..proposals.len().min(8)];
+        let capped = &proposals[..proposals.len().min(16)];
         let mut batch_tokens = Vec::with_capacity(1 + capped.len());
         batch_tokens.push(pending_token);
         batch_tokens.extend_from_slice(capped);
@@ -1291,17 +1366,10 @@ impl GgmlExecutor for LibLlamaExecutor {
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         let seq_id = i32::from(slot.0);
         unsafe {
-            let get_size = *self
-                .library
-                .library
-                .get::<FnStateSeqGetSize>(b"llama_state_seq_get_size\0")?;
-            let get_data = *self
-                .library
-                .library
-                .get::<FnStateSeqGetData>(b"llama_state_seq_get_data\0")?;
-            let size = get_size(live.ctx, seq_id);
+            let size = (self.library.fn_state_seq_get_size)(live.ctx, seq_id);
             let mut buf = vec![0u8; size];
-            let written = get_data(live.ctx, buf.as_mut_ptr(), buf.len(), seq_id);
+            let written =
+                (self.library.fn_state_seq_get_data)(live.ctx, buf.as_mut_ptr(), buf.len(), seq_id);
             buf.truncate(written);
             Ok(buf)
         }
@@ -1319,11 +1387,8 @@ impl GgmlExecutor for LibLlamaExecutor {
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         let seq_id = i32::from(slot.0);
         unsafe {
-            let set_data = *self
-                .library
-                .library
-                .get::<FnStateSeqSetData>(b"llama_state_seq_set_data\0")?;
-            let read = set_data(live.ctx, state.as_ptr(), state.len(), seq_id);
+            let read =
+                (self.library.fn_state_seq_set_data)(live.ctx, state.as_ptr(), state.len(), seq_id);
             if read == 0 && !state.is_empty() {
                 return Err(anyhow!("llama_state_seq_set_data failed for slot {seq_id}"));
             }

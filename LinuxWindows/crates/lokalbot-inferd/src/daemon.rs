@@ -597,4 +597,70 @@ mod tests {
             "expected Interactive slot 0 to preempt Processing slot 1 between 2K prefill chunks: {order:?}"
         );
     }
+
+    #[test]
+    fn unkeyed_autocomplete_reuses_slot_kv_and_hybrid_checkpoints() {
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            GrammarSpec, InferEventKind, InferFlags, InferRequest, InferStats, Priority, Role,
+            SamplingParams, ThinkingMode,
+        };
+
+        for reject_partial in [false, true] {
+            let mut exec = InMemoryGgmlExecutor::default();
+            exec.reject_partial_truncate = reject_partial;
+            let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+            let engine =
+                UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824);
+
+            let make_req = |id: u64, prompt: &str| InferRequest {
+                request_id: id,
+                role: Role::Autocomplete,
+                priority: Priority::Autocomplete,
+                model_id: "lfm2.5-1.2b".into(),
+                model_path: "/models/lfm2.5.gguf".into(),
+                projector_path: None,
+                prompt: prompt.into(),
+                messages: Vec::new(),
+                conversation_id: None,
+                shared_prefix_key: None,
+                shared_prefix_bytes: 0,
+                grammar: GrammarSpec::default(),
+                max_answer_tokens: 4,
+                thinking_mode: ThinkingMode::HardOff,
+                sampling: SamplingParams::default(),
+                flags: InferFlags::default(),
+            };
+
+            let run = |req: InferRequest| -> InferStats {
+                let mut stats = InferStats::default();
+                engine
+                    .submit(req, &mut |ev| {
+                        if ev.kind == InferEventKind::Done {
+                            stats = ev.stats;
+                        }
+                    })
+                    .unwrap();
+                stats
+            };
+
+            let base_prompt = "Hi team following up on our Tuesday architecture review we decided";
+            let s1 = run(make_req(1, base_prompt));
+            assert_eq!(s1.cached_tokens, 0);
+            assert_eq!(s1.prompt_tokens, 11);
+
+            let s2 = run(make_req(2, base_prompt));
+            assert_eq!(s2.cached_tokens, 10);
+
+            let extended =
+                "Hi team following up on our Tuesday architecture review we decided to ship";
+            let s3 = run(make_req(3, extended));
+            assert!(s3.cached_tokens >= 10);
+
+            let retyped =
+                "Hi team following up on our Tuesday architecture review we decided to launch";
+            let s4 = run(make_req(4, retyped));
+            assert!(s4.cached_tokens >= 10);
+        }
+    }
 }

@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow};
 use lokalbot_infer_core::{
     AheadVerdict, AnchorId, AnchorKey, DecodeRows, DecodeSlotStep, MediaEmbeddingSlice,
     MediaEmbeddings, MediaInput, MemoryBudget, ModelBackend, ModelHandle, ModelLoadSpec,
-    PREFILL_CHUNK_TOKENS, PrefillProgress, SlotId, TokenBitmaskRef, VerifyOutcome,
+    PREFILL_CHUNK_TOKENS, PrefillProgress, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
 };
 use lokalbot_infer_proto::{BackendCapabilities, ChatMessage, KvQuant};
 
@@ -36,7 +36,22 @@ pub trait GgmlExecutor: Send + Sync {
         add_generation_prompt: bool,
     ) -> Result<String>;
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>>;
+    fn thinking_dialect_override(&self, _handle: ModelHandle) -> Option<ThinkingDialect> {
+        None
+    }
+    fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
+        true
+    }
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()>;
+    fn truncate_slot_kv(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        from_pos: u32,
+    ) -> Result<bool> {
+        self.clear_slot_kv(handle, slot, from_pos)?;
+        Ok(true)
+    }
     fn set_abort_flag(&mut self, handle: ModelHandle, flag: Option<Arc<AtomicBool>>) -> Result<()>;
     fn evaluate_prefill_chunk(
         &mut self,
@@ -96,6 +111,46 @@ pub fn format_chatml_fallback(messages: &[ChatMessage], add_generation_prompt: b
     out
 }
 
+pub fn format_gemma4_fallback(messages: &[ChatMessage], add_generation_prompt: bool) -> String {
+    let mut out = String::new();
+    for msg in messages {
+        let role = if msg.role == "assistant" {
+            "model"
+        } else {
+            msg.role.as_str()
+        };
+        out.push_str("<|turn>");
+        out.push_str(role);
+        out.push('\n');
+        out.push_str(&msg.content);
+        out.push_str("<turn|>\n");
+    }
+    if add_generation_prompt {
+        out.push_str("<|turn>model\n");
+    }
+    out
+}
+
+pub fn format_gemma_turn_fallback(messages: &[ChatMessage], add_generation_prompt: bool) -> String {
+    let mut out = String::new();
+    for msg in messages {
+        let role = if msg.role == "assistant" {
+            "model"
+        } else {
+            msg.role.as_str()
+        };
+        out.push_str("<start_of_turn>");
+        out.push_str(role);
+        out.push('\n');
+        out.push_str(&msg.content);
+        out.push_str("<end_of_turn>\n");
+    }
+    if add_generation_prompt {
+        out.push_str("<start_of_turn>model\n");
+    }
+    out
+}
+
 const IN_MEMORY_EOG_TOKEN: i32 = 2;
 const IN_MEMORY_VOCAB: [&str; 8] = ["<bos>", "<pad>", "<eos>", "{", "\"ok\"", ":", "true", "}"];
 
@@ -118,6 +173,7 @@ pub struct InMemoryGgmlExecutor {
     pub decode_steps_executed: usize,
     pub batched_decode_calls: usize,
     pub max_batch_slots_seen: usize,
+    pub reject_partial_truncate: bool,
     decode_counts: HashMap<(ModelHandle, SlotId), u32>,
 }
 
@@ -187,11 +243,28 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         ))
     }
 
+    fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
+        !self.reject_partial_truncate
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
         if from_pos == 0 {
             self.decode_counts.remove(&(handle, slot));
         }
         Ok(())
+    }
+
+    fn truncate_slot_kv(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        from_pos: u32,
+    ) -> Result<bool> {
+        if from_pos > 0 && self.reject_partial_truncate {
+            return Ok(false);
+        }
+        self.clear_slot_kv(handle, slot, from_pos)?;
+        Ok(true)
     }
 
     fn set_abort_flag(
@@ -497,11 +570,37 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         self.executor.vocab_pieces(handle)
     }
 
+    fn thinking_dialect_override(&self, handle: ModelHandle) -> Option<ThinkingDialect> {
+        if self.models.contains_key(&handle) {
+            self.executor.thinking_dialect_override(handle)
+        } else {
+            None
+        }
+    }
+
+    fn supports_partial_kv_rollback(&self, handle: ModelHandle) -> bool {
+        self.models.contains_key(&handle) && self.executor.supports_partial_kv_rollback(handle)
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
         self.ensure_handle(handle)?;
         self.executor.clear_slot_kv(handle, slot, from_pos)?;
         self.slot_positions.insert((handle, slot), from_pos);
         Ok(())
+    }
+
+    fn truncate_slot_kv(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        from_pos: u32,
+    ) -> Result<bool> {
+        self.ensure_handle(handle)?;
+        let ok = self.executor.truncate_slot_kv(handle, slot, from_pos)?;
+        if ok {
+            self.slot_positions.insert((handle, slot), from_pos);
+        }
+        Ok(ok)
     }
 
     fn set_abort_flag(&mut self, handle: ModelHandle, flag: Option<Arc<AtomicBool>>) -> Result<()> {

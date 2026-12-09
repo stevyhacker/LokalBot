@@ -48,6 +48,19 @@ impl PrefixAnchorStore {
         token_count: u32,
         approx_bytes: u64,
     ) -> (AnchorId, Vec<AnchorId>) {
+        let id = AnchorId(self.next_id);
+        self.next_id = self.next_id.saturating_add(1);
+        let evicted = self.insert_with_id(id, key, token_count, approx_bytes);
+        (id, evicted)
+    }
+
+    pub fn insert_with_id(
+        &mut self,
+        id: AnchorId,
+        key: AnchorKey,
+        token_count: u32,
+        approx_bytes: u64,
+    ) -> Vec<AnchorId> {
         if let Some(previous) = self.entries.remove(&key) {
             self.used_bytes = self.used_bytes.saturating_sub(previous.approx_bytes);
         }
@@ -69,8 +82,7 @@ impl PrefixAnchorStore {
             }
         }
         self.seq = self.seq.saturating_add(1);
-        let id = AnchorId(self.next_id);
-        self.next_id = self.next_id.saturating_add(1);
+        self.next_id = self.next_id.max(id.0.saturating_add(1));
         self.used_bytes = self.used_bytes.saturating_add(approx_bytes);
         self.entries.insert(
             key.clone(),
@@ -82,7 +94,7 @@ impl PrefixAnchorStore {
                 last_used_seq: self.seq,
             },
         );
-        (id, evicted)
+        evicted
     }
 
     pub fn lookup(&mut self, key: &AnchorKey) -> Option<&PrefixAnchor> {

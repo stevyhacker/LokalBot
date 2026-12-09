@@ -8,6 +8,8 @@ use lokalbot_infer_proto::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::thinking::ThinkingDialect;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelHandle(pub u64);
 
@@ -141,7 +143,27 @@ pub trait ModelBackend: Send + Sync {
 
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>>;
 
+    fn thinking_dialect_override(&self, handle: ModelHandle) -> Option<ThinkingDialect> {
+        let _ = handle;
+        None
+    }
+
+    fn supports_partial_kv_rollback(&self, handle: ModelHandle) -> bool {
+        let _ = handle;
+        true
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()>;
+
+    fn truncate_slot_kv(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        from_pos: u32,
+    ) -> Result<bool> {
+        self.clear_slot_kv(handle, slot, from_pos)?;
+        Ok(true)
+    }
 
     fn set_abort_flag(&mut self, handle: ModelHandle, flag: Option<Arc<AtomicBool>>) -> Result<()>;
 

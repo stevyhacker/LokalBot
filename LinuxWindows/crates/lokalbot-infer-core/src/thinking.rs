@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThinkingDialect {
+    None,
     QwenThinkTag,
     GemmaChannelThought,
     InklingContentThinking,
@@ -20,8 +21,21 @@ impl ThinkingDialect {
         }
     }
 
+    pub fn from_chat_template(template: &str) -> Self {
+        if template.contains("<|content_thinking|>") {
+            Self::InklingContentThinking
+        } else if template.contains("<|channel>thought") || template.contains("<|thought>") {
+            Self::GemmaChannelThought
+        } else if template.contains("<think>") {
+            Self::QwenThinkTag
+        } else {
+            Self::None
+        }
+    }
+
     pub fn open_marker(self) -> &'static str {
         match self {
+            Self::None => "",
             Self::QwenThinkTag => "<think>",
             Self::GemmaChannelThought => "<|channel>thought\n",
             Self::InklingContentThinking => "<|content_thinking|>",
@@ -30,6 +44,7 @@ impl ThinkingDialect {
 
     pub fn close_marker(self) -> &'static str {
         match self {
+            Self::None => "",
             Self::QwenThinkTag => "</think>\n",
             Self::GemmaChannelThought => "<channel|>",
             Self::InklingContentThinking => "<|end_message|>",
@@ -38,6 +53,7 @@ impl ThinkingDialect {
 
     pub fn empty_thought_prefix(self) -> &'static str {
         match self {
+            Self::None => "",
             Self::QwenThinkTag => "<think>\n\n</think>\n",
             Self::GemmaChannelThought => "<|channel>thought\n<channel|>",
             Self::InklingContentThinking => "",
@@ -69,10 +85,14 @@ pub struct ThinkingBudgetFsm {
 
 impl ThinkingBudgetFsm {
     pub fn new(dialect: ThinkingDialect, mode: ThinkingMode) -> Self {
-        let phase = match mode {
-            ThinkingMode::HardOff => ThinkingPhase::Answer,
-            ThinkingMode::ModelDefault | ThinkingMode::BudgetTokens(_) => {
-                ThinkingPhase::WaitingOpen
+        let phase = if dialect == ThinkingDialect::None {
+            ThinkingPhase::Answer
+        } else {
+            match mode {
+                ThinkingMode::HardOff => ThinkingPhase::Answer,
+                ThinkingMode::ModelDefault | ThinkingMode::BudgetTokens(_) => {
+                    ThinkingPhase::WaitingOpen
+                }
             }
         };
         Self {
@@ -195,6 +215,26 @@ mod tests {
         );
         assert!(!fsm.grammar_active());
         assert_eq!(fsm.on_token("<|end_message|>"), ThinkingAction::Suppress);
+        assert!(fsm.grammar_active());
+    }
+
+    #[test]
+    fn chat_template_detection_skips_thinking_markers_for_non_thinking_models() {
+        assert_eq!(
+            ThinkingDialect::from_chat_template("...<think>...</think>..."),
+            ThinkingDialect::QwenThinkTag
+        );
+        assert_eq!(
+            ThinkingDialect::from_chat_template("<|turn>model\n<|channel>thought\n<channel|>"),
+            ThinkingDialect::GemmaChannelThought
+        );
+        assert_eq!(
+            ThinkingDialect::from_chat_template("<|im_start|>user\n{{ content }}<|im_end|>"),
+            ThinkingDialect::None
+        );
+
+        let fsm = ThinkingBudgetFsm::new(ThinkingDialect::None, ThinkingMode::HardOff);
+        assert_eq!(fsm.prompt_prefix(), "");
         assert!(fsm.grammar_active());
     }
 }

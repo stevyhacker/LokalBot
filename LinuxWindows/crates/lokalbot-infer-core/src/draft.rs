@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 
 const MIN_EVAL_PROPOSED: u32 = 32;
 const DEFAULT_BREAK_EVEN_ACCEPTANCE: f64 = 0.25;
+const INITIAL_DRAFT_LEN: usize = 8;
+const MIN_DRAFT_LEN: usize = 4;
+const MAX_DRAFT_LEN: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ModelArchClass {
@@ -43,6 +46,7 @@ pub struct SpecDraftController {
     proposed: u32,
     accepted: u32,
     break_even_rate: f64,
+    draft_len: usize,
 }
 
 impl SpecDraftController {
@@ -53,6 +57,7 @@ impl SpecDraftController {
             proposed: 0,
             accepted: 0,
             break_even_rate: DEFAULT_BREAK_EVEN_ACCEPTANCE,
+            draft_len: INITIAL_DRAFT_LEN,
         }
     }
 
@@ -63,6 +68,10 @@ impl SpecDraftController {
 
     pub fn active_mode(&self) -> SpecMode {
         self.active_mode
+    }
+
+    pub fn current_draft_len(&self) -> usize {
+        self.draft_len
     }
 
     pub fn acceptance_rate(&self) -> f64 {
@@ -77,8 +86,16 @@ impl SpecDraftController {
         if self.active_mode == SpecMode::Disabled {
             return SpecMode::Disabled;
         }
+        let clamped_acc = accepted.min(proposed);
         self.proposed = self.proposed.saturating_add(proposed);
-        self.accepted = self.accepted.saturating_add(accepted.min(proposed));
+        self.accepted = self.accepted.saturating_add(clamped_acc);
+        if proposed > 0 {
+            if clamped_acc == proposed {
+                self.draft_len = (self.draft_len + 4).min(MAX_DRAFT_LEN);
+            } else if clamped_acc.saturating_mul(2) < proposed {
+                self.draft_len = (self.draft_len / 2).max(MIN_DRAFT_LEN);
+            }
+        }
         if self.proposed >= MIN_EVAL_PROPOSED && self.acceptance_rate() < self.break_even_rate {
             self.active_mode = SpecMode::Disabled;
         }
@@ -89,6 +106,7 @@ impl SpecDraftController {
         self.active_mode = self.configured_mode;
         self.proposed = 0;
         self.accepted = 0;
+        self.draft_len = INITIAL_DRAFT_LEN;
     }
 }
 
@@ -103,16 +121,21 @@ impl Default for NgramDrafter {
     fn default() -> Self {
         Self {
             min_n: 3,
-            max_n: 4,
-            max_draft: 4,
+            max_n: 6,
+            max_draft: MAX_DRAFT_LEN,
         }
     }
 }
 
 impl NgramDrafter {
     pub fn propose(&self, history: &[i32]) -> Vec<i32> {
+        self.propose_up_to(history, self.max_draft)
+    }
+
+    pub fn propose_up_to(&self, history: &[i32], limit: usize) -> Vec<i32> {
         let len = history.len();
-        if self.max_draft == 0 || self.min_n == 0 || len <= self.min_n {
+        let cap = limit.min(self.max_draft);
+        if cap == 0 || self.min_n == 0 || len <= self.min_n {
             return Vec::new();
         }
         let max_n = self.max_n.min(len.saturating_sub(1));
@@ -122,7 +145,7 @@ impl NgramDrafter {
             for start in (0..search_end).rev() {
                 if &history[start..start + n] == needle {
                     let avail = search_end.saturating_sub(start + n);
-                    let take = avail.min(self.max_draft);
+                    let take = avail.min(cap);
                     if take > 0 {
                         return history[start + n..start + n + take].to_vec();
                     }
@@ -171,6 +194,12 @@ mod tests {
 
         ctrl.reset_for_request();
         assert_eq!(ctrl.active_mode(), SpecMode::NgramMod);
-        assert_eq!(ctrl.record_step(40, 28), SpecMode::NgramMod);
+        assert_eq!(ctrl.current_draft_len(), 8);
+        assert_eq!(ctrl.record_step(8, 8), SpecMode::NgramMod);
+        assert_eq!(ctrl.current_draft_len(), 12);
+        assert_eq!(ctrl.record_step(12, 12), SpecMode::NgramMod);
+        assert_eq!(ctrl.current_draft_len(), 16);
+        assert_eq!(ctrl.record_step(16, 4), SpecMode::NgramMod);
+        assert_eq!(ctrl.current_draft_len(), 8);
     }
 }
