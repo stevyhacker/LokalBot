@@ -2,16 +2,77 @@ import Foundation
 import Darwin
 
 enum MainLLMRuntimePolicy {
+    struct LargeMoEProfile: Equatable {
+        let fullOffloadMiB: Int
+        let baseResidentMiB: Int
+    }
+
     static let contextTokens = 32_768
     static let highReasoningBudgetTokens = 8_192
     static let maxConcurrentRequests = 2
+    static let kvCacheType = "q8_0"
+    static let macOSWiredMemoryPercent: UInt64 = 70
+    static let minimumMoECacheMiB = 1_024
+    static let moeCacheGranularityMiB = 512
+
     static let serverExtraArguments = [
         "--parallel", String(maxConcurrentRequests),
         "--kv-unified",
         "--ubatch-size", "2048",
         "--cache-ram", "2048",
+        "--cache-type-k", kvCacheType,
+        "--cache-type-v", kvCacheType,
+        "--flash-attn", "on",
         "--reasoning", "auto",
     ]
+
+    static func largeMoEProfile(forModelID modelID: String) -> LargeMoEProfile? {
+        switch modelID {
+        case "qwen4-35b-a3b":
+            return LargeMoEProfile(fullOffloadMiB: 22_000, baseResidentMiB: 4_096)
+        case "qwen3.6-35b-a3b", "inkling-2-mini":
+            return LargeMoEProfile(fullOffloadMiB: 19_500, baseResidentMiB: 3_584)
+        default:
+            return nil
+        }
+    }
+
+    static func catalogModelID(forModelURL url: URL) -> String? {
+        let name = url.lastPathComponent
+        return ModelCatalog.entries.first(where: { $0.fileName == name })?.id
+    }
+
+    static func moeCacheMiB(
+        forModelID modelID: String,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> Int? {
+        guard let profile = largeMoEProfile(forModelID: modelID) else { return nil }
+        let wiredBudgetMiB = Int((physicalMemoryBytes * macOSWiredMemoryPercent / 100) / 1_048_576)
+        guard wiredBudgetMiB < profile.fullOffloadMiB else { return nil }
+        let availableMiB = max(minimumMoECacheMiB, wiredBudgetMiB - profile.baseResidentMiB)
+        let aligned = (availableMiB / moeCacheGranularityMiB) * moeCacheGranularityMiB
+        return max(minimumMoECacheMiB, aligned)
+    }
+
+    static func modelExtraArguments(
+        forModelID modelID: String,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> [String] {
+        guard largeMoEProfile(forModelID: modelID) != nil else { return [] }
+        var args = ["--spec-type", "ngram-mod"]
+        if let cacheMiB = moeCacheMiB(forModelID: modelID, physicalMemoryBytes: physicalMemoryBytes) {
+            args.append(contentsOf: ["--cpu-moe", "--moe-cache-mib", String(cacheMiB)])
+        }
+        return args
+    }
+
+    static func modelExtraArguments(
+        forModelURL url: URL,
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> [String] {
+        guard let modelID = catalogModelID(forModelURL: url) else { return [] }
+        return modelExtraArguments(forModelID: modelID, physicalMemoryBytes: physicalMemoryBytes)
+    }
 
     static func requestOverrides(for modelID: String) -> [String: Any] {
         switch modelID {
@@ -55,6 +116,9 @@ actor LlamaServer {
                     "--kv-unified",
                     "--ubatch-size", "1024",
                     "--cache-ram", "512",
+                    "--cache-type-k", MainLLMRuntimePolicy.kvCacheType,
+                    "--cache-type-v", MainLLMRuntimePolicy.kvCacheType,
+                    "--flash-attn", "on",
                     "--reasoning", "auto",
                 ],
                 runtimeAllowanceBytes: 1_536 * 1_048_576)
@@ -88,31 +152,38 @@ actor LlamaServer {
     private let extraArgs: [String]
     private let environment: [String: String]
     private let runtimeAllowanceBytes: Int64
+    private let physicalMemoryBytes: UInt64
     nonisolated var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/v1")! }
 
     init(role: LlamaServerRole, contextTokens: Int, extraArgs: [String],
          environment: [String: String] = [:],
-         runtimeAllowanceBytes: Int64 = 512 * 1_048_576) {
+         runtimeAllowanceBytes: Int64 = 512 * 1_048_576,
+         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) {
         self.init(port: role.port, role: role, contextTokens: contextTokens,
                   extraArgs: extraArgs, environment: environment,
-                  runtimeAllowanceBytes: runtimeAllowanceBytes)
+                  runtimeAllowanceBytes: runtimeAllowanceBytes,
+                  physicalMemoryBytes: physicalMemoryBytes)
     }
 
     init(port: Int, contextTokens: Int, extraArgs: [String],
-         runtimeAllowanceBytes: Int64 = 512 * 1_048_576) {
+         runtimeAllowanceBytes: Int64 = 512 * 1_048_576,
+         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) {
         self.init(port: port, role: nil, contextTokens: contextTokens,
                   extraArgs: extraArgs, environment: [:],
-                  runtimeAllowanceBytes: runtimeAllowanceBytes)
+                  runtimeAllowanceBytes: runtimeAllowanceBytes,
+                  physicalMemoryBytes: physicalMemoryBytes)
     }
 
     private init(port: Int, role: LlamaServerRole?, contextTokens: Int, extraArgs: [String],
-                 environment: [String: String], runtimeAllowanceBytes: Int64) {
+                 environment: [String: String], runtimeAllowanceBytes: Int64,
+                 physicalMemoryBytes: UInt64) {
         self.port = port
         self.role = role
         self.contextTokens = contextTokens
         self.extraArgs = extraArgs
         self.environment = environment
         self.runtimeAllowanceBytes = runtimeAllowanceBytes
+        self.physicalMemoryBytes = physicalMemoryBytes
     }
 
     private var process: Process?
@@ -199,9 +270,17 @@ actor LlamaServer {
         try await start(modelAt: url, projectorAt: projectorURL)
     }
 
-    private func effectiveExtraArgs(projectorAt projectorURL: URL?) -> [String] {
-        guard let projectorURL, !extraArgs.contains("--mmproj") else { return extraArgs }
-        return extraArgs + ["--mmproj", projectorURL.path]
+    private func effectiveExtraArgs(modelAt url: URL, projectorAt projectorURL: URL?) -> [String] {
+        var args = extraArgs
+        if role == .main {
+            args.append(contentsOf: MainLLMRuntimePolicy.modelExtraArguments(
+                forModelURL: url,
+                physicalMemoryBytes: physicalMemoryBytes))
+        }
+        if let projectorURL, !args.contains("--mmproj") {
+            args.append(contentsOf: ["--mmproj", projectorURL.path])
+        }
+        return args
     }
 
     private nonisolated var residencyID: String { role?.residencyID ?? "llama-server:\(port)" }
@@ -235,7 +314,7 @@ actor LlamaServer {
               marker.port == port,
               marker.modelPath == url.path,
               marker.contextTokens == Optional(contextTokens),
-              marker.extraArgs == Optional(effectiveExtraArgs(projectorAt: projectorURL)),
+              marker.extraArgs == Optional(effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)),
               kill(marker.pid, 0) == 0,
               Self.processPath(for: marker.pid) == marker.binaryPath,
               let usage = SystemResourceSampler.processUsage(for: marker.pid)
@@ -261,7 +340,7 @@ actor LlamaServer {
             throw ServerError.failedToStart(
                 "port \(port) is already in use. Close the other LokalBot instance or local server and try again")
         }
-        let launchExtraArgs = effectiveExtraArgs(projectorAt: projectorURL)
+        let launchExtraArgs = effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)
         let loadReservation = await ModelResidency.shared.willLoad(
             id: residencyID,
             bytes: estimatedResidentBytes(modelAt: url, projectorAt: projectorURL),
@@ -341,15 +420,23 @@ actor LlamaServer {
     }
 
     private func estimatedResidentBytes(modelAt url: URL, projectorAt projectorURL: URL?) -> Int64 {
-        var total = ModelResidency.weightBytes(at: url)
-        let launchExtraArgs = effectiveExtraArgs(projectorAt: projectorURL)
+        let launchExtraArgs = effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)
+        var projectorBytes: Int64 = 0
         if let projectorFlag = launchExtraArgs.firstIndex(of: "--mmproj"),
            launchExtraArgs.indices.contains(projectorFlag + 1) {
-            total = Self.saturatingAdd(
-                total,
-                ModelResidency.weightBytes(
-                    at: URL(fileURLWithPath: launchExtraArgs[projectorFlag + 1])))
+            projectorBytes = ModelResidency.weightBytes(
+                at: URL(fileURLWithPath: launchExtraArgs[projectorFlag + 1]))
         }
+        if role == .main,
+           let modelID = MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
+           let profile = MainLLMRuntimePolicy.largeMoEProfile(forModelID: modelID),
+           let cacheMiB = MainLLMRuntimePolicy.moeCacheMiB(
+               forModelID: modelID,
+               physicalMemoryBytes: physicalMemoryBytes) {
+            let cachedTotal = Int64(profile.baseResidentMiB + cacheMiB) * 1_048_576
+            return Self.saturatingAdd(cachedTotal, projectorBytes)
+        }
+        let total = Self.saturatingAdd(ModelResidency.weightBytes(at: url), projectorBytes)
         return Self.saturatingAdd(total, max(0, runtimeAllowanceBytes))
     }
 
@@ -558,7 +645,7 @@ actor LlamaServer {
               marker.port == port,
               marker.modelPath == url.path,
               marker.contextTokens == Optional(contextTokens),
-              marker.extraArgs == Optional(effectiveExtraArgs(projectorAt: projectorURL)),
+              marker.extraArgs == Optional(effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)),
               kill(marker.pid, 0) == 0,
               Self.processPath(for: marker.pid) == marker.binaryPath
         else { return false }

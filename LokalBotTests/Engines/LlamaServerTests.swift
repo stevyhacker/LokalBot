@@ -184,7 +184,60 @@ final class LlamaServerTests: XCTestCase {
         let standard = LlamaServer.mainRuntimeConfiguration(physicalMemoryBytes: 16 * gib)
         XCTAssertEqual(low.contextTokens, 16_384)
         XCTAssertTrue(low.extraArgs.contains("512"))
+        XCTAssertTrue(low.extraArgs.contains("--cache-type-k"))
+        XCTAssertTrue(low.extraArgs.contains("--cache-type-v"))
+        XCTAssertTrue(low.extraArgs.contains("--flash-attn"))
         XCTAssertLessThan(low.runtimeAllowanceBytes, standard.runtimeAllowanceBytes)
         XCTAssertEqual(standard.contextTokens, MainLLMRuntimePolicy.contextTokens)
+    }
+
+    func testModelExtraArgumentsEnableSpeculationAndMoECacheSelectively() {
+        let gib: UInt64 = 1_073_741_824
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "qwen3.5-4b-lokalbot-v4",
+                physicalMemoryBytes: 16 * gib),
+            [])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "qwen3.5-4b",
+                physicalMemoryBytes: 32 * gib),
+            [])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "gemma4-12b",
+                physicalMemoryBytes: 24 * gib),
+            [])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "qwen4-35b-a3b",
+                physicalMemoryBytes: 32 * gib),
+            ["--spec-type", "ngram-mod"])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "qwen4-35b-a3b",
+                physicalMemoryBytes: 24 * gib),
+            ["--spec-type", "ngram-mod", "--cpu-moe", "--moe-cache-mib", "12800"])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "qwen4-35b-a3b",
+                physicalMemoryBytes: 16 * gib),
+            ["--spec-type", "ngram-mod", "--cpu-moe", "--moe-cache-mib", "7168"])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "inkling-2-mini",
+                physicalMemoryBytes: 32 * gib),
+            ["--spec-type", "ngram-mod"])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "inkling-2-mini",
+                physicalMemoryBytes: 16 * gib),
+            ["--spec-type", "ngram-mod", "--cpu-moe", "--moe-cache-mib", "7680"])
+        let qwen4URL = URL(fileURLWithPath: "/models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf")
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelURL: qwen4URL,
+                physicalMemoryBytes: 24 * gib),
+            ["--spec-type", "ngram-mod", "--cpu-moe", "--moe-cache-mib", "12800"])
     }
 }

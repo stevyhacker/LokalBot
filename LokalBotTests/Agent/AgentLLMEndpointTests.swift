@@ -16,7 +16,16 @@ final class AgentLLMEndpointTests: XCTestCase {
         XCTAssertEqual(AgentLLMEndpoint.defaultContextTokens, 32_768)
         XCTAssertEqual(
             MainLLMRuntimePolicy.serverExtraArguments,
-            ["--parallel", "2", "--kv-unified", "--ubatch-size", "2048", "--cache-ram", "2048", "--reasoning", "auto"])
+            [
+                "--parallel", "2",
+                "--kv-unified",
+                "--ubatch-size", "2048",
+                "--cache-ram", "2048",
+                "--cache-type-k", "q8_0",
+                "--cache-type-v", "q8_0",
+                "--flash-attn", "on",
+                "--reasoning", "auto",
+            ])
         XCTAssertEqual(
             Array(MainLLMRuntimePolicy.serverExtraArguments.suffix(2)),
             ["--reasoning", "auto"])

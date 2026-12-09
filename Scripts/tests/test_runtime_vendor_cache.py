@@ -24,6 +24,7 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         self.stub("file", "#!/bin/sh\necho 'Mach-O 64-bit arm64'\n")
         self.stub("curl", "#!/bin/sh\necho 'NETWORK MUST NOT RUN' >&2\nexit 99\n")
         self.stub("cmake", "#!/bin/sh\nexit 99\n")
+        self.stub("cargo", "#!/bin/sh\nexit 99\n")
         self.env = dict(os.environ, PATH=str(self.bin) + ":" + os.environ["PATH"])
 
     def tearDown(self):
@@ -38,7 +39,7 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         destination = self.root / "Vendor" / runtime
         destination.mkdir(parents=True)
         if runtime == "llama-cpp":
-            marker = "v1.1.1-macos15.0-arm64-generic-loader-rpath"
+            marker = "v1.1.1-macos15.0-arm64-generic-llguidance-loader-rpath"
             names = [
                 "llama-server", "libllama.dylib", "libllama.1.dylib",
                 "libggml.dylib", "libggml.1.dylib",
