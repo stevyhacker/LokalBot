@@ -71,6 +71,8 @@ jobs:
           key: vendor-${{ runner.os }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
+      - name: Build lokalbot-infer
+        uses: ./.github/actions/lokalbot-infer
       - name: Generate project
         run: xcodegen generate
       - name: Fetch llama.cpp vendor

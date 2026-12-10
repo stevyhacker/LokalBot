@@ -35,3 +35,8 @@ for root in "${roots[@]}"; do
     sign_file "$file"
   done < <(/usr/bin/find "$root" -type f \( -name "*.dylib" -o -perm -111 \) -print0)
 done
+
+inferd="${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/lokalbot-inferd"
+if [[ -f "$inferd" ]]; then
+  sign_file "$inferd"
+fi

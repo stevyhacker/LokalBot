@@ -44,6 +44,15 @@ contents:
   - src: $STAGE/lokalbot-cli
     dst: /usr/bin/lokalbot-cli
     file_info: {mode: 0755}
+EOF
+  if [ -x "$STAGE/lokalbot-inferd" ]; then
+    cat <<EOF
+  - src: $STAGE/lokalbot-inferd
+    dst: /usr/bin/lokalbot-inferd
+    file_info: {mode: 0755}
+EOF
+  fi
+  cat <<EOF
   - src: $ROOT/packaging/linux/$APP_ID.desktop
     dst: /usr/share/applications/$APP_ID.desktop
     file_info: {mode: 0644}

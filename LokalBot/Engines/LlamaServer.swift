@@ -348,20 +348,40 @@ actor LlamaServer {
         do {
             try Task.checkCancellation()
             let authenticationToken = authenticationToken()
+            let unifiedPlan = UnifiedInferMode.launchPlan(
+                role: role,
+                llamaServerBinary: binary,
+                modelURL: url,
+                modelID: MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
+                projectorURL: projectorURL,
+                port: port,
+                contextTokens: contextTokens,
+                authenticationToken: authenticationToken,
+                physicalMemoryBytes: physicalMemoryBytes)
+            let launchedBinary = unifiedPlan?.executableURL ?? binary
             let process = Process()
-            process.executableURL = binary
-            process.arguments = [
-                "-m", url.path,
-                "--host", "127.0.0.1", "--port", String(port),
-                "-c", String(contextTokens),
-                "-ngl", "99",
-                "--jinja",
-                "--no-webui",
-                "--api-key", authenticationToken,
-            ] + launchExtraArgs
-            if !environment.isEmpty {
-                process.environment = ProcessInfo.processInfo.environment
-                    .merging(environment) { _, added in added }
+            process.executableURL = launchedBinary
+            if let unifiedPlan {
+                process.arguments = unifiedPlan.arguments
+                var merged = ProcessInfo.processInfo.environment
+                merged.merge(environment) { _, added in added }
+                merged.merge(unifiedPlan.environmentAdditions) { _, added in added }
+                process.environment = merged
+                lokalbotLog("lokalbot-inferd unified mode enabled port=\(port) model=\(url.lastPathComponent)")
+            } else {
+                process.arguments = [
+                    "-m", url.path,
+                    "--host", "127.0.0.1", "--port", String(port),
+                    "-c", String(contextTokens),
+                    "-ngl", "99",
+                    "--jinja",
+                    "--no-webui",
+                    "--api-key", authenticationToken,
+                ] + launchExtraArgs
+                if !environment.isEmpty {
+                    process.environment = ProcessInfo.processInfo.environment
+                        .merging(environment) { _, added in added }
+                }
             }
             process.standardOutput = FileHandle.nullDevice
             let output = LlamaServerOutputTail()
@@ -389,7 +409,7 @@ actor LlamaServer {
             writePidMarker(LocalLlamaServerMarker(
                 pid: process.processIdentifier,
                 port: port,
-                binaryPath: binary.path,
+                binaryPath: launchedBinary.path,
                 modelPath: url.path,
                 contextTokens: contextTokens,
                 extraArgs: launchExtraArgs,
