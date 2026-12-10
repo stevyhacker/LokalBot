@@ -156,6 +156,7 @@ struct AppSettings: Codable, Equatable {
     var requireCalendarForBrowser: Bool = false
 
     var menuBarOnly: Bool = true
+    var unifiedInferenceEnabled: Bool = false
     var appTheme: AppTheme = .system
     var appLanguage: AppLanguage = .system
     var textSize: AppTextSize = .standard
@@ -720,6 +721,7 @@ struct AppSettings: Codable, Equatable {
         case useCalendarTitles
         case requireCalendarForBrowser
         case menuBarOnly
+        case unifiedInferenceEnabled
         case appTheme
         case appLanguage
         case textSize
@@ -962,6 +964,7 @@ struct AppSettings: Codable, Equatable {
         try c.encode(useCalendarTitles, forKey: .useCalendarTitles)
         try c.encode(requireCalendarForBrowser, forKey: .requireCalendarForBrowser)
         try c.encode(menuBarOnly, forKey: .menuBarOnly)
+        try c.encode(unifiedInferenceEnabled, forKey: .unifiedInferenceEnabled)
         try c.encode(appTheme, forKey: .appTheme)
         try c.encode(appLanguage, forKey: .appLanguage)
         try c.encode(textSize, forKey: .textSize)
@@ -1182,6 +1185,7 @@ struct AppSettings: Codable, Equatable {
         useCalendarTitles = decode(.useCalendarTitles, defaults.useCalendarTitles)
         requireCalendarForBrowser = decode(.requireCalendarForBrowser, defaults.requireCalendarForBrowser)
         menuBarOnly = decode(.menuBarOnly, defaults.menuBarOnly)
+        unifiedInferenceEnabled = decode(.unifiedInferenceEnabled, defaults.unifiedInferenceEnabled)
         appTheme = decode(.appTheme, defaults.appTheme)
         appLanguage = decode(.appLanguage, defaults.appLanguage)
         textSize = decode(.textSize, defaults.textSize)
