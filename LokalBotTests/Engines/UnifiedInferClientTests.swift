@@ -219,72 +219,137 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertEqual(bindResult, 0)
         XCTAssertEqual(Darwin.listen(serverFD, 4), 0)
 
+        final class MockServerState: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _requestID: UInt64 = 0
+            private var _fulfilled = false
+            private var _stopped = false
+
+            var requestID: UInt64 {
+                lock.lock()
+                defer { lock.unlock() }
+                return _requestID
+            }
+
+            var isStopped: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return _stopped
+            }
+
+            func setRequestID(_ id: UInt64) {
+                lock.lock()
+                _requestID = id
+                lock.unlock()
+            }
+
+            func markFulfilled() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if _fulfilled { return false }
+                _fulfilled = true
+                return true
+            }
+
+            func stop() {
+                lock.lock()
+                _stopped = true
+                lock.unlock()
+            }
+        }
+
         let expectedToken = "test-bearer-token-64"
+        let serverState = MockServerState()
         let serverDone = expectation(description: "mock unix ipc server finished")
-        DispatchQueue.global(qos: .userInitiated).async {
-            defer { serverDone.fulfill() }
-            let clientFD = Darwin.accept(serverFD, nil, nil)
-            guard clientFD >= 0 else { return }
-            defer { Darwin.close(clientFD) }
+        let serverGroup = DispatchGroup()
+        let acceptQueue = DispatchQueue.global(qos: .userInitiated)
+        serverGroup.enter()
+        acceptQueue.async {
+            defer { serverGroup.leave() }
+            while !serverState.isStopped {
+                var pfd = pollfd(fd: serverFD, events: Int16(POLLIN), revents: 0)
+                let ready = Darwin.poll(&pfd, 1, 50)
+                if ready <= 0 { continue }
+                let clientFD = Darwin.accept(serverFD, nil, nil)
+                if clientFD < 0 { break }
+                serverGroup.enter()
+                acceptQueue.async {
+                    defer {
+                        Darwin.close(clientFD)
+                        serverGroup.leave()
+                    }
+                    guard let hello = Self.readFrame(fd: clientFD),
+                          hello["op"] as? String == "hello",
+                          hello["bearer_token"] as? String == expectedToken else { return }
+                    Self.writeFrame(fd: clientFD, object: [
+                        "op": "ready",
+                        "abi_version": 1,
+                        "daemon_pid": 9999,
+                        "backend_id": "lokalbot-infer-ggml",
+                    ])
 
-            guard let hello = Self.readFrame(fd: clientFD),
-                  hello["op"] as? String == "hello",
-                  hello["bearer_token"] as? String == expectedToken else { return }
-            Self.writeFrame(fd: clientFD, object: [
-                "op": "ready",
-                "abi_version": 1,
-                "daemon_pid": 9999,
-                "backend_id": "lokalbot-infer-ggml",
-            ])
-
-            while let frame = Self.readFrame(fd: clientFD) {
-                let op = frame["op"] as? String ?? ""
-                if op == "submit" {
-                    let reqID = (frame["request_id"] as? NSNumber)?.uint64Value ?? 1
-                    Self.writeFrame(fd: clientFD, object: [
-                        "op": "event",
-                        "request_id": reqID,
-                        "kind": "thinking_delta",
-                        "text": "check",
-                    ])
-                    Self.writeFrame(fd: clientFD, object: [
-                        "op": "event",
-                        "request_id": reqID,
-                        "kind": "answer_delta",
-                        "text": "{\"ok\":true}",
-                    ])
-                    Self.writeFrame(fd: clientFD, object: [
-                        "op": "event",
-                        "request_id": reqID,
-                        "kind": "done",
-                        "stats": [
-                            "first_word_confidence": 0.94,
-                            "prompt_tokens": 42,
-                            "cached_tokens": 30,
-                            "generated_tokens": 5,
-                            "draft_accepted": 2,
-                            "draft_proposed": 2,
-                            "ttft_ms": 18.5,
-                            "decode_tps": 95.0,
-                        ],
-                    ])
-                } else if op == "residency_query" {
-                    Self.writeFrame(fd: clientFD, object: [
-                        "op": "residency",
-                        "total_budget_bytes": 16_000_000_000,
-                        "used_bytes": 4_000_000_000,
-                        "borrowed_media_bytes": 0,
-                        "active_slots": 1,
-                        "residents": [],
-                    ])
-                    break
+                    while let frame = Self.readFrame(fd: clientFD) {
+                        let op = frame["op"] as? String ?? ""
+                        if op == "submit" {
+                            let reqID = (frame["request_id"] as? NSNumber)?.uint64Value ?? 0
+                            serverState.setRequestID(reqID)
+                            Self.writeFrame(fd: clientFD, object: [
+                                "op": "event",
+                                "request_id": reqID,
+                                "kind": "thinking_delta",
+                                "text": "check",
+                            ])
+                            Self.writeFrame(fd: clientFD, object: [
+                                "op": "event",
+                                "request_id": reqID,
+                                "kind": "answer_delta",
+                                "text": "{\"ok\":true}",
+                            ])
+                            Self.writeFrame(fd: clientFD, object: [
+                                "op": "event",
+                                "request_id": reqID,
+                                "kind": "done",
+                                "stats": [
+                                    "first_word_confidence": 0.94,
+                                    "prompt_tokens": 42,
+                                    "cached_tokens": 30,
+                                    "generated_tokens": 5,
+                                    "draft_accepted": 2,
+                                    "draft_proposed": 2,
+                                    "ttft_ms": 18.5,
+                                    "decode_tps": 95.0,
+                                ],
+                            ])
+                        } else if op == "residency_query" {
+                            Self.writeFrame(fd: clientFD, object: [
+                                "op": "residency",
+                                "total_budget_bytes": 16_000_000_000,
+                                "used_bytes": 4_000_000_000,
+                                "borrowed_media_bytes": 0,
+                                "active_slots": 1,
+                                "residents": [],
+                            ])
+                            if serverState.markFulfilled() {
+                                serverDone.fulfill()
+                            }
+                            break
+                        }
+                    }
                 }
             }
         }
 
-        let client = try UnifiedInferClient(socketPath: socketPath, bearerToken: expectedToken)
+        var client: UnifiedInferClient? = try UnifiedInferClient(
+            socketPath: socketPath,
+            bearerToken: expectedToken
+        )
+        defer {
+            client = nil
+            serverState.stop()
+            _ = serverGroup.wait(timeout: .now() + 2.0)
+        }
         var seenKinds: [UnifiedInferEventKind] = []
-        let completion = try client.submit(
+        let completion = try XCTUnwrap(client).submit(
             UnifiedInferRequest(
                 role: .think,
                 priority: .interactive,
@@ -301,7 +366,8 @@ final class UnifiedInferClientTests: XCTestCase {
             return true
         }
 
-        XCTAssertEqual(completion.requestID, 1)
+        XCTAssertNotEqual(completion.requestID, 0)
+        XCTAssertEqual(completion.requestID, serverState.requestID)
         XCTAssertEqual(completion.thinking, "check")
         XCTAssertEqual(completion.answer, "{\"ok\":true}")
         XCTAssertEqual(completion.stats.cachedTokens, 30)
@@ -309,7 +375,7 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertEqual(completion.stats.firstWordConfidence, 0.94, accuracy: 0.001)
         XCTAssertEqual(seenKinds, [.thinkingDelta, .answerDelta, .done])
 
-        let snapshot = try client.residencySnapshotJSON()
+        let snapshot = try XCTUnwrap(client).residencySnapshotJSON()
         XCTAssertTrue(snapshot.contains("16000000000"))
 
         wait(for: [serverDone], timeout: 5.0)
