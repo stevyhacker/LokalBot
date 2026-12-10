@@ -12,6 +12,7 @@
     "run_worker_first": ["/*.mp4", "/*.m4a", "/*.mp3", "/*.webm", "/*.mov", "/dl/*"]
   },
   "workers_dev": false,
+  "preview_urls": true,
   "routes": [
     {
       "pattern": "www.lokalbot.com",

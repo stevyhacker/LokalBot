@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 760" width="1600" height="760" role="img" aria-labelledby="tl-title tl-desc">
+  <title id="tl-title">Request latency timelines: KV prefix anchors and 512-token prefill preemption on Apple M4 Max</title>
+  <desc id="tl-desc">Two timeline comparisons on Apple M4 Max Metal. Top: Warm Pass-2 meeting extraction drops from 1,428.0 ms TTFT to 91.3 ms HTTP (88.4 ms UDS) via KV prefix reuse. Bottom: Interactive Ask arriving during background meeting prefill drops from 1,793.5 ms TTFT to 680.6 ms via 512-token slice yielding.</desc>
+  <defs>
+    <linearGradient id="tl-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#080d14"/>
+      <stop offset="100%" stop-color="#0d1622"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1600" height="760" rx="22" fill="url(#tl-bg)"/>
+  <rect x="1" y="1" width="1598" height="758" rx="21" fill="none" stroke="#243447" stroke-width="2"/>
+
+  <text x="48" y="52" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700" letter-spacing="1.8">MEASURED REQUEST TIMELINES · APPLE M4 MAX (48 GB METAL, QWEN3.5-4B)</text>
+  <text x="48" y="86" fill="#ecf3f7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="27" font-weight="700">Why multi-pass notes and Ask during background summaries stop stalling</text>
+
+  <rect x="44" y="114" width="1512" height="288" rx="16" fill="#0f1925" stroke="#223548"/>
+  <text x="72" y="152" fill="#ecf3f7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700">1. Second extraction pass on the same 2,589-token meeting transcript</text>
+  <rect x="1290" y="128" width="238" height="34" rx="17" fill="#103332" stroke="#23c4ae"/>
+  <text x="1409" y="150" text-anchor="middle" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700">15.6x FASTER TTFT</text>
+
+  <text x="72" y="214" fill="#a2b4c2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="650">Legacy llama-server</text>
+  <text x="72" y="236" fill="#8ba2b0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12">Re-prefills full prompt</text>
+
+  <rect x="340" y="192" width="1000" height="48" rx="8" fill="#3a2a19" stroke="#fbbf24" stroke-opacity="0.7"/>
+  <text x="840" y="221" text-anchor="middle" fill="#fbbf24" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700">Re-reading 2,589 prompt tokens · TTFT 1,428.0 ms</text>
+  <rect x="1342" y="192" width="106" height="48" rx="8" fill="#263545" stroke="#5b7288"/>
+  <text x="1395" y="221" text-anchor="middle" fill="#ecf3f7" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12">Decode</text>
+  <text x="1462" y="221" fill="#a2b4c2" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13.5" font-weight="700">1,578.6 ms</text>
+
+  <text x="72" y="302" fill="#ecf3f7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700">lokalbot-inferd</text>
+  <text x="72" y="324" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12">2,544 / 2,589 anchor hit</text>
+
+  <rect x="340" y="280" width="64" height="48" rx="8" fill="#134e48" stroke="#6ef2dc" stroke-width="1.6"/>
+  <rect x="406" y="280" width="103" height="48" rx="8" fill="#1b3a4b" stroke="#23c4ae"/>
+  <text x="457" y="309" text-anchor="middle" fill="#ecf3f7" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12">Decode</text>
+  <text x="524" y="304" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700">91.3 ms TTFT (88.4 ms UDS) · 238.4 ms total (6.6x faster)</text>
+
+  <text x="340" y="370" fill="#8ba2b0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="13.5">Shared prefix anchor bookmarks KV state after the transcript; Pass 2 evaluates only the 45-token instruction suffix (2-slot state ring for hybrid GDN/Conv).</text>
+
+  <rect x="44" y="428" width="1512" height="292" rx="16" fill="#0f1925" stroke="#223548"/>
+  <text x="72" y="466" fill="#ecf3f7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700">2. Interactive Ask sent while a long meeting is summarizing in the background</text>
+  <rect x="1290" y="442" width="238" height="34" rx="17" fill="#103332" stroke="#23c4ae"/>
+  <text x="1409" y="464" text-anchor="middle" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700">2.64x FASTER ASK</text>
+
+  <text x="72" y="528" fill="#a2b4c2" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="650">Legacy llama-server</text>
+  <text x="72" y="550" fill="#8ba2b0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12">Monolithic queue</text>
+
+  <rect x="340" y="506" width="644" height="48" rx="8" fill="#3a2222" stroke="#f87171" stroke-opacity="0.7"/>
+  <text x="662" y="535" text-anchor="middle" fill="#fca5a5" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700">Blocked behind background meeting prefill</text>
+  <rect x="986" y="506" width="358" height="48" rx="8" fill="#3a2a19" stroke="#fbbf24" stroke-opacity="0.7"/>
+  <text x="1165" y="535" text-anchor="middle" fill="#fbbf24" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700">Ask prefill</text>
+  <text x="1358" y="535" fill="#fbbf24" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700">1,793.5 ms TTFT</text>
+
+  <text x="72" y="616" fill="#ecf3f7" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="700">lokalbot-inferd</text>
+  <text x="72" y="638" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12">512-tok slice yield</text>
+
+  <rect x="340" y="594" width="84" height="48" rx="8" fill="#213242" stroke="#64748b"/>
+  <text x="382" y="622" text-anchor="middle" fill="#cbd5e1" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">&lt;=512t</text>
+  <rect x="426" y="594" width="295" height="48" rx="8" fill="#134e48" stroke="#6ef2dc" stroke-width="1.6"/>
+  <text x="573" y="623" text-anchor="middle" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="700">Ask runs in pinned Interactive slot</text>
+  <rect x="724" y="594" width="160" height="48" rx="8" fill="#162534" stroke="#334155" stroke-dasharray="5 4"/>
+  <text x="804" y="622" text-anchor="middle" fill="#8ba2b0" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">Summary resumes</text>
+  <text x="902" y="623" fill="#6ef2dc" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="700">680.6 ms M4 Max · 244.0 ms L4 (2.99x) · 935.6 ms RX 6600 XT (2.83x)</text>
+
+  <text x="340" y="688" fill="#8ba2b0" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif" font-size="13.5">Background Processing jobs check yield_signal every 512 prompt tokens and pause cleanly without evicting their own KV slot.</text>
+</svg>

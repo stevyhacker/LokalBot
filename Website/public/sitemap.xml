@@ -133,7 +133,11 @@
   </url>
   <url>
     <loc>https://www.lokalbot.com/blog</loc>
-    <lastmod>2026-11-26</lastmod>
+    <lastmod>2026-12-10</lastmod>
+  </url>
+  <url>
+    <loc>https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd</loc>
+    <lastmod>2026-12-10</lastmod>
   </url>
   <url>
     <loc>https://www.lokalbot.com/blog/fine-tuning-four-local-models-swift-validator</loc>

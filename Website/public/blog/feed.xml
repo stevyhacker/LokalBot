@@ -5,9 +5,212 @@
   <link href="https://www.lokalbot.com/blog/feed.xml" rel="self" type="application/atom+xml" />
   <link href="https://www.lokalbot.com/blog" rel="alternate" type="text/html" />
   <id>https://www.lokalbot.com/blog</id>
-  <updated>2026-11-26T00:00:00Z</updated>
+  <updated>2026-12-10T00:00:00Z</updated>
   <author><name>Stevan Bogosavljević</name><uri>https://github.com/stevyhacker</uri></author>
   <icon>https://www.lokalbot.com/assets/lokalbot-icon-512.png</icon>
+  <entry>
+    <title>Replacing three llama-server processes with lokalbot-inferd</title>
+    <link href="https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd" />
+    <id>https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd</id>
+    <published>2026-12-10T00:00:00Z</published>
+    <updated>2026-12-10T00:00:00Z</updated>
+    <summary>How we replaced three llama-server child processes with lokalbot-inferd, a six-crate Rust and Swift FFI engine: 3.11x geomean on M4 Max and -52.7% L4 VRAM.</summary>
+    <content type="html">&lt;h2&gt;Why three HTTP servers stopped scaling on a laptop&lt;/h2&gt;
+&lt;p&gt;&lt;a href="https://github.com/stevyhacker/LokalBot" target="_blank" rel="noopener"&gt;LokalBot&lt;/a&gt; runs four local model roles on your computer. &lt;code&gt;Qwen3.5 4B&lt;/code&gt; (&lt;code&gt;v4&lt;/code&gt;) handles meeting notes, quote repairs, memory extraction, Day Digest, and Ask. &lt;code&gt;Gemma 4 E2B&lt;/code&gt; (&lt;code&gt;v4&lt;/code&gt;) or &lt;code&gt;LFM2.5 1.2B&lt;/code&gt; powers inline autocomplete, &lt;code&gt;embeddinggemma-2&lt;/code&gt; produces 768-dimension search vectors, and &lt;code&gt;Qwen3-ASR&lt;/code&gt; transcribes speech.&lt;/p&gt;
+&lt;p&gt;Until this week, the desktop app ran the text roles by spawning separate &lt;code&gt;llama-server&lt;/code&gt; child processes over loopback HTTP. Across four pull requests (&lt;a href="https://github.com/stevyhacker/LokalBot/pull/659" target="_blank" rel="noopener"&gt;PR #659&lt;/a&gt;, &lt;a href="https://github.com/stevyhacker/LokalBot/pull/660" target="_blank" rel="noopener"&gt;PR #660&lt;/a&gt;, &lt;a href="https://github.com/stevyhacker/LokalBot/pull/664" target="_blank" rel="noopener"&gt;PR #664&lt;/a&gt;, and &lt;a href="https://github.com/stevyhacker/LokalBot/pull/665" target="_blank" rel="noopener"&gt;PR #665&lt;/a&gt;), I shipped a two-stage replacement. Phase 0 tuned our &lt;code&gt;llama-server&lt;/code&gt; launch flags for everyone right away. Phase 1 added &lt;code&gt;lokalbot-inferd&lt;/code&gt;, a six-crate Rust inference daemon and macOS Swift FFI client that drives &lt;code&gt;libllama&lt;/code&gt; and &lt;code&gt;libggml&lt;/code&gt; directly on Metal, CUDA, Vulkan, and CPU.&lt;/p&gt;
+
+&lt;div class="blog-kpi-grid" role="region" aria-label="Headline same-device speedups and memory savings"&gt;
+  &lt;div class="blog-kpi"&gt;
+    &lt;span class="blog-kpi__val"&gt;3.11x&lt;/span&gt;
+    &lt;span class="blog-kpi__label"&gt;6-workload geomean&lt;/span&gt;
+    &lt;span class="blog-kpi__sub"&gt;Apple M4 Max Metal&lt;/span&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-kpi"&gt;
+    &lt;span class="blog-kpi__val"&gt;15.6x&lt;/span&gt;
+    &lt;span class="blog-kpi__label"&gt;Warm Pass-2 TTFT&lt;/span&gt;
+    &lt;span class="blog-kpi__sub"&gt;1,428.0 ms to 91.3 ms&lt;/span&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-kpi"&gt;
+    &lt;span class="blog-kpi__val"&gt;-52.7%&lt;/span&gt;
+    &lt;span class="blog-kpi__label"&gt;32K dedicated VRAM&lt;/span&gt;
+    &lt;span class="blog-kpi__sub"&gt;8,492 to 4,020 MiB (L4)&lt;/span&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-kpi"&gt;
+    &lt;span class="blog-kpi__val"&gt;4.25x&lt;/span&gt;
+    &lt;span class="blog-kpi__label"&gt;Gemma 4 E2B spec decode&lt;/span&gt;
+    &lt;span class="blog-kpi__sub"&gt;469.8 tok/s · 87/87 exact&lt;/span&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+
+&lt;figure class="blog-figure"&gt;
+  &lt;img src="https://www.lokalbot.com/assets/blog/unified-inferd-architecture.svg" width="1600" height="940" alt="Side-by-side architecture diagram comparing three isolated llama-server HTTP processes on ports 17872, 17873, and 17874 with the six-crate lokalbot-inferd Rust and Swift FFI stack." loading="eager" decoding="async" /&gt;
+  &lt;figcaption&gt;Left: three independent &lt;code&gt;llama-server&lt;/code&gt; processes with separate KV caches and ~2 GB batch logit buffers. Right: &lt;code&gt;lokalbot-inferd&lt;/code&gt; driving &lt;code&gt;libllama&lt;/code&gt; directly across Metal, CUDA, Vulkan, and CPU.&lt;/figcaption&gt;
+&lt;/figure&gt;
+
+&lt;h2&gt;What traded off and what is still left&lt;/h2&gt;
+&lt;p&gt;Before getting into the engine, here is what is still opt-in, slower, or unfinished as of December 10, 2026:&lt;/p&gt;
+&lt;ul&gt;
+  &lt;li&gt;&lt;strong&gt;Opt-in rollout.&lt;/strong&gt; &lt;code&gt;lokalbot-inferd&lt;/code&gt; is opt-in today under &lt;strong&gt;Settings &amp;gt; Models &amp;gt; Advanced &amp;gt; Use unified inference engine (experimental)&lt;/strong&gt; on macOS, or via &lt;code&gt;LOKALBOT_INFER_UNIFIED=1&lt;/code&gt; on any platform (&lt;code&gt;LOKALBOT_INFER_LEGACY=1&lt;/code&gt; forces legacy mode back on). Legacy &lt;code&gt;llama-server&lt;/code&gt; stays the default until more daily dogfooding finishes.&lt;/li&gt;
+  &lt;li&gt;&lt;strong&gt;Vision and speech stay on legacy servers.&lt;/strong&gt; Multimodal &lt;code&gt;--mmproj&lt;/code&gt; requests (screen crops and media embeddings) and &lt;code&gt;Qwen3-ASR&lt;/code&gt; speech servers still run on &lt;code&gt;llama-server&lt;/code&gt;.&lt;/li&gt;
+  &lt;li&gt;&lt;strong&gt;Per-role process seam on macOS.&lt;/strong&gt; &lt;code&gt;LlamaServer.swift&lt;/code&gt; currently spawns one &lt;code&gt;lokalbot-inferd&lt;/code&gt; process per active text role (&lt;code&gt;main&lt;/code&gt;, &lt;code&gt;embedder&lt;/code&gt;, &lt;code&gt;cotyping&lt;/code&gt;). The elastic memory arena (&lt;code&gt;arena.rs&lt;/code&gt;) already manages multi-model residency inside one daemon, which is how the unified daemon benchmarks run, and consolidating macOS roles onto one shared daemon process is next.&lt;/li&gt;
+  &lt;li&gt;&lt;strong&gt;No n-gram speculation on &lt;code&gt;Qwen3.5-4B&lt;/code&gt; or JSON schemas.&lt;/strong&gt; N-gram speculative decoding is turned off for grammar-masked JSON Schema requests, &lt;code&gt;n_probs&lt;/code&gt; calibration calls, and small hybrid Gated DeltaNet models. On &lt;code&gt;Private28&lt;/code&gt; meeting notes, &lt;code&gt;Qwen3.5-4B&lt;/code&gt; accepted only &lt;code&gt;12.4%&lt;/code&gt; of drafted tokens (&lt;code&gt;1,658 / 13,333&lt;/code&gt;) because summaries paraphrase rather than copy verbatim spans, and rolling back recurrent DeltaNet state on rejected drafts wiped out the small wins.&lt;/li&gt;
+  &lt;li&gt;&lt;strong&gt;One-time lazy &lt;code&gt;TokTrie&lt;/code&gt; warmup.&lt;/strong&gt; &lt;code&gt;llguidance&lt;/code&gt; builds its vocabulary &lt;code&gt;TokTrie&lt;/code&gt; lazily on the first structured-output call for each loaded model (&lt;code&gt;430&lt;/code&gt; to &lt;code&gt;940 ms&lt;/code&gt; once on a &lt;code&gt;248K&lt;/code&gt; vocabulary) so non-schema roles pay zero startup RAM or latency. Per-request &lt;code&gt;llguidance&lt;/code&gt; matchers are still created per call rather than caching compiled schema automata across requests.&lt;/li&gt;
+  &lt;li&gt;&lt;strong&gt;Discrete PCIe transfer costs.&lt;/strong&gt; Saving a synchronous 350-token hybrid Conv/GDN checkpoint (&lt;code&gt;llama_state_seq_get_data&lt;/code&gt;) on &lt;code&gt;LFM2.5-1.2B&lt;/code&gt; adds &lt;code&gt;+285 ms&lt;/code&gt; on the cold call on the 8 GB RX 6600 XT (&lt;code&gt;+3.5 ms&lt;/code&gt; on L4) before paying off on repeat edits. Running &lt;code&gt;Qwen4-35B-A3B&lt;/code&gt; with &lt;code&gt;--cpu-moe --moe-cache-mib 10240&lt;/code&gt; saves &lt;code&gt;7.45 GiB&lt;/code&gt; of L4 VRAM and speeds up cold load &lt;code&gt;6.3x&lt;/code&gt;, while PCIe prompt prefill drops from &lt;code&gt;1,244&lt;/code&gt; to &lt;code&gt;329 tok/s&lt;/code&gt;.&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;h2&gt;Phase 0: tuning llama-server before replacing it&lt;/h2&gt;
+&lt;p&gt;Before writing a custom daemon, &lt;a href="https://github.com/stevyhacker/LokalBot/pull/659" target="_blank" rel="noopener"&gt;PR #659&lt;/a&gt; shipped the runtime wins that worked on top of &lt;code&gt;llama-server&lt;/code&gt; (&lt;code&gt;v1.1.1 / b12977&lt;/code&gt;) with no process-model changes. For the Main model, switching to &lt;code&gt;--parallel 2 --kv-unified --ubatch-size 2048 --cache-ram 2048 --cache-type-k q8_0 --cache-type-v q8_0 --flash-attn on --reasoning auto&lt;/code&gt; cut KV scratchpad memory in half from FP16 to 8-bit and shared one unified KV buffer across parallel slots instead of splitting the 32K context into static per-slot partitions.&lt;/p&gt;
+
+&lt;div class="guide-table-wrap"&gt;
+  &lt;table class="guide-table"&gt;
+    &lt;caption class="visually-hidden"&gt;Phase 0 llama-server runtime gains from PR 659&lt;/caption&gt;
+    &lt;thead&gt;
+      &lt;tr&gt;&lt;th scope="col"&gt;Phase 0 change (PR #659)&lt;/th&gt;&lt;th scope="col"&gt;Before&lt;/th&gt;&lt;th scope="col"&gt;After&lt;/th&gt;&lt;th scope="col"&gt;Quality check&lt;/th&gt;&lt;/tr&gt;
+    &lt;/thead&gt;
+    &lt;tbody&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen3.5-4B q8_0 KV + FA (L4 VRAM)&lt;/th&gt;&lt;td&gt;4,400 MiB&lt;/td&gt;&lt;td&gt;&lt;strong&gt;3,978 MiB&lt;/strong&gt; &lt;span class="blog-pill"&gt;-422 MiB&lt;/span&gt;&lt;/td&gt;&lt;td&gt;Memory120 118/120&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Private28 median meeting time (L4)&lt;/th&gt;&lt;td&gt;46.51 s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;42.88 s&lt;/strong&gt; &lt;span class="blog-pill"&gt;-7.8%&lt;/span&gt;&lt;/td&gt;&lt;td&gt;51.0% vs 51.7% (p=1.0)&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen3.5-4B 9K prompt @ 32K (RX 6600 XT)&lt;/th&gt;&lt;td&gt;42.42-45.32 tok/s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;45.91-47.30 tok/s&lt;/strong&gt; &lt;span class="blog-pill"&gt;+4.4% to +8.2%&lt;/span&gt;&lt;/td&gt;&lt;td&gt;FA off on Vulkan cotype&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen4-35B-A3B ngram-mod decode (L4)&lt;/th&gt;&lt;td&gt;28.94 tok/s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;38.00 tok/s&lt;/strong&gt; &lt;span class="blog-pill"&gt;+31.3% (4.25x quotes)&lt;/span&gt;&lt;/td&gt;&lt;td&gt;Memory120 118/120&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen4-35B-A3B --cpu-moe 10 GiB (L4)&lt;/th&gt;&lt;td&gt;21,714 MiB / 22.18 s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;14,260 MiB / 3.54 s&lt;/strong&gt; &lt;span class="blog-pill"&gt;-7.45 GiB · 6.3x load&lt;/span&gt;&lt;/td&gt;&lt;td&gt;117/120 (329 t/s prefill)&lt;/td&gt;&lt;/tr&gt;
+    &lt;/tbody&gt;
+  &lt;/table&gt;
+&lt;/div&gt;
+
+&lt;p&gt;Phase 0 also compiled our vendored macOS &lt;code&gt;llama-server&lt;/code&gt; with &lt;code&gt;-DLLAMA_LLGUIDANCE=ON&lt;/code&gt;. Inspecting that binary on M4 Max Metal with &lt;code&gt;LLGUIDANCE_LOG_LEVEL=2&lt;/code&gt; exposed an upstream surprise. When LokalBot sent standard OpenAI &lt;code&gt;response_format: {"type": "json_schema"}&lt;/code&gt; over &lt;code&gt;/v1/chat/completions&lt;/code&gt;, upstream &lt;code&gt;llama-server&lt;/code&gt; still converted the schema into legacy GBNF (&lt;code&gt;101.3 tok/s&lt;/code&gt;) and never entered &lt;code&gt;llguidance&lt;/code&gt;. It only ran &lt;code&gt;llguidance&lt;/code&gt; when given a raw &lt;code&gt;%llguidance&lt;/code&gt; grammar prefix on &lt;code&gt;/completion&lt;/code&gt; (&lt;code&gt;110.2 tok/s&lt;/code&gt;, &lt;code&gt;648 µs&lt;/code&gt; grammar build, &lt;code&gt;17-137 µs&lt;/code&gt; mask compute over &lt;code&gt;248K&lt;/code&gt; tokens), and even then it rebuilt the &lt;code&gt;TokEnv&lt;/code&gt; prefix tree on every request (&lt;code&gt;~580 ms&lt;/code&gt; cold setup). Fixing that cleanly meant owning the request loop.&lt;/p&gt;
+
+&lt;h2&gt;Inside lokalbot-inferd: six crates and six levers&lt;/h2&gt;
+&lt;p&gt;&lt;a href="https://github.com/stevyhacker/LokalBot/pull/660" target="_blank" rel="noopener"&gt;PR #660&lt;/a&gt; keeps &lt;code&gt;libllama&lt;/code&gt; and &lt;code&gt;libggml&lt;/code&gt; for the Metal, CUDA, Vulkan, and CPU tensor kernels, and replaces the server layer above them with six Rust crates under &lt;code&gt;LinuxWindows/crates/&lt;/code&gt; plus a dynamic macOS &lt;code&gt;LokalBotInferFFI.xcframework&lt;/code&gt; bridged by &lt;code&gt;UnifiedInferClient.swift&lt;/code&gt;. Linking the macOS framework dynamically stays under Apple's Mach-O compact-unwind ceiling of three personality routines per binary image, which trips &lt;code&gt;ld&lt;/code&gt; when linking two separate Rust static archives alongside C++.&lt;/p&gt;
+
+&lt;div class="blog-lever-grid"&gt;
+  &lt;div class="blog-lever"&gt;
+    &lt;span class="blog-lever__tag"&gt;Lever 01 · VRAM &amp;amp; Sampling&lt;/span&gt;
+    &lt;h3&gt;n_outputs_max = 32 + step-0-only softmax&lt;/h3&gt;
+    &lt;p&gt;On a 248K (&lt;code&gt;Qwen3.5&lt;/code&gt;) or 262K (&lt;code&gt;Gemma 4&lt;/code&gt;) vocabulary, each float32 logit row is ~1 MB, and default batch buffers burn ~2 GB of dedicated VRAM. &lt;code&gt;lokalbot-infer-ggml&lt;/code&gt; caps &lt;code&gt;n_outputs_max = 32&lt;/code&gt; and uses a single masked &lt;code&gt;O(V)&lt;/code&gt; argmax for greedy decoding, running full softmax only on token 0 when autocomplete needs &lt;code&gt;first_word_confidence&lt;/code&gt;.&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-lever"&gt;
+    &lt;span class="blog-lever__tag"&gt;Lever 02 · Prefix Reuse&lt;/span&gt;
+    &lt;h3&gt;KV prefix anchors + 2-slot hybrid state ring&lt;/h3&gt;
+    &lt;p&gt;&lt;code&gt;PrefixAnchorStore&lt;/code&gt; bookmarks sequence state right after a shared meeting transcript finishes prefill. Standard attention models reuse KV positions directly, while a 2-slot rolling checkpoint ring (4 to 4,096 tokens) snapshots and restores recurrent Gated DeltaNet and short-conv state bytes across multi-pass repairs and keystrokes.&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-lever"&gt;
+    &lt;span class="blog-lever__tag"&gt;Lever 03 · Preemption&lt;/span&gt;
+    &lt;h3&gt;512-token background prefill slices&lt;/h3&gt;
+    &lt;p&gt;&lt;code&gt;PriorityScheduler&lt;/code&gt; isolates &lt;code&gt;Interactive&lt;/code&gt;, &lt;code&gt;Autocomplete&lt;/code&gt;, and &lt;code&gt;Processing&lt;/code&gt; into dedicated logical slots. Background jobs prefill in 512-token slices (2,048 for interactive) and check an atomic &lt;code&gt;yield_signal&lt;/code&gt; after each slice so Ask cuts in line within 512 tokens without evicting the summary's KV cache.&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-lever"&gt;
+    &lt;span class="blog-lever__tag"&gt;Lever 04 · Structured Output&lt;/span&gt;
+    &lt;h3&gt;Cached TokTrie + llguidance 1.9.1 + token healing&lt;/h3&gt;
+    &lt;p&gt;&lt;code&gt;GrammarFactory&lt;/code&gt; builds &lt;code&gt;TokTrie&lt;/code&gt; once per loaded model and keeps it in an &lt;code&gt;Arc&lt;/code&gt;. OpenAI &lt;code&gt;json_schema&lt;/code&gt; requests go straight to microsecond &lt;code&gt;llguidance&lt;/code&gt; bitmasks with forced-token fast-forwarding, legacy GBNF grammars translate to Lark, and &lt;code&gt;TokenHealPrefix&lt;/code&gt; constrains mid-word UTF-8 byte prefixes.&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-lever"&gt;
+    &lt;span class="blog-lever__tag"&gt;Lever 05 · Speculation&lt;/span&gt;
+    &lt;h3&gt;Zero-VRAM n-gram drafter with 25% self-gate&lt;/h3&gt;
+    &lt;p&gt;&lt;code&gt;NgramDrafter&lt;/code&gt; scans prompt and output history for 2-to-4-gram matches and proposes 4 to 16 tokens verified in one GPU forward pass. &lt;code&gt;SpecDraftController&lt;/code&gt; pauses drafting inside &lt;code&gt;&amp;lt;think&amp;gt;&lt;/code&gt; blocks and shuts off speculation for the rest of a request if rolling acceptance drops below 25%.&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-lever"&gt;
+    &lt;span class="blog-lever__tag"&gt;Lever 06 · Budgets &amp;amp; Arena&lt;/span&gt;
+    &lt;h3&gt;Split thinking FSM + elastic memory arena&lt;/h3&gt;
+    &lt;p&gt;&lt;code&gt;ThinkingBudgetFsm&lt;/code&gt; tracks &lt;code&gt;max_thinking_tokens&lt;/code&gt; separately from &lt;code&gt;max_output_tokens&lt;/code&gt; and injects closing &lt;code&gt;&amp;lt;/think&amp;gt;&lt;/code&gt; tokens so JSON answers never clip. &lt;code&gt;ElasticMemoryArena&lt;/code&gt; enforces 70% macOS wired, 85% GPU VRAM, and 60% CPU RAM caps by shrinking elastic caches before evicting idle models.&lt;/p&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+
+&lt;figure class="blog-figure"&gt;
+  &lt;img src="https://www.lokalbot.com/assets/blog/unified-inferd-timeline.svg" width="1600" height="760" alt="Measured request timeline chart on Apple M4 Max showing Pass-2 TTFT dropping 15.6x from 1,428.0 ms to 91.3 ms and Ask during background summary dropping 2.64x from 1,793.5 ms to 680.6 ms." loading="lazy" decoding="async" /&gt;
+  &lt;figcaption&gt;Measured timelines on Apple M4 Max Metal (&lt;code&gt;Qwen3.5-4B&lt;/code&gt;). Top: KV prefix anchor hits skip 2,544 shared transcript tokens. Bottom: 512-token prefill slicing lets interactive Ask preempt background summaries without KV eviction.&lt;/figcaption&gt;
+&lt;/figure&gt;
+
+&lt;h2&gt;Same-device benchmarks across four hardware classes&lt;/h2&gt;
+&lt;p&gt;Every benchmark below pairs &lt;code&gt;lokalbot-inferd&lt;/code&gt; against our vendored &lt;code&gt;llama-server&lt;/code&gt; (&lt;code&gt;llama.cpp b12977&lt;/code&gt;, Legacy FP16 baseline) on the exact same machine, GGUF weights, and prompts. Latency is compared strictly within each device.&lt;/p&gt;
+
+&lt;figure class="blog-figure"&gt;
+  &lt;img src="https://www.lokalbot.com/assets/blog/unified-inferd-benchmarks.svg" width="1600" height="920" alt="Four-panel horizontal bar chart showing same-device speedups on Apple M4 Max (3.11x geomean), NVIDIA L4 (2.09x geomean, -52.7% VRAM), AMD Radeon RX 6600 XT (2.31x geomean), and AMD Ryzen 7 9700X (4.44x CPU speculative decode)." loading="lazy" decoding="async" /&gt;
+  &lt;figcaption&gt;Same-device speedup multipliers relative to each machine's own &lt;code&gt;llama-server b12977&lt;/code&gt; FP16 baseline (&lt;code&gt;1.0x&lt;/code&gt; dashed line).&lt;/figcaption&gt;
+&lt;/figure&gt;
+
+&lt;div class="guide-table-wrap"&gt;
+  &lt;table class="guide-table"&gt;
+    &lt;caption class="visually-hidden"&gt;Apple M4 Max 48 GB Metal benchmark results&lt;/caption&gt;
+    &lt;thead&gt;
+      &lt;tr&gt;&lt;th scope="col"&gt;Apple M4 Max (48 GB Metal, macOS)&lt;/th&gt;&lt;th scope="col"&gt;Legacy llama-server&lt;/th&gt;&lt;th scope="col"&gt;lokalbot-inferd&lt;/th&gt;&lt;th scope="col"&gt;Delta&lt;/th&gt;&lt;/tr&gt;
+    &lt;/thead&gt;
+    &lt;tbody&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;6-workload geometric mean&lt;/th&gt;&lt;td&gt;1.00x&lt;/td&gt;&lt;td&gt;&lt;strong&gt;3.11x&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;3.11x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen3.5-4B 32K physical memory&lt;/th&gt;&lt;td&gt;1,488 MiB&lt;/td&gt;&lt;td&gt;&lt;strong&gt;1,060 MiB&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;-28.8%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen3.5-4B cold decode&lt;/th&gt;&lt;td&gt;106.8 tok/s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;108.5 tok/s&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;+1.6%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Warm Pass-2 TTFT (2,544 / 2,589 cached)&lt;/th&gt;&lt;td&gt;1,428.0 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;91.3 ms&lt;/strong&gt; (88.4 ms UDS)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;15.6x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Warm Pass-2 total time&lt;/th&gt;&lt;td&gt;1,578.6 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;238.4 ms&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;6.6x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Ask TTFT during background summary&lt;/th&gt;&lt;td&gt;1,793.5 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;680.6 ms&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;2.64x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Strict JSON Schema (llguidance warm)&lt;/th&gt;&lt;td&gt;352.2 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;227.1 ms&lt;/strong&gt; (663.2 ms cold)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;-35.5%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Gemma-4-E2B speculative decode&lt;/th&gt;&lt;td&gt;110.6 tok/s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;469.8 tok/s&lt;/strong&gt; (87/87 exact)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;4.25x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;LFM2.5-1.2B short / 350t cold / retype&lt;/th&gt;&lt;td&gt;5.3 / 151.1 / 4.9 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;3.2 / 97.6 / 3.6 ms&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;-39.6% / 1.55x / 1.36x&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;embeddinggemma-2 (4x 768d batch)&lt;/th&gt;&lt;td&gt;46.3 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;15.1 ms&lt;/strong&gt; (1.0000 cosine)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;3.07x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+    &lt;/tbody&gt;
+  &lt;/table&gt;
+&lt;/div&gt;
+
+&lt;div class="guide-table-wrap"&gt;
+  &lt;table class="guide-table"&gt;
+    &lt;caption class="visually-hidden"&gt;NVIDIA L4 24 GB CUDA 12.8 benchmark results&lt;/caption&gt;
+    &lt;thead&gt;
+      &lt;tr&gt;&lt;th scope="col"&gt;NVIDIA L4 (24 GB CUDA 12.8, Ubuntu 24.04)&lt;/th&gt;&lt;th scope="col"&gt;Legacy llama-server&lt;/th&gt;&lt;th scope="col"&gt;lokalbot-inferd&lt;/th&gt;&lt;th scope="col"&gt;Delta&lt;/th&gt;&lt;/tr&gt;
+    &lt;/thead&gt;
+    &lt;tbody&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;6-workload geometric mean&lt;/th&gt;&lt;td&gt;1.00x&lt;/td&gt;&lt;td&gt;&lt;strong&gt;2.09x&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;2.09x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen3.5-4B 32K dedicated VRAM&lt;/th&gt;&lt;td&gt;8,492 MiB&lt;/td&gt;&lt;td&gt;&lt;strong&gt;4,020 MiB&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;-52.7%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Qwen3.5-4B cold decode / TTFT&lt;/th&gt;&lt;td&gt;68.5 tok/s / 938 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;71.1 tok/s / 738 ms&lt;/strong&gt; (680 ms UDS)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;+3.8% / -21.3%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Warm Pass-2 TTFT / total&lt;/th&gt;&lt;td&gt;609.7 / 839.4 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;228.2 / 447.2 ms&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;2.67x / 1.88x&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Ask TTFT during background summary&lt;/th&gt;&lt;td&gt;729.4 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;244.0 ms&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;2.99x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Strict JSON Schema (llguidance warm)&lt;/th&gt;&lt;td&gt;701.2 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;393.1 ms&lt;/strong&gt; (1,331.2 ms cold)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;-43.9%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Gemma-4-E2B speculative decode&lt;/th&gt;&lt;td&gt;101.6 tok/s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;422.2 tok/s&lt;/strong&gt; (87/87 exact)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;4.16x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;embeddinggemma-2 (4x 768d batch)&lt;/th&gt;&lt;td&gt;28.0 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;15.7 ms&lt;/strong&gt; (0.99991 cosine)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;1.78x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+    &lt;/tbody&gt;
+  &lt;/table&gt;
+&lt;/div&gt;
+
+&lt;div class="guide-table-wrap"&gt;
+  &lt;table class="guide-table"&gt;
+    &lt;caption class="visually-hidden"&gt;AMD Radeon RX 6600 XT 8 GB Vulkan Windows 11 and Ryzen 7 9700X CPU benchmark results&lt;/caption&gt;
+    &lt;thead&gt;
+      &lt;tr&gt;&lt;th scope="col"&gt;RX 6600 XT (8 GB Vulkan, Win 11) &amp;amp; Ryzen 9700X CPU&lt;/th&gt;&lt;th scope="col"&gt;Legacy llama-server&lt;/th&gt;&lt;th scope="col"&gt;lokalbot-inferd&lt;/th&gt;&lt;th scope="col"&gt;Delta&lt;/th&gt;&lt;/tr&gt;
+    &lt;/thead&gt;
+    &lt;tbody&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;RX 6600 XT · 6-workload geometric mean&lt;/th&gt;&lt;td&gt;1.00x&lt;/td&gt;&lt;td&gt;&lt;strong&gt;2.31x&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;2.31x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;RX 6600 XT · Qwen3.5-4B 32K dedicated VRAM&lt;/th&gt;&lt;td&gt;4,063 MiB&lt;/td&gt;&lt;td&gt;&lt;strong&gt;3,746 MiB&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;-7.8%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;RX 6600 XT · Warm Pass-2 TTFT&lt;/th&gt;&lt;td&gt;2,064.0 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;199.1 ms&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;10.4x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;RX 6600 XT · Ask during background summary&lt;/th&gt;&lt;td&gt;2,643.5 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;935.6 ms&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;2.83x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;RX 6600 XT · Strict JSON Schema (warm)&lt;/th&gt;&lt;td&gt;996.5 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;589.3 ms&lt;/strong&gt; (1,277.7 ms cold)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;-40.9%&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;RX 6600 XT · Gemma-4-E4B-it spec decode&lt;/th&gt;&lt;td&gt;46.3 tok/s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;76.5 tok/s&lt;/strong&gt;&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;1.65x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;RX 6600 XT · embeddinggemma-2 (4x 768d)&lt;/th&gt;&lt;td&gt;61.6 ms&lt;/td&gt;&lt;td&gt;&lt;strong&gt;20.0 ms&lt;/strong&gt; (0.99996 cosine)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;3.08x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Ryzen 7 9700X CPU · Qwen2.5-0.5B spec decode&lt;/th&gt;&lt;td&gt;90.0 tok/s&lt;/td&gt;&lt;td&gt;&lt;strong&gt;400.8 tok/s&lt;/strong&gt; (86/86 exact)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;4.44x faster&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+      &lt;tr&gt;&lt;th scope="row"&gt;Ryzen 7 9700X CPU · Warm JSON Schema&lt;/th&gt;&lt;td&gt;GBNF baseline&lt;/td&gt;&lt;td&gt;&lt;strong&gt;429.6 ms&lt;/strong&gt; (575.6 ms cold)&lt;/td&gt;&lt;td&gt;&lt;span class="blog-pill"&gt;0 schema errors&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+    &lt;/tbody&gt;
+  &lt;/table&gt;
+&lt;/div&gt;
+
+&lt;h2&gt;What broke 60 seconds into dogfooding&lt;/h2&gt;
+&lt;p&gt;In &lt;a href="https://github.com/stevyhacker/LokalBot/pull/664" target="_blank" rel="noopener"&gt;PR #664&lt;/a&gt;, I wired up a persistent app setting for unified inference, rebuilt &lt;code&gt;/Applications/LokalBot.app&lt;/code&gt; in Release, and turned the switch on. Less than a minute later, a 19-minute meeting summary failed with &lt;code&gt;Can't reach http://127.0.0.1:17872/v1&lt;/code&gt; (&lt;code&gt;NSURLErrorDomain -1005&lt;/code&gt;).&lt;/p&gt;
+
+&lt;div class="blog-diff-grid" role="region" aria-label="GET /v1/models contract mismatch caught during dogfooding"&gt;
+  &lt;div class="blog-diff"&gt;
+    &lt;span class="blog-diff__tag"&gt;What LlamaServer.servesModel expected&lt;/span&gt;
+    &lt;code&gt;"id": "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"&lt;/code&gt;
+    &lt;p&gt;Legacy &lt;code&gt;llama-server&lt;/code&gt; returns the full path or &lt;code&gt;.gguf&lt;/code&gt; filename. Overlapping jobs (dreaming, Day Digest, meeting notes) saw a mismatch and killed the daemon mid-flight.&lt;/p&gt;
+  &lt;/div&gt;
+  &lt;div class="blog-diff blog-diff--good"&gt;
+    &lt;span class="blog-diff__tag"&gt;What lokalbot-inferd returned (Fixed in PR #665)&lt;/span&gt;
+    &lt;code&gt;"id": "qwen3.5-4b-lokalbot-v4"&lt;/code&gt;
+    &lt;p&gt;&lt;code&gt;LlamaServer.servesModel&lt;/code&gt; now matches catalog IDs too. The failed meeting resumed automatically on ports &lt;code&gt;17872&lt;/code&gt; and &lt;code&gt;17873&lt;/code&gt; and finished 3 repair passes in &lt;code&gt;1.9 s&lt;/code&gt;, &lt;code&gt;3.6 s&lt;/code&gt;, and &lt;code&gt;2.9 s&lt;/code&gt;.&lt;/p&gt;
+  &lt;/div&gt;
+&lt;/div&gt;
+
+&lt;p&gt;&lt;a href="https://github.com/stevyhacker/LokalBot/pull/665" target="_blank" rel="noopener"&gt;PR #665&lt;/a&gt; also moved the toggle into &lt;strong&gt;Settings &amp;gt; Models &amp;gt; Advanced&lt;/strong&gt; and exposed &lt;code&gt;cached_tokens&lt;/code&gt;, &lt;code&gt;predicted_ms&lt;/code&gt;, and &lt;code&gt;predicted_per_second&lt;/code&gt; on &lt;code&gt;/v1/chat/completions&lt;/code&gt; so prompt cache hits appear in &lt;code&gt;debug.log&lt;/code&gt;. CodeRabbit caught a timing bug in that patch where &lt;code&gt;decode_tps&lt;/code&gt; divided generated tokens by &lt;code&gt;slot.started.elapsed()&lt;/code&gt;, folding prompt prefill time into the decode rate on long transcripts. Recording a dedicated &lt;code&gt;decode_started: Instant&lt;/code&gt; at the &lt;code&gt;Prefill&lt;/code&gt; to &lt;code&gt;Decode&lt;/code&gt; transition fixed the metric.&lt;/p&gt;
+
+&lt;h2&gt;Try it locally&lt;/h2&gt;
+&lt;p&gt;On macOS, open &lt;strong&gt;Settings &amp;gt; Models &amp;gt; Advanced&lt;/strong&gt; and toggle &lt;strong&gt;Use unified inference engine (experimental)&lt;/strong&gt;. On Windows, Linux, or CLI runs, set &lt;code&gt;LOKALBOT_INFER_UNIFIED=1&lt;/code&gt; (&lt;code&gt;LOKALBOT_INFER_LEGACY=1&lt;/code&gt; forces &lt;code&gt;llama-server&lt;/code&gt; back on if you hit a regression). You can also run &lt;code&gt;lokalbot-inferd&lt;/code&gt; directly against any GGUF checkpoint:&lt;/p&gt;
+&lt;pre class="code" aria-label="Launch lokalbot-inferd directly on a GGUF checkpoint"&gt;lokalbot-inferd   --socket /tmp/lokalbot-inferd.sock   --marker /tmp/lokalbot-inferd.json   --http-port 17872   --model /path/to/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf   --model-id qwen3.5-4b-lokalbot-v4   --role think   --context-tokens 32768&lt;/pre&gt;
+&lt;p&gt;Before turning &lt;code&gt;lokalbot-inferd&lt;/code&gt; on by default, I still need to route all macOS text roles through one shared daemon process, cache compiled &lt;code&gt;llguidance&lt;/code&gt; schema automata across requests, and run another week of daily signed-app dogfooding on macOS Metal, Windows Vulkan, and Linux. See the rest of our reproducible model suites on the &lt;a href="https://www.lokalbot.com/benchmarks"&gt;Local Desktop AI Leaderboard&lt;/a&gt;.&lt;/p&gt;</content>
+  </entry>
   <entry>
     <title>Fine-Tuning Four Small Local Models Against a Swift Validator Loop</title>
     <link href="https://www.lokalbot.com/blog/fine-tuning-four-local-models-swift-validator" />

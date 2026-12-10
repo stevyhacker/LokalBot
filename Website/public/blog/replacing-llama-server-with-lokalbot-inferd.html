@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Replacing 3 llama-server Processes With lokalbot-inferd | LokalBot</title>
+  <meta name="description" content="How we replaced three llama-server child processes with lokalbot-inferd, a six-crate Rust and Swift FFI engine: 3.11x geomean on M4 Max and -52.7% L4 VRAM." />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f4f7f7" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0b1119" media="(prefers-color-scheme: dark)" />
+  <link rel="canonical" href="https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd" />
+  <link rel="alternate" type="application/atom+xml" title="LokalBot Blog" href="https://www.lokalbot.com/blog/feed.xml" />
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="LokalBot" />
+  <meta property="og:url" content="https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd" />
+  <meta property="og:title" content="Replacing 3 llama-server Processes With lokalbot-inferd | LokalBot" />
+  <meta property="og:description" content="How we replaced three llama-server child processes with lokalbot-inferd, a six-crate Rust and Swift FFI engine: 3.11x geomean on M4 Max and -52.7% L4 VRAM." />
+  <meta property="og:image" content="https://www.lokalbot.com/assets/blog/og/replacing-llama-server-with-lokalbot-inferd.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Replacing three llama-server processes with lokalbot-inferd" />
+  <meta property="article:published_time" content="2026-12-10" />
+  <meta property="article:modified_time" content="2026-12-10" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Replacing 3 llama-server Processes With lokalbot-inferd | LokalBot" />
+  <meta name="twitter:description" content="How we replaced three llama-server child processes with lokalbot-inferd, a six-crate Rust and Swift FFI engine: 3.11x geomean on M4 Max and -52.7% L4 VRAM." />
+  <meta name="twitter:image" content="https://www.lokalbot.com/assets/blog/og/replacing-llama-server-with-lokalbot-inferd.png" />
+  <link rel="icon" href="/assets/lokalbot-icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/assets/lokalbot-icon-512.png" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/icons.css" />
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.lokalbot.com/#website","url":"https://www.lokalbot.com/","name":"LokalBot","publisher":{"@id":"https://www.lokalbot.com/#organization"}},{"@type":"Organization","@id":"https://www.lokalbot.com/#organization","name":"LokalBot","url":"https://www.lokalbot.com/","logo":{"@type":"ImageObject","url":"https://www.lokalbot.com/assets/lokalbot-icon-512.png"},"sameAs":["https://github.com/stevyhacker/LokalBot","https://huggingface.co/stevyhacker"]},{"@type":"Person","@id":"https://www.lokalbot.com/#author","name":"Stevan Bogosavljević","url":"https://bogosavljevic.me/","sameAs":["https://github.com/stevyhacker","https://huggingface.co/stevyhacker"]},{"@type":"SoftwareApplication","@id":"https://www.lokalbot.com/#software","name":"LokalBot","url":"https://www.lokalbot.com/","operatingSystem":"macOS 15+, Windows 10/11 (alpha), Linux x86_64 (alpha), iOS 18+, Android 10+","applicationCategory":"ProductivityApplication","softwareVersion":"0.14.0","license":"https://github.com/stevyhacker/LokalBot/blob/master/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://www.lokalbot.com/#author"}},{"@type":"Blog","@id":"https://www.lokalbot.com/blog#blog","url":"https://www.lokalbot.com/blog","name":"LokalBot Blog","publisher":{"@id":"https://www.lokalbot.com/#organization"},"isPartOf":{"@id":"https://www.lokalbot.com/#website"}},{"@type":"BlogPosting","@id":"https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd#post","headline":"Replacing three llama-server processes with lokalbot-inferd","description":"How we replaced three llama-server child processes with lokalbot-inferd, a six-crate Rust and Swift FFI engine: 3.11x geomean on M4 Max and -52.7% L4 VRAM.","datePublished":"2026-12-10","dateModified":"2026-12-10","url":"https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd","mainEntityOfPage":"https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd","image":"https://www.lokalbot.com/assets/blog/og/replacing-llama-server-with-lokalbot-inferd.png","author":{"@id":"https://www.lokalbot.com/#author"},"publisher":{"@id":"https://www.lokalbot.com/#organization"},"isPartOf":{"@id":"https://www.lokalbot.com/blog#blog"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://www.lokalbot.com/"},{"@type":"ListItem","position":2,"name":"Blog","item":"https://www.lokalbot.com/blog"},{"@type":"ListItem","position":3,"name":"Replacing three llama-server processes with lokalbot-inferd","item":"https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd"}]}]}</script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#post">Skip to post</a>
+  <div class="bg-field" aria-hidden="true"></div>
+  <header class="nav" id="top">
+    <a class="brand" href="/" aria-label="LokalBot home"><img class="brand__mark" src="/assets/lokalbot-icon.svg" alt="" width="32" height="32" /><span class="brand__name">LokalBot</span></a>
+    <nav class="nav__links" aria-label="Primary"><a href="/#demo">Demo</a><a href="/#compare">Compare</a><a href="/benchmarks">Benchmarks</a><a href="/guides">Guides</a><a href="/blog" aria-current="page">Blog</a><a href="/migrate">Migrate</a><a href="/hardware">Hardware</a><a href="/calculator">Calculator</a><a href="/wrapped">Wrapped</a></nav>
+    <div class="nav__actions"><a class="icon-link" href="https://github.com/stevyhacker/lokalbot" aria-label="LokalBot on GitHub" target="_blank" rel="noopener"><i class="ph ph-github-logo" aria-hidden="true"></i></a><a class="btn btn--primary btn--sm" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac">Download</a></div>
+  </header>
+
+  <main class="guide-page" id="post">
+    <header class="guide-hero blog-hero">
+      <nav class="breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><a href="/blog">Blog</a><span aria-hidden="true">/</span><span>Inference</span></nav>
+      <p class="eyebrow">Inference</p>
+      <h1>Replacing three llama-server processes with lokalbot-inferd</h1>
+      <p class="guide-hero__lead">Spawning separate llama-server child processes got LokalBot to 0.15, then hit walls on multi-pass transcripts, background prefill stalls, GBNF CPU overhead, and 2 GB logit buffers. Here is the two-phase rollout, the six-crate Rust and Swift FFI engine, and what broke 60 seconds into dogfooding.</p>
+      <p class="guide-byline"><time datetime="2026-12-10">December 10, 2026</time> · 9 min read</p>
+    </header>
+
+    <article class="guide-article blog-article">
+<h2>Why three HTTP servers stopped scaling on a laptop</h2>
+        <p><a href="https://github.com/stevyhacker/LokalBot" target="_blank" rel="noopener">LokalBot</a> runs four local model roles on your computer. <code>Qwen3.5 4B</code> (<code>v4</code>) handles meeting notes, quote repairs, memory extraction, Day Digest, and Ask. <code>Gemma 4 E2B</code> (<code>v4</code>) or <code>LFM2.5 1.2B</code> powers inline autocomplete, <code>embeddinggemma-2</code> produces 768-dimension search vectors, and <code>Qwen3-ASR</code> transcribes speech.</p>
+        <p>Until this week, the desktop app ran the text roles by spawning separate <code>llama-server</code> child processes over loopback HTTP. Across four pull requests (<a href="https://github.com/stevyhacker/LokalBot/pull/659" target="_blank" rel="noopener">PR #659</a>, <a href="https://github.com/stevyhacker/LokalBot/pull/660" target="_blank" rel="noopener">PR #660</a>, <a href="https://github.com/stevyhacker/LokalBot/pull/664" target="_blank" rel="noopener">PR #664</a>, and <a href="https://github.com/stevyhacker/LokalBot/pull/665" target="_blank" rel="noopener">PR #665</a>), I shipped a two-stage replacement. Phase 0 tuned our <code>llama-server</code> launch flags for everyone right away. Phase 1 added <code>lokalbot-inferd</code>, a six-crate Rust inference daemon and macOS Swift FFI client that drives <code>libllama</code> and <code>libggml</code> directly on Metal, CUDA, Vulkan, and CPU.</p>
+
+        <div class="blog-kpi-grid" role="region" aria-label="Headline same-device speedups and memory savings">
+          <div class="blog-kpi">
+            <span class="blog-kpi__val">3.11x</span>
+            <span class="blog-kpi__label">6-workload geomean</span>
+            <span class="blog-kpi__sub">Apple M4 Max Metal</span>
+          </div>
+          <div class="blog-kpi">
+            <span class="blog-kpi__val">15.6x</span>
+            <span class="blog-kpi__label">Warm Pass-2 TTFT</span>
+            <span class="blog-kpi__sub">1,428.0 ms to 91.3 ms</span>
+          </div>
+          <div class="blog-kpi">
+            <span class="blog-kpi__val">-52.7%</span>
+            <span class="blog-kpi__label">32K dedicated VRAM</span>
+            <span class="blog-kpi__sub">8,492 to 4,020 MiB (L4)</span>
+          </div>
+          <div class="blog-kpi">
+            <span class="blog-kpi__val">4.25x</span>
+            <span class="blog-kpi__label">Gemma 4 E2B spec decode</span>
+            <span class="blog-kpi__sub">469.8 tok/s · 87/87 exact</span>
+          </div>
+        </div>
+
+        <figure class="blog-figure">
+          <img src="/assets/blog/unified-inferd-architecture.svg" width="1600" height="940" alt="Side-by-side architecture diagram comparing three isolated llama-server HTTP processes on ports 17872, 17873, and 17874 with the six-crate lokalbot-inferd Rust and Swift FFI stack." loading="eager" decoding="async" />
+          <figcaption>Left: three independent <code>llama-server</code> processes with separate KV caches and ~2 GB batch logit buffers. Right: <code>lokalbot-inferd</code> driving <code>libllama</code> directly across Metal, CUDA, Vulkan, and CPU.</figcaption>
+        </figure>
+
+        <h2>What traded off and what is still left</h2>
+        <p>Before getting into the engine, here is what is still opt-in, slower, or unfinished as of December 10, 2026:</p>
+        <ul>
+          <li><strong>Opt-in rollout.</strong> <code>lokalbot-inferd</code> is opt-in today under <strong>Settings &gt; Models &gt; Advanced &gt; Use unified inference engine (experimental)</strong> on macOS, or via <code>LOKALBOT_INFER_UNIFIED=1</code> on any platform (<code>LOKALBOT_INFER_LEGACY=1</code> forces legacy mode back on). Legacy <code>llama-server</code> stays the default until more daily dogfooding finishes.</li>
+          <li><strong>Vision and speech stay on legacy servers.</strong> Multimodal <code>--mmproj</code> requests (screen crops and media embeddings) and <code>Qwen3-ASR</code> speech servers still run on <code>llama-server</code>.</li>
+          <li><strong>Per-role process seam on macOS.</strong> <code>LlamaServer.swift</code> currently spawns one <code>lokalbot-inferd</code> process per active text role (<code>main</code>, <code>embedder</code>, <code>cotyping</code>). The elastic memory arena (<code>arena.rs</code>) already manages multi-model residency inside one daemon, which is how the unified daemon benchmarks run, and consolidating macOS roles onto one shared daemon process is next.</li>
+          <li><strong>No n-gram speculation on <code>Qwen3.5-4B</code> or JSON schemas.</strong> N-gram speculative decoding is turned off for grammar-masked JSON Schema requests, <code>n_probs</code> calibration calls, and small hybrid Gated DeltaNet models. On <code>Private28</code> meeting notes, <code>Qwen3.5-4B</code> accepted only <code>12.4%</code> of drafted tokens (<code>1,658 / 13,333</code>) because summaries paraphrase rather than copy verbatim spans, and rolling back recurrent DeltaNet state on rejected drafts wiped out the small wins.</li>
+          <li><strong>One-time lazy <code>TokTrie</code> warmup.</strong> <code>llguidance</code> builds its vocabulary <code>TokTrie</code> lazily on the first structured-output call for each loaded model (<code>430</code> to <code>940 ms</code> once on a <code>248K</code> vocabulary) so non-schema roles pay zero startup RAM or latency. Per-request <code>llguidance</code> matchers are still created per call rather than caching compiled schema automata across requests.</li>
+          <li><strong>Discrete PCIe transfer costs.</strong> Saving a synchronous 350-token hybrid Conv/GDN checkpoint (<code>llama_state_seq_get_data</code>) on <code>LFM2.5-1.2B</code> adds <code>+285 ms</code> on the cold call on the 8 GB RX 6600 XT (<code>+3.5 ms</code> on L4) before paying off on repeat edits. Running <code>Qwen4-35B-A3B</code> with <code>--cpu-moe --moe-cache-mib 10240</code> saves <code>7.45 GiB</code> of L4 VRAM and speeds up cold load <code>6.3x</code>, while PCIe prompt prefill drops from <code>1,244</code> to <code>329 tok/s</code>.</li>
+        </ul>
+
+        <h2>Phase 0: tuning llama-server before replacing it</h2>
+        <p>Before writing a custom daemon, <a href="https://github.com/stevyhacker/LokalBot/pull/659" target="_blank" rel="noopener">PR #659</a> shipped the runtime wins that worked on top of <code>llama-server</code> (<code>v1.1.1 / b12977</code>) with no process-model changes. For the Main model, switching to <code>--parallel 2 --kv-unified --ubatch-size 2048 --cache-ram 2048 --cache-type-k q8_0 --cache-type-v q8_0 --flash-attn on --reasoning auto</code> cut KV scratchpad memory in half from FP16 to 8-bit and shared one unified KV buffer across parallel slots instead of splitting the 32K context into static per-slot partitions.</p>
+
+        <div class="guide-table-wrap">
+          <table class="guide-table">
+            <caption class="visually-hidden">Phase 0 llama-server runtime gains from PR 659</caption>
+            <thead>
+              <tr><th scope="col">Phase 0 change (PR #659)</th><th scope="col">Before</th><th scope="col">After</th><th scope="col">Quality check</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Qwen3.5-4B q8_0 KV + FA (L4 VRAM)</th><td>4,400 MiB</td><td><strong>3,978 MiB</strong> <span class="blog-pill">-422 MiB</span></td><td>Memory120 118/120</td></tr>
+              <tr><th scope="row">Private28 median meeting time (L4)</th><td>46.51 s</td><td><strong>42.88 s</strong> <span class="blog-pill">-7.8%</span></td><td>51.0% vs 51.7% (p=1.0)</td></tr>
+              <tr><th scope="row">Qwen3.5-4B 9K prompt @ 32K (RX 6600 XT)</th><td>42.42-45.32 tok/s</td><td><strong>45.91-47.30 tok/s</strong> <span class="blog-pill">+4.4% to +8.2%</span></td><td>FA off on Vulkan cotype</td></tr>
+              <tr><th scope="row">Qwen4-35B-A3B ngram-mod decode (L4)</th><td>28.94 tok/s</td><td><strong>38.00 tok/s</strong> <span class="blog-pill">+31.3% (4.25x quotes)</span></td><td>Memory120 118/120</td></tr>
+              <tr><th scope="row">Qwen4-35B-A3B --cpu-moe 10 GiB (L4)</th><td>21,714 MiB / 22.18 s</td><td><strong>14,260 MiB / 3.54 s</strong> <span class="blog-pill">-7.45 GiB · 6.3x load</span></td><td>117/120 (329 t/s prefill)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>Phase 0 also compiled our vendored macOS <code>llama-server</code> with <code>-DLLAMA_LLGUIDANCE=ON</code>. Inspecting that binary on M4 Max Metal with <code>LLGUIDANCE_LOG_LEVEL=2</code> exposed an upstream surprise. When LokalBot sent standard OpenAI <code>response_format: {"type": "json_schema"}</code> over <code>/v1/chat/completions</code>, upstream <code>llama-server</code> still converted the schema into legacy GBNF (<code>101.3 tok/s</code>) and never entered <code>llguidance</code>. It only ran <code>llguidance</code> when given a raw <code>%llguidance</code> grammar prefix on <code>/completion</code> (<code>110.2 tok/s</code>, <code>648 µs</code> grammar build, <code>17-137 µs</code> mask compute over <code>248K</code> tokens), and even then it rebuilt the <code>TokEnv</code> prefix tree on every request (<code>~580 ms</code> cold setup). Fixing that cleanly meant owning the request loop.</p>
+
+        <h2>Inside lokalbot-inferd: six crates and six levers</h2>
+        <p><a href="https://github.com/stevyhacker/LokalBot/pull/660" target="_blank" rel="noopener">PR #660</a> keeps <code>libllama</code> and <code>libggml</code> for the Metal, CUDA, Vulkan, and CPU tensor kernels, and replaces the server layer above them with six Rust crates under <code>LinuxWindows/crates/</code> plus a dynamic macOS <code>LokalBotInferFFI.xcframework</code> bridged by <code>UnifiedInferClient.swift</code>. Linking the macOS framework dynamically stays under Apple's Mach-O compact-unwind ceiling of three personality routines per binary image, which trips <code>ld</code> when linking two separate Rust static archives alongside C++.</p>
+
+        <div class="blog-lever-grid">
+          <div class="blog-lever">
+            <span class="blog-lever__tag">Lever 01 · VRAM &amp; Sampling</span>
+            <h3>n_outputs_max = 32 + step-0-only softmax</h3>
+            <p>On a 248K (<code>Qwen3.5</code>) or 262K (<code>Gemma 4</code>) vocabulary, each float32 logit row is ~1 MB, and default batch buffers burn ~2 GB of dedicated VRAM. <code>lokalbot-infer-ggml</code> caps <code>n_outputs_max = 32</code> and uses a single masked <code>O(V)</code> argmax for greedy decoding, running full softmax only on token 0 when autocomplete needs <code>first_word_confidence</code>.</p>
+          </div>
+          <div class="blog-lever">
+            <span class="blog-lever__tag">Lever 02 · Prefix Reuse</span>
+            <h3>KV prefix anchors + 2-slot hybrid state ring</h3>
+            <p><code>PrefixAnchorStore</code> bookmarks sequence state right after a shared meeting transcript finishes prefill. Standard attention models reuse KV positions directly, while a 2-slot rolling checkpoint ring (4 to 4,096 tokens) snapshots and restores recurrent Gated DeltaNet and short-conv state bytes across multi-pass repairs and keystrokes.</p>
+          </div>
+          <div class="blog-lever">
+            <span class="blog-lever__tag">Lever 03 · Preemption</span>
+            <h3>512-token background prefill slices</h3>
+            <p><code>PriorityScheduler</code> isolates <code>Interactive</code>, <code>Autocomplete</code>, and <code>Processing</code> into dedicated logical slots. Background jobs prefill in 512-token slices (2,048 for interactive) and check an atomic <code>yield_signal</code> after each slice so Ask cuts in line within 512 tokens without evicting the summary's KV cache.</p>
+          </div>
+          <div class="blog-lever">
+            <span class="blog-lever__tag">Lever 04 · Structured Output</span>
+            <h3>Cached TokTrie + llguidance 1.9.1 + token healing</h3>
+            <p><code>GrammarFactory</code> builds <code>TokTrie</code> once per loaded model and keeps it in an <code>Arc</code>. OpenAI <code>json_schema</code> requests go straight to microsecond <code>llguidance</code> bitmasks with forced-token fast-forwarding, legacy GBNF grammars translate to Lark, and <code>TokenHealPrefix</code> constrains mid-word UTF-8 byte prefixes.</p>
+          </div>
+          <div class="blog-lever">
+            <span class="blog-lever__tag">Lever 05 · Speculation</span>
+            <h3>Zero-VRAM n-gram drafter with 25% self-gate</h3>
+            <p><code>NgramDrafter</code> scans prompt and output history for 2-to-4-gram matches and proposes 4 to 16 tokens verified in one GPU forward pass. <code>SpecDraftController</code> pauses drafting inside <code>&lt;think&gt;</code> blocks and shuts off speculation for the rest of a request if rolling acceptance drops below 25%.</p>
+          </div>
+          <div class="blog-lever">
+            <span class="blog-lever__tag">Lever 06 · Budgets &amp; Arena</span>
+            <h3>Split thinking FSM + elastic memory arena</h3>
+            <p><code>ThinkingBudgetFsm</code> tracks <code>max_thinking_tokens</code> separately from <code>max_output_tokens</code> and injects closing <code>&lt;/think&gt;</code> tokens so JSON answers never clip. <code>ElasticMemoryArena</code> enforces 70% macOS wired, 85% GPU VRAM, and 60% CPU RAM caps by shrinking elastic caches before evicting idle models.</p>
+          </div>
+        </div>
+
+        <figure class="blog-figure">
+          <img src="/assets/blog/unified-inferd-timeline.svg" width="1600" height="760" alt="Measured request timeline chart on Apple M4 Max showing Pass-2 TTFT dropping 15.6x from 1,428.0 ms to 91.3 ms and Ask during background summary dropping 2.64x from 1,793.5 ms to 680.6 ms." loading="lazy" decoding="async" />
+          <figcaption>Measured timelines on Apple M4 Max Metal (<code>Qwen3.5-4B</code>). Top: KV prefix anchor hits skip 2,544 shared transcript tokens. Bottom: 512-token prefill slicing lets interactive Ask preempt background summaries without KV eviction.</figcaption>
+        </figure>
+
+        <h2>Same-device benchmarks across four hardware classes</h2>
+        <p>Every benchmark below pairs <code>lokalbot-inferd</code> against our vendored <code>llama-server</code> (<code>llama.cpp b12977</code>, Legacy FP16 baseline) on the exact same machine, GGUF weights, and prompts. Latency is compared strictly within each device.</p>
+
+        <figure class="blog-figure">
+          <img src="/assets/blog/unified-inferd-benchmarks.svg" width="1600" height="920" alt="Four-panel horizontal bar chart showing same-device speedups on Apple M4 Max (3.11x geomean), NVIDIA L4 (2.09x geomean, -52.7% VRAM), AMD Radeon RX 6600 XT (2.31x geomean), and AMD Ryzen 7 9700X (4.44x CPU speculative decode)." loading="lazy" decoding="async" />
+          <figcaption>Same-device speedup multipliers relative to each machine's own <code>llama-server b12977</code> FP16 baseline (<code>1.0x</code> dashed line).</figcaption>
+        </figure>
+
+        <div class="guide-table-wrap">
+          <table class="guide-table">
+            <caption class="visually-hidden">Apple M4 Max 48 GB Metal benchmark results</caption>
+            <thead>
+              <tr><th scope="col">Apple M4 Max (48 GB Metal, macOS)</th><th scope="col">Legacy llama-server</th><th scope="col">lokalbot-inferd</th><th scope="col">Delta</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">6-workload geometric mean</th><td>1.00x</td><td><strong>3.11x</strong></td><td><span class="blog-pill">3.11x faster</span></td></tr>
+              <tr><th scope="row">Qwen3.5-4B 32K physical memory</th><td>1,488 MiB</td><td><strong>1,060 MiB</strong></td><td><span class="blog-pill">-28.8%</span></td></tr>
+              <tr><th scope="row">Qwen3.5-4B cold decode</th><td>106.8 tok/s</td><td><strong>108.5 tok/s</strong></td><td><span class="blog-pill">+1.6%</span></td></tr>
+              <tr><th scope="row">Warm Pass-2 TTFT (2,544 / 2,589 cached)</th><td>1,428.0 ms</td><td><strong>91.3 ms</strong> (88.4 ms UDS)</td><td><span class="blog-pill">15.6x faster</span></td></tr>
+              <tr><th scope="row">Warm Pass-2 total time</th><td>1,578.6 ms</td><td><strong>238.4 ms</strong></td><td><span class="blog-pill">6.6x faster</span></td></tr>
+              <tr><th scope="row">Ask TTFT during background summary</th><td>1,793.5 ms</td><td><strong>680.6 ms</strong></td><td><span class="blog-pill">2.64x faster</span></td></tr>
+              <tr><th scope="row">Strict JSON Schema (llguidance warm)</th><td>352.2 ms</td><td><strong>227.1 ms</strong> (663.2 ms cold)</td><td><span class="blog-pill">-35.5%</span></td></tr>
+              <tr><th scope="row">Gemma-4-E2B speculative decode</th><td>110.6 tok/s</td><td><strong>469.8 tok/s</strong> (87/87 exact)</td><td><span class="blog-pill">4.25x faster</span></td></tr>
+              <tr><th scope="row">LFM2.5-1.2B short / 350t cold / retype</th><td>5.3 / 151.1 / 4.9 ms</td><td><strong>3.2 / 97.6 / 3.6 ms</strong></td><td><span class="blog-pill">-39.6% / 1.55x / 1.36x</span></td></tr>
+              <tr><th scope="row">embeddinggemma-2 (4x 768d batch)</th><td>46.3 ms</td><td><strong>15.1 ms</strong> (1.0000 cosine)</td><td><span class="blog-pill">3.07x faster</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="guide-table-wrap">
+          <table class="guide-table">
+            <caption class="visually-hidden">NVIDIA L4 24 GB CUDA 12.8 benchmark results</caption>
+            <thead>
+              <tr><th scope="col">NVIDIA L4 (24 GB CUDA 12.8, Ubuntu 24.04)</th><th scope="col">Legacy llama-server</th><th scope="col">lokalbot-inferd</th><th scope="col">Delta</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">6-workload geometric mean</th><td>1.00x</td><td><strong>2.09x</strong></td><td><span class="blog-pill">2.09x faster</span></td></tr>
+              <tr><th scope="row">Qwen3.5-4B 32K dedicated VRAM</th><td>8,492 MiB</td><td><strong>4,020 MiB</strong></td><td><span class="blog-pill">-52.7%</span></td></tr>
+              <tr><th scope="row">Qwen3.5-4B cold decode / TTFT</th><td>68.5 tok/s / 938 ms</td><td><strong>71.1 tok/s / 738 ms</strong> (680 ms UDS)</td><td><span class="blog-pill">+3.8% / -21.3%</span></td></tr>
+              <tr><th scope="row">Warm Pass-2 TTFT / total</th><td>609.7 / 839.4 ms</td><td><strong>228.2 / 447.2 ms</strong></td><td><span class="blog-pill">2.67x / 1.88x</span></td></tr>
+              <tr><th scope="row">Ask TTFT during background summary</th><td>729.4 ms</td><td><strong>244.0 ms</strong></td><td><span class="blog-pill">2.99x faster</span></td></tr>
+              <tr><th scope="row">Strict JSON Schema (llguidance warm)</th><td>701.2 ms</td><td><strong>393.1 ms</strong> (1,331.2 ms cold)</td><td><span class="blog-pill">-43.9%</span></td></tr>
+              <tr><th scope="row">Gemma-4-E2B speculative decode</th><td>101.6 tok/s</td><td><strong>422.2 tok/s</strong> (87/87 exact)</td><td><span class="blog-pill">4.16x faster</span></td></tr>
+              <tr><th scope="row">embeddinggemma-2 (4x 768d batch)</th><td>28.0 ms</td><td><strong>15.7 ms</strong> (0.99991 cosine)</td><td><span class="blog-pill">1.78x faster</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="guide-table-wrap">
+          <table class="guide-table">
+            <caption class="visually-hidden">AMD Radeon RX 6600 XT 8 GB Vulkan Windows 11 and Ryzen 7 9700X CPU benchmark results</caption>
+            <thead>
+              <tr><th scope="col">RX 6600 XT (8 GB Vulkan, Win 11) &amp; Ryzen 9700X CPU</th><th scope="col">Legacy llama-server</th><th scope="col">lokalbot-inferd</th><th scope="col">Delta</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">RX 6600 XT · 6-workload geometric mean</th><td>1.00x</td><td><strong>2.31x</strong></td><td><span class="blog-pill">2.31x faster</span></td></tr>
+              <tr><th scope="row">RX 6600 XT · Qwen3.5-4B 32K dedicated VRAM</th><td>4,063 MiB</td><td><strong>3,746 MiB</strong></td><td><span class="blog-pill">-7.8%</span></td></tr>
+              <tr><th scope="row">RX 6600 XT · Warm Pass-2 TTFT</th><td>2,064.0 ms</td><td><strong>199.1 ms</strong></td><td><span class="blog-pill">10.4x faster</span></td></tr>
+              <tr><th scope="row">RX 6600 XT · Ask during background summary</th><td>2,643.5 ms</td><td><strong>935.6 ms</strong></td><td><span class="blog-pill">2.83x faster</span></td></tr>
+              <tr><th scope="row">RX 6600 XT · Strict JSON Schema (warm)</th><td>996.5 ms</td><td><strong>589.3 ms</strong> (1,277.7 ms cold)</td><td><span class="blog-pill">-40.9%</span></td></tr>
+              <tr><th scope="row">RX 6600 XT · Gemma-4-E4B-it spec decode</th><td>46.3 tok/s</td><td><strong>76.5 tok/s</strong></td><td><span class="blog-pill">1.65x faster</span></td></tr>
+              <tr><th scope="row">RX 6600 XT · embeddinggemma-2 (4x 768d)</th><td>61.6 ms</td><td><strong>20.0 ms</strong> (0.99996 cosine)</td><td><span class="blog-pill">3.08x faster</span></td></tr>
+              <tr><th scope="row">Ryzen 7 9700X CPU · Qwen2.5-0.5B spec decode</th><td>90.0 tok/s</td><td><strong>400.8 tok/s</strong> (86/86 exact)</td><td><span class="blog-pill">4.44x faster</span></td></tr>
+              <tr><th scope="row">Ryzen 7 9700X CPU · Warm JSON Schema</th><td>GBNF baseline</td><td><strong>429.6 ms</strong> (575.6 ms cold)</td><td><span class="blog-pill">0 schema errors</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>What broke 60 seconds into dogfooding</h2>
+        <p>In <a href="https://github.com/stevyhacker/LokalBot/pull/664" target="_blank" rel="noopener">PR #664</a>, I wired up a persistent app setting for unified inference, rebuilt <code>/Applications/LokalBot.app</code> in Release, and turned the switch on. Less than a minute later, a 19-minute meeting summary failed with <code>Can't reach http://127.0.0.1:17872/v1</code> (<code>NSURLErrorDomain -1005</code>).</p>
+
+        <div class="blog-diff-grid" role="region" aria-label="GET /v1/models contract mismatch caught during dogfooding">
+          <div class="blog-diff">
+            <span class="blog-diff__tag">What LlamaServer.servesModel expected</span>
+            <code>"id": "Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"</code>
+            <p>Legacy <code>llama-server</code> returns the full path or <code>.gguf</code> filename. Overlapping jobs (dreaming, Day Digest, meeting notes) saw a mismatch and killed the daemon mid-flight.</p>
+          </div>
+          <div class="blog-diff blog-diff--good">
+            <span class="blog-diff__tag">What lokalbot-inferd returned (Fixed in PR #665)</span>
+            <code>"id": "qwen3.5-4b-lokalbot-v4"</code>
+            <p><code>LlamaServer.servesModel</code> now matches catalog IDs too. The failed meeting resumed automatically on ports <code>17872</code> and <code>17873</code> and finished 3 repair passes in <code>1.9 s</code>, <code>3.6 s</code>, and <code>2.9 s</code>.</p>
+          </div>
+        </div>
+
+        <p><a href="https://github.com/stevyhacker/LokalBot/pull/665" target="_blank" rel="noopener">PR #665</a> also moved the toggle into <strong>Settings &gt; Models &gt; Advanced</strong> and exposed <code>cached_tokens</code>, <code>predicted_ms</code>, and <code>predicted_per_second</code> on <code>/v1/chat/completions</code> so prompt cache hits appear in <code>debug.log</code>. CodeRabbit caught a timing bug in that patch where <code>decode_tps</code> divided generated tokens by <code>slot.started.elapsed()</code>, folding prompt prefill time into the decode rate on long transcripts. Recording a dedicated <code>decode_started: Instant</code> at the <code>Prefill</code> to <code>Decode</code> transition fixed the metric.</p>
+
+        <h2>Try it locally</h2>
+        <p>On macOS, open <strong>Settings &gt; Models &gt; Advanced</strong> and toggle <strong>Use unified inference engine (experimental)</strong>. On Windows, Linux, or CLI runs, set <code>LOKALBOT_INFER_UNIFIED=1</code> (<code>LOKALBOT_INFER_LEGACY=1</code> forces <code>llama-server</code> back on if you hit a regression). You can also run <code>lokalbot-inferd</code> directly against any GGUF checkpoint:</p>
+        <pre class="code" aria-label="Launch lokalbot-inferd directly on a GGUF checkpoint">lokalbot-inferd   --socket /tmp/lokalbot-inferd.sock   --marker /tmp/lokalbot-inferd.json   --http-port 17872   --model /path/to/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf   --model-id qwen3.5-4b-lokalbot-v4   --role think   --context-tokens 32768</pre>
+        <p>Before turning <code>lokalbot-inferd</code> on by default, I still need to route all macOS text roles through one shared daemon process, cache compiled <code>llguidance</code> schema automata across requests, and run another week of daily signed-app dogfooding on macOS Metal, Windows Vulkan, and Linux. See the rest of our reproducible model suites on the <a href="/benchmarks">Local Desktop AI Leaderboard</a>.</p>
+    </article>
+
+    <section class="guide-related" aria-labelledby="more-title">
+      <p class="eyebrow">Keep reading</p>
+      <h2 id="more-title">More from the blog</h2>
+      <div class="guide-card-grid">
+        <a class="guide-card blog-card" href="/blog/fine-tuning-four-local-models-swift-validator">
+          <span class="guide-card__eyebrow"><time datetime="2026-11-26">November 26, 2026</time> · Fine-tuning</span>
+          <strong>Fine-Tuning Four Small Local Models Against a Swift Validator Loop</strong>
+          <span>How we fine-tuned Qwen3.5 4B, Gemma 4 E2B, and Qwen3-ASR 1.7B/0.6B on open datasets against LokalBot's Swift validator, plus what did not work.</span>
+          <span class="guide-card__meta">8 min read</span>
+        </a>
+        <a class="guide-card blog-card" href="/blog/gbrain-vs-lokalbot-memory-benchmark">
+          <span class="guide-card__eyebrow"><time datetime="2026-11-19">November 19, 2026</time> · Benchmark</span>
+          <strong>39 ms and 50 MB vs. 255 ms and 1 GB: benchmarking local meeting retrieval on QMSum</strong>
+          <span>Comparing LokalBot's SQLite FTS5 + EmbeddingGemma 2 retrieval against GBrain on 232 QMSum meetings and 1,576 questions: recall, latency, and RAM.</span>
+          <span class="guide-card__meta">6 min read</span>
+        </a>
+        <a class="guide-card blog-card" href="/blog/local-stt-vs-cloud-apis">
+          <span class="guide-card__eyebrow"><time datetime="2026-11-18">November 18, 2026</time> · Benchmark</span>
+          <strong>Local speech-to-text vs. cloud APIs on real meetings</strong>
+          <span>Benchmarking local Qwen3-ASR 1.7B and Parakeet against Gemini, GPT-4o Transcribe, and Qwen-Audio cloud APIs on AMI meetings and two-track calls.</span>
+          <span class="guide-card__meta">6 min read</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section download guide-download">
+      <div class="download__panel">
+        <img class="download__icon" src="/assets/lokalbot-icon.svg" alt="" width="80" height="80" />
+        <p class="eyebrow">Try it locally</p>
+        <h2 class="section__title">Meeting notes that stay on your computer by default.</h2>
+        <p class="section__lead">Free, open source, and no account. For Mac, with Windows and Linux in alpha.</p>
+        <a class="btn btn--primary btn--lg" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac"><i class="ph ph-apple-logo" aria-hidden="true"></i>Download for macOS</a>
+        <p class="download__sub" data-download-req data-req-windows="Windows 10 or 11, x64 &middot; Alpha, not code-signed yet" data-req-linux="x86_64 with glibc 2.39+ &middot; Alpha">Apple Silicon &middot; macOS 15+ &middot; or with Homebrew: <code>brew install --cask stevyhacker/tap/lokalbot</code></p>
+        <p class="download__sub"><a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download-alt data-asset="mac">macOS</a> &middot; <a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download-alt data-asset="windows">Windows</a> &middot; <a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download-alt data-asset="linux">Linux</a> (alpha) &middot; <a href="/system-requirements">requirements</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__brand">
+      <a class="brand" href="/">
+        <img class="brand__mark" src="/assets/lokalbot-icon.svg" alt="" width="30" height="30" />
+        <span class="brand__name">LokalBot</span>
+      </a>
+      <p>Local AI meeting notes, recall, dictation, and read-only MCP.</p>
+      <p class="footer__meta">macOS &middot; Windows and Linux (alpha) &middot; iOS &amp; Android &middot; Free &amp; GPLv3</p>
+    </div>
+    <nav class="footer__col" aria-label="Product">
+      <h3>Product</h3>
+      <a href="/#features">Features</a>
+      <a href="/#how">How it works</a>
+      <a href="/wrapped">Agent Wrapped</a>
+      <a href="/migrate">Meeting Migrator</a>
+      <a href="/hardware">Hardware calculator</a>
+      <a href="/calculator">SaaS cost calculator</a>
+      <a href="/system-requirements">System requirements</a>
+      <a href="/#mobile">iOS &amp; Android apps</a>
+      <a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac">Download</a>
+    </nav>
+    <nav class="footer__col" aria-label="Compare">
+      <h3>Compare</h3>
+      <a href="/best-local-ai-meeting-notes">Best local AI meeting notes</a>
+      <a href="/best-open-source-ai-assistants">Best open-source AI assistants</a>
+      <a href="/lokalbot-vs-granola">vs Granola</a>
+      <a href="/lokalbot-vs-apple-notes">vs Apple Notes</a>
+      <a href="/lokalbot-vs-otter">vs Otter</a>
+      <a href="/lokalbot-vs-fireflies">vs Fireflies</a>
+      <a href="/lokalbot-vs-fathom">vs Fathom</a>
+      <a href="/lokalbot-vs-notion-ai">vs Notion AI</a>
+      <a href="/lokalbot-vs-read-ai">vs Read.ai</a>
+      <a href="/lokalbot-vs-jamie">vs Jamie</a>
+      <a href="/lokalbot-vs-krisp">vs Krisp</a>
+      <a href="/lokalbot-vs-tldv">vs tl;dv</a>
+      <a href="/lokalbot-vs-tactiq">vs Tactiq</a>
+      <a href="/lokalbot-vs-plaud">vs Plaud</a>
+      <a href="/lokalbot-vs-hyprnote">vs Anarlog (Hyprnote)</a>
+      <a href="/lokalbot-vs-meetily">vs Meetily</a>
+      <a href="/lokalbot-vs-openwhispr">vs OpenWhispr</a>
+      <a href="/lokalbot-vs-macwhisper">vs MacWhisper</a>
+      <a href="/lokalbot-vs-superwhisper">vs Superwhisper</a>
+      <a href="/lokalbot-vs-wispr-flow">vs Wispr Flow</a>
+      <a href="/lokalbot-vs-cotypist">vs Cotypist</a>
+      <a href="/lokalbot-vs-handy">vs Handy, VoiceInk &amp; Voicenotes</a>
+      <a href="/lokalbot-vs-screenpipe">vs Screenpipe</a>
+      <a href="/lokalbot-vs-rewind">vs Rewind / Limitless</a>
+    </nav>
+    <nav class="footer__col" aria-label="Project">
+      <h3>Project</h3>
+      <a href="/about">About</a>
+      <a href="/guides">Guides</a>
+      <a href="/blog">Blog</a>
+      <a href="/benchmarks">Benchmarks</a>
+      <a href="/claude-code-codex-meeting-notes">Meeting notes MCP</a>
+      <a href="/granola-otter-alternatives-linux-windows">Linux &amp; Windows notes</a>
+      <a href="/meeting-transcripts-obsidian-markdown">Obsidian Markdown</a>
+      <a href="/ai-notetaker-bots-blocked-at-work">Bots blocked at work</a>
+      <a href="/rewind-limitless-mac-alternatives">Rewind alternatives</a>
+      <a href="/open-source-windows-recall-alternative">Windows Recall alternative</a>
+      <a href="/gdpr-local-ai-meeting-notes">GDPR meeting notes</a>
+      <a href="/enshittification-proof">Enshittification-proof</a>
+      <a href="https://github.com/stevyhacker/lokalbot" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/stevyhacker/lokalbot/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/support">Support</a>
+    </nav>
+    <nav class="footer__legal" aria-label="Languages">
+      <strong>Languages:</strong> <a href="/" hreflang="en">English</a> &middot; <a href="/de" hreflang="de">Deutsch</a> &middot; <a href="/zh" hreflang="zh-Hans">中文</a> &middot; <a href="/ja" hreflang="ja">日本語</a> &middot; <a href="/ru" hreflang="ru">Русский</a> &middot; <a href="/fr" hreflang="fr">Français</a> &middot; <a href="/es" hreflang="es">Español</a> &middot; <a href="/ko" hreflang="ko">한국어</a> &middot; <a href="/pt" hreflang="pt">Português</a>
+    </nav>
+    <p class="footer__legal">Local by default. Record with consent. Your meetings are yours.</p>
+  </footer>
+</body>
+</html>
