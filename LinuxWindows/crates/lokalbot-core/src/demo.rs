@@ -1701,6 +1701,7 @@ fn seed_people_and_projects(paths: &LibraryPaths, clock: &Clock) -> Result<()> {
         open_questions: vec!["Does sales need anything more than a light laptop?".into()],
         meeting_ids: [mid(21), mid(31), mid(36)].iter().map(crate::ids::uuid_upper).collect(),
         source_day_keys: Vec::new(),
+        evidence_sources: Vec::new(),
         evidence_fingerprint: crate::ids::fnv_hex("demo-laptop-refresh"),
         generated_at: whole_seconds(clock.anchor - Duration::minutes(30)),
         engine_name: ENGINE.into(),

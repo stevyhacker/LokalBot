@@ -356,6 +356,7 @@ fn fixture() -> Fixture {
             open_questions: Vec::new(),
             meeting_ids: vec![lokalbot_core::ids::uuid_upper(&design.id)],
             source_day_keys: Vec::new(),
+            evidence_sources: Vec::new(),
             evidence_fingerprint: "fixture".into(),
             generated_at: day,
             engine_name: "Fixture".into(),
@@ -888,6 +889,100 @@ fn people_and_projects_carry_names_work_and_meetings() {
         PROJECT_ID,
     );
     assert!(restricted.get("recentWork").is_none());
+}
+
+#[test]
+fn project_where_it_stands_gates_unlabelled_fields_and_timeline_window_titles() {
+    use super::builder::where_it_stands_for;
+    use lokalbot_core::model::{ProjectPoint, ProjectSourceKind, ProjectSummary};
+
+    let summary = ProjectSummary {
+        project_id: format!("tracked:{}", PROJECT_ID.to_uppercase()),
+        overview: "Overview with screen secret.".into(),
+        points: vec![
+            ProjectPoint {
+                text: "Meeting point".into(),
+                meeting_id: Some("11111111-1111-4111-8111-111111111111".into()),
+                meeting_title: Some("Sync".into()),
+                meeting_date: None,
+                source_kind: Some(ProjectSourceKind::Meeting),
+                day_key: None,
+                source_title: None,
+            },
+            ProjectPoint {
+                text: "Agent point".into(),
+                meeting_id: None,
+                meeting_title: None,
+                meeting_date: None,
+                source_kind: Some(ProjectSourceKind::Agent),
+                day_key: Some("2026-10-30".into()),
+                source_title: None,
+            },
+            ProjectPoint {
+                text: "Timeline title point".into(),
+                meeting_id: None,
+                meeting_title: None,
+                meeting_date: None,
+                source_kind: Some(ProjectSourceKind::Timeline),
+                day_key: Some("2026-10-30".into()),
+                source_title: None,
+            },
+            ProjectPoint {
+                text: "Moment secret".into(),
+                meeting_id: None,
+                meeting_title: None,
+                meeting_date: None,
+                source_kind: Some(ProjectSourceKind::Moment),
+                day_key: Some("2026-10-30".into()),
+                source_title: None,
+            },
+        ],
+        open_questions: vec!["Screen-derived question?".into()],
+        meeting_ids: Vec::new(),
+        source_day_keys: vec!["2026-10-30".into()],
+        evidence_sources: vec![
+            ProjectSourceKind::Meeting,
+            ProjectSourceKind::Agent,
+            ProjectSourceKind::Timeline,
+            ProjectSourceKind::Moment,
+        ],
+        evidence_fingerprint: "fp".into(),
+        generated_at: Utc::now(),
+        engine_name: "Test".into(),
+        location: "on this PC".into(),
+    };
+
+    let mut all_with_titles = sharing().data_classes;
+    all_with_titles.window_titles = true;
+    let rendered = where_it_stands_for(&summary, all_with_titles).unwrap();
+    assert!(!rendered.contains("Overview with screen secret."));
+    assert!(!rendered.contains("Screen-derived question?"));
+    assert!(!rendered.contains("Moment secret"));
+    assert!(rendered.contains("Meeting point"));
+    assert!(rendered.contains("Agent point"));
+    assert!(rendered.contains("Timeline title point"));
+
+    let mut no_window_titles = all_with_titles;
+    no_window_titles.window_titles = false;
+    let hiding_titles = where_it_stands_for(&summary, no_window_titles).unwrap();
+    assert!(hiding_titles.contains("Meeting point"));
+    assert!(hiding_titles.contains("Agent point"));
+    assert!(!hiding_titles.contains("Timeline title point"));
+
+    let mut safe_summary = summary;
+    safe_summary.overview = "Clean overview.".into();
+    safe_summary.open_questions = vec!["Ship Friday?".into()];
+    safe_summary.evidence_sources = vec![ProjectSourceKind::Meeting, ProjectSourceKind::Timeline];
+    let with_titles = where_it_stands_for(&safe_summary, all_with_titles).unwrap();
+    assert!(with_titles.contains("Clean overview."));
+    assert!(with_titles.contains("Ship Friday?"));
+    assert!(with_titles.contains("Timeline title point"));
+
+    let without_titles = where_it_stands_for(&safe_summary, no_window_titles).unwrap();
+    assert!(!without_titles.contains("Clean overview."));
+    assert!(!without_titles.contains("Ship Friday?"));
+    assert!(!without_titles.contains("Timeline title point"));
+    assert!(without_titles.contains("Meeting point"));
 }
 
 fn numbers_as_floats(value: &mut Value) {

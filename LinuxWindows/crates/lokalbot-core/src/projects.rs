@@ -2033,7 +2033,21 @@ impl Library {
     }
 
     pub fn save_project_curation(&self, curation: &ProjectCuration) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
         write_json(&self.paths().projects_dir().join("tracked.json"), curation)
+    }
+
+    pub fn update_project_curation(
+        &self,
+        mutate: impl FnOnce(&mut ProjectCuration) -> bool,
+    ) -> Result<bool> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        let mut curation = self.project_curation()?;
+        if !mutate(&mut curation) {
+            return Ok(false);
+        }
+        write_json(&self.paths().projects_dir().join("tracked.json"), &curation)?;
+        Ok(true)
     }
 
     pub fn project_summaries(&self) -> Result<Vec<ProjectSummary>> {
@@ -2043,6 +2057,35 @@ impl Library {
     }
 
     pub fn save_project_summary(&self, summary: ProjectSummary) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        self.save_project_summary_locked(summary)
+    }
+
+    pub fn save_project_summary_if_unrevoked(
+        &self,
+        summary: ProjectSummary,
+        started_revision: u64,
+    ) -> Result<bool> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        let Some(state) = crate::evidence::read_state(self.paths().root()) else {
+            return Ok(false);
+        };
+        if summary_invalidated_since(&summary, &state, started_revision) {
+            return Ok(false);
+        }
+        if let Some(tracked_id) = summary
+            .project_id
+            .strip_prefix("tracked:")
+            .and_then(|raw| Uuid::parse_str(raw).ok())
+            && self.project_curation()?.tracked_by_id(tracked_id).is_none()
+        {
+            return Ok(false);
+        }
+        self.save_project_summary_locked(summary)?;
+        Ok(true)
+    }
+
+    fn save_project_summary_locked(&self, summary: ProjectSummary) -> Result<()> {
         let mut all = self.project_summaries()?;
         all.retain(|s| s.project_id != summary.project_id);
         all.push(summary);
@@ -2050,6 +2093,7 @@ impl Library {
     }
 
     pub fn remove_project_summary(&self, project_id: &str) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
         let path = self.paths().projects_dir().join("summaries.json");
         let mut all = self.project_summaries()?;
         let before = all.len();
@@ -2067,26 +2111,71 @@ impl Library {
     }
 
     pub fn withdraw_project_summaries_citing_days(&self, day_keys: &HashSet<String>) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
         withdraw_summaries_citing_days(self.paths().root(), day_keys)
     }
+}
+
+fn summary_invalidated_since(
+    summary: &ProjectSummary,
+    state: &crate::evidence::EvidenceState,
+    started_revision: u64,
+) -> bool {
+    if state.revision <= started_revision {
+        return false;
+    }
+    let activity = state.invalidated_activity_days.as_ref();
+    if summary.source_day_keys.iter().any(|day| {
+        let day_rev = state.invalidated_days.get(day).copied().unwrap_or(0);
+        let act_rev = activity.and_then(|m| m.get(day)).copied().unwrap_or(0);
+        day_rev.max(act_rev) > started_revision
+    }) {
+        return true;
+    }
+    if let Some(meetings) = state.invalidated_meetings.as_ref()
+        && summary
+            .meeting_ids
+            .iter()
+            .any(|id| meetings.get(&id.to_uppercase()).copied().unwrap_or(0) > started_revision)
+    {
+        return true;
+    }
+    (summary
+        .evidence_sources
+        .contains(&ProjectSourceKind::Review)
+        || (summary.meeting_ids.is_empty() && summary.source_day_keys.is_empty()))
+        && state.memory_cleared_revision.unwrap_or(0) > started_revision
 }
 
 pub(crate) fn withdraw_summaries_citing_days(
     root: &std::path::Path,
     day_keys: &HashSet<String>,
 ) -> Result<()> {
-    if day_keys.is_empty() {
+    withdraw_summaries(root, &HashSet::new(), day_keys)
+}
+
+pub(crate) fn withdraw_summaries(
+    root: &std::path::Path,
+    meeting_ids: &HashSet<String>,
+    day_keys: &HashSet<String>,
+) -> Result<()> {
+    if meeting_ids.is_empty() && day_keys.is_empty() {
         return Ok(());
     }
+    let upper_meetings: HashSet<String> = meeting_ids.iter().map(|id| id.to_uppercase()).collect();
     let path = root.join("projects").join("summaries.json");
     let stored: Vec<ProjectSummary> = read_json(&path)?.unwrap_or_default();
     let mut all: Vec<ProjectSummary> = stored.into_iter().map(summary_from_disk).collect();
     let before = all.len();
     all.retain(|summary| {
         summary
-            .source_day_keys
+            .meeting_ids
             .iter()
-            .all(|key| !day_keys.contains(key))
+            .all(|id| !upper_meetings.contains(&id.to_uppercase()))
+            && summary
+                .source_day_keys
+                .iter()
+                .all(|key| !day_keys.contains(key))
     });
     if all.len() == before {
         return Ok(());
@@ -2419,6 +2508,7 @@ mod tests {
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
             source_day_keys: Vec::new(),
+            evidence_sources: vec![ProjectSourceKind::Meeting, ProjectSourceKind::Agent],
             evidence_fingerprint: "abc".into(),
             generated_at: crate::time::parse_iso("2026-10-18T09:00:00Z").unwrap(),
             engine_name: "Qwen3.5 4B".into(),
@@ -2439,6 +2529,10 @@ mod tests {
             "untracked notes would break the macOS decoder"
         );
         assert_eq!(entries[0]["projectID"], crate::ids::uuid_upper(&id));
+        assert_eq!(
+            entries[0]["evidenceSources"],
+            serde_json::json!(["meeting", "agent"])
+        );
         let date = entries[0]["points"][0]["meetingDate"].as_str().unwrap();
         assert!(crate::time::parse_iso(date).is_some(), "{date}");
 
@@ -2599,6 +2693,7 @@ mod tests {
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
             source_day_keys: days,
+            evidence_sources: Vec::new(),
             evidence_fingerprint: "fp".into(),
             generated_at: Utc::now(),
             engine_name: "Test".into(),
@@ -2620,5 +2715,158 @@ mod tests {
             remaining[0].project_id,
             format!("tracked:{}", crate::ids::uuid_upper(&second_id))
         );
+    }
+
+    #[test]
+    fn update_project_curation_serializes_concurrent_edits_without_clobbering() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let library = Library::open(crate::LibraryPaths::new(&root)).unwrap();
+        let atlas = Uuid::new_v4();
+        let beta = Uuid::new_v4();
+        let curation = ProjectCuration {
+            version: 1,
+            tracked: vec![
+                TrackedProject {
+                    id: atlas,
+                    name: "Atlas".into(),
+                    other_names: Vec::new(),
+                    created_at: Utc::now(),
+                },
+                TrackedProject {
+                    id: beta,
+                    name: "Beta".into(),
+                    other_names: Vec::new(),
+                    created_at: Utc::now(),
+                },
+            ],
+            hidden_names: Vec::new(),
+            assignments: Vec::new(),
+            rules: Vec::new(),
+        };
+        library.save_project_curation(&curation).unwrap();
+
+        let base = crate::time::parse_iso("2026-05-27T09:00:00Z").unwrap();
+        let root_a = root.clone();
+        let root_b = root.clone();
+        let handle_a = std::thread::spawn(move || {
+            let lib = Library::open(crate::LibraryPaths::new(&root_a)).unwrap();
+            lib.update_project_curation(|c| {
+                c.assign_work(
+                    "2026-05-27",
+                    base,
+                    base + chrono::Duration::minutes(30),
+                    Some(atlas),
+                )
+            })
+            .unwrap()
+        });
+        let handle_b = std::thread::spawn(move || {
+            let lib = Library::open(crate::LibraryPaths::new(&root_b)).unwrap();
+            lib.update_project_curation(|c| {
+                c.assign_work(
+                    "2026-05-27",
+                    base + chrono::Duration::minutes(30),
+                    base + chrono::Duration::minutes(60),
+                    Some(beta),
+                )
+            })
+            .unwrap()
+        });
+        assert!(handle_a.join().unwrap());
+        assert!(handle_b.join().unwrap());
+
+        let final_curation = library.project_curation().unwrap();
+        assert_eq!(final_curation.assignments.len(), 2);
+        assert!(
+            final_curation
+                .assignments
+                .iter()
+                .any(|a| a.project_id == Some(atlas))
+        );
+        assert!(
+            final_curation
+                .assignments
+                .iter()
+                .any(|a| a.project_id == Some(beta))
+        );
+    }
+
+    #[test]
+    fn save_project_summary_if_unrevoked_discards_stale_in_flight_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let atlas = Uuid::new_v4();
+        let curation = ProjectCuration {
+            version: 1,
+            tracked: vec![TrackedProject {
+                id: atlas,
+                name: "Atlas".into(),
+                other_names: Vec::new(),
+                created_at: Utc::now(),
+            }],
+            hidden_names: Vec::new(),
+            assignments: Vec::new(),
+            rules: Vec::new(),
+        };
+        library.save_project_curation(&curation).unwrap();
+
+        let at = crate::time::parse_iso("2026-10-15T12:00:00Z").unwrap();
+        let day_key = crate::time::local_day(at).format("%Y-%m-%d").to_string();
+        let started_revision = crate::evidence::current_revision(dir.path()).unwrap();
+
+        crate::evidence::with_screen_mutation(
+            dir.path(),
+            &[at],
+            crate::evidence::EvidenceChange::Removal,
+            || Ok(()),
+        )
+        .unwrap();
+
+        let stale = ProjectSummary {
+            project_id: format!("tracked:{}", crate::ids::uuid_upper(&atlas)),
+            overview: "Stale".into(),
+            points: Vec::new(),
+            open_questions: Vec::new(),
+            meeting_ids: Vec::new(),
+            source_day_keys: vec![day_key.clone()],
+            evidence_sources: vec![ProjectSourceKind::Timeline],
+            evidence_fingerprint: "fp1".into(),
+            generated_at: Utc::now(),
+            engine_name: "Test".into(),
+            location: "on this PC".into(),
+        };
+        assert!(
+            !library
+                .save_project_summary_if_unrevoked(stale.clone(), started_revision)
+                .unwrap()
+        );
+        assert!(library.project_summaries().unwrap().is_empty());
+
+        let post_revision = crate::evidence::current_revision(dir.path()).unwrap();
+        assert!(
+            library
+                .save_project_summary_if_unrevoked(stale, post_revision)
+                .unwrap()
+        );
+        assert_eq!(library.project_summaries().unwrap().len(), 1);
+
+        let meeting = library.create_meeting("Atlas sync", "Zoom", at).unwrap();
+        let meeting_only = ProjectSummary {
+            project_id: format!("tracked:{}", crate::ids::uuid_upper(&atlas)),
+            overview: "Meeting only".into(),
+            points: Vec::new(),
+            open_questions: Vec::new(),
+            meeting_ids: vec![crate::ids::uuid_upper(&meeting.id)],
+            source_day_keys: Vec::new(),
+            evidence_sources: vec![ProjectSourceKind::Meeting],
+            evidence_fingerprint: "fp2".into(),
+            generated_at: Utc::now(),
+            engine_name: "Test".into(),
+            location: "on this PC".into(),
+        };
+        library.save_project_summary(meeting_only).unwrap();
+        library.delete_meeting(&meeting).unwrap();
+        assert!(library.project_summaries().unwrap().is_empty());
     }
 }

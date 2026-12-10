@@ -486,17 +486,23 @@ impl TimelinePage {
         });
     }
 
-    fn save_project_curation(&mut self, curation: ProjectCuration, cx: &mut Context<Self>) {
+    fn mutate_project_curation(
+        &mut self,
+        mutate: impl FnOnce(&mut ProjectCuration) -> bool + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let library = self.data.read(cx).library.clone();
         let data = self.data.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { library.save_project_curation(&curation) })
+                .background_spawn(async move { library.update_project_curation(mutate) })
                 .await;
             match result {
-                Ok(()) => {
+                Ok(true) => {
                     data.update(cx, |data, cx| data.mark_library_changed(cx));
+                    let _ = this.update(cx, |this, cx| this.reload(cx));
                 }
+                Ok(false) => {}
                 Err(err) => {
                     data.update(cx, |data, cx| {
                         data.show_error(
@@ -507,9 +513,9 @@ impl TimelinePage {
                             cx,
                         )
                     });
+                    let _ = this.update(cx, |this, cx| this.reload(cx));
                 }
             }
-            let _ = this.update(cx, |this, cx| this.reload(cx));
         })
         .detach();
     }
@@ -521,13 +527,13 @@ impl TimelinePage {
         project_id: Option<Uuid>,
         cx: &mut Context<Self>,
     ) {
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let mut curation = model.curation.clone();
-        let day_key = self.day.format("%Y-%m-%d").to_string();
-        curation.assign_work(&day_key, start, end, project_id);
-        self.save_project_curation(curation, cx);
+        let day_key = lokalbot_core::time::local_day(start)
+            .format("%Y-%m-%d")
+            .to_string();
+        self.mutate_project_curation(
+            move |curation| curation.assign_work(&day_key, start, end, project_id),
+            cx,
+        );
     }
 
     pub(super) fn clear_session_assignment(
@@ -536,14 +542,13 @@ impl TimelinePage {
         end: DateTime<Utc>,
         cx: &mut Context<Self>,
     ) {
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let mut curation = model.curation.clone();
-        let day_key = self.day.format("%Y-%m-%d").to_string();
-        if curation.clear_work_assignment(&day_key, start, end) {
-            self.save_project_curation(curation, cx);
-        }
+        let day_key = lokalbot_core::time::local_day(start)
+            .format("%Y-%m-%d")
+            .to_string();
+        self.mutate_project_curation(
+            move |curation| curation.clear_work_assignment(&day_key, start, end),
+            cx,
+        );
     }
 
     pub(super) fn add_project_rule(
@@ -554,13 +559,10 @@ impl TimelinePage {
         project_id: Uuid,
         cx: &mut Context<Self>,
     ) {
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let mut curation = model.curation.clone();
-        if curation.add_rule(kind, &value, app.as_deref(), project_id) {
-            self.save_project_curation(curation, cx);
-        }
+        self.mutate_project_curation(
+            move |curation| curation.add_rule(kind, &value, app.as_deref(), project_id),
+            cx,
+        );
     }
 
     fn create_project_for_session(
@@ -574,27 +576,31 @@ impl TimelinePage {
         if cleaned.is_empty() {
             return;
         }
-        let Some(model) = self.model.as_ref() else {
-            return;
-        };
-        let mut curation = model.curation.clone();
-        let project_id = if let Some(existing) = curation.tracked_named(&cleaned) {
-            existing.id
-        } else {
-            let id = Uuid::new_v4();
-            let key = lokalbot_core::people::normalized(&cleaned);
-            curation.tracked.push(TrackedProject {
-                id,
-                name: cleaned,
-                other_names: Vec::new(),
-                created_at: lokalbot_core::time::now_seconds(),
-            });
-            curation.hidden_names.retain(|hidden| hidden != &key);
-            id
-        };
-        let day_key = self.day.format("%Y-%m-%d").to_string();
-        curation.assign_work(&day_key, start, end, Some(project_id));
-        self.save_project_curation(curation, cx);
+        let day_key = lokalbot_core::time::local_day(start)
+            .format("%Y-%m-%d")
+            .to_string();
+        self.mutate_project_curation(
+            move |curation| {
+                let mut changed = false;
+                let project_id = if let Some(existing) = curation.tracked_named(&cleaned) {
+                    existing.id
+                } else {
+                    let id = Uuid::new_v4();
+                    let key = lokalbot_core::people::normalized(&cleaned);
+                    curation.tracked.push(TrackedProject {
+                        id,
+                        name: cleaned,
+                        other_names: Vec::new(),
+                        created_at: lokalbot_core::time::now_seconds(),
+                    });
+                    curation.hidden_names.retain(|hidden| hidden != &key);
+                    changed = true;
+                    id
+                };
+                curation.assign_work(&day_key, start, end, Some(project_id)) || changed
+            },
+            cx,
+        );
     }
 
     pub(super) fn open_new_project_dialog(

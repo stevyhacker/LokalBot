@@ -462,10 +462,18 @@ enum ProjectStatusGenerator {
             if points.count == maximumPoints { break }
         }
         let questions: [String] = (reply.openQuestions ?? []).map(clean).filter { !$0.isEmpty }
+        var sources: [ProjectStatusSummary.Point.SourceKind] = []
+        if !evidence.meetings.isEmpty { sources.append(.meeting) }
+        if !evidence.reviewNotes.isEmpty { sources.append(.review) }
+        if !evidence.digests.isEmpty { sources.append(.digest) }
+        if !evidence.agentSessions.isEmpty { sources.append(.agent) }
+        if !evidence.workSessions.isEmpty { sources.append(.timeline) }
+        if !evidence.screenMoments.isEmpty { sources.append(.moment) }
         return ProjectStatusSummary(
             projectID: projectID, overview: overview, points: points,
             openQuestions: Array(questions.prefix(maximumQuestions)),
             meetingIDs: evidence.meetingIDs, sourceDayKeys: evidence.sourceDayKeys,
+            evidenceSources: sources,
             evidenceFingerprint: fingerprint(evidence),
             generatedAt: finishedAt(), engineName: engine.displayName, location: location)
     }

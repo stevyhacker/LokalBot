@@ -939,33 +939,54 @@ fn sustained_titles(session: &WorkSession, own: &[&ActivityBlock]) -> Vec<String
         .collect()
 }
 
+fn source_permitted(kind: ProjectSourceKind, classes: DataClasses) -> bool {
+    match kind {
+        ProjectSourceKind::Meeting => true,
+        ProjectSourceKind::Digest => classes.digests,
+        ProjectSourceKind::Agent => classes.timeline,
+        ProjectSourceKind::Timeline => classes.shares_window_titles(),
+        ProjectSourceKind::Review | ProjectSourceKind::Moment => false,
+    }
+}
+
 pub fn where_it_stands_for(summary: &ProjectSummary, classes: DataClasses) -> Option<String> {
+    let unlabelled_safe = if !summary.evidence_sources.is_empty() {
+        summary
+            .evidence_sources
+            .iter()
+            .copied()
+            .all(|kind| source_permitted(kind, classes))
+    } else {
+        !summary.points.iter().any(|point| {
+            let kind = point.resolved_source_kind();
+            kind != ProjectSourceKind::Review && !source_permitted(kind, classes)
+        })
+    };
     let mut parts: Vec<String> = Vec::new();
-    let overview = summary.overview.trim();
-    if !overview.is_empty() {
-        parts.push(overview.to_string());
+    if unlabelled_safe {
+        let overview = summary.overview.trim();
+        if !overview.is_empty() {
+            parts.push(overview.to_string());
+        }
     }
     let points: Vec<String> = summary
         .points
         .iter()
-        .filter(|point| match point.resolved_source_kind() {
-            ProjectSourceKind::Meeting => true,
-            ProjectSourceKind::Digest => classes.digests,
-            ProjectSourceKind::Agent | ProjectSourceKind::Timeline => classes.timeline,
-            ProjectSourceKind::Review | ProjectSourceKind::Moment => false,
-        })
+        .filter(|point| source_permitted(point.resolved_source_kind(), classes))
         .map(|point| format!("- {}", point.text))
         .collect();
     if !points.is_empty() {
         parts.push(points.join("\n"));
     }
-    let questions: Vec<String> = summary
-        .open_questions
-        .iter()
-        .map(|question| format!("- {question}"))
-        .collect();
-    if !questions.is_empty() {
-        parts.push(format!("**Open questions**\n{}", questions.join("\n")));
+    if unlabelled_safe {
+        let questions: Vec<String> = summary
+            .open_questions
+            .iter()
+            .map(|question| format!("- {question}"))
+            .collect();
+        if !questions.is_empty() {
+            parts.push(format!("**Open questions**\n{}", questions.join("\n")));
+        }
     }
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }

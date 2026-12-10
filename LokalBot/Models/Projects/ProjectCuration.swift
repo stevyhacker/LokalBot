@@ -195,6 +195,7 @@ struct ProjectStatusSummary: Codable, Equatable, Sendable {
         case openQuestions
         case meetingIDs
         case sourceDayKeys
+        case evidenceSources
         case evidenceFingerprint
         case generatedAt
         case engineName
@@ -207,6 +208,7 @@ struct ProjectStatusSummary: Codable, Equatable, Sendable {
     let openQuestions: [String]
     let meetingIDs: [UUID]
     let sourceDayKeys: [String]
+    let evidenceSources: [Point.SourceKind]
     let evidenceFingerprint: String
     let generatedAt: Date
     let engineName: String
@@ -219,6 +221,7 @@ struct ProjectStatusSummary: Codable, Equatable, Sendable {
         openQuestions: [String],
         meetingIDs: [UUID],
         sourceDayKeys: [String] = [],
+        evidenceSources: [Point.SourceKind] = [],
         evidenceFingerprint: String,
         generatedAt: Date,
         engineName: String,
@@ -230,6 +233,7 @@ struct ProjectStatusSummary: Codable, Equatable, Sendable {
         self.openQuestions = openQuestions
         self.meetingIDs = meetingIDs
         self.sourceDayKeys = sourceDayKeys
+        self.evidenceSources = evidenceSources
         self.evidenceFingerprint = evidenceFingerprint
         self.generatedAt = generatedAt
         self.engineName = engineName
@@ -244,6 +248,7 @@ struct ProjectStatusSummary: Codable, Equatable, Sendable {
         openQuestions = try container.decode([String].self, forKey: .openQuestions)
         meetingIDs = try container.decode([UUID].self, forKey: .meetingIDs)
         sourceDayKeys = try container.decodeIfPresent([String].self, forKey: .sourceDayKeys) ?? []
+        evidenceSources = try container.decodeIfPresent([Point.SourceKind].self, forKey: .evidenceSources) ?? []
         evidenceFingerprint = try container.decode(String.self, forKey: .evidenceFingerprint)
         generatedAt = try container.decode(Date.self, forKey: .generatedAt)
         engineName = try container.decode(String.self, forKey: .engineName)
@@ -259,6 +264,9 @@ struct ProjectStatusSummary: Codable, Equatable, Sendable {
         try container.encode(meetingIDs, forKey: .meetingIDs)
         if !sourceDayKeys.isEmpty {
             try container.encode(sourceDayKeys, forKey: .sourceDayKeys)
+        }
+        if !evidenceSources.isEmpty {
+            try container.encode(evidenceSources, forKey: .evidenceSources)
         }
         try container.encode(evidenceFingerprint, forKey: .evidenceFingerprint)
         try container.encode(generatedAt, forKey: .generatedAt)

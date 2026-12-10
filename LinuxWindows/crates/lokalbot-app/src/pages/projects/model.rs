@@ -930,6 +930,7 @@ mod tests {
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
             source_day_keys: Vec::new(),
+            evidence_sources: Vec::new(),
             evidence_fingerprint: String::new(),
             generated_at: now() - Duration::hours(hours_ago),
             engine_name: "Qwen3.5 4B".into(),

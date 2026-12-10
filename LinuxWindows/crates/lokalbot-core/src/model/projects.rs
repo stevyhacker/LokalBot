@@ -171,8 +171,7 @@ impl ProjectCuration {
         {
             return false;
         }
-        self.assignments
-            .retain(|a| !(a.day_key == day_key && a.end > start && a.start < end));
+        carve_assignments(&mut self.assignments, day_key, start, end);
         self.assignments.push(WorkAssignment {
             id: Uuid::new_v4(),
             project_id,
@@ -190,10 +189,10 @@ impl ProjectCuration {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     ) -> bool {
-        let before = self.assignments.len();
-        self.assignments
-            .retain(|a| !(a.day_key == day_key && a.end > start && a.start < end));
-        self.assignments.len() != before
+        if end <= start {
+            return false;
+        }
+        carve_assignments(&mut self.assignments, day_key, start, end)
     }
 
     pub fn add_rule(
@@ -294,6 +293,45 @@ impl ProjectCuration {
     }
 }
 
+fn carve_assignments(
+    assignments: &mut Vec<WorkAssignment>,
+    day_key: &str,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> bool {
+    let mut changed = false;
+    let mut next = Vec::with_capacity(assignments.len());
+    for existing in assignments.drain(..) {
+        if existing.day_key != day_key || existing.end <= start || existing.start >= end {
+            next.push(existing);
+            continue;
+        }
+        changed = true;
+        if existing.start < start {
+            next.push(WorkAssignment {
+                id: Uuid::new_v4(),
+                project_id: existing.project_id,
+                day_key: existing.day_key.clone(),
+                start: existing.start,
+                end: start,
+                created_at: existing.created_at,
+            });
+        }
+        if existing.end > end {
+            next.push(WorkAssignment {
+                id: Uuid::new_v4(),
+                project_id: existing.project_id,
+                day_key: existing.day_key,
+                start: end,
+                end: existing.end,
+                created_at: existing.created_at,
+            });
+        }
+    }
+    *assignments = next;
+    changed
+}
+
 fn rule_match_key(kind: MatchRuleKind, value: &str, app: Option<&str>) -> String {
     let kind_name = match kind {
         MatchRuleKind::AgentProject => "agentProject",
@@ -344,6 +382,8 @@ pub struct ProjectSummary {
     pub meeting_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_day_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_sources: Vec<ProjectSourceKind>,
     #[serde(default)]
     pub evidence_fingerprint: String,
     #[serde(with = "iso_seconds")]
@@ -616,6 +656,61 @@ mod tests {
         assert_eq!(
             json,
             serde_json::from_str::<serde_json::Value>(mac).unwrap()
+        );
+    }
+
+    #[test]
+    fn assign_and_clear_work_split_overlapping_intervals() {
+        let atlas = Uuid::from_u128(1);
+        let beta = Uuid::from_u128(2);
+        let mut curation = ProjectCuration {
+            version: 1,
+            tracked: vec![tracked(1, "Atlas", &[]), tracked(2, "Beta", &[])],
+            hidden_names: Vec::new(),
+            assignments: Vec::new(),
+            rules: Vec::new(),
+        };
+        let base = crate::time::parse_iso("2026-05-27T09:00:00Z").unwrap();
+        let at = |mins: i64| base + chrono::Duration::minutes(mins);
+
+        assert!(curation.assign_work("2026-05-27", at(0), at(90), None));
+        assert!(curation.assign_work("2026-05-27", at(0), at(45), Some(atlas)));
+        curation.assignments.sort_by_key(|a| a.start);
+        assert_eq!(curation.assignments.len(), 2);
+        assert_eq!(curation.assignments[0].project_id, Some(atlas));
+        assert_eq!(
+            (curation.assignments[0].start, curation.assignments[0].end),
+            (at(0), at(45))
+        );
+        assert_eq!(curation.assignments[1].project_id, None);
+        assert_eq!(
+            (curation.assignments[1].start, curation.assignments[1].end),
+            (at(45), at(90))
+        );
+
+        assert!(curation.assign_work("2026-05-27", at(15), at(30), Some(beta)));
+        curation.assignments.sort_by_key(|a| a.start);
+        assert_eq!(
+            curation
+                .assignments
+                .iter()
+                .map(|a| (a.project_id, a.start, a.end))
+                .collect::<Vec<_>>(),
+            vec![
+                (Some(atlas), at(0), at(15)),
+                (Some(beta), at(15), at(30)),
+                (Some(atlas), at(30), at(45)),
+                (None, at(45), at(90)),
+            ]
+        );
+
+        assert!(curation.clear_work_assignment("2026-05-27", at(45), at(60)));
+        curation.assignments.sort_by_key(|a| a.start);
+        assert_eq!(curation.assignments.len(), 4);
+        assert_eq!(curation.assignments[3].project_id, None);
+        assert_eq!(
+            (curation.assignments[3].start, curation.assignments[3].end),
+            (at(60), at(90))
         );
     }
 }

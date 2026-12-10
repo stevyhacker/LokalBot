@@ -2488,12 +2488,13 @@ final class AppState: ObservableObject {
         defer { primaryEvidenceDidChange(on: days) }
         purgeDigestSegmentAnswers(for: days)
         let result = try dreamStore.withScreenEvidenceMutation(on: days) {
-            if change == .removal { try dayDigest.retractGeneratedJournals(for: days) }
+            if change == .removal {
+                try dayDigest.retractGeneratedJournals(for: days)
+                let calendar = Calendar.current
+                try projectStore.withdrawSummariesOrThrow(
+                    citingDays: Set(days.map { DreamDay.key(for: $0, calendar: calendar) }))
+            }
             return try mutation()
-        }
-        if change == .removal {
-            let calendar = Calendar.current
-            projectStore.withdrawSummaries(citingDays: Set(days.map { DreamDay.key(for: $0, calendar: calendar) }))
         }
         return result
     }
@@ -2511,16 +2512,21 @@ final class AppState: ObservableObject {
         companionHost?.evidenceChanged(days: days, meetingIDs: [])
     }
 
-    private func withPrimaryEvidenceChange<T>(for meetings: [Meeting], _ change: EvidenceChange,
-                                              _ mutation: () throws -> T) throws -> T {
+    func withPrimaryEvidenceChange<T>(for meetings: [Meeting], _ change: EvidenceChange,
+                                      _ mutation: () throws -> T) throws -> T {
         if settings.cotypingUseMeetingMemory || settings.cotypingUseScreenMemory { cotyping.invalidateMemoryContext() }
         defer { primaryEvidenceDidChange(for: meetings) }
         purgeDigestSegmentAnswers(for: meetings.map(\.startedAt))
         let result = try dreamStore.withMeetingEvidenceMutation(for: meetings) {
-            if change == .removal { try dayDigest.retractGeneratedJournals(for: meetings.map(\.startedAt)) }
+            if change == .removal {
+                try dayDigest.retractGeneratedJournals(for: meetings.map(\.startedAt))
+                let calendar = Calendar.current
+                try projectStore.withdrawSummariesOrThrow(
+                    citing: Set(meetings.map(\.id)),
+                    citingDays: Set(meetings.map { DreamDay.key(for: $0.startedAt, calendar: calendar) }))
+            }
             return try mutation()
         }
-        if change == .removal { projectStore.withdrawSummaries(citing: Set(meetings.map(\.id))) }
         return result
     }
 

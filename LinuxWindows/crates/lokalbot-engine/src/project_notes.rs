@@ -125,6 +125,8 @@ impl ProjectNotes {
         let think = shared
             .think(&settings)?
             .with_priority(priority, "project summary");
+        let started_revision =
+            lokalbot_core::evidence::current_revision(shared.library.paths().root());
         let project = shared
             .library
             .projects()?
@@ -135,15 +137,17 @@ impl ProjectNotes {
         if automatic && !allows_automatic_main_inference(&shared.settings()) {
             return Ok(());
         }
-        if !shared
-            .library
-            .projects()?
-            .iter()
-            .any(|p| p.id == project_id)
-        {
-            return Ok(());
+        let saved = match started_revision {
+            Some(revision) => shared
+                .library
+                .save_project_summary_if_unrevoked(summary.clone(), revision)?,
+            None => false,
+        };
+        if !saved {
+            self.attempts
+                .lock()
+                .remove(&attempt_key(&project.id, &summary.evidence_fingerprint));
         }
-        shared.library.save_project_summary(summary)?;
         Ok(())
     }
 
@@ -207,6 +211,7 @@ mod tests {
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
             source_day_keys: Vec::new(),
+            evidence_sources: Vec::new(),
             evidence_fingerprint: fingerprint.into(),
             generated_at: Utc::now(),
             engine_name: "test".into(),

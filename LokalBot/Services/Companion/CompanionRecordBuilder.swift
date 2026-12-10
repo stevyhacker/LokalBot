@@ -468,26 +468,48 @@ struct CompanionRecordBuilder {
             .map(\.item)
     }
 
+    private static func sourcePermitted(
+        _ kind: ProjectStatusSummary.Point.SourceKind,
+        classes: CompanionSharing.DataClasses
+    ) -> Bool {
+        switch kind {
+        case .meeting:
+            true
+        case .digest:
+            classes.digests
+        case .agent:
+            classes.timeline
+        case .timeline:
+            classes.sharesWindowTitles
+        case .review, .moment:
+            false
+        }
+    }
+
     static func whereItStands(_ summary: ProjectStatusSummary,
                               classes: CompanionSharing.DataClasses = .all) -> String? {
-        var parts: [String] = []
-        let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !overview.isEmpty { parts.append(overview) }
-        let points = summary.points.filter { point in
-            switch point.resolvedSourceKind {
-            case .meeting:
-                true
-            case .digest:
-                classes.digests
-            case .agent, .timeline:
-                classes.timeline
-            case .review, .moment:
-                false
+        let unlabelledSafe: Bool
+        if !summary.evidenceSources.isEmpty {
+            unlabelledSafe = summary.evidenceSources.allSatisfy { sourcePermitted($0, classes: classes) }
+        } else {
+            unlabelledSafe = !summary.points.contains { point in
+                let kind = point.resolvedSourceKind
+                return kind != .review && !sourcePermitted(kind, classes: classes)
             }
-        }.map { "- \($0.text)" }
+        }
+        var parts: [String] = []
+        if unlabelledSafe {
+            let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !overview.isEmpty { parts.append(overview) }
+        }
+        let points = summary.points
+            .filter { sourcePermitted($0.resolvedSourceKind, classes: classes) }
+            .map { "- \($0.text)" }
         if !points.isEmpty { parts.append(points.joined(separator: "\n")) }
-        let questions = summary.openQuestions.map { "- \($0)" }
-        if !questions.isEmpty { parts.append("**Open questions**\n" + questions.joined(separator: "\n")) }
+        if unlabelledSafe {
+            let questions = summary.openQuestions.map { "- \($0)" }
+            if !questions.isEmpty { parts.append("**Open questions**\n" + questions.joined(separator: "\n")) }
+        }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 }

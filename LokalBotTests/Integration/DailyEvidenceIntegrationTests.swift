@@ -123,6 +123,52 @@ final class DailyEvidenceIntegrationTests: XCTestCase {
                        "deleting the sources still withdraws their generated digest")
     }
 
+    func testDeletingAMeetingWithdrawsProjectSummaryCitingThatDaysDigest() async throws {
+        let root = try temporaryRoot()
+        let previousRoot = ProcessInfo.processInfo.environment["LOKALBOT_STORAGE_ROOT"]
+        setenv("LOKALBOT_STORAGE_ROOT", root.path, 1)
+        defer {
+            if let previousRoot { setenv("LOKALBOT_STORAGE_ROOT", previousRoot, 1) } else { unsetenv("LOKALBOT_STORAGE_ROOT") }
+        }
+        let app = AppState()
+        let day = Date()
+        let dayKey = DreamDay.key(for: day, calendar: .current)
+        let projectID = try XCTUnwrap(app.projectStore.track(name: "Atlas"))
+        var profile = ProjectProfile(
+            id: "tracked:" + projectID.uuidString, name: "Atlas", kind: .tracked(projectID), otherNames: [],
+            meetings: [], myActions: [], othersActions: [], olderOthersActions: [], decisions: [], reviewNotes: [],
+            days: [], windows: [], people: [], lastActive: nil)
+        profile.digestEntries = [
+            .init(id: "d1", dayKey: dayKey, date: day, kind: .highlight,
+                  title: nil, text: "Atlas shipped.", status: nil, timeRange: nil),
+        ]
+
+        struct DigestSummaryEngine: TextEngine {
+            var displayName: String { "Stub" }
+            func generate(system: String, prompt: String, context: [String]) async throws -> String {
+                #"{"overview": "Atlas shipped.", "points": [{"text": "Atlas shipped.", "source": "D1"}], "open_questions": []}"#
+            }
+        }
+
+        await app.projectStore.writeSummary(for: profile, automatic: false, location: "this Mac") {
+            DigestSummaryEngine()
+        }
+        XCTAssertNotNil(app.projectStore.summaries[projectID])
+        XCTAssertEqual(app.projectStore.summaries[projectID]?.sourceDayKeys, [dayKey])
+        XCTAssertEqual(app.projectStore.summaries[projectID]?.meetingIDs, [])
+
+        let meeting = Meeting(
+            id: UUID(),
+            title: "Standup",
+            appName: "Meet",
+            startedAt: day,
+            endedAt: day.addingTimeInterval(60),
+            relativePath: "meetings/standup")
+        try app.withPrimaryEvidenceChange(for: [meeting], .removal) {}
+
+        XCTAssertNil(app.projectStore.summaries[projectID])
+    }
+
     func testCompletingActionItemPreservesYesterdayDreamReportAndPastDayDigest() throws {
         let root = try temporaryRoot()
         let previousRoot = ProcessInfo.processInfo.environment["LOKALBOT_STORAGE_ROOT"]

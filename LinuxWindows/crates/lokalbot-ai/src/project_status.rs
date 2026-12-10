@@ -698,6 +698,25 @@ pub fn generate_from(
         .filter(|q| !q.is_empty())
         .take(MAXIMUM_QUESTIONS)
         .collect();
+    let mut evidence_sources = Vec::new();
+    if !evidence.meetings.is_empty() {
+        evidence_sources.push(ProjectSourceKind::Meeting);
+    }
+    if !evidence.review_notes.is_empty() {
+        evidence_sources.push(ProjectSourceKind::Review);
+    }
+    if !evidence.digests.is_empty() {
+        evidence_sources.push(ProjectSourceKind::Digest);
+    }
+    if !evidence.agent_sessions.is_empty() {
+        evidence_sources.push(ProjectSourceKind::Agent);
+    }
+    if !evidence.work_sessions.is_empty() {
+        evidence_sources.push(ProjectSourceKind::Timeline);
+    }
+    if !evidence.screen_moments.is_empty() {
+        evidence_sources.push(ProjectSourceKind::Moment);
+    }
     Ok(ProjectSummary {
         project_id: project_id.to_string(),
         overview,
@@ -705,6 +724,7 @@ pub fn generate_from(
         open_questions,
         meeting_ids: evidence.meeting_ids().iter().map(ids::uuid_upper).collect(),
         source_day_keys: evidence.source_day_keys(),
+        evidence_sources,
         evidence_fingerprint: fingerprint(evidence),
         generated_at: now,
         engine_name: think.model_label(),

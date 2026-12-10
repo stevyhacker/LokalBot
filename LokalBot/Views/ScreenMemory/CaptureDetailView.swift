@@ -866,7 +866,7 @@ struct TimelineSessionProjectMenuItems: View {
     let attribution: TimelineProjectAttribution
     var onCreateProject: (() -> Void)?
 
-    private var dayKey: String { ProjectLinks.dayKey(day, calendar: .current) }
+    private var dayKey: String { ProjectLinks.dayKey(session.start, calendar: .current) }
 
     private var trackedProjects: [ProjectCuration.TrackedProject] {
         app.projectStore.curation.tracked.sorted {
@@ -998,7 +998,7 @@ private struct TimelineNewProjectSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Track and assign") {
-                    let dayKey = ProjectLinks.dayKey(day, calendar: .current)
+                    let dayKey = ProjectLinks.dayKey(session.start, calendar: .current)
                     if let id = app.projectStore.track(name: trimmedName) {
                         app.projectStore.assignWork(
                             dayKey: dayKey, start: session.start, end: session.end, to: id)
