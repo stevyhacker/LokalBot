@@ -31,6 +31,8 @@ pub fn needs(settings: &Settings) -> Vec<String> {
         ids.push(settings.built_in_model_id.clone());
         ids.push(RUNTIME_ID.to_string());
     }
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
     ids
 }
 

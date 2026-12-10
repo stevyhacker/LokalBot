@@ -380,7 +380,7 @@ impl DownloadProgress {
         if self.total_bytes == 0 {
             0.0
         } else {
-            self.done_bytes as f32 / self.total_bytes as f32
+            (self.done_bytes as f64 / self.total_bytes as f64) as f32
         }
     }
 }

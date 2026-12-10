@@ -327,6 +327,7 @@ impl TodayPage {
             .items
             .iter()
             .map(|item| match item.role {
+                DefaultModelUpgradeRole::Transcribe => lokalbot_i18n::tr("Transcribe"),
                 DefaultModelUpgradeRole::Think => lokalbot_i18n::tr("Think"),
                 DefaultModelUpgradeRole::Autocomplete => lokalbot_i18n::tr("Autocomplete"),
             })

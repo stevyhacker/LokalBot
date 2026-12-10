@@ -87,6 +87,7 @@ fn role_title(role: Role) -> &'static str {
         Role::Embedder => "Embeddings",
         Role::Autocomplete => "Autocomplete",
         Role::MediaEmbedder => "Files and screen pictures",
+        Role::QwenAsr => "Transcribe",
     }
 }
 
@@ -109,8 +110,14 @@ impl ResourceSampler {
             let label = status
                 .model_id
                 .as_deref()
-                .and_then(lokalbot_ai::catalog::entry)
-                .map(|entry| entry.display_name.to_string())
+                .and_then(|id| {
+                    lokalbot_ai::catalog::entry(id)
+                        .map(|entry| entry.display_name.to_string())
+                        .or_else(|| {
+                            lokalbot_speech::models::find(id)
+                                .map(|model| model.display_name.to_string())
+                        })
+                })
                 .or(status.model_id.clone())
                 .unwrap_or_default();
             models.push(LoadedModel {

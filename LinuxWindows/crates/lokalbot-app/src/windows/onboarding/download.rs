@@ -167,11 +167,14 @@ impl Plan {
         };
 
         let built_in_think = settings.summarizer_backend == SummarizerBackend::BuiltIn;
+        let mut transcribe_ids = speech_needs(settings);
+        let transcribe_needs_runtime = transcribe_ids.iter().any(|id| id == RUNTIME_ID);
+        transcribe_ids.retain(|id| id != RUNTIME_ID);
         let mut roles: Vec<(Role, String, Vec<String>)> = vec![
             (
                 Role::Transcribe,
                 model_name(&settings.transcription_model),
-                speech_needs(settings),
+                transcribe_ids,
             ),
             (
                 Role::Think,
@@ -215,12 +218,24 @@ impl Plan {
         if autocomplete_chosen {
             selected.push(Role::Autocomplete);
         }
-        if let Some((_, _, ids)) = roles.iter_mut().find(|(role, _, ids)| {
-            !ids.is_empty()
-                && selected.contains(role)
-                && matches!(role, Role::Think | Role::Search | Role::Autocomplete)
-        }) {
-            ids.push(RUNTIME_ID.to_string());
+        let runtime_target = roles
+            .iter()
+            .position(|(role, _, ids)| {
+                !ids.is_empty()
+                    && selected.contains(role)
+                    && matches!(role, Role::Think | Role::Search | Role::Autocomplete)
+            })
+            .or_else(|| {
+                transcribe_needs_runtime
+                    .then(|| {
+                        roles
+                            .iter()
+                            .position(|(role, _, ids)| !ids.is_empty() && *role == Role::Transcribe)
+                    })
+                    .flatten()
+            });
+        if let Some(index) = runtime_target {
+            roles[index].2.push(RUNTIME_ID.to_string());
         }
         for (_, _, ids) in &roles {
             for id in ids {
@@ -274,8 +289,8 @@ impl Plan {
                     size
                 } else {
                     match input.downloads.get(id.as_str()) {
-                        Some(d) if d.error.is_none() => {
-                            size * f64::from(d.fraction().clamp(0.0, 1.0))
+                        Some(d) if d.error.is_none() && d.total_bytes > 0 => {
+                            size * (d.done_bytes as f64 / d.total_bytes as f64).clamp(0.0, 1.0)
                         }
                         _ => 0.0,
                     }
@@ -1375,12 +1390,29 @@ mod tests {
             semantic_search_enabled: false,
             ..Settings::default()
         };
-        let plan = plan(&settings, &[], &HashMap::new(), false, false, None);
-        let think = plan.models.iter().find(|m| m.role == Role::Think).unwrap();
+        let qwen_plan = plan(&settings, &[], &HashMap::new(), false, false, None);
+        let think = qwen_plan
+            .models
+            .iter()
+            .find(|m| m.role == Role::Think)
+            .unwrap();
         assert_eq!(think.state, ModelState::Elsewhere);
-        assert!(!plan.models.iter().any(|m| m.role == Role::Search));
+        assert!(!qwen_plan.models.iter().any(|m| m.role == Role::Search));
+        let transcribe = qwen_plan
+            .models
+            .iter()
+            .find(|m| m.role == Role::Transcribe)
+            .unwrap();
+        assert!(transcribe.ids.contains(&RUNTIME_ID.to_string()));
+        assert!(!think.ids.contains(&RUNTIME_ID.to_string()));
+
+        let onnx_settings = Settings {
+            transcription_model: "parakeet-v3".into(),
+            ..settings
+        };
+        let onnx_plan = plan(&onnx_settings, &[], &HashMap::new(), false, false, None);
         assert!(
-            !plan
+            !onnx_plan
                 .models
                 .iter()
                 .any(|m| m.ids.contains(&RUNTIME_ID.to_string()))
@@ -1466,14 +1498,24 @@ mod tests {
         assert!(!meeting.contains(&autocomplete));
         assert!(!meeting.contains(&OCR_MODEL_ID.to_string()));
 
-        let remote = Settings {
+        let remote_qwen = Settings {
             summarizer_backend: SummarizerBackend::Ollama,
             semantic_search_enabled: false,
+            ..settings.clone()
+        };
+        let remote_qwen = setup_downloads(&remote_qwen, None, true);
+        assert!(remote_qwen.meeting.contains(&RUNTIME_ID.to_string()));
+        assert_eq!(remote_qwen.extra, std::slice::from_ref(&autocomplete));
+
+        let remote_onnx = Settings {
+            summarizer_backend: SummarizerBackend::Ollama,
+            semantic_search_enabled: false,
+            transcription_model: "parakeet-v3".into(),
             ..settings
         };
-        let remote = setup_downloads(&remote, None, true);
-        assert!(!remote.meeting.contains(&RUNTIME_ID.to_string()));
-        assert_eq!(remote.extra, [autocomplete, RUNTIME_ID.to_string()]);
+        let remote_onnx = setup_downloads(&remote_onnx, None, true);
+        assert!(!remote_onnx.meeting.contains(&RUNTIME_ID.to_string()));
+        assert_eq!(remote_onnx.extra, [autocomplete, RUNTIME_ID.to_string()]);
     }
 
     #[test]

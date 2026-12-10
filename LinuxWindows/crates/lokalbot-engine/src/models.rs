@@ -69,10 +69,13 @@ impl Models {
 
     fn transcription_ids(settings: &lokalbot_core::Settings) -> Vec<String> {
         if lokalbot_speech::models::is_remote(&settings.transcription_model) {
-            Vec::new()
-        } else {
-            vec![settings.transcription_model.clone()]
+            return Vec::new();
         }
+        let mut ids = vec![settings.transcription_model.clone()];
+        if lokalbot_speech::models::requires_llama_runtime(&settings.transcription_model) {
+            ids.push(RUNTIME_ID.to_string());
+        }
+        ids
     }
 
     pub fn transcription_server_blocked(&self) -> bool {
@@ -91,6 +94,8 @@ impl Models {
         if summarize {
             ids.extend(self.think_requirements());
         }
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(id.clone()));
         ids
     }
 
@@ -415,21 +420,28 @@ impl Models {
                 lokalbot_ai::catalog::download_model(&paths, entry, cancel, &mut progress)
             }
             ModelRef::Speech(model) => {
-                let info = lokalbot_speech::models::download_info(model);
-                let spec = lokalbot_ai::download::DownloadSpec {
-                    url: info.url,
-                    sha256: info.sha256,
-                    size: info.size,
-                    dest: lokalbot_speech::models::download_dest(&paths, model),
-                };
-                if let Some(parent) = spec.dest.parent() {
-                    std::fs::create_dir_all(parent)?;
+                let items = lokalbot_speech::models::downloads(&paths, model);
+                let specs: Vec<lokalbot_ai::download::DownloadSpec> = items
+                    .iter()
+                    .map(|item| lokalbot_ai::download::DownloadSpec {
+                        url: item.url.clone(),
+                        sha256: item.sha256.clone(),
+                        size: item.size,
+                        dest: item.dest.clone(),
+                    })
+                    .collect();
+                for spec in &specs {
+                    if let Some(parent) = spec.dest.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
                 }
-                lokalbot_ai::download::download(&spec, cancel, &mut progress)?;
-                if info.archive {
-                    let target = lokalbot_speech::models::model_dir(&paths, model);
-                    lokalbot_ai::download::extract_archive(&spec.dest, &target)?;
-                    let _ = std::fs::remove_file(&spec.dest);
+                lokalbot_ai::download::download_all(&specs, cancel, &mut progress)?;
+                for item in &items {
+                    if item.archive {
+                        let target = lokalbot_speech::models::model_dir(&paths, model);
+                        lokalbot_ai::download::extract_archive(&item.dest, &target)?;
+                        let _ = std::fs::remove_file(&item.dest);
+                    }
                 }
                 lokalbot_speech::models::finish_install(&paths, model)
             }

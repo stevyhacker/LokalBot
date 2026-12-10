@@ -58,6 +58,7 @@ pub use companion::{
     CompanionStatus, PairingRequest,
 };
 pub use events::*;
+pub use models::RUNTIME_ID;
 pub use recording::recover_unfinished_recordings;
 pub use resources::{GenerationMetric, LoadedModel, ResourceSampler, ResourceSnapshot};
 pub use selection::{SelectionPhase, SelectionView};

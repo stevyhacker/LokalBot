@@ -1039,7 +1039,7 @@ mod tests {
                 ("modelDownloadSource", _) => json!("huggingFace"),
                 ("companionHistory", _) => json!(30),
                 ("summarizerBackend", _) => json!("Built-in (no setup)"),
-                ("transcriptionModel", _) => json!("qwen3-asr-0.6b"),
+                ("transcriptionModel", _) => json!("qwen3-asr-1.7b-lokalbot-v3"),
                 ("cotypingBackend", _) => json!("onDevice"),
                 ("dictationIntent", _) => json!("Transcribe"),
                 (_, SettingKind::Bool) => json!(false),

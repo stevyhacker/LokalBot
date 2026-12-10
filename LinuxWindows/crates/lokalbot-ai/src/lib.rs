@@ -27,6 +27,7 @@ pub mod plans;
 mod process;
 pub mod project_status;
 pub mod prompts;
+pub mod qwen_asr;
 mod reasoning_lookup;
 pub mod remote_gate;
 pub mod remote_transcription;

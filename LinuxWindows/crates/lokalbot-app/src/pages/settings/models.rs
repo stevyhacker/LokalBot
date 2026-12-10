@@ -23,8 +23,6 @@ use crate::ui::{self, Ico, settings_row};
 
 type ModelChoice = (SharedString, bool, ModelPatch, String);
 
-const DEFAULT_SPEECH_MODEL: &str = lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL;
-
 pub const RUNTIME_ID: &str = "llama-runtime";
 
 pub fn model_name(id: &str) -> String {
@@ -52,6 +50,9 @@ pub fn speech_needs(settings: &Settings) -> Vec<String> {
     let mut ids = Vec::new();
     if !lokalbot_speech::models::is_remote(&settings.transcription_model) {
         ids.push(settings.transcription_model.clone());
+        if lokalbot_speech::models::requires_llama_runtime(&settings.transcription_model) {
+            ids.push(RUNTIME_ID.to_string());
+        }
     }
     ids.extend(lokalbot_speech::models::supporting_ids(
         settings.multi_speaker_diarization,
@@ -73,7 +74,7 @@ pub fn model_bytes(id: &str, settings: &Settings) -> u64 {
         return lokalbot_ai::ocr::languages_size();
     }
     lokalbot_speech::models::find(id)
-        .map(|m| m.archive.size)
+        .map(lokalbot_speech::models::SpeechModel::size_bytes)
         .unwrap_or(0)
 }
 
@@ -98,6 +99,8 @@ pub fn models_in_use(settings: &Settings) -> Vec<String> {
         ids.push(lokalbot_ai::ocr::OCR_MODEL_ID.to_string());
         ids.push(lokalbot_ai::ocr::OCR_LANGUAGES_ID.to_string());
     }
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
     ids
 }
 
@@ -209,10 +212,8 @@ impl Preset {
             Preset::Balanced => 0,
             Preset::Lightweight => 1,
         };
-        (
-            DEFAULT_SPEECH_MODEL,
-            lokalbot_ai::catalog::PRESETS[index].think,
-        )
+        let preset = &lokalbot_ai::catalog::PRESETS[index];
+        (preset.transcribe, preset.think)
     }
 
     pub fn summary(self) -> String {
@@ -514,7 +515,7 @@ impl SettingsPage {
                     SharedString::from(format!(
                         "{} · {}",
                         m.display_name,
-                        size_label(m.archive.size)
+                        size_label(m.size_bytes())
                     )),
                     settings.transcription_model == m.id,
                     ModelPatch {

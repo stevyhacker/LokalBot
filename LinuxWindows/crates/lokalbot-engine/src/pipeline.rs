@@ -1049,6 +1049,7 @@ mod tests {
         let settings = lokalbot_core::Settings {
             auto_transcribe: false,
             auto_summarize: false,
+            transcription_model: "parakeet-v3".into(),
             ..Default::default()
         };
         let stages = Stages::default();

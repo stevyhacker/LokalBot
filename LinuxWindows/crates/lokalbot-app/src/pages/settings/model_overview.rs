@@ -464,6 +464,7 @@ impl SettingsPage {
             .items
             .iter()
             .map(|item| match item.role {
+                DefaultModelUpgradeRole::Transcribe => lokalbot_i18n::tr("Transcribe"),
                 DefaultModelUpgradeRole::Think => lokalbot_i18n::tr("Think"),
                 DefaultModelUpgradeRole::Autocomplete => lokalbot_i18n::tr("Autocomplete"),
             })
@@ -474,6 +475,7 @@ impl SettingsPage {
             .iter()
             .map(|item| {
                 let role = match item.role {
+                    DefaultModelUpgradeRole::Transcribe => lokalbot_i18n::tr("Transcribe"),
                     DefaultModelUpgradeRole::Think => lokalbot_i18n::tr("Think"),
                     DefaultModelUpgradeRole::Autocomplete => lokalbot_i18n::tr("Autocomplete"),
                 };
@@ -503,6 +505,7 @@ impl SettingsPage {
             lokalbot_i18n::tr("Switch defaults")
         };
         let patch = super::model_setup::ModelPatch {
+            transcription: offer.transcribe_target().map(str::to_string),
             backend: offer.think_target().map(|_| SummarizerBackend::BuiltIn),
             assistant_model_id: offer.think_target().map(str::to_string),
             autocomplete_model_id: offer.autocomplete_target().map(str::to_string),

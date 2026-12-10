@@ -135,7 +135,14 @@ mod tests {
             UkrainianSupport::for_model(REMOTE_MODEL_ID),
             UkrainianSupport::ServerDependent
         );
-        for model in ["qwen3-asr-0.6b", "sense-voice", "unknown"] {
+        for model in [
+            "qwen3-asr-1.7b-lokalbot-v3",
+            "qwen3-asr-0.6b-lokalbot-v1",
+            "qwen3-asr-1.7b",
+            "qwen3-asr-0.6b",
+            "sense-voice",
+            "unknown",
+        ] {
             assert_eq!(
                 UkrainianSupport::for_model(model),
                 UkrainianSupport::Unsupported,
@@ -146,6 +153,11 @@ mod tests {
 
     #[test]
     fn the_picker_disables_and_explains() {
+        assert!(!is_language_selectable("qwen3-asr-1.7b-lokalbot-v3", "uk"));
+        assert!(is_language_selectable("qwen3-asr-1.7b-lokalbot-v3", "sr"));
+        assert!(!is_language_selectable("qwen3-asr-1.7b", "uk"));
+        assert!(is_language_selectable("qwen3-asr-1.7b", "de"));
+        assert!(!is_language_selectable("qwen3-asr-0.6b-lokalbot-v1", "uk"));
         assert!(!is_language_selectable("qwen3-asr-0.6b", "uk"));
         assert!(is_language_selectable("qwen3-asr-0.6b", "de"));
         assert!(is_language_selectable("whisper-large-v3-turbo", "uk"));
