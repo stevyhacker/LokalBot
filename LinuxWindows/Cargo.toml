@@ -23,6 +23,11 @@ lokalbot-agent = { path = "crates/lokalbot-agent" }
 lokalbot-i18n = { path = "crates/lokalbot-i18n" }
 lokalbot-update = { path = "crates/lokalbot-update", default-features = false }
 lokalbot-sync = { path = "crates/lokalbot-sync" }
+lokalbot-infer-proto = { path = "crates/lokalbot-infer-proto" }
+lokalbot-infer-core = { path = "crates/lokalbot-infer-core" }
+lokalbot-infer-ggml = { path = "crates/lokalbot-infer-ggml" }
+lokalbot-infer-ipc = { path = "crates/lokalbot-infer-ipc" }
+lokalbot-infer-ffi = { path = "crates/lokalbot-infer-ffi" }
 
 # UI. GPUI Kit pins the exact GPUI snapshot it was released against; see
 # docs/dependency-provenance.md before changing either version.
@@ -48,6 +53,8 @@ regex = "1"
 memchr = "2"
 unicode-normalization = "0.1"
 tempfile = "3"
+llguidance = { version = "1.9.1", default-features = false, features = ["lark", "referencing", "ahash"] }
+toktrie = "1.9.1"
 
 # Companion sync (lokalbot-sync): Noise sessions and the UniFFI bindings the
 # Mac, iOS and Android apps call. Snow uses only the X25519, ChaChaPoly and

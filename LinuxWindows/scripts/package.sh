@@ -14,14 +14,14 @@ vc_redist_dir() {
   ls -d "$vs/VC/Redist/MSVC/$version/x64/Microsoft.VC"*.CRT | sort -V | tail -1
 }
 
-cargo build --release --locked -p lokalbot-app -p lokalbot-cli
+cargo build --release --locked -p lokalbot-app -p lokalbot-cli -p lokalbot-inferd
 mkdir -p dist
 case "$(uname -s)" in
   Linux)
     NAME="LokalBot-$VERSION-linux-x86_64"
     STAGE="dist/$NAME"
     rm -rf "$STAGE" && mkdir -p "$STAGE/icons"
-    cp "$TARGET/release/lokalbot" "$TARGET/release/lokalbot-cli" "$STAGE/"
+    cp "$TARGET/release/lokalbot" "$TARGET/release/lokalbot-cli" "$TARGET/release/lokalbot-inferd" "$STAGE/"
     cp packaging/linux/com.lokalbot.LokalBot.desktop packaging/linux/com.lokalbot.LokalBot.xml \
       packaging/linux/com.lokalbot.LokalBot.InputMethod.desktop packaging/linux/install.sh "$STAGE/"
     cp packaging/icons/lokalbot-*.png "$STAGE/icons/"
@@ -35,7 +35,7 @@ case "$(uname -s)" in
     NAME="LokalBot-$VERSION-windows-x86_64"
     STAGE="dist/$NAME"
     rm -rf "$STAGE" && mkdir -p "$STAGE"
-    cp "$TARGET/release/lokalbot.exe" "$TARGET/release/lokalbot-cli.exe" "$STAGE/"
+    cp "$TARGET/release/lokalbot.exe" "$TARGET/release/lokalbot-cli.exe" "$TARGET/release/lokalbot-inferd.exe" "$STAGE/"
     CRT=${VC_REDIST_DIR:-$(vc_redist_dir)}
     mkdir -p "$STAGE/vc-runtime"
     for dll in msvcp140.dll vcruntime140.dll vcruntime140_1.dll; do

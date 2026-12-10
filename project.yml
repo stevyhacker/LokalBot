@@ -54,6 +54,8 @@ packages:
   # `xcodegen generate` and the first build (DEVELOPMENT.md, every workflow).
   LokalBotSync:
     path: Vendor/lokalbot-sync
+  LokalBotInferFFI:
+    path: Vendor/lokalbot-infer
   # Reads Codex's compressed session logs (`*.jsonl.zst`) for the timeline.
   # macOS ships no zstd decoder: the system libarchive hands zstd to an
   # external `zstd` program.
@@ -131,6 +133,11 @@ targetTemplates:
           copyFiles:
             destination: resources
             subpath: Legal
+      - path: Vendor/lokalbot-infer/bin/lokalbot-inferd
+        buildPhase:
+          copyFiles:
+            destination: wrapper
+            subpath: Contents/Helpers
     dependencies:
       - package: FluidAudio
       - package: WhisperKit
@@ -147,6 +154,8 @@ targetTemplates:
         product: DigUpKit
       - package: LokalBotSync
         product: LokalBotSync
+      - package: LokalBotInferFFI
+        product: LokalBotInferFFI
       - package: zstd
         product: libzstd
       # Embed the self-contained CLI into Contents/Helpers/ and code-sign it
@@ -170,6 +179,9 @@ targetTemplates:
       # Rebuilds the package when the crate changed since the last build.
       - name: Build lokalbot-sync
         script: "\"$PROJECT_DIR/Scripts/build/build-sync-xcframework.sh\""
+        basedOnDependencyAnalysis: false
+      - name: Build lokalbot-infer
+        script: "\"$PROJECT_DIR/Scripts/build/build-infer-xcframework.sh\""
         basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: Sign bundled native runtimes

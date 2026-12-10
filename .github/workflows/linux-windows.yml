@@ -241,7 +241,7 @@ jobs:
         run: dbus-run-session -- cargo test --locked -p lokalbot-platform --test live_dbus -- --ignored --test-threads=1
 
       - name: Build release
-        run: cargo build --release --locked -p lokalbot-app -p lokalbot-cli
+        run: cargo build --release --locked -p lokalbot-app -p lokalbot-cli -p lokalbot-inferd
 
       - name: Package
         run: scripts/package.sh
@@ -324,8 +324,8 @@ jobs:
         shell: pwsh
         run: |
           cargo build --release --locked --timings --no-default-features --features lokalbot-update/client `
-            -p lokalbot-app -p lokalbot-cli -p lokalbot-update -p lokalbot-engine -p lokalbot-platform `
-            --bin lokalbot --bin lokalbot-cli --bin lokalbot-update-feed `
+            -p lokalbot-app -p lokalbot-cli -p lokalbot-inferd -p lokalbot-update -p lokalbot-engine -p lokalbot-platform `
+            --bin lokalbot --bin lokalbot-cli --bin lokalbot-inferd --bin lokalbot-update-feed `
             --example autocomplete_probe --example screen_capture --example screen_text
 
       - name: Package

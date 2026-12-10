@@ -17,6 +17,8 @@ UI_PATTERNS = [
     "LokalBot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
     "Scripts/ci/**", "Scripts/build/**",
     "LinuxWindows/crates/lokalbot-sync/**", ".github/actions/lokalbot-sync/**",
+    "LinuxWindows/crates/lokalbot-infer-proto/**", "LinuxWindows/crates/lokalbot-infer-ipc/**",
+    "LinuxWindows/crates/lokalbot-infer-ffi/**", ".github/actions/lokalbot-infer/**",
     "LokalBotTests/Fixtures/stub-openai.ts",
     ".agents/skills/lokalbot-cli/SKILL.md",
     "LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md", "LICENSES/**",

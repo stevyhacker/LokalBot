@@ -77,7 +77,11 @@ class ColabExecBridge:
     def __init__(self, session: str, remote_port: int):
         self.session = session
         self.remote_port = remote_port
-        self._lock = threading.Lock()
+        self._exec_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
+        self._pending: dict[str, dict] = {}
+        self._stop_event = threading.Event()
+        self._installed = False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -100,48 +104,34 @@ class ColabExecBridge:
                 }
                 payload_b64 = base64.b64encode(json.dumps(req_obj).encode("utf-8")).decode("ascii")
                 is_chat = self.path.endswith("/chat/completions")
-                exec_timeout = 240 if is_chat else 25
-                proc_timeout = exec_timeout + 20
-                code = (
-                    "import base64, json, urllib.error, urllib.request\n"
-                    f"_r = json.loads(base64.b64decode({payload_b64!r}).decode('utf-8'))\n"
-                    f"_req = urllib.request.Request('http://127.0.0.1:{outer.remote_port}' + _r['path'], "
-                    "data=(base64.b64decode(_r['body_b64']) if _r['body_b64'] else None), "
-                    "method=_r['method'], headers=_r['headers'])\n"
-                    "try:\n"
-                    f"    with urllib.request.urlopen(_req, timeout={exec_timeout}) as _resp:\n"
-                    "        _out = {'status': _resp.status, 'content_type': _resp.headers.get('Content-Type', 'application/json'), 'body_b64': base64.b64encode(_resp.read()).decode('ascii')}\n"
-                    "except urllib.error.HTTPError as _err:\n"
-                    "    _out = {'status': _err.code, 'content_type': _err.headers.get('Content-Type', 'application/json'), 'body_b64': base64.b64encode(_err.read()).decode('ascii')}\n"
-                    "print('<<BRIDGE_RESP>>' + base64.b64encode(json.dumps(_out).encode('utf-8')).decode('ascii') + '<</BRIDGE_RESP>>', flush=True)\n"
-                    "del _r, _req, _out\n"
+                req_timeout = 900 if is_chat else 30
+                jid = secrets.token_hex(8)
+                submit_code = (
+                    f"_lb_submit({jid!r}, {payload_b64!r}, {outer.remote_port}, {req_timeout})\n"
+                    "print('<<BRIDGE_SUBMIT_OK>>', flush=True)\n"
                 )
                 status = 502
                 ctype = "application/json"
-                data = b'{"error": {"message": "ColabExecBridge failed"}}'
-                with outer._lock:
-                    for att in range(1, 4):
-                        try:
-                            res = subprocess.run(
-                                colab_exec_cmd(outer.session, exec_timeout),
-                                input=code,
-                                capture_output=True,
-                                text=True,
-                                timeout=proc_timeout,
-                            )
-                            m = re.search(r"<<BRIDGE_RESP>>([A-Za-z0-9+/=]+)<</BRIDGE_RESP>>", res.stdout)
-                            if res.returncode == 0 and m:
-                                parsed = json.loads(base64.b64decode(m.group(1)).decode("utf-8"))
-                                status = int(parsed["status"])
-                                ctype = parsed.get("content_type") or "application/json"
-                                data = base64.b64decode(parsed["body_b64"])
-                                break
-                            err_msg = (res.stderr or res.stdout or "").strip()[-300:]
-                            data = json.dumps({"error": {"message": err_msg}}).encode("utf-8")
-                        except Exception as exc:
-                            data = json.dumps({"error": {"message": str(exc)}}).encode("utf-8")
-                        if att < 3:
-                            time.sleep(1.5 * att)
+                data = b'{"error": {"message": "ColabExecBridge submit failed"}}'
+                if not outer._installed:
+                    outer._install_remote()
+                sub_out = outer._run_exec(submit_code, timeout=45)
+                if sub_out and "<<BRIDGE_SUBMIT_OK>>" in sub_out:
+                    ev = threading.Event()
+                    entry: dict = {"event": ev, "result": None}
+                    with outer._pending_lock:
+                        outer._pending[jid] = entry
+                    if ev.wait(timeout=req_timeout + 90):
+                        parsed = entry["result"] or {}
+                        status = int(parsed.get("status", 502))
+                        ctype = parsed.get("content_type") or "application/json"
+                        b64 = parsed.get("body_b64")
+                        data = base64.b64decode(b64) if b64 is not None else b'{"error": {"message": "Empty bridge response"}}'
+                    else:
+                        with outer._pending_lock:
+                            outer._pending.pop(jid, None)
+                        status = 504
+                        data = json.dumps({"error": {"message": f"ColabExecBridge timeout after {req_timeout + 90}s"}}).encode("utf-8")
                 try:
                     self.send_response(status)
                     self.send_header("Content-Type", ctype)
@@ -160,16 +150,134 @@ class ColabExecBridge:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._poller = threading.Thread(target=self._poll_loop, daemon=True)
+
+    def _run_exec(self, code: str, timeout: int = 45) -> str | None:
+        with self._exec_lock:
+            for att in range(1, 5):
+                try:
+                    res = subprocess.run(
+                        colab_exec_cmd(self.session, timeout),
+                        input=code,
+                        capture_output=True,
+                        text=True,
+                        timeout=timeout + 15,
+                    )
+                    if res.returncode == 0:
+                        return res.stdout
+                except Exception:
+                    pass
+                if att < 4:
+                    time.sleep(1.5 * att)
+        return None
+
+    def _install_remote(self):
+        init_code = (
+            "import base64, json, threading, urllib.error, urllib.request\n"
+            "_LB_JOBS = {}\n"
+            "_LB_LOCK = threading.Lock()\n"
+            "def _lb_worker(jid, r, port, req_timeout):\n"
+            "    req = urllib.request.Request(\n"
+            "        f'http://127.0.0.1:{port}' + r['path'],\n"
+            "        data=(base64.b64decode(r['body_b64']) if r['body_b64'] else None),\n"
+            "        method=r['method'],\n"
+            "        headers=r['headers'],\n"
+            "    )\n"
+            "    try:\n"
+            "        with urllib.request.urlopen(req, timeout=req_timeout) as resp:\n"
+            "            out = {\n"
+            "                'status': resp.status,\n"
+            "                'content_type': resp.headers.get('Content-Type', 'application/json'),\n"
+            "                'body_b64': base64.b64encode(resp.read()).decode('ascii'),\n"
+            "            }\n"
+            "    except urllib.error.HTTPError as err:\n"
+            "        out = {\n"
+            "            'status': err.code,\n"
+            "            'content_type': err.headers.get('Content-Type', 'application/json'),\n"
+            "            'body_b64': base64.b64encode(err.read()).decode('ascii'),\n"
+            "        }\n"
+            "    except Exception as exc:\n"
+            "        out = {\n"
+            "            'status': 502,\n"
+            "            'content_type': 'application/json',\n"
+            "            'body_b64': base64.b64encode(json.dumps({'error': {'message': str(exc)}}).encode('utf-8')).decode('ascii'),\n"
+            "        }\n"
+            "    with _LB_LOCK:\n"
+            "        _LB_JOBS[jid] = out\n"
+            "def _lb_submit(jid, payload_b64, port, req_timeout):\n"
+            "    r = json.loads(base64.b64decode(payload_b64).decode('utf-8'))\n"
+            "    with _LB_LOCK:\n"
+            "        _LB_JOBS[jid] = None\n"
+            "    threading.Thread(target=_lb_worker, args=(jid, r, port, req_timeout), daemon=True).start()\n"
+            "def _lb_poll(jids):\n"
+            "    done = {}\n"
+            "    missing = []\n"
+            "    with _LB_LOCK:\n"
+            "        for jid in jids:\n"
+            "            if jid not in _LB_JOBS:\n"
+            "                missing.append(jid)\n"
+            "            elif _LB_JOBS[jid] is not None:\n"
+            "                done[jid] = _LB_JOBS.pop(jid)\n"
+            "    return {'done': done, 'missing': missing}\n"
+            "print('<<BRIDGE_INIT_OK>>', flush=True)\n"
+        )
+        out = self._run_exec(init_code, timeout=45)
+        if out and "<<BRIDGE_INIT_OK>>" in out:
+            self._installed = True
+
+    def _poll_loop(self):
+        while not self._stop_event.wait(1.5):
+            with self._pending_lock:
+                jids = list(self._pending.keys())
+            if not jids:
+                continue
+            poll_code = (
+                "import base64, json\n"
+                f"_jids = {jids!r}\n"
+                "_res = _lb_poll(_jids) if '_lb_poll' in globals() else {'done': {}, 'missing': _jids}\n"
+                "print('<<BRIDGE_POLL>>' + base64.b64encode(json.dumps(_res).encode('utf-8')).decode('ascii') + '<</BRIDGE_POLL>>', flush=True)\n"
+            )
+            out = self._run_exec(poll_code, timeout=45)
+            if not out:
+                continue
+            m = re.search(r"<<BRIDGE_POLL>>([A-Za-z0-9+/=]+)<</BRIDGE_POLL>>", out)
+            if not m:
+                continue
+            try:
+                parsed = json.loads(base64.b64decode(m.group(1)).decode("utf-8"))
+            except Exception:
+                continue
+            done = parsed.get("done") or {}
+            missing = parsed.get("missing") or []
+            if done or missing:
+                with self._pending_lock:
+                    for jid, res in done.items():
+                        entry = self._pending.pop(jid, None)
+                        if entry is not None:
+                            entry["result"] = res
+                            entry["event"].set()
+                    for jid in missing:
+                        entry = self._pending.pop(jid, None)
+                        if entry is not None:
+                            entry["result"] = {
+                                "status": 502,
+                                "content_type": "application/json",
+                                "body_b64": base64.b64encode(b'{"error": {"message": "ColabExecBridge job missing"}}').decode("ascii"),
+                            }
+                            entry["event"].set()
 
     @property
     def endpoint(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
     def start(self):
+        self._install_remote()
+        self._poller.start()
         self._thread.start()
         return self
 
     def stop(self):
+        self._stop_event.set()
         self.server.shutdown()
         self.server.server_close()
 
@@ -273,11 +381,14 @@ def main():
     started_session = False
     tunnel_proc = None
     exec_bridge = None
+    gpu_vram_mib = 0
 
     try:
         if args.reuse_session:
             started_session = True
             pr = run_retry(colab_exec_cmd(args.session), input_text=probe_code, timeout=60, attempts=4, sleep_s=4.0)
+            m_vram = re.search(r"(\d+)\s*MiB", pr.stdout)
+            gpu_vram_mib = int(m_vram.group(1)) if m_vram else 0
             print(f">>> Reusing Colab session '{args.session}':\n{pr.stdout.strip()}", flush=True)
         else:
             gpu_specs = [[g] for g in args.gpu_list] if args.gpu_list else [[args.gpu], ["L4"], [args.gpu], ["A100"], ["G4"], ["H100"]]
@@ -304,6 +415,8 @@ def main():
                     time.sleep(3)
                     pr = subprocess.run(colab_exec_cmd(args.session), input=probe_code, capture_output=True, text=True, timeout=60)
                     if pr.returncode == 0:
+                        m_vram = re.search(r"(\d+)\s*MiB", pr.stdout)
+                        gpu_vram_mib = int(m_vram.group(1)) if m_vram else 0
                         print(f">>> Connected Colab {' '.join(gspec)}:\n{pr.stdout.strip()}", flush=True)
                         probe_ok = True
                         break
@@ -368,6 +481,8 @@ print("INIT_OK", Path("/content/llama_env.sh").read_text(encoding="utf-8").split
             dd_runs = int(mcfg.get("daydigest_runs", 5))
             model_workers = int(mcfg.get("parallel", args.workers))
             ctx_per_slot = int(mcfg.get("ctx_per_slot", 32768))
+            if gpu_vram_mib and gpu_vram_mib < 30000 and ctx_per_slot >= 32768:
+                model_workers = min(model_workers, 2)
             ctx_total = ctx_per_slot * model_workers
 
             print(f"\n================ [{idx}/{len(models)}] MODEL: {label} ================", flush=True)
@@ -479,8 +594,8 @@ else:
                 while True:
                     time.sleep(30)
                     chk = run_retry(colab_exec_cmd(args.session), input_text=poll_code, timeout=60)
-                    lines = chk.stdout.strip().splitlines()
-                    first = lines[0] if lines else ""
+                    lines = [ln for ln in chk.stdout.splitlines() if ln.strip() and not ln.strip().startswith("[colab]")]
+                    first = lines[0].strip() if lines else ""
                     print(f"  [{label} public | {(time.monotonic()-t0)/60:.1f}m] {first}", flush=True)
                     for ln in lines[1:]:
                         if ln.strip():
@@ -571,8 +686,8 @@ print("SERVER_OK", flush=True)
                     if not wait_health(exec_bridge.endpoint, auth_headers, timeout=30):
                         raise RuntimeError(f"ColabExecBridge health timeout for {label}")
                     endpoint = exec_bridge.endpoint
-                    notes_workers = 1
-                    print(f">>> SSH unavailable; ColabExecBridge live at {endpoint} (workers=1)", flush=True)
+                    notes_workers = model_workers
+                    print(f">>> SSH unavailable; async ColabExecBridge live at {endpoint} (workers={notes_workers})", flush=True)
 
                 def ensure_endpoint():
                     nonlocal tunnel_proc

@@ -19,6 +19,7 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
     def test_build_and_native_validation_finish_before_developer_id_import(self):
         archive = step("Archive release payload without Developer ID authority")
         signing = step("Export and seal app with short-lived Developer ID authority")
+        self.assertLess(WORKFLOW.index("Build lokalbot-infer"), WORKFLOW.index(signing))
         self.assertLess(WORKFLOW.index("Fetch llama.cpp vendor"), WORKFLOW.index(signing))
         self.assertLess(WORKFLOW.index("Fetch sherpa-onnx vendor"), WORKFLOW.index(signing))
         self.assertLess(WORKFLOW.index("Resolve Swift packages before unlocking signing authority"),
@@ -33,8 +34,10 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
         self.assertIn("xcodebuild -exportArchive", signing)
         self.assertNotIn("fetch-sherpa", signing)
         self.assertNotIn("fetch-llama", signing)
+        inferd_sign = signing.index("Contents/Helpers/lokalbot-inferd")
         final_sign = signing.rindex("build/export/LokalBot.app")
         cleanup = signing.rindex("cleanup_signing_authority")
+        self.assertLess(inferd_sign, final_sign)
         self.assertGreater(cleanup, final_sign)
         verify = WORKFLOW.index("      - name: Verify exported signatures and secure timestamps")
         self.assertGreater(verify, WORKFLOW.index(signing) + cleanup)

@@ -201,6 +201,10 @@ jobs:
         if: steps.prepared.outputs.reused != 'true'
         uses: ./.github/actions/lokalbot-sync
 
+      - name: Build lokalbot-infer
+        if: steps.prepared.outputs.reused != 'true'
+        uses: ./.github/actions/lokalbot-infer
+
       - name: Generate project
         if: steps.prepared.outputs.reused != 'true'
         run: xcodegen generate
@@ -318,6 +322,11 @@ jobs:
                 --timestamp --options runtime "$item"
             done < <(find "$root" -type f \( -perm -111 -o -name '*.dylib' \) -print0)
           done
+          if [[ -f build/export/LokalBot.app/Contents/Helpers/lokalbot-inferd ]]; then
+            /usr/bin/codesign --force --sign "$identity_hash" --keychain "$keychain" \
+              --timestamp --options runtime \
+              build/export/LokalBot.app/Contents/Helpers/lokalbot-inferd
+          fi
           /usr/bin/codesign --force --sign "$identity_hash" --keychain "$keychain" \
             --timestamp --options runtime --entitlements LokalBot/LokalBot.entitlements \
             build/export/LokalBot.app

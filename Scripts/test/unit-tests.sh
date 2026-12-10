@@ -39,6 +39,7 @@ else
 fi
 
 "$ROOT/Scripts/build/build-sync-xcframework.sh"
+"$ROOT/Scripts/build/build-infer-xcframework.sh"
 
 RESULTS="$(mktemp -d "${TMPDIR:-/tmp}/lokalbot-unit-results.XXXXXX")"
 trap 'rm -rf "$RESULTS"' EXIT

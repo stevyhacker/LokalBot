@@ -111,8 +111,10 @@ jobs:
         run: |
           check='set -e
             test -x /usr/bin/lokalbot
+            test -x /usr/bin/lokalbot-inferd
             test -f /usr/share/applications/com.lokalbot.LokalBot.desktop
             if ldd /usr/bin/lokalbot | grep "not found"; then exit 1; fi
+            if ldd /usr/bin/lokalbot-inferd | grep "not found"; then exit 1; fi
             for lib in libvulkan.so.1 libwayland-client.so.0 libgomp.so.1; do ldconfig -p | grep -q "$lib" || { echo "missing $lib"; exit 1; }; done
             /usr/bin/lokalbot-cli --help > /dev/null'
           docker run --rm -v "$PWD:/d" ubuntu:24.04 bash -c \

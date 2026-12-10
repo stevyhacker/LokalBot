@@ -22,6 +22,11 @@ pub const CLI_BINARY: &str = if cfg!(windows) {
 } else {
     "lokalbot-cli"
 };
+pub const INFERD_BINARY: &str = if cfg!(windows) {
+    "lokalbot-inferd.exe"
+} else {
+    "lokalbot-inferd"
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwapStyle {
@@ -310,11 +315,15 @@ fn plan(staged: &Path, targets: &Targets) -> Result<Vec<Replacement>, InstallErr
         }
         let target = targets.dir.join(&relative);
         let present = fs::symlink_metadata(&target).is_ok_and(|m| m.is_file());
+        let is_inferd = relative == Path::new(INFERD_BINARY);
+        if is_inferd && fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
+            continue;
+        }
         let new_license = !present
             && relative.parent() == Some(Path::new(LICENSES_DIR))
             && fs::symlink_metadata(targets.dir.join(LICENSES_DIR)).is_ok_and(|m| m.is_dir());
         let vc_runtime = relative.parent() == Some(Path::new(VC_RUNTIME_DIR));
-        if present || new_license || vc_runtime {
+        if present || is_inferd || new_license || vc_runtime {
             pairs.push((staged.join(&relative), target));
         }
     }
@@ -365,7 +374,7 @@ fn stage(replacement: &Replacement) -> io::Result<()> {
     {
         use std::os::unix::fs::PermissionsExt as _;
         let name = replacement.target.file_name().unwrap_or_default();
-        if name == APP_BINARY || name == CLI_BINARY {
+        if name == APP_BINARY || name == CLI_BINARY || name == INFERD_BINARY {
             fs::set_permissions(&replacement.staged, fs::Permissions::from_mode(0o755))?;
         }
     }
@@ -531,16 +540,18 @@ pub fn remove_leftovers(targets: &Targets) {
 }
 
 fn is_leftover(name: &str) -> bool {
-    [APP_BINARY, CLI_BINARY].iter().any(|binary| {
-        let Some(rest) = name.strip_prefix(binary).and_then(|r| r.strip_prefix('.')) else {
-            return false;
-        };
-        rest == "new"
-            || rest == "old"
-            || rest
-                .strip_suffix(".old")
-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-    })
+    [APP_BINARY, CLI_BINARY, INFERD_BINARY]
+        .iter()
+        .any(|binary| {
+            let Some(rest) = name.strip_prefix(binary).and_then(|r| r.strip_prefix('.')) else {
+                return false;
+            };
+            rest == "new"
+                || rest == "old"
+                || rest
+                    .strip_suffix(".old")
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 fn refresh_desktop_entry(staged: &Path, dir: &Path, data_dir: &Path) {
@@ -1204,5 +1215,21 @@ mod tests {
         }
         assert!(!old.exists());
         assert!(!sibling(&folder.join(CLI_BINARY), "1.old").exists());
+    }
+
+    #[test]
+    fn installs_and_upgrades_inferd_binary_when_present_in_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("bin");
+        fs::create_dir_all(&folder).unwrap();
+        write(&folder.join(APP_BINARY), "old app");
+        write(&folder.join(CLI_BINARY), "old cli");
+
+        let staged = update(temp.path());
+        write(&staged.join(INFERD_BINARY), "new inferd");
+
+        install(&staged, &targets(&folder), SwapStyle::NATIVE).unwrap();
+        assert_eq!(read(&folder.join(INFERD_BINARY)), "new inferd");
+        assert!(is_leftover(&format!("{INFERD_BINARY}.old")));
     }
 }

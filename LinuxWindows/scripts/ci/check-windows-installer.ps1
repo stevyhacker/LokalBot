@@ -26,7 +26,7 @@ function Test-UserPathContains([string]$Dir) {
 $p = Start-Process (Resolve-Path $Setup).Path -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$log" -Wait -PassThru
 if ($p.ExitCode -ne 0) { Get-Content $log -ErrorAction SilentlyContinue; throw "setup exited with $($p.ExitCode)" }
 
-foreach ($file in 'lokalbot.exe', 'lokalbot-cli.exe', 'bin\lokalbot-cli.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'LICENSES\rust-crates.md', 'LICENSES\Apache-2.0.txt', 'vc-runtime\msvcp140.dll', 'vc-runtime\vcruntime140.dll', 'vc-runtime\vcruntime140_1.dll') {
+foreach ($file in 'lokalbot.exe', 'lokalbot-cli.exe', 'lokalbot-inferd.exe', 'bin\lokalbot-cli.exe', 'LICENSE.txt', 'THIRD_PARTY_NOTICES.md', 'LICENSES\rust-crates.md', 'LICENSES\Apache-2.0.txt', 'vc-runtime\msvcp140.dll', 'vc-runtime\vcruntime140.dll', 'vc-runtime\vcruntime140_1.dll') {
   if (-not (Test-Path (Join-Path $app $file))) { throw "the installer did not install $file" }
 }
 if (-not (Test-UserPathContains $binDir)) { throw "the installer did not add $binDir to the user PATH" }
@@ -52,9 +52,10 @@ $uninstaller = $entry.UninstallString.Trim('"')
 Start-Process $uninstaller -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait | Out-Null
 # The uninstaller finishes from a copy of itself in TEMP; wait for it.
 $deadline = (Get-Date).AddSeconds(60)
-$left = { (Test-Path (Join-Path $app 'lokalbot.exe')) -or (Test-Path $binDir) -or (Test-Path (Join-Path $app 'LICENSES')) -or (Test-Path (Join-Path $app 'vc-runtime')) }
+$left = { (Test-Path (Join-Path $app 'lokalbot.exe')) -or (Test-Path (Join-Path $app 'lokalbot-inferd.exe')) -or (Test-Path $binDir) -or (Test-Path (Join-Path $app 'LICENSES')) -or (Test-Path (Join-Path $app 'vc-runtime')) }
 while ((& $left) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
 if (Test-Path (Join-Path $app 'lokalbot.exe')) { throw 'uninstalling left lokalbot.exe behind' }
+if (Test-Path (Join-Path $app 'lokalbot-inferd.exe')) { throw 'uninstalling left lokalbot-inferd.exe behind' }
 if (Test-Path $binDir) { throw 'uninstalling left the bin folder behind' }
 if (Test-UserPathContains $binDir) { throw "uninstalling left $binDir on the user PATH" }
 if (Test-Path $shortcut) { throw 'uninstalling left the Start menu shortcut behind' }
