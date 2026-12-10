@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nanbeige4.3-3B (low / medium / high) vs LokalBot Think Baselines</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground);
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .kpi {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .kpi-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .kpi-val {
+    font-size: 15px;
+    font-weight: 700;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+  .kpi-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    line-height: 1.3;
+  }
+  .good { color: var(--success); }
+  .warn { color: var(--warning); }
+  .bad { color: var(--destructive); }
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .panel-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .panel-note {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .c1 { background: var(--chart-1); }
+  .c2 { background: var(--chart-2); }
+  .c3 { background: var(--chart-3); }
+  .c4 { background: var(--chart-4); }
+  .c5 { background: var(--chart-5); }
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .metric-row {
+    display: grid;
+    grid-template-columns: 185px minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+  }
+  @media (max-width: 540px) {
+    .metric-row { grid-template-columns: 1fr; gap: 4px; }
+  }
+  .m-label {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .m-sub {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .bar-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 52px;
+    align-items: center;
+    gap: 8px;
+  }
+  .track {
+    height: 7px;
+    background: var(--secondary);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    border-radius: 3px;
+  }
+  .val {
+    font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    text-align: right;
+    color: var(--foreground);
+    white-space: nowrap;
+  }
+  .diag-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 600px) {
+    .diag-grid { grid-template-columns: 1fr; }
+  }
+  .diag-box {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    background: var(--secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .diag-title {
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .diag-stat {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 11.5px;
+    gap: 8px;
+  }
+  .diag-stat span:first-child { color: var(--muted-foreground); white-space: nowrap; }
+  .diag-stat span:last-child {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-weight: 600;
+    text-align: right;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kpis">
+    <div class="card kpi">
+      <div class="kpi-label">Private28 (Medium)</div>
+      <div class="kpi-val warn">49.7%</div>
+      <div class="kpi-sub">Ties v4 51.0% (p=0.897); 8.1m/mtg L4</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">High vs Medium</div>
+      <div class="kpi-val bad">Saturated</div>
+      <div class="kpi-sub">Identical Spark/Mem120/Ask; 650s/day</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Memory120 Best</div>
+      <div class="kpi-val bad">87 / 120</div>
+      <div class="kpi-sub">med &amp; high (15/24 SR) vs 117 v4</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Disk / 65K VRAM</div>
+      <div class="kpi-val bad">3.5 / 14.3 GiB</div>
+      <div class="kpi-sub">44 looped KV layers; 40.6 tok/s L4</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Nanbeige4.3-3B (low / medium / high) vs LokalBot Baselines</h2>
+      <span class="panel-note">Frozen ModelEval suites (llama.cpp b12977)</span>
+    </div>
+    <div class="legend">
+      <span class="leg-item"><span class="swatch c1"></span>Qwen3.5-4B v4 (tuned)</span>
+      <span class="leg-item"><span class="swatch c2"></span>Qwen4-35B-A3B (low)</span>
+      <span class="leg-item"><span class="swatch c3"></span>Nanbeige4.3-3B (low, 512)</span>
+      <span class="leg-item"><span class="swatch c4"></span>Nanbeige4.3-3B (med, 4096)</span>
+      <span class="leg-item"><span class="swatch c5"></span>Nanbeige4.3-3B (high, 8192)</span>
+    </div>
+    <div class="rows" id="bars-root"></div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Meeting Notes Telemetry &amp; Latency Cost (Private28 + Partial Slices)</h2>
+      <span class="panel-note">Rust notes_replay + notes-generation-metrics.json</span>
+    </div>
+    <div class="diag-grid">
+      <div class="diag-box">
+        <div class="diag-title"><span class="swatch c1"></span>Qwen3.5-4B v4 (off)</div>
+        <div class="diag-stat"><span>Private28 Recall</span><span>51.0% (75/147)</span></div>
+        <div class="diag-stat"><span>Frontier / User</span><span>52.8% / 83.3%</span></div>
+        <div class="diag-stat"><span>Precision / Owners</span><span>34.3% / 55.5%</span></div>
+        <div class="diag-stat"><span>Rejections / Repairs</span><span class="good">71 / 34</span></div>
+        <div class="diag-stat"><span>Decisions (Mtgs/Ov)</span><span class="good">19/19 (20.7%)</span></div>
+        <div class="diag-stat"><span>65K VRAM (2 slots)</span><span class="good">4.9 GiB</span></div>
+      </div>
+      <div class="diag-box">
+        <div class="diag-title"><span class="swatch c4"></span>Nanbeige4.3-3B (med)</div>
+        <div class="diag-stat"><span>Private28 Recall</span><span>49.7% (73/147)</span></div>
+        <div class="diag-stat"><span>Frontier / User</span><span class="good">52.8% / 100%</span></div>
+        <div class="diag-stat"><span>Precision / Owners</span><span>33.6% / 58.4%</span></div>
+        <div class="diag-stat"><span>Rejections / Repairs</span><span class="bad">185 / 59</span></div>
+        <div class="diag-stat"><span>Decisions (Mtgs/Ov)</span><span class="bad">13/19 (1.7%)</span></div>
+        <div class="diag-stat"><span>L4 Median / Meeting</span><span class="bad">487.1s (8.1m)</span></div>
+      </div>
+      <div class="diag-box">
+        <div class="diag-title"><span class="swatch c3"></span>Nanbeige Partial Slices</div>
+        <div class="diag-stat"><span>Private28 low (6/28)</span><span class="bad">20% vs 56%</span></div>
+        <div class="diag-stat"><span>Blind21 med (7/21)</span><span class="good">66% vs 35%</span></div>
+        <div class="diag-stat"><span>Blind21 med (L4)</span><span class="bad">561s (9.3m)</span></div>
+        <div class="diag-stat"><span>Private28 high (1/28)</span><span class="bad">70s timeout</span></div>
+        <div class="diag-stat"><span>DayDigest med/high</span><span class="bad">451s / 650s</span></div>
+        <div class="diag-stat"><span>65K VRAM (2 slots)</span><span class="bad">14.3 GiB</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const metrics = [
+  { label: "Private28 All Actions", sub: "147 refs (28/28; low partial 6/28)", vals: [51.0, 72.8, 20.0, 49.7, null] },
+  { label: "Private28 Frontier Tier", sub: "36 Claude/GPT refs (28/28)", vals: [52.8, 83.3, null, 52.8, null] },
+  { label: "Private28 User Actions", sub: "18 user-owned refs (28/28)", vals: [83.3, 94.4, null, 100.0, null] },
+  { label: "Private28 Decisions Ov.", sub: "58 ref decisions (28/28)", vals: [20.7, 1.7, null, 1.7, null] },
+  { label: "Golden6 Facts Recall", sub: "44 rubric facts (6/6)", vals: [95.5, 93.2, 93.2, 90.9, null] },
+  { label: "SparkX26 Native Tools", sub: "6 tool cases (0 XML fallback)", vals: [100.0, 100.0, 100.0, 100.0, 100.0] },
+  { label: "Memory120 English", sub: "96 cases (med=high=75.0%)", vals: [96.9, 99.0, 74.0, 75.0, 75.0] },
+  { label: "Memory120 Serbian", sub: "24 cases (med=high=62.5%)", vals: [100.0, 95.8, 29.2, 62.5, 62.5] },
+  { label: "DayDigest Status Acc.", sub: "Task status faithfulness", vals: [93.4, 87.9, 74.2, 71.9, 70.8] },
+  { label: "Ask Single-Turn (20)", sub: "10 EN + 5 SR-Latn + 5 SR-Cyrl", vals: [85.0, 95.0, 95.0, 95.0, 95.0] }
+];
+const classes = ["c1", "c2", "c3", "c4", "c5"];
+const root = document.getElementById("bars-root");
+for (const m of metrics) {
+  const row = document.createElement("div");
+  row.className = "metric-row";
+  const lbl = document.createElement("div");
+  lbl.className = "m-label";
+  lbl.innerHTML = `${m.label}<span class="m-sub">${m.sub}</span>`;
+  const bars = document.createElement("div");
+  bars.className = "bars";
+  for (let i = 0; i < m.vals.length; i++) {
+    const v = m.vals[i];
+    if (v === null) continue;
+    const line = document.createElement("div");
+    line.className = "bar-line";
+    line.innerHTML = `<div class="track"><div class="fill ${classes[i]}" style="width:${Math.max(1.5, v)}%"></div></div><div class="val">${v.toFixed(1)}%</div>`;
+    bars.appendChild(line);
+  }
+  row.appendChild(lbl);
+  row.appendChild(bars);
+  root.appendChild(row);
+}
+</script>
+</body>
+</html>
