@@ -201,8 +201,8 @@ targetTemplates:
         CFBundleDisplayName: LokalBot
         CFBundleDevelopmentRegion: en
         CFBundleIconFile: AppIcon
-        CFBundleShortVersionString: "0.15.1"
-        CFBundleVersion: "74"
+        CFBundleShortVersionString: "0.15.2"
+        CFBundleVersion: "75"
         NSMicrophoneUsageDescription: >-
           LokalBot records your side of meetings from the microphone.
           Audio stays on this Mac unless you approve a transcription server;
