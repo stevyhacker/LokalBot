@@ -250,7 +250,7 @@ struct SettingsView: View {
         case .privacy:
             SettingsPrivacySections(status: status, calendar: app.calendar)
         case .advanced:
-            memoryHealthSection; resourceMonitorSection; inferenceEngineSection; systemSection
+            memoryHealthSection; resourceMonitorSection; systemSection
         }
     }
 
@@ -297,41 +297,6 @@ struct SettingsView: View {
     private var resourceMonitorSection: some View {
         ResourceMonitorSection()
             .settingTarget("settings.resourceMonitor", selected: app.focusedSettingID)
-    }
-
-    @ViewBuilder private var inferenceEngineSection: some View {
-        Section("Inference Engine") {
-            let legacyForced = UnifiedInferMode.isLegacyForced()
-            let envUnified = UnifiedInferMode.isEnvUnifiedForced()
-            let binaryAvailable = UnifiedInferMode.findInferdBinary() != nil
-            let activeUnified = !legacyForced && binaryAvailable
-                && UnifiedInferMode.isUnifiedEnabled(settingEnabled: app.settings.unifiedInferenceEnabled)
-            Toggle(isOn: $app.settings.unifiedInferenceEnabled) {
-                SettingsLabel(
-                    "Use unified inference engine (experimental)",
-                    help: "Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers.")
-            }
-            .disabled(legacyForced || !binaryAvailable)
-            .accessibilityIdentifier("settings.unifiedInferenceEnabled")
-            .settingTarget("settings.unifiedInferenceEnabled", selected: app.focusedSettingID)
-            .onChange(of: app.settings.unifiedInferenceEnabled) { _, _ in
-                app.settingsStore.flush()
-                Task { await LlamaServer.restartAllLocalInferenceServers() }
-            }
-            LabeledContent("Active runtime") {
-                if legacyForced {
-                    MemoryHealthStatus(value: "Legacy llama-server (LOKALBOT_INFER_LEGACY)", tone: .attention)
-                } else if !binaryAvailable {
-                    MemoryHealthStatus(value: "Legacy llama-server (lokalbot-inferd not bundled)", tone: .idle)
-                } else if activeUnified {
-                    MemoryHealthStatus(
-                        value: envUnified ? "Unified lokalbot-inferd (environment)" : "Unified lokalbot-inferd",
-                        tone: .good)
-                } else {
-                    MemoryHealthStatus(value: "Legacy llama-server", tone: .idle)
-                }
-            }
-        }
     }
 
     @ViewBuilder private var generalSection: some View {

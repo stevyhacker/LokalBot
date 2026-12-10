@@ -90,6 +90,16 @@ final class LlamaServerTests: XCTestCase {
         XCTAssertFalse(LlamaServer.servesModel(at: model, names: []))
     }
 
+    func testServingModelAcceptsCatalogModelIDReportedByUnifiedDaemon() {
+        let model = URL(fileURLWithPath: "/models/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        let payload = Data("""
+        {"object":"list","data":[{"id":"qwen3.5-4b-lokalbot-v4","object":"model","n_ctx":32768}]}
+        """.utf8)
+        let names = LlamaServer.servedModelNames(from: payload)
+        XCTAssertTrue(LlamaServer.servesModel(at: model, names: names))
+        XCTAssertFalse(LlamaServer.servesModel(at: model, names: ["qwen3.5-4b"]))
+    }
+
     func testAuthenticationTokenIsStableAndHighEntropy() async {
         let port = 59_871
         let tokenFile = AppDirectories.localServerSupport

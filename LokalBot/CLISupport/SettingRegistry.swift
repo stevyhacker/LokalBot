@@ -652,7 +652,7 @@ enum SettingRegistry {
         entry("builtInModelID", .models, "Built-in Think model", .text(.modelID),
               aliases: "gguf llama model",
               summary: "Catalog id of the on-device Think model."),
-        entry("unifiedInferenceEnabled", .advanced, "Use unified inference engine (experimental)", .bool,
+        entry("unifiedInferenceEnabled", .models, "Use unified inference engine (experimental)", .bool,
               aliases: "lokalbot-inferd unified inference daemon llama-server llguidance experimental",
               summary: "Run built-in Think, embedding, and autocomplete models on lokalbot-inferd instead of legacy llama-server. Multimodal and speech models stay on llama-server."),
         entry("customBuiltInModels", .models, "Imported Think models", .structured, .readOnly,
