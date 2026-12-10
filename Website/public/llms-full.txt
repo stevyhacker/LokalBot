@@ -37,7 +37,7 @@ Key facts (v0.14.0, updated 2026-11-26):
 ## Blog
 
 - [LokalBot blog](https://www.lokalbot.com/blog): releases, local model benchmarks, and build notes ([Atom feed](https://www.lokalbot.com/blog/feed.xml))
-- [Replacing three llama-server processes with lokalbot-inferd](https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd): six-crate Rust and Swift FFI unified inference daemon (3.11x geomean on M4 Max Metal, 2.31x on RX 6600 XT Vulkan, 2.09x and -52.7% dedicated VRAM on NVIDIA L4 CUDA)
+- [Replacing three local model servers with one](https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd): how we replaced three llama-server processes with lokalbot-inferd (3.11x average speedup on M4 Max, 2.31x on RX 6600 XT Vulkan, 2.09x and 53% less dedicated VRAM on NVIDIA L4)
 - [Fine-Tuning Four Small Local Models Against a Swift Validator Loop](https://www.lokalbot.com/blog/fine-tuning-four-local-models-swift-validator): how we trained Qwen3.5 4B v4, Qwen3-ASR 1.7B v3 / 0.6B v1, and Gemma 4 E2B v4 on open datasets, including Blind21 recall tradeoffs and the Astra weight-space pilot
 - [39 ms and 50 MB vs. 255 ms and 1 GB: QMSum local retrieval benchmark](https://www.lokalbot.com/blog/gbrain-vs-lokalbot-memory-benchmark): LokalBot SQLite FTS5 + EmbeddingGemma 2 vs GBrain across 232 public meetings and 1,576 questions
 - [Local speech-to-text vs. cloud APIs on real meetings](https://www.lokalbot.com/blog/local-stt-vs-cloud-apis): Qwen3-ASR 1.7B and Parakeet local vs Gemini, GPT-4o Transcribe, and Qwen-Audio cloud APIs
