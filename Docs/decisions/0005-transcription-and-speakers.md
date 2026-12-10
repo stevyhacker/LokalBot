@@ -5,7 +5,7 @@
 
 ## Context
 
-Transcription turns a meeting's microphone and system tracks, and dictation, into text, labels who spoke, and lets voice memory name speakers across meetings. The Mac app runs Qwen3-ASR on llama.cpp, Whisper, Parakeet and Apple Speech locally, with a CoreML forced aligner, echo cancellation and FluidAudio diarization; the Windows and Linux app runs Parakeet and Qwen3-ASR through onnxruntime with TitaNet voices. Both can send audio to a transcription server the user approves. These decisions were moved here from code comments when the code stopped carrying comments ([ADR 0001](0001-code-carries-no-comments.md)).
+Transcription turns a meeting's microphone and system tracks, and dictation, into text, labels who spoke, and lets voice memory name speakers across meetings. The Mac app runs Qwen3-ASR on llama.cpp, Whisper, Parakeet and Apple Speech locally, with a CoreML forced aligner, echo cancellation and FluidAudio diarization; the Windows and Linux app runs Qwen3-ASR 1.7B and the fine-tuned Qwen3-ASR 0.6B on the bundled llama.cpp server alongside sherpa-onnx for Parakeet, Whisper, legacy Qwen3-ASR 0.6B, VAD, pyannote diarization and TitaNet voices. Both can send audio to a transcription server the user approves. These decisions were moved here from code comments when the code stopped carrying comments ([ADR 0001](0001-code-carries-no-comments.md)).
 
 ## Engines and models
 
@@ -13,7 +13,13 @@ Transcription turns a meeting's microphone and system tracks, and dictation, int
 
 Both tiers, 1.7B (`LlamaServerRole.qwenASR`) and 0.6B (`LlamaServerRole.qwenASRCompact`), run ggml-org's Q8_0 GGUFs. Against speech-swift's MLX builds on identical windows (Benchmarks/transcribe/QwenLlamaCpp), 1.7B scored AMI WER 17.76% vs 17.80% and Serbian with `sr` and a vocabulary list 12.4% vs 13.4%, about 10–17% slower, in a 2.3 GB server instead of up to 8.5 GB of MLX allocations; 0.6B against MLX 4-bit scored AMI WER 19.47% vs 20.90% (cpWER −0.74), FLEURS 3–4 points and Serbian 11 points better, about 30% slower, in a 1.6 GB server instead of a 2.5 GB process. llama-server's own `/v1/audio/transcriptions` is not used: it puts the language in a user instruction, ignores the system turn and leaves the `language X<asr_text>` prefix in the text. Each window goes to `/completion` with speech-swift's prompt instead, token for token.
 
-Where: `LokalBot/Engines/QwenLlamaASR.swift` (`QwenLlamaASR`).
+Where: `LokalBot/Engines/QwenLlamaASR.swift` (`QwenLlamaASR`), `LinuxWindows/crates/lokalbot-ai/src/qwen_asr.rs` (`QwenAsrClient`), `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`LlamaWeights`).
+
+### Windows and Linux run Qwen3-ASR 1.7B and LokalBot v1 0.6B on llama.cpp while preserving legacy sherpa-onnx 0.6B
+
+On Windows and Linux, `qwen3-asr-1.7b-lokalbot-v3`, `qwen3-asr-0.6b-lokalbot-v1` and stock `qwen3-asr-1.7b` run the same pinned Hugging Face Q8_0 GGUF + mmproj pairs as macOS on `Role::QwenAsr` (port 17877, 120 s idle timeout, `LLAMA_MEDIA_MARKER=<__media__>`, `--cache-ram 0`, `--ubatch-size 2048`). GPU backends (Vulkan and CUDA) launch with `--parallel 3` and `-c 6144` (matching the RX 6600 XT Vulkan measurement below), while CPU launches drop to `--parallel 1` and `-c 2048` so CPU-only machines do not thrash across parallel slots. Legacy `qwen3-asr-0.6b` stays backed by its existing `sherpa-onnx` archive so already-installed copies keep working without a forced re-download, while `DefaultModelUpgradeOffer` offers existing users a one-click upgrade to the fine-tuned `llama.cpp` defaults.
+
+Where: `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`Role::QwenAsr`), `LinuxWindows/crates/lokalbot-ai/src/qwen_asr.rs`, `LinuxWindows/crates/lokalbot-speech/src/models.rs`, `LinuxWindows/crates/lokalbot-engine/src/speech.rs`.
 
 ### The llama.cpp server gets a fixed media marker, three parallel slots and no host prompt cache
 

@@ -92,6 +92,9 @@ impl ModelPatch {
         if self.transcription.is_some() {
             if !lokalbot_speech::models::is_remote(&target.transcription_model) {
                 ids.push(target.transcription_model.clone());
+                if lokalbot_speech::models::requires_llama_runtime(&target.transcription_model) {
+                    ids.push(RUNTIME_ID.to_string());
+                }
             }
             ids.extend(lokalbot_speech::models::supporting_ids(
                 target.multi_speaker_diarization,
@@ -530,6 +533,15 @@ mod tests {
         };
         let needs = transcribe.needs(&settings);
         assert_eq!(needs[0], "parakeet-v3");
+        assert!(!needs.contains(&RUNTIME_ID.to_string()));
+        assert!(needs.contains(&lokalbot_speech::models::VAD_MODEL.to_string()));
+        let qwen_llama = ModelPatch {
+            transcription: Some("qwen3-asr-1.7b-lokalbot-v3".into()),
+            ..Default::default()
+        };
+        let needs = qwen_llama.needs(&settings);
+        assert_eq!(needs[0], "qwen3-asr-1.7b-lokalbot-v3");
+        assert!(needs.contains(&RUNTIME_ID.to_string()));
         assert!(needs.contains(&lokalbot_speech::models::VAD_MODEL.to_string()));
         let remote = ModelPatch {
             transcription: Some(lokalbot_core::remote_transcription::MODEL_ID.into()),

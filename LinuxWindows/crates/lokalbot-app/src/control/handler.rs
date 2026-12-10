@@ -95,12 +95,18 @@ fn preset_named(value: Option<&Value>) -> Result<Preset, ControlError> {
 
 pub(crate) fn suggested_preset(memory_bytes: u64, settings: &Settings) -> (Preset, String) {
     const GIB: f64 = 1_073_741_824.0;
+    const MIN_RECOMMENDED_BYTES: u64 = 16 * 1_073_741_824;
     let gigabytes = memory_bytes as f64 / GIB;
     let balanced = &lokalbot_ai::catalog::PRESETS[0];
-    let stack = model_bytes(balanced.think, settings)
-        + model_bytes(balanced.autocomplete, settings)
-        + 1_073_741_824;
-    let comfortable = stack as f64 / GIB * 1.3 <= gigabytes * 0.6;
+    let mut components = [
+        model_bytes(balanced.think, settings),
+        model_bytes(balanced.autocomplete, settings),
+        model_bytes(balanced.transcribe, settings),
+    ];
+    components.sort_unstable();
+    let stack = components[1] + components[2];
+    let comfortable =
+        memory_bytes >= MIN_RECOMMENDED_BYTES && stack as f64 / GIB * 1.3 <= gigabytes * 0.6;
     let memory = format!("{} GB", gigabytes.round() as i64);
     if comfortable {
         (

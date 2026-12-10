@@ -726,40 +726,7 @@ pub fn download_model(
     progress: &mut dyn FnMut(u64, u64),
 ) -> anyhow::Result<()> {
     let specs = entry.download_specs(paths);
-    if specs.len() == 1 {
-        return download::download(&specs[0], cancel, progress);
-    }
-    let dir = paths.models_dir();
-    std::fs::create_dir_all(&dir)?;
-    if let Some(available) = download::free_space(&dir) {
-        let needed: u64 = specs
-            .iter()
-            .filter(|spec| !download::installed(&spec.dest, spec.size, &spec.sha256))
-            .map(|spec| {
-                let part = download::with_suffix(&spec.dest, ".part");
-                let stashed = download::stashed_bytes(&part, spec.size);
-                spec.size.saturating_sub(stashed)
-            })
-            .sum();
-        if available < needed {
-            anyhow::bail!(
-                "Not enough free disk space: {} needed, {} available.",
-                download::gigabytes(needed),
-                download::gigabytes(available)
-            );
-        }
-    }
-    let total: u64 = specs.iter().map(|spec| spec.size).sum();
-    let mut completed = 0u64;
-    for spec in &specs {
-        let base = completed;
-        download::download(spec, cancel, &mut |done, _| {
-            progress(base.saturating_add(done).min(total), total);
-        })?;
-        completed = completed.saturating_add(spec.size);
-    }
-    progress(total, total);
-    Ok(())
+    download::download_all(&specs, cancel, progress)
 }
 
 pub fn model_path(paths: &LibraryPaths, entry: &ModelEntry) -> PathBuf {
@@ -825,11 +792,19 @@ pub fn looks_like_gguf(path: &Path) -> bool {
         && &magic == b"GGUF"
 }
 
+pub const DEFAULT_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b-lokalbot-v3";
+pub const LIGHTWEIGHT_TRANSCRIBE_ID: &str = "qwen3-asr-0.6b-lokalbot-v1";
+pub const PREVIOUS_ACCURACY_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b";
+pub const PREVIOUS_COMPACT_TRANSCRIBE_ID: &str = "qwen3-asr-0.6b";
+const DEFAULT_TRANSCRIBE_BYTES: u64 = 2_520_744_416;
+const LIGHTWEIGHT_TRANSCRIBE_BYTES: u64 = 1_019_141_824;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preset {
     pub id: &'static str,
     pub name: &'static str,
     pub description: &'static str,
+    pub transcribe: &'static str,
     pub think: &'static str,
     pub autocomplete: &'static str,
 }
@@ -839,6 +814,7 @@ pub const PRESETS: [Preset; 2] = [
         id: "balanced",
         name: "Balanced local",
         description: "Balanced local models for everyday work.",
+        transcribe: DEFAULT_TRANSCRIBE_ID,
         think: DEFAULT_THINK_ID,
         autocomplete: QUALITY_AUTOCOMPLETE_ID,
     },
@@ -846,6 +822,7 @@ pub const PRESETS: [Preset; 2] = [
         id: "lightweight",
         name: "Lightweight local",
         description: "Smaller downloads and a lighter memory footprint.",
+        transcribe: LIGHTWEIGHT_TRANSCRIBE_ID,
         think: COMPACT_FALLBACK_ID,
         autocomplete: LIGHTWEIGHT_AUTOCOMPLETE_ID,
     },
@@ -865,6 +842,7 @@ impl Preset {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DefaultModelUpgradeRole {
+    Transcribe,
     Think,
     Autocomplete,
 }
@@ -886,6 +864,13 @@ pub struct DefaultModelUpgradeOffer {
 impl DefaultModelUpgradeOffer {
     pub fn total_download_bytes(&self) -> u64 {
         self.items.iter().map(|item| item.download_bytes).sum()
+    }
+
+    pub fn transcribe_target(&self) -> Option<&'static str> {
+        self.items
+            .iter()
+            .find(|item| item.role == DefaultModelUpgradeRole::Transcribe)
+            .map(|item| item.target_id)
     }
 
     pub fn think_target(&self) -> Option<&'static str> {
@@ -924,6 +909,37 @@ impl DefaultModelUpgradeOffer {
 
         let dismissed = Self::dismissed_tokens(&settings.dismissed_default_model_upgrade_key);
         let mut items = Vec::new();
+
+        let transcribe_upgrade = match settings.transcription_model.as_str() {
+            PREVIOUS_ACCURACY_TRANSCRIBE_ID => Some((
+                DEFAULT_TRANSCRIBE_ID,
+                "Qwen3-ASR 1.7B (LokalBot v3)",
+                DEFAULT_TRANSCRIBE_BYTES,
+            )),
+            PREVIOUS_COMPACT_TRANSCRIBE_ID => Some((
+                LIGHTWEIGHT_TRANSCRIBE_ID,
+                "Qwen3-ASR 0.6B (LokalBot v1)",
+                LIGHTWEIGHT_TRANSCRIBE_BYTES,
+            )),
+            _ => None,
+        };
+        if let Some((target_id, target_name, size_bytes)) = transcribe_upgrade {
+            let token = format!("transcribe:{target_id}");
+            if !dismissed.contains(&token) {
+                let download_bytes = if installed.iter().any(|id| id == target_id) {
+                    0
+                } else {
+                    size_bytes
+                };
+                items.push(DefaultModelUpgradeItem {
+                    role: DefaultModelUpgradeRole::Transcribe,
+                    token,
+                    target_id,
+                    target_name,
+                    download_bytes,
+                });
+            }
+        }
 
         if settings.summarizer_backend == SummarizerBackend::BuiltIn
             && settings.built_in_model_id == PREVIOUS_DEFAULT_THINK_ID
@@ -1358,6 +1374,32 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(DefaultModelUpgradeOffer::current(&custom, &[]), None);
+
+        let stock_06b = lokalbot_core::Settings {
+            transcription_model: PREVIOUS_COMPACT_TRANSCRIBE_ID.into(),
+            ..Default::default()
+        };
+        let offer_06b = DefaultModelUpgradeOffer::current(&stock_06b, &[]).unwrap();
+        assert_eq!(
+            offer_06b.transcribe_target(),
+            Some(LIGHTWEIGHT_TRANSCRIBE_ID)
+        );
+        assert_eq!(
+            offer_06b.total_download_bytes(),
+            LIGHTWEIGHT_TRANSCRIBE_BYTES
+        );
+
+        let stock_17b = lokalbot_core::Settings {
+            transcription_model: PREVIOUS_ACCURACY_TRANSCRIBE_ID.into(),
+            ..Default::default()
+        };
+        let offer_17b = DefaultModelUpgradeOffer::current(&stock_17b, &[]).unwrap();
+        assert_eq!(offer_17b.transcribe_target(), Some(DEFAULT_TRANSCRIBE_ID));
+        assert_eq!(offer_17b.total_download_bytes(), DEFAULT_TRANSCRIBE_BYTES);
+        let already =
+            DefaultModelUpgradeOffer::current(&stock_17b, &[DEFAULT_TRANSCRIBE_ID.to_string()])
+                .unwrap();
+        assert_eq!(already.total_download_bytes(), 0);
     }
 
     #[test]

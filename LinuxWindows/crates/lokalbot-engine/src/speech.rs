@@ -2,14 +2,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
+use lokalbot_ai::qwen_asr::{QwenAsrClient, max_concurrent};
 use lokalbot_ai::remote_transcription::Client;
 use lokalbot_core::Settings;
 use lokalbot_core::remote_transcription::{RemoteTranscription, request_key};
 use parking_lot::Mutex;
 
-use lokalbot_speech::models::{accepts_vocabulary, is_remote};
-use lokalbot_speech::{SpeechServer, Transcriber};
+use lokalbot_speech::models::{accepts_vocabulary, is_remote, requires_llama_runtime};
+use lokalbot_speech::{SpeechError, SpeechServer, Transcriber};
 
 use crate::Shared;
 
@@ -87,6 +88,26 @@ impl SpeechServer for ServerClient {
     }
 }
 
+struct LlamaQwenClient(QwenAsrClient);
+
+impl SpeechServer for LlamaQwenClient {
+    fn transcribe(
+        &self,
+        samples: &[f32],
+        language: Option<&str>,
+        prompt: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        self.0.transcribe(
+            samples,
+            lokalbot_audio::SAMPLE_RATE,
+            language,
+            prompt,
+            cancel,
+        )
+    }
+}
+
 impl SpeechCache {
     pub fn with<T>(
         &self,
@@ -126,6 +147,9 @@ impl SpeechCache {
             .transpose()?;
         let identity = match &server {
             Some(client) => format!("{model_id}|{}", client.identity()),
+            None if requires_llama_runtime(model_id) => {
+                format!("{model_id}|{}", settings.llama_backend)
+            }
             None => model_id.to_string(),
         };
         let mut loaded = self.loaded.lock();
@@ -150,7 +174,34 @@ impl SpeechCache {
                     RemoteTranscription::from_settings(&settings).transcript_engine(),
                     Arc::new(ServerClient(client)),
                 ),
-                None => Transcriber::load(paths, model_id, threads)?,
+                None => match lokalbot_speech::models::find(model_id) {
+                    Some(model) if model.uses_llama_runtime() => {
+                        if !lokalbot_speech::models::is_installed(paths, model) {
+                            return Err(
+                                SpeechError::NotInstalled(model.display_name.to_string()).into()
+                            );
+                        }
+                        let (model_path, projector_path) =
+                            lokalbot_speech::models::llama_paths(paths, model).ok_or_else(
+                                || anyhow!("{} has no GGUF weights configured", model.display_name),
+                            )?;
+                        let client = QwenAsrClient::new(
+                            shared.runtime.clone(),
+                            model.id.to_string(),
+                            model_path,
+                            projector_path,
+                        );
+                        let backend = client.prepare()?;
+                        Transcriber::with_local_server(
+                            paths,
+                            threads,
+                            model,
+                            Arc::new(LlamaQwenClient(client)),
+                            max_concurrent(backend),
+                        )
+                    }
+                    _ => Transcriber::load(paths, model_id, threads)?,
+                },
             };
             *loaded = Some(Loaded {
                 model_id: identity,
@@ -172,9 +223,11 @@ impl SpeechCache {
     }
 
     pub fn is_loaded(&self, model_id: &str) -> bool {
-        self.loaded
-            .try_lock()
-            .is_some_and(|loaded| loaded.as_ref().is_some_and(|l| l.model_id == model_id))
+        self.loaded.try_lock().is_some_and(|loaded| {
+            loaded
+                .as_ref()
+                .is_some_and(|l| l.model_id.split('|').next() == Some(model_id))
+        })
     }
 
     pub fn set_voice_loaded(&self, loaded: bool) {
@@ -185,7 +238,9 @@ impl SpeechCache {
         let mut models = Vec::new();
         if let Some(loaded) = self.loaded.try_lock()
             && let Some(loaded) = loaded.as_ref()
-            && !is_remote(loaded.model_id.split('|').next().unwrap_or_default())
+            && let id = loaded.model_id.split('|').next().unwrap_or_default()
+            && !is_remote(id)
+            && !requires_llama_runtime(id)
         {
             models.push((
                 "Speech recognition",
@@ -274,11 +329,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library =
             lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
-        let shared = Shared::for_tests(library, Settings::default(), |_| {});
+        let settings = Settings::default();
+        let identity = if requires_llama_runtime(MODEL) {
+            format!("{MODEL}|{}", settings.llama_backend)
+        } else {
+            MODEL.into()
+        };
+        let shared = Shared::for_tests(library, settings, |_| {});
         let transcriber =
             Transcriber::with_server(shared.library.paths(), 1, "test".into(), Arc::new(NoWords));
         *shared.speech.loaded.lock() = Some(Loaded {
-            model_id: MODEL.into(),
+            model_id: identity,
             transcriber: Arc::new(transcriber),
             last_used: Instant::now(),
         });

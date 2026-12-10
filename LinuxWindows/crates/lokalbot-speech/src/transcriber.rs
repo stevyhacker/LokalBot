@@ -14,7 +14,7 @@ use lokalbot_core::{
 };
 use parking_lot::{Mutex, MutexGuard};
 
-use crate::asr::{Asr, Decoded, max_span_seconds};
+use crate::asr::{Asr, Decoded};
 use crate::attribution::{
     AlignedSegment, Region, Turn, attribute_words, regions, renumber_speakers, track_attribution,
 };
@@ -33,8 +33,10 @@ pub const MIN_SPEECH_SECONDS: f64 = 0.5;
 const MIN_PIECE_SECONDS: f64 = 0.8;
 const SERVER_WINDOW_SECONDS: f64 = 15.0;
 const SERVER_WINDOW_GAP_SECONDS: f64 = 2.0;
+const LOCAL_SERVER_WINDOW_GAP_SECONDS: f64 = 5.0;
 const SERVER_UPLOADS: usize = 3;
 const SERVER_MINIMUM_SAMPLES: usize = SAMPLE_RATE / 10;
+const LOCAL_SERVER_MINIMUM_SAMPLES: usize = 160;
 
 pub trait SpeechServer: Send + Sync {
     fn transcribe(
@@ -67,6 +69,11 @@ enum Recognizer {
     Local {
         model: &'static SpeechModel,
         asr: Box<Asr>,
+    },
+    LocalServer {
+        model: &'static SpeechModel,
+        server: Arc<dyn SpeechServer>,
+        max_concurrent: usize,
     },
     Server {
         name: String,
@@ -193,6 +200,25 @@ impl Transcriber {
         Ok(transcriber)
     }
 
+    pub fn with_local_server(
+        paths: &LibraryPaths,
+        threads: usize,
+        model: &'static SpeechModel,
+        server: Arc<dyn SpeechServer>,
+        max_concurrent: usize,
+    ) -> Transcriber {
+        let threads = effective_threads(threads);
+        Self::with_recognizer(
+            paths,
+            threads,
+            Recognizer::LocalServer {
+                model,
+                server,
+                max_concurrent: max_concurrent.max(1),
+            },
+        )
+    }
+
     pub fn with_server(
         paths: &LibraryPaths,
         threads: usize,
@@ -235,28 +261,34 @@ impl Transcriber {
 
     pub fn display_name(&self) -> &str {
         match &self.recognizer {
-            Recognizer::Local { model, .. } => model.display_name,
+            Recognizer::Local { model, .. } | Recognizer::LocalServer { model, .. } => {
+                model.display_name
+            }
             Recognizer::Server { name, .. } => name,
         }
     }
 
     fn accepts_prompt(&self) -> bool {
         match &self.recognizer {
-            Recognizer::Local { model, .. } => model.supports_prompt,
+            Recognizer::Local { model, .. } | Recognizer::LocalServer { model, .. } => {
+                model.supports_prompt
+            }
             Recognizer::Server { .. } => true,
         }
     }
 
     fn max_span(&self) -> f64 {
         match &self.recognizer {
-            Recognizer::Local { asr, .. } => max_span_seconds(asr.family()),
+            Recognizer::Local { model, .. } | Recognizer::LocalServer { model, .. } => {
+                model.max_span_seconds()
+            }
             Recognizer::Server { .. } => SERVER_WINDOW_SECONDS,
         }
     }
 
     fn check_language(&self, language: Option<&str>) -> Result<()> {
         let id = match &self.recognizer {
-            Recognizer::Local { model, .. } => model.id,
+            Recognizer::Local { model, .. } | Recognizer::LocalServer { model, .. } => model.id,
             Recognizer::Server { .. } => lokalbot_core::remote_transcription::MODEL_ID,
         };
         validate_language(id, self.display_name(), language)?;
@@ -276,6 +308,32 @@ impl Transcriber {
                 let decoded = asr.decode(samples, language, &vocabulary.hotwords);
                 MutexGuard::unlock_fair(turn);
                 decoded
+            }
+            Recognizer::LocalServer { server, .. } => {
+                if samples.is_empty() {
+                    return Ok(Decoded::default());
+                }
+                let text = if samples.len() < LOCAL_SERVER_MINIMUM_SAMPLES {
+                    let mut padded = samples.to_vec();
+                    padded.resize(LOCAL_SERVER_MINIMUM_SAMPLES, 0.0);
+                    server.transcribe(
+                        &padded,
+                        language,
+                        vocabulary.prompt.as_deref(),
+                        &self.cancelled,
+                    )?
+                } else {
+                    server.transcribe(
+                        samples,
+                        language,
+                        vocabulary.prompt.as_deref(),
+                        &self.cancelled,
+                    )?
+                };
+                Ok(Decoded {
+                    text,
+                    ..Default::default()
+                })
             }
             Recognizer::Server { server, .. } => {
                 if samples.len() < SERVER_MINIMUM_SAMPLES {
@@ -308,13 +366,16 @@ impl Transcriber {
         }
     }
 
-    fn upload_pieces(
+    #[allow(clippy::too_many_arguments)]
+    fn decode_pieces(
         &self,
         pieces: &[Piece],
         samples: &[f32],
         language: Option<&str>,
         vocabulary: &Vocabulary,
         word_timings: bool,
+        concurrency: usize,
+        skip_short_errors: bool,
         advance: &mut dyn FnMut(f64),
     ) -> Result<Vec<Decoded>> {
         let next = AtomicUsize::new(0);
@@ -323,7 +384,7 @@ impl Transcriber {
         let mut decoded = vec![Decoded::default(); pieces.len()];
         let mut first_error = None;
         std::thread::scope(|scope| {
-            for _ in 0..SERVER_UPLOADS.min(pieces.len()) {
+            for _ in 0..concurrency.max(1).min(pieces.len()) {
                 let (sender, next, failed) = (sender.clone(), &next, &failed);
                 scope.spawn(move || {
                     loop {
@@ -334,12 +395,23 @@ impl Transcriber {
                         {
                             return;
                         }
-                        let result = self.decode(
-                            pieces[index].span.samples(samples),
+                        let piece = &pieces[index];
+                        let result = match self.decode(
+                            piece.span.samples(samples),
                             language,
                             vocabulary,
                             word_timings,
-                        );
+                        ) {
+                            Ok(decoded) => Ok(decoded),
+                            Err(error) if skip_short_errors && piece.span.duration() < 1.0 => {
+                                log::warn!(
+                                    "speech: skipped a {:.2}s span the model rejected: {error:#}",
+                                    piece.span.duration()
+                                );
+                                Ok(Decoded::default())
+                            }
+                            Err(error) => Err(error),
+                        };
                         failed.fetch_or(result.is_err(), Ordering::Relaxed);
                         let _ = sender.send((index, result));
                     }
@@ -390,7 +462,10 @@ impl Transcriber {
                 prompt: None,
             },
             Recognizer::Local { .. } => Vocabulary::default(),
-            Recognizer::Server { .. } => Vocabulary {
+            Recognizer::LocalServer { model, .. } if !model.supports_prompt => {
+                Vocabulary::default()
+            }
+            Recognizer::LocalServer { .. } | Recognizer::Server { .. } => Vocabulary {
                 hotwords: Vec::new(),
                 prompt: prompt
                     .map(str::trim)
@@ -801,12 +876,22 @@ impl Transcriber {
         let started = Instant::now();
         let samples = read_track(&plan.path, heard, options.content_range)?;
         let max_span = self.max_span();
-        let uploading = matches!(self.recognizer, Recognizer::Server { .. });
+        let (parallel_workers, merge_gap, skip_short_errors) = match &self.recognizer {
+            Recognizer::Server { .. } => (SERVER_UPLOADS, Some(SERVER_WINDOW_GAP_SECONDS), false),
+            Recognizer::LocalServer { max_concurrent, .. } => (
+                *max_concurrent,
+                Some(LOCAL_SERVER_WINDOW_GAP_SECONDS),
+                false,
+            ),
+            Recognizer::Local { .. } => (1, None, true),
+        };
         let word_timed = plan.regions.is_some()
             && matches!(&self.recognizer, Recognizer::Server { server, .. }
                 if server.provides_word_timings());
-        let spans = if uploading && (plan.regions.is_none() || word_timed) {
-            merge_spans(&plan.spans, SERVER_WINDOW_GAP_SECONDS, max_span)
+        let spans = if let Some(gap) = merge_gap
+            && (plan.regions.is_none() || word_timed)
+        {
+            merge_spans(&plan.spans, gap, max_span)
         } else {
             plan.spans.clone()
         };
@@ -819,11 +904,21 @@ impl Transcriber {
         let fallback = track_attribution(plan.source, options.microphone_is_user);
         let label = crate::attribution::prefix(plan.source);
         let echo = self.prompt_echo(options.vocabulary_prompt.as_deref());
-        let uploaded = if uploading {
-            Some(self.upload_pieces(&pieces, &samples, language, vocabulary, word_timed, advance)?)
-        } else {
-            None
-        };
+        let uploaded =
+            if parallel_workers > 1 || matches!(self.recognizer, Recognizer::Server { .. }) {
+                Some(self.decode_pieces(
+                    &pieces,
+                    &samples,
+                    language,
+                    vocabulary,
+                    word_timed,
+                    parallel_workers,
+                    skip_short_errors,
+                    advance,
+                )?)
+            } else {
+                None
+            };
         let duration = samples.len() as f64 / SAMPLE_RATE as f64;
         if word_timed {
             let uploaded = uploaded.unwrap_or_default();
@@ -857,7 +952,7 @@ impl Transcriber {
                 let decoded =
                     match self.decode(piece.span.samples(&samples), language, vocabulary, false) {
                         Ok(decoded) => decoded,
-                        Err(error) if piece.span.duration() < 1.0 => {
+                        Err(error) if skip_short_errors && piece.span.duration() < 1.0 => {
                             log::warn!(
                                 "speech: skipped a {:.2}s span the model rejected: {error:#}",
                                 piece.span.duration()
@@ -1789,5 +1884,112 @@ mod tests {
             ..decoded
         };
         assert!(token_rows(&mismatched, span(0.0, 3.0)).is_none());
+    }
+
+    struct CaptureCall {
+        samples: usize,
+        language: Option<String>,
+        prompt: Option<String>,
+    }
+
+    struct CaptureServer {
+        seen: Mutex<Vec<CaptureCall>>,
+    }
+
+    impl SpeechServer for CaptureServer {
+        fn transcribe(
+            &self,
+            samples: &[f32],
+            language: Option<&str>,
+            prompt: Option<&str>,
+            _cancel: &AtomicBool,
+        ) -> Result<String> {
+            self.seen.lock().push(CaptureCall {
+                samples: samples.len(),
+                language: language.map(str::to_string),
+                prompt: prompt.map(str::to_string),
+            });
+            Ok("hello world".into())
+        }
+    }
+
+    #[test]
+    fn local_server_transcriber_enforces_qwen_language_windows_and_padding() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(root.path());
+        let model = models::find(models::DEFAULT_TRANSCRIPTION_MODEL).unwrap();
+        let server = Arc::new(CaptureServer {
+            seen: Mutex::new(Vec::new()),
+        });
+        let transcriber = Transcriber::with_local_server(&paths, 1, model, server.clone(), 3);
+        assert_eq!(transcriber.display_name(), "Qwen3-ASR 1.7B (LokalBot v3)");
+        assert_eq!(transcriber.max_span(), 30.0);
+        assert!(transcriber.check_language(Some("sr")).is_ok());
+        let uk = transcriber.check_language(Some("uk")).unwrap_err();
+        assert!(uk.to_string().contains("Qwen3-ASR 1.7B (LokalBot v3)"));
+        let vocab = transcriber.vocabulary(Some("  Mila Novak, Orion  "));
+        let decoded = transcriber
+            .decode(&[0.1; 11], Some("sr"), &vocab, false)
+            .unwrap();
+        assert_eq!(decoded.text, "hello world");
+        let seen = server.seen.lock();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].samples, LOCAL_SERVER_MINIMUM_SAMPLES);
+        assert_eq!(seen[0].language.as_deref(), Some("sr"));
+        assert_eq!(seen[0].prompt.as_deref(), Some("Mila Novak, Orion"));
+    }
+
+    struct FailingServer {
+        seen_samples: Mutex<Vec<usize>>,
+    }
+
+    impl SpeechServer for FailingServer {
+        fn transcribe(
+            &self,
+            samples: &[f32],
+            _language: Option<&str>,
+            _prompt: Option<&str>,
+            _cancel: &AtomicBool,
+        ) -> Result<String> {
+            self.seen_samples.lock().push(samples.len());
+            anyhow::bail!("llama-server unavailable")
+        }
+    }
+
+    #[test]
+    fn local_server_propagates_errors_on_short_spans_for_gpu_and_cpu() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("system.wav");
+        let mut short_speech: Vec<f32> = (0..(SAMPLE_RATE * 11 / 20))
+            .map(|i| {
+                0.4 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / SAMPLE_RATE as f32).sin()
+            })
+            .collect();
+        short_speech.extend(std::iter::repeat_n(0.0, SAMPLE_RATE));
+        lokalbot_audio::write_wav_16k(&wav, &short_speech).unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let model = models::find(models::DEFAULT_TRANSCRIPTION_MODEL).unwrap();
+        for workers in [3usize, 1usize] {
+            let server = Arc::new(FailingServer {
+                seen_samples: Mutex::new(Vec::new()),
+            });
+            let transcriber =
+                Transcriber::with_local_server(&paths, 1, model, server.clone(), workers);
+            let error = transcriber
+                .transcribe_meeting(None, Some(&wav), &TranscribeOptions::default(), &mut |_| {})
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "llama-server unavailable",
+                "workers={workers}"
+            );
+            let seen = server.seen_samples.lock();
+            assert_eq!(seen.len(), 1, "workers={workers}");
+            assert!(
+                seen[0] < SAMPLE_RATE,
+                "expected a <1.0s span, got {} samples (workers={workers})",
+                seen[0]
+            );
+        }
     }
 }

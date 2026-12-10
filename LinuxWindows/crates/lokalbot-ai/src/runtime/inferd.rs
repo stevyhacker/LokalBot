@@ -98,7 +98,7 @@ pub fn cli_role_name(role: super::Role) -> Option<&'static str> {
         super::Role::Main => Some("think"),
         super::Role::Autocomplete => Some("autocomplete"),
         super::Role::Embedder => Some("embedder"),
-        super::Role::MediaEmbedder => None,
+        super::Role::MediaEmbedder | super::Role::QwenAsr => None,
     }
 }
 

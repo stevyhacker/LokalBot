@@ -12,14 +12,6 @@ use sherpa_onnx::{
 
 use crate::models::{Family, SpeechModel, model_file};
 
-pub fn max_span_seconds(family: Family) -> f64 {
-    match family {
-        Family::Qwen3Asr => 15.0,
-        Family::NemoTransducer | Family::SenseVoice | Family::NemoCtc => 30.0,
-        Family::Whisper => 28.0,
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Decoded {
     pub text: String,
@@ -87,6 +79,9 @@ pub struct Asr {
 
 impl Asr {
     pub fn load(paths: &LibraryPaths, model: &'static SpeechModel, threads: usize) -> Result<Self> {
+        if model.uses_llama_runtime() {
+            bail!("{} runs on llama.cpp", model.display_name);
+        }
         let family = model
             .family()
             .ok_or_else(|| anyhow!("{} is not a transcription model", model.display_name))?;
@@ -151,10 +146,6 @@ impl Asr {
             base: config,
             current: Mutex::new((None, Arc::new(recognizer))),
         })
-    }
-
-    pub fn family(&self) -> Family {
-        self.family
     }
 
     fn recognizer(&self, language: Option<&str>) -> Result<Arc<OfflineRecognizer>> {

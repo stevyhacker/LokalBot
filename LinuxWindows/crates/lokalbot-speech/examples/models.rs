@@ -18,19 +18,20 @@ fn main() -> anyhow::Result<()> {
                 Err(error) => println!("{}: {error:#}", model.id),
             }
         }
-        let info = models::download_info(model);
+        let list = models::downloads(&paths, model);
+        let first = &list[0];
         println!(
-            "{:<26} {:<30} {:>11} B  {}  {}  {}",
+            "{:<28} {:<30} {:>11} B  {}  {}  {}",
             model.id,
             model.display_name,
-            info.size,
+            model.size_bytes(),
             if models::is_installed(&paths, model) {
                 "installed"
             } else {
                 "missing  "
             },
-            &info.sha256[..12],
-            info.url
+            &first.sha256[..12],
+            first.url
         );
     }
     Ok(())

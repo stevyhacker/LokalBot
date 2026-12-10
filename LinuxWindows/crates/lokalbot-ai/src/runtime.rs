@@ -232,14 +232,16 @@ pub enum Role {
     Embedder,
     Autocomplete,
     MediaEmbedder,
+    QwenAsr,
 }
 
 impl Role {
-    pub const ALL: [Role; 4] = [
+    pub const ALL: [Role; 5] = [
         Role::Main,
         Role::Embedder,
         Role::Autocomplete,
         Role::MediaEmbedder,
+        Role::QwenAsr,
     ];
 
     pub fn release_port(self) -> u16 {
@@ -248,6 +250,7 @@ impl Role {
             Role::Embedder => 17_873,
             Role::Autocomplete => 17_874,
             Role::MediaEmbedder => 17_875,
+            Role::QwenAsr => 17_877,
         }
     }
 
@@ -260,6 +263,15 @@ impl Role {
             Role::Main => 32_768,
             Role::Embedder | Role::MediaEmbedder => 2_048,
             Role::Autocomplete => 4_096,
+            Role::QwenAsr => crate::qwen_asr::GPU_CONTEXT_TOKENS,
+        }
+    }
+
+    pub fn context_tokens_for(self, backend: LlamaBackend) -> u32 {
+        if self == Role::QwenAsr && !backend.is_gpu() {
+            crate::qwen_asr::CPU_CONTEXT_TOKENS
+        } else {
+            self.context_tokens()
         }
     }
 
@@ -267,7 +279,7 @@ impl Role {
         match self {
             Role::Main | Role::Embedder => Duration::from_secs(600),
             Role::Autocomplete => Duration::from_secs(900),
-            Role::MediaEmbedder => Duration::from_secs(120),
+            Role::MediaEmbedder | Role::QwenAsr => Duration::from_secs(120),
         }
     }
 
@@ -277,6 +289,7 @@ impl Role {
             Role::Embedder => "embedder",
             Role::Autocomplete => "autocomplete",
             Role::MediaEmbedder => "media-embedder",
+            Role::QwenAsr => "qwen-asr",
         }
     }
 
@@ -285,17 +298,25 @@ impl Role {
     }
 
     fn projector_args(self, projector: &Path) -> Vec<String> {
-        if self != Role::MediaEmbedder {
-            return Vec::new();
+        match self {
+            Role::MediaEmbedder => vec![
+                "--mmproj".into(),
+                projector.to_string_lossy().into_owned(),
+                "--image-min-tokens".into(),
+                "1".into(),
+                "--image-max-tokens".into(),
+                "1120".into(),
+            ],
+            Role::QwenAsr => vec!["--mmproj".into(), projector.to_string_lossy().into_owned()],
+            _ => Vec::new(),
         }
-        vec![
-            "--mmproj".into(),
-            projector.to_string_lossy().into_owned(),
-            "--image-min-tokens".into(),
-            "1".into(),
-            "--image-max-tokens".into(),
-            "1120".into(),
-        ]
+    }
+
+    fn env_vars(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Role::QwenAsr => &[("LLAMA_MEDIA_MARKER", crate::qwen_asr::MEDIA_MARKER)],
+            _ => &[],
+        }
     }
 
     fn extra_args(self, flags: &[String], backend: LlamaBackend) -> Vec<String> {
@@ -354,6 +375,18 @@ impl Role {
                 }
                 if backend == LlamaBackend::Vulkan && has("--flash-attn") {
                     args.extend(["--flash-attn".into(), "off".into()]);
+                }
+            }
+            Role::QwenAsr => {
+                args.extend([
+                    "--parallel".into(),
+                    crate::qwen_asr::max_concurrent(backend).to_string(),
+                ]);
+                if has("--ubatch-size") {
+                    args.extend(["--ubatch-size".into(), "2048".into()]);
+                }
+                if has("--cache-ram") {
+                    args.extend(["--cache-ram".into(), "0".into()]);
                 }
             }
         }
@@ -1352,6 +1385,7 @@ struct Running {
     child: Option<Child>,
     borrowed: bool,
     model_path: PathBuf,
+    projector_path: Option<PathBuf>,
     model_id: String,
     binary: PathBuf,
     token: String,
@@ -1370,7 +1404,7 @@ struct ServerState {
     leases: usize,
     held_open: usize,
     idle_since: Option<Instant>,
-    desired: Option<(String, PathBuf)>,
+    desired: Option<(String, PathBuf, Option<PathBuf>)>,
 }
 
 struct ServerInner {
@@ -1403,6 +1437,7 @@ pub struct Lease {
     token: String,
     model_id: String,
     model_path: PathBuf,
+    backend: LlamaBackend,
     held_open: bool,
 }
 
@@ -1429,6 +1464,10 @@ impl Lease {
 
     pub fn model_path(&self) -> &Path {
         &self.model_path
+    }
+
+    pub fn backend(&self) -> LlamaBackend {
+        self.backend
     }
 
     pub fn mark_unreachable(&self) {
@@ -1499,21 +1538,24 @@ impl LlamaServer {
 
     pub fn set_model(&self, entry: &ModelEntry) {
         let path = catalog::model_path(&self.inner.installer.paths, entry);
-        self.inner.state.lock().desired = Some((entry.id.to_string(), path));
+        self.inner.state.lock().desired = Some((entry.id.to_string(), path, None));
     }
 
     pub fn lease(&self) -> Result<Lease> {
         let desired = {
             let state = self.inner.state.lock();
             match &state.phase {
-                Phase::Running(running) => {
-                    Some((running.model_id.clone(), running.model_path.clone()))
-                }
+                Phase::Running(running) => Some((
+                    running.model_id.clone(),
+                    running.model_path.clone(),
+                    running.projector_path.clone(),
+                )),
                 _ => state.desired.clone(),
             }
         };
-        let (id, path) = desired.ok_or(AiError::NoModel)?;
-        self.inner.lease_path(&id, &path, false)
+        let (id, path, projector) = desired.ok_or(AiError::NoModel)?;
+        self.inner
+            .lease_path(&id, &path, projector.as_deref(), false)
     }
 
     pub fn lease_model(&self, entry: &ModelEntry) -> Result<Lease> {
@@ -1524,14 +1566,29 @@ impl LlamaServer {
         self.lease_entry(entry, true)
     }
 
+    pub fn lease_files(
+        &self,
+        model_id: &str,
+        model_path: &Path,
+        projector_path: Option<&Path>,
+    ) -> Result<Lease> {
+        self.inner.state.lock().desired = Some((
+            model_id.to_string(),
+            model_path.to_path_buf(),
+            projector_path.map(Path::to_path_buf),
+        ));
+        self.inner
+            .lease_path(model_id, model_path, projector_path, false)
+    }
+
     fn lease_entry(&self, entry: &ModelEntry, held_open: bool) -> Result<Lease> {
         let paths = &self.inner.installer.paths;
         if !catalog::verify_downloaded(paths, entry)? {
             return Err(AiError::ModelMissing(entry.display_name.into()).into());
         }
         let path = catalog::model_path(paths, entry);
-        self.inner.state.lock().desired = Some((entry.id.to_string(), path.clone()));
-        self.inner.lease_path(entry.id, &path, held_open)
+        self.inner.state.lock().desired = Some((entry.id.to_string(), path.clone(), None));
+        self.inner.lease_path(entry.id, &path, None, held_open)
     }
 
     pub fn stop(&self) {
@@ -1565,6 +1622,7 @@ impl ServerInner {
         self: &Arc<Self>,
         model_id: &str,
         model_path: &Path,
+        projector_path: Option<&Path>,
         held_open: bool,
     ) -> Result<Lease> {
         enum Next {
@@ -1581,6 +1639,7 @@ impl ServerInner {
             let next = match &mut state.phase {
                 Phase::Running(running)
                     if running.model_path == model_path
+                        && running.projector_path.as_deref() == projector_path
                         && self.installer.accepts_backend(running.backend) =>
                 {
                     let alive = match running.child.as_mut() {
@@ -1608,6 +1667,7 @@ impl ServerInner {
                         token: running.token.clone(),
                         model_id: running.model_id.clone(),
                         model_path: running.model_path.clone(),
+                        backend: running.backend,
                         held_open,
                     });
                 }
@@ -1634,7 +1694,7 @@ impl ServerInner {
                     if let Phase::Running(running) = previous {
                         self.stop_running(*running);
                     }
-                    let started = self.start(model_id, model_path);
+                    let started = self.start(model_id, model_path, projector_path);
                     state = self.state.lock();
                     let result = match started {
                         Ok(running) => {
@@ -1647,6 +1707,7 @@ impl ServerInner {
                                 token: running.token.clone(),
                                 model_id: running.model_id.clone(),
                                 model_path: running.model_path.clone(),
+                                backend: running.backend,
                                 held_open,
                             };
                             state.phase = Phase::Running(Box::new(running));
@@ -1665,13 +1726,25 @@ impl ServerInner {
         }
     }
 
-    fn start(&self, model_id: &str, model_path: &Path) -> Result<Running> {
+    fn start(
+        &self,
+        model_id: &str,
+        model_path: &Path,
+        projector_path: Option<&Path>,
+    ) -> Result<Running> {
         let installer = &self.installer;
         let never = AtomicBool::new(false);
         let allow_download = self.role.downloads_runtime() && installer.preference() != "cuda";
         let (backend, record, binary) =
             installer.resolve(allow_download, &never, &mut |_, _| {})?;
-        match self.launch(model_id, model_path, backend, &record, &binary) {
+        match self.launch(
+            model_id,
+            model_path,
+            projector_path,
+            backend,
+            &record,
+            &binary,
+        ) {
             Ok(running) => Ok(running),
             Err(err) if backend == LlamaBackend::Vulkan && installer.automatic() => {
                 log::warn!(
@@ -1681,7 +1754,14 @@ impl ServerInner {
                 installer.fall_back_to_cpu();
                 let (backend, record, binary) =
                     installer.resolve(allow_download, &never, &mut |_, _| {})?;
-                self.launch(model_id, model_path, backend, &record, &binary)
+                self.launch(
+                    model_id,
+                    model_path,
+                    projector_path,
+                    backend,
+                    &record,
+                    &binary,
+                )
             }
             Err(err) => {
                 if backend == LlamaBackend::Cuda {
@@ -1696,6 +1776,7 @@ impl ServerInner {
         &self,
         model_id: &str,
         model_path: &Path,
+        projector_path: Option<&Path>,
         backend: LlamaBackend,
         record: &InstallRecord,
         binary: &Path,
@@ -1703,11 +1784,14 @@ impl ServerInner {
         let paths = &self.installer.paths;
         let mut extra_args = self.role.extra_args(&record.flags, backend);
         extra_args.extend(self.role.model_spec_args(&record.flags, model_id));
-        extra_args.extend(
-            self.role
-                .projector_args(&catalog::model_path(paths, catalog::projector_entry())),
-        );
-        let context = self.role.context_tokens();
+        let default_projector = (self.role == Role::MediaEmbedder)
+            .then(|| catalog::model_path(paths, catalog::projector_entry()));
+        if let Some(projector) = projector_path.or(default_projector.as_deref()) {
+            extra_args.extend(self.role.projector_args(projector));
+        } else if self.role == Role::QwenAsr {
+            return Err(AiError::ModelMissing(format!("{model_id} audio encoder")).into());
+        }
+        let context = self.role.context_tokens_for(backend);
         let mut detected_vram_mib: Option<u64> = None;
         if backend == LlamaBackend::Cuda {
             if let Some(marker) = read_marker(paths, self.port)
@@ -1727,9 +1811,15 @@ impl ServerInner {
                     expected.extend(cache);
                 }
                 expected.extend(cuda_launch_args(&device));
-                if let Some(running) =
-                    self.reclaim(model_id, model_path, binary, context, &expected, backend)?
-                {
+                if let Some(running) = self.reclaim(
+                    model_id,
+                    model_path,
+                    projector_path,
+                    binary,
+                    context,
+                    &expected,
+                    backend,
+                )? {
                     return Ok(running);
                 }
             }
@@ -1768,6 +1858,7 @@ impl ServerInner {
         if let Some(running) = self.reclaim(
             model_id,
             model_path,
+            projector_path,
             &expected_binary,
             context,
             &extra_args,
@@ -1832,6 +1923,9 @@ impl ServerInner {
             cmd.args(&args);
             (binary.to_path_buf(), cmd)
         };
+        for (key, value) in self.role.env_vars() {
+            command.env(key, value);
+        }
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -1963,6 +2057,7 @@ impl ServerInner {
                     child: Some(child),
                     borrowed: false,
                     model_path: model_path.to_path_buf(),
+                    projector_path: projector_path.map(Path::to_path_buf),
                     model_id: model_id.to_string(),
                     binary: launched_binary,
                     token,
@@ -1980,10 +2075,12 @@ impl ServerInner {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn reclaim(
         &self,
         model_id: &str,
         model_path: &Path,
+        projector_path: Option<&Path>,
         binary: &Path,
         context: u32,
         extra_args: &[String],
@@ -2034,6 +2131,7 @@ impl ServerInner {
                 child: None,
                 borrowed: owner_alive,
                 model_path: model_path.to_path_buf(),
+                projector_path: projector_path.map(Path::to_path_buf),
                 model_id: model_id.to_string(),
                 binary: binary.to_path_buf(),
                 token: marker.authentication_token,
@@ -2158,7 +2256,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 struct Shared {
     installer: Arc<Installer>,
-    servers: [LlamaServer; 4],
+    servers: [LlamaServer; 5],
     reaper: std::sync::Once,
 }
 
@@ -2225,6 +2323,7 @@ impl RuntimeManager {
             server(Role::Embedder),
             server(Role::Autocomplete),
             server(Role::MediaEmbedder),
+            server(Role::QwenAsr),
         ];
         Self {
             shared: Arc::new(Shared {
@@ -2512,6 +2611,20 @@ impl RuntimeManager {
         self.lease(Role::Autocomplete, model)
     }
 
+    pub fn qwen_asr_server(
+        &self,
+        model_id: &str,
+        model_path: &Path,
+        projector_path: &Path,
+    ) -> Result<Lease> {
+        if !catalog::looks_like_gguf(model_path) || !catalog::looks_like_gguf(projector_path) {
+            return Err(AiError::ModelMissing(model_id.into()).into());
+        }
+        self.start_reaper();
+        self.server(Role::QwenAsr)
+            .lease_files(model_id, model_path, Some(projector_path))
+    }
+
     pub fn lease(&self, role: Role, model: &ModelEntry) -> Result<Lease> {
         self.start_reaper();
         self.server(role).lease_model(model)
@@ -2528,7 +2641,23 @@ mod tests {
         assert_eq!(Role::Embedder.release_port(), 17_873);
         assert_eq!(Role::Autocomplete.release_port(), 17_874);
         assert_eq!(Role::MediaEmbedder.release_port(), 17_875);
+        assert_eq!(Role::QwenAsr.release_port(), 17_877);
         assert_eq!(Role::MediaEmbedder.context_tokens(), 2_048);
+        assert_eq!(Role::QwenAsr.context_tokens(), 6_144);
+        assert_eq!(
+            Role::QwenAsr.context_tokens_for(LlamaBackend::Vulkan),
+            6_144
+        );
+        assert_eq!(Role::QwenAsr.context_tokens_for(LlamaBackend::Cuda), 6_144);
+        assert_eq!(Role::QwenAsr.context_tokens_for(LlamaBackend::Cpu), 2_048);
+        assert_eq!(
+            Role::QwenAsr.projector_args(Path::new("/m/p.gguf")),
+            ["--mmproj", "/m/p.gguf"]
+        );
+        assert_eq!(
+            Role::QwenAsr.env_vars(),
+            [("LLAMA_MEDIA_MARKER", crate::qwen_asr::MEDIA_MARKER)]
+        );
         assert_eq!(
             Role::MediaEmbedder.projector_args(Path::new("/m/p.gguf")),
             [
@@ -2546,6 +2675,28 @@ mod tests {
                 .is_empty()
         );
         let all: Vec<String> = CONDITIONAL_FLAGS.iter().map(|f| f.to_string()).collect();
+        assert_eq!(
+            Role::QwenAsr.extra_args(&all, LlamaBackend::Vulkan),
+            [
+                "--parallel",
+                "3",
+                "--ubatch-size",
+                "2048",
+                "--cache-ram",
+                "0"
+            ]
+        );
+        assert_eq!(
+            Role::QwenAsr.extra_args(&all, LlamaBackend::Cpu),
+            [
+                "--parallel",
+                "1",
+                "--ubatch-size",
+                "2048",
+                "--cache-ram",
+                "0"
+            ]
+        );
         assert_eq!(
             Role::Main.extra_args(&all, LlamaBackend::Vulkan),
             [
@@ -3385,6 +3536,7 @@ mod tests {
         let Err(error) = server.launch(
             "test",
             Path::new("test.gguf"),
+            None,
             LlamaBackend::Cpu,
             &record,
             &binary,
@@ -3409,6 +3561,7 @@ mod tests {
                     child: None,
                     borrowed: true,
                     model_path: path,
+                    projector_path: None,
                     model_id: model.id.to_string(),
                     binary: PathBuf::new(),
                     token: "t".into(),
@@ -3434,9 +3587,11 @@ mod tests {
         let loaded_path = catalog::model_path(manager.paths(), loaded);
         let other_path = catalog::model_path(manager.paths(), other);
 
-        let task = server.lease_path(loaded.id, &loaded_path, true).unwrap();
+        let task = server
+            .lease_path(loaded.id, &loaded_path, None, true)
+            .unwrap();
         let asked = Instant::now();
-        let Err(refused) = server.lease_path(other.id, &other_path, false) else {
+        let Err(refused) = server.lease_path(other.id, &other_path, None, false) else {
             panic!("the model changed under an open task");
         };
         assert!(
@@ -3450,7 +3605,11 @@ mod tests {
                 loaded.display_name
             )
         );
-        drop(server.lease_path(loaded.id, &loaded_path, false).unwrap());
+        drop(
+            server
+                .lease_path(loaded.id, &loaded_path, None, false)
+                .unwrap(),
+        );
         assert_eq!(server.state.lock().held_open, 1);
         drop(task);
         let state = server.state.lock();
@@ -3505,7 +3664,7 @@ mod tests {
             let error = manager
                 .server(role)
                 .inner
-                .start("test", Path::new("missing.gguf"))
+                .start("test", Path::new("missing.gguf"), None)
                 .err()
                 .unwrap();
             assert!(
@@ -3635,6 +3794,7 @@ mod tests {
         let result = server.launch(
             "test",
             Path::new("test.gguf"),
+            None,
             LlamaBackend::Cuda,
             &record,
             &binary,
@@ -3744,6 +3904,7 @@ mod tests {
             .reclaim(
                 "m",
                 Path::new("/nonexistent/m.gguf"),
+                None,
                 Path::new("/nonexistent/llama-server"),
                 32_768,
                 &[],
@@ -3768,6 +3929,21 @@ mod tests {
                 Some(AiError::ModelMissing(_))
             ),
             "{err}"
+        );
+        let qwen_err = manager
+            .qwen_asr_server(
+                "qwen3-asr-1.7b-lokalbot-v3",
+                &dir.path().join("missing-decoder.gguf"),
+                &dir.path().join("missing-projector.gguf"),
+            )
+            .err()
+            .unwrap();
+        assert!(
+            matches!(
+                qwen_err.downcast_ref::<AiError>(),
+                Some(AiError::ModelMissing(_))
+            ),
+            "{qwen_err}"
         );
         assert!(!dir.path().join("runtimes").exists());
         assert_eq!(manager.installed_backend(), None);

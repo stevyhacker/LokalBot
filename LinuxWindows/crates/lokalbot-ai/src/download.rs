@@ -56,6 +56,51 @@ pub fn download(
     download_with(spec, cancel, progress, &Options::default())
 }
 
+pub fn download_all(
+    specs: &[DownloadSpec],
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<()> {
+    let Some(first) = specs.first() else {
+        return Ok(());
+    };
+    if specs.len() == 1 {
+        return download(first, cancel, progress);
+    }
+    if let Some(dir) = first.dest.parent() {
+        fs::create_dir_all(dir)?;
+        if let Some(available) = free_space(dir) {
+            let needed: u64 = specs
+                .iter()
+                .filter(|spec| !installed(&spec.dest, spec.size, &spec.sha256))
+                .map(|spec| {
+                    let part = with_suffix(&spec.dest, ".part");
+                    let stashed = stashed_bytes(&part, spec.size);
+                    spec.size.saturating_sub(stashed)
+                })
+                .sum();
+            if available < needed {
+                bail!(
+                    "Not enough free disk space: {} needed, {} available.",
+                    gigabytes(needed),
+                    gigabytes(available)
+                );
+            }
+        }
+    }
+    let total: u64 = specs.iter().map(|spec| spec.size).sum();
+    let mut completed = 0u64;
+    for spec in specs {
+        let base = completed;
+        download(spec, cancel, &mut |done, _| {
+            progress(base.saturating_add(done).min(total), total);
+        })?;
+        completed = completed.saturating_add(spec.size);
+    }
+    progress(total, total);
+    Ok(())
+}
+
 pub fn download_allowing_loopback_http(
     spec: &DownloadSpec,
     cancel: &AtomicBool,

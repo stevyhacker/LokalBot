@@ -21,7 +21,7 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Feature | Linux | Windows | Notes |
 | --- | --- | --- | --- |
 | Meetings: record mic + system audio | ✓ (the meeting app's own streams, else the PulseAudio/PipeWire monitor) | ✓ (process loopback on build 20348+, else WASAPI loopback) | No bot joins the call. Quitting saves a recording first; recording won't start with under 1 GB free. Tracks are 16 kHz WAV files; meetings recorded on macOS (AAC `.m4a`) play and transcribe too. A recording cut short by a crash or power loss is closed at its last audio when LokalBot starts again, then processed as usual. |
-| On-device transcription | ✓ | ✓ | sherpa-onnx: Qwen3-ASR 0.6B by default; Parakeet v3 and v2, SenseVoice, GigaAM Russian and Whisper turbo optional, or a transcription server you approve. Speakers are separated with pyannote segmentation and TitaNet embeddings. |
+| On-device transcription | ✓ | ✓ | llama.cpp (Vulkan, experimental CUDA or CPU): Qwen3-ASR 1.7B (LokalBot v3) by default, Qwen3-ASR 0.6B (LokalBot v1) in Lightweight, and stock Qwen3-ASR 1.7B; sherpa-onnx: Parakeet v3 and v2, Whisper turbo, SenseVoice, GigaAM Russian and legacy Qwen3-ASR 0.6B, or a transcription server you approve. Speakers are separated with pyannote segmentation and TitaNet embeddings. |
 | Notes, actions, decisions, day digest, project notes, follow-up drafts | ✓ | ✓ | The macOS prompts, run by the built-in llama.cpp server (Vulkan, experimental CUDA or CPU), Ollama, an OpenAI-compatible server you approve, or your own ChatGPT, Claude, Antigravity, or Gemini plan (see [Think providers](#think-providers)). Follow-ups are written only by a model on your computer, and LokalBot never sends them. |
 | Ask with citations | ✓ | ✓ | As on macOS, the model looks things up with tools (search, list and read meetings, action items, screen text, app activity) and answers once it has enough; each citation must match a source a tool returned. A Think model running on the CPU, or one with a context window under 16K tokens, instead gets the relevant meetings found first (keyword and meaning search) and answers in one turn. |
 | Keyword and meaning search, Quick Recall | ✓ | ✓ | SQLite FTS5 plus EmbeddingGemma vectors, kept up to date in the background; Ask's result list fuses keyword and meaning matches by meeting, and saved screens can be found by what they show. Quick Recall opens from its system-wide shortcut or Ctrl+K inside LokalBot: it lists meetings, screens, files and agent notes three of each, runs every app command, and answers Ctrl+Return questions in place with numbered sources. |
@@ -53,8 +53,8 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 ### NVIDIA CUDA (experimental)
 
 Settings → Models → Advanced → llama.cpp offers **CUDA (experimental)** on Linux x86_64 and
-Windows x64. It accelerates the built-in Think, search and autocomplete models;
-transcription and speaker separation still use their separate CPU engines.
+Windows x64. It accelerates the built-in Qwen3-ASR transcription, Think, search and autocomplete models;
+sherpa-onnx transcription models and speaker separation still use their separate CPU engines.
 
 Setup picks one of two pinned llama.cpp CUDA builds from the driver's CUDA
 version and each GPU's compute capability (read with `nvidia-smi`):

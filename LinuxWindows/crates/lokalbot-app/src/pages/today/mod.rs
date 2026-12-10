@@ -318,21 +318,27 @@ impl TodayPage {
         if self.seeded_demo_library {
             return None;
         }
-        let offer = {
+        let (offer, total) = {
             let data = self.data.read(cx);
-            DefaultModelUpgradeOffer::current(&data.settings, &data.models.installed)
-        }?;
+            let offer = DefaultModelUpgradeOffer::current(&data.settings, &data.models.installed)?;
+            let total = crate::pages::settings::models::default_model_upgrade_download_bytes(
+                &offer,
+                &data.settings,
+                &data.models.installed,
+            );
+            (offer, total)
+        };
         let lb = cx.lb().clone();
         let roles = offer
             .items
             .iter()
             .map(|item| match item.role {
+                DefaultModelUpgradeRole::Transcribe => lokalbot_i18n::tr("Transcribe"),
                 DefaultModelUpgradeRole::Think => lokalbot_i18n::tr("Think"),
                 DefaultModelUpgradeRole::Autocomplete => lokalbot_i18n::tr("Autocomplete"),
             })
             .collect::<Vec<_>>()
             .join(", ");
-        let total = offer.total_download_bytes();
         let detail = if total > 0 {
             lokalbot_i18n::fill(
                 lokalbot_i18n::tr(

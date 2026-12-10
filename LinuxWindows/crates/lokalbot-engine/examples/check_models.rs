@@ -43,6 +43,12 @@ fn main() -> Result<()> {
         if !lokalbot_speech::models::is_remote(&settings.transcription_model) {
             engine.send(Command::DownloadModel(settings.transcription_model.clone()));
             wait_for_download(&receiver, &settings.transcription_model)?;
+            if lokalbot_speech::models::requires_llama_runtime(&settings.transcription_model) {
+                engine.send(Command::DownloadModel(
+                    lokalbot_engine::RUNTIME_ID.to_string(),
+                ));
+                wait_for_download(&receiver, lokalbot_engine::RUNTIME_ID)?;
+            }
         }
     }
     engine.send(Command::CheckModels(roles));
