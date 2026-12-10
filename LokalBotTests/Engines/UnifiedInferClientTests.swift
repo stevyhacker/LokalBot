@@ -5,18 +5,33 @@ import XCTest
 
 final class UnifiedInferClientTests: XCTestCase {
     func testLegacySwitchAlwaysOverridesUnifiedOptIn() {
-        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [:]))
-        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "0"]))
-        XCTAssertTrue(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "1"]))
-        XCTAssertTrue(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "true"]))
+        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [:], settingEnabled: false))
+        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "0"], settingEnabled: false))
+        XCTAssertTrue(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "1"], settingEnabled: false))
+        XCTAssertTrue(UnifiedInferMode.isUnifiedEnabled(environment: ["LOKALBOT_INFER_UNIFIED": "true"], settingEnabled: false))
+        XCTAssertTrue(UnifiedInferMode.isUnifiedEnabled(environment: [:], settingEnabled: true))
+        XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [
+            "LOKALBOT_INFER_LEGACY": "1",
+        ], settingEnabled: true))
         XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [
             "LOKALBOT_INFER_LEGACY": "1",
             "LOKALBOT_INFER_UNIFIED": "1",
-        ]))
+        ], settingEnabled: false))
         XCTAssertFalse(UnifiedInferMode.isUnifiedEnabled(environment: [
             "LOKALBOT_INFER_LEGACY": "true",
             "LOKALBOT_INFER_UNIFIED": "on",
-        ]))
+        ], settingEnabled: true))
+    }
+
+    func testAppSettingsPersistsUnifiedInferenceToggleAndDefaultsOff() throws {
+        XCTAssertFalse(AppSettings().unifiedInferenceEnabled)
+        var settings = AppSettings()
+        settings.unifiedInferenceEnabled = true
+        let encoded = try JSONEncoder().encode(settings)
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
+        XCTAssertTrue(decoded.unifiedInferenceEnabled)
+        let legacyDecoded = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertFalse(legacyDecoded.unifiedInferenceEnabled)
     }
 
     func testLaunchPlanRequiresUnifiedOptInMainRoleAndExecutables() throws {
@@ -43,8 +58,23 @@ final class UnifiedInferClientTests: XCTestCase {
             contextTokens: 32_768,
             authenticationToken: "tok",
             environment: ["LOKALBOT_INFERD_PATH": inferdBin.path],
+            settingEnabled: false,
             bundleHelpersURL: nil,
             supportDirectory: dir))
+
+        let settingPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: modelURL,
+            projectorURL: nil,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationToken: "tok-setting",
+            environment: ["LOKALBOT_INFERD_PATH": inferdBin.path],
+            settingEnabled: true,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertEqual(settingPlan.executableURL, inferdBin)
 
         let env = [
             "LOKALBOT_INFER_UNIFIED": "1",

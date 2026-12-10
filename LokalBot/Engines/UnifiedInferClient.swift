@@ -19,13 +19,20 @@ enum UnifiedInferMode {
         isTruthy(environment[legacyEnvVar])
     }
 
-    static func isUnifiedEnabled(
+    static func isEnvUnifiedForced(
         environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        !isLegacyForced(environment: environment) && isTruthy(environment[unifiedEnvVar])
+    }
+
+    static func isUnifiedEnabled(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        settingEnabled: Bool = AppSettings.load().unifiedInferenceEnabled
     ) -> Bool {
         if isLegacyForced(environment: environment) {
             return false
         }
-        return isTruthy(environment[unifiedEnvVar])
+        return isTruthy(environment[unifiedEnvVar]) || settingEnabled
     }
 
     static func findInferdBinary(
@@ -71,10 +78,11 @@ enum UnifiedInferMode {
         authenticationToken: String,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         environment: [String: String] = ProcessInfo.processInfo.environment,
+        settingEnabled: Bool = AppSettings.load().unifiedInferenceEnabled,
         bundleHelpersURL: URL? = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers"),
         supportDirectory: URL = AppDirectories.localServerSupport
     ) -> UnifiedInferLaunchPlan? {
-        guard isUnifiedEnabled(environment: environment),
+        guard isUnifiedEnabled(environment: environment, settingEnabled: settingEnabled),
               let roleArg = cliRoleName(for: role),
               projectorURL == nil,
               let inferd = findInferdBinary(

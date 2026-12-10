@@ -259,6 +259,8 @@ struct SettingDescriptor: Identifiable {
         .init(id: "settings.permissions", title: "Permissions", category: .privacy, aliases: "microphone screen recording accessibility input monitoring"),
         .init(id: "settings.memoryHealth", title: "Memory health", category: .advanced, aliases: "diagnostics capture recovery"),
         .init(id: "settings.resourceMonitor", title: "Resource monitor", category: .advanced, aliases: "cpu ram memory footprint"),
+        .init(id: "settings.unifiedInferenceEnabled", title: "Use unified inference engine (experimental)", category: .advanced,
+              aliases: "lokalbot-inferd unified inference daemon llama-server llguidance experimental"),
         .init(id: "settings.agentAccess", title: "Allow external agents to read your LokalBot data", category: .agents, aliases: "mcp claude coding agent CLI meetings external access"),
         .init(id: "settings.screenMemoryAccess", title: "External screen access", category: .agents, aliases: "mcp screen memory agent"),
         .init(id: "settings.personalContextAccess", title: "External personal context access", category: .agents, aliases: "mcp agent about you personal context share facts preferences goals principles"),

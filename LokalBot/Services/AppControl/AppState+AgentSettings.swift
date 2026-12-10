@@ -57,6 +57,10 @@ extension AppState {
             settingsStore.flush()
             DockPolicy.sync()
         }
+        if previous.unifiedInferenceEnabled != settings.unifiedInferenceEnabled {
+            settingsStore.flush()
+            Task { await LlamaServer.restartAllLocalInferenceServers() }
+        }
         if requestingPermissions { requestPermissions(forChangeFrom: previous, to: settings) }
     }
 

@@ -208,6 +208,7 @@ note "installed signed time: ${installed_signed_time:-unknown}"
 log "Regenerating Xcode project"
 mkdir -p Vendor/llama-cpp Vendor/sherpa-onnx
 Scripts/build/build-sync-xcframework.sh
+Scripts/build/build-infer-xcframework.sh
 xcodegen generate >/dev/null
 
 log "Building signed $CONFIGURATION app"

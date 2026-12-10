@@ -191,6 +191,7 @@ actor LlamaServer {
     private var loadedModelPath: String?
     private var loadedProjectorPath: String?
     private var loadedAuthenticationToken: String?
+    private var loadedUnifiedMode: Bool?
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
     private let startup = AsyncSingleFlight()
@@ -406,6 +407,7 @@ actor LlamaServer {
             loadedModelPath = url.path
             loadedProjectorPath = projectorURL?.path
             loadedAuthenticationToken = authenticationToken
+            loadedUnifiedMode = unifiedPlan != nil
             writePidMarker(LocalLlamaServerMarker(
                 pid: process.processIdentifier,
                 port: port,
@@ -474,6 +476,12 @@ actor LlamaServer {
         return result.overflow ? .max : result.partialValue
     }
 
+    static func restartAllLocalInferenceServers() async {
+        await shared.stop()
+        await embedder.stop()
+        await cotyping.stop()
+    }
+
     func stop() async {
         let old = process
         let generation = residencyGeneration
@@ -482,6 +490,7 @@ actor LlamaServer {
         loadedModelPath = nil
         loadedProjectorPath = nil
         loadedAuthenticationToken = nil
+        loadedUnifiedMode = nil
         residencyGeneration = nil
         outputTail = nil
         if let old {
@@ -528,6 +537,7 @@ actor LlamaServer {
         loadedModelPath = nil
         loadedProjectorPath = nil
         loadedAuthenticationToken = nil
+        loadedUnifiedMode = nil
         residencyGeneration = nil
         ownershipLock = nil
         removePidMarker(ifMatching: processIdentifier)
@@ -659,7 +669,20 @@ actor LlamaServer {
     }
 
     private func healthyServingExpectedConfiguration(modelAt url: URL, projectorAt projectorURL: URL?) async -> Bool {
-        guard await healthyServing(modelAt: url),
+        let expectedUnified = (try? installedBinary()).flatMap {
+            UnifiedInferMode.launchPlan(
+                role: role,
+                llamaServerBinary: $0,
+                modelURL: url,
+                modelID: MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
+                projectorURL: projectorURL,
+                port: port,
+                contextTokens: contextTokens,
+                authenticationToken: authenticationToken(),
+                physicalMemoryBytes: physicalMemoryBytes)
+        } != nil
+        guard loadedUnifiedMode == expectedUnified,
+              await healthyServing(modelAt: url),
               let marker = readPidMarker(),
               marker.ownerID == ownerID,
               marker.port == port,
