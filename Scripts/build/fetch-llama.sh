@@ -8,7 +8,7 @@ DEPLOYMENT_TARGET=15.0
 SOURCE_URL="https://github.com/ggml-org/llama.cpp/archive/refs/tags/$TAG.tar.gz"
 SOURCE_SHA256=fc070bab744397dba8bff7caf1b14346ff6305418da6a456ac5b74e293e4ed7b
 SERVER_DIR=Vendor/llama-cpp
-BUILD_MARKER="$TAG-macos$DEPLOYMENT_TARGET-arm64-generic-loader-rpath"
+BUILD_MARKER="$TAG-macos$DEPLOYMENT_TARGET-arm64-generic-llguidance-loader-rpath"
 RUNTIME_MANIFEST=.lokalbot-runtime.sha256
 REQUIRED_RUNTIME_FILES=(
   llama-server
@@ -142,8 +142,21 @@ if [ -x "$SERVER_DIR/llama-server" ] \
   echo "fetch-llama: cached vendor is incomplete or changed; rebuilding" >&2
 fi
 
+export PATH="$HOME/.cargo/bin:$PATH"
+export MACOSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET"
+if [ -z "${RUSTUP_TOOLCHAIN:-}" ] && [ -f LinuxWindows/rust-toolchain.toml ] && command -v rustup >/dev/null; then
+  toolchain_channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' LinuxWindows/rust-toolchain.toml)
+  if [ -n "$toolchain_channel" ] && rustup toolchain list | grep -q "^$toolchain_channel-"; then
+    export RUSTUP_TOOLCHAIN="$toolchain_channel"
+  fi
+fi
+
 command -v cmake >/dev/null || {
   echo "fetch-llama: cmake is required (brew install cmake)" >&2
+  exit 1
+}
+command -v cargo >/dev/null || {
+  echo "fetch-llama: cargo is required for LLGuidance (https://rustup.rs)" >&2
   exit 1
 }
 
@@ -155,7 +168,8 @@ verify_sha256 "$tmp/source.tar.gz" "$SOURCE_SHA256"
 mkdir -p "$tmp/source"
 tar -xzf "$tmp/source.tar.gz" -C "$tmp/source" --strip-components=1
 
-cmake -S "$tmp/source" -B "$tmp/build" \
+env -u CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR="$tmp/build/llguidance/source/target" \
+  cmake -S "$tmp/source" -B "$tmp/build" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET="$DEPLOYMENT_TARGET" \
@@ -174,8 +188,10 @@ cmake -S "$tmp/source" -B "$tmp/build" \
   -DLLAMA_BUILD_SERVER=ON \
   -DLLAMA_BUILD_UI=OFF \
   -DLLAMA_USE_PREBUILT_UI=OFF \
+  -DLLAMA_LLGUIDANCE=ON \
   -DLLAMA_OPENSSL=OFF
-cmake --build "$tmp/build" --config Release --target llama-server --parallel
+env -u CARGO_BUILD_TARGET_DIR CARGO_TARGET_DIR="$tmp/build/llguidance/source/target" \
+  cmake --build "$tmp/build" --config Release --target llama-server --parallel
 
 FINAL_SERVER_DIR="$SERVER_DIR"
 mkdir -p "$(dirname "$SERVER_DIR")"

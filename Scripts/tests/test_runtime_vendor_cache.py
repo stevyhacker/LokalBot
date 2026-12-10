@@ -24,6 +24,7 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         self.stub("file", "#!/bin/sh\necho 'Mach-O 64-bit arm64'\n")
         self.stub("curl", "#!/bin/sh\necho 'NETWORK MUST NOT RUN' >&2\nexit 99\n")
         self.stub("cmake", "#!/bin/sh\nexit 99\n")
+        self.stub("cargo", "#!/bin/sh\nexit 99\n")
         self.env = dict(os.environ, PATH=str(self.bin) + ":" + os.environ["PATH"])
 
     def tearDown(self):
@@ -38,7 +39,7 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         destination = self.root / "Vendor" / runtime
         destination.mkdir(parents=True)
         if runtime == "llama-cpp":
-            marker = "v1.1.1-macos15.0-arm64-generic-loader-rpath"
+            marker = "v1.1.1-macos15.0-arm64-generic-llguidance-loader-rpath"
             names = [
                 "llama-server", "libllama.dylib", "libllama.1.dylib",
                 "libggml.dylib", "libggml.1.dylib",
@@ -116,6 +117,41 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         result = self.run_script("fetch-llama.sh")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match its build marker", result.stderr)
+
+    def test_llama_build_isolates_cargo_target_dir(self):
+        cmake_log = self.root / "cmake-env.log"
+        fetch_text = (self.root / "Scripts" / "build" / "fetch-llama.sh").read_text()
+        source_sha = next(
+            line.split("=", 1)[1].strip()
+            for line in fetch_text.splitlines()
+            if line.startswith("SOURCE_SHA256=")
+        )
+        self.stub("curl", "#!/bin/sh\ntouch \"$3\"\n")
+        self.stub("shasum", f"#!/bin/sh\necho '{source_sha}  source.tar.gz'\n")
+        self.stub("tar", "#!/bin/sh\nexit 0\n")
+        self.stub("cmake", f'''#!/bin/sh
+printf '%s|%s|%s|%s\\n' "$1" "$4" "${{CARGO_TARGET_DIR:-}}" "${{CARGO_BUILD_TARGET_DIR:-}}" >> "{cmake_log}"
+if [ "$1" = "--build" ]; then
+  exit 42
+fi
+exit 0
+''')
+        result = self.run_script(
+            "fetch-llama.sh",
+            CARGO_TARGET_DIR="/tmp/external-cargo-target",
+            CARGO_BUILD_TARGET_DIR="/tmp/external-cargo-build-target",
+        )
+        self.assertEqual(result.returncode, 42, result.stderr)
+        entries = [line.split("|") for line in cmake_log.read_text().splitlines()]
+        self.assertEqual(len(entries), 2)
+        configure_flag, build_dir, configure_target, configure_build_target = entries[0]
+        self.assertEqual(configure_flag, "-S")
+        self.assertEqual(configure_target, f"{build_dir}/llguidance/source/target")
+        self.assertEqual(configure_build_target, "")
+        build_flag, _, build_target, build_build_target = entries[1]
+        self.assertEqual(build_flag, "--build")
+        self.assertEqual(build_target, f"{build_dir}/llguidance/source/target")
+        self.assertEqual(build_build_target, "")
 
     def test_sherpa_rechecks_compatibility_and_required_options(self):
         destination = self.prepare("sherpa-onnx")

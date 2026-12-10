@@ -20,6 +20,71 @@ mod cuda;
 
 pub const LLAMA_BUILD: &str = "b12977";
 pub const MAIN_MAX_CONCURRENT_REQUESTS: usize = 2;
+const KV_CACHE_TYPE: &str = "q8_0";
+const GPU_VRAM_HEADROOM_MIB: u64 = 1_280;
+const MIN_MOE_CACHE_MIB: u64 = 1_024;
+const MOE_CACHE_GRANULARITY_MIB: u64 = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LargeMoeProfile {
+    full_offload_mib: u64,
+    base_resident_mib: u64,
+}
+
+fn large_moe_profile(model_id: &str) -> Option<LargeMoeProfile> {
+    match model_id {
+        "qwen4-35b-a3b" => Some(LargeMoeProfile {
+            full_offload_mib: 21_600,
+            base_resident_mib: 4_096,
+        }),
+        "qwen3.6-35b-a3b" | "inkling-2-mini" => Some(LargeMoeProfile {
+            full_offload_mib: 19_500,
+            base_resident_mib: 3_584,
+        }),
+        _ => None,
+    }
+}
+
+fn moe_cache_mib(model_id: &str, total_vram_mib: u64) -> Option<u64> {
+    let profile = large_moe_profile(model_id)?;
+    let usable = total_vram_mib.saturating_sub(GPU_VRAM_HEADROOM_MIB);
+    if usable >= profile.full_offload_mib {
+        return None;
+    }
+    let raw = usable
+        .saturating_sub(profile.base_resident_mib)
+        .max(MIN_MOE_CACHE_MIB);
+    let aligned = (raw / MOE_CACHE_GRANULARITY_MIB) * MOE_CACHE_GRANULARITY_MIB;
+    Some(aligned.max(MIN_MOE_CACHE_MIB))
+}
+
+fn parse_vram_mib(device_name: &str) -> Option<(u64, u64)> {
+    for group in device_name.rsplit('(') {
+        let Some(content) = group.split(')').next() else {
+            continue;
+        };
+        let Some((total_part, free_part)) = content.split_once(',') else {
+            continue;
+        };
+        let Some(total) = total_part
+            .trim()
+            .strip_suffix("MiB")
+            .and_then(|s| s.trim().parse().ok())
+        else {
+            continue;
+        };
+        let Some(free) = free_part
+            .trim()
+            .strip_suffix("free")
+            .and_then(|s| s.trim().strip_suffix("MiB"))
+            .and_then(|s| s.trim().parse().ok())
+        else {
+            continue;
+        };
+        return Some((total, free));
+    }
+    None
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -250,6 +315,16 @@ impl Role {
                 if has("--cache-ram") {
                     args.extend(["--cache-ram".into(), "2048".into()]);
                 }
+                if has("--cache-type-k") && has("--cache-type-v") && has("--flash-attn") {
+                    args.extend([
+                        "--cache-type-k".into(),
+                        KV_CACHE_TYPE.into(),
+                        "--cache-type-v".into(),
+                        KV_CACHE_TYPE.into(),
+                        "--flash-attn".into(),
+                        "on".into(),
+                    ]);
+                }
                 if has("--reasoning") {
                     args.extend(["--reasoning".into(), "auto".into()]);
                 }
@@ -283,6 +358,40 @@ impl Role {
         }
         args
     }
+
+    fn model_spec_args(self, flags: &[String], model_id: &str) -> Vec<String> {
+        if self != Role::Main || large_moe_profile(model_id).is_none() {
+            return Vec::new();
+        }
+        if flags.iter().any(|f| f == "--spec-type") {
+            return vec!["--spec-type".into(), "ngram-mod".into()];
+        }
+        Vec::new()
+    }
+
+    fn moe_cache_args(
+        self,
+        flags: &[String],
+        backend: LlamaBackend,
+        model_id: &str,
+        total_vram_mib: Option<u64>,
+    ) -> Vec<String> {
+        if self != Role::Main || !backend.is_gpu() {
+            return Vec::new();
+        }
+        let has = |flag: &str| flags.iter().any(|f| f == flag);
+        if !has("--cpu-moe") || !has("--moe-cache-mib") {
+            return Vec::new();
+        }
+        let Some(cache_mib) = total_vram_mib.and_then(|vram| moe_cache_mib(model_id, vram)) else {
+            return Vec::new();
+        };
+        vec![
+            "--cpu-moe".into(),
+            "--moe-cache-mib".into(),
+            cache_mib.to_string(),
+        ]
+    }
 }
 
 pub fn port_offset() -> u16 {
@@ -312,7 +421,7 @@ struct InstallRecord {
     cuda_unverified: bool,
 }
 
-const PROBE_VERSION: u32 = 4;
+const PROBE_VERSION: u32 = 5;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -323,7 +432,7 @@ struct BackendChoice {
     device: Option<String>,
 }
 
-const CONDITIONAL_FLAGS: [&str; 9] = [
+const CONDITIONAL_FLAGS: [&str; 14] = [
     "--reasoning",
     "--cache-ram",
     "--no-ui",
@@ -333,6 +442,11 @@ const CONDITIONAL_FLAGS: [&str; 9] = [
     "--kv-unified",
     "--ubatch-size",
     "--flash-attn",
+    "--cache-type-k",
+    "--cache-type-v",
+    "--spec-type",
+    "--cpu-moe",
+    "--moe-cache-mib",
 ];
 
 const CUDA_UNAVAILABLE: &str = "CUDA could not initialize with the matching runtime libraries. Check available GPU memory and the NVIDIA driver; newer PTX or driver features may require a driver update. Choose Vulkan or CPU if unsupported.";
@@ -1046,6 +1160,12 @@ struct GpuDevice {
     name: String,
 }
 
+impl GpuDevice {
+    fn total_vram_mib(&self) -> Option<u64> {
+        parse_vram_mib(&self.name).map(|(total, _)| total)
+    }
+}
+
 fn probe_gpu(binary: &Path, backend: LlamaBackend) -> Result<GpuDevice> {
     let mut command = server_command(binary);
     command.arg("--list-devices");
@@ -1581,6 +1701,7 @@ impl ServerInner {
     ) -> Result<Running> {
         let paths = &self.installer.paths;
         let mut extra_args = self.role.extra_args(&record.flags, backend);
+        extra_args.extend(self.role.model_spec_args(&record.flags, model_id));
         extra_args.extend(
             self.role
                 .projector_args(&catalog::model_path(paths, catalog::projector_entry())),
@@ -1597,6 +1718,12 @@ impl ServerInner {
                 && valid_cuda_device_id(&device)
             {
                 let mut expected = extra_args.clone();
+                if self.role == Role::Main
+                    && large_moe_profile(model_id).is_some()
+                    && let Some(cache) = marker_moe_cache_args(&marker.extra_args)
+                {
+                    expected.extend(cache);
+                }
                 expected.extend(cuda_launch_args(&device));
                 if let Some(running) =
                     self.reclaim(model_id, model_path, binary, context, &expected, backend)?
@@ -1607,7 +1734,28 @@ impl ServerInner {
             let device = self.installer.device(binary, backend).context(
                 "CUDA found no usable GPU. Press Check again under Settings → Models → llama.cpp, or choose Automatic, Vulkan or CPU.",
             )?;
+            extra_args.extend(self.role.moe_cache_args(
+                &record.flags,
+                backend,
+                model_id,
+                device.total_vram_mib(),
+            ));
             extra_args.extend(cuda_launch_args(&device.id));
+        } else if backend == LlamaBackend::Vulkan
+            && self.role == Role::Main
+            && large_moe_profile(model_id).is_some()
+        {
+            let total_vram_mib = self
+                .installer
+                .device(binary, backend)
+                .ok()
+                .and_then(|device| device.total_vram_mib());
+            extra_args.extend(self.role.moe_cache_args(
+                &record.flags,
+                backend,
+                model_id,
+                total_vram_mib,
+            ));
         }
         if let Some(running) =
             self.reclaim(model_id, model_path, binary, context, &extra_args, backend)?
@@ -1920,6 +2068,26 @@ impl ServerInner {
 fn valid_cuda_device_id(id: &str) -> bool {
     id.strip_prefix("CUDA")
         .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
+}
+
+fn marker_moe_cache_args(args: &[String]) -> Option<Vec<String>> {
+    let idx = args.iter().position(|arg| arg == "--cpu-moe")?;
+    if args.get(idx + 1).map(String::as_str) != Some("--moe-cache-mib") {
+        return None;
+    }
+    let mib = args.get(idx + 2)?;
+    if mib
+        .parse::<u64>()
+        .ok()
+        .is_some_and(|v| v >= MIN_MOE_CACHE_MIB)
+    {
+        return Some(vec![
+            "--cpu-moe".into(),
+            "--moe-cache-mib".into(),
+            mib.clone(),
+        ]);
+    }
+    None
 }
 
 fn cuda_launch_args(device: &str) -> Vec<String> {
@@ -2343,10 +2511,57 @@ mod tests {
                 "2048",
                 "--cache-ram",
                 "2048",
+                "--cache-type-k",
+                "q8_0",
+                "--cache-type-v",
+                "q8_0",
+                "--flash-attn",
+                "on",
                 "--reasoning",
                 "auto"
             ]
         );
+        assert_eq!(
+            Role::Main.model_spec_args(&all, "qwen4-35b-a3b"),
+            ["--spec-type", "ngram-mod"]
+        );
+        assert!(
+            Role::Main
+                .model_spec_args(&all, "qwen3.5-4b-lokalbot-v4")
+                .is_empty()
+        );
+        assert!(
+            Role::Autocomplete
+                .model_spec_args(&all, "qwen4-35b-a3b")
+                .is_empty()
+        );
+        assert!(
+            Role::Main
+                .moe_cache_args(&all, LlamaBackend::Cuda, "qwen4-35b-a3b", Some(24_576))
+                .is_empty()
+        );
+        assert_eq!(
+            Role::Main.moe_cache_args(&all, LlamaBackend::Cuda, "qwen4-35b-a3b", Some(16_384)),
+            ["--cpu-moe", "--moe-cache-mib", "10752"]
+        );
+        assert_eq!(
+            Role::Main.moe_cache_args(&all, LlamaBackend::Vulkan, "qwen4-35b-a3b", Some(8_176)),
+            ["--cpu-moe", "--moe-cache-mib", "2560"]
+        );
+        assert!(
+            Role::Main
+                .moe_cache_args(&all, LlamaBackend::Cpu, "qwen4-35b-a3b", Some(8_176))
+                .is_empty()
+        );
+        assert_eq!(
+            parse_vram_mib("NVIDIA RTX 4090 (24000 MiB, 23000 MiB free)"),
+            Some((24_000, 23_000))
+        );
+        assert_eq!(
+            parse_vram_mib("AMD Radeon RX 6600 XT (RADV NAVI23) (8176 MiB, 7900 MiB free)"),
+            Some((8_176, 7_900))
+        );
+        assert_eq!(parse_vram_mib("NVIDIA RTX 4090"), None);
         assert_eq!(
             Role::Main.extra_args(&[], LlamaBackend::Vulkan),
             Vec::<String>::new()
@@ -2408,7 +2623,7 @@ mod tests {
 
     #[test]
     fn help_flags_match_whole_options_only() {
-        let help = "-rea,   --reasoning [on|off|auto]  use reasoning\n  --reasoning-budget N\n --cache-ram, -cram N\n --jinja\n -ub, --ubatch-size N\n -fa, --flash-attn [on|off|auto]\n -kvu, --kv-unified, --no-kv-unified\n";
+        let help = "-rea,   --reasoning [on|off|auto]  use reasoning\n  --reasoning-budget N\n --cache-ram, -cram N\n --jinja\n -ub, --ubatch-size N\n -fa, --flash-attn [on|off|auto]\n -kvu, --kv-unified, --no-kv-unified\n -ctk, --cache-type-k TYPE\n -ctv, --cache-type-v TYPE\n --spec-type none,ngram-mod\n -cmoe, --cpu-moe\n --moe-cache-mib N\n";
         assert_eq!(
             supported_flags(help),
             [
@@ -2417,7 +2632,12 @@ mod tests {
                 "--jinja",
                 "--kv-unified",
                 "--ubatch-size",
-                "--flash-attn"
+                "--flash-attn",
+                "--cache-type-k",
+                "--cache-type-v",
+                "--spec-type",
+                "--cpu-moe",
+                "--moe-cache-mib"
             ]
         );
         assert_eq!(
