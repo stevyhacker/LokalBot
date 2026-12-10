@@ -90,6 +90,7 @@ enum SlotStage {
         step_idx: u32,
         ttft_ms: f64,
         prompt_ms: f64,
+        decode_started: Instant,
         history: Vec<i32>,
         draft: SpecDraftController,
     },
@@ -687,6 +688,7 @@ fn admit_job<B: ModelBackend>(
             step_idx: 0,
             ttft_ms: elapsed_ms,
             prompt_ms: elapsed_ms,
+            decode_started: Instant::now(),
             history: tokens.clone(),
             draft,
         }
@@ -926,6 +928,7 @@ fn run_prefill_step<B: ModelBackend>(
             step_idx: 0,
             ttft_ms: elapsed_ms,
             prompt_ms: elapsed_ms,
+            decode_started: Instant::now(),
             history: slot.tokens.clone(),
             draft,
         };
@@ -1234,6 +1237,7 @@ fn run_decode_batch_step<B: ModelBackend>(
             step_idx,
             ttft_ms,
             prompt_ms,
+            decode_started,
             history,
             draft,
         } = &mut slot.stage
@@ -1553,8 +1557,11 @@ fn run_decode_batch_step<B: ModelBackend>(
                 draft_proposed: *draft_proposed,
                 ttft_ms: *ttft_ms,
                 prompt_ms: *prompt_ms,
-                decode_tps: f64::from(*generated_tokens)
-                    / slot.started.elapsed().as_secs_f64().max(1e-6),
+                decode_tps: if *generated_tokens > 0 {
+                    f64::from(*generated_tokens) / decode_started.elapsed().as_secs_f64().max(1e-6)
+                } else {
+                    0.0
+                },
                 hit_length_limit,
             };
             flush_slot_tail(slot);

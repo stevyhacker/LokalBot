@@ -1205,4 +1205,195 @@ mod tests {
         assert!(!sock.exists());
         assert!(!marker.exists());
     }
+
+    #[test]
+    fn decode_tps_excludes_prefill_duration() {
+        use lokalbot_infer_core::{
+            DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget, ModelHandle, ModelLoadSpec,
+            SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferRequest, Priority, Role, ThinkingMode,
+        };
+
+        struct SlowPrefillExecutor {
+            inner: InMemoryGgmlExecutor,
+        }
+
+        impl GgmlExecutor for SlowPrefillExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+
+            fn tokenize(
+                &mut self,
+                handle: ModelHandle,
+                text: &str,
+                add_special: bool,
+                parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                self.inner
+                    .tokenize(handle, text, add_special, parse_special)
+            }
+
+            fn token_to_bytes(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<Vec<u8>> {
+                self.inner.token_to_bytes(handle, token, special)
+            }
+
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+
+            fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
+                self.inner.is_eog(handle, token)
+            }
+
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+
+            fn set_abort_flag(
+                &mut self,
+                handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.inner.set_abort_flag(handle, flag)
+            }
+
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                tokens: &[i32],
+                start_pos: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    tokens,
+                    start_pos,
+                    request_last_logits,
+                )
+            }
+
+            fn step_decode(
+                &mut self,
+                handle: ModelHandle,
+                step: &DecodeSlotStep,
+                grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                self.inner.step_decode(handle, step, grammar_mask)
+            }
+
+            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+                self.inner.save_slot_state(handle, slot)
+            }
+
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                bytes: &[u8],
+            ) -> Result<()> {
+                self.inner.restore_slot_state(handle, slot, bytes)
+            }
+
+            fn compute_embeddings(
+                &mut self,
+                handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.inner.compute_embeddings(handle, inputs)
+            }
+
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            SlowPrefillExecutor {
+                inner: InMemoryGgmlExecutor::default(),
+            },
+        );
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap();
+        let req = InferRequest {
+            request_id: 1,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: "slow-prefill".into(),
+            model_path: "/models/slow-prefill.gguf".into(),
+            prompt: "one two three four five".into(),
+            max_answer_tokens: 4,
+            thinking_mode: ThinkingMode::HardOff,
+            ..Default::default()
+        };
+        let mut done_stats = None;
+        engine
+            .submit(req, &mut |evt| {
+                if evt.kind == InferEventKind::Done {
+                    done_stats = Some(evt.stats);
+                }
+            })
+            .unwrap();
+        let stats = done_stats.expect("done stats");
+        assert!(stats.prompt_ms >= 50.0, "prompt_ms={}", stats.prompt_ms);
+        assert!(stats.generated_tokens > 0);
+        assert!(stats.decode_tps > 0.0);
+        let predicted_ms = f64::from(stats.generated_tokens) * 1_000.0 / stats.decode_tps;
+        assert!(
+            predicted_ms < stats.prompt_ms,
+            "predicted_ms={predicted_ms} should exclude prompt_ms={}",
+            stats.prompt_ms
+        );
+    }
 }

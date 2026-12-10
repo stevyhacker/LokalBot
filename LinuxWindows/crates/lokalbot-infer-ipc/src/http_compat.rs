@@ -276,7 +276,10 @@ fn handle_http_connection<H: IpcHandler>(
             let mut usage = json!({
                 "prompt_tokens": final_stats.prompt_tokens,
                 "completion_tokens": final_stats.generated_tokens,
-                "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens)
+                "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens),
+                "prompt_tokens_details": {
+                    "cached_tokens": final_stats.cached_tokens
+                }
             });
             if final_stats.thinking_tokens > 0
                 && let Some(obj) = usage.as_object_mut()
@@ -285,6 +288,21 @@ fn handle_http_connection<H: IpcHandler>(
                     "completion_tokens_details".into(),
                     json!({"reasoning_tokens": final_stats.thinking_tokens}),
                 );
+            }
+            let mut timings = json!({
+                "prompt_n": final_stats.prompt_tokens,
+                "cache_n": final_stats.cached_tokens,
+                "prompt_ms": final_stats.prompt_ms,
+                "predicted_n": final_stats.generated_tokens
+            });
+            if final_stats.decode_tps > 0.0
+                && final_stats.generated_tokens > 0
+                && let Some(obj) = timings.as_object_mut()
+            {
+                let predicted_ms =
+                    f64::from(final_stats.generated_tokens) * 1_000.0 / final_stats.decode_tps;
+                obj.insert("predicted_ms".into(), json!(predicted_ms));
+                obj.insert("predicted_per_second".into(), json!(final_stats.decode_tps));
             }
             let response = json!({
                 "id": format!("chatcmpl-{request_id}"),
@@ -296,12 +314,7 @@ fn handle_http_connection<H: IpcHandler>(
                     "finish_reason": finish_reason
                 }],
                 "usage": usage,
-                "timings": {
-                    "prompt_n": final_stats.prompt_tokens,
-                    "cache_n": final_stats.cached_tokens,
-                    "prompt_ms": final_stats.prompt_ms,
-                    "predicted_n": final_stats.generated_tokens
-                }
+                "timings": timings
             });
             let _ = write_json_response(&mut stream, 200, &response);
         }
@@ -1143,7 +1156,10 @@ fn handle_streaming_chat<H: IpcHandler>(
     let mut usage = json!({
         "prompt_tokens": final_stats.prompt_tokens,
         "completion_tokens": final_stats.generated_tokens,
-        "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens)
+        "total_tokens": final_stats.prompt_tokens.saturating_add(final_stats.generated_tokens),
+        "prompt_tokens_details": {
+            "cached_tokens": final_stats.cached_tokens
+        }
     });
     if final_stats.thinking_tokens > 0
         && let Some(obj) = usage.as_object_mut()
@@ -1152,6 +1168,21 @@ fn handle_streaming_chat<H: IpcHandler>(
             "completion_tokens_details".into(),
             json!({"reasoning_tokens": final_stats.thinking_tokens}),
         );
+    }
+    let mut timings = json!({
+        "prompt_n": final_stats.prompt_tokens,
+        "cache_n": final_stats.cached_tokens,
+        "prompt_ms": final_stats.prompt_ms,
+        "predicted_n": final_stats.generated_tokens
+    });
+    if final_stats.decode_tps > 0.0
+        && final_stats.generated_tokens > 0
+        && let Some(obj) = timings.as_object_mut()
+    {
+        let predicted_ms =
+            f64::from(final_stats.generated_tokens) * 1_000.0 / final_stats.decode_tps;
+        obj.insert("predicted_ms".into(), json!(predicted_ms));
+        obj.insert("predicted_per_second".into(), json!(final_stats.decode_tps));
     }
     let terminal = json!({
         "id": chunk_id,
@@ -1162,7 +1193,8 @@ fn handle_streaming_chat<H: IpcHandler>(
             "delta": {},
             "finish_reason": finish_reason
         }],
-        "usage": usage
+        "usage": usage,
+        "timings": timings
     });
     let _ = write_sse_json(stream, &terminal);
     let _ = stream.write_all(b"data: [DONE]\n\n");
@@ -1572,10 +1604,12 @@ mod tests {
                 text: String::new(),
                 stats: InferStats {
                     prompt_tokens: 12,
+                    cached_tokens: 5,
                     generated_tokens: 4,
                     thinking_tokens: 1,
                     answer_tokens: 3,
                     prompt_ms: 2.0,
+                    decode_tps: 100.0,
                     ..Default::default()
                 },
                 error: None,
@@ -1658,6 +1692,9 @@ mod tests {
         assert!(chat.starts_with("HTTP/1.1 200"));
         assert!(chat.contains("ok:qwen4-35b-a3b"));
         assert!(chat.contains("reasoning_content"));
+        assert!(chat.contains(r#""cached_tokens":5"#));
+        assert!(chat.contains(r#""predicted_ms":40.0"#));
+        assert!(chat.contains(r#""predicted_per_second":100.0"#));
 
         let stream_body = r#"{"model":"qwen4-35b-a3b","stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
         let sse = send(&format!(
@@ -1669,6 +1706,9 @@ mod tests {
         assert!(sse.contains(r#""reasoning_content":"plan""#));
         assert!(sse.contains(r#""content":"ok:qwen4-35b-a3b""#));
         assert!(sse.contains(r#""finish_reason":"stop""#));
+        assert!(sse.contains(r#""cached_tokens":5"#));
+        assert!(sse.contains(r#""predicted_ms":40.0"#));
+        assert!(sse.contains(r#""predicted_per_second":100.0"#));
         assert!(sse.contains("data: [DONE]"));
 
         let emb_body = r#"{"model":"embeddinggemma-2-q8","input":["hello","world!"]}"#;

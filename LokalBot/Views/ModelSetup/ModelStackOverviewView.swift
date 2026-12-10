@@ -54,6 +54,7 @@ struct ModelStackOverviewView: View {
 
     static let advancedSettings: Set<String> = [
         "settings.thinkReasoningLevel", "settings.generationBudgetPreset", "settings.modelDownloadSource",
+        "settings.unifiedInferenceEnabled",
     ]
 
     private var defaultUpgradeOffer: DefaultModelUpgradeOffer? {
@@ -346,6 +347,8 @@ struct ModelStackOverviewView: View {
                     }
                     budgetRow
                     SettingsSeparator()
+                    unifiedInferenceRow
+                    SettingsSeparator()
                     ModelDownloadSourcePicker(source: $app.settings.modelDownloadSource,
                                               accessibilityIdentifier: "models.downloadSource")
                         .padding(.vertical, 12)
@@ -446,6 +449,41 @@ struct ModelStackOverviewView: View {
                 .accessibilityIdentifier("models.testAll")
         }
         .settingTarget(SettingsStatus.modelChecksFocus, selected: app.focusedSettingID)
+    }
+
+    private var unifiedInferenceRow: some View {
+        let legacyForced = UnifiedInferMode.isLegacyForced()
+        let envUnified = UnifiedInferMode.isEnvUnifiedForced()
+        let binaryAvailable = UnifiedInferMode.findInferdBinary() != nil
+        let activeUnified = !legacyForced && binaryAvailable
+            && UnifiedInferMode.isUnifiedEnabled(settingEnabled: app.settings.unifiedInferenceEnabled)
+        let statusLine: String = if legacyForced {
+            localized("Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY).")
+        } else if !binaryAvailable {
+            localized("Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build).")
+        } else if activeUnified, envUnified {
+            localized("Active runtime: unified lokalbot-inferd (enabled by environment).")
+        } else if activeUnified {
+            localized("Active runtime: unified lokalbot-inferd.")
+        } else {
+            localized("Active runtime: legacy llama-server.")
+        }
+        return advancedRow(
+            "Use unified inference engine (experimental)",
+            detail: localized("Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers.")
+                + " " + statusLine
+        ) {
+            Toggle("Use unified inference engine (experimental)", isOn: $app.settings.unifiedInferenceEnabled)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .disabled(legacyForced || !binaryAvailable)
+                .accessibilityIdentifier("settings.unifiedInferenceEnabled")
+                .onChange(of: app.settings.unifiedInferenceEnabled) { _, _ in
+                    app.settingsStore.flush()
+                    Task { await LlamaServer.restartAllLocalInferenceServers() }
+                }
+        }
+        .settingTarget("settings.unifiedInferenceEnabled", selected: app.focusedSettingID)
     }
 }
 
