@@ -245,6 +245,31 @@ impl Preset {
     }
 }
 
+pub(crate) fn default_model_upgrade_patch(
+    offer: &lokalbot_ai::catalog::DefaultModelUpgradeOffer,
+) -> ModelPatch {
+    ModelPatch {
+        transcription: offer.transcribe_target().map(str::to_string),
+        backend: offer.think_target().map(|_| SummarizerBackend::BuiltIn),
+        assistant_model_id: offer.think_target().map(str::to_string),
+        autocomplete_model_id: offer.autocomplete_target().map(str::to_string),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn default_model_upgrade_download_bytes(
+    offer: &lokalbot_ai::catalog::DefaultModelUpgradeOffer,
+    settings: &Settings,
+    installed: &[String],
+) -> u64 {
+    default_model_upgrade_patch(offer)
+        .needs(settings)
+        .into_iter()
+        .filter(|id| !installed.iter().any(|have| have == id))
+        .map(|id| model_bytes(&id, settings))
+        .sum()
+}
+
 pub(super) fn budget_label(budget: GenerationBudget) -> &'static str {
     match budget {
         GenerationBudget::Conservative => lokalbot_i18n::tr("Conservative"),
@@ -1634,5 +1659,36 @@ mod tests {
         assert_eq!(size_label(2_740_937_888), "2.7 GB");
         assert_eq!(size_label(730_895_584), "731 MB");
         assert_eq!(model_name("qwen3.5-4b"), "Qwen3.5 4B");
+    }
+
+    #[test]
+    fn default_model_upgrade_download_bytes_includes_missing_runtime() {
+        let settings = Settings {
+            transcription_model: lokalbot_ai::catalog::PREVIOUS_COMPACT_TRANSCRIBE_ID.into(),
+            summarizer_backend: SummarizerBackend::Ollama,
+            ..Settings::default()
+        };
+        let target = lokalbot_ai::catalog::LIGHTWEIGHT_TRANSCRIBE_ID.to_string();
+        let mut weights_only = vec![target];
+        weights_only.extend(lokalbot_speech::models::supporting_ids(
+            settings.multi_speaker_diarization,
+        ));
+        let offer =
+            lokalbot_ai::catalog::DefaultModelUpgradeOffer::current(&settings, &weights_only)
+                .unwrap();
+        assert_eq!(offer.total_download_bytes(), 0);
+        let runtime_bytes = model_bytes(RUNTIME_ID, &settings);
+        assert!(runtime_bytes > 0);
+        assert_eq!(
+            default_model_upgrade_download_bytes(&offer, &settings, &weights_only),
+            runtime_bytes
+        );
+
+        let mut with_runtime = weights_only;
+        with_runtime.push(RUNTIME_ID.to_string());
+        assert_eq!(
+            default_model_upgrade_download_bytes(&offer, &settings, &with_runtime),
+            0
+        );
     }
 }

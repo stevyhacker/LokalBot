@@ -878,9 +878,11 @@ impl Transcriber {
         let max_span = self.max_span();
         let (parallel_workers, merge_gap, skip_short_errors) = match &self.recognizer {
             Recognizer::Server { .. } => (SERVER_UPLOADS, Some(SERVER_WINDOW_GAP_SECONDS), false),
-            Recognizer::LocalServer { max_concurrent, .. } => {
-                (*max_concurrent, Some(LOCAL_SERVER_WINDOW_GAP_SECONDS), true)
-            }
+            Recognizer::LocalServer { max_concurrent, .. } => (
+                *max_concurrent,
+                Some(LOCAL_SERVER_WINDOW_GAP_SECONDS),
+                false,
+            ),
             Recognizer::Local { .. } => (1, None, true),
         };
         let word_timed = plan.regions.is_some()
@@ -950,7 +952,7 @@ impl Transcriber {
                 let decoded =
                     match self.decode(piece.span.samples(&samples), language, vocabulary, false) {
                         Ok(decoded) => decoded,
-                        Err(error) if piece.span.duration() < 1.0 => {
+                        Err(error) if skip_short_errors && piece.span.duration() < 1.0 => {
                             log::warn!(
                                 "speech: skipped a {:.2}s span the model rejected: {error:#}",
                                 piece.span.duration()
@@ -1935,5 +1937,59 @@ mod tests {
         assert_eq!(seen[0].samples, LOCAL_SERVER_MINIMUM_SAMPLES);
         assert_eq!(seen[0].language.as_deref(), Some("sr"));
         assert_eq!(seen[0].prompt.as_deref(), Some("Mila Novak, Orion"));
+    }
+
+    struct FailingServer {
+        seen_samples: Mutex<Vec<usize>>,
+    }
+
+    impl SpeechServer for FailingServer {
+        fn transcribe(
+            &self,
+            samples: &[f32],
+            _language: Option<&str>,
+            _prompt: Option<&str>,
+            _cancel: &AtomicBool,
+        ) -> Result<String> {
+            self.seen_samples.lock().push(samples.len());
+            anyhow::bail!("llama-server unavailable")
+        }
+    }
+
+    #[test]
+    fn local_server_propagates_errors_on_short_spans_for_gpu_and_cpu() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("system.wav");
+        let mut short_speech: Vec<f32> = (0..(SAMPLE_RATE * 11 / 20))
+            .map(|i| {
+                0.4 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / SAMPLE_RATE as f32).sin()
+            })
+            .collect();
+        short_speech.extend(std::iter::repeat_n(0.0, SAMPLE_RATE));
+        lokalbot_audio::write_wav_16k(&wav, &short_speech).unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let model = models::find(models::DEFAULT_TRANSCRIPTION_MODEL).unwrap();
+        for workers in [3usize, 1usize] {
+            let server = Arc::new(FailingServer {
+                seen_samples: Mutex::new(Vec::new()),
+            });
+            let transcriber =
+                Transcriber::with_local_server(&paths, 1, model, server.clone(), workers);
+            let error = transcriber
+                .transcribe_meeting(None, Some(&wav), &TranscribeOptions::default(), &mut |_| {})
+                .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "llama-server unavailable",
+                "workers={workers}"
+            );
+            let seen = server.seen_samples.lock();
+            assert_eq!(seen.len(), 1, "workers={workers}");
+            assert!(
+                seen[0] < SAMPLE_RATE,
+                "expected a <1.0s span, got {} samples (workers={workers})",
+                seen[0]
+            );
+        }
     }
 }

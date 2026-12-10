@@ -483,7 +483,12 @@ impl SettingsPage {
             })
             .collect::<Vec<_>>()
             .join(" · ");
-        let total = offer.total_download_bytes();
+        let (settings, installed) = {
+            let data = self.data.read(cx);
+            (data.settings.clone(), data.models.installed.clone())
+        };
+        let patch = models::default_model_upgrade_patch(&offer);
+        let total = models::default_model_upgrade_download_bytes(&offer, &settings, &installed);
         let detail = if total > 0 {
             fill(
                 lokalbot_i18n::tr(
@@ -503,13 +508,6 @@ impl SettingsPage {
             lokalbot_i18n::tr("Upgrade & Download")
         } else {
             lokalbot_i18n::tr("Switch defaults")
-        };
-        let patch = super::model_setup::ModelPatch {
-            transcription: offer.transcribe_target().map(str::to_string),
-            backend: offer.think_target().map(|_| SummarizerBackend::BuiltIn),
-            assistant_model_id: offer.think_target().map(str::to_string),
-            autocomplete_model_id: offer.autocomplete_target().map(str::to_string),
-            ..Default::default()
         };
         let dismiss_data = self.data.clone();
         let dismiss_offer = offer.clone();
