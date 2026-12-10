@@ -700,7 +700,14 @@ actor LlamaServer {
     }
 
     nonisolated static func servesModel(at url: URL, names: Set<String>) -> Bool {
-        names.contains(url.path) || names.contains(modelMatchKey(for: url))
+        if names.contains(url.path) || names.contains(modelMatchKey(for: url)) {
+            return true
+        }
+        if let catalogID = MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
+           names.contains(catalogID) {
+            return true
+        }
+        return false
     }
 
     nonisolated static func servedModelNames(from data: Data) -> Set<String> {
