@@ -134,6 +134,16 @@ struct ProjectDetailScreen: View {
                             }
                         }
                     }
+                    if !project.recentWork.isEmpty {
+                        WorkspaceSection("Recent Work", icon: "clock.arrow.circlepath") {
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(Array(project.recentWork.enumerated()), id: \.offset) { _, work in
+                                    recentWorkRow(work)
+                                }
+                            }
+                            .padding(.vertical, 6)
+                        }
+                    }
                     WorkspaceSection("Time This Week", icon: "clock") {
                         HStack {
                             StatTile(icon: "clock", value: LBFormat.hm(project.timeThisWeekSeconds), label: "tracked")
@@ -188,5 +198,61 @@ struct ProjectDetailScreen: View {
         }
         .refreshable { await session.syncNow() }
         .task(id: session.revision) { await model.load(session) }
+    }
+
+    @ViewBuilder
+    private func recentWorkRow(_ work: Project.RecentWork) -> some View {
+        let content = HStack(alignment: .top, spacing: 10) {
+            Image(systemName: recentWorkIcon(work.kind))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Brand.teal)
+                .frame(width: 18, alignment: .center)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(work.title)
+                    .font(LBTokens.Typography.body)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                let meta = recentWorkMeta(work)
+                if !meta.isEmpty {
+                    Text(meta)
+                        .font(LBTokens.Typography.secondary)
+                        .foregroundStyle(LBTokens.Palette.supporting)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            if let key = DayKey(work.day) {
+                Text(LBFormat.current.dayTitle(key, today: session.today))
+                    .font(LBTokens.Typography.secondary)
+                    .foregroundStyle(LBTokens.Palette.supporting)
+                    .lineLimit(1)
+            }
+        }
+        .contentShape(Rectangle())
+        if let key = DayKey(work.day) {
+            NavigationLink(value: DayRoute(day: key)) {
+                content
+            }
+            .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    private func recentWorkIcon(_ kind: String) -> String {
+        switch kind {
+        case "agent": "terminal"
+        case "digest": "doc.text"
+        default: "clock"
+        }
+    }
+
+    private func recentWorkMeta(_ work: Project.RecentWork) -> String {
+        var parts: [String] = []
+        if let detail = work.detail, !detail.isEmpty { parts.append(detail) }
+        if let seconds = work.seconds, seconds > 0 { parts.append(LBFormat.hm(seconds)) }
+        return parts.joined(separator: " · ")
     }
 }

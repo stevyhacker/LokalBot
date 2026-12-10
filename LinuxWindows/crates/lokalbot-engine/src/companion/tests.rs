@@ -325,6 +325,8 @@ fn fixture() -> Fixture {
                 created_at: day - chrono::Duration::days(10),
             }],
             hidden_names: Vec::new(),
+            assignments: Vec::new(),
+            rules: Vec::new(),
         })
         .unwrap();
     library
@@ -337,16 +339,23 @@ fn fixture() -> Fixture {
                     meeting_id: Some(lokalbot_core::ids::uuid_upper(&design.id)),
                     meeting_title: Some(design.title.clone()),
                     meeting_date: None,
+                    source_kind: None,
+                    day_key: None,
+                    source_title: None,
                 },
                 ProjectPoint {
                     text: REVIEW_NOTE_SECRET.into(),
                     meeting_id: None,
                     meeting_title: None,
                     meeting_date: None,
+                    source_kind: None,
+                    day_key: None,
+                    source_title: None,
                 },
             ],
             open_questions: Vec::new(),
             meeting_ids: vec![lokalbot_core::ids::uuid_upper(&design.id)],
+            source_day_keys: Vec::new(),
             evidence_fingerprint: "fixture".into(),
             generated_at: day,
             engine_name: "Fixture".into(),
@@ -867,6 +876,18 @@ fn people_and_projects_carry_names_work_and_meetings() {
             .unwrap()
             .contains(&json!(key(&fixture.design_review)))
     );
+    let recent_work = project["recentWork"].as_array().unwrap();
+    assert!(recent_work.iter().any(|item| item["kind"] == "agent"));
+
+    let mut no_timeline = sharing();
+    no_timeline.data_classes.timeline = false;
+    no_timeline.data_classes.digests = false;
+    let restricted = body(
+        &fixture.records(&no_timeline),
+        RecordKind::Project,
+        PROJECT_ID,
+    );
+    assert!(restricted.get("recentWork").is_none());
 }
 
 fn numbers_as_floats(value: &mut Value) {

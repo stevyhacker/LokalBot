@@ -11,6 +11,7 @@ struct DayActivityProjection {
         blocks: [ActivityBlock],
         day: Date,
         agentBursts: [CodingAgentBurst] = [],
+        curation: ProjectCuration = ProjectCuration(),
         calendar: Calendar = .current
     ) {
         let interval = ActivityStore.dayInterval(containing: day, calendar: calendar)
@@ -20,7 +21,7 @@ struct DayActivityProjection {
             guard end > start else { return nil }
             return ActivityBlock(id: block.id, app: block.app, title: block.title, start: start, end: end)
         }
-        attribution = TimelineProjectAttribution(bursts: agentBursts)
+        attribution = TimelineProjectAttribution(bursts: agentBursts, curation: curation)
         sessions = TimelineWorkSession.sessions(from: self.blocks, attribution: attribution)
         activeSeconds = sessions.reduce(0) { $0 + $1.activeDuration }
         perApp = Dictionary(grouping: self.blocks, by: \.app).mapValues { blocks in

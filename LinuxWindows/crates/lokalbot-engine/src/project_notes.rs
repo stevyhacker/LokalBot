@@ -191,6 +191,11 @@ mod tests {
             last_active: None,
             summary: None,
             review_notes: Vec::new(),
+            agent_work: Vec::new(),
+            digest_entries: Vec::new(),
+            work_sessions: Vec::new(),
+            screen_moments: Vec::new(),
+            rules: Vec::new(),
         }
     }
 
@@ -201,6 +206,7 @@ mod tests {
             points: Vec::new(),
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
+            source_day_keys: Vec::new(),
             evidence_fingerprint: fingerprint.into(),
             generated_at: Utc::now(),
             engine_name: "test".into(),

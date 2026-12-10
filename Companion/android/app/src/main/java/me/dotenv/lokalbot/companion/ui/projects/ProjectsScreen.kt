@@ -15,8 +15,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -42,7 +45,9 @@ import me.dotenv.lokalbot.companion.data.model.Meeting
 import me.dotenv.lokalbot.companion.data.model.MeetingAction
 import me.dotenv.lokalbot.companion.data.model.OpenWork
 import me.dotenv.lokalbot.companion.data.model.Project
+import me.dotenv.lokalbot.companion.data.model.ProjectWork
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
+import me.dotenv.lokalbot.companion.ui.LocalFormats
 import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.actions.ActionItemRow
 import me.dotenv.lokalbot.companion.ui.adaptive.ListDetailLayout
@@ -209,6 +214,16 @@ private fun ProjectDetail(repository: CompanionRepository, id: String, onBack: (
                             project.decisions.forEach { DecisionRow(it) { navigator.openMeeting(it.meetingId) } }
                         }
                     }
+                    if (project.recentWork.isNotEmpty()) {
+                        val formats = LocalFormats.current
+                        WorkspaceSection(stringResource(R.string.project_recent_work), contentPadding = 6.dp) {
+                            project.recentWork.forEach { item ->
+                                RecentWorkRow(item, formats.dayLabel(item.day, state.today)) {
+                                    navigator.openDay(item.day)
+                                }
+                            }
+                        }
+                    }
                     WorkspaceSection(stringResource(R.string.project_time_this_week)) {
                         StatTile(Icons.Outlined.Schedule, Formats.duration(project.timeThisWeekSeconds), stringResource(R.string.stat_tracked))
                     }
@@ -236,5 +251,36 @@ private fun ProjectDetail(repository: CompanionRepository, id: String, onBack: (
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecentWorkRow(work: ProjectWork, dayLabel: String, onClick: () -> Unit) {
+    val icon = when (work.kind) {
+        "agent" -> Icons.Outlined.Terminal
+        "digest" -> Icons.Outlined.Description
+        else -> Icons.Outlined.Schedule
+    }
+    val meta = listOfNotNull(
+        work.detail?.takeIf { it.isNotBlank() },
+        work.seconds?.takeIf { it > 0.0 }?.let { Formats.duration(it) },
+    ).joinToString(" · ")
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(LokalBotTokens.Radius.row))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(icon, null, Modifier.padding(top = 2.dp).size(16.dp), tint = LokalBotTheme.palette.accentText)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(work.title, style = LokalBotType.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (meta.isNotEmpty()) {
+                Text(meta, style = LokalBotType.secondary, color = LokalBotTheme.supportingText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text(dayLabel, style = LokalBotType.caption, color = LokalBotTheme.supportingText, maxLines = 1)
     }
 }

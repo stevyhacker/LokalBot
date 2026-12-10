@@ -183,6 +183,9 @@ pub(super) fn suggestion_source(project: &ProjectProfile) -> String {
     if project.kind == ProjectKind::SuggestedReview {
         return lokalbot_i18n::tr("From overnight review").to_string();
     }
+    if project.kind == ProjectKind::SuggestedWork {
+        return lokalbot_i18n::tr("From Timeline").to_string();
+    }
     let count = project.meetings.len();
     directional(fill(
         lokalbot_i18n::tr(if count == 1 {
@@ -325,6 +328,8 @@ pub(super) fn list_projects<'a>(
         .collect()
 }
 
+pub(super) const VISIBLE_TIMELINE_WORK: usize = 5;
+
 pub(super) fn is_empty(project: &ProjectProfile) -> bool {
     project.meetings.is_empty()
         && project.my_actions.is_empty()
@@ -333,6 +338,7 @@ pub(super) fn is_empty(project: &ProjectProfile) -> bool {
         && project.decisions.is_empty()
         && project.review_notes.is_empty()
         && project.people.is_empty()
+        && !project.has_timeline_work()
         && project.week_seconds < MINIMUM_SECONDS
 }
 
@@ -434,10 +440,12 @@ pub(super) fn time_source(project: &ProjectProfile) -> String {
     let names: Vec<&str> = std::iter::once(project.name.as_str())
         .chain(project.other_names.iter().map(String::as_str))
         .collect();
-    fill(
-        lokalbot_i18n::tr("Time in windows whose titles name %@"),
-        &[&names.join(", ")],
-    )
+    let key = if project.has_timeline_work() || !project.rules.is_empty() {
+        "Time from assigned sessions, coding agents, and windows naming %@"
+    } else {
+        "Time in windows whose titles name %@"
+    };
+    fill(lokalbot_i18n::tr(key), &[&names.join(", ")])
 }
 
 fn written_here(location: &str) -> bool {
@@ -483,19 +491,34 @@ pub(super) fn provenance(summary: &ProjectSummary, now: DateTime<Utc>) -> String
     )
 }
 
-pub(super) fn writing(meetings: usize, has_review_notes: bool) -> String {
+pub(super) fn writing(meetings: usize, has_review_notes: bool, has_timeline_work: bool) -> String {
     if meetings == 0 {
+        if has_timeline_work && !has_review_notes {
+            return lokalbot_i18n::tr("Writing where it stands from Timeline work…").to_string();
+        }
+        if has_timeline_work && has_review_notes {
+            return lokalbot_i18n::tr(
+                "Writing where it stands from Timeline work and the overnight review…",
+            )
+            .to_string();
+        }
         return lokalbot_i18n::tr("Writing where it stands from the overnight review…").to_string();
     }
-    let key = match (meetings == 1, has_review_notes) {
-        (true, false) => lokalbot_i18n::tr("Writing where it stands from %lld meeting…"),
-        (false, false) => lokalbot_i18n::tr("Writing where it stands from %lld meetings…"),
-        (true, true) => {
+    let key = match (meetings == 1, has_timeline_work, has_review_notes) {
+        (true, false, false) => lokalbot_i18n::tr("Writing where it stands from %lld meeting…"),
+        (false, false, false) => lokalbot_i18n::tr("Writing where it stands from %lld meetings…"),
+        (true, false, true) => {
             lokalbot_i18n::tr("Writing where it stands from %lld meeting and the overnight review…")
         }
-        (false, true) => lokalbot_i18n::tr(
+        (false, false, true) => lokalbot_i18n::tr(
             "Writing where it stands from %lld meetings and the overnight review…",
         ),
+        (true, true, _) => {
+            lokalbot_i18n::tr("Writing where it stands from %lld meeting and Timeline work…")
+        }
+        (false, true, _) => {
+            lokalbot_i18n::tr("Writing where it stands from %lld meetings and Timeline work…")
+        }
     };
     directional(fill(key, &[&lokalbot_i18n::number(meetings)]))
 }
@@ -505,6 +528,23 @@ pub(super) fn point_citation(title: &str, day_key: Option<&str>, now: DateTime<U
         Some(date) => format!("{title} · {}", short_date(day_start(date), now)),
         None => title.to_string(),
     }
+}
+
+pub(super) fn timeline_point_citation(
+    kind: lokalbot_core::ProjectSourceKind,
+    day_key: Option<&str>,
+    now: DateTime<Utc>,
+) -> String {
+    let base = match kind {
+        lokalbot_core::ProjectSourceKind::Digest => lokalbot_i18n::tr("Day digest"),
+        lokalbot_core::ProjectSourceKind::Agent => lokalbot_i18n::tr("Coding agent"),
+        lokalbot_core::ProjectSourceKind::Timeline => lokalbot_i18n::tr("Timeline"),
+        lokalbot_core::ProjectSourceKind::Moment => lokalbot_i18n::tr("Screen moment"),
+        lokalbot_core::ProjectSourceKind::Review | lokalbot_core::ProjectSourceKind::Meeting => {
+            lokalbot_i18n::tr("Overnight review")
+        }
+    };
+    point_citation(base, day_key, now)
 }
 
 pub(super) fn review_citation(day_key: &str, now: DateTime<Utc>) -> String {
@@ -519,6 +559,12 @@ pub(super) fn suggestion_title(project: &ProjectProfile, now: DateTime<Utc>) -> 
     if project.kind == ProjectKind::SuggestedReview {
         return fill(
             lokalbot_i18n::tr("The overnight review found work on %@"),
+            &[&project.name],
+        );
+    }
+    if project.kind == ProjectKind::SuggestedWork {
+        return fill(
+            lokalbot_i18n::tr("Timeline recorded work on %@"),
             &[&project.name],
         );
     }
@@ -627,6 +673,11 @@ mod tests {
             last_active: None,
             summary: None,
             review_notes: Vec::new(),
+            agent_work: Vec::new(),
+            digest_entries: Vec::new(),
+            work_sessions: Vec::new(),
+            screen_moments: Vec::new(),
+            rules: Vec::new(),
         }
     }
 
@@ -878,6 +929,7 @@ mod tests {
             points: Vec::new(),
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
+            source_day_keys: Vec::new(),
             evidence_fingerprint: String::new(),
             generated_at: now() - Duration::hours(hours_ago),
             engine_name: "Qwen3.5 4B".into(),
@@ -905,13 +957,24 @@ mod tests {
     #[test]
     fn writing_names_what_the_model_reads() {
         assert_eq!(
-            writing(0, true),
+            writing(0, true, false),
             "Writing where it stands from the overnight review…"
         );
-        assert_eq!(writing(1, false), "Writing where it stands from 1 meeting…");
         assert_eq!(
-            writing(4, true),
+            writing(1, false, false),
+            "Writing where it stands from 1 meeting…"
+        );
+        assert_eq!(
+            writing(4, true, false),
             "Writing where it stands from 4 meetings and the overnight review…"
+        );
+        assert_eq!(
+            writing(0, false, true),
+            "Writing where it stands from Timeline work…"
+        );
+        assert_eq!(
+            writing(2, false, true),
+            "Writing where it stands from 2 meetings and Timeline work…"
         );
     }
 

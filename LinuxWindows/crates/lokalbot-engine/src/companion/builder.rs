@@ -7,7 +7,8 @@ use lokalbot_core::coding_agents::attribution::{AgentTask, Attribution};
 use lokalbot_core::library::sha256_hex;
 use lokalbot_core::model::{
     ActionStatus, ActionThread, ActivityBlock, MeetingOutcomes, OutcomeSourceCitation,
-    ProjectSummary, SpeakerIdentity, Transcript, WorkSession,
+    ProjectCuration, ProjectProfile, ProjectSourceKind, ProjectSummary, SpeakerIdentity,
+    Transcript, WorkSession,
 };
 use lokalbot_core::time::{local_day, local_day_bounds};
 use lokalbot_core::timeline::{
@@ -28,10 +29,12 @@ pub struct RecordBuilder<'a> {
     library: &'a CompanionLibrary,
     people_by_meeting: HashMap<Uuid, Vec<NamedRef>>,
     projects_by_meeting: HashMap<Uuid, Vec<ProjectRef>>,
+    project_curation: ProjectCuration,
 }
 
 impl<'a> RecordBuilder<'a> {
     pub fn new(library: &'a CompanionLibrary) -> Self {
+        let project_curation = library.library.project_curation().unwrap_or_default();
         let mut people: HashMap<Uuid, Vec<NamedRef>> = HashMap::new();
         for person in &library.people {
             for meeting in &person.meetings {
@@ -57,6 +60,7 @@ impl<'a> RecordBuilder<'a> {
             library,
             people_by_meeting: people,
             projects_by_meeting: projects,
+            project_curation,
         }
     }
 
@@ -428,7 +432,7 @@ impl<'a> RecordBuilder<'a> {
             .filter(|block| !is_system_app(&block.app) && block.end > block.start)
             .collect();
         let bursts = library.coding_agent_bursts(start, end).unwrap_or_default();
-        let attribution = Attribution::new(&bursts);
+        let attribution = Attribution::with_curation(&bursts, &self.project_curation);
         let work = attributed_sessions(&blocks, Some(&attribution));
         let tracked_seconds = work.iter().map(|session| session.active_seconds).sum();
         let mut sessions: Vec<Session> = work
@@ -677,6 +681,7 @@ impl<'a> RecordBuilder<'a> {
                         })
                     })
                     .collect();
+                let classes = self.classes();
                 let body = ProjectBody {
                     id: key.clone(),
                     name: project.name.clone(),
@@ -684,7 +689,7 @@ impl<'a> RecordBuilder<'a> {
                         .library
                         .project_summaries
                         .get(&tracked)
-                        .and_then(where_it_stands),
+                        .and_then(|summary| where_it_stands_for(summary, classes)),
                     your_actions: project
                         .my_actions
                         .iter()
@@ -731,6 +736,7 @@ impl<'a> RecordBuilder<'a> {
                         .iter()
                         .map(|meeting| records::id(meeting.id))
                         .collect(),
+                    recent_work: self.recent_work(project),
                 };
                 Some(Record {
                     kind: RecordKind::Project,
@@ -739,6 +745,91 @@ impl<'a> RecordBuilder<'a> {
                 })
             })
             .collect()
+    }
+
+    fn recent_work(&self, project: &ProjectProfile) -> Vec<ProjectWork> {
+        let classes = self.classes();
+        let mut items: Vec<(String, ProjectWork)> = Vec::new();
+        if classes.timeline {
+            for work in &project.agent_work {
+                let mut detail_parts = vec![work.agent.clone()];
+                if work.commits > 0 {
+                    detail_parts.push(if work.commits == 1 {
+                        "1 commit".to_string()
+                    } else {
+                        format!("{} commits", work.commits)
+                    });
+                }
+                if !work.opened_pull_requests.is_empty() {
+                    let count = work.opened_pull_requests.len();
+                    detail_parts.push(if count == 1 {
+                        "1 PR".to_string()
+                    } else {
+                        format!("{count} PRs")
+                    });
+                }
+                items.push((
+                    format!("{}2", work.day_key),
+                    ProjectWork {
+                        day: work.day_key.clone(),
+                        kind: "agent".into(),
+                        title: work.title.clone(),
+                        detail: Some(detail_parts.join(" · ")),
+                        seconds: (work.active_seconds > 0.0).then_some(work.active_seconds),
+                    },
+                ));
+            }
+            for session in &project.work_sessions {
+                let apps = session.apps.join(", ");
+                let title = if classes.shares_window_titles() {
+                    session.title.clone()
+                } else if !apps.is_empty() {
+                    apps.clone()
+                } else {
+                    project.name.clone()
+                };
+                let raw_detail = if session.is_assigned {
+                    Some("Assigned session".to_string())
+                } else if !apps.is_empty() {
+                    Some(apps)
+                } else {
+                    None
+                };
+                let detail = raw_detail.filter(|d| d != &title);
+                items.push((
+                    format!("{}0", session.day_key),
+                    ProjectWork {
+                        day: session.day_key.clone(),
+                        kind: "session".into(),
+                        title,
+                        detail,
+                        seconds: (session.duration > 0.0).then_some(session.duration),
+                    },
+                ));
+            }
+        }
+        if classes.digests {
+            for entry in &project.digest_entries {
+                let title = entry.title.clone().unwrap_or_else(|| entry.text.clone());
+                let detail = entry
+                    .title
+                    .as_ref()
+                    .filter(|t| *t != &entry.text)
+                    .map(|_| entry.text.clone());
+                items.push((
+                    format!("{}1", entry.day_key),
+                    ProjectWork {
+                        day: entry.day_key.clone(),
+                        kind: "digest".into(),
+                        title,
+                        detail,
+                        seconds: None,
+                    },
+                ));
+            }
+        }
+        items.sort_by(|a, b| b.0.cmp(&a.0));
+        items.into_iter().take(12).map(|(_, item)| item).collect()
     }
 }
 
@@ -848,7 +939,7 @@ fn sustained_titles(session: &WorkSession, own: &[&ActivityBlock]) -> Vec<String
         .collect()
 }
 
-pub fn where_it_stands(summary: &ProjectSummary) -> Option<String> {
+pub fn where_it_stands_for(summary: &ProjectSummary, classes: DataClasses) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     let overview = summary.overview.trim();
     if !overview.is_empty() {
@@ -857,7 +948,12 @@ pub fn where_it_stands(summary: &ProjectSummary) -> Option<String> {
     let points: Vec<String> = summary
         .points
         .iter()
-        .filter(|point| point.meeting_id.is_some())
+        .filter(|point| match point.resolved_source_kind() {
+            ProjectSourceKind::Meeting => true,
+            ProjectSourceKind::Digest => classes.digests,
+            ProjectSourceKind::Agent | ProjectSourceKind::Timeline => classes.timeline,
+            ProjectSourceKind::Review | ProjectSourceKind::Moment => false,
+        })
         .map(|point| format!("- {}", point.text))
         .collect();
     if !points.is_empty() {

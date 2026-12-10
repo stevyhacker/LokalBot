@@ -11,19 +11,87 @@ struct TimelineProjectAttribution: Sendable {
         var unattributedSeconds: TimeInterval = 0
     }
 
+    private struct WindowRule: Sendable {
+        let projectName: String
+        let appNormalized: String?
+        let valueFolded: String
+        let terms: Set<String>
+    }
+
+    private struct AssignmentEntry: Sendable {
+        let assignment: ProjectCuration.WorkAssignment
+        let projectName: String?
+    }
+
     let bursts: [CodingAgentBurst]
     private let projects: [(name: String, termSets: [Set<String>])]
     private let burstProjects: [String?]
+    private let assignments: [AssignmentEntry]
+    private let windowRules: [WindowRule]
+    private let agentProjectRules: [String: String]
+    private let trackedMatchers: [(id: UUID, name: String, normalizedNames: Set<String>, termSets: [Set<String>])]
 
     static let edgeMargin: TimeInterval = 2 * 60
 
-    init(bursts source: [CodingAgentBurst]) {
+    init(bursts source: [CodingAgentBurst], curation: ProjectCuration = ProjectCuration()) {
+        let trackedByID: [UUID: ProjectCuration.TrackedProject] = Dictionary(
+            uniqueKeysWithValues: curation.tracked.map { ($0.id, $0) })
+        let matchers: [(id: UUID, name: String, normalizedNames: Set<String>, termSets: [Set<String>])] =
+            curation.tracked.map { tracked in
+                let normalized = Set(tracked.allNames.map(PeopleDirectory.normalized).filter { !$0.isEmpty })
+                let sets = tracked.allNames.map(ProjectLinks.significantTerms).filter { !$0.isEmpty }
+                return (tracked.id, tracked.name, normalized, sets)
+            }
+        var agentRules: [String: String] = [:]
+        var winRules: [WindowRule] = []
+        for rule in curation.rules {
+            guard let tracked = trackedByID[rule.projectID] else { continue }
+            switch rule.kind {
+            case .agentProject:
+                let key = PeopleDirectory.normalized(rule.value)
+                if !key.isEmpty { agentRules[key] = tracked.name }
+            case .windowTitle:
+                let folded = rule.value
+                    .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !folded.isEmpty else { continue }
+                let appKey = rule.app.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                    .flatMap { $0.isEmpty ? nil : $0 }
+                winRules.append(WindowRule(
+                    projectName: tracked.name,
+                    appNormalized: appKey,
+                    valueFolded: folded,
+                    terms: ProjectLinks.significantTerms(rule.value)))
+            }
+        }
+        trackedMatchers = matchers
+        agentProjectRules = agentRules
+        windowRules = winRules
+        assignments = curation.assignments
+            .compactMap { assignment -> AssignmentEntry? in
+                guard assignment.end > assignment.start else { return nil }
+                if let projectID = assignment.projectID {
+                    guard let tracked = trackedByID[projectID] else { return nil }
+                    return AssignmentEntry(assignment: assignment, projectName: tracked.name)
+                }
+                return AssignmentEntry(assignment: assignment, projectName: nil)
+            }
+            .sorted { lhs, rhs in
+                if lhs.assignment.createdAt != rhs.assignment.createdAt {
+                    return lhs.assignment.createdAt > rhs.assignment.createdAt
+                }
+                return lhs.assignment.id.uuidString > rhs.assignment.id.uuidString
+            }
+
         bursts = source.filter { !$0.isScheduledRun && $0.end > $0.start }
             .sorted { $0.start < $1.start }
-        burstProjects = bursts.map(\.workProject)
+        let resolvedBurstProjects: [String?] = bursts.map { burst in
+            Self.canonicalize(burst.workProject, agentRules: agentRules, matchers: matchers)
+        }
+        burstProjects = resolvedBurstProjects
         var activeByProject: [String: TimeInterval] = [:]
         var linksByRepository: [Set<String>: [String: Int]] = [:]
-        for (burst, project) in zip(bursts, burstProjects) {
+        for (burst, project) in zip(bursts, resolvedBurstProjects) {
             guard let project else { continue }
             activeByProject[project, default: 0] += burst.activeDuration
             for pullRequest in burst.pullRequestReferences {
@@ -31,15 +99,26 @@ struct TimelineProjectAttribution: Sendable {
                 linksByRepository[terms, default: [:]][project, default: 0] += 1
             }
         }
-        let ranked = activeByProject.keys.sorted {
+        var ranked = activeByProject.keys.sorted {
             let left = activeByProject[$0] ?? 0, right = activeByProject[$1] ?? 0
             return left == right ? $0 < $1 : left > right
+        }
+        var rankedSet = Set(ranked)
+        for matcher in matchers where rankedSet.insert(matcher.name).inserted {
+            ranked.append(matcher.name)
         }
         var termSets: [String: [Set<String>]] = [:]
         for name in ranked {
             termSets[name] = [ProjectLinks.significantTerms(name)]
         }
-        let projectNames = Set(ranked.map(ProjectLinks.significantTerms))
+        for matcher in matchers {
+            var existing = termSets[matcher.name] ?? []
+            for set in matcher.termSets where !existing.contains(set) {
+                existing.append(set)
+            }
+            termSets[matcher.name] = existing
+        }
+        let projectNames = Set(ranked.flatMap { termSets[$0] ?? [] })
         for (repository, links) in linksByRepository where !repository.isEmpty && !projectNames.contains(repository) {
             var owner: (project: String, count: Int)?
             for (project, count) in links {
@@ -53,7 +132,21 @@ struct TimelineProjectAttribution: Sendable {
         projects = ranked.map { name in (name, (termSets[name] ?? []).filter { !$0.isEmpty }) }
     }
 
-    var isEmpty: Bool { projects.isEmpty }
+    var isEmpty: Bool { projects.isEmpty && assignments.isEmpty && windowRules.isEmpty }
+
+    func canonicalProject(for burst: CodingAgentBurst) -> String? {
+        Self.canonicalize(burst.workProject, agentRules: agentProjectRules, matchers: trackedMatchers)
+    }
+
+    func trackedProjectID(named name: String) -> UUID? {
+        let key = PeopleDirectory.normalized(name)
+        guard !key.isEmpty else { return nil }
+        return trackedMatchers.first { $0.normalizedNames.contains(key) }?.id
+    }
+
+    func explicitAssignment(for start: Date, end: Date) -> ProjectCuration.WorkAssignment? {
+        assignments.first { $0.assignment.end > start && $0.assignment.start < end }?.assignment
+    }
 
     func dominantProject(for block: ActivityBlock) -> String? {
         shares(for: block).first?.project
@@ -103,15 +196,102 @@ struct TimelineProjectAttribution: Sendable {
 
     private func shares(for block: ActivityBlock, namedProject: String?) -> [Share] {
         let duration = block.end.timeIntervalSince(block.start)
-        guard duration > 0, !projects.isEmpty else { return [] }
+        guard duration > 0, !isEmpty else { return [] }
+        if !assignments.isEmpty {
+            let resolved = assignmentShares(for: block, namedProject: namedProject)
+            if let resolved { return resolved }
+        }
+        return automaticShares(for: block, duration: duration, namedProject: namedProject)
+    }
+
+    private func assignmentShares(for block: ActivityBlock, namedProject: String?) -> [Share]? {
+        var remaining: [DateInterval] = [DateInterval(start: block.start, end: block.end)]
+        var assignedSeconds: [String: TimeInterval] = [:]
+        var hitAny = false
+        for entry in assignments {
+            guard entry.assignment.end > block.start && entry.assignment.start < block.end else { continue }
+            var nextRemaining: [DateInterval] = []
+            for slice in remaining {
+                let overlapStart = max(slice.start, entry.assignment.start)
+                let overlapEnd = min(slice.end, entry.assignment.end)
+                guard overlapEnd > overlapStart else {
+                    nextRemaining.append(slice)
+                    continue
+                }
+                hitAny = true
+                if let name = entry.projectName {
+                    assignedSeconds[name, default: 0] += overlapEnd.timeIntervalSince(overlapStart)
+                }
+                if slice.start < overlapStart {
+                    nextRemaining.append(DateInterval(start: slice.start, end: overlapStart))
+                }
+                if overlapEnd < slice.end {
+                    nextRemaining.append(DateInterval(start: overlapEnd, end: slice.end))
+                }
+            }
+            remaining = nextRemaining
+            if remaining.isEmpty { break }
+        }
+        guard hitAny else { return nil }
+        for slice in remaining {
+            let subBlock = ActivityBlock(id: block.id, app: block.app, title: block.title,
+                                         start: slice.start, end: slice.end)
+            for share in automaticShares(for: subBlock, duration: slice.duration, namedProject: namedProject) {
+                assignedSeconds[share.project, default: 0] += share.seconds
+            }
+        }
+        return Self.ranked(assignedSeconds.filter { $0.value > 0 }.map { Share(project: $0.key, seconds: $0.value) })
+    }
+
+    private func automaticShares(for block: ActivityBlock, duration: TimeInterval,
+                                 namedProject: String?) -> [Share] {
+        if let ruleProject = matchingWindowRule(title: block.title, app: block.app) {
+            return [Share(project: ruleProject, seconds: duration)]
+        }
         if let namedProject { return [Share(project: namedProject, seconds: duration)] }
         return agentShares(for: block, duration: duration)
+    }
+
+    private func matchingWindowRule(title: String, app: String) -> String? {
+        guard !windowRules.isEmpty else { return nil }
+        let appNormalized = app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleaned = TimelineWorkSession.cleanedTitle(title, app: app) ?? title
+        let folded = cleaned.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        guard !folded.isEmpty else { return nil }
+        let titleWords = ProjectLinks.words(cleaned)
+        for rule in windowRules {
+            if let ruleApp = rule.appNormalized, ruleApp != appNormalized { continue }
+            if folded.contains(rule.valueFolded) { return rule.projectName }
+            if !rule.terms.isEmpty, ProjectLinks.matches([rule.terms], words: titleWords) {
+                return rule.projectName
+            }
+        }
+        return nil
     }
 
     private func namedProject(title: String, app: String) -> String? {
         guard !projects.isEmpty, let cleaned = TimelineWorkSession.cleanedTitle(title, app: app) else { return nil }
         let words = ProjectLinks.words(cleaned)
         return projects.first { ProjectLinks.matches($0.termSets, words: words) }?.name
+    }
+
+    private static func canonicalize(
+        _ rawProject: String?,
+        agentRules: [String: String],
+        matchers: [(id: UUID, name: String, normalizedNames: Set<String>, termSets: [Set<String>])]
+    ) -> String? {
+        guard let rawProject else { return nil }
+        let normalized = PeopleDirectory.normalized(rawProject)
+        guard !normalized.isEmpty else { return nil }
+        if let mapped = agentRules[normalized] { return mapped }
+        if let exact = matchers.first(where: { $0.normalizedNames.contains(normalized) }) {
+            return exact.name
+        }
+        let words = ProjectLinks.words(rawProject)
+        if let matched = matchers.first(where: { ProjectLinks.matches($0.termSets, words: words) }) {
+            return matched.name
+        }
+        return rawProject
     }
 
     private func agentShares(for block: ActivityBlock, duration: TimeInterval) -> [Share] {

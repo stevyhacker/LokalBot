@@ -249,6 +249,15 @@ data class WaitingItem(
 )
 
 @Serializable
+data class ProjectWork(
+    val day: String,
+    val kind: String = "session",
+    val title: String,
+    val detail: String? = null,
+    val seconds: Double? = null,
+)
+
+@Serializable
 data class Project(
     val id: String,
     val name: String,
@@ -259,6 +268,7 @@ data class Project(
     val timeThisWeekSeconds: Double = 0.0,
     val people: List<PersonRef> = emptyList(),
     val meetingIds: List<String> = emptyList(),
+    val recentWork: List<ProjectWork> = emptyList(),
 )
 
 @Serializable

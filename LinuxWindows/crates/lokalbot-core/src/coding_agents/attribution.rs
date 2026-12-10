@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
+use uuid::Uuid;
 
 use super::{CodingAgentAction, CodingAgentBurst, CodingAgentKind};
-use crate::model::ActivityBlock;
+use crate::model::{ActivityBlock, MatchRuleKind, ProjectCuration, WorkAssignment};
 use crate::projects::{matches_words, significant_terms, words};
 
 const EDGE_MARGIN_SECONDS: i64 = 2 * 60;
@@ -20,11 +21,37 @@ pub struct DaySplit {
     pub unattributed_seconds: f64,
 }
 
+#[derive(Clone, Debug)]
+struct WindowRule {
+    project_name: String,
+    app_normalized: Option<String>,
+    value_folded: String,
+    terms: HashSet<String>,
+}
+
+#[derive(Clone, Debug)]
+struct AssignmentEntry {
+    assignment: WorkAssignment,
+    project_name: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+struct TrackedMatcher {
+    id: Uuid,
+    name: String,
+    normalized_names: HashSet<String>,
+    term_sets: Vec<HashSet<String>>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Attribution {
     pub bursts: Vec<CodingAgentBurst>,
     projects: Vec<(String, Vec<HashSet<String>>)>,
     burst_projects: Vec<Option<String>>,
+    assignments: Vec<AssignmentEntry>,
+    window_rules: Vec<WindowRule>,
+    agent_project_rules: HashMap<String, String>,
+    tracked_matchers: Vec<TrackedMatcher>,
 }
 
 fn seconds(delta: chrono::Duration) -> f64 {
@@ -49,14 +76,110 @@ fn sorted_terms(terms: &HashSet<String>) -> Vec<String> {
 
 impl Attribution {
     pub fn new(source: &[CodingAgentBurst]) -> Self {
+        Self::with_curation(source, &ProjectCuration::default())
+    }
+
+    pub fn with_curation(source: &[CodingAgentBurst], curation: &ProjectCuration) -> Self {
+        let tracked_by_id: HashMap<Uuid, &crate::model::TrackedProject> =
+            curation.tracked.iter().map(|t| (t.id, t)).collect();
+        let tracked_matchers: Vec<TrackedMatcher> = curation
+            .tracked
+            .iter()
+            .map(|tracked| {
+                let normalized_names: HashSet<String> = tracked
+                    .all_names()
+                    .map(|n| crate::people::normalized(n))
+                    .filter(|n| !n.is_empty())
+                    .collect();
+                let term_sets: Vec<HashSet<String>> = tracked
+                    .all_names()
+                    .map(|n| significant_terms(n))
+                    .filter(|set| !set.is_empty())
+                    .collect();
+                TrackedMatcher {
+                    id: tracked.id,
+                    name: tracked.name.clone(),
+                    normalized_names,
+                    term_sets,
+                }
+            })
+            .collect();
+        let mut agent_project_rules: HashMap<String, String> = HashMap::new();
+        let mut window_rules: Vec<WindowRule> = Vec::new();
+        for rule in &curation.rules {
+            let Some(tracked) = tracked_by_id.get(&rule.project_id) else {
+                continue;
+            };
+            match rule.kind {
+                MatchRuleKind::AgentProject => {
+                    let key = crate::people::normalized(&rule.value);
+                    if !key.is_empty() {
+                        agent_project_rules.insert(key, tracked.name.clone());
+                    }
+                }
+                MatchRuleKind::WindowTitle => {
+                    let folded = crate::ids::fold(&rule.value).trim().to_string();
+                    if folded.is_empty() {
+                        continue;
+                    }
+                    let app_normalized = rule
+                        .app
+                        .as_deref()
+                        .map(|a| a.trim().to_lowercase())
+                        .filter(|a| !a.is_empty());
+                    window_rules.push(WindowRule {
+                        project_name: tracked.name.clone(),
+                        app_normalized,
+                        value_folded: folded,
+                        terms: significant_terms(&rule.value),
+                    });
+                }
+            }
+        }
+        let mut assignments: Vec<AssignmentEntry> = curation
+            .assignments
+            .iter()
+            .filter_map(|assignment| {
+                if assignment.end <= assignment.start {
+                    return None;
+                }
+                if let Some(project_id) = assignment.project_id {
+                    let tracked = tracked_by_id.get(&project_id)?;
+                    Some(AssignmentEntry {
+                        assignment: assignment.clone(),
+                        project_name: Some(tracked.name.clone()),
+                    })
+                } else {
+                    Some(AssignmentEntry {
+                        assignment: assignment.clone(),
+                        project_name: None,
+                    })
+                }
+            })
+            .collect();
+        assignments.sort_by(|a, b| {
+            b.assignment
+                .created_at
+                .cmp(&a.assignment.created_at)
+                .then(b.assignment.id.cmp(&a.assignment.id))
+        });
+
         let mut bursts: Vec<CodingAgentBurst> = source
             .iter()
             .filter(|b| !b.is_scheduled_run() && b.end > b.start)
             .cloned()
             .collect();
         bursts.sort_by_key(|b| b.start);
-        let burst_projects: Vec<Option<String>> =
-            bursts.iter().map(CodingAgentBurst::work_project).collect();
+        let burst_projects: Vec<Option<String>> = bursts
+            .iter()
+            .map(|burst| {
+                Self::canonicalize(
+                    burst.work_project().as_deref(),
+                    &agent_project_rules,
+                    &tracked_matchers,
+                )
+            })
+            .collect();
         let mut active: HashMap<String, f64> = HashMap::new();
         let mut links: BTreeMap<Vec<String>, BTreeMap<String, usize>> = BTreeMap::new();
         for (burst, project) in bursts.iter().zip(&burst_projects) {
@@ -78,13 +201,34 @@ impl Attribution {
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then_with(|| a.cmp(b))
         });
+        let mut seen_names: HashSet<String> = names.iter().cloned().collect();
+        for matcher in &tracked_matchers {
+            if seen_names.insert(matcher.name.clone()) {
+                names.push(matcher.name.clone());
+            }
+        }
         let mut term_sets: HashMap<String, Vec<HashSet<String>>> = names
             .iter()
             .map(|name| (name.clone(), vec![significant_terms(name)]))
             .collect();
+        for matcher in &tracked_matchers {
+            let entry = term_sets.entry(matcher.name.clone()).or_default();
+            for set in &matcher.term_sets {
+                if !entry.contains(set) {
+                    entry.push(set.clone());
+                }
+            }
+        }
         let project_names: HashSet<Vec<String>> = names
             .iter()
-            .map(|name| sorted_terms(&significant_terms(name)))
+            .flat_map(|name| {
+                term_sets
+                    .get(name)
+                    .into_iter()
+                    .flatten()
+                    .map(sorted_terms)
+                    .collect::<Vec<_>>()
+            })
             .collect();
         for (repository, linked) in links {
             if repository.is_empty() || project_names.contains(&repository) {
@@ -122,11 +266,45 @@ impl Attribution {
             bursts,
             projects,
             burst_projects,
+            assignments,
+            window_rules,
+            agent_project_rules,
+            tracked_matchers,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.projects.is_empty()
+        self.projects.is_empty() && self.assignments.is_empty() && self.window_rules.is_empty()
+    }
+
+    pub fn canonical_project(&self, burst: &CodingAgentBurst) -> Option<String> {
+        Self::canonicalize(
+            burst.work_project().as_deref(),
+            &self.agent_project_rules,
+            &self.tracked_matchers,
+        )
+    }
+
+    pub fn tracked_project_id(&self, name: &str) -> Option<Uuid> {
+        let key = crate::people::normalized(name);
+        if key.is_empty() {
+            return None;
+        }
+        self.tracked_matchers
+            .iter()
+            .find(|m| m.normalized_names.contains(&key))
+            .map(|m| m.id)
+    }
+
+    pub fn explicit_assignment(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Option<&WorkAssignment> {
+        self.assignments
+            .iter()
+            .find(|entry| entry.assignment.end > start && entry.assignment.start < end)
+            .map(|entry| &entry.assignment)
     }
 
     pub fn shares(&self, block: &ActivityBlock) -> Vec<Share> {
@@ -177,8 +355,86 @@ impl Attribution {
 
     fn shares_with(&self, block: &ActivityBlock, named: Option<&str>) -> Vec<Share> {
         let duration = seconds(block.end - block.start);
-        if duration <= 0.0 || self.projects.is_empty() {
+        if duration <= 0.0 || self.is_empty() {
             return Vec::new();
+        }
+        if !self.assignments.is_empty()
+            && let Some(resolved) = self.assignment_shares(block, named)
+        {
+            return resolved;
+        }
+        self.automatic_shares(block, duration, named)
+    }
+
+    fn assignment_shares(&self, block: &ActivityBlock, named: Option<&str>) -> Option<Vec<Share>> {
+        let mut remaining: Vec<(DateTime<Utc>, DateTime<Utc>)> = vec![(block.start, block.end)];
+        let mut assigned: HashMap<String, f64> = HashMap::new();
+        let mut hit_any = false;
+        for entry in &self.assignments {
+            if entry.assignment.end <= block.start || entry.assignment.start >= block.end {
+                continue;
+            }
+            let mut next = Vec::new();
+            for (slice_start, slice_end) in remaining {
+                let overlap_start = slice_start.max(entry.assignment.start);
+                let overlap_end = slice_end.min(entry.assignment.end);
+                if overlap_end <= overlap_start {
+                    next.push((slice_start, slice_end));
+                    continue;
+                }
+                hit_any = true;
+                if let Some(name) = &entry.project_name {
+                    *assigned.entry(name.clone()).or_default() +=
+                        seconds(overlap_end - overlap_start);
+                }
+                if slice_start < overlap_start {
+                    next.push((slice_start, overlap_start));
+                }
+                if overlap_end < slice_end {
+                    next.push((overlap_end, slice_end));
+                }
+            }
+            remaining = next;
+            if remaining.is_empty() {
+                break;
+            }
+        }
+        if !hit_any {
+            return None;
+        }
+        for (slice_start, slice_end) in remaining {
+            let sub = ActivityBlock {
+                id: block.id,
+                app: block.app.clone(),
+                title: block.title.clone(),
+                start: slice_start,
+                end: slice_end,
+            };
+            let duration = seconds(slice_end - slice_start);
+            for share in self.automatic_shares(&sub, duration, named) {
+                *assigned.entry(share.project).or_default() += share.seconds;
+            }
+        }
+        Some(ranked(
+            assigned
+                .into_iter()
+                .filter(|(_, secs)| *secs > 0.0)
+                .map(|(project, seconds)| Share { project, seconds })
+                .collect(),
+        ))
+    }
+
+    fn automatic_shares(
+        &self,
+        block: &ActivityBlock,
+        duration: f64,
+        named: Option<&str>,
+    ) -> Vec<Share> {
+        if let Some(project) = self.matching_window_rule(&block.title, &block.app) {
+            return vec![Share {
+                project,
+                seconds: duration,
+            }];
         }
         if let Some(project) = named {
             return vec![Share {
@@ -187,6 +443,36 @@ impl Attribution {
             }];
         }
         self.agent_shares(block, duration)
+    }
+
+    fn matching_window_rule(&self, title: &str, app: &str) -> Option<String> {
+        if self.window_rules.is_empty() {
+            return None;
+        }
+        let app_norm = app.trim().to_lowercase();
+        let cleaned =
+            crate::timeline::cleaned_title(title, app).unwrap_or_else(|| title.to_string());
+        let folded = crate::ids::fold(&cleaned);
+        if folded.is_empty() {
+            return None;
+        }
+        let title_words = words(&cleaned);
+        for rule in &self.window_rules {
+            if let Some(rule_app) = &rule.app_normalized
+                && rule_app != &app_norm
+            {
+                continue;
+            }
+            if folded.contains(rule.value_folded.as_str()) {
+                return Some(rule.project_name.clone());
+            }
+            if !rule.terms.is_empty()
+                && matches_words(std::slice::from_ref(&rule.terms), &title_words)
+            {
+                return Some(rule.project_name.clone());
+            }
+        }
+        None
     }
 
     fn named_project(&self, title: &str, app: &str) -> Option<String> {
@@ -199,6 +485,32 @@ impl Attribution {
             .iter()
             .find(|(_, sets)| matches_words(sets, &title_words))
             .map(|(name, _)| name.clone())
+    }
+
+    fn canonicalize(
+        raw_project: Option<&str>,
+        agent_rules: &HashMap<String, String>,
+        matchers: &[TrackedMatcher],
+    ) -> Option<String> {
+        let raw = raw_project?;
+        let norm = crate::people::normalized(raw);
+        if norm.is_empty() {
+            return None;
+        }
+        if let Some(mapped) = agent_rules.get(&norm) {
+            return Some(mapped.clone());
+        }
+        if let Some(exact) = matchers.iter().find(|m| m.normalized_names.contains(&norm)) {
+            return Some(exact.name.clone());
+        }
+        let raw_words = words(raw);
+        if let Some(matched) = matchers
+            .iter()
+            .find(|m| matches_words(&m.term_sets, &raw_words))
+        {
+            return Some(matched.name.clone());
+        }
+        Some(raw.to_string())
     }
 
     fn agent_shares(&self, block: &ActivityBlock, duration: f64) -> Vec<Share> {

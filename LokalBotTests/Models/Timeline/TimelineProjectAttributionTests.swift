@@ -312,4 +312,48 @@ final class TimelineProjectAttributionTests: XCTestCase {
         XCTAssertEqual(projection.sessions.first?.project, "bizstats")
         XCTAssertEqual(projection.attribution.split(of: projection.blocks).projects.map(\.project), ["bizstats"])
     }
+
+    func testTrackedProjectsManualAssignmentsAndRulesDriveTimelineWithoutAgentBursts() {
+        let atlasID = UUID()
+        var curation = ProjectCuration()
+        curation.tracked = [.init(id: atlasID, name: "Atlas", otherNames: ["Orion"], createdAt: base)]
+        curation.assignments = [
+            .init(id: UUID(), projectID: atlasID, dayKey: "2025-10-09",
+                  start: base.addingTimeInterval(0), end: base.addingTimeInterval(600), createdAt: base),
+            .init(id: UUID(), projectID: nil, dayKey: "2025-10-09",
+                  start: base.addingTimeInterval(1_200), end: base.addingTimeInterval(1_800), createdAt: base),
+        ]
+        curation.rules = [
+            .init(id: UUID(), projectID: atlasID, kind: .windowTitle, value: "Checkout Flow", app: "Figma", createdAt: base),
+        ]
+        let dayBlocks = [
+            block(1, app: "Notes", title: "Random scratchpad", start: 0, end: 600),
+            block(2, app: "Figma", title: "Checkout Flow v2", start: 600, end: 1_200),
+            block(3, app: "Safari", title: "Atlas docs", start: 1_200, end: 1_800),
+        ]
+        let attribution = TimelineProjectAttribution(bursts: [], curation: curation)
+        let split = attribution.split(of: dayBlocks)
+
+        XCTAssertEqual(split.projects.map(\.project), ["Atlas"])
+        XCTAssertEqual(split.projects.first?.seconds ?? 0, 1_200, accuracy: 0.001)
+        XCTAssertEqual(split.unattributedSeconds, 600, accuracy: 0.001)
+
+        let sessions = TimelineWorkSession.sessions(from: dayBlocks, attribution: attribution)
+        XCTAssertEqual(sessions.first?.project, "Atlas")
+    }
+
+    func testAgentProjectRuleCanonicalizesBurstToTrackedProject() {
+        let atlasID = UUID()
+        var curation = ProjectCuration()
+        curation.tracked = [.init(id: atlasID, name: "Atlas Platform", otherNames: [], createdAt: base)]
+        curation.rules = [
+            .init(id: UUID(), projectID: atlasID, kind: .agentProject, value: "client-web", app: nil, createdAt: base),
+        ]
+        let attribution = TimelineProjectAttribution(
+            bursts: [burst("client-web", start: 0, end: 1_200)],
+            curation: curation)
+        let shares = attribution.shares(for: block(1, app: "Claude", title: "Claude", start: 0, end: 1_200))
+
+        XCTAssertEqual(shares.first?.project, "Atlas Platform")
+    }
 }

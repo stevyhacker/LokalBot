@@ -203,6 +203,14 @@ struct CompanionProjectBody: Codable, Equatable, Sendable {
         var dueDate: String?
     }
 
+    struct RecentWork: Codable, Equatable, Sendable {
+        var day: String
+        var kind: String
+        var title: String
+        var detail: String?
+        var seconds: Double?
+    }
+
     var id: String
     var name: String
     var whereItStands: String?
@@ -212,6 +220,7 @@ struct CompanionProjectBody: Codable, Equatable, Sendable {
     var timeThisWeekSeconds: Double
     var people: [CompanionNamedRef]
     var meetingIds: [String]
+    var recentWork: [RecentWork]?
 }
 
 struct CompanionSetStatusOp: Codable, Equatable, Sendable {

@@ -1,13 +1,15 @@
 use crate::i18n::h_flex;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Window, div, img, px,
 };
-use lokalbot_core::{Library, Meeting, ScreenMoment, WorkSession};
+use lokalbot_core::{Library, MatchRuleKind, Meeting, ScreenMoment, TrackedProject, WorkSession};
+use uuid::Uuid;
 
 use super::day_list;
 use super::rail::{capture_counts, time_range};
@@ -20,7 +22,7 @@ use crate::ui::action_row::{self, ThreadRowOptions, open_meeting};
 use crate::ui::section_panel::{SectionPanel, SectionPanelLead};
 use crate::ui::{self, Ico};
 use crate::windows::screen_image::ScreenImage;
-use lokalbot_i18n::mac;
+use lokalbot_i18n::{fill, mac};
 
 const PREVIEW_ROWS: usize = 6;
 const REPRESENTATIVE_MOMENTS: usize = 3;
@@ -193,15 +195,20 @@ impl TimelinePage {
         }
         let mut panels = vec![
             SectionPanelLead::new("timeline-session-lead")
-                .child(page_header(
-                    div()
-                        .pt(px(7.))
-                        .child(ui::status_dot(color, px(12.)))
-                        .into_any_element(),
-                    text.title.into(),
-                    parts.join(" · "),
-                    cx,
-                ))
+                .child(
+                    v_flex()
+                        .gap(px(12.))
+                        .child(page_header(
+                            div()
+                                .pt(px(7.))
+                                .child(ui::status_dot(color, px(12.)))
+                                .into_any_element(),
+                            text.title.into(),
+                            parts.join(" · "),
+                            cx,
+                        ))
+                        .child(self.session_project_controls(model, session, cx)),
+                )
                 .into_any_element(),
         ];
 
@@ -299,6 +306,178 @@ impl TimelinePage {
                 .into_any_element(),
         );
         panels
+    }
+
+    fn session_project_controls(
+        &self,
+        model: &DayModel,
+        session: &WorkSession,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let explicit = model
+            .attribution
+            .explicit_assignment(session.start, session.end);
+        let inferred = session
+            .project_shares
+            .first()
+            .map(|share| share.project.clone());
+        let current_tracked_id: Option<Uuid> = explicit
+            .and_then(|assignment| assignment.project_id)
+            .or_else(|| {
+                inferred
+                    .as_deref()
+                    .and_then(|name| model.attribution.tracked_project_id(name))
+            });
+        let current_project_name: Option<String> = current_tracked_id
+            .and_then(|id| model.curation.tracked_by_id(id).map(|p| p.name.clone()))
+            .or_else(|| {
+                if explicit.is_some() {
+                    None
+                } else {
+                    inferred.clone()
+                }
+            });
+        let has_explicit = explicit.is_some();
+        let has_project = current_project_name.is_some();
+        let rule_candidate: Option<(MatchRuleKind, String, Option<String>)> = session
+            .agent_bursts
+            .iter()
+            .find_map(|burst| burst.work_project())
+            .map(|project| (MatchRuleKind::AgentProject, project, None))
+            .or_else(|| {
+                session
+                    .notable_titles
+                    .iter()
+                    .find(|title| title.trim().len() >= 3)
+                    .map(|title| {
+                        let app = (!session.primary_app.trim().is_empty())
+                            .then(|| session.primary_app.clone());
+                        (MatchRuleKind::WindowTitle, title.clone(), app)
+                    })
+            });
+        let tracked: Vec<TrackedProject> = model.curation.tracked.clone();
+        let page = cx.entity();
+        let session_clone = session.clone();
+        let start = session.start;
+        let end = session.end;
+        let button_label: SharedString = current_project_name
+            .unwrap_or_else(|| lokalbot_i18n::tr("Assign to project").to_string())
+            .into();
+        let menu_button = Button::new("timeline-session-project")
+            .outline()
+            .small()
+            .icon(Icon::new(Ico::Folder))
+            .label(button_label)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, window, cx| {
+                for project in &tracked {
+                    let page = page.clone();
+                    let project_id = project.id;
+                    let checked = current_tracked_id == Some(project_id);
+                    menu = menu.item(
+                        PopupMenuItem::new(project.name.clone())
+                            .checked(checked)
+                            .on_click(move |_, _, cx| {
+                                page.update(cx, |this, cx| {
+                                    this.assign_session(start, end, Some(project_id), cx)
+                                });
+                            }),
+                    );
+                }
+                if !tracked.is_empty() {
+                    menu = menu.separator();
+                }
+                let new_page = page.clone();
+                let new_session = session_clone.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(lokalbot_i18n::tr("New project from session…")).on_click(
+                        move |_, window, cx| {
+                            let session = new_session.clone();
+                            new_page.update(cx, |this, cx| {
+                                this.open_new_project_dialog(session, window, cx)
+                            });
+                        },
+                    ),
+                );
+                if let Some((kind, value, app)) = rule_candidate.clone()
+                    && !tracked.is_empty()
+                {
+                    let rule_page = page.clone();
+                    let tracked_for_rule = tracked.clone();
+                    let submenu_title = fill(lokalbot_i18n::tr("Always link “%@” to"), &[&value]);
+                    menu = menu.submenu(submenu_title, window, cx, move |mut submenu, _, _| {
+                        for project in &tracked_for_rule {
+                            let page = rule_page.clone();
+                            let project_id = project.id;
+                            let value = value.clone();
+                            let app = app.clone();
+                            submenu =
+                                submenu.item(PopupMenuItem::new(project.name.clone()).on_click(
+                                    move |_, _, cx| {
+                                        page.update(cx, |this, cx| {
+                                            this.add_project_rule(
+                                                kind,
+                                                value.clone(),
+                                                app.clone(),
+                                                project_id,
+                                                cx,
+                                            )
+                                        });
+                                    },
+                                ));
+                        }
+                        submenu
+                    });
+                }
+                if has_explicit || has_project {
+                    menu = menu.separator();
+                    if has_explicit {
+                        let clear_page = page.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(lokalbot_i18n::tr("Clear assignment")).on_click(
+                                move |_, _, cx| {
+                                    clear_page.update(cx, |this, cx| {
+                                        this.clear_session_assignment(start, end, cx)
+                                    });
+                                },
+                            ),
+                        );
+                    }
+                    if has_project {
+                        let unassign_page = page.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(lokalbot_i18n::tr("Unassign from project"))
+                                .on_click(move |_, _, cx| {
+                                    unassign_page.update(cx, |this, cx| {
+                                        this.assign_session(start, end, None, cx)
+                                    });
+                                }),
+                        );
+                    }
+                }
+                menu
+            });
+
+        let open_link = current_tracked_id.map(|id| {
+            let open_page = cx.entity();
+            ui::link(
+                "timeline-session-open-project",
+                lokalbot_i18n::tr("Open project"),
+                move |_, cx| {
+                    open_page.update(cx, |this, cx| this.open_project(id, cx));
+                },
+                cx,
+            )
+            .text_size(ty::SECONDARY)
+        });
+        h_flex()
+            .pl(px(24.))
+            .flex_wrap()
+            .gap(px(10.))
+            .items_center()
+            .child(menu_button)
+            .children(open_link)
+            .into_any_element()
     }
 
     fn moment_card(&self, moment: &ScreenMoment, cx: &mut Context<Self>) -> AnyElement {

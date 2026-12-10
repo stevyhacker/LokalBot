@@ -266,13 +266,15 @@ mention open questions. Write \"I\" for actions owned by the sender. Use plain t
 Do not include a signature name, email addresses, or links. Return only the requested JSON object.";
 
 pub const PROJECT_STATUS_SYSTEM: &str = "You write a short status note on one project for the person who works on it.
-Use only the supplied evidence from their meetings and overnight work review.
-Say where the project stands now: the latest state, what changed recently, decisions, concerns,
-and what is still open. When meetings disagree, prefer the newest one (M1 is the newest).
+Use only the supplied evidence from their meetings (M1...), day digests (D1...), coding-agent work (A1...),
+timeline sessions (T1...), screen moments (S1...), and overnight work review (review).
+Say where the project stands now: the latest state, what changed recently across both meetings and hands-on
+timeline work, decisions, concerns, and what is still open. When sources disagree, prefer the newest dated
+evidence (M1 is the newest meeting, D1 the newest digest, A1 the newest coding-agent work).
 Do not invent owners, dates, numbers, or commitments. \"Speaker 4\" and similar labels are unnamed
 participants; keep them unnamed. \"The user\" is the person reading the note; address them as \"you\".
 overview: one or two plain sentences on where it stands. points: at most five short points, newest
-first, each with the label of the meeting it comes from, or \"review\" for an overnight review note.
+first, each with the exact label of the source it comes from (such as M1, D1, A1, T1, S1, or \"review\").
 open_questions: at most three questions the evidence leaves open; an empty list when there are none.
 Return only the requested JSON object.";
 

@@ -3,6 +3,10 @@ import Foundation
 
 enum ProjectStatusGenerator {
     static let maximumMeetings = 10
+    static let maximumDigests = 6
+    static let maximumAgentSessions = 6
+    static let maximumWorkSessions = 6
+    static let maximumScreenMoments = 5
     static let maximumPoints = 5
     static let maximumQuestions = 3
     static let maximumContextCharacters = 9_000
@@ -18,14 +22,105 @@ enum ProjectStatusGenerator {
             let actions: [String]
         }
 
+        struct DigestEvidence: Equatable, Sendable {
+            let label: String
+            let dayKey: String
+            let date: Date
+            let items: [String]
+        }
+
+        struct AgentEvidence: Equatable, Sendable {
+            let label: String
+            let dayKey: String
+            let date: Date
+            let title: String
+            let agent: String
+            let project: String
+            let branch: String?
+            let prompts: [String]
+            let outcomes: [String]
+            let finalReply: String?
+        }
+
+        struct TimelineEvidence: Equatable, Sendable {
+            let label: String
+            let dayKey: String
+            let date: Date
+            let title: String
+            let apps: [String]
+            let minutes: Int
+            let isAssigned: Bool
+        }
+
+        struct MomentEvidence: Equatable, Sendable {
+            let label: String
+            let dayKey: String
+            let date: Date
+            let app: String
+            let title: String
+            let excerpt: String
+            let isSaved: Bool
+        }
+
         let projectName: String
         let otherNames: [String]
         let meetings: [MeetingEvidence]
         let otherActions: [String]
         let reviewNotes: [String]
+        let digests: [DigestEvidence]
+        let agentSessions: [AgentEvidence]
+        let workSessions: [TimelineEvidence]
+        let screenMoments: [MomentEvidence]
 
-        var isEmpty: Bool { meetings.isEmpty && reviewNotes.isEmpty }
+        init(
+            projectName: String,
+            otherNames: [String],
+            meetings: [MeetingEvidence],
+            otherActions: [String],
+            reviewNotes: [String],
+            digests: [DigestEvidence] = [],
+            agentSessions: [AgentEvidence] = [],
+            workSessions: [TimelineEvidence] = [],
+            screenMoments: [MomentEvidence] = []
+        ) {
+            self.projectName = projectName
+            self.otherNames = otherNames
+            self.meetings = meetings
+            self.otherActions = otherActions
+            self.reviewNotes = reviewNotes
+            self.digests = digests
+            self.agentSessions = agentSessions
+            self.workSessions = workSessions
+            self.screenMoments = screenMoments
+        }
+
+        var isEmpty: Bool {
+            meetings.isEmpty && reviewNotes.isEmpty && digests.isEmpty
+                && agentSessions.isEmpty && workSessions.isEmpty && screenMoments.isEmpty
+        }
+
+        var hasTimelineEvidence: Bool {
+            !digests.isEmpty || !agentSessions.isEmpty || !workSessions.isEmpty || !screenMoments.isEmpty
+        }
+
         var meetingIDs: [UUID] { meetings.map(\.id) }
+
+        var sourceDayKeys: [String] {
+            var keys: Set<String> = []
+            for item in digests { keys.insert(item.dayKey) }
+            for item in agentSessions { keys.insert(item.dayKey) }
+            for item in workSessions { keys.insert(item.dayKey) }
+            for item in screenMoments { keys.insert(item.dayKey) }
+            return keys.sorted()
+        }
+
+        var sourceLabels: [String] {
+            meetings.map(\.label)
+                + digests.map(\.label)
+                + agentSessions.map(\.label)
+                + workSessions.map(\.label)
+                + screenMoments.map(\.label)
+        }
     }
 
     enum GenerationError: LocalizedError {
@@ -35,7 +130,7 @@ enum ProjectStatusGenerator {
         var errorDescription: String? {
             switch self {
             case .emptyEvidence:
-                "No meetings or overnight review notes name this project yet."
+                "No meetings, timeline work, or overnight review notes name this project yet."
             case .unreadableResponse:
                 "The model returned an unreadable summary. The previous one is unchanged."
             }
@@ -71,8 +166,86 @@ enum ProjectStatusGenerator {
         let notes: [String] = project.reviewNotes.map { note in
             "\(note.name) (last active \(note.lastActiveDay)): \(note.status)"
         }
+
+        var digestDayOrder: [String] = []
+        var digestDayDate: [String: Date] = [:]
+        var digestDayItems: [String: [String]] = [:]
+        for entry in project.digestEntries {
+            if digestDayItems[entry.dayKey] == nil {
+                guard digestDayOrder.count < maximumDigests else { continue }
+                digestDayOrder.append(entry.dayKey)
+                digestDayDate[entry.dayKey] = entry.date
+            }
+            let prefix: String
+            switch entry.kind {
+            case .focusBlock:
+                if let status = entry.status {
+                    prefix = "[\(status.replacingOccurrences(of: "_", with: " "))] "
+                } else {
+                    prefix = ""
+                }
+            case .decision: prefix = "Decision: "
+            case .blocker: prefix = "Blocker: "
+            case .followUp: prefix = "Follow-up: "
+            case .highlight: prefix = ""
+            }
+            digestDayItems[entry.dayKey, default: []].append(prefix + entry.text)
+        }
+        let digests: [Evidence.DigestEvidence] = digestDayOrder.enumerated().compactMap { index, dayKey in
+            guard let date = digestDayDate[dayKey], let items = digestDayItems[dayKey], !items.isEmpty else {
+                return nil
+            }
+            return Evidence.DigestEvidence(label: "D\(index + 1)", dayKey: dayKey, date: date, items: items)
+        }
+
+        let agentSessions: [Evidence.AgentEvidence] = project.agentWork
+            .prefix(maximumAgentSessions)
+            .enumerated()
+            .map { index, work in
+                var outcomes: [String] = []
+                if work.commits > 0 {
+                    outcomes.append(work.commits == 1 ? "1 commit" : "\(work.commits) commits")
+                }
+                for pr in work.openedPullRequests {
+                    outcomes.append("opened PR \"\(pr)\"")
+                }
+                if work.mergedPullRequests > 0 {
+                    outcomes.append(work.mergedPullRequests == 1 ? "1 PR merged" : "\(work.mergedPullRequests) PRs merged")
+                }
+                if work.changedFileCount > 0 {
+                    outcomes.append("\(work.changedFileCount) changed files")
+                }
+                return Evidence.AgentEvidence(
+                    label: "A\(index + 1)", dayKey: work.dayKey, date: work.date,
+                    title: work.title, agent: work.agent, project: work.project, branch: work.branch,
+                    prompts: work.prompts, outcomes: outcomes, finalReply: work.finalReply)
+            }
+
+        let workSessions: [Evidence.TimelineEvidence] = project.workSessions
+            .prefix(maximumWorkSessions)
+            .enumerated()
+            .map { index, session in
+                Evidence.TimelineEvidence(
+                    label: "T\(index + 1)", dayKey: session.dayKey, date: session.start,
+                    title: session.title, apps: session.apps,
+                    minutes: max(1, Int((session.duration / 60).rounded())),
+                    isAssigned: session.isAssigned)
+            }
+
+        let screenMoments: [Evidence.MomentEvidence] = project.screenMoments
+            .prefix(maximumScreenMoments)
+            .enumerated()
+            .map { index, moment in
+                Evidence.MomentEvidence(
+                    label: "S\(index + 1)", dayKey: moment.dayKey, date: moment.timestamp,
+                    app: moment.app, title: moment.windowTitle, excerpt: moment.excerpt,
+                    isSaved: moment.isSaved)
+            }
+
         return Evidence(projectName: project.name, otherNames: project.otherNames,
-                        meetings: meetings, otherActions: otherActions.sorted(), reviewNotes: notes)
+                        meetings: meetings, otherActions: otherActions.sorted(), reviewNotes: notes,
+                        digests: digests, agentSessions: agentSessions, workSessions: workSessions,
+                        screenMoments: screenMoments)
     }
 
     private static func actionLine(_ thread: ActionThread) -> String {
@@ -115,6 +288,49 @@ enum ProjectStatusGenerator {
             for action in evidence.otherActions { lines.append("- " + action) }
             sections.append(lines.joined(separator: "\n"))
         }
+        for digest in evidence.digests {
+            var lines: [String] = [
+                "\(digest.label) · Day digest · "
+                    + digest.date.formatted(.dateTime.day().month(.abbreviated).year()),
+            ]
+            for item in digest.items { lines.append("- " + item) }
+            sections.append(lines.joined(separator: "\n"))
+        }
+        for session in evidence.agentSessions {
+            let branchPart = session.branch.map { ", branch \($0)" } ?? ""
+            var lines: [String] = [
+                "\(session.label) · Coding agent (\(session.agent)\(branchPart)) · "
+                    + session.date.formatted(.dateTime.day().month(.abbreviated).year()),
+                "- Work: \(session.title)",
+            ]
+            if !session.prompts.isEmpty {
+                lines.append("- Requests: " + session.prompts.joined(separator: "; "))
+            }
+            if !session.outcomes.isEmpty {
+                lines.append("- Outcomes: " + session.outcomes.joined(separator: ", "))
+            }
+            if let reply = session.finalReply, !reply.isEmpty {
+                lines.append("- Result: " + reply)
+            }
+            sections.append(lines.joined(separator: "\n"))
+        }
+        for session in evidence.workSessions {
+            let appsPart = session.apps.isEmpty ? "" : " (\(session.apps.joined(separator: ", ")))"
+            let assignedPart = session.isAssigned ? ", assigned" : ""
+            let line = "\(session.label) · Timeline work · "
+                + session.date.formatted(.dateTime.day().month(.abbreviated).year())
+                + " · \(session.minutes)m\(assignedPart)\n- \(session.title)\(appsPart)"
+            sections.append(line)
+        }
+        for moment in evidence.screenMoments {
+            let kindLabel = moment.isSaved ? "Saved screen moment" : "Screen context"
+            let appPart = moment.app.isEmpty ? "" : " · \(moment.app)"
+            let titlePart = moment.title.isEmpty ? "" : " (\(moment.title))"
+            let line = "\(moment.label) · \(kindLabel)\(appPart) · "
+                + moment.date.formatted(.dateTime.day().month(.abbreviated).year())
+                + "\n- \(moment.excerpt)\(titlePart)"
+            sections.append(line)
+        }
         if !evidence.reviewNotes.isEmpty {
             var lines: [String] = ["Overnight review notes (label: review):"]
             for note in evidence.reviewNotes { lines.append("- " + note) }
@@ -131,15 +347,17 @@ enum ProjectStatusGenerator {
 
     static let system = """
         You write a short status note on one project for the person who works on it.
-        Use only the supplied evidence from their meetings and overnight work review.
-        Say where the project stands now: the latest state, what changed recently, decisions, concerns,
-        and what is still open. When meetings disagree, prefer the newest one (M1 is the newest).
+        Use only the supplied evidence from their meetings (M1...), day digests (D1...), coding-agent work (A1...),
+        timeline sessions (T1...), screen moments (S1...), and overnight work review (review).
+        Say where the project stands now: the latest state, what changed recently across both meetings and hands-on
+        timeline work, decisions, concerns, and what is still open. When sources disagree, prefer the newest dated
+        evidence (M1 is the newest meeting, D1 the newest digest, A1 the newest coding-agent work).
         Do not invent owners, dates, numbers, or commitments. "Speaker 4" and similar labels are unnamed
         participants; keep them unnamed. "The user" is the person reading the note; address them as "you".
         Action details in parentheses such as "(owner: Sam, due: Friday, open)" are evidence for you. Say who owes
         what in plain words, and never copy that format, "owner:", "due:", "open", or "deferred" into the note.
         overview: one or two plain sentences on where it stands. points: at most five short points, newest
-        first, each with the label of the meeting it comes from, or "review" for an overnight review note.
+        first, each with the exact label of the source it comes from (such as M1, D1, A1, T1, S1, or "review").
         open_questions: at most three questions the evidence leaves open; an empty list when there are none.
         Return only the requested JSON object.
         """
@@ -191,7 +409,7 @@ enum ProjectStatusGenerator {
             system: system,
             prompt: "Today is \(today). Write the status note for \(evidence.projectName).",
             context: [promptContext(evidence)],
-            schema: schema(labels: evidence.meetings.map(\.label), enumLimit: engine.structuredOutputEnumLimit),
+            schema: schema(labels: evidence.sourceLabels, enumLimit: engine.structuredOutputEnumLimit),
             options: TextGenerationOptions(maxTokens: 1_000 + engine.minimumStructuredOutputTokens,
                                            temperature: 0.2))
         guard let json = ChatPrompt.extractJSONObject(strippingReasoning(output)),
@@ -202,21 +420,53 @@ enum ProjectStatusGenerator {
         guard !overview.isEmpty else { throw GenerationError.unreadableResponse }
         var meetingsByLabel: [String: Evidence.MeetingEvidence] = [:]
         for meeting in evidence.meetings { meetingsByLabel[meeting.label] = meeting }
+        var digestsByLabel: [String: Evidence.DigestEvidence] = [:]
+        for digest in evidence.digests { digestsByLabel[digest.label] = digest }
+        var agentsByLabel: [String: Evidence.AgentEvidence] = [:]
+        for session in evidence.agentSessions { agentsByLabel[session.label] = session }
+        var timelinesByLabel: [String: Evidence.TimelineEvidence] = [:]
+        for session in evidence.workSessions { timelinesByLabel[session.label] = session }
+        var momentsByLabel: [String: Evidence.MomentEvidence] = [:]
+        for moment in evidence.screenMoments { momentsByLabel[moment.label] = moment }
+
         var points: [ProjectStatusSummary.Point] = []
         for point in reply.points ?? [] {
             let text: String = clean(point.text)
             guard !text.isEmpty, !points.contains(where: { $0.text == text }) else { continue }
             let label: String = (point.source ?? "").trimmingCharacters(in: .whitespaces).uppercased()
-            let meeting: Evidence.MeetingEvidence? = meetingsByLabel[label]
-            points.append(ProjectStatusSummary.Point(
-                text: text, meetingID: meeting?.id, meetingTitle: meeting?.title, meetingDate: meeting?.date))
+            if let meeting = meetingsByLabel[label] {
+                points.append(ProjectStatusSummary.Point(
+                    text: text, meetingID: meeting.id, meetingTitle: meeting.title, meetingDate: meeting.date,
+                    sourceKind: .meeting))
+            } else if let digest = digestsByLabel[label] {
+                points.append(ProjectStatusSummary.Point(
+                    text: text, meetingID: nil, meetingTitle: nil, meetingDate: nil,
+                    sourceKind: .digest, dayKey: digest.dayKey))
+            } else if let session = agentsByLabel[label] {
+                points.append(ProjectStatusSummary.Point(
+                    text: text, meetingID: nil, meetingTitle: nil, meetingDate: nil,
+                    sourceKind: .agent, dayKey: session.dayKey, sourceTitle: session.title))
+            } else if let session = timelinesByLabel[label] {
+                points.append(ProjectStatusSummary.Point(
+                    text: text, meetingID: nil, meetingTitle: nil, meetingDate: nil,
+                    sourceKind: .timeline, dayKey: session.dayKey, sourceTitle: session.title))
+            } else if let moment = momentsByLabel[label] {
+                points.append(ProjectStatusSummary.Point(
+                    text: text, meetingID: nil, meetingTitle: nil, meetingDate: nil,
+                    sourceKind: .moment, dayKey: moment.dayKey, sourceTitle: moment.app.isEmpty ? nil : moment.app))
+            } else {
+                points.append(ProjectStatusSummary.Point(
+                    text: text, meetingID: nil, meetingTitle: nil, meetingDate: nil,
+                    sourceKind: .review))
+            }
             if points.count == maximumPoints { break }
         }
         let questions: [String] = (reply.openQuestions ?? []).map(clean).filter { !$0.isEmpty }
         return ProjectStatusSummary(
             projectID: projectID, overview: overview, points: points,
             openQuestions: Array(questions.prefix(maximumQuestions)),
-            meetingIDs: evidence.meetingIDs, evidenceFingerprint: fingerprint(evidence),
+            meetingIDs: evidence.meetingIDs, sourceDayKeys: evidence.sourceDayKeys,
+            evidenceFingerprint: fingerprint(evidence),
             generatedAt: finishedAt(), engineName: engine.displayName, location: location)
     }
 

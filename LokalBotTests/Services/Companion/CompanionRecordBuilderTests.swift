@@ -249,5 +249,47 @@ final class CompanionRecordBuilderTests: XCTestCase {
         XCTAssertTrue(standing.contains("Onboarding is on track."))
         XCTAssertTrue(standing.contains("Three steps agreed."))
         XCTAssertTrue((project["meetingIds"] as? [String])?.contains(designKey) == true)
+        let recentWork = try XCTUnwrap(project["recentWork"] as? [[String: Any]])
+        XCTAssertTrue(recentWork.contains { $0["kind"] as? String == "agent" })
+
+        var noTimeline = CompanionSharing()
+        noTimeline.dataClasses.timeline = false
+        noTimeline.dataClasses.digests = false
+        let restricted = try body(record(fixture.records(noTimeline), .project, projectKey))
+        XCTAssertNil(restricted["recentWork"])
+    }
+
+    func testWhereItStandsRespectsSourceConsentAndExcludesMomentsAndReviews() {
+        let summary = ProjectStatusSummary(
+            projectID: UUID(),
+            overview: "Steady progress.",
+            points: [
+                .init(text: "Meeting point", meetingID: UUID(), meetingTitle: "Sync", meetingDate: nil, sourceKind: .meeting),
+                .init(text: "Digest point", meetingID: nil, meetingTitle: nil, meetingDate: nil, sourceKind: .digest, dayKey: "2026-10-30"),
+                .init(text: "Agent point", meetingID: nil, meetingTitle: nil, meetingDate: nil, sourceKind: .agent, dayKey: "2026-10-30"),
+                .init(text: "Moment secret", meetingID: nil, meetingTitle: nil, meetingDate: nil, sourceKind: .moment, dayKey: "2026-10-30"),
+                .init(text: "Dream review secret", meetingID: nil, meetingTitle: nil, meetingDate: nil, sourceKind: .review),
+            ],
+            openQuestions: [],
+            meetingIDs: [],
+            sourceDayKeys: ["2026-10-30"],
+            evidenceFingerprint: "fp",
+            generatedAt: Date(),
+            engineName: "Test",
+            location: "on this Mac")
+
+        let all = CompanionRecordBuilder.whereItStands(summary, classes: .all) ?? ""
+        XCTAssertTrue(all.contains("Meeting point"))
+        XCTAssertTrue(all.contains("Digest point"))
+        XCTAssertTrue(all.contains("Agent point"))
+        XCTAssertFalse(all.contains("Moment secret"))
+        XCTAssertFalse(all.contains("Dream review secret"))
+
+        var noTimeline = CompanionSharing.DataClasses.all
+        noTimeline.timeline = false
+        let withoutTimeline = CompanionRecordBuilder.whereItStands(summary, classes: noTimeline) ?? ""
+        XCTAssertTrue(withoutTimeline.contains("Meeting point"))
+        XCTAssertTrue(withoutTimeline.contains("Digest point"))
+        XCTAssertFalse(withoutTimeline.contains("Agent point"))
     }
 }

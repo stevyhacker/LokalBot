@@ -52,6 +52,17 @@ final class ProjectStore: ObservableObject {
         updated.tracked[index].otherNames = Self.cleanOtherNames(
             target.otherNames + source.allNames, excluding: target.name)
         updated.tracked.removeAll { $0.id == sourceID }
+        for assignmentIndex in updated.assignments.indices where updated.assignments[assignmentIndex].projectID == sourceID {
+            updated.assignments[assignmentIndex].projectID = targetID
+        }
+        var seenRules: Set<String> = []
+        var mergedRules: [ProjectCuration.MatchRule] = []
+        for var rule in updated.rules {
+            if rule.projectID == sourceID { rule.projectID = targetID }
+            let key = Self.ruleDeduplicationKey(rule)
+            if seenRules.insert(key).inserted { mergedRules.append(rule) }
+        }
+        updated.rules = mergedRules
         save(curation: updated)
         removeSummary(for: sourceID)
     }
@@ -61,10 +72,55 @@ final class ProjectStore: ObservableObject {
         update(id, name: project.name, otherNames: project.otherNames + [name])
     }
 
+    func assignWork(dayKey: String, start: Date, end: Date, to projectID: UUID?) {
+        guard end > start else { return }
+        if let projectID, curation.tracked(projectID) == nil { return }
+        var updated = curation
+        updated.assignments.removeAll { existing in
+            existing.dayKey == dayKey && existing.end > start && existing.start < end
+        }
+        updated.assignments.append(ProjectCuration.WorkAssignment(
+            id: UUID(), projectID: projectID, dayKey: dayKey, start: start, end: end, createdAt: Date()))
+        save(curation: updated)
+    }
+
+    func clearWorkAssignment(dayKey: String, start: Date, end: Date) {
+        var updated = curation
+        let before = updated.assignments.count
+        updated.assignments.removeAll { existing in
+            existing.dayKey == dayKey && existing.end > start && existing.start < end
+        }
+        guard updated.assignments.count != before else { return }
+        save(curation: updated)
+    }
+
+    func addRule(kind: ProjectCuration.MatchRule.Kind, value: String, app: String? = nil, to projectID: UUID) {
+        let cleaned = Self.cleanName(value)
+        guard !cleaned.isEmpty, curation.tracked(projectID) != nil else { return }
+        let cleanedApp = app.map(Self.cleanName).flatMap { $0.isEmpty ? nil : $0 }
+        let newRule = ProjectCuration.MatchRule(
+            id: UUID(), projectID: projectID, kind: kind, value: cleaned, app: cleanedApp, createdAt: Date())
+        let matchKey = Self.ruleMatchKey(kind: kind, value: cleaned, app: cleanedApp)
+        var updated = curation
+        updated.rules.removeAll { Self.ruleMatchKey(kind: $0.kind, value: $0.value, app: $0.app) == matchKey }
+        updated.rules.append(newRule)
+        save(curation: updated)
+    }
+
+    func removeRule(_ id: UUID) {
+        var updated = curation
+        let before = updated.rules.count
+        updated.rules.removeAll { $0.id == id }
+        guard updated.rules.count != before else { return }
+        save(curation: updated)
+    }
+
     func stopTracking(_ id: UUID) {
         guard curation.tracked(id) != nil else { return }
         var updated = curation
         updated.tracked.removeAll { $0.id == id }
+        updated.assignments.removeAll { $0.projectID == id }
+        updated.rules.removeAll { $0.projectID == id }
         save(curation: updated)
         removeSummary(for: id)
     }
@@ -142,6 +198,13 @@ final class ProjectStore: ObservableObject {
     func withdrawSummaries(citing meetingIDs: Set<UUID>) {
         guard !meetingIDs.isEmpty else { return }
         let kept = summaries.filter { $0.value.meetingIDs.allSatisfy { !meetingIDs.contains($0) } }
+        guard kept.count != summaries.count else { return }
+        save(summaries: kept)
+    }
+
+    func withdrawSummaries(citingDays dayKeys: Set<String>) {
+        guard !dayKeys.isEmpty else { return }
+        let kept = summaries.filter { $0.value.sourceDayKeys.allSatisfy { !dayKeys.contains($0) } }
         guard kept.count != summaries.count else { return }
         save(summaries: kept)
     }
@@ -224,5 +287,13 @@ final class ProjectStore: ObservableObject {
             result.append(cleaned)
         }
         return result
+    }
+
+    private static func ruleMatchKey(kind: ProjectCuration.MatchRule.Kind, value: String, app: String?) -> String {
+        kind.rawValue + "\u{1f}" + PeopleDirectory.normalized(value) + "\u{1f}" + PeopleDirectory.normalized(app ?? "")
+    }
+
+    private static func ruleDeduplicationKey(_ rule: ProjectCuration.MatchRule) -> String {
+        rule.projectID.uuidString + "\u{1f}" + ruleMatchKey(kind: rule.kind, value: rule.value, app: rule.app)
     }
 }

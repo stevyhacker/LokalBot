@@ -194,6 +194,11 @@ fn meeting_change<T>(
             .map_err(anyhow::Error::from)?;
         if change == EvidenceChange::Removal {
             retract_generated_journals(root, dates.iter().map(|at| crate::time::local_day(*at)))?;
+            let day_keys: std::collections::HashSet<String> = dates
+                .iter()
+                .map(|at| crate::time::local_day(*at).format("%Y-%m-%d").to_string())
+                .collect();
+            crate::projects::withdraw_summaries_citing_days(root, &day_keys)?;
         }
         mutation()
     })();
@@ -233,6 +238,11 @@ pub fn with_screen_mutation<T>(
             .map_err(anyhow::Error::from)?;
         if change == EvidenceChange::Removal {
             retract_generated_journals(root, dates.iter().map(|at| crate::time::local_day(*at)))?;
+            let day_keys: std::collections::HashSet<String> = dates
+                .iter()
+                .map(|at| crate::time::local_day(*at).format("%Y-%m-%d").to_string())
+                .collect();
+            crate::projects::withdraw_summaries_citing_days(root, &day_keys)?;
         }
         mutation()
     })();

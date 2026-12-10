@@ -165,8 +165,17 @@ they own it, `false` when the person using LokalBot owns it.
   "decisions": [ { "meetingId": "…", "text": "…" } ],
   "timeThisWeekSeconds": 14400,
   "people": [ { "id": "person:maya-chen", "displayName": "Maya Chen" } ],
-  "meetingIds": ["…"] }
+  "meetingIds": ["…"],
+  "recentWork": [ { "day": "2026-10-30", "kind": "agent",
+                    "title": "Onboarding step reducer",
+                    "detail": "Claude Code · 1 commit", "seconds": 900 } ] }
 ```
+
+`recentWork` is optional and omitted when empty. Entries come from Timeline
+(`kind`: `"agent"` or `"session"`, only when Timeline is shared; session titles
+fall back to app names when window titles are off) and Day Digests (`kind`:
+`"digest"`, only when Day Digests are shared). Screen OCR and overnight Dream
+memory are never included.
 
 ## Ops (phone → Mac)
 

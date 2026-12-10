@@ -96,4 +96,41 @@ final class ProjectStoreTests: XCTestCase {
         XCTAssertFalse(store.shouldWriteAutomatically(profile), "A failed automatic write is not retried on every visit")
         XCTAssertTrue(store.shouldWriteAutomatically(project(id, line: "Larkspur is paused.")))
     }
+
+    func testAssignmentsRulesMergeAndDayWithdrawalPersist() async throws {
+        let store = ProjectStore(directory: directory)
+        let atlas = try XCTUnwrap(store.track(name: "Atlas"))
+        let legacy = try XCTUnwrap(store.track(name: "Legacy"))
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        let end = start.addingTimeInterval(1_800)
+
+        store.assignWork(dayKey: "2026-05-27", start: start, end: end, to: legacy)
+        store.addRule(kind: .agentProject, value: "legacy-repo", to: legacy)
+        store.merge(legacy, into: atlas)
+
+        let reloaded = ProjectStore(directory: directory)
+        XCTAssertEqual(reloaded.curation.assignments.first?.projectID, atlas)
+        XCTAssertEqual(reloaded.curation.rules.first?.projectID, atlas)
+
+        var timelineProfile = ProjectProfile(
+            id: "tracked:" + atlas.uuidString, name: "Atlas", kind: .tracked(atlas), otherNames: [],
+            meetings: [], myActions: [], othersActions: [], olderOthersActions: [], decisions: [], reviewNotes: [],
+            days: [], windows: [], people: [], lastActive: nil)
+        timelineProfile.workSessions = [
+            .init(id: "t1", dayKey: "2026-05-27", start: start, end: end, duration: 1_800,
+                  title: "Atlas design", apps: ["Figma"], isAssigned: true),
+        ]
+        await reloaded.writeSummary(for: timelineProfile, automatic: false, location: "this Mac") { NoteEngine() }
+        XCTAssertEqual(reloaded.summaries[atlas]?.sourceDayKeys, ["2026-05-27"])
+
+        reloaded.withdrawSummaries(citingDays: ["2026-05-27"])
+        XCTAssertNil(reloaded.summaries[atlas])
+
+        if let ruleID = reloaded.curation.rules.first?.id {
+            reloaded.removeRule(ruleID)
+        }
+        reloaded.clearWorkAssignment(dayKey: "2026-05-27", start: start, end: end)
+        XCTAssertTrue(reloaded.curation.rules.isEmpty)
+        XCTAssertTrue(reloaded.curation.assignments.isEmpty)
+    }
 }

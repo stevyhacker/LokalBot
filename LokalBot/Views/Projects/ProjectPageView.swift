@@ -9,6 +9,7 @@ struct ProjectDetailView: View {
     let commands: ProjectCommands
     @State private var showsAllOthersActions = false
     @State private var showsAllMeetings = false
+    @State private var showsAllRecentWork = false
 
     private var localize: (String) -> String { app.settings.appLanguage.catalog }
     private var locale: Locale { PeopleWording.formattingLocale(app.settings.appLanguage.locale) }
@@ -27,9 +28,11 @@ struct ProjectDetailView: View {
                         myActions
                         othersActions
                         decisions
+                        recentWork
                         meetings(title: "Meetings")
                     } else {
                         ProjectSuggestionCard(project: project, home: home, store: store, commands: commands)
+                        recentWork
                         meetings(title: "Where it came up")
                     }
                 } side: {
@@ -57,7 +60,7 @@ struct ProjectDetailView: View {
             Text("Nothing mentions \(project.name) yet")
                 .font(AppFont.scaled(.title2).weight(.semibold))
                 .multilineTextAlignment(.center)
-            Text("Meetings, actions and window titles that say “\(project.name)” will show up here. If the work goes by another name, like a codename or a client, add it.")
+            Text("Meetings, actions, Timeline work, and window titles for “\(project.name)” will show up here. You can also assign sessions from Timeline or add other names.")
                 .workspaceSupportingForeground()
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
@@ -137,6 +140,40 @@ struct ProjectDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("project.decisions")
+        }
+    }
+
+    @ViewBuilder private var recentWork: some View {
+        let items = ProjectRecentWorkItem.items(from: project, locale: locale, localize: localize)
+        if !items.isEmpty {
+            let hidden = PeopleWording.hiddenCount(
+                total: items.count, visible: ProjectPagePresentation.visibleTimelineWork)
+            let shown = showsAllRecentWork
+                ? items : Array(items.prefix(ProjectPagePresentation.visibleTimelineWork))
+            VStack(alignment: .leading, spacing: 0) {
+                PageSectionHeading(title: "Timeline work", count: items.count)
+                    .padding(.bottom, 2)
+                ForEach(shown) { item in
+                    ProjectRecentWorkRow(item: item, locale: locale) {
+                        if let date = AskDayScope.date(for: item.dayKey) {
+                            app.openTimelineDay(date)
+                        }
+                    }
+                    if item.id != shown.last?.id { Divider() }
+                }
+                if hidden > 0 {
+                    Button(showsAllRecentWork ? "Show fewer" : "Show all \(items.count)") {
+                        showsAllRecentWork.toggle()
+                    }
+                    .buttonStyle(.workspaceLink)
+                    .font(AppFont.scaled(.callout))
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("project.timelineWork.more")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("project.timelineWork")
         }
     }
 
@@ -226,6 +263,34 @@ struct ProjectDetailView: View {
                     LabelChip(text: name, size: .small)
                 }
             }
+            if !project.rules.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Timeline rules")
+                        .font(AppFont.scaled(.caption).weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 6)
+                    ForEach(project.rules) { rule in
+                        HStack(spacing: 6) {
+                            Text(verbatim: rule.app.map { "\($0): \(rule.value)" } ?? rule.value)
+                                .font(AppFont.scaled(.callout))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                store.removeRule(rule.id)
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove rule")
+                            .accessibilityLabel("Remove rule \(rule.value)")
+                        }
+                    }
+                }
+            }
             Button("Edit names…") { commands.editNames(project) }
                 .buttonStyle(.workspaceLink)
                 .font(AppFont.scaled(.callout))
@@ -269,13 +334,15 @@ private struct WhereItStandsCard: View {
             } else if writing {
                 LoadingStateLabel(
                     ProjectsWording.writing(meetings: evidence.meetings.count,
-                                            hasReviewNotes: !evidence.reviewNotes.isEmpty, localize: localize),
+                                            hasReviewNotes: !evidence.reviewNotes.isEmpty,
+                                            hasTimelineWork: evidence.hasTimelineEvidence,
+                                            localize: localize),
                     font: AppFont.scaled(.body))
             } else if !evidence.isEmpty {
                 Text("No note yet.")
                     .workspaceSupportingForeground()
             } else {
-                Text("Nothing names this project yet. A note can be written once meetings or overnight reviews mention it.")
+                Text("Nothing names this project yet. A note can be written once meetings, Timeline work, or overnight reviews mention it.")
                     .workspaceSupportingForeground()
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -391,9 +458,15 @@ private struct ProjectNoteText: View {
         }
         .tint(LBTokens.Palette.accentText)
         .environment(\.openURL, OpenURLAction { url in
-            guard let meetingID = ProjectNoteLink.meetingID(from: url) else { return .systemAction }
-            app.openMeeting(meetingID)
-            return .handled
+            if let meetingID = ProjectNoteLink.meetingID(from: url) {
+                app.openMeeting(meetingID)
+                return .handled
+            }
+            if let dayKey = ProjectNoteLink.dayKey(from: url), let date = AskDayScope.date(for: dayKey) {
+                app.openTimelineDay(date)
+                return .handled
+            }
+            return .systemAction
         })
     }
 
@@ -415,6 +488,11 @@ private struct ProjectNoteText: View {
                 PeopleWording.meetingLink(title: title, date: $0, locale: locale)
             } ?? title)
             citation.link = ProjectNoteLink.url(meetingID: meetingID)
+            text.append(citation)
+        } else if let dayKey = point.dayKey, let link = ProjectNoteLink.url(dayKey: dayKey) {
+            var citation = AttributedString(
+                ProjectsWording.pointSourceCitation(point, locale: locale, localize: localize))
+            citation.link = link
             text.append(citation)
         } else {
             var citation = AttributedString(localize("Overnight review"))
@@ -620,6 +698,140 @@ private struct ProjectTimeRow: View {
         }
         .padding(.vertical, 5)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ProjectRecentWorkItem: Identifiable {
+    let id: String
+    let dayKey: String
+    let date: Date
+    let symbol: String
+    let sourceLabel: String
+    let title: String
+    let detail: String?
+
+    static func items(
+        from project: ProjectProfile,
+        locale: Locale,
+        localize: (String) -> String
+    ) -> [ProjectRecentWorkItem] {
+        var result: [ProjectRecentWorkItem] = []
+        for work in project.agentWork {
+            var details: [String] = []
+            if let branch = work.branch, !branch.isEmpty { details.append(branch) }
+            if work.commits > 0 {
+                details.append(work.commits == 1 ? "1 commit" : "\(work.commits) commits")
+            }
+            if !work.openedPullRequests.isEmpty {
+                details.append(work.openedPullRequests.count == 1
+                    ? "1 PR opened" : "\(work.openedPullRequests.count) PRs opened")
+            }
+            if work.mergedPullRequests > 0 {
+                details.append("\(work.mergedPullRequests) merged")
+            }
+            if details.isEmpty, let firstPrompt = work.prompts.first {
+                details.append(firstPrompt)
+            }
+            result.append(ProjectRecentWorkItem(
+                id: "agent:" + work.id,
+                dayKey: work.dayKey,
+                date: work.date,
+                symbol: "terminal",
+                sourceLabel: work.agent,
+                title: work.title,
+                detail: details.isEmpty ? nil : details.joined(separator: " · ")))
+        }
+        for entry in project.digestEntries {
+            let source: String
+            let symbol: String
+            switch entry.kind {
+            case .focusBlock: source = localize("Day digest"); symbol = "doc.text"
+            case .decision: source = localize("Day digest"); symbol = "checkmark.seal"
+            case .blocker: source = localize("Day digest"); symbol = "exclamationmark.triangle"
+            case .followUp: source = localize("Day digest"); symbol = "arrow.uturn.right"
+            case .highlight: source = localize("Day digest"); symbol = "doc.text"
+            }
+            result.append(ProjectRecentWorkItem(
+                id: "digest:" + entry.id,
+                dayKey: entry.dayKey,
+                date: entry.date,
+                symbol: symbol,
+                sourceLabel: source,
+                title: entry.title ?? entry.text,
+                detail: entry.title != nil ? entry.text : nil))
+        }
+        for session in project.workSessions {
+            let apps = session.apps.joined(separator: ", ")
+            let duration = ProjectsWording.duration(session.duration, locale: locale)
+            let detail = apps.isEmpty ? duration : "\(apps) · \(duration)"
+            result.append(ProjectRecentWorkItem(
+                id: "session:" + session.id,
+                dayKey: session.dayKey,
+                date: session.start,
+                symbol: "clock",
+                sourceLabel: session.isAssigned ? localize("Assigned session") : localize("Timeline"),
+                title: session.title,
+                detail: detail))
+        }
+        for moment in project.screenMoments where moment.isSaved || !moment.excerpt.isEmpty {
+            result.append(ProjectRecentWorkItem(
+                id: "moment:\(moment.id)",
+                dayKey: moment.dayKey,
+                date: moment.timestamp,
+                symbol: moment.isSaved ? "bookmark" : "photo",
+                sourceLabel: moment.isSaved ? localize("Saved moment") : localize("Screen context"),
+                title: moment.excerpt,
+                detail: moment.app.isEmpty ? nil : moment.app))
+        }
+        return result.sorted { $0.date > $1.date }
+    }
+}
+
+private struct ProjectRecentWorkRow: View {
+    let item: ProjectRecentWorkItem
+    let locale: Locale
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 18)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.title)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .underline(hovering)
+                    if let detail = item.detail, !detail.isEmpty {
+                        Text(verbatim: detail)
+                            .font(AppFont.scaled(.callout))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text(verbatim: PeopleWording.shortDate(item.date, locale: locale))
+                        .font(AppFont.scaled(.callout).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(verbatim: item.sourceLabel)
+                        .font(AppFont.scaled(.caption))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                .fixedSize()
+            }
+            .padding(.vertical, 7)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 

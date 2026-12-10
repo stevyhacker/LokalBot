@@ -124,4 +124,52 @@ final class ProjectStatusGeneratorTests: XCTestCase {
                        ["M1", "M2", "review"])
         XCTAssertNil(sourceEnum(ProjectStatusGenerator.schema(labels: ["M1", "M2"], enumLimit: 2)))
     }
+
+    func testMultiSourceTimelineEvidenceGeneratesTypedCitationsAndDayKeys() async throws {
+        var profile = project(meetings: [])
+        profile.digestEntries = [
+            .init(id: "d1", dayKey: "2026-05-27", date: now, kind: .focusBlock, title: "Webhook retries",
+                  text: "Finished retry loop", status: "completed", timeRange: "09:00–10:00"),
+        ]
+        profile.agentWork = [
+            .init(id: "a1", dayKey: "2026-05-27", date: now, agent: "Claude Code", project: "larkspur-api",
+                  branch: "feat/retry", title: "Retry fix", prompts: ["Fix retries"], finalReply: "Done",
+                  changedFileCount: 3, openedPullRequests: ["Retry PR"], mergedPullRequests: 0, commits: 2,
+                  activeSeconds: 900),
+        ]
+        profile.workSessions = [
+            .init(id: "t1", dayKey: "2026-05-26", start: now.addingTimeInterval(-86_400),
+                  end: now.addingTimeInterval(-84_600), duration: 1_800, title: "Design polish",
+                  apps: ["Figma"], isAssigned: true),
+        ]
+        profile.screenMoments = [
+            .init(id: 7, dayKey: "2026-05-26", timestamp: now.addingTimeInterval(-85_000),
+                  app: "Figma", windowTitle: "Larkspur UI", excerpt: "Approved pricing card", isSaved: true),
+        ]
+
+        let evidence = ProjectStatusGenerator.evidence(for: profile)
+        XCTAssertFalse(evidence.isEmpty)
+        XCTAssertEqual(evidence.sourceLabels, ["D1", "A1", "T1", "S1"])
+        XCTAssertEqual(evidence.sourceDayKeys, ["2026-05-26", "2026-05-27"])
+        let context = ProjectStatusGenerator.promptContext(evidence)
+        XCTAssertTrue(context.contains("D1 · Day digest"))
+        XCTAssertTrue(context.contains("A1 · Coding agent"))
+        XCTAssertTrue(context.contains("T1 · Timeline work"))
+        XCTAssertTrue(context.contains("S1 · Saved screen moment"))
+
+        let reply = """
+            {"overview": "Retries shipped and UI card is approved.",
+             "points": [{"text": "Finished retry loop.", "source": "D1"},
+                        {"text": "Opened Retry PR.", "source": "A1"},
+                        {"text": "Spent 30m on design polish.", "source": "T1"},
+                        {"text": "Pricing card approved.", "source": "S1"}],
+             "open_questions": []}
+            """
+        let summary = try await ProjectStatusGenerator.generate(
+            evidence: evidence, projectID: UUID(), engine: StubEngine(reply: reply),
+            location: "this Mac", now: now, finishedAt: { self.now })
+        XCTAssertEqual(summary.sourceDayKeys, ["2026-05-26", "2026-05-27"])
+        XCTAssertEqual(summary.points.map(\.resolvedSourceKind), [.digest, .agent, .timeline, .moment])
+        XCTAssertEqual(summary.points.map(\.dayKey), ["2026-05-27", "2026-05-27", "2026-05-26", "2026-05-26"])
+    }
 }

@@ -53,6 +53,7 @@ struct CompanionLibrary {
                 peopleCuration: PeopleCuration.load(libraryRoot: root) ?? PeopleCuration(),
                 root: root,
                 activityDatabaseURL: activityURL,
+                includeScreenText: false,
                 now: now))
             people = profiles.people
             projects = profiles.projects.filter(\.isTracked)

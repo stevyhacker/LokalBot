@@ -2487,10 +2487,15 @@ final class AppState: ObservableObject {
         if settings.cotypingUseMeetingMemory || settings.cotypingUseScreenMemory { cotyping.invalidateMemoryContext() }
         defer { primaryEvidenceDidChange(on: days) }
         purgeDigestSegmentAnswers(for: days)
-        return try dreamStore.withScreenEvidenceMutation(on: days) {
+        let result = try dreamStore.withScreenEvidenceMutation(on: days) {
             if change == .removal { try dayDigest.retractGeneratedJournals(for: days) }
             return try mutation()
         }
+        if change == .removal {
+            let calendar = Calendar.current
+            projectStore.withdrawSummaries(citingDays: Set(days.map { DreamDay.key(for: $0, calendar: calendar) }))
+        }
+        return result
     }
 
     func withScheduledRetention<T>(on days: [Date], _ mutation: () throws -> T) throws -> T {
@@ -2532,6 +2537,7 @@ final class AppState: ObservableObject {
         }
         memoryRoutines.reconsiderEvidence()
         companionHost?.dayDigestChanged(day)
+        if navSection == .projects { refreshConnections() }
         guard calendar.startOfDay(for: day) < calendar.startOfDay(for: Date()) else { return }
         invalidateDreams(affectedDays: [day], comparisonWindowDays: 1, activityOnly: true,
                          sourceDayKeys: [DreamDay.key(for: day, calendar: calendar)])

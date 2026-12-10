@@ -62,7 +62,7 @@ struct TimelineWorkSession: Identifiable, Equatable, Sendable {
                 return $0.start < $1.start
             }
         var titled = blocks.map { TitledBlock(block: $0, title: cleanedTitle($0.title, app: $0.app)) }
-        guard let attribution, !attribution.bursts.isEmpty else {
+        guard let attribution, !attribution.isEmpty || !attribution.bursts.isEmpty else {
             return appGroups(titled, maximumGap: maximumGap, maximumDuration: maximumDuration)
                 .compactMap(makeSession)
         }
@@ -74,7 +74,7 @@ struct TimelineWorkSession: Identifiable, Equatable, Sendable {
             for index in titled.indices { titled[index].shares = shares[index] }
             groups = projectGroups(titled, maximumGap: maximumGap, maximumDuration: maximumDuration)
         }
-        return assigningAgentWork(attribution.bursts, to: groups.compactMap(makeSession))
+        return assigningAgentWork(attribution.bursts, to: groups.compactMap(makeSession), attribution: attribution)
     }
 
     private static func appGroups(
@@ -181,7 +181,8 @@ struct TimelineWorkSession: Identifiable, Equatable, Sendable {
 
     private static func assigningAgentWork(
         _ bursts: [CodingAgentBurst],
-        to sessions: [TimelineWorkSession]
+        to sessions: [TimelineWorkSession],
+        attribution: TimelineProjectAttribution
     ) -> [TimelineWorkSession] {
         var assigned = Array(repeating: [CodingAgentBurst](), count: sessions.count)
         for burst in bursts {
@@ -200,21 +201,22 @@ struct TimelineWorkSession: Identifiable, Equatable, Sendable {
         var result = sessions
         for index in result.indices {
             result[index].agentBursts = assigned[index]
-            result[index].nameAfterProject(bursts: bursts)
+            result[index].nameAfterProject(bursts: bursts, attribution: attribution)
         }
         return result
     }
 
-    private mutating func nameAfterProject(bursts: [CodingAgentBurst]) {
-        let threshold = max(60, activeDuration * Self.projectTitleShare)
+    private mutating func nameAfterProject(bursts: [CodingAgentBurst], attribution: TimelineProjectAttribution) {
+        let explicit = attribution.explicitAssignment(for: start, end: end)?.projectID != nil
+        let threshold = explicit ? 0 : max(60, activeDuration * Self.projectTitleShare)
         guard let top = projectShares.first, top.seconds >= threshold else { return }
         var named = [top.project]
         if projectShares.count > 1, projectShares[1].seconds >= threshold {
             named.append(projectShares[1].project)
         }
         let projects = named.joined(separator: ", ")
-        let listed = agentBursts.filter { $0.workProject == top.project }
-        let candidates = listed.isEmpty ? bursts.filter { $0.workProject == top.project } : listed
+        let listed = agentBursts.filter { attribution.canonicalProject(for: $0) == top.project }
+        let candidates = listed.isEmpty ? bursts.filter { attribution.canonicalProject(for: $0) == top.project } : listed
         var task: String?
         var longest: TimeInterval = 0
         for burst in candidates {

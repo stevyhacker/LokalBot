@@ -61,7 +61,11 @@ impl CompanionLibrary {
         };
         let (mut people, mut projects) = (Vec::new(), Vec::new());
         if needs_outcomes {
-            match lokalbot_core::projects::build_people_and_projects_from(library, shared.clone()) {
+            match lokalbot_core::projects::build_people_and_projects_with_options(
+                library,
+                shared.clone(),
+                false,
+            ) {
                 Ok((built_people, built_projects)) => {
                     people = built_people;
                     projects = built_projects;

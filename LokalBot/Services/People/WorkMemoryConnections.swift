@@ -17,6 +17,7 @@ final class WorkMemoryConnections: ObservableObject {
         var peopleCuration = PeopleCuration()
         var root: URL
         var activityDatabaseURL: URL
+        var includeScreenText = true
         var now = Date()
     }
 
@@ -114,15 +115,23 @@ final class WorkMemoryConnections: ObservableObject {
             transcripts[meeting.id] = text
         }
         let calendar = Calendar.current
-        let start = calendar.date(byAdding: .day, value: -(ProjectLinks.reviewDays - 1),
-                                  to: calendar.startOfDay(for: input.now)) ?? input.now
-        let activity = ActivityStore(databaseURL: input.activityDatabaseURL, readOnly: true)
-            .blocks(in: DateInterval(start: start, end: max(start, input.now)))
+        let recentStart = calendar.date(byAdding: .day, value: -(ProjectLinks.recentWorkDays - 1),
+                                        to: calendar.startOfDay(for: input.now)) ?? input.now
+        let recentInterval = DateInterval(start: recentStart, end: max(recentStart, input.now))
+        let store = ActivityStore(databaseURL: input.activityDatabaseURL, readOnly: true)
+        let activity = store.blocks(in: recentInterval)
+        let agentBursts = store.codingAgentBursts(in: recentInterval)
+        let savedMoments = store.savedMoments(in: recentInterval)
+        let digests = loadRecentDigests(root: input.root, now: input.now, calendar: calendar)
+        let screenExcerpts: [UUID: [ProjectProfile.ScreenMomentRef]] = input.includeScreenText
+            ? loadScreenExcerpts(curation: input.curation, store: store, interval: recentInterval, calendar: calendar)
+            : [:]
         let projects = ProjectLinks.build(.init(
             curation: input.curation, memory: input.memory, meetings: recent, summaries: summaries,
             transcripts: transcripts,
             projections: input.projections.filter { recentIDs.contains($0.meeting.id) },
-            activity: activity, people: people,
+            activity: activity, agentBursts: agentBursts, digests: digests,
+            savedMoments: savedMoments, screenExcerpts: screenExcerpts, people: people,
             excludedTopicWords: excludedTopicWords(people: people, activity: activity)), now: input.now)
 
         var summaryLines: [UUID: [PersonNotes.SummaryLine]] = [:]
@@ -151,5 +160,97 @@ final class WorkMemoryConnections: ObservableObject {
             for word in ProjectTopicDetector.tokens(app) { words.insert(word.lowercased()) }
         }
         return words
+    }
+
+    private nonisolated static func loadRecentDigests(
+        root: URL, now: Date, calendar: Calendar
+    ) -> [ProjectLinks.DayDigestInput] {
+        let today = calendar.startOfDay(for: now)
+        let journalDir = root.appendingPathComponent("journal", isDirectory: true)
+        var result: [ProjectLinks.DayDigestInput] = []
+        for offset in 0..<ProjectLinks.recentWorkDays {
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
+            let key = ProjectLinks.dayKey(date, calendar: calendar)
+            let url = journalDir.appendingPathComponent("\(key).md")
+            guard let raw = try? String(contentsOf: url, encoding: .utf8),
+                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            result.append(ProjectLinks.DayDigestInput(dayKey: key, date: date, markdown: raw))
+        }
+        return result
+    }
+
+    private nonisolated static func loadScreenExcerpts(
+        curation: ProjectCuration,
+        store: ActivityStore,
+        interval: DateInterval,
+        calendar: Calendar
+    ) -> [UUID: [ProjectProfile.ScreenMomentRef]] {
+        guard !curation.tracked.isEmpty else { return [:] }
+        var result: [UUID: [ProjectProfile.ScreenMomentRef]] = [:]
+        let filter = ScreenSearchFilter(interval: interval)
+        for project in curation.tracked {
+            var byID: [Int64: ProjectProfile.ScreenMomentRef] = [:]
+            for name in project.allNames {
+                let query = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard query.count >= 3 else { continue }
+                let hits = store.searchOCR(query, limit: 4, matchAll: true, filter: filter)
+                for hit in hits where byID[hit.snapshotID] == nil {
+                    let snippet = hit.snippet
+                        .replacingOccurrences(of: "«", with: "")
+                        .replacingOccurrences(of: "»", with: "")
+                        .replacingOccurrences(of: "\n", with: " ")
+                        .split(whereSeparator: \.isWhitespace)
+                        .joined(separator: " ")
+                    let redacted = ScreenContextPrivacy.redact(snippet).text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !redacted.isEmpty else { continue }
+                    let title = TimelineWorkSession.strippingBrowserChrome(hit.windowTitle)
+                    byID[hit.snapshotID] = ProjectProfile.ScreenMomentRef(
+                        id: hit.snapshotID,
+                        dayKey: ProjectLinks.dayKey(hit.ts, calendar: calendar),
+                        timestamp: hit.ts,
+                        app: hit.app,
+                        windowTitle: ScreenContextPrivacy.redact(title).text,
+                        excerpt: String(redacted.prefix(200)),
+                        isSaved: false)
+                    if byID.count >= 4 { break }
+                }
+                if byID.count >= 4 { break }
+            }
+            let recentAssignments = curation.assignments(for: project.id)
+                .filter { $0.end > interval.start && $0.start < interval.end }
+                .sorted { $0.start > $1.start }
+                .prefix(4)
+            for assignment in recentAssignments {
+                let alreadyCovered = byID.values.contains {
+                    $0.timestamp >= assignment.start && $0.timestamp <= assignment.end
+                }
+                if alreadyCovered { continue }
+                let text = store.ocrText(from: assignment.start, to: assignment.end, maxChars: 240)
+                guard !text.isEmpty else { continue }
+                let cleaned = ScreenContextPrivacy.redact(text).text
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .split(whereSeparator: \.isWhitespace)
+                    .joined(separator: " ")
+                guard cleaned.count >= 16 else { continue }
+                let shots = store.screenshots(
+                    in: DateInterval(start: assignment.start, end: assignment.end),
+                    includingMissingFiles: true)
+                let representative = shots.first
+                let snapshotID = representative?.id ?? -Int64(assignment.start.timeIntervalSince1970)
+                let title = representative.map { TimelineWorkSession.strippingBrowserChrome($0.windowTitle) } ?? ""
+                byID[snapshotID] = ProjectProfile.ScreenMomentRef(
+                    id: snapshotID,
+                    dayKey: assignment.dayKey,
+                    timestamp: representative?.ts ?? assignment.start,
+                    app: representative?.app ?? "",
+                    windowTitle: ScreenContextPrivacy.redact(title).text,
+                    excerpt: String(cleaned.prefix(200)),
+                    isSaved: false)
+            }
+            if !byID.isEmpty {
+                result[project.id] = Array(byID.values.sorted { $0.timestamp > $1.timestamp })
+            }
+        }
+        return result
     }
 }

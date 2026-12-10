@@ -14,14 +14,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::i18n::h_flex;
-use chrono::{Datelike as _, Days, Local, NaiveDate, Utc};
+use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState, Date, Matcher};
-use gpui_kit::component::input::InputState;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable as _, Icon, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, ElementId, Entity,
@@ -29,7 +29,11 @@ use gpui_kit::{
     Render, RenderImage, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, canvas, div, px,
 };
-use lokalbot_core::{ActionThread, DayActivity, DayDigest, Meeting, ScreenMoment};
+use lokalbot_core::coding_agents::attribution::Attribution;
+use lokalbot_core::{
+    ActionThread, DayActivity, DayDigest, MatchRuleKind, Meeting, ProjectCuration, ScreenMoment,
+    TrackedProject, WorkSession,
+};
 use uuid::Uuid;
 
 use self::context::MeetingPreview;
@@ -52,6 +56,8 @@ pub(crate) struct DayModel {
     pub hints: HashMap<String, lokalbot_core::action_completion::CompletionHint>,
     pub meetings: Vec<Meeting>,
     pub moments: Vec<ScreenMoment>,
+    pub curation: ProjectCuration,
+    pub attribution: Attribution,
     pub list: DayList,
 }
 
@@ -105,6 +111,7 @@ pub struct TimelinePage {
     moment_details_open: bool,
     moment_note: Entity<InputState>,
     moment_note_for: Option<i64>,
+    new_project_input: Entity<InputState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -147,6 +154,13 @@ impl TimelinePage {
                 cx,
             ))
         });
+        let new_project_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::placeholder(
+                "Project name",
+                window,
+                cx,
+            ))
+        });
         let mut this = Self {
             range_deletion: None,
             data,
@@ -177,6 +191,7 @@ impl TimelinePage {
             moment_details_open: false,
             moment_note,
             moment_note_for: None,
+            new_project_input,
             _subscriptions: subscriptions,
         };
         this.on_data_changed(cx);
@@ -260,6 +275,8 @@ impl TimelinePage {
                         .into_iter()
                         .filter(|m| lokalbot_core::time::local_day(m.started_at) == day)
                         .collect();
+                    let curation = library.project_curation().unwrap_or_default();
+                    let attribution = Attribution::with_curation(&activity.agent_bursts, &curation);
                     let list = DayList::new(
                         &activity.sessions,
                         &activity.blocks,
@@ -273,6 +290,8 @@ impl TimelinePage {
                         hints,
                         meetings,
                         moments: library.screen_moments(start, end).unwrap_or_default(),
+                        curation,
+                        attribution,
                         list,
                         activity,
                     }
@@ -465,6 +484,207 @@ impl TimelinePage {
                 cx,
             )
         });
+    }
+
+    fn save_project_curation(&mut self, curation: ProjectCuration, cx: &mut Context<Self>) {
+        let library = self.data.read(cx).library.clone();
+        let data = self.data.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { library.save_project_curation(&curation) })
+                .await;
+            match result {
+                Ok(()) => {
+                    data.update(cx, |data, cx| data.mark_library_changed(cx));
+                }
+                Err(err) => {
+                    data.update(cx, |data, cx| {
+                        data.show_error(
+                            lokalbot_i18n::format(
+                                "Could not save project changes: {err}",
+                                &[("err", format!("{:#}", err))],
+                            ),
+                            cx,
+                        )
+                    });
+                }
+            }
+            let _ = this.update(cx, |this, cx| this.reload(cx));
+        })
+        .detach();
+    }
+
+    pub(super) fn assign_session(
+        &mut self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        project_id: Option<Uuid>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let mut curation = model.curation.clone();
+        let day_key = self.day.format("%Y-%m-%d").to_string();
+        curation.assign_work(&day_key, start, end, project_id);
+        self.save_project_curation(curation, cx);
+    }
+
+    pub(super) fn clear_session_assignment(
+        &mut self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let mut curation = model.curation.clone();
+        let day_key = self.day.format("%Y-%m-%d").to_string();
+        if curation.clear_work_assignment(&day_key, start, end) {
+            self.save_project_curation(curation, cx);
+        }
+    }
+
+    pub(super) fn add_project_rule(
+        &mut self,
+        kind: MatchRuleKind,
+        value: String,
+        app: Option<String>,
+        project_id: Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let mut curation = model.curation.clone();
+        if curation.add_rule(kind, &value, app.as_deref(), project_id) {
+            self.save_project_curation(curation, cx);
+        }
+    }
+
+    fn create_project_for_session(
+        &mut self,
+        name: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        cx: &mut Context<Self>,
+    ) {
+        let cleaned = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if cleaned.is_empty() {
+            return;
+        }
+        let Some(model) = self.model.as_ref() else {
+            return;
+        };
+        let mut curation = model.curation.clone();
+        let project_id = if let Some(existing) = curation.tracked_named(&cleaned) {
+            existing.id
+        } else {
+            let id = Uuid::new_v4();
+            let key = lokalbot_core::people::normalized(&cleaned);
+            curation.tracked.push(TrackedProject {
+                id,
+                name: cleaned,
+                other_names: Vec::new(),
+                created_at: lokalbot_core::time::now_seconds(),
+            });
+            curation.hidden_names.retain(|hidden| hidden != &key);
+            id
+        };
+        let day_key = self.day.format("%Y-%m-%d").to_string();
+        curation.assign_work(&day_key, start, end, Some(project_id));
+        self.save_project_curation(curation, cx);
+    }
+
+    pub(super) fn open_new_project_dialog(
+        &mut self,
+        session: WorkSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let suggested = session
+            .agent_bursts
+            .iter()
+            .find_map(|b| b.work_project())
+            .unwrap_or_else(|| session.title.clone());
+        self.new_project_input
+            .update(cx, |input, cx| input.set_value(suggested, window, cx));
+        let page = cx.entity();
+        let input = self.new_project_input.clone();
+        let start = session.start;
+        let end = session.end;
+        let focus = input.clone();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let lb = cx.lb().clone();
+            let page = page.clone();
+            let input = input.clone();
+            let save_input = input.clone();
+            let empty = input.read(cx).value().trim().is_empty();
+            dialog
+                .title(lokalbot_i18n::tr("New project from session"))
+                .w(px(420.))
+                .child(
+                    v_flex()
+                        .gap(px(12.))
+                        .child(
+                            v_flex()
+                                .gap(px(5.))
+                                .child(
+                                    div()
+                                        .text_size(ty::SECONDARY)
+                                        .text_color(lb.text)
+                                        .child(lokalbot_i18n::tr("Name")),
+                                )
+                                .child(Input::new(&input)),
+                        )
+                        .child(
+                            div()
+                                .text_size(ty::SECONDARY)
+                                .text_color(lb.text_secondary)
+                                .child(ui::text::paragraph(lokalbot_i18n::tr(
+                                    "Creates a tracked project and links this work session to it.",
+                                ))),
+                        )
+                        .child(
+                            h_flex()
+                                .gap(px(8.))
+                                .pt(px(4.))
+                                .child(div().flex_1().min_w_0())
+                                .child(
+                                    Button::new("timeline-new-project-cancel")
+                                        .outline()
+                                        .label(lokalbot_i18n::tr("Cancel"))
+                                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                                )
+                                .child(
+                                    Button::new("timeline-new-project-save")
+                                        .primary()
+                                        .label(lokalbot_i18n::tr("Track"))
+                                        .disabled(empty)
+                                        .on_click(move |_, window, cx| {
+                                            let name = save_input.read(cx).value().to_string();
+                                            if name.trim().is_empty() {
+                                                return;
+                                            }
+                                            page.update(cx, |this, cx| {
+                                                this.create_project_for_session(
+                                                    &name, start, end, cx,
+                                                )
+                                            });
+                                            window.close_dialog(cx);
+                                        }),
+                                ),
+                        ),
+                )
+        });
+        focus.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    pub(super) fn open_project(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let project_id = format!("tracked:{}", id.to_string().to_uppercase());
+        self.data
+            .update(cx, |data, cx| data.open_project(project_id, cx));
     }
 
     fn day_title(&self) -> String {
