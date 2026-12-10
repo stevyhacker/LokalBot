@@ -637,6 +637,7 @@ pub fn gbnf_to_lark(gbnf: &str) -> Result<String> {
     }
     let mut names = HashMap::with_capacity(rules.len());
     let mut used = HashSet::with_capacity(rules.len());
+    let mut next_suffix: HashMap<String, usize> = HashMap::new();
     for (name, _) in &rules {
         if names.contains_key(name) {
             continue;
@@ -645,13 +646,13 @@ pub fn gbnf_to_lark(gbnf: &str) -> Result<String> {
         let candidate = if used.insert(base.clone()) {
             base
         } else {
-            let mut suffix = 2usize;
+            let suffix = next_suffix.entry(base.clone()).or_insert(2);
             loop {
-                let next = format!("{base}_{suffix}");
+                let next = format!("{base}_{}", *suffix);
+                *suffix += 1;
                 if used.insert(next.clone()) {
                     break next;
                 }
-                suffix += 1;
             }
         };
         names.insert(name.clone(), candidate);
@@ -913,5 +914,34 @@ mod tests {
         assert!(mask_allows(&mask_u, 0xF0));
         assert!(mask_allows(&mask_u, i32::from(b'x')));
         assert!(!mask_allows(&mask_u, i32::from(b'z')));
+    }
+
+    #[test]
+    fn gbnf_to_lark_handles_many_case_collisions_and_taken_suffixes() {
+        let mut gbnf = String::from("root ::= abcdefghij\nabcdefghij_2 ::= \"taken\"\n");
+        let base = b"abcdefghij";
+        for bits in 0usize..1024 {
+            let mut variant = String::with_capacity(base.len());
+            for (idx, ch) in base.iter().enumerate() {
+                let c = if (bits >> idx) & 1 == 1 {
+                    ch.to_ascii_uppercase()
+                } else {
+                    *ch
+                };
+                variant.push(c as char);
+            }
+            gbnf.push_str(&variant);
+            gbnf.push_str(" ::= \"x\"\n");
+        }
+        let lark = gbnf_to_lark(&gbnf).unwrap();
+        let defined: HashSet<&str> = lark
+            .lines()
+            .filter_map(|line| line.split(':').next())
+            .collect();
+        assert_eq!(defined.len(), 1026);
+        assert!(defined.contains("start"));
+        assert!(defined.contains("abcdefghij"));
+        assert!(defined.contains("abcdefghij_2"));
+        assert!(defined.contains("abcdefghij_1025"));
     }
 }
