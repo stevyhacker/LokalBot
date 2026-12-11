@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum DownloadURLSession {
@@ -33,24 +34,92 @@ enum DownloadURLSession {
               destination.scheme?.lowercased() == "https",
               destination.user == nil,
               destination.password == nil,
-              let host = destination.host?.lowercased(),
-              !host.isEmpty else {
+              let rawHost = destination.host?.lowercased(),
+              !rawHost.isEmpty else {
             return false
         }
-        let trimmed = host.hasSuffix(".") ? String(host.dropLast()) : host
-        if trimmed == "localhost"
-            || trimmed.hasSuffix(".localhost")
-            || trimmed.hasPrefix("0.")
-            || trimmed == "::"
-            || trimmed == "0:0:0:0:0:0:0:0"
-            || trimmed.hasPrefix("::ffff:") {
+        let unbracketed: String
+        if rawHost.hasPrefix("["), rawHost.hasSuffix("]") {
+            unbracketed = String(rawHost.dropFirst().dropLast())
+        } else {
+            unbracketed = rawHost
+        }
+        let withoutZone = unbracketed.split(separator: "%", maxSplits: 1).first.map(String.init) ?? unbracketed
+        let trimmed = withoutZone.hasSuffix(".") ? String(withoutZone.dropLast()) : withoutZone
+        guard !trimmed.isEmpty, !trimmed.hasSuffix(".") else {
             return false
+        }
+        if trimmed == "localhost" || trimmed.hasSuffix(".localhost") {
+            return false
+        }
+        if trimmed.contains(":") {
+            guard let addr6 = parseIPv6(trimmed) else { return false }
+            return !isDisallowedIPv6(addr6)
+        }
+        let ipv4Candidates = parseIPv4Candidates(trimmed)
+        if !ipv4Candidates.isEmpty {
+            return ipv4Candidates.allSatisfy { !isDisallowedIPv4($0) }
         }
         guard !InferenceEndpointPolicy.isLoopback(destination),
               !InferenceEndpointPolicy.isPrivateNetwork(destination) else {
             return false
         }
         return true
+    }
+
+    private static func parseIPv6(_ host: String) -> in6_addr? {
+        var addr = in6_addr()
+        let result = host.withCString { inet_pton(AF_INET6, $0, &addr) }
+        return result == 1 ? addr : nil
+    }
+
+    private static func isDisallowedIPv6(_ addr: in6_addr) -> Bool {
+        var copy = addr
+        let bytes = withUnsafeBytes(of: &copy) { Array($0) }
+        guard bytes.count == 16 else { return true }
+        let zeroPrefix10 = bytes[0..<10].allSatisfy { $0 == 0 }
+        let zeroPrefix12 = zeroPrefix10 && bytes[10] == 0 && bytes[11] == 0
+        if zeroPrefix12 {
+            return true
+        }
+        if zeroPrefix10 && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            return true
+        }
+        if bytes[0] == 0x00 && bytes[1] == 0x64 && bytes[2] == 0xFF && bytes[3] == 0x9B
+            && bytes[4..<12].allSatisfy({ $0 == 0 }) {
+            return true
+        }
+        if bytes[0] & 0xFE == 0xFC { return true }
+        if bytes[0] == 0xFE && (bytes[1] & 0xC0 == 0x80 || bytes[1] & 0xC0 == 0xC0) { return true }
+        if bytes[0] == 0xFF { return true }
+        return false
+    }
+
+    private static func parseIPv4Candidates(_ host: String) -> [UInt32] {
+        var result: [UInt32] = []
+        var addr = in_addr()
+        if host.withCString({ inet_aton($0, &addr) }) == 1 {
+            result.append(UInt32(bigEndian: addr.s_addr))
+        }
+        addr = in_addr()
+        if host.withCString({ inet_pton(AF_INET, $0, &addr) }) == 1 {
+            result.append(UInt32(bigEndian: addr.s_addr))
+        }
+        return result
+    }
+
+    private static func isDisallowedIPv4(_ ip: UInt32) -> Bool {
+        let a = (ip >> 24) & 0xFF
+        let b = (ip >> 16) & 0xFF
+        let c = (ip >> 8) & 0xFF
+        if a == 0 || a == 10 || a == 127 || a >= 224 { return true }
+        if a == 100 && (64...127).contains(b) { return true }
+        if a == 169 && b == 254 { return true }
+        if a == 172 && (16...31).contains(b) { return true }
+        if a == 192 && b == 168 { return true }
+        if a == 192 && b == 0 && (c == 0 || c == 2) { return true }
+        if a == 198 && (b == 18 || b == 19) { return true }
+        return false
     }
 
     final class HTTPSRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {

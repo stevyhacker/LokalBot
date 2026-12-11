@@ -211,6 +211,19 @@ fn outcome_after_failure(binding: &Binding) -> Option<Outcome> {
     (*binding != Binding::Issue(DeliveryCheck::SecureField)).then_some(Outcome::NotInserted)
 }
 
+fn outcome_for_delivery(binding: &Binding, delivered: &Result<Delivered>) -> Option<Outcome> {
+    if *binding == Binding::Issue(DeliveryCheck::SecureField) {
+        return None;
+    }
+    match delivered {
+        Ok(Delivered::Cancelled | Delivered::Withheld(DeliveryCheck::SecureField)) => None,
+        Ok(Delivered::Inserted) => Some(Outcome::Inserted),
+        Ok(Delivered::Shown) => Some(Outcome::Shown),
+        Ok(Delivered::Copied(_) | Delivered::Withheld(_)) => Some(Outcome::Copied),
+        Err(_) => outcome_after_failure(binding),
+    }
+}
+
 fn should_suppress_ui_text(
     binding: &Binding,
     delivered: &Delivered,
@@ -962,19 +975,11 @@ fn process(
         settings.dictation_output_mode
     };
     let delivered = deliver(&text, mode, &binding, is_current);
-    match &delivered {
-        Ok(Delivered::Cancelled) => return Err(DictationError::Cancelled.into()),
-        Ok(Delivered::Withheld(DeliveryCheck::SecureField)) => {}
-        Ok(Delivered::Inserted) => recent.keep(shared, &text, Outcome::Inserted, &started_in),
-        Ok(Delivered::Shown) => recent.keep(shared, &text, Outcome::Shown, &started_in),
-        Ok(Delivered::Copied(_) | Delivered::Withheld(_)) => {
-            recent.keep(shared, &text, Outcome::Copied, &started_in)
-        }
-        Err(_) => {
-            if let Some(outcome) = outcome_after_failure(&binding) {
-                recent.keep(shared, &text, outcome, &started_in);
-            }
-        }
+    if matches!(&delivered, Ok(Delivered::Cancelled)) {
+        return Err(DictationError::Cancelled.into());
+    }
+    if let Some(outcome) = outcome_for_delivery(&binding, &delivered) {
+        recent.keep(shared, &text, outcome, &started_in);
     }
     let delivered = delivered?;
     let inserted = delivered == Delivered::Inserted;
@@ -1660,6 +1665,40 @@ mod tests {
             &Delivered::Inserted,
             false
         ));
+        assert_eq!(
+            outcome_for_delivery(&binding, &Ok(Delivered::Copied("copied".into()))),
+            None
+        );
+        assert_eq!(outcome_for_delivery(&binding, &Ok(Delivered::Shown)), None);
+        assert_eq!(
+            outcome_for_delivery(
+                &binding,
+                &Ok(Delivered::Withheld(DeliveryCheck::SecureField))
+            ),
+            None
+        );
+        assert_eq!(
+            outcome_for_delivery(&binding, &Err(anyhow!("clipboard failed"))),
+            None
+        );
+        assert_eq!(
+            outcome_for_delivery(
+                &Binding::of(&still(None)),
+                &Ok(Delivered::Copied("copied".into()))
+            ),
+            Some(Outcome::Copied)
+        );
+        assert_eq!(
+            outcome_for_delivery(&Binding::of(&still(None)), &Ok(Delivered::Shown)),
+            Some(Outcome::Shown)
+        );
+        assert_eq!(
+            outcome_for_delivery(
+                &Binding::of(&still(None)),
+                &Ok(Delivered::Withheld(DeliveryCheck::SecureField))
+            ),
+            None
+        );
     }
 
     #[test]

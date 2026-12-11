@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::net::IpAddr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -315,8 +315,14 @@ pub fn allows_redirect(url: &str, allow_loopback_http: bool) -> bool {
     if authority.as_str().contains('@') {
         return false;
     }
-    let raw_host = authority.host().trim_end_matches('.');
-    if raw_host.is_empty() {
+    let raw_host = authority.host();
+    let unbracketed = raw_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host);
+    let without_zone = unbracketed.split('%').next().unwrap_or(unbracketed);
+    let host = without_zone.strip_suffix('.').unwrap_or(without_zone);
+    if host.is_empty() || host.ends_with('.') {
         return false;
     }
     let is_https = scheme.eq_ignore_ascii_case("https");
@@ -335,37 +341,98 @@ pub fn allows_redirect(url: &str, allow_loopback_http: bool) -> bool {
     {
         return false;
     }
-    let host = raw_host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .unwrap_or(raw_host);
     let lower = host.to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".localhost") || lower.starts_with("::ffff:") {
+    if lower == "localhost" || lower.ends_with(".localhost") {
         return false;
     }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(v4) => {
-                !v4.is_loopback()
-                    && !v4.is_private()
-                    && !v4.is_link_local()
-                    && !v4.is_unspecified()
-                    && !v4.is_broadcast()
-                    && !v4.is_multicast()
-                    && v4.octets()[0] != 0
-            }
-            IpAddr::V6(v6) => {
-                let segments = v6.segments();
-                !v6.is_loopback()
-                    && !v6.is_unspecified()
-                    && !v6.is_multicast()
-                    && (segments[0] & 0xfe00) != 0xfc00
-                    && (segments[0] & 0xffc0) != 0xfe80
-                    && v6.to_ipv4_mapped().is_none()
-            }
+    if host.contains(':') {
+        let Ok(v6) = host.parse::<Ipv6Addr>() else {
+            return false;
         };
+        return !is_disallowed_ipv6(v6);
+    }
+    if let Some(v4) = parse_ipv4_literal(host) {
+        return !is_disallowed_ipv4(v4);
     }
     true
+}
+
+fn is_disallowed_ipv6(v6: Ipv6Addr) -> bool {
+    let segments = v6.segments();
+    let zero_prefix_96 = segments[..6] == [0; 6];
+    let nat64_prefix = segments[..6] == [0x0064, 0xff9b, 0, 0, 0, 0];
+    zero_prefix_96
+        || nat64_prefix
+        || v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_multicast()
+        || (segments[0] & 0xfe00) == 0xfc00
+        || (segments[0] & 0xffc0) == 0xfe80
+        || (segments[0] & 0xffc0) == 0xfec0
+        || v6.to_ipv4_mapped().is_some()
+}
+
+fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || a == 0
+        || a >= 224
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 198 && (b == 18 || b == 19))
+}
+
+fn parse_ipv4_literal(host: &str) -> Option<Ipv4Addr> {
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        return Some(v4);
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut values = Vec::with_capacity(parts.len());
+    for part in &parts {
+        values.push(parse_c_ipv4_part(part)?);
+    }
+    let ip: u32 = match values.as_slice() {
+        [a] => u32::try_from(*a).ok()?,
+        [a, b] if *a <= 0xff && *b <= 0x00ff_ffff => ((*a as u32) << 24) | (*b as u32),
+        [a, b, c] if *a <= 0xff && *b <= 0xff && *c <= 0xffff => {
+            ((*a as u32) << 24) | ((*b as u32) << 16) | (*c as u32)
+        }
+        [a, b, c, d] if *a <= 0xff && *b <= 0xff && *c <= 0xff && *d <= 0xff => {
+            ((*a as u32) << 24) | ((*b as u32) << 16) | ((*c as u32) << 8) | (*d as u32)
+        }
+        _ => return None,
+    };
+    Some(Ipv4Addr::from(ip))
+}
+
+fn parse_c_ipv4_part(part: &str) -> Option<u64> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        return u64::from_str_radix(hex, 16).ok();
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        if !part.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+            return None;
+        }
+        return u64::from_str_radix(part, 8).ok();
+    }
+    if !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse::<u64>().ok()
 }
 
 pub fn resolve_redirect_url(current: &str, location: &str) -> Result<String> {
@@ -1615,11 +1682,23 @@ mod tests {
         for disallowed in [
             "http://127.0.0.1/model.gguf",
             "https://127.0.0.1/model.gguf",
+            "https://127.0.0.1./model.gguf",
+            "https://127.1/model.gguf",
+            "https://0x7f000001/model.gguf",
+            "https://2130706433/model.gguf",
+            "https://0177.0.0.1/model.gguf",
+            "https://10.1/model.gguf",
+            "https://0x0a000001/model.gguf",
             "https://localhost/model.gguf",
             "https://localhost./model.gguf",
             "https://sub.localhost/model.gguf",
             "https://[::1]/model.gguf",
+            "https://[0::1]/model.gguf",
+            "https://[::0]/model.gguf",
             "https://[::ffff:127.0.0.1]/model.gguf",
+            "https://[0:0:0:0:0:ffff:127.0.0.1]/model.gguf",
+            "https://[0::ffff:7f00:1]/model.gguf",
+            "https://[::127.0.0.1]/model.gguf",
             "https://0.0.0.0/model.gguf",
             "https://[::]/model.gguf",
             "https://10.0.0.1/model.gguf",
@@ -1636,6 +1715,7 @@ mod tests {
             assert!(!allows_redirect(disallowed, false), "{disallowed}");
         }
         assert!(allows_redirect("https://cdn-lfs.hf.co/model.gguf", false));
+        assert!(allows_redirect("https://1.1.1.1/model.gguf", false));
         assert!(allows_redirect("http://127.0.0.1:8080/model.gguf", true));
         assert!(!allows_redirect("https://192.168.1.5/model.gguf", true));
     }

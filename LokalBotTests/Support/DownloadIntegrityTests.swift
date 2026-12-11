@@ -365,11 +365,25 @@ final class DownloadRedirectGuardTests: XCTestCase {
         let disallowed = [
             "http://127.0.0.1/model.gguf",
             "https://127.0.0.1/model.gguf",
+            "https://127.0.0.1./model.gguf",
+            "https://127.1/model.gguf",
+            "https://0x7f000001/model.gguf",
+            "https://2130706433/model.gguf",
+            "https://0177.0.0.1/model.gguf",
+            "https://0127.0.0.1/model.gguf",
+            "https://10.1/model.gguf",
+            "https://0x0a000001/model.gguf",
             "https://localhost/model.gguf",
             "https://localhost./model.gguf",
             "https://sub.localhost/model.gguf",
             "https://[::1]/model.gguf",
+            "https://[0::1]/model.gguf",
+            "https://[::0]/model.gguf",
             "https://[::ffff:127.0.0.1]/model.gguf",
+            "https://[0:0:0:0:0:ffff:127.0.0.1]/model.gguf",
+            "https://[0::ffff:7f00:1]/model.gguf",
+            "https://[::127.0.0.1]/model.gguf",
+            "https://[fe80::1%25en0]/model.gguf",
             "https://0.0.0.0/model.gguf",
             "https://[::]/model.gguf",
             "https://10.0.0.1/model.gguf",
@@ -387,6 +401,7 @@ final class DownloadRedirectGuardTests: XCTestCase {
             XCTAssertFalse(DownloadURLSession.allowsRedirect(to: URL(string: raw)), raw)
         }
         XCTAssertTrue(DownloadURLSession.allowsRedirect(to: URL(string: "https://cdn-lfs.hf.co/model.gguf")))
+        XCTAssertTrue(DownloadURLSession.allowsRedirect(to: URL(string: "https://1.1.1.1/model.gguf")))
     }
 
     func testGuardedDownloadSessionRefusesRedirectsToLoopbackAndLANButFollowsPublicHTTPS() async throws {

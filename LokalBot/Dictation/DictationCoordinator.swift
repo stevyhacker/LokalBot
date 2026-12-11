@@ -479,8 +479,8 @@ final class DictationCoordinator: ObservableObject {
                 try Task.checkCancellation()
                 guard self.generation == session else { throw CancellationError() }
                 self.deliveryTarget = Self.deliveryTarget(for: outputMode, capture: focusCapture)
-                self.deliveryTargetIssue = outputMode == .pasteIntoFocusedApp
-                    ? Self.deliveryTargetIssue(for: focusCapture) : nil
+                self.deliveryTargetIssue = Self.initialDeliveryTargetIssue(
+                    for: focusCapture, outputMode: outputMode)
                 if let screenTarget,
                    DictationScreenPrivacy.allowsCapture(focus: focusCapture, target: screenTarget) {
                     self.contextTarget = screenTarget
@@ -498,9 +498,10 @@ final class DictationCoordinator: ObservableObject {
                 self.refreshOverlay()
                 self.prewarmSelectedModel(reason: source)
                 self.startLivePreviewIfNeeded(audioURL: audioURL, config: config, generation: session)
-                if focusCapture.timedOut, outputMode == .pasteIntoFocusedApp {
+                if focusCapture.timedOut {
                     self.bindLateDeliveryTarget(
                         fullFocusCapture,
+                        outputMode: outputMode,
                         pressedProcessID: screenTarget?.processID,
                         generation: session)
                 }
@@ -746,21 +747,21 @@ final class DictationCoordinator: ObservableObject {
             let insertedInto = deliveryTarget
             switch delivery {
             case .inserted:
-                recordDeliveredText(text, delivery: delivery)
+                recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 if let insertedInto {
                     checkInsertion(of: text, into: insertedInto, excludedApps: config.excludedAppList)
                     keepForLearning(spokenText, into: insertedInto)
                 }
             case .copied, .displayed:
-                recordDeliveredText(text, delivery: delivery)
+                recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
             case .notDelivered(let check):
-                recordDeliveredText(text, delivery: delivery)
+                recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError(check.clipboardMessage ?? "")
             case .unconfirmed:
-                recordDeliveredText(text, delivery: delivery)
+                recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError("LokalBot could not confirm that the app accepted the paste, so the text was left on the clipboard.")
             case .failed:
-                recordDeliveredText(text, delivery: delivery)
+                recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError("Dictation finished, but LokalBot could not insert the text. It was copied to the clipboard.")
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
@@ -858,6 +859,7 @@ final class DictationCoordinator: ObservableObject {
             let check = await deliveryTargetCheck()
             guard !Task.isCancelled, generation == session, contextIsCurrent() else { return .cancelled }
             guard check == .deliverable else {
+                if check == .secureField { deliveryTargetIssue = .secureField }
                 NSPasteboard.general.clearContents()
                 return NSPasteboard.general.setString(text, forType: .string)
                     ? .notDelivered(check) : .failed
@@ -877,6 +879,7 @@ final class DictationCoordinator: ObservableObject {
             }
             let sessionIsCurrent = !Task.isCancelled && generation == session
             if outcome == .skipped, sessionIsCurrent, let queuedCheck, queuedCheck != .deliverable {
+                if queuedCheck == .secureField { deliveryTargetIssue = .secureField }
                 NSPasteboard.general.clearContents()
                 return NSPasteboard.general.setString(text, forType: .string)
                     ? .notDelivered(queuedCheck) : .failed
@@ -1015,11 +1018,18 @@ final class DictationCoordinator: ObservableObject {
         lastContextUse = nil
     }
 
-    func recordDeliveredText(_ text: String, delivery: DeliveryResult) {
-        if let outcome = DictationHistory.outcome(for: delivery) {
+    func recordDeliveredText(
+        _ text: String,
+        delivery: DeliveryResult,
+        targetIssue: DictationDeliveryCheck? = nil
+    ) {
+        let issue = targetIssue ?? deliveryTargetIssue
+        if let outcome = DictationHistory.outcome(for: delivery, targetIssue: issue) {
             keepInHistory(text, outcome: outcome)
         }
-        if case .notDelivered(.secureField) = delivery {
+        if issue == .secureField {
+            clearTransientDictatedText()
+        } else if case .notDelivered(.secureField) = delivery {
             clearTransientDictatedText()
         } else if case .cancelled = delivery {
             return
@@ -1100,6 +1110,17 @@ final class DictationCoordinator: ObservableObject {
         return snapshot.isSecureOrBlocked ? .secureField : nil
     }
 
+    nonisolated static func initialDeliveryTargetIssue(
+        for capture: DictationFocusCaptureResult,
+        outputMode: DictationOutputMode
+    ) -> DictationDeliveryCheck? {
+        let issue = deliveryTargetIssue(for: capture)
+        if outputMode == .pasteIntoFocusedApp {
+            return issue
+        }
+        return issue == .secureField ? .secureField : nil
+    }
+
     nonisolated static let deliveryCheckDeadlineMilliseconds = 600
 
     private func deliveryTargetCheck() async -> DictationDeliveryCheck {
@@ -1112,6 +1133,7 @@ final class DictationCoordinator: ObservableObject {
 
     private func bindLateDeliveryTarget(
         _ fullCapture: Task<DictationFocusCaptureResult, Never>,
+        outputMode: DictationOutputMode,
         pressedProcessID: pid_t?,
         generation session: Int
     ) {
@@ -1121,8 +1143,12 @@ final class DictationCoordinator: ObservableObject {
             guard let self, !Task.isCancelled, self.generation == session,
                   self.state.isRecording, self.deliveryTarget == nil else { return }
             let binding = Self.lateDeliveryBinding(capture: capture, pressedProcessID: pressedProcessID)
-            self.deliveryTarget = binding.target
-            self.deliveryTargetIssue = binding.issue
+            if outputMode == .pasteIntoFocusedApp {
+                self.deliveryTarget = binding.target
+                self.deliveryTargetIssue = binding.issue
+            } else if binding.issue == .secureField {
+                self.deliveryTargetIssue = .secureField
+            }
             if binding.issue == .secureField {
                 self.liveTranscript = DictationLiveTranscript()
             }

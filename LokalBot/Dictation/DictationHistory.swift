@@ -67,8 +67,12 @@ struct DictationHistory: Equatable, Sendable {
         entries.removeAll()
     }
 
-    static func outcome(for delivery: DictationCoordinator.DeliveryResult) -> DictationHistoryEntry.Outcome? {
-        switch delivery {
+    static func outcome(
+        for delivery: DictationCoordinator.DeliveryResult,
+        targetIssue: DictationDeliveryCheck? = nil
+    ) -> DictationHistoryEntry.Outcome? {
+        guard targetIssue != .secureField else { return nil }
+        return switch delivery {
         case .inserted: .inserted
         case .displayed: .shown
         case .notDelivered(.secureField), .cancelled: nil
