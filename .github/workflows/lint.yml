@@ -23,6 +23,9 @@ concurrency:
   group: lint-${{ github.ref == 'refs/heads/master' && github.sha || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   swiftlint:
     name: SwiftLint
@@ -34,6 +37,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run SwiftLint
         # Strict: any violation fails the check. The ruleset (.swiftlint.yml,
@@ -54,6 +59,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check Website/public/ matches Website/generator/render_web.py output
         run: |
           python3 Website/generator/render_web.py --check
@@ -69,5 +76,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: No file gains comments
         run: python3 Scripts/ci/comment-ratchet.py --check

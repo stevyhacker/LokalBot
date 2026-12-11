@@ -606,17 +606,24 @@ class NightlyTests(unittest.TestCase):
 
     def test_a_drift_run_that_could_not_record_opens_an_issue(self):
         nightly = (ROOT / '.github/workflows/nightly.yml').read_text()
-        job = nightly.split('\n  model-drift:\n', 1)[1].split('\n  day-in-the-life-real:\n', 1)[0]
+        job = nightly.split('\n  model-drift:\n', 1)[1].split('\n  model-drift-report:\n', 1)[0]
+        report = nightly.split('\n  model-drift-report:\n', 1)[1].split('\n  day-in-the-life-real:\n', 1)[0]
         compare = job.split('      - name: Compare with committed recordings\n', 1)[1].split('      - ', 1)[0]
         self.assertNotIn('continue-on-error', job)
         self.assertNotIn('|| true', compare)
-        unchecked = job.split('      - name: Open or update the unchecked-drift issue\n', 1)[1]
-        self.assertIn("if: failure() && github.event_name != 'pull_request' && github.repository == 'stevyhacker/LokalBot'", unchecked)
+        self.assertNotIn('issues: write', job)
+        self.assertIn('needs: model-drift', report)
+        self.assertIn("github.event_name != 'pull_request'", report)
+        self.assertIn("github.repository == 'stevyhacker/LokalBot'", report)
+        self.assertIn('issues: write', report)
+        unchecked = report.split('      - name: Open or update the unchecked-drift issue\n', 1)[1]
+        self.assertIn("if: needs.model-drift.result == 'failure'", unchecked)
+        self.assertIn('GH_REPO: ${{ github.repository }}', unchecked)
         self.assertIn('gh issue create', unchecked)
 
     def test_a_drift_run_without_the_key_is_a_notice_on_pull_requests_and_a_failure_elsewhere(self):
         nightly = (ROOT / '.github/workflows/nightly.yml').read_text()
-        job = nightly.split('\n  model-drift:\n', 1)[1].split('\n  day-in-the-life-real:\n', 1)[0]
+        job = nightly.split('\n  model-drift:\n', 1)[1].split('\n  model-drift-report:\n', 1)[0]
 
         def key_step(key, event):
             return run_step(job, 'Check for the recording key', OPENROUTER_API_KEY=key, GITHUB_EVENT_NAME=event)
@@ -651,11 +658,12 @@ class ReleaseBundleAndRegistryTests(unittest.TestCase):
 
     def setUp(self):
         self.workflow = (ROOT / '.github/workflows/mcp-registry.yml').read_text()
+        self.build_bundle = self.workflow.split('\n  build-bundle:\n', 1)[1].split('\n  bundle:\n', 1)[0]
         self.bundle = self.workflow.split('\n  bundle:\n', 1)[1].split('\n  publish:\n', 1)[0]
 
     def gate(self, tag, switch):
-        """Runs the bundle job's first step as the runner would; returns (exit code, output)."""
-        return run_step(self.bundle, 'Check the tag and the switch', TAG=tag, MCP_REGISTRY_PUBLISH=switch)[:2]
+        """Runs the build-bundle job's first step as the runner would; returns (exit code, output)."""
+        return run_step(self.build_bundle, 'Check the tag and the switch', TAG=tag, MCP_REGISTRY_PUBLISH=switch)[:2]
 
     def test_release_calls_the_job_for_every_stable_tag(self):
         release = (ROOT / '.github/workflows/release.yml').read_text()
@@ -668,11 +676,23 @@ class ReleaseBundleAndRegistryTests(unittest.TestCase):
             self.assertIn(grant, call)
 
     def test_the_bundle_is_attached_whatever_the_registry_switch_says(self):
+        self.assertIn("    if: github.event_name != 'pull_request' && github.repository == 'stevyhacker/LokalBot'\n", self.build_bundle)
+        self.assertIn('      contents: read\n', self.build_bundle)
+        self.assertNotIn('contents: write', self.build_bundle)
+        self.assertIn('./Scripts/release/build-mcpb.sh', self.build_bundle)
         self.assertIn("    if: github.event_name != 'pull_request' && github.repository == 'stevyhacker/LokalBot'\n", self.bundle)
+        self.assertIn('    needs: build-bundle\n', self.bundle)
+        self.assertIn('      contents: write\n', self.bundle)
         steps = self.bundle.split('    steps:\n', 1)[1]
-        self.assertIn('./Scripts/release/build-mcpb.sh', steps)
+        self.assertNotIn('build-mcpb.sh', steps)
+        self.assertNotIn('npx ', steps)
+        self.assertNotIn('npm ', steps)
         self.assertIn('gh release upload "$TAG"', steps)
-        self.assertNotIn('        if:', steps)
+        for block in (self.build_bundle, self.bundle):
+            for line in block.splitlines():
+                if line.strip().startswith('if:'):
+                    self.assertNotIn('publish', line)
+                    self.assertNotIn('MCP_REGISTRY_PUBLISH', line)
 
     def test_listing_is_on_until_the_variable_says_false(self):
         self.assertEqual(self.gate('v1.2.3', ''), (0, 'publish=true'))
