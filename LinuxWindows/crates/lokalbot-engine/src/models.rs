@@ -11,12 +11,18 @@ use crate::{BackgroundItem, BackgroundKind, DownloadUpdate, EngineEvent, ModelSt
 
 pub const RUNTIME_ID: &str = "llama-runtime";
 
+#[derive(Default)]
+struct RuntimeUpdateState {
+    running: bool,
+    recheck: bool,
+}
+
 #[derive(Clone)]
 pub struct Models {
     shared: Arc<Shared>,
     active: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     progress: Arc<Mutex<HashMap<String, f32>>>,
-    runtime_updating: Arc<AtomicBool>,
+    runtime_update: Arc<Mutex<RuntimeUpdateState>>,
 }
 
 enum ModelRef {
@@ -33,7 +39,7 @@ impl Models {
             shared,
             active: Arc::new(Mutex::new(HashMap::new())),
             progress: Arc::new(Mutex::new(HashMap::new())),
-            runtime_updating: Arc::new(AtomicBool::new(false)),
+            runtime_update: Arc::new(Mutex::new(RuntimeUpdateState::default())),
         }
     }
 
@@ -277,25 +283,48 @@ impl Models {
     }
 
     pub fn finish_runtime_update(&self) {
-        if !self.shared.runtime.has_other_builds() {
+        if !self.shared.runtime.has_other_builds() && !self.shared.runtime.update_pending() {
             return;
         }
-        self.runtime_updating.store(true, Ordering::Release);
+        {
+            let mut state = self.runtime_update.lock();
+            if state.running {
+                state.recheck = true;
+                return;
+            }
+            state.running = true;
+            state.recheck = false;
+        }
         let this = self.clone();
         let spawned = std::thread::Builder::new()
             .name("lokalbot-runtime-update".into())
             .spawn(move || {
-                this.update_runtime();
-                this.runtime_updating.store(false, Ordering::Release);
+                loop {
+                    this.update_runtime();
+                    let mut state = this.runtime_update.lock();
+                    if state.recheck
+                        && !this.shared.is_shutting_down()
+                        && (this.shared.runtime.has_other_builds()
+                            || this.shared.runtime.update_pending())
+                    {
+                        state.recheck = false;
+                        continue;
+                    }
+                    state.running = false;
+                    state.recheck = false;
+                    break;
+                }
             });
         if let Err(err) = spawned {
-            self.runtime_updating.store(false, Ordering::Release);
+            let mut state = self.runtime_update.lock();
+            state.running = false;
+            state.recheck = false;
             log::warn!("could not start the llama.cpp update: {err}");
         }
     }
 
     pub fn runtime_updating(&self) -> bool {
-        self.runtime_updating.load(Ordering::Acquire)
+        self.runtime_update.lock().running
     }
 
     fn update_runtime(&self) {
@@ -729,6 +758,21 @@ mod tests {
         let models = Models::new(shared);
         models.finish_runtime_update();
         assert!(!models.runtime_updating());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn backend_change_while_worker_is_running_sets_recheck() {
+        let (_dir, models, _older, _events) = updated_library("auto", "b11669-ubuntu-x64");
+        {
+            let mut state = models.runtime_update.lock();
+            state.running = true;
+            state.recheck = false;
+        }
+        models.finish_runtime_update();
+        let state = models.runtime_update.lock();
+        assert!(state.running);
+        assert!(state.recheck);
     }
 
     #[test]

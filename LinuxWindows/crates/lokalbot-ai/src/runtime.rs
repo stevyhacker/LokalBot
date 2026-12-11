@@ -492,9 +492,18 @@ struct Installer {
     devices: Mutex<HashMap<PathBuf, std::result::Result<GpuDevice, String>>>,
     devices_stale: AtomicBool,
     lock: Mutex<()>,
+    #[cfg(test)]
+    vulkan_loader_override: Mutex<Option<bool>>,
 }
 
 impl Installer {
+    fn vulkan_loader_available(&self) -> bool {
+        #[cfg(test)]
+        if let Some(present) = *self.vulkan_loader_override.lock() {
+            return present;
+        }
+        vulkan_loader_present()
+    }
     fn root(&self) -> PathBuf {
         self.paths.runtimes_dir().join("llama-cpp")
     }
@@ -612,7 +621,10 @@ impl Installer {
     fn accepts_backend(&self, backend: LlamaBackend) -> bool {
         match LlamaBackend::preference(&self.preference()) {
             Some(selected) if selected == backend => true,
-            _ => backend != LlamaBackend::Cuda && self.automatic(),
+            _ if backend != LlamaBackend::Cuda && self.automatic() => {
+                self.active.lock().is_none_or(|active| active == backend)
+            }
+            _ => false,
         }
     }
 
@@ -708,10 +720,10 @@ impl Installer {
                 serde_json::to_vec_pretty(&record)?,
             )?;
             if folder.exists() {
-                std::fs::remove_dir_all(&folder)
+                remove_dir_retrying(&folder, cancel)
                     .with_context(|| format!("replacing {}", folder.display()))?;
             }
-            std::fs::rename(&staging, &folder)
+            rename_retrying(&staging, &folder, cancel)
                 .with_context(|| format!("installing {}", folder.display()))?;
             let actual = asset.size
                 + cuda_build
@@ -789,6 +801,78 @@ impl Installer {
             .or_insert_with(|| probe_gpu(binary, backend).map_err(|err| format!("{err:#}")))
             .clone()
             .map_err(anyhow::Error::msg)
+    }
+
+    fn probe_vulkan_device(&self, binary: &Path) -> GpuProbe {
+        {
+            let mut devices = self.devices.lock();
+            if self.devices_stale.swap(false, Ordering::AcqRel) {
+                devices.clear();
+            }
+            if let Some(cached) = devices.get(binary) {
+                return match cached {
+                    Ok(device) => GpuProbe::Found(device.clone()),
+                    Err(reason) => GpuProbe::Unavailable(reason.clone()),
+                };
+            }
+        }
+        let outcome = probe_gpu_status(binary, LlamaBackend::Vulkan);
+        match &outcome {
+            GpuProbe::Found(device) => {
+                self.devices
+                    .lock()
+                    .insert(binary.to_path_buf(), Ok(device.clone()));
+            }
+            GpuProbe::Unavailable(reason) => {
+                self.devices
+                    .lock()
+                    .insert(binary.to_path_buf(), Err(reason.clone()));
+            }
+            GpuProbe::Transient(_) => {}
+        }
+        outcome
+    }
+
+    fn has_unvalidated_automatic_vulkan(&self) -> bool {
+        self.automatic()
+            && self.vulkan_loader_available()
+            && self.saved_choice().is_none()
+            && *self.active.lock() != Some(LlamaBackend::Vulkan)
+            && self.record(LlamaBackend::Vulkan).is_some()
+    }
+
+    fn needs_vulkan_recovery(&self) -> bool {
+        LlamaBackend::preference(&self.preference()).is_none()
+            && self.vulkan_loader_available()
+            && self.saved_choice().is_none()
+            && self.record(LlamaBackend::Vulkan).is_none()
+            && self.record(LlamaBackend::Cpu).is_some()
+    }
+
+    fn remove_unused_cpu_build(&self, cancel: &AtomicBool) {
+        let Some(cpu_asset) = asset(LlamaBackend::Cpu) else {
+            return;
+        };
+        let folder = self.folder(cpu_asset);
+        if !folder.exists() {
+            return;
+        }
+        let in_use = Role::ALL
+            .iter()
+            .filter_map(|role| read_marker(&self.paths, role.port()))
+            .filter(|marker| process::pid_alive(marker.pid))
+            .any(|marker| Path::new(&marker.binary_path).starts_with(&folder));
+        if in_use {
+            log::info!("llama.cpp: {} is still running", folder.display());
+            return;
+        }
+        match remove_dir_retrying(&folder, cancel) {
+            Ok(()) => log::info!("llama.cpp: removed {}", folder.display()),
+            Err(error) => log::warn!(
+                "llama.cpp: could not remove {}: {error:#}",
+                folder.display()
+            ),
+        }
     }
 
     fn launch_failed(&self, binary: &Path) {
@@ -901,56 +985,81 @@ impl Installer {
                 self.installed_or_fetched(active, allow_download, cancel, progress)?;
             return Ok((active, record, binary));
         }
-        let backend = match preference.as_str() {
-            "cpu" => LlamaBackend::Cpu,
-            "vulkan" => LlamaBackend::Vulkan,
-            _ => match self.saved_choice() {
-                Some(choice)
-                    if choice.backend != LlamaBackend::Cuda
-                        && self.record(choice.backend).is_some() =>
-                {
-                    choice.backend
+        if let Some(explicit) = match preference.as_str() {
+            "cpu" => Some(LlamaBackend::Cpu),
+            "vulkan" => Some(LlamaBackend::Vulkan),
+            _ => None,
+        } {
+            let (record, binary) =
+                self.installed_or_fetched(explicit, allow_download, cancel, progress)?;
+            *self.active.lock() = Some(explicit);
+            return Ok((explicit, record, binary));
+        }
+        if let Some(choice) = self.saved_choice()
+            && choice.backend != LlamaBackend::Cuda
+            && let Some((record, binary)) = self.record(choice.backend)
+        {
+            *self.active.lock() = Some(choice.backend);
+            return Ok((choice.backend, record, binary));
+        }
+        if !self.vulkan_loader_available() {
+            let (record, binary) =
+                self.installed_or_fetched(LlamaBackend::Cpu, allow_download, cancel, progress)?;
+            *self.active.lock() = Some(LlamaBackend::Cpu);
+            return Ok((LlamaBackend::Cpu, record, binary));
+        }
+        let vulkan = if allow_download {
+            match self.install(LlamaBackend::Vulkan, cancel, progress) {
+                Ok(installed) => Some(installed),
+                Err(error) if crate::error::is_cancelled(&error) => return Err(error),
+                Err(error) if is_missing_vulkan_library(&error) => {
+                    log::warn!(
+                        "llama.cpp Vulkan runtime could not load its Vulkan library ({error:#}); using the CPU build"
+                    );
+                    let (record, binary) = self.install(LlamaBackend::Cpu, cancel, progress)?;
+                    self.save_choice(LlamaBackend::Cpu, None);
+                    *self.active.lock() = Some(LlamaBackend::Cpu);
+                    return Ok((LlamaBackend::Cpu, record, binary));
                 }
-                _ if !vulkan_loader_present() => LlamaBackend::Cpu,
-                _ => {
-                    let vulkan = if allow_download {
-                        self.install(LlamaBackend::Vulkan, cancel, progress).ok()
-                    } else {
-                        self.record(LlamaBackend::Vulkan)
-                    };
-                    check_cancelled(cancel)?;
-                    match vulkan.as_ref().and_then(|(_, binary)| {
-                        match self.device(binary, LlamaBackend::Vulkan) {
-                            Ok(device) => Some(device),
-                            Err(error) => {
-                                log::warn!("llama.cpp Vulkan device detection failed: {error:#}");
-                                None
-                            }
-                        }
-                    }) {
-                        Some(device) => {
-                            log::info!("llama.cpp: using Vulkan on {}", device.name);
-                            self.save_choice(LlamaBackend::Vulkan, Some(device.name));
-                            LlamaBackend::Vulkan
-                        }
-                        None => {
-                            if vulkan.is_some() {
-                                log::info!("llama.cpp: no Vulkan GPU found; using the CPU build");
-                                self.save_choice(LlamaBackend::Cpu, None);
-                                if let Some(asset) = asset(LlamaBackend::Vulkan) {
-                                    let _ = std::fs::remove_dir_all(self.folder(asset));
-                                }
-                            }
-                            LlamaBackend::Cpu
-                        }
-                    }
+                Err(error) => {
+                    log::warn!("llama.cpp Vulkan runtime install failed: {error:#}");
+                    return Err(error);
                 }
-            },
+            }
+        } else {
+            self.record(LlamaBackend::Vulkan)
         };
-        let (record, binary) =
-            self.installed_or_fetched(backend, allow_download, cancel, progress)?;
-        *self.active.lock() = Some(backend);
-        Ok((backend, record, binary))
+        check_cancelled(cancel)?;
+        let Some((record, binary)) = vulkan else {
+            let (record, binary) =
+                self.installed_or_fetched(LlamaBackend::Cpu, false, cancel, progress)?;
+            return Ok((LlamaBackend::Cpu, record, binary));
+        };
+        match self.probe_vulkan_device(&binary) {
+            GpuProbe::Found(device) => {
+                log::info!("llama.cpp: using Vulkan on {}", device.name);
+                self.save_choice(LlamaBackend::Vulkan, Some(device.name));
+                *self.active.lock() = Some(LlamaBackend::Vulkan);
+                self.remove_unused_cpu_build(cancel);
+                Ok((LlamaBackend::Vulkan, record, binary))
+            }
+            GpuProbe::Unavailable(reason) => {
+                log::warn!("llama.cpp Vulkan device detection failed: {reason}");
+                log::info!("llama.cpp: no Vulkan GPU found; using the CPU build");
+                self.save_choice(LlamaBackend::Cpu, None);
+                if let Some(asset) = asset(LlamaBackend::Vulkan) {
+                    let _ = remove_dir_retrying(&self.folder(asset), cancel);
+                }
+                let (record, binary) =
+                    self.installed_or_fetched(LlamaBackend::Cpu, allow_download, cancel, progress)?;
+                *self.active.lock() = Some(LlamaBackend::Cpu);
+                Ok((LlamaBackend::Cpu, record, binary))
+            }
+            GpuProbe::Transient(reason) => {
+                log::warn!("llama.cpp Vulkan device check failed: {reason}");
+                Err(anyhow!(reason))
+            }
+        }
     }
 
     fn fall_back_to_cpu(&self) {
@@ -1094,18 +1203,109 @@ fn missing_library_for(binary: &Path, code: Option<i32>, output: &str) -> Option
     missing_library(code, output, binary.parent().is_some_and(vc_runtime_found))
 }
 
-fn check_loads(binary: &Path) -> Result<()> {
-    let started = std::time::Instant::now();
-    let out = loop {
-        let mut command = server_command(binary);
-        command.arg("--version");
-        match process::run_capture(command, Duration::from_secs(20)) {
-            Err(error) if text_file_busy(&error) && started.elapsed().as_secs() < 2 => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            result => break result?,
+fn is_missing_vulkan_library(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("libvulkan.so.1")
+}
+
+fn transient_exec_busy(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ETXTBSY)
+    }
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(5 | 32))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+fn transient_fs_busy(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(5 | 32 | 145))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+fn retry_io<T>(
+    is_transient: impl Fn(&std::io::Error) -> bool,
+    cancel: Option<&AtomicBool>,
+    max_wait: Duration,
+    initial_delay: Duration,
+    max_delay: Duration,
+    mut op: impl FnMut() -> std::io::Result<T>,
+) -> Result<T> {
+    let started = Instant::now();
+    let mut delay = initial_delay;
+    loop {
+        if let Some(cancel) = cancel {
+            check_cancelled(cancel)?;
         }
-    };
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_transient(&error) && started.elapsed() < max_wait => {
+                std::thread::sleep(delay);
+                delay = delay.saturating_mul(2).min(max_delay);
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+fn rename_retrying(from: &Path, to: &Path, cancel: &AtomicBool) -> Result<()> {
+    retry_io(
+        transient_fs_busy,
+        Some(cancel),
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        Duration::from_millis(500),
+        || std::fs::rename(from, to),
+    )
+}
+
+fn remove_dir_retrying(path: &Path, cancel: &AtomicBool) -> Result<()> {
+    retry_io(
+        transient_fs_busy,
+        Some(cancel),
+        Duration::from_secs(10),
+        Duration::from_millis(50),
+        Duration::from_millis(500),
+        || match std::fs::remove_dir_all(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    )
+}
+
+fn run_server_capture(
+    binary: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<process::Captured> {
+    retry_io(
+        transient_exec_busy,
+        None,
+        Duration::from_secs(5),
+        Duration::from_millis(25),
+        Duration::from_millis(250),
+        || {
+            let mut command = server_command(binary);
+            command.args(args);
+            process::run_capture(command, timeout)
+        },
+    )
+}
+
+fn check_loads(binary: &Path) -> Result<()> {
+    let out = run_server_capture(binary, &["--version"], Duration::from_secs(20))?;
     let output = format!("{}\n{}", out.stdout, out.stderr);
     match missing_library_for(binary, out.status.and_then(|s| s.code()), &output) {
         Some(message) => Err(AiError::ServerStart(message).into()),
@@ -1113,44 +1313,20 @@ fn check_loads(binary: &Path) -> Result<()> {
     }
 }
 
-#[cfg(unix)]
-fn text_file_busy(error: &std::io::Error) -> bool {
-    error.raw_os_error() == Some(libc::ETXTBSY)
-}
-
-#[cfg(not(unix))]
-fn text_file_busy(_: &std::io::Error) -> bool {
-    false
-}
-
 fn probe_capabilities(binary: &Path) -> (String, Vec<String>) {
-    let version = process::run_capture(
-        {
-            let mut c = server_command(binary);
-            c.arg("--version");
-            c
-        },
-        Duration::from_secs(20),
-    )
-    .map(|out| {
-        format!("{}\n{}", out.stdout, out.stderr)
-            .lines()
-            .find(|l| l.contains("version"))
-            .unwrap_or_default()
-            .trim()
-            .to_string()
-    })
-    .unwrap_or_default();
-    let help = process::run_capture(
-        {
-            let mut c = server_command(binary);
-            c.arg("--help");
-            c
-        },
-        Duration::from_secs(20),
-    )
-    .map(|out| format!("{}\n{}", out.stdout, out.stderr))
-    .unwrap_or_default();
+    let version = run_server_capture(binary, &["--version"], Duration::from_secs(20))
+        .map(|out| {
+            format!("{}\n{}", out.stdout, out.stderr)
+                .lines()
+                .find(|l| l.contains("version"))
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        })
+        .unwrap_or_default();
+    let help = run_server_capture(binary, &["--help"], Duration::from_secs(20))
+        .map(|out| format!("{}\n{}", out.stdout, out.stderr))
+        .unwrap_or_default();
     (version, supported_flags(&help))
 }
 
@@ -1200,27 +1376,59 @@ impl GpuDevice {
     }
 }
 
-fn probe_gpu(binary: &Path, backend: LlamaBackend) -> Result<GpuDevice> {
-    let mut command = server_command(binary);
-    command.arg("--list-devices");
-    let out = process::run_capture(command, Duration::from_secs(30))?;
-    if !out.status.is_some_and(|s| s.success()) {
-        let output = format!("{}\n{}", out.stdout, out.stderr);
-        if let Some(message) =
-            missing_library_for(binary, out.status.and_then(|s| s.code()), &output)
-        {
-            return Err(anyhow!(message));
+enum GpuProbe {
+    Found(GpuDevice),
+    Unavailable(String),
+    Transient(String),
+}
+
+fn probe_gpu_status(binary: &Path, backend: LlamaBackend) -> GpuProbe {
+    let out = match run_server_capture(binary, &["--list-devices"], Duration::from_secs(30)) {
+        Ok(out) => out,
+        Err(error) => {
+            return GpuProbe::Transient(format!(
+                "{} device detection could not start: {error:#}",
+                backend.label()
+            ));
         }
-        return Err(anyhow!(
-            "{} device detection failed or timed out: {}",
+    };
+    let Some(status) = out.status else {
+        return GpuProbe::Transient(format!(
+            "{} device detection timed out: {}",
+            backend.label(),
+            out.stderr.chars().take(1000).collect::<String>()
+        ));
+    };
+    let output = format!("{}\n{}", out.stdout, out.stderr);
+    if !status.success() {
+        if let Some(message) = missing_library_for(binary, status.code(), &output) {
+            return if backend == LlamaBackend::Vulkan && message.contains("libvulkan.so.1") {
+                GpuProbe::Unavailable(message)
+            } else {
+                GpuProbe::Transient(message)
+            };
+        }
+        return GpuProbe::Transient(format!(
+            "{} device detection failed: {}",
             backend.label(),
             out.stderr.chars().take(1000).collect::<String>()
         ));
     }
-    parse_gpu_devices(&format!("{}\n{}", out.stdout, out.stderr), backend)
-        .into_iter()
-        .next()
-        .with_context(|| format!("llama.cpp reported no usable {} GPU. Choose another backend or check the GPU driver. {}", backend.label(), out.stderr.chars().take(1000).collect::<String>()))
+    match parse_gpu_devices(&output, backend).into_iter().next() {
+        Some(device) => GpuProbe::Found(device),
+        None => GpuProbe::Unavailable(format!(
+            "llama.cpp reported no usable {} GPU. Choose another backend or check the GPU driver. {}",
+            backend.label(),
+            out.stderr.chars().take(1000).collect::<String>()
+        )),
+    }
+}
+
+fn probe_gpu(binary: &Path, backend: LlamaBackend) -> Result<GpuDevice> {
+    match probe_gpu_status(binary, backend) {
+        GpuProbe::Found(device) => Ok(device),
+        GpuProbe::Unavailable(reason) | GpuProbe::Transient(reason) => Err(anyhow!(reason)),
+    }
 }
 
 fn parse_gpu_devices(output: &str, backend: LlamaBackend) -> Vec<GpuDevice> {
@@ -1746,22 +1954,34 @@ impl ServerInner {
             &binary,
         ) {
             Ok(running) => Ok(running),
-            Err(err) if backend == LlamaBackend::Vulkan && installer.automatic() => {
+            Err(err)
+                if backend == LlamaBackend::Vulkan
+                    && installer.automatic()
+                    && should_fall_back_to_cpu_after_launch(&err) =>
+            {
                 log::warn!(
-                    "llama-server {} failed on Vulkan ({err:#}); falling back to the CPU build",
+                    "llama-server {} failed on Vulkan ({err:#}); trying the CPU build",
                     self.role.label()
                 );
-                installer.fall_back_to_cpu();
-                let (backend, record, binary) =
-                    installer.resolve(allow_download, &never, &mut |_, _| {})?;
-                self.launch(
+                let (cpu_record, cpu_binary) = {
+                    let _guard = installer.lock.lock();
+                    installer.installed_or_fetched(
+                        LlamaBackend::Cpu,
+                        allow_download,
+                        &never,
+                        &mut |_, _| {},
+                    )?
+                };
+                let running = self.launch(
                     model_id,
                     model_path,
                     projector_path,
-                    backend,
-                    &record,
-                    &binary,
-                )
+                    LlamaBackend::Cpu,
+                    &cpu_record,
+                    &cpu_binary,
+                )?;
+                installer.fall_back_to_cpu();
+                Ok(running)
             }
             Err(err) => {
                 if backend == LlamaBackend::Cuda {
@@ -2208,6 +2428,20 @@ impl ServerInner {
     }
 }
 
+fn should_fall_back_to_cpu_after_launch(err: &anyhow::Error) -> bool {
+    if matches!(
+        err.downcast_ref::<AiError>(),
+        Some(AiError::ModelMissing(_))
+    ) {
+        return false;
+    }
+    let text = format!("{err:#}");
+    !(text.contains("port ") && text.contains("already in use")
+        || text.contains("another LokalBot instance is using port")
+        || text.contains("Microsoft Visual C++ Redistributable")
+        || text.contains("libgomp.so.1"))
+}
+
 fn valid_cuda_device_id(id: &str) -> bool {
     id.strip_prefix("CUDA")
         .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
@@ -2302,6 +2536,8 @@ impl RuntimeManager {
             devices: Mutex::new(HashMap::new()),
             devices_stale: AtomicBool::new(false),
             lock: Mutex::new(()),
+            #[cfg(test)]
+            vulkan_loader_override: Mutex::new(None),
         });
         let server = |role: Role| LlamaServer {
             inner: Arc::new(ServerInner {
@@ -2377,7 +2613,9 @@ impl RuntimeManager {
     }
 
     pub fn update_pending(&self) -> bool {
-        self.usable_backend().is_none() && self.shared.installer.other_build_installed()
+        (self.usable_backend().is_none() && self.shared.installer.other_build_installed())
+            || self.shared.installer.has_unvalidated_automatic_vulkan()
+            || self.shared.installer.needs_vulkan_recovery()
     }
 
     pub fn has_other_builds(&self) -> bool {
@@ -2398,7 +2636,9 @@ impl RuntimeManager {
     }
 
     pub fn remove_other_builds(&self) -> bool {
-        if self.usable_backend().is_none() {
+        if self.usable_backend().is_none()
+            || self.shared.installer.has_unvalidated_automatic_vulkan()
+        {
             return false;
         }
         let installer = &self.shared.installer;
@@ -2469,6 +2709,7 @@ impl RuntimeManager {
 
     fn automatic_backend(&self) -> Option<String> {
         let installer = &self.shared.installer;
+        let skip_unvalidated_vulkan = installer.has_unvalidated_automatic_vulkan();
         let candidates = [
             *installer.active.lock(),
             installer.saved_choice().map(|c| c.backend),
@@ -2477,7 +2718,10 @@ impl RuntimeManager {
             .into_iter()
             .flatten()
             .chain([LlamaBackend::Vulkan, LlamaBackend::Cpu])
-            .filter(|backend| *backend != LlamaBackend::Cuda)
+            .filter(|backend| {
+                *backend != LlamaBackend::Cuda
+                    && !(skip_unvalidated_vulkan && *backend == LlamaBackend::Vulkan)
+            })
             .find(|backend| installer.record(*backend).is_some())
             .map(|backend| backend.label().to_string())
     }
@@ -3078,7 +3322,7 @@ mod tests {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();
-            if !run.as_ref().is_err_and(text_file_busy) {
+            if !run.as_ref().is_err_and(transient_exec_busy) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -3983,5 +4227,416 @@ mod tests {
         .unwrap();
         *manager.shared.installer.active.lock() = Some(LlamaBackend::Cpu);
         assert!(!manager.main_supports_parallel_unified_kv());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn failed_vulkan_install_does_not_silently_downgrade_to_cpu() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+        let root = installer.root();
+        let older = older_install(&root, "ubuntu-vulkan-x64");
+        std::fs::write(
+            root.join("backend.json"),
+            br#"{"build":"b12110","backend":"vulkan","device":"AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)"}"#,
+        )
+        .unwrap();
+
+        let downloads = root.join(".downloads");
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        seed_archive(&downloads, vulkan, &[("unrelated-file", b"broken")]);
+        let cpu = asset(LlamaBackend::Cpu).unwrap();
+        let cpu_server = "#!/bin/sh\necho 'version: test'\n";
+        seed_archive(&downloads, cpu, &[(SERVER_BINARY, cpu_server.as_bytes())]);
+
+        let err = manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap_err();
+        assert!(format!("{err:#}").contains(SERVER_BINARY), "{err:#}");
+        assert!(installer.record(LlamaBackend::Cpu).is_none());
+        assert!(manager.update_pending());
+        assert!(!manager.remove_other_builds());
+        assert!(older.exists());
+        assert_eq!(
+            installer.remembered_choice().unwrap().backend,
+            LlamaBackend::Vulkan
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn automatic_recovers_unconfirmed_cpu_install_when_vulkan_is_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+        let cpu_folder = fixture_record(installer, LlamaBackend::Cpu, None);
+        std::fs::write(
+            installer.root().join("backend.json"),
+            br#"{"build":"b12110","backend":"vulkan","device":"AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)"}"#,
+        )
+        .unwrap();
+
+        assert!(manager.update_pending());
+
+        let never = AtomicBool::new(false);
+        let (borrowed, _, _) = installer
+            .resolve(false, &never, &mut |_, _| panic!("background download"))
+            .unwrap();
+        assert_eq!(borrowed, LlamaBackend::Cpu);
+        assert_eq!(*installer.active.lock(), None);
+
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        let vk_server = "#!/bin/sh\nif [ \"$1\" = \"--list-devices\" ]; then\n  printf 'Available devices:\\n  Vulkan0: AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)\\n'\nelse\n  echo 'version: test'\nfi\n";
+        seed_archive(
+            &installer.root().join(".downloads"),
+            vulkan,
+            &[(SERVER_BINARY, vk_server.as_bytes())],
+        );
+
+        manager
+            .install_for_built_in_models(&settings, &never, &mut |_, _| {})
+            .unwrap();
+
+        assert_eq!(manager.usable_backend().as_deref(), Some("Vulkan"));
+        assert_eq!(manager.installed_backend().as_deref(), Some("Vulkan"));
+        assert!(!manager.update_pending());
+        assert!(!installer.accepts_backend(LlamaBackend::Cpu));
+        assert!(installer.accepts_backend(LlamaBackend::Vulkan));
+        assert_eq!(
+            installer.saved_choice().unwrap().backend,
+            LlamaBackend::Vulkan
+        );
+        assert!(!cpu_folder.exists());
+
+        let confirmed_dir = tempfile::tempdir().unwrap();
+        let confirmed = RuntimeManager::new(LibraryPaths::new(confirmed_dir.path()), &settings);
+        *confirmed.shared.installer.vulkan_loader_override.lock() = Some(true);
+        fixture_record(&confirmed.shared.installer, LlamaBackend::Cpu, None);
+        confirmed
+            .shared
+            .installer
+            .save_choice(LlamaBackend::Cpu, None);
+        assert!(!confirmed.update_pending());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn vulkan_without_usable_gpu_falls_back_to_cpu_and_saves_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+
+        let downloads = installer.root().join(".downloads");
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        let llvmpipe_server = "#!/bin/sh\nif [ \"$1\" = \"--list-devices\" ]; then\n  printf 'Available devices:\\n  Vulkan0: llvmpipe (LLVM 17.0.6, 256 bits) (64000 MiB, 64000 MiB free)\\n'\nelse\n  echo 'version: test'\nfi\n";
+        seed_archive(
+            &downloads,
+            vulkan,
+            &[(SERVER_BINARY, llvmpipe_server.as_bytes())],
+        );
+        let cpu = asset(LlamaBackend::Cpu).unwrap();
+        let cpu_server = "#!/bin/sh\necho 'version: test'\n";
+        seed_archive(&downloads, cpu, &[(SERVER_BINARY, cpu_server.as_bytes())]);
+
+        manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap();
+
+        assert_eq!(manager.usable_backend().as_deref(), Some("CPU"));
+        assert!(installer.record(LlamaBackend::Vulkan).is_none());
+        assert!(!installer.folder(vulkan).exists());
+        assert_eq!(installer.saved_choice().unwrap().backend, LlamaBackend::Cpu);
+        assert!(!manager.update_pending());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn missing_vulkan_library_falls_back_to_cpu_while_missing_gomp_errors() {
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        let cpu = asset(LlamaBackend::Cpu).unwrap();
+        let cpu_server = "#!/bin/sh\necho 'version: test'\n";
+
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+        let downloads = installer.root().join(".downloads");
+        let missing_vk = "#!/bin/sh\necho \"$0: error while loading shared libraries: libvulkan.so.1: cannot open shared object file: No such file or directory\" >&2\nexit 127\n";
+        seed_archive(
+            &downloads,
+            vulkan,
+            &[(SERVER_BINARY, missing_vk.as_bytes())],
+        );
+        seed_archive(&downloads, cpu, &[(SERVER_BINARY, cpu_server.as_bytes())]);
+
+        manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap();
+        assert_eq!(manager.usable_backend().as_deref(), Some("CPU"));
+        assert_eq!(installer.saved_choice().unwrap().backend, LlamaBackend::Cpu);
+
+        let gomp_dir = tempfile::tempdir().unwrap();
+        let gomp_manager = RuntimeManager::new(LibraryPaths::new(gomp_dir.path()), &settings);
+        let gomp_installer = &gomp_manager.shared.installer;
+        *gomp_installer.vulkan_loader_override.lock() = Some(true);
+        let gomp_downloads = gomp_installer.root().join(".downloads");
+        seed_archive(
+            &gomp_downloads,
+            vulkan,
+            &[(SERVER_BINARY, MISSING_GOMP_SERVER.as_bytes())],
+        );
+        seed_archive(
+            &gomp_downloads,
+            cpu,
+            &[(SERVER_BINARY, cpu_server.as_bytes())],
+        );
+
+        let err = gomp_manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("libgomp.so.1"), "{err:#}");
+        assert!(gomp_installer.record(LlamaBackend::Cpu).is_none());
+    }
+
+    #[test]
+    fn transient_io_retry_recovers_and_honors_cancellation() {
+        let mut attempts = 0u32;
+        let value = retry_io(
+            |err| err.kind() == std::io::ErrorKind::PermissionDenied,
+            Some(&AtomicBool::new(false)),
+            Duration::from_secs(2),
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "locked",
+                    ))
+                } else {
+                    Ok(42)
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(value, 42);
+        assert_eq!(attempts, 3);
+
+        let mut non_transient = 0u32;
+        let err = retry_io(
+            |err| err.kind() == std::io::ErrorKind::PermissionDenied,
+            Some(&AtomicBool::new(false)),
+            Duration::from_secs(2),
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            || -> std::io::Result<()> {
+                non_transient += 1;
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "missing"))
+            },
+        )
+        .unwrap_err();
+        assert_eq!(non_transient, 1);
+        assert!(err.to_string().contains("missing"));
+
+        let cancel = AtomicBool::new(true);
+        let cancelled = retry_io(
+            |_| true,
+            Some(&cancel),
+            Duration::from_secs(2),
+            Duration::from_millis(1),
+            Duration::from_millis(5),
+            || -> std::io::Result<()> { panic!("ran after cancel") },
+        )
+        .unwrap_err();
+        assert!(crate::error::is_cancelled(&cancelled));
+    }
+
+    #[test]
+    fn vulkan_launch_fallback_skips_non_vulkan_errors() {
+        assert!(!should_fall_back_to_cpu_after_launch(
+            &AiError::ModelMissing("Qwen".into()).into()
+        ));
+        assert!(!should_fall_back_to_cpu_after_launch(
+            &AiError::ServerStart(
+                "port 17872 is already in use. Close the other LokalBot instance or local server and try again".into()
+            )
+            .into()
+        ));
+        assert!(!should_fall_back_to_cpu_after_launch(
+            &AiError::ServerStart(
+                "another LokalBot instance is using port 17872 with a different model".into()
+            )
+            .into()
+        ));
+        assert!(!should_fall_back_to_cpu_after_launch(
+            &AiError::ServerStart(MISSING_GOMP.into()).into()
+        ));
+        assert!(should_fall_back_to_cpu_after_launch(
+            &AiError::ServerStart("llama-server exited during startup: ggml_vulkan error".into())
+                .into()
+        ));
+    }
+
+    #[test]
+    fn unconfirmed_cpu_build_marks_update_pending_only_on_auto_with_vulkan_loader() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        fixture_record(installer, LlamaBackend::Cpu, None);
+
+        *installer.vulkan_loader_override.lock() = Some(false);
+        assert!(!manager.update_pending());
+
+        *installer.vulkan_loader_override.lock() = Some(true);
+        assert!(manager.update_pending());
+
+        let (borrowed, _, _) = installer
+            .resolve(false, &AtomicBool::new(false), &mut |_, _| {
+                panic!("background download")
+            })
+            .unwrap();
+        assert_eq!(borrowed, LlamaBackend::Cpu);
+        assert_eq!(*installer.active.lock(), None);
+
+        manager.set_backend_preference("cpu");
+        assert!(!manager.update_pending());
+
+        manager.set_backend_preference("cuda");
+        assert!(!manager.update_pending());
+
+        manager.set_backend_preference("auto");
+        assert!(manager.update_pending());
+
+        installer.save_choice(LlamaBackend::Cpu, None);
+        assert!(!manager.update_pending());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn crashed_vulkan_device_probe_keeps_update_pending_and_preserves_older_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+        let root = installer.root();
+        let older = older_install(&root, "ubuntu-vulkan-x64");
+        std::fs::write(
+            root.join("backend.json"),
+            br#"{"build":"b12110","backend":"vulkan","device":"AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)"}"#,
+        )
+        .unwrap();
+
+        let downloads = root.join(".downloads");
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        let crashing_probe = "#!/bin/sh\nif [ \"$1\" = \"--list-devices\" ]; then\n  echo 'vulkan crash' >&2\n  exit 1\nfi\necho 'version: test'\n";
+        seed_archive(
+            &downloads,
+            vulkan,
+            &[(SERVER_BINARY, crashing_probe.as_bytes())],
+        );
+        let cpu = asset(LlamaBackend::Cpu).unwrap();
+        let cpu_server = "#!/bin/sh\necho 'version: test'\n";
+        seed_archive(&downloads, cpu, &[(SERVER_BINARY, cpu_server.as_bytes())]);
+
+        let err = manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("Vulkan device detection failed"),
+            "{err:#}"
+        );
+        assert!(installer.record(LlamaBackend::Vulkan).is_some());
+        assert!(installer.record(LlamaBackend::Cpu).is_none());
+        assert_eq!(manager.usable_backend(), None);
+        assert!(manager.update_pending());
+        assert!(!manager.remove_other_builds());
+        assert!(older.exists());
+        assert_eq!(
+            installer.remembered_choice().unwrap().backend,
+            LlamaBackend::Vulkan
+        );
+
+        let (_, binary) = installer.record(LlamaBackend::Vulkan).unwrap();
+        let working_probe = "#!/bin/sh\nif [ \"$1\" = \"--list-devices\" ]; then\n  printf 'Available devices:\\n  Vulkan0: AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)\\n'\nelse\n  echo 'version: test'\nfi\n";
+        std::fs::write(&binary, working_probe.as_bytes()).unwrap();
+        wait_until_runnable(&binary);
+
+        manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap();
+        assert_eq!(manager.usable_backend().as_deref(), Some("Vulkan"));
+        assert!(!manager.update_pending());
+        assert!(!manager.remove_other_builds());
+        assert!(!older.exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn missing_vulkan_library_does_not_persist_cpu_when_cpu_install_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+        let root = installer.root();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("backend.json"),
+            br#"{"build":"b12110","backend":"vulkan","device":"AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)"}"#,
+        )
+        .unwrap();
+
+        let downloads = root.join(".downloads");
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        let missing_vk = "#!/bin/sh\necho \"$0: error while loading shared libraries: libvulkan.so.1: cannot open shared object file: No such file or directory\" >&2\nexit 127\n";
+        seed_archive(
+            &downloads,
+            vulkan,
+            &[(SERVER_BINARY, missing_vk.as_bytes())],
+        );
+        let cpu = asset(LlamaBackend::Cpu).unwrap();
+        seed_archive(&downloads, cpu, &[("unrelated-file", b"broken")]);
+
+        let err = manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap_err();
+        assert!(format!("{err:#}").contains(SERVER_BINARY), "{err:#}");
+        assert_eq!(installer.saved_choice(), None);
+        assert_eq!(
+            installer.remembered_choice().unwrap().backend,
+            LlamaBackend::Vulkan
+        );
     }
 }

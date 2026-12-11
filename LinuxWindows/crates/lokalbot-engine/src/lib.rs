@@ -612,6 +612,7 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                 let dictation_learning = settings.learns_from_dictation();
                 let dictation_learning_changed =
                     before.learns_from_dictation() != dictation_learning;
+                let backend_changed = before.llama_backend.trim() != settings.llama_backend.trim();
                 shared
                     .runtime
                     .set_backend_preference(&settings.llama_backend);
@@ -621,6 +622,9 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                 lokalbot_ai::download_source::set_source(settings.model_download_source);
                 lokalbot_ai::catalog::set_custom(&settings.custom_built_in_models);
                 *shared.settings.write() = *settings;
+                if backend_changed {
+                    models.finish_runtime_update();
+                }
                 file_search.settings_changed(&shared.settings());
                 screen_vectors.conditions_changed();
                 model_checks.settings_changed();
