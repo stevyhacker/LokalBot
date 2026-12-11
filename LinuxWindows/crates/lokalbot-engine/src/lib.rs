@@ -198,7 +198,17 @@ impl Shared {
         let client = lokalbot_ai::think::ThinkClient::new(&self.runtime, settings)?;
         Ok(match settings.summarizer_backend {
             lokalbot_core::settings::SummarizerBackend::OpenAICompatible => {
-                client.with_api_key(secrets::openai_api_key())
+                let key = match secrets::openai_api_key() {
+                    Ok(key) => key,
+                    Err(err)
+                        if lokalbot_core::access::is_loopback_url(&settings.openai_base_url) =>
+                    {
+                        log::warn!("think: {err:#}");
+                        None
+                    }
+                    Err(err) => return Err(err),
+                };
+                client.with_api_key(key)
             }
             _ => client,
         })

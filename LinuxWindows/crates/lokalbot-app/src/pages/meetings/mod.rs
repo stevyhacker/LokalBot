@@ -198,10 +198,25 @@ impl MeetingsPage {
                 .placeholder(crate::i18n::placeholder("Meeting notes", window, cx))
         });
 
+        let (meters, live_preview) = {
+            let state = data.read(cx);
+            (state.recording_meters.clone(), state.live_preview.clone())
+        };
         let mut subscriptions = vec![
             cx.observe_in(&data, window, |this, _, window, cx| {
                 this.on_data_changed(window, cx);
                 cx.notify();
+            }),
+            cx.observe(&meters, |this, _, cx| {
+                let data = this.data.read(cx);
+                if data.recording.is_active() && data.section == crate::state::Section::Meetings {
+                    cx.notify();
+                }
+            }),
+            cx.observe(&live_preview, |this, _, cx| {
+                if this.data.read(cx).section == crate::state::Section::Meetings {
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {

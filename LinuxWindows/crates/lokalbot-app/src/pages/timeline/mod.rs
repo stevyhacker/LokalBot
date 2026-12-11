@@ -870,8 +870,7 @@ impl TimelinePage {
 
 fn set_day_memory_paused(data: &Entity<AppData>, paused: bool, cx: &mut App) {
     data.update(cx, |data, cx| {
-        data.day_memory_paused = paused;
-        cx.notify();
+        data.set_day_memory_paused(paused, cx);
         data.request(AppEvent::SetDayMemoryPaused(paused), cx)
     });
 }

@@ -468,7 +468,17 @@ pub fn review_once(
         let client = lokalbot_ai::think::ThinkClient::new(&runtime, settings)?;
         let think = match settings.summarizer_backend {
             lokalbot_core::settings::SummarizerBackend::OpenAICompatible => {
-                client.with_api_key(crate::secrets::openai_api_key())
+                let key = match crate::secrets::openai_api_key() {
+                    Ok(key) => key,
+                    Err(err)
+                        if lokalbot_core::access::is_loopback_url(&settings.openai_base_url) =>
+                    {
+                        log::warn!("dreaming: {err:#}");
+                        None
+                    }
+                    Err(err) => return Err(err),
+                };
+                client.with_api_key(key)
             }
             _ => client,
         };

@@ -156,7 +156,7 @@ pub fn commands(data: &AppData, in_workspace: bool, cx: &App) -> Vec<PaletteComm
     use CommandAction as A;
     use Placement::{Background, Workspace};
     let recording = data.recording.is_active();
-    let dictation = dictation_title(&data.dictation);
+    let dictation = dictation_title(&data.dictation_live.read(cx).hud);
     let open_actions = data
         .open_action_count
         .filter(|count| *count > 0)

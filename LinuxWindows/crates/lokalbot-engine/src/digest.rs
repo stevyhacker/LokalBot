@@ -46,7 +46,7 @@ impl DigestScheduler {
         let models = scheduler.models.clone();
         let running = scheduler.running.clone();
         let stop = scheduler.stop.clone();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("lokalbot-digest".into())
             .spawn(move || {
                 let last_failure: Mutex<Option<Instant>> = Mutex::new(None);
@@ -136,8 +136,10 @@ impl DigestScheduler {
                         *last_failure.lock() = Some(Instant::now());
                     }
                 }
-            })
-            .expect("spawning the digest thread");
+            });
+        if let Err(err) = spawned {
+            log::error!("could not start the digest thread: {err}");
+        }
         scheduler
     }
 

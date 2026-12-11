@@ -24,7 +24,7 @@ use uuid::Uuid;
 use super::{ControlHost, permissions, save_secret, secret_is_set};
 use crate::pages::settings::catalog;
 use crate::pages::settings::models::{Preset, model_bytes};
-use crate::state::{AppData, AppEvent, DictationHud, ProcessingStage, SettingsCategory};
+use crate::state::{AppData, AppEvent, DictationPhase, ProcessingStage, SettingsCategory};
 
 fn find_meeting(
     data: &AppData,
@@ -463,17 +463,25 @@ impl ControlHost {
 
     fn secret_list(&mut self, reply: Reply, cx: &mut Context<Self>) {
         cx.background_spawn(async move {
-            let entries: Vec<Value> = AppSecret::ALL
-                .iter()
-                .map(|secret| {
-                    json!({
-                        "name": secret.raw_value(),
-                        "title": secret.title(),
-                        "summary": secret.summary(),
-                        "isSet": secret_is_set(*secret),
-                    })
-                })
-                .collect();
+            let mut entries = Vec::with_capacity(AppSecret::ALL.len());
+            for secret in AppSecret::ALL {
+                let is_set = match secret_is_set(secret) {
+                    Ok(set) => set,
+                    Err(err) => {
+                        reply(Response::failure(ControlError::other(
+                            "credential_store",
+                            format!("{err:#}"),
+                        )));
+                        return;
+                    }
+                };
+                entries.push(json!({
+                    "name": secret.raw_value(),
+                    "title": secret.title(),
+                    "summary": secret.summary(),
+                    "isSet": is_set,
+                }));
+            }
             reply(Response::success(json!(entries)));
         })
         .detach();
@@ -497,9 +505,19 @@ impl ControlHost {
             )));
         };
         cx.spawn(async move |this, cx| {
-            let saved = cx
+            let saved = match cx
                 .background_spawn(async move { secret_is_set(secret) })
-                .await;
+                .await
+            {
+                Ok(saved) => saved,
+                Err(err) => {
+                    reply(Response::failure(ControlError::other(
+                        "credential_store",
+                        format!("{err:#}"),
+                    )));
+                    return;
+                }
+            };
             let response = this
                 .update(cx, |host, cx| {
                     let hint = AppSecret::hint(&value);
@@ -802,8 +820,8 @@ impl ControlHost {
     fn restart(&mut self, cx: &mut Context<Self>) -> Result<Value, ControlError> {
         let data = self.data.read(cx);
         let dictating = matches!(
-            data.dictation,
-            DictationHud::Starting | DictationHud::Listening { .. }
+            data.dictation_phase,
+            DictationPhase::Starting | DictationPhase::Listening
         );
         if data.recording.is_active() || dictating {
             return Err(ControlError::other(

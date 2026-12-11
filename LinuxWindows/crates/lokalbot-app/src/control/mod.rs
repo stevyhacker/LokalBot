@@ -581,13 +581,13 @@ pub(crate) fn save_secret(secret: AppSecret, value: &str) -> anyhow::Result<()> 
     }
 }
 
-pub(crate) fn secret_is_set(secret: AppSecret) -> bool {
-    match secret {
-        AppSecret::OpenAICompatible => lokalbot_engine::secrets::openai_api_key(),
-        AppSecret::RemoteTranscription => lokalbot_engine::secrets::remote_transcription_api_key(),
-        AppSecret::AutocompleteServer => lokalbot_engine::secrets::autocomplete_server_api_key(),
-    }
-    .is_some()
+pub(crate) fn secret_is_set(secret: AppSecret) -> anyhow::Result<bool> {
+    let value = match secret {
+        AppSecret::OpenAICompatible => lokalbot_engine::secrets::openai_api_key()?,
+        AppSecret::RemoteTranscription => lokalbot_engine::secrets::remote_transcription_api_key()?,
+        AppSecret::AutocompleteServer => lokalbot_engine::secrets::autocomplete_server_api_key()?,
+    };
+    Ok(value.is_some())
 }
 
 fn retention_target(items: &[PlanItem], settings: &Settings) -> Option<(u32, bool)> {

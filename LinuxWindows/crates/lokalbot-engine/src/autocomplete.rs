@@ -370,9 +370,23 @@ impl Host for EngineHost {
     }
 
     fn run(&self, job: &JobKind, settings: &Settings, cancel: &AtomicBool) -> Outcome {
+        let read_think = || match crate::secrets::openai_api_key() {
+            Ok(key) => key,
+            Err(err) => {
+                log::warn!("autocomplete: {err:#}");
+                None
+            }
+        };
+        let read_server = || match crate::secrets::autocomplete_server_api_key() {
+            Ok(key) => key,
+            Err(err) => {
+                log::warn!("autocomplete: {err:#}");
+                None
+            }
+        };
         let keys = server::Keys {
-            think: &crate::secrets::openai_api_key,
-            server: &crate::secrets::autocomplete_server_api_key,
+            think: &read_think,
+            server: &read_server,
         };
         match server::route(settings, Some(&keys)) {
             Route::OnDevice => {}
