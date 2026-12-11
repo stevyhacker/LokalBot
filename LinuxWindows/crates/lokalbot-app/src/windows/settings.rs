@@ -5,7 +5,7 @@ use gpui_kit::{
 };
 
 use crate::pages::settings::SettingsPage;
-use crate::state::{AppData, AppEvent};
+use crate::state::{AppData, AppEvent, Toast};
 use crate::theme::{LbThemeExt as _, UiFont as _};
 
 const WIDTH: f32 = 1020.;
@@ -88,6 +88,7 @@ pub fn if_open(cx: &mut App, action: impl FnOnce(&mut Window, &mut App)) {
 pub struct SettingsWindow {
     data: Entity<AppData>,
     page: Entity<SettingsPage>,
+    last_toast: Option<Toast>,
 }
 
 impl SettingsWindow {
@@ -102,10 +103,19 @@ impl SettingsWindow {
             });
         })
         .detach();
-        cx.observe(&data, |_, _, cx| cx.notify()).detach();
+        let last_toast = data.read(cx).toast.clone();
+        cx.observe(&data, |this, data, cx| {
+            let toast = data.read(cx).toast.clone();
+            if this.last_toast != toast {
+                this.last_toast = toast;
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             page: cx.new(|cx| SettingsPage::new(window, cx)),
             data,
+            last_toast,
         }
     }
 }

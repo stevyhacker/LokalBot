@@ -177,8 +177,10 @@ impl AskPage {
                 ))
         });
         let date_picker = cx.new(|cx| CalendarState::new(window, cx));
+        let ask_stream = data.read(cx).ask_stream.clone();
         let subscriptions = vec![
             cx.observe_in(&data, window, Self::on_data_changed),
+            cx.observe(&ask_stream, Self::on_ask_stream_changed),
             cx.subscribe_in(
                 &date_picker,
                 window,
@@ -282,15 +284,9 @@ impl AskPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (revision, section, stream_len, stream_here) = {
+        let (revision, section) = {
             let data = data.read(cx);
-            let stream = data.ask_stream.as_ref();
-            (
-                data.revision,
-                data.section,
-                stream.map(|s| s.text.len() + s.activity.len()).unwrap_or(0),
-                stream.is_some_and(|s| Some(s.conversation_id) == self.selected),
-            )
+            (data.revision, data.section)
         };
         if self.loaded_revision != Some(revision) {
             self.reload_conversations(cx);
@@ -302,6 +298,22 @@ impl AskPage {
             }
         }
         self.last_section = section;
+        cx.notify();
+    }
+
+    fn on_ask_stream_changed(
+        &mut self,
+        stream: Entity<crate::state::AskStreamState>,
+        cx: &mut Context<Self>,
+    ) {
+        let (stream_len, stream_here) = {
+            let state = stream.read(cx);
+            let stream = state.stream.as_ref();
+            (
+                stream.map(|s| s.text.len() + s.activity.len()).unwrap_or(0),
+                stream.is_some_and(|s| Some(s.conversation_id) == self.selected),
+            )
+        };
         if stream_here && stream_len != self.last_stream_len && self.follow_stream {
             self.transcript_scroll.scroll_to_bottom();
         }
@@ -366,6 +378,8 @@ impl AskPage {
             data.attached_asks.remove(&id);
             if data
                 .ask_stream
+                .read(cx)
+                .stream
                 .as_ref()
                 .is_some_and(|s| s.conversation_id == id)
             {
@@ -560,6 +574,8 @@ impl AskPage {
             .data
             .read(cx)
             .ask_stream
+            .read(cx)
+            .stream
             .as_ref()
             .is_some_and(|s| Some(s.conversation_id) == self.selected);
         AskPhase::new(&self.query, has_messages || streaming_here)
@@ -569,6 +585,8 @@ impl AskPage {
         self.data
             .read(cx)
             .ask_stream
+            .read(cx)
+            .stream
             .as_ref()
             .is_some_and(|s| s.error.is_none())
     }

@@ -27,15 +27,14 @@ impl MeetingsPage {
             meeting,
             started,
             has_system_audio,
-            mic_level,
-            system_level,
         } = &data.recording
         else {
             return div().into_any_element();
         };
         let meeting = meeting.clone();
         let elapsed = started.elapsed().as_secs_f64();
-        let (has_system, mic, system) = (*has_system_audio, *mic_level, *system_level);
+        let meters = data.recording_meters.read(cx);
+        let (has_system, mic, system) = (*has_system_audio, meters.mic_level, meters.system_level);
         let phase = (elapsed * 4.).floor() as usize;
 
         let pill = ui::status_surface(lb.recording, cx)
@@ -184,7 +183,7 @@ impl MeetingsPage {
 
     fn render_live_transcript(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let lb = cx.lb().clone();
-        let preview = self.data.read(cx).live_preview.clone();
+        let preview = self.data.read(cx).live_preview.read(cx).clone();
         if preview.lines.len() != self.live_seen_lines {
             if preview.lines.len() > self.live_seen_lines && self.live_follow {
                 self.live_scroll.scroll_to_bottom();

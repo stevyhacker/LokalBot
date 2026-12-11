@@ -105,7 +105,11 @@ impl QuickRecallAnswer {
         cx: &mut Context<Self>,
     ) -> Self {
         let data = AppData::global(cx);
-        let subscriptions = vec![cx.observe(&data, |this, _, cx| this.on_data_changed(cx))];
+        let ask_stream = data.read(cx).ask_stream.clone();
+        let subscriptions = vec![
+            cx.observe(&data, |this, _, cx| this.on_data_changed(cx)),
+            cx.observe(&ask_stream, |this, _, cx| this.on_stream_changed(cx)),
+        ];
         let mut view = Self {
             data,
             conversation_id,
@@ -133,20 +137,23 @@ impl QuickRecallAnswer {
     }
 
     fn on_data_changed(&mut self, cx: &mut Context<Self>) {
-        let (revision, stream_len) = {
-            let data = self.data.read(cx);
-            let stream = data
-                .ask_stream
-                .as_ref()
-                .filter(|stream| stream.conversation_id == self.conversation_id);
-            (
-                data.revision,
-                stream.map_or(0, |s| s.text.len() + s.activity.len()),
-            )
-        };
+        let revision = self.data.read(cx).revision;
         if self.loaded_revision != Some(revision) {
             self.reload(cx);
         }
+        cx.notify();
+    }
+
+    fn on_stream_changed(&mut self, cx: &mut Context<Self>) {
+        let stream_len = self
+            .data
+            .read(cx)
+            .ask_stream
+            .read(cx)
+            .stream
+            .as_ref()
+            .filter(|stream| stream.conversation_id == self.conversation_id)
+            .map_or(0, |s| s.text.len() + s.activity.len());
         if stream_len != self.last_stream_len {
             self.scroll.scroll_to_bottom();
         }
@@ -209,6 +216,8 @@ impl QuickRecallAnswer {
             .data
             .read(cx)
             .ask_stream
+            .read(cx)
+            .stream
             .as_ref()
             .is_some_and(|s| s.conversation_id == self.conversation_id)
         {
@@ -249,8 +258,9 @@ impl QuickRecallAnswer {
 
     fn turns(&self, cx: &App) -> Vec<Turn> {
         let data = self.data.read(cx);
-        let stream = data
-            .ask_stream
+        let stream_state = data.ask_stream.read(cx);
+        let stream = stream_state
+            .stream
             .as_ref()
             .filter(|s| s.conversation_id == self.conversation_id);
         let messages = self

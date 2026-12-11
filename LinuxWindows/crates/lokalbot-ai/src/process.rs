@@ -30,17 +30,73 @@ mod linux {
     use std::io;
     use std::os::unix::process::CommandExt as _;
     use std::process::{Child, Command};
-    use std::sync::OnceLock;
     use std::sync::mpsc;
 
     use parking_lot::Mutex;
 
-    struct Job {
+    pub(super) struct Job {
         command: Command,
         reply: mpsc::Sender<io::Result<Child>>,
     }
 
-    static SPAWNER: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+    pub(super) struct Spawner {
+        sender: Mutex<Option<mpsc::Sender<Job>>>,
+    }
+
+    impl Spawner {
+        pub(super) const fn new() -> Self {
+            Self {
+                sender: Mutex::new(None),
+            }
+        }
+
+        pub(super) fn dispatch<F>(&self, command: Command, mut start: F) -> io::Result<Child>
+        where
+            F: FnMut(mpsc::Receiver<Job>) -> io::Result<()>,
+        {
+            let (reply, result) = mpsc::channel();
+            let job = Job { command, reply };
+            let mut slot = self.sender.lock();
+            let unsent = if let Some(tx) = slot.as_ref() {
+                match tx.send(job) {
+                    Ok(()) => None,
+                    Err(mpsc::SendError(job)) => {
+                        *slot = None;
+                        Some(job)
+                    }
+                }
+            } else {
+                Some(job)
+            };
+            if let Some(job) = unsent {
+                let (tx, rx) = mpsc::channel::<Job>();
+                if let Err(err) = start(rx) {
+                    log::error!("could not start the helper spawner thread: {err}");
+                    return Err(err);
+                }
+                tx.send(job)
+                    .map_err(|_| io::Error::other("the helper spawner thread is gone"))?;
+                *slot = Some(tx);
+            }
+            drop(slot);
+            result
+                .recv()
+                .map_err(|_| io::Error::other("the helper spawner thread is gone"))?
+        }
+    }
+
+    pub(super) fn start_worker(rx: mpsc::Receiver<Job>) -> io::Result<()> {
+        std::thread::Builder::new()
+            .name("lokalbot-helper-spawner".into())
+            .spawn(move || {
+                for mut job in rx {
+                    let _ = job.reply.send(job.command.spawn());
+                }
+            })?;
+        Ok(())
+    }
+
+    static SPAWNER: Spawner = Spawner::new();
 
     pub fn spawn(mut command: Command) -> io::Result<Child> {
         let parent = std::process::id() as libc::pid_t;
@@ -62,28 +118,7 @@ mod linux {
                 Ok(())
             });
         }
-        let sender = SPAWNER.get_or_init(|| {
-            let (tx, rx) = mpsc::channel::<Job>();
-            let spawned = std::thread::Builder::new()
-                .name("lokalbot-helper-spawner".into())
-                .spawn(move || {
-                    for mut job in rx {
-                        let _ = job.reply.send(job.command.spawn());
-                    }
-                });
-            if let Err(err) = spawned {
-                log::error!("could not start the helper spawner thread: {err}");
-            }
-            Mutex::new(tx)
-        });
-        let (reply, result) = mpsc::channel();
-        sender
-            .lock()
-            .send(Job { command, reply })
-            .map_err(|_| io::Error::other("the helper spawner thread is gone"))?;
-        result
-            .recv()
-            .map_err(|_| io::Error::other("the helper spawner thread is gone"))?
+        SPAWNER.dispatch(command, start_worker)
     }
 }
 
@@ -372,5 +407,45 @@ mod tests {
                 .status
                 .is_none()
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn spawner_recovers_after_initial_thread_spawn_failure() {
+        let spawner = linux::Spawner::new();
+        let mut attempts = 0usize;
+        let first = spawner.dispatch(Command::new("true"), |_| {
+            attempts += 1;
+            Err(io::Error::new(io::ErrorKind::WouldBlock, "temporary"))
+        });
+        assert!(first.is_err());
+        assert_eq!(attempts, 1);
+
+        let mut child = spawner
+            .dispatch(Command::new("true"), |rx| {
+                attempts += 1;
+                linux::start_worker(rx)
+            })
+            .unwrap();
+        assert_eq!(attempts, 2);
+        assert!(child.wait().unwrap().success());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn spawner_recovers_after_worker_exits() {
+        let spawner = linux::Spawner::new();
+        let first = spawner.dispatch(Command::new("true"), |rx| {
+            std::thread::spawn(move || {
+                drop(rx);
+            });
+            Ok(())
+        });
+        assert!(first.is_err());
+
+        let mut child = spawner
+            .dispatch(Command::new("true"), linux::start_worker)
+            .unwrap();
+        assert!(child.wait().unwrap().success());
     }
 }

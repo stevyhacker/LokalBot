@@ -280,7 +280,13 @@ impl SettingsPage {
         cx.spawn(async move |this, cx| {
             let saved = cx
                 .background_spawn(async {
-                    lokalbot_engine::secrets::autocomplete_server_api_key().is_some()
+                    match lokalbot_engine::secrets::autocomplete_server_api_key() {
+                        Ok(key) => key.is_some(),
+                        Err(err) => {
+                            log::warn!("autocomplete server key status: {err:#}");
+                            false
+                        }
+                    }
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {

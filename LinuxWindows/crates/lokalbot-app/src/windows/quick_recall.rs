@@ -174,23 +174,28 @@ impl QuickRecall {
                     _ => {}
                 },
             ),
-            cx.observe_in(&data, window, |this, data, window, cx| {
-                let streaming = data
-                    .read(cx)
-                    .ask_stream
-                    .as_ref()
-                    .filter(|stream| stream.error.is_none())
-                    .map(|s| s.conversation_id);
-                if let Some(id) = streaming
-                    && this
-                        .answer
+            cx.observe(&data, |_, _, cx| cx.notify()),
+            cx.observe_in(
+                &data.read(cx).ask_stream.clone(),
+                window,
+                |this, stream, window, cx| {
+                    let streaming = stream
+                        .read(cx)
+                        .stream
                         .as_ref()
-                        .is_some_and(|answer| answer.read(cx).conversation_id() != id)
-                {
-                    this.show_answer(id, None, window, cx);
-                }
-                cx.notify();
-            }),
+                        .filter(|stream| stream.error.is_none())
+                        .map(|s| s.conversation_id);
+                    if let Some(id) = streaming
+                        && this
+                            .answer
+                            .as_ref()
+                            .is_some_and(|answer| answer.read(cx).conversation_id() != id)
+                    {
+                        this.show_answer(id, None, window, cx);
+                    }
+                    cx.notify();
+                },
+            ),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.was_active = true;
@@ -202,6 +207,8 @@ impl QuickRecall {
         let responding = data
             .read(cx)
             .ask_stream
+            .read(cx)
+            .stream
             .as_ref()
             .filter(|stream| stream.error.is_none())
             .map(|stream| stream.conversation_id);
@@ -550,6 +557,8 @@ impl QuickRecall {
         self.data
             .read(cx)
             .ask_stream
+            .read(cx)
+            .stream
             .as_ref()
             .is_some_and(|stream| stream.error.is_none())
     }
@@ -564,6 +573,8 @@ impl QuickRecall {
                 .data
                 .read(cx)
                 .ask_stream
+                .read(cx)
+                .stream
                 .as_ref()
                 .map(|s| s.conversation_id);
             if let (None, Some(id)) = (&self.answer, streaming) {
@@ -659,7 +670,8 @@ impl QuickRecall {
         };
         self.data.update(cx, |data, cx| {
             data.ask_open_conversation = Some(id);
-            data.navigate(Section::Ask, cx)
+            data.navigate(Section::Ask, cx);
+            cx.notify();
         });
         super::activate_main(cx);
         self.close(window, cx);

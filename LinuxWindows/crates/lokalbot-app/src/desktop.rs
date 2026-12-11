@@ -15,7 +15,7 @@ use lokalbot_platform::tray::{
 };
 use lokalbot_platform::{IpcCommand, IpcServer};
 
-use crate::state::{AppData, AppEvent, DictationHud, MeetingTab, SettingsCategory};
+use crate::state::{AppData, AppEvent, DictationPhase, MeetingTab, SettingsCategory};
 
 const DICTATION_ID: &str = "dictation";
 const QUICK_RECALL_ID: &str = "quick-recall";
@@ -149,12 +149,17 @@ pub fn start(data: &Entity<AppData>, root: &Path, cx: &mut App) {
             Some(icon) => match Tray::new(
                 icon,
                 "LokalBot",
-                tray::standard_items(&crate::tray_status::menu_state(
-                    data.read(cx),
-                    chrono::Utc::now(),
-                    tray_update(cx),
-                    0,
-                )),
+                tray::standard_items(&{
+                    let state = data.read(cx);
+                    crate::tray_status::menu_state(
+                        state,
+                        state.recording_meters.read(cx),
+                        &state.dictation_live.read(cx).hud,
+                        chrono::Utc::now(),
+                        tray_update(cx),
+                        0,
+                    )
+                }),
                 if cfg!(windows) {
                     crate::tray_status::glyph_pixels()
                 } else {
@@ -274,12 +279,17 @@ fn refresh_tray(data: &Entity<AppData>, opening: bool, cx: &mut App) {
     };
     let approvals =
         crate::control::global(cx).map_or(0, |host| host.read(cx).approvals.pending.len());
-    let state = crate::tray_status::menu_state(
-        data.read(cx),
-        chrono::Utc::now(),
-        tray_update(cx),
-        approvals,
-    );
+    let state = {
+        let data = data.read(cx);
+        crate::tray_status::menu_state(
+            data,
+            data.recording_meters.read(cx),
+            &data.dictation_live.read(cx).hud,
+            chrono::Utc::now(),
+            tray_update(cx),
+            approvals,
+        )
+    };
     let mut last = desktop.tray_state.lock();
     if !opening && last.as_ref() == Some(&state) {
         return;
@@ -430,7 +440,7 @@ fn shortcuts_applied(data: &Entity<AppData>, outcomes: Vec<ShortcutOutcome>, cx:
         }
     }
     data.update(cx, |data, cx| {
-        data.dictation_shortcut_inactive = dictation_inactive;
+        data.set_dictation_shortcut_inactive(dictation_inactive, cx);
         for message in said {
             data.show_error(message, cx);
         }
@@ -460,6 +470,7 @@ fn shortcuts_applied(data: &Entity<AppData>, outcomes: Vec<ShortcutOutcome>, cx:
                 ),
             }
         }
+        data.mark_settings_ui_changed();
         cx.notify();
     });
 }
@@ -470,8 +481,8 @@ pub fn sync_dictation_cancel_keys(cx: &mut App) {
     let data = data.read(cx);
     let wanted = !lokalbot_platform::session::is_wayland()
         && matches!(
-            data.dictation,
-            DictationHud::Starting | DictationHud::Listening { .. }
+            data.dictation_phase,
+            DictationPhase::Starting | DictationPhase::Listening
         );
     if desktop.dictation_cancel_keys.swap(wanted, Ordering::SeqCst) == wanted {
         return;
@@ -557,8 +568,7 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
             item_ids::PAUSE_DAY_MEMORY | item_ids::RESUME_DAY_MEMORY => {
                 let paused = id == item_ids::PAUSE_DAY_MEMORY;
                 data.update(cx, |data, cx| {
-                    data.day_memory_paused = paused;
-                    cx.notify();
+                    data.set_day_memory_paused(paused, cx);
                 });
                 crate::bridge::send(Command::SetDayMemoryPaused(paused), cx);
             }
@@ -666,7 +676,9 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
         }),
         DesktopEvent::ShortcutsApplied(outcomes) => shortcuts_applied(data, outcomes, cx),
         DesktopEvent::ShortcutsUnavailable => data.update(cx, |data, cx| {
-            data.dictation_shortcut_inactive = data.settings.dictation_enabled;
+            let inactive = data.settings.dictation_enabled;
+            data.set_dictation_shortcut_inactive(inactive, cx);
+            data.mark_settings_ui_changed();
             cx.notify();
         }),
         #[cfg(target_os = "linux")]

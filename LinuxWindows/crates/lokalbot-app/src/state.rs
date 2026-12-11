@@ -1,9 +1,12 @@
 use std::collections::HashMap;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, SharedString};
 use lokalbot_core::{ActionStatus, Library, Meeting, Settings};
+use parking_lot::{Condvar, Mutex};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -152,9 +155,14 @@ pub enum RecordingState {
         meeting: Meeting,
         started: Instant,
         has_system_audio: bool,
-        mic_level: f32,
-        system_level: f32,
     },
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RecordingMeters {
+    pub mic_level: f32,
+    pub system_level: f32,
+    pub elapsed_secs: u64,
 }
 
 impl RecordingState {
@@ -244,6 +252,9 @@ pub struct MeetingFocus {
 pub struct AppData {
     pub library: Library,
     pub settings: Settings,
+    pub settings_revision: u64,
+    pub settings_ui_revision: u64,
+    settings_writer: SettingsWriter,
     pub meetings: Vec<Meeting>,
     pub meetings_loaded: bool,
     reloads_started: u64,
@@ -271,6 +282,7 @@ pub struct AppData {
     pub person_focus: Option<String>,
     pub project_focus: Option<String>,
     pub recording: RecordingState,
+    pub recording_meters: Entity<RecordingMeters>,
     pub processing: HashMap<Uuid, ProcessingStage>,
     pub importing: Vec<SharedString>,
     pub background: Vec<BackgroundItem>,
@@ -281,7 +293,7 @@ pub struct AppData {
     pub privacy: PrivacyLine,
     pub open_action_count: Option<usize>,
     open_actions_counted: Option<u64>,
-    pub ask_stream: Option<AskStream>,
+    pub ask_stream: Entity<AskStreamState>,
     pub downloads: HashMap<String, DownloadProgress>,
     pub models: ModelStatus,
     pub digest_running: Option<chrono::NaiveDate>,
@@ -296,14 +308,14 @@ pub struct AppData {
     access_reading: bool,
     pub shortcut_recording: bool,
     pub dictation_shortcut_inactive: bool,
-    pub dictation: DictationHud,
-    pub dictation_transcript: lokalbot_ai::dictation_preview::LiveTranscript,
+    pub dictation_phase: DictationPhase,
+    pub dictation_live: Entity<DictationLive>,
     pub dictation_notice_serial: u64,
     pub selection_actions: lokalbot_engine::SelectionView,
     pub recording_statuses: Option<(SharedString, SharedString)>,
     pub last_audio_recovery: Option<DateTime<Utc>>,
     pub follow_up: Option<(Uuid, FollowUpWriting)>,
-    pub live_preview: lokalbot_engine::LivePreview,
+    pub live_preview: Entity<lokalbot_engine::LivePreview>,
     pub speech: lokalbot_engine::SpeechStatus,
     pub model_checks: lokalbot_engine::ModelCheckStatus,
     pub connection_check: lokalbot_engine::ConnectionCheck,
@@ -349,6 +361,185 @@ pub enum DictationHud {
         copied: bool,
     },
     Failed(SharedString),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DictationPhase {
+    #[default]
+    Idle,
+    Starting,
+    Listening,
+    Transcribing,
+    Preparing,
+    PreparationFailed,
+    Composing,
+    Notice,
+    Undelivered,
+    Failed,
+}
+
+impl DictationHud {
+    pub fn phase(&self) -> DictationPhase {
+        match self {
+            Self::Idle => DictationPhase::Idle,
+            Self::Starting => DictationPhase::Starting,
+            Self::Listening { .. } => DictationPhase::Listening,
+            Self::Transcribing => DictationPhase::Transcribing,
+            Self::Preparing(_) => DictationPhase::Preparing,
+            Self::PreparationFailed(_) => DictationPhase::PreparationFailed,
+            Self::Composing => DictationPhase::Composing,
+            Self::Notice(_) => DictationPhase::Notice,
+            Self::Undelivered { .. } => DictationPhase::Undelivered,
+            Self::Failed(_) => DictationPhase::Failed,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DictationLive {
+    pub hud: DictationHud,
+    pub transcript: lokalbot_ai::dictation_preview::LiveTranscript,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AskStreamState {
+    pub stream: Option<AskStream>,
+}
+
+struct SettingsSaveState {
+    pending: Option<Vec<u8>>,
+    last_written: Option<Vec<u8>>,
+    running: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct SettingsWriter {
+    path: PathBuf,
+    state: Arc<Mutex<SettingsSaveState>>,
+    idle: Arc<Condvar>,
+}
+
+struct RunningGuard<'a> {
+    state: &'a Mutex<SettingsSaveState>,
+    idle: &'a Condvar,
+    disarmed: bool,
+}
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
+        let mut state = self.state.lock();
+        state.running = false;
+        self.idle.notify_all();
+    }
+}
+
+impl SettingsWriter {
+    pub(crate) fn new(path: PathBuf, initial: Option<&Settings>) -> Self {
+        let last_written = initial.and_then(|settings| serde_json::to_vec_pretty(settings).ok());
+        Self {
+            path,
+            state: Arc::new(Mutex::new(SettingsSaveState {
+                pending: None,
+                last_written,
+                running: false,
+            })),
+            idle: Arc::new(Condvar::new()),
+        }
+    }
+
+    fn enqueue_bytes(&self, bytes: Vec<u8>) -> bool {
+        let mut state = self.state.lock();
+        if state.pending.as_ref() == Some(&bytes) {
+            return false;
+        }
+        if !state.running && state.pending.is_none() && state.last_written.as_ref() == Some(&bytes)
+        {
+            return false;
+        }
+        state.pending = Some(bytes);
+        if state.running {
+            return false;
+        }
+        state.running = true;
+        true
+    }
+
+    fn drain_with<F>(&self, mut write: F)
+    where
+        F: FnMut(&Path, &[u8]) -> std::io::Result<()>,
+    {
+        let mut guard = RunningGuard {
+            state: &self.state,
+            idle: &self.idle,
+            disarmed: false,
+        };
+        loop {
+            let next = {
+                let mut state = self.state.lock();
+                match state.pending.take() {
+                    Some(bytes) if state.last_written.as_ref() == Some(&bytes) => continue,
+                    Some(bytes) => bytes,
+                    None => {
+                        state.running = false;
+                        guard.disarmed = true;
+                        self.idle.notify_all();
+                        return;
+                    }
+                }
+            };
+            match write(&self.path, &next) {
+                Ok(()) => {
+                    self.state.lock().last_written = Some(next);
+                }
+                Err(err) => {
+                    log::error!("saving settings failed: {err}");
+                }
+            }
+        }
+    }
+
+    pub(crate) fn save_sync(&self, settings: &Settings) {
+        let bytes = match serde_json::to_vec_pretty(settings) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                log::error!("encoding settings failed: {err}");
+                return;
+            }
+        };
+        if self.enqueue_bytes(bytes) {
+            self.drain_with(lokalbot_core::library::write_atomic);
+        }
+    }
+
+    pub(crate) fn schedule(&self, settings: &Settings, cx: &mut Context<AppData>) {
+        let bytes = match serde_json::to_vec_pretty(settings) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                log::error!("encoding settings failed: {err}");
+                return;
+            }
+        };
+        if self.enqueue_bytes(bytes) {
+            let writer = self.clone();
+            cx.background_spawn(async move {
+                writer.drain_with(lokalbot_core::library::write_atomic);
+            })
+            .detach();
+        }
+    }
+
+    pub(crate) fn flush(&self) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut state = self.state.lock();
+        while state.running || state.pending.is_some() {
+            if self.idle.wait_until(&mut state, deadline).timed_out() {
+                break;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -432,24 +623,34 @@ impl AppData {
         cx.global::<AppHandle>().0.clone()
     }
 
-    pub fn new(library: Library, mut settings: Settings) -> Self {
+    pub fn new(library: Library, mut settings: Settings, cx: &mut Context<Self>) -> Self {
         let normalized = settings.normalize_dreaming_boundary(chrono::Local::now().date_naive());
         let autocomplete = settings.cotyping_built_in_model_id.clone();
         let adopted = lokalbot_ai::catalog::adopt_default_autocomplete(&mut settings);
         if settings.cotyping_built_in_model_id != autocomplete {
             log::info!("autocomplete: the unused LFM2.5 default is now Gemma 4 E2B");
         }
-        if (normalized || adopted)
-            && let Err(err) = settings.save(&library.paths().settings_file())
-        {
-            log::error!("saving settings failed: {err}");
+        let settings_path = library.paths().settings_file();
+        let settings_writer = SettingsWriter::new(
+            settings_path.clone(),
+            (!(normalized || adopted) && settings_path.exists()).then_some(&settings),
+        );
+        if normalized || adopted {
+            settings_writer.save_sync(&settings);
         }
         let (inference_label, remote_hosts) = inference_presentation(&settings);
         let privacy = PrivacyLine::new(&settings);
         let settings_category = SettingsCategory::from_key(&settings.settings_page);
+        let recording_meters = cx.new(|_| RecordingMeters::default());
+        let ask_stream = cx.new(|_| AskStreamState::default());
+        let dictation_live = cx.new(|_| DictationLive::default());
+        let live_preview = cx.new(|_| lokalbot_engine::LivePreview::default());
         Self {
             library,
             settings,
+            settings_revision: 0,
+            settings_ui_revision: 0,
+            settings_writer,
             meetings: Vec::new(),
             meetings_loaded: false,
             reloads_started: 0,
@@ -470,6 +671,7 @@ impl AppData {
             person_focus: None,
             project_focus: None,
             recording: RecordingState::Idle,
+            recording_meters,
             processing: HashMap::new(),
             background: Vec::new(),
             toast: None,
@@ -479,7 +681,7 @@ impl AppData {
             privacy,
             open_action_count: None,
             open_actions_counted: None,
-            ask_stream: None,
+            ask_stream,
             downloads: HashMap::new(),
             models: ModelStatus::default(),
             digest_running: None,
@@ -492,14 +694,14 @@ impl AppData {
             last_dictation_details: None,
             recent_dictations: Vec::new(),
             dream: Default::default(),
-            dictation: DictationHud::Idle,
-            dictation_transcript: Default::default(),
+            dictation_phase: DictationPhase::Idle,
+            dictation_live,
             dictation_notice_serial: 0,
             selection_actions: Default::default(),
             recording_statuses: None,
             last_audio_recovery: None,
             follow_up: None,
-            live_preview: Default::default(),
+            live_preview,
             audio_inputs: Vec::new(),
             access: Default::default(),
             access_read_at: None,
@@ -525,6 +727,46 @@ impl AppData {
         }
     }
 
+    pub fn mark_settings_ui_changed(&mut self) {
+        self.settings_ui_revision += 1;
+    }
+
+    pub fn flush_settings(&self) {
+        self.settings_writer.flush();
+    }
+
+    pub fn set_day_memory_paused(&mut self, paused: bool, cx: &mut Context<Self>) {
+        if self.day_memory_paused != paused {
+            self.day_memory_paused = paused;
+            self.settings_ui_revision += 1;
+            cx.notify();
+        }
+    }
+
+    pub fn set_dictation_shortcut_inactive(&mut self, inactive: bool, cx: &mut Context<Self>) {
+        if self.dictation_shortcut_inactive != inactive {
+            self.dictation_shortcut_inactive = inactive;
+            self.settings_ui_revision += 1;
+            cx.notify();
+        }
+    }
+
+    pub fn set_shortcut_recording(&mut self, recording: bool, cx: &mut Context<Self>) {
+        if self.shortcut_recording != recording {
+            self.shortcut_recording = recording;
+            self.settings_ui_revision += 1;
+            cx.notify();
+        }
+    }
+
+    pub fn set_pairing_prompt(&mut self, prompt: Option<u64>, cx: &mut Context<Self>) {
+        if self.pairing_prompt != prompt {
+            self.pairing_prompt = prompt;
+            self.settings_ui_revision += 1;
+            cx.notify();
+        }
+    }
+
     pub fn request(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         cx.emit(event);
     }
@@ -535,8 +777,12 @@ impl AppData {
                 .background_spawn(async { lokalbot_audio::input_devices() })
                 .await;
             this.update(cx, |this, cx| {
-                this.audio_inputs = microphone_names(&devices);
-                cx.notify();
+                let next = microphone_names(&devices);
+                if this.audio_inputs != next {
+                    this.audio_inputs = next;
+                    this.settings_ui_revision += 1;
+                    cx.notify();
+                }
             })
             .ok();
         })
@@ -557,6 +803,7 @@ impl AppData {
                 this.access_read_at = Some(std::time::Instant::now());
                 if this.access != probe {
                     this.access = probe;
+                    this.settings_ui_revision += 1;
                     cx.notify();
                 }
             })
@@ -583,6 +830,9 @@ impl AppData {
     }
 
     pub fn navigate(&mut self, section: Section, cx: &mut Context<Self>) {
+        if self.section == section && self.evidence_return.is_none() {
+            return;
+        }
         self.section = section;
         self.evidence_return = None;
         cx.notify();
@@ -685,7 +935,6 @@ impl AppData {
         self.refresh_access(cx);
         self.select_settings_category(category, cx);
         cx.defer(crate::windows::settings::open);
-        cx.notify();
     }
 
     pub fn select_settings_category(&mut self, category: SettingsCategory, cx: &mut Context<Self>) {
@@ -693,6 +942,7 @@ impl AppData {
             return;
         }
         self.settings_category = category;
+        self.settings_ui_revision += 1;
         self.remember_settings_page(cx);
         cx.notify();
     }
@@ -703,14 +953,9 @@ impl AppData {
             return;
         }
         self.settings.settings_page = key.to_string();
-        let path = self.library.paths().settings_file();
-        let settings = self.settings.clone();
-        cx.background_spawn(async move {
-            if let Err(err) = settings.save(&path) {
-                log::error!("saving settings failed: {err}");
-            }
-        })
-        .detach();
+        self.settings_revision += 1;
+        self.settings_ui_revision += 1;
+        self.settings_writer.schedule(&self.settings, cx);
     }
 
     pub fn settings_showing(&self, category: SettingsCategory) -> bool {
@@ -810,6 +1055,7 @@ impl AppData {
                 }
                 this.meetings_loaded = true;
                 this.revision += 1;
+                this.settings_ui_revision += 1;
                 cx.notify();
             });
         })
@@ -822,6 +1068,7 @@ impl AppData {
 
     pub fn mark_library_changed(&mut self, cx: &mut Context<Self>) {
         self.revision += 1;
+        self.settings_ui_revision += 1;
         cx.notify();
     }
 
@@ -1077,6 +1324,7 @@ impl AppData {
                     );
                 }
                 this.revision += 1;
+                this.settings_ui_revision += 1;
                 cx.notify();
             });
         })
@@ -1091,6 +1339,8 @@ impl AppData {
         if self.settings == before {
             return;
         }
+        self.settings_revision += 1;
+        self.settings_ui_revision += 1;
         if before.app_language != self.settings.app_language {
             crate::i18n::apply(&self.settings.app_language, cx);
         }
@@ -1099,14 +1349,12 @@ impl AppData {
         self.inference_label = label;
         self.remote_hosts = hosts;
         self.privacy = PrivacyLine::new(&self.settings);
-        let path = self.library.paths().settings_file();
-        let settings = self.settings.clone();
-        cx.background_spawn(async move {
-            if let Err(err) = settings.save(&path) {
-                log::error!("saving settings failed: {err}");
-            }
-        })
-        .detach();
+        self.settings_writer.schedule(&self.settings, cx);
+        if before.dictation_live_preview != self.settings.dictation_live_preview
+            || before.dictation_show_overlay != self.settings.dictation_show_overlay
+        {
+            cx.defer(crate::hud::sync);
+        }
         if before.app_theme != self.settings.app_theme
             || before.text_size != self.settings.text_size
         {
@@ -1133,24 +1381,31 @@ impl AppData {
     }
 
     pub fn show_message(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.toast = Some(Toast {
+        let next = Some(Toast {
             message: message.into(),
             is_error: false,
         });
-        cx.notify();
+        if self.toast != next {
+            self.toast = next;
+            cx.notify();
+        }
     }
 
     pub fn show_error(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.toast = Some(Toast {
+        let next = Some(Toast {
             message: message.into(),
             is_error: true,
         });
-        cx.notify();
+        if self.toast != next {
+            self.toast = next;
+            cx.notify();
+        }
     }
 
     pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
-        self.toast = None;
-        cx.notify();
+        if self.toast.take().is_some() {
+            cx.notify();
+        }
     }
 }
 
@@ -1510,5 +1765,185 @@ mod tests {
                 SharedString::from("Headset")
             ]
         );
+    }
+
+    #[test]
+    fn settings_writer_writes_only_when_settings_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let initial = Settings::default();
+        let writer = SettingsWriter::new(path.clone(), Some(&initial));
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let same_bytes = serde_json::to_vec_pretty(&initial).unwrap();
+        assert!(!writer.enqueue_bytes(same_bytes));
+
+        let mut changed = initial.clone();
+        changed.retention_days = 42;
+        let changed_bytes = serde_json::to_vec_pretty(&changed).unwrap();
+        assert!(writer.enqueue_bytes(changed_bytes.clone()));
+        let count = writes.clone();
+        writer.drain_with(|path, bytes| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            lokalbot_core::library::write_atomic(path, bytes)
+        });
+        assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        assert!(!writer.enqueue_bytes(changed_bytes));
+        assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn settings_writer_serializes_concurrent_saves_and_keeps_latest() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let writer = SettingsWriter::new(path.clone(), None);
+
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let total_writes = Arc::new(AtomicUsize::new(0));
+        let (first_started_tx, first_started_rx) = crossbeam_channel::bounded(1);
+        let (release_first_tx, release_first_rx) = crossbeam_channel::bounded(1);
+
+        let first = Settings {
+            retention_days: 10,
+            ..Default::default()
+        };
+        assert!(writer.enqueue_bytes(serde_json::to_vec_pretty(&first).unwrap()));
+
+        let worker_writer = writer.clone();
+        let worker_active = active.clone();
+        let worker_max = max_active.clone();
+        let worker_total = total_writes.clone();
+        let handle = std::thread::spawn(move || {
+            worker_writer.drain_with(|path, bytes| {
+                let current = worker_active.fetch_add(1, Ordering::SeqCst) + 1;
+                worker_max.fetch_max(current, Ordering::SeqCst);
+                let n = worker_total.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    let _ = first_started_tx.send(());
+                    let _ = release_first_rx.recv();
+                }
+                let result = lokalbot_core::library::write_atomic(path, bytes);
+                worker_active.fetch_sub(1, Ordering::SeqCst);
+                result
+            });
+        });
+
+        first_started_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+
+        for days in [20u32, 30, 40, 50] {
+            let next = Settings {
+                retention_days: days,
+                ..Default::default()
+            };
+            assert!(!writer.enqueue_bytes(serde_json::to_vec_pretty(&next).unwrap()));
+        }
+
+        release_first_tx.send(()).unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert_eq!(total_writes.load(Ordering::SeqCst), 2);
+        let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.retention_days, 50);
+    }
+
+    #[test]
+    fn settings_writer_retries_after_write_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let writer = SettingsWriter::new(path.clone(), None);
+
+        let settings = Settings {
+            retention_days: 77,
+            ..Default::default()
+        };
+        let bytes = serde_json::to_vec_pretty(&settings).unwrap();
+        assert!(writer.enqueue_bytes(bytes.clone()));
+        writer.drain_with(|_, _| Err(std::io::Error::other("disk busy")));
+
+        assert!(writer.enqueue_bytes(bytes));
+        writer.drain_with(lokalbot_core::library::write_atomic);
+        let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.retention_days, 77);
+    }
+
+    #[test]
+    fn settings_writer_persists_revert_while_write_is_in_flight() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+
+        let original = Settings {
+            retention_days: 15,
+            ..Default::default()
+        };
+        let original_bytes = serde_json::to_vec_pretty(&original).unwrap();
+        lokalbot_core::library::write_atomic(&path, &original_bytes).unwrap();
+        let writer = SettingsWriter::new(path.clone(), Some(&original));
+
+        let edited = Settings {
+            retention_days: 90,
+            ..Default::default()
+        };
+        let edited_bytes = serde_json::to_vec_pretty(&edited).unwrap();
+        assert!(writer.enqueue_bytes(edited_bytes));
+
+        let (started_tx, started_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        let worker_writer = writer.clone();
+        let handle = std::thread::spawn(move || {
+            let mut count = 0usize;
+            worker_writer.drain_with(|path, bytes| {
+                count += 1;
+                if count == 1 {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.recv();
+                }
+                lokalbot_core::library::write_atomic(path, bytes)
+            });
+            count
+        });
+
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!writer.enqueue_bytes(original_bytes));
+        release_tx.send(()).unwrap();
+
+        assert_eq!(handle.join().unwrap(), 2);
+        writer.flush();
+        let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.retention_days, 15);
+    }
+
+    #[test]
+    fn settings_writer_clean_exit_handoff_never_strands_pending_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let writer = SettingsWriter::new(path.clone(), None);
+
+        for day in 1..=25u32 {
+            let next = Settings {
+                retention_days: day,
+                ..Default::default()
+            };
+            if writer.enqueue_bytes(serde_json::to_vec_pretty(&next).unwrap()) {
+                let worker = writer.clone();
+                std::thread::spawn(move || {
+                    worker.drain_with(lokalbot_core::library::write_atomic);
+                });
+            }
+        }
+        writer.flush();
+        let state = writer.state.lock();
+        assert!(!state.running);
+        assert!(state.pending.is_none());
+        drop(state);
+
+        let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.retention_days, 25);
     }
 }

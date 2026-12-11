@@ -98,13 +98,16 @@ impl Calendar {
 
 pub(crate) fn start(shared: Arc<Shared>) -> CalendarThread {
     let (wake, woken) = bounded(4);
-    *shared.calendar.wake.lock() = Some(wake.clone());
     let stopped = Arc::new(AtomicBool::new(false));
     let flag = stopped.clone();
-    std::thread::Builder::new()
+    let thread_shared = shared.clone();
+    match std::thread::Builder::new()
         .name("lokalbot-calendar".into())
-        .spawn(move || run(shared, woken, flag))
-        .expect("spawning the calendar thread");
+        .spawn(move || run(thread_shared, woken, flag))
+    {
+        Ok(_) => *shared.calendar.wake.lock() = Some(wake.clone()),
+        Err(err) => log::error!("could not start the calendar thread: {err}"),
+    }
     CalendarThread { wake, stopped }
 }
 

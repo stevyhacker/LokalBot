@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use crate::i18n::h_flex;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Sizable as _, v_flex};
@@ -12,7 +10,7 @@ use gpui_kit::{
 };
 use lokalbot_engine::{Command, DictationCommand};
 
-use crate::state::{AppData, DictationHud};
+use crate::state::{AppData, DictationHud, DictationLive};
 use crate::theme::UiFont as _;
 use crate::theme::{LbThemeExt as _, Palette, ty};
 use crate::ui::{self, Ico};
@@ -31,7 +29,7 @@ pub fn sync(cx: &mut App) {
     let (state, live_panel, show_overlay) = {
         let data = data.read(cx);
         (
-            data.dictation.clone(),
+            data.dictation_live.read(cx).hud.clone(),
             data.settings.dictation_live_preview,
             data.settings.dictation_show_overlay,
         )
@@ -189,30 +187,38 @@ fn timer_label(elapsed: f64) -> String {
 
 struct Hud {
     data: Entity<AppData>,
-    _subscription: Subscription,
+    dictation: Entity<DictationLive>,
+    last_settings_revision: u64,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Hud {
     fn new(cx: &mut Context<Self>) -> Self {
         let data = AppData::global(cx);
-        let subscription = cx.observe(&data, |_, _, cx| cx.notify());
-        cx.spawn(async move |this, cx| {
-            loop {
-                smol::Timer::after(Duration::from_millis(80)).await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
-                    break;
+        let (dictation, last_settings_revision) = {
+            let state = data.read(cx);
+            (state.dictation_live.clone(), state.settings_revision)
+        };
+        let subscriptions = vec![
+            cx.observe(&dictation, |_, _, cx| cx.notify()),
+            cx.observe(&data, |this, data, cx| {
+                let revision = data.read(cx).settings_revision;
+                if revision != this.last_settings_revision {
+                    this.last_settings_revision = revision;
+                    cx.notify();
                 }
-            }
-        })
-        .detach();
+            }),
+        ];
         Self {
             data,
-            _subscription: subscription,
+            dictation,
+            last_settings_revision,
+            _subscriptions: subscriptions,
         }
     }
 
     fn transcript_panel(&self, state: &DictationHud, lb: &Palette, cx: &App) -> AnyElement {
-        let transcript = self.data.read(cx).dictation_transcript.clone();
+        let transcript = self.dictation.read(cx).transcript.clone();
         let (title, placeholder): (&str, &str) = match state {
             DictationHud::Transcribing => ("Finalizing", "Transcribing…"),
             DictationHud::Composing => ("Composing", "Composing…"),
@@ -496,10 +502,10 @@ fn transcript_text(
 impl Render for Hud {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lb = cx.lb().clone();
-        let (state, live_panel) = {
-            let data = self.data.read(cx);
-            (data.dictation.clone(), data.settings.dictation_live_preview)
-        };
+        let (state, live_panel) = (
+            self.dictation.read(cx).hud.clone(),
+            self.data.read(cx).settings.dictation_live_preview,
+        );
         if dimensions(&state, live_panel) == TRANSCRIPT {
             return self.transcript_panel(&state, &lb, cx);
         }

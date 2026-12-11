@@ -245,11 +245,11 @@ impl ModelSetup {
         self.poll(data, cx);
     }
 
-    pub fn poll(&mut self, data: &Entity<AppData>, cx: &mut App) {
+    pub fn poll(&mut self, data: &Entity<AppData>, cx: &mut App) -> bool {
         let Some(pending) = &self.pending else {
-            return;
+            return false;
         };
-        let (failed, cancelled, ready, latest) = {
+        let (failed, cancelled, ready) = {
             let state = data.read(cx);
             (
                 pending
@@ -264,27 +264,27 @@ impl ModelSetup {
                     .needs
                     .iter()
                     .all(|id| state.models.installed.contains(id)),
-                state.settings.clone(),
             )
         };
         if cancelled {
             self.pending = None;
-            return;
+            return true;
         }
         if let Some(error) = failed {
             let change = self.pending.take().map(|pending| pending.change);
             self.failure = Some(error);
             self.failed_change = change;
-            return;
+            return true;
         }
         if !ready {
-            return;
+            return false;
         }
+        let latest = data.read(cx).settings.clone();
         let Some(Pending {
             change, original, ..
         }) = self.pending.take()
         else {
-            return;
+            return false;
         };
         let refusal = if !change.previous.matches(&latest) {
             Some(lokalbot_i18n::tr("The model selection changed while preparing. Your newer selection was kept. Choose the model again to switch.").to_string())
@@ -299,13 +299,14 @@ impl ModelSetup {
         if let Some(reason) = refusal {
             self.failure = Some(reason.into());
             self.failed_change = Some(change);
-            return;
+            return true;
         }
         let patch = change.patch.clone();
         data.update(cx, |data, cx| {
             data.update_settings(move |settings| patch.apply(settings), cx)
         });
         self.completed = Some(change);
+        true
     }
 
     pub fn cancel(&mut self) {

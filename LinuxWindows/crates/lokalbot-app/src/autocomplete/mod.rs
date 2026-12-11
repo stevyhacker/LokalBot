@@ -31,7 +31,7 @@ use lokalbot_platform::autocomplete::{
     InlineGhost, InterceptedKey, KeyInterceptor, Rect, Support,
 };
 
-use crate::state::{AppData, DictationHud};
+use crate::state::{AppData, DictationPhase};
 
 pub const PRACTICE_FIELD_ID: u64 = u64::MAX;
 
@@ -503,8 +503,9 @@ impl Autocomplete {
             let enabled = settings.cotyping_enabled;
             let pause_in_low_power = settings.cotyping_pause_in_low_power_mode;
             let low_power = pause_in_low_power && lokalbot_platform::power::current().saving_power;
-            let paused =
-                data.dictation != DictationHud::Idle || data.recording.is_active() || low_power;
+            let paused = data.dictation_phase != DictationPhase::Idle
+                || data.recording.is_active()
+                || low_power;
             let policy = ReadPolicy::from_settings(settings, enabled && !paused);
             (
                 enabled,
@@ -684,7 +685,7 @@ impl Autocomplete {
             && lokalbot_platform::power::current().saving_power;
         let paused = {
             let data = self.data.read(cx);
-            data.dictation != DictationHud::Idle || data.recording.is_active() || low_power
+            data.dictation_phase != DictationPhase::Idle || data.recording.is_active() || low_power
         };
         if paused != self.paused {
             self.sync(cx);

@@ -27,8 +27,6 @@ impl TodayPage {
         let RecordingState::Recording {
             started,
             has_system_audio,
-            mic_level,
-            system_level,
             ..
         } = &data.recording
         else {
@@ -36,7 +34,8 @@ impl TodayPage {
         };
         let elapsed = started.elapsed().as_secs_f64();
         let has_system = *has_system_audio;
-        let (mic_level, system_level) = (*mic_level, *system_level);
+        let meters = data.recording_meters.read(cx);
+        let (mic_level, system_level) = (meters.mic_level, meters.system_level);
         let (mic_status, system_status): (SharedString, SharedString) =
             match data.recording_statuses.clone() {
                 Some((mic, system)) => (

@@ -44,10 +44,12 @@ impl DayMemory {
         let paused = memory.paused.clone();
         let stop = memory.stop.clone();
         let restart = memory.restart.clone();
-        std::thread::Builder::new()
+        if let Err(err) = std::thread::Builder::new()
             .name("lokalbot-day-memory".into())
             .spawn(move || run(shared, paused, stop, restart, detector, on_boundary))
-            .expect("spawning the day memory thread");
+        {
+            log::error!("could not start the day memory thread: {err}");
+        }
         memory
     }
 
