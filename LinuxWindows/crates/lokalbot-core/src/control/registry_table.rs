@@ -201,7 +201,7 @@ pub(super) fn table() -> Vec<SettingSpec> {
             "startConfirmationSeconds",
             Recording,
             "Audio confirmation before starting",
-            Number(Some((
+            Integer(Some((
                 crate::settings::MIN_START_CONFIRMATION_SECONDS,
                 crate::settings::MAX_START_CONFIRMATION_SECONDS,
             ))),

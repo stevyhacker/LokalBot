@@ -6,17 +6,12 @@ use crate::model::activity::ScreenContextMode;
 
 const DREAMING_FIRST_ELIGIBLE_KEY: &str = "dreamingFirstEligibleDayKey";
 
-pub const DEFAULT_START_CONFIRMATION_SECONDS: f64 = 12.0;
-pub const MIN_START_CONFIRMATION_SECONDS: f64 = 3.0;
-pub const MAX_START_CONFIRMATION_SECONDS: f64 = 30.0;
+pub const DEFAULT_START_CONFIRMATION_SECONDS: i64 = 12;
+pub const MIN_START_CONFIRMATION_SECONDS: i64 = 3;
+pub const MAX_START_CONFIRMATION_SECONDS: i64 = 30;
 
-pub fn normalize_start_confirmation_seconds(seconds: f64) -> f64 {
-    if !seconds.is_finite() {
-        return DEFAULT_START_CONFIRMATION_SECONDS;
-    }
-    seconds
-        .round()
-        .clamp(MIN_START_CONFIRMATION_SECONDS, MAX_START_CONFIRMATION_SECONDS)
+pub fn normalize_start_confirmation_seconds(seconds: i64) -> i64 {
+    seconds.clamp(MIN_START_CONFIRMATION_SECONDS, MAX_START_CONFIRMATION_SECONDS)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -38,7 +33,7 @@ pub struct Settings {
     pub detect_other_browser_calls: bool,
     #[serde(deserialize_with = "deserialize_call_apps")]
     pub additional_call_apps: Vec<AdditionalCallApp>,
-    pub start_confirmation_seconds: f64,
+    pub start_confirmation_seconds: i64,
     pub stop_debounce_seconds: f64,
     pub record_system_audio: bool,
     pub microphone_device: String,

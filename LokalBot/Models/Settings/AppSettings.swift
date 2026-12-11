@@ -561,7 +561,10 @@ struct AppSettings: Codable, Equatable {
 
     static let currentMeetingSettingsVersion: Int = 1
     static let defaultStartConfirmationSeconds: TimeInterval = 12
-    static let startConfirmationRange: ClosedRange<TimeInterval> = 3...30
+    static let startConfirmationSecondsRange = 3...30
+    static let startConfirmationRange = ClosedRange(uncheckedBounds: (
+        lower: TimeInterval(startConfirmationSecondsRange.lowerBound),
+        upper: TimeInterval(startConfirmationSecondsRange.upperBound)))
 
     static func normalizedStartConfirmationSeconds(_ seconds: TimeInterval) -> TimeInterval {
         guard seconds.isFinite else { return defaultStartConfirmationSeconds }

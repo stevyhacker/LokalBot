@@ -465,7 +465,7 @@ struct Core {
 impl Core {
     fn new(own_pid: u32) -> Self {
         Self {
-            start_confirmation: Duration::from_secs_f64(DEFAULT_START_CONFIRMATION_SECONDS),
+            start_confirmation: Duration::from_secs(DEFAULT_START_CONFIRMATION_SECONDS as u64),
             stop_debounce: DEFAULT_STOP_DEBOUNCE,
             own_pid,
             active: None,
@@ -865,9 +865,9 @@ impl MeetingDetector {
         }
     }
 
-    pub fn set_start_confirmation_seconds(&mut self, seconds: f64) {
+    pub fn set_start_confirmation_seconds(&mut self, seconds: i64) {
         self.core.start_confirmation =
-            Duration::from_secs_f64(normalize_start_confirmation_seconds(seconds));
+            Duration::from_secs(normalize_start_confirmation_seconds(seconds) as u64);
     }
 
     pub fn set_stop_debounce(&mut self, debounce: Duration) {
@@ -1660,7 +1660,7 @@ mod tests {
     fn teams_uses_the_configured_start_confirmation() {
         let start = Instant::now();
         let mut detector = MeetingDetector::with_source(Box::new(Fixed(Evidence::default())));
-        detector.set_start_confirmation_seconds(4.0);
+        detector.set_start_confirmation_seconds(4);
         let teams = evidence(&[stream(9, "ms-teams.exe")]);
 
         let events = run(&mut detector.core, start, 0, 20, &teams);

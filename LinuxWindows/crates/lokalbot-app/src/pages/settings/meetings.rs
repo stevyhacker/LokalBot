@@ -349,7 +349,7 @@ impl SettingsPage {
                         confirmation > MIN_START_CONFIRMATION_SECONDS,
                         confirmation < MAX_START_CONFIRMATION_SECONDS,
                         move |step, _, cx| {
-                            let next = normalize_start_confirmation_seconds(confirmation + f64::from(step));
+                            let next = normalize_start_confirmation_seconds(confirmation + i64::from(step));
                             confirmation_data.update(cx, |data, cx| data.update_settings(|s| s.start_confirmation_seconds = next, cx));
                         },
                         cx,
