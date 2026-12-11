@@ -354,6 +354,8 @@ final class TextEngineTests: XCTestCase {
         let support = ReasoningSupport.known(provider: .builtIn, model: modelID)
         XCTAssertEqual(support.defaultLevel, .off)
         XCTAssertEqual(ReasoningSupport.known(provider: .builtIn, model: "qwen3.5-4b-lokalbot-v5").defaultLevel, .off)
+        XCTAssertEqual(ReasoningSupport.known(provider: .builtIn, model: "qwen3.5-2b-lokalbot-v4").defaultLevel, .off)
+        XCTAssertEqual(ReasoningSupport.known(provider: .builtIn, model: "qwen3.5-2b-lokalbot-v5").defaultLevel, .off)
         XCTAssertEqual(support.automaticTitle, "Automatic (Off)")
 
         let automatic = OpenAICompatibleEngine(
@@ -460,7 +462,7 @@ final class TextEngineTests: XCTestCase {
         for model in ["qwen3.5-4b", "qwen4-35b-a3b", "qwen3.6-35b-a3b", "qwen3.6-27b", "lfm2.5-2.6b", "inkling-2-mini"] {
             XCTAssertEqual(builtInDefault(model), .high, model)
         }
-        for model in ["qwen3.5-0.8b", "qwen3.5-2b", "qwen3.5-4b-lokalbot-v4", "gemma4-e4b", "gemma4-e4b-q5-xl", "gemma4-12b",
+        for model in ["qwen3.5-0.8b", "qwen3.5-2b", "qwen3.5-2b-lokalbot-v4", "qwen3.5-4b-lokalbot-v4", "gemma4-e4b", "gemma4-e4b-q5-xl", "gemma4-12b",
                       "lfm2.5-1.2b-instruct", "granite-4.1-3b", "ministral-3-3b-instruct-2512"] {
             XCTAssertEqual(builtInDefault(model), .off, model)
         }

@@ -451,6 +451,18 @@ final class ModelSettingsTests: XCTestCase {
             existing: legacy.dismissedDefaultModelUpgradeKey, dismissing: afterPartialDismiss)
         XCTAssertNil(DefaultModelUpgradeOffer.current(settings: legacy, availability: .init()))
 
+        var compactThinkLegacy = AppSettings()
+        compactThinkLegacy.builtInModelID = ModelCatalog.previousCompactFallbackID
+        let compactThinkOffer = try XCTUnwrap(DefaultModelUpgradeOffer.current(
+            settings: compactThinkLegacy, availability: .init()))
+        XCTAssertEqual(compactThinkOffer.items.map(\.role), [.think])
+        XCTAssertEqual(compactThinkOffer.patch.assistantModelID, ModelCatalog.compactFallbackID)
+        XCTAssertEqual(compactThinkOffer.totalDownloadBytes, ModelCatalog.entry(id: ModelCatalog.compactFallbackID)?.sizeBytes)
+
+        let compactThinkDownloaded = try XCTUnwrap(DefaultModelUpgradeOffer.current(
+            settings: compactThinkLegacy, availability: .init(hasCompactThinkModel: true)))
+        XCTAssertEqual(compactThinkDownloaded.totalDownloadBytes, 0)
+
         var custom = AppSettings()
         custom.builtInModelID = ModelCatalog.recommendedSummarizationID
         custom.cotypingBuiltInModelID = ModelCatalog.lightweightCotypingID

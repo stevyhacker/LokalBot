@@ -354,6 +354,7 @@ struct DefaultModelUpgradeOffer: Equatable {
     struct DiskAvailability: Equatable, Sendable {
         var hasLegacyAutocompleteModel = false
         var hasDefaultThinkModel = false
+        var hasCompactThinkModel = false
         var hasDefaultAutocompleteModel = false
         var qwenASRUpgradeMissingBytes: [TranscriptionModelChoice: Int64] = [:]
     }
@@ -415,15 +416,24 @@ struct DefaultModelUpgradeOffer: Equatable {
             }
         }
 
-        if settings.summarizerBackend == .builtIn,
-           settings.builtInModelID == ModelCatalog.previousDefaultSummarizationID,
-           let nextThink = ModelCatalog.entry(id: ModelCatalog.defaultSummarizationID) {
-            let token = "think:\(nextThink.id)"
-            if !dismissed.contains(token) {
-                let bytes = availability.hasDefaultThinkModel ? 0 : (nextThink.sizeBytes ?? 0)
-                items.append(Item(role: .think, token: token, targetName: nextThink.displayName, downloadBytes: bytes))
-                patch.backend = .builtIn
-                patch.assistantModelID = nextThink.id
+        if settings.summarizerBackend == .builtIn {
+            let thinkTarget: (id: String, installed: Bool)? = switch settings.builtInModelID {
+            case ModelCatalog.previousDefaultSummarizationID:
+                (ModelCatalog.defaultSummarizationID, availability.hasDefaultThinkModel)
+            case ModelCatalog.previousCompactFallbackID:
+                (ModelCatalog.compactFallbackID, availability.hasCompactThinkModel)
+            default:
+                nil
+            }
+            if let thinkTarget,
+               let nextThink = ModelCatalog.entry(id: thinkTarget.id) {
+                let token = "think:\(nextThink.id)"
+                if !dismissed.contains(token) {
+                    let bytes = thinkTarget.installed ? 0 : (nextThink.sizeBytes ?? 0)
+                    items.append(Item(role: .think, token: token, targetName: nextThink.displayName, downloadBytes: bytes))
+                    patch.backend = .builtIn
+                    patch.assistantModelID = nextThink.id
+                }
             }
         }
 

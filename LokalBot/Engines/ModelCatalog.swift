@@ -157,7 +157,8 @@ struct ModelCatalog {
         }
     }
 
-    static let compactFallbackID = "qwen3.5-0.8b"
+    static let previousCompactFallbackID = "qwen3.5-0.8b"
+    static let compactFallbackID = "qwen3.5-2b-lokalbot-v4"
     static let recommendedSummarizationID = "qwen4-35b-a3b"
     static let previousQualityCotypingID = "gemma4-e2b-base-q6"
     static let previousV4QualityCotypingID = "gemma4-e2b-lokalbot-v4"
@@ -181,6 +182,7 @@ struct ModelCatalog {
 
     private static let excludedCotypingIDs: Set<String> = [
         compactFallbackID,
+        previousCompactFallbackID,
         defaultSummarizationID,
         previousDefaultSummarizationID,
         "gemma4-e4b",
@@ -206,20 +208,13 @@ struct ModelCatalog {
               sizeBytes: 2_741_241_952,
               sizeGB: 2.74, blurb: "Default Think model fine-tuned for LokalBot notes, memory, and Ask. 16 GB Macs.",
               disablesThinking: true),
-        Entry(id: compactFallbackID, displayName: "Qwen3.5 0.8B",
-              fileName: "Qwen3.5-0.8B-Q4_K_M.gguf",
-              url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
-              sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
-              sizeBytes: 532_517_120,
-              sizeGB: 0.53, blurb: "Tiny downloadable fallback for short meetings and 8 GB Macs.",
-              disablesThinking: true,
-              visionProjector: VisionProjector(
-                  id: "qwen3.5-0.8b-mmproj",
-                  fileName: "Qwen3.5-0.8B-mmproj-F16.gguf",
-                  url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf",
-                  sha256: "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
-                  sizeBytes: 204_987_232,
-                  sizeGB: 0.20)),
+        Entry(id: compactFallbackID, displayName: "Qwen3.5 2B (LokalBot v4)",
+              fileName: "Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf",
+              url: "https://huggingface.co/stevyhacker/Qwen3.5-2B-LokalBot-GGUF/resolve/4efd3b4d7fa1ac2cfea6b5e5bcbfec7d5ae87959/Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf",
+              sha256: "034cc622fa591ed3244a32443c0f7800e938c3d3c46b82a49e968d3e188157e2",
+              sizeBytes: 1_285_208_032,
+              sizeGB: 1.29, blurb: "Lightweight Think model fine-tuned for LokalBot notes, memory, and Ask. 8 GB Macs.",
+              disablesThinking: true),
         Entry(id: "gemma4-12b", displayName: "Gemma 4 12B",
               fileName: "gemma-4-12b-it-Q4_K_M.gguf",
               url: "https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/resolve/d997c805aafe035a8024f961c6e1afd6b30d79a5/gemma-4-12b-it-Q4_K_M.gguf",
@@ -282,6 +277,21 @@ struct ModelCatalog {
               sizeBytes: 730_895_584,
               sizeGB: 0.73, blurb: "Lightweight, English-first autocomplete alternative. Under 1 GB.",
               disablesThinking: false),
+        Entry(id: previousCompactFallbackID, displayName: "Qwen3.5 0.8B",
+              fileName: "Qwen3.5-0.8B-Q4_K_M.gguf",
+              url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf",
+              sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+              sizeBytes: 532_517_120,
+              sizeGB: 0.53, blurb: "Previous tiny lightweight fallback for short meetings and 8 GB Macs.",
+              disablesThinking: true,
+              visionProjector: VisionProjector(
+                  id: "qwen3.5-0.8b-mmproj",
+                  fileName: "Qwen3.5-0.8B-mmproj-F16.gguf",
+                  url: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf",
+                  sha256: "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
+                  sizeBytes: 204_987_232,
+                  sizeGB: 0.20),
+              isLegacy: true),
         Entry(id: previousDefaultSummarizationID, displayName: "Qwen3.5 4B",
               fileName: "Qwen3.5-4B-Q4_K_M.gguf",
               url: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/Qwen3.5-4B-Q4_K_M.gguf",
