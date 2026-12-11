@@ -108,3 +108,89 @@ pub(crate) fn capitalized(name: &str) -> String {
         None => String::new(),
     }
 }
+
+#[cfg(any(windows, test))]
+fn version_subslice(
+    block: &[u8],
+    pointer: *const std::ffi::c_void,
+    byte_len: usize,
+) -> Option<&[u8]> {
+    if pointer.is_null() || byte_len == 0 {
+        return None;
+    }
+    let range = block.as_ptr_range();
+    let start = range.start as usize;
+    let end = range.end as usize;
+    let addr = pointer as usize;
+    if addr < start || addr > end {
+        return None;
+    }
+    let offset = addr - start;
+    let stop = offset.checked_add(byte_len)?;
+    block.get(offset..stop)
+}
+
+#[cfg(any(windows, test))]
+fn decode_version_translations(bytes: &[u8]) -> Vec<(u16, u16)> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|chunk| {
+            (
+                u16::from_ne_bytes([chunk[0], chunk[1]]),
+                u16::from_ne_bytes([chunk[2], chunk[3]]),
+            )
+        })
+        .collect()
+}
+
+#[cfg(any(windows, test))]
+fn decode_version_utf16(bytes: &[u8]) -> String {
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|chunk| u16::from_ne_bytes(*chunk))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+
+    use super::*;
+
+    #[test]
+    fn version_helpers_handle_unaligned_offsets_and_reject_out_of_bounds() {
+        let mut block = vec![0xAAu8];
+        block.extend_from_slice(&0x0409u16.to_ne_bytes());
+        block.extend_from_slice(&0x04B0u16.to_ne_bytes());
+        let text_offset = block.len();
+        for unit in "Notepad\0".encode_utf16() {
+            block.extend_from_slice(&unit.to_ne_bytes());
+        }
+
+        let odd_trans_ptr = unsafe { block.as_ptr().add(1) }.cast::<c_void>();
+        let trans_bytes = version_subslice(&block, odd_trans_ptr, 4).unwrap();
+        assert_eq!(
+            decode_version_translations(trans_bytes),
+            vec![(0x0409, 0x04B0)]
+        );
+
+        let odd_text_ptr = unsafe { block.as_ptr().add(text_offset) }.cast::<c_void>();
+        let text_bytes = version_subslice(&block, odd_text_ptr, 16).unwrap();
+        assert_eq!(
+            decode_version_utf16(text_bytes).trim_end_matches('\0'),
+            "Notepad"
+        );
+
+        assert!(version_subslice(&block, std::ptr::null(), 4).is_none());
+        assert!(version_subslice(&block, odd_trans_ptr, 0).is_none());
+        assert!(version_subslice(&block, odd_trans_ptr, block.len()).is_none());
+        assert!(version_subslice(&block, odd_trans_ptr, usize::MAX).is_none());
+        let outside = [0u8; 4];
+        assert!(version_subslice(&block, outside.as_ptr().cast(), 2).is_none());
+    }
+}

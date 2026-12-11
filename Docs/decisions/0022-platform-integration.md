@@ -291,6 +291,25 @@ explorer.exe parses its own command line: the path must follow "/select," inside
 
 Where: `LinuxWindows/crates/lokalbot-platform/src/opener.rs` (`reveal`).
 
+## Win32, UIA and WASAPI FFI boundaries
+
+### Native Windows buffers use aligned storage or byte-wise decoding and validate returned lengths
+
+Win32 and COM APIs that fill caller-allocated buffers or return pointers into variable-length blobs do not guarantee Rust slice alignment or bounds:
+
+- Pipe owner verification allocates `Vec<MaybeUninit<TOKEN_USER>>` and checks that `GetTokenInformation` wrote at least `size_of::<TOKEN_USER>()` bytes within capacity before reading `User.Sid`.
+- PE version string lookups allocate a `Vec<u32>` block for `GetFileVersionInfoW`, verify that pointers from `VerQueryValueW` stay inside the block's byte range, and decode `u16` values from bytes with `u16::from_ne_bytes`.
+- UI Automation `SAFEARRAY` reads check `SafeArrayGetDim == 1`, `SafeArrayGetElemsize == size_of::<T>()`, and checked `i64` bounds, copy elements with `ptr::read_unaligned`, and always pair `SafeArrayAccessData` with `SafeArrayUnaccessData` before `SafeArrayDestroy`.
+- WASAPI process loopback reads packet payloads as `&[u8]` with checked byte lengths and decodes 16-bit PCM frames with `i16::from_le_bytes`.
+
+Where: `LinuxWindows/crates/lokalbot-core/src/control/socket.rs` (`windows_owner::token_user`), `LinuxWindows/crates/lokalbot-platform/src/activity/win32.rs` (`version_string`), `LinuxWindows/crates/lokalbot-platform/src/autocomplete/uia.rs` (`read_array`), `LinuxWindows/crates/lokalbot-audio/src/process_loopback.rs` (`Session::drain`).
+
+### The Windows low-level keyboard hook drops its state borrow before external calls and catches panics
+
+Windows can re-enter `WH_KEYBOARD_LL` on the hook thread during `GetAsyncKeyState`, key handler callbacks, `SetWindowsHookExW` or `UnhookWindowsHookEx`. `hook_proc`, `sync_hook` and `force_unhook` use `RefCell::try_borrow_mut`, clone `KeyHandler` and drop the borrow before any external call, and wrap `hook_proc` in `catch_unwind` so re-entry or a panicking handler falls through to `CallNextHookEx` instead of aborting across `extern "system"`.
+
+Where: `LinuxWindows/crates/lokalbot-platform/src/autocomplete/win32.rs` (`hook_proc`, `sync_hook`, `force_unhook`), `LinuxWindows/crates/lokalbot-platform/src/autocomplete/mod.rs` (`dispatch_keyboard_hook_event`).
+
 ## Consequences
 
 - Every read of another app (selection, focus, Hand off) happens once on an explicit press, off the main thread with a deadline, keeps text only in memory and never logs it; a new read path has to do the same, and clipboard use has to stay temporary (restore only what is still ours, never read concealed items).
