@@ -180,4 +180,35 @@ final class AgentAccessGateTests: XCTestCase {
         let entries = try FileManager.default.contentsOfDirectory(atPath: gate.controlDirectory.path)
         XCTAssertFalse(entries.contains { $0.hasSuffix(".tmp") })
     }
+
+    func testASymlinkedRuntimeFolderIsMadePrivateButASymlinkedControlFolderIsRefused() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lokalbot-private-root-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appendingPathComponent("on-another-disk", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let link = root.appendingPathComponent("me.dotenv.LokalBot", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        func mode(of url: URL) throws -> Int {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let number = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber)
+            return number.intValue & 0o777
+        }
+
+        try PrivateFileWriter.ensurePrivateRootDirectory(at: link)
+        XCTAssertEqual(try mode(of: target), 0o700)
+        XCTAssertEqual(
+            try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType,
+            .typeSymbolicLink)
+        XCTAssertThrowsError(try PrivateFileWriter.ensurePrivateDirectory(at: link))
+
+        let gate = AgentAccessGate(root: root)
+        let elsewhere = root.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: gate.controlDirectory, withDestinationURL: elsewhere)
+        XCTAssertThrowsError(try gate.enable())
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: elsewhere.appendingPathComponent(gate.accessMarkerURL.lastPathComponent).path))
+    }
 }

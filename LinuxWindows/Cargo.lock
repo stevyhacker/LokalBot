@@ -4741,6 +4741,7 @@ dependencies = [
  "hex",
  "log",
  "lokalbot-i18n",
+ "lokalbot-infer-ipc",
  "parking_lot",
  "regex",
  "rusqlite",

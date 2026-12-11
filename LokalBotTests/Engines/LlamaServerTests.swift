@@ -268,7 +268,7 @@ final class LlamaServerTests: XCTestCase {
         XCTAssertEqual(args[flagIndex + 1], tokenFile.path)
     }
 
-    func testStartRotatesTokenUsesAPIKeyFileAndReadsUnifiedSettingOncePerLaunch() async throws {
+    func testRestartKeepsTheSessionTokenUsesAPerLaunchKeyFileAndReadsUnifiedSettingOncePerLaunch() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("llama-server-lifecycle-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -340,12 +340,28 @@ final class LlamaServerTests: XCTestCase {
         try Data(script.utf8).write(to: scriptURL)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
 
-        let tokenFile = AppDirectories.localServerSupport
-            .appendingPathComponent("llama-server-\(port).auth-token")
+        let supportDirectory = AppDirectories.localServerSupport
         let markerFile = LocalLlamaServerAuthentication.markerURL(port: port)
         let lockFile = markerFile.appendingPathExtension("owner-lock")
         let staleToken = String(repeating: "f", count: 64)
-        try PrivateFileWriter.writeAtomically(Data((staleToken + "\n").utf8), to: tokenFile)
+        let legacyTokenFile = supportDirectory.appendingPathComponent("llama-server-\(port).auth-token")
+        let exited = Process()
+        exited.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try exited.run()
+        exited.waitUntilExit()
+        let deadOwnerTokenFile = supportDirectory.appendingPathComponent(
+            LlamaServer.authenticationTokenFileName(
+                port: port, ownerPID: exited.processIdentifier, launchID: UUID()))
+        for leftover in [legacyTokenFile, deadOwnerTokenFile] {
+            try PrivateFileWriter.writeAtomically(Data((staleToken + "\n").utf8), to: leftover)
+        }
+        func tokenFiles() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: supportDirectory.path).filter {
+                LlamaServer.authenticationTokenFileOwner(fileName: $0, port: port) != nil
+                    || $0 == legacyTokenFile.lastPathComponent
+            }
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: supportDirectory.path)
 
         final class Counter: @unchecked Sendable {
             private let lock = NSLock()
@@ -375,7 +391,8 @@ final class LlamaServerTests: XCTestCase {
             processPathResolver: { _ in scriptURL.path })
         defer {
             Task { await server.stop() }
-            try? FileManager.default.removeItem(at: tokenFile)
+            try? FileManager.default.removeItem(at: legacyTokenFile)
+            try? FileManager.default.removeItem(at: deadOwnerTokenFile)
             try? FileManager.default.removeItem(at: markerFile)
             try? FileManager.default.removeItem(at: lockFile)
         }
@@ -390,9 +407,17 @@ final class LlamaServerTests: XCTestCase {
         try await server.ensureRunning(modelAt: modelURL)
         let firstToken = await server.authenticationToken()
         XCTAssertNotEqual(firstToken, staleToken)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: tokenFile.path))
+        XCTAssertEqual(try tokenFiles(), [])
         let markerAttrs = try FileManager.default.attributesOfItem(atPath: markerFile.path)
         XCTAssertEqual((markerAttrs[.posixPermissions] as? NSNumber)?.intValue ?? 0, 0o600)
+        let directoryAttrs = try FileManager.default.attributesOfItem(atPath: supportDirectory.path)
+        XCTAssertEqual((directoryAttrs[.posixPermissions] as? NSNumber)?.intValue ?? 0, 0o700)
+
+        let sessionCapturedEngine = OpenAICompatibleEngine(
+            baseURL: server.baseURL,
+            model: "fake",
+            apiKey: firstToken,
+            chatDialect: .llamaServer)
 
         for _ in 0..<3 {
             try await server.ensureRunning(modelAt: modelURL)
@@ -405,25 +430,46 @@ final class LlamaServerTests: XCTestCase {
         await server.stop()
         try await server.ensureRunning(modelAt: modelURL)
         let secondToken = await server.authenticationToken()
-        XCTAssertNotEqual(secondToken, firstToken)
+        XCTAssertEqual(secondToken, firstToken)
         XCTAssertEqual(settingReads.count, 2)
+        XCTAssertEqual(try tokenFiles(), [])
 
         let secondReply = try await engine.generate(system: "s", prompt: "p", context: [])
-        XCTAssertEqual(secondReply, secondToken)
+        XCTAssertEqual(secondReply, firstToken)
+        let replyAfterIdleRestart = try await sessionCapturedEngine.generate(
+            system: "s", prompt: "p", context: [])
+        XCTAssertEqual(replyAfterIdleRestart, firstToken)
 
         await server.stop()
+
+        let nextProcessServer = LlamaServer(
+            port: port,
+            contextTokens: 512,
+            extraArgs: [],
+            unifiedSettingLoader: { false },
+            binaryProvider: { scriptURL },
+            processPathResolver: { _ in scriptURL.path })
+        let nextProcessToken = await nextProcessServer.authenticationToken()
+        XCTAssertNotEqual(nextProcessToken, firstToken)
 
         let lines = try String(contentsOf: logFile, encoding: .utf8)
             .split(separator: "\n")
             .map { try XCTUnwrap(JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]) }
         XCTAssertEqual(lines.count, 2)
-        for (entry, expectedToken) in zip(lines, [firstToken, secondToken]) {
+        var keyFiles: [String] = []
+        for entry in lines {
             let argv = try XCTUnwrap(entry["argv"] as? [String])
             XCTAssertFalse(argv.contains("--api-key"))
-            XCTAssertFalse(argv.contains(expectedToken))
-            XCTAssertTrue(argv.contains("--api-key-file"))
+            XCTAssertFalse(argv.contains(firstToken))
+            let flagIndex = try XCTUnwrap(argv.firstIndex(of: "--api-key-file"))
+            let keyFile = URL(fileURLWithPath: argv[flagIndex + 1])
+            XCTAssertEqual(
+                LlamaServer.authenticationTokenFileOwner(fileName: keyFile.lastPathComponent, port: port),
+                getpid())
+            keyFiles.append(keyFile.lastPathComponent)
             XCTAssertEqual(entry["mode"] as? Int, 0o600)
-            XCTAssertEqual(entry["token"] as? String, expectedToken)
+            XCTAssertEqual(entry["token"] as? String, firstToken)
         }
+        XCTAssertEqual(Set(keyFiles).count, 2)
     }
 }

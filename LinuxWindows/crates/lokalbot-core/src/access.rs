@@ -235,6 +235,14 @@ fn remove_if_exists(path: &Path) -> std::io::Result<()> {
 }
 
 pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, bytes, false)
+}
+
+pub fn write_secret_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, bytes, true)
+}
+
+fn write_atomic_with(path: &Path, bytes: &[u8], holds_secret: bool) -> std::io::Result<()> {
     let dir = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -246,7 +254,7 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         uuid::Uuid::new_v4().simple()
     ));
     let written = (|| -> std::io::Result<()> {
-        let mut file = create_private_new_file(&tmp)?;
+        let mut file = create_private_new_file(&tmp, holds_secret)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -259,10 +267,11 @@ pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
-fn create_private_new_file(path: &Path) -> std::io::Result<std::fs::File> {
+fn create_private_new_file(path: &Path, holds_secret: bool) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let _ = holds_secret;
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -273,15 +282,24 @@ fn create_private_new_file(path: &Path) -> std::io::Result<std::fs::File> {
     }
     #[cfg(windows)]
     {
-        windows_acl::create_private_file(path)
+        windows_acl::create_private_file(path, holds_secret)
     }
     #[cfg(not(any(unix, windows)))]
     {
+        let _ = holds_secret;
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(path)
     }
+}
+
+pub fn ensure_private_root(root: &Path) -> std::io::Result<()> {
+    let resolved = match std::fs::symlink_metadata(root) {
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::canonicalize(root)?,
+        _ => root.to_path_buf(),
+    };
+    ensure_private_dir(&resolved)
 }
 
 pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -339,7 +357,6 @@ pub fn restrict_file(path: &Path) -> std::io::Result<()> {
 #[cfg(windows)]
 mod windows_acl {
     use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt as _;
     use std::os::windows::io::FromRawHandle as _;
     use std::path::Path;
 
@@ -385,11 +402,8 @@ mod windows_acl {
         }
     }
 
-    fn wide_path(path: &Path) -> Vec<u16> {
-        path.as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect()
+    fn wide_path(path: &Path) -> std::io::Result<Vec<u16>> {
+        lokalbot_infer_ipc::private_fs::win32_path(path)
     }
 
     fn current_user_sid() -> std::io::Result<String> {
@@ -475,7 +489,7 @@ mod windows_acl {
         if ok == 0 || dacl_present == 0 || dacl.is_null() {
             return Err(std::io::Error::last_os_error());
         }
-        let mut wide = wide_path(path);
+        let mut wide = wide_path(path)?;
         let status = unsafe {
             SetNamedSecurityInfoW(
                 wide.as_mut_ptr(),
@@ -493,14 +507,17 @@ mod windows_acl {
         Ok(())
     }
 
-    pub(super) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+    pub(super) fn create_private_file(
+        path: &Path,
+        holds_secret: bool,
+    ) -> std::io::Result<std::fs::File> {
         let sd = owner_security_descriptor(false)?;
         let sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: sd.0,
             bInheritHandle: 0,
         };
-        let wide = wide_path(path);
+        let wide = wide_path(path)?;
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
@@ -515,7 +532,11 @@ mod windows_acl {
         if handle == INVALID_HANDLE_VALUE || handle.is_null() {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(unsafe { std::fs::File::from_raw_handle(handle as _) })
+        let file = unsafe { std::fs::File::from_raw_handle(handle as _) };
+        if holds_secret {
+            lokalbot_infer_ipc::private_fs::require_persistent_acls(&file, path)?;
+        }
+        Ok(file)
     }
 
     pub(super) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -525,7 +546,7 @@ mod windows_acl {
             lpSecurityDescriptor: sd.0,
             bInheritHandle: 0,
         };
-        let wide = wide_path(dir);
+        let wide = wide_path(dir)?;
         let ok = unsafe { CreateDirectoryW(wide.as_ptr(), &raw const sa) };
         if ok != 0 {
             return Ok(());
@@ -838,6 +859,13 @@ mod tests {
         set_screen_access(&paths, Some(ScreenScope::Today)).unwrap();
         let token = issue_agent_capability(&paths, chrono::Duration::hours(1)).unwrap();
         let cap_id = token.split('.').next().unwrap().to_lowercase();
+        assert!(
+            paths
+                .control_dir()
+                .join(CAPABILITY_DIR)
+                .join(format!("{cap_id}.json"))
+                .is_file()
+        );
 
         #[cfg(unix)]
         {
@@ -881,5 +909,56 @@ mod tests {
             .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_storage_root_opens_but_symlinked_control_paths_are_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("library-on-another-disk");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = dir.path().join("LokalBot");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let library = crate::Library::open(LibraryPaths::new(&link));
+        assert!(library.is_ok(), "{:?}", library.err());
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(mode(&target), 0o700);
+        assert!(target.join("lokalbotv3.sqlite").is_file());
+
+        let paths = LibraryPaths::new(&link);
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, paths.control_dir()).unwrap();
+        assert!(ensure_private_dir(&paths.control_dir()).is_err());
+        assert!(set_meetings_access(&paths, true).is_err());
+        assert!(!elsewhere.join(MEETINGS_MARKER).exists());
+    }
+
+    #[test]
+    fn secret_writes_use_the_same_private_atomic_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("llama-server-17872.json");
+        write_secret_atomic(&path, b"{\"authenticationToken\":\"t\"}").unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"{\"authenticationToken\":\"t\"}"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
     }
 }

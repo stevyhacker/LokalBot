@@ -155,7 +155,7 @@ impl Library {
     }
 
     pub fn open(paths: LibraryPaths) -> Result<Self> {
-        crate::access::ensure_private_dir(paths.root())
+        crate::access::ensure_private_root(paths.root())
             .with_context(|| format!("creating {}", paths.root().display()))?;
         fs::create_dir_all(paths.meetings_dir())?;
         let db = Connection::open(paths.database()).context("opening lokalbotv3.sqlite")?;

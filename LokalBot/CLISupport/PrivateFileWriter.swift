@@ -21,6 +21,10 @@ enum PrivateFileWriter {
         }
     }
 
+    static func ensurePrivateRootDirectory(at url: URL) throws {
+        try ensurePrivateDirectory(at: url.resolvingSymlinksInPath())
+    }
+
     static func writeAtomically(
         _ data: Data,
         to url: URL,

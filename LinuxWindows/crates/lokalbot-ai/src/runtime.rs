@@ -1479,8 +1479,38 @@ pub fn marker_path(paths: &LibraryPaths, port: u16) -> PathBuf {
     paths.root().join(format!("llama-server-{port}.json"))
 }
 
-pub fn token_file_path(paths: &LibraryPaths, port: u16) -> PathBuf {
-    paths.root().join(format!("llama-server-{port}.token"))
+fn launch_token_file_path(paths: &LibraryPaths, port: u16) -> PathBuf {
+    paths.root().join(format!(
+        "llama-server-{port}-{}-{}.token",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ))
+}
+
+fn token_file_owner(file_name: &str, port: u16) -> Option<u32> {
+    file_name
+        .strip_prefix(&format!("llama-server-{port}-"))?
+        .strip_suffix(".token")?
+        .split_once('-')?
+        .0
+        .parse()
+        .ok()
+}
+
+fn remove_stale_token_files(paths: &LibraryPaths, port: u16) {
+    let Ok(entries) = std::fs::read_dir(paths.root()) else {
+        return;
+    };
+    let me = std::process::id();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(owner) = name.to_str().and_then(|name| token_file_owner(name, port)) else {
+            continue;
+        };
+        if owner != me && !process::pid_alive(owner) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 struct TokenFileGuard(PathBuf);
@@ -1543,7 +1573,7 @@ fn write_marker(paths: &LibraryPaths, marker: &ServerMarker) {
             return;
         }
     };
-    if let Err(err) = lokalbot_core::access::write_private_atomic(&path, &bytes) {
+    if let Err(err) = lokalbot_core::access::write_secret_atomic(&path, &bytes) {
         log::warn!(
             "llama-server: could not record helper marker for port {}: {err}",
             marker.port
@@ -1685,6 +1715,7 @@ struct ServerState {
 struct ServerInner {
     role: Role,
     port: u16,
+    token: String,
     installer: Arc<Installer>,
     state: Mutex<ServerState>,
     changed: Condvar,
@@ -2212,15 +2243,16 @@ impl ServerInner {
             ))
             .into());
         }
-        let token = new_token();
-        let token_file = token_file_path(paths, self.port);
-        lokalbot_core::access::write_private_atomic(&token_file, format!("{token}\n").as_bytes())
+        let token = self.token.clone();
+        remove_stale_token_files(paths, self.port);
+        let token_file = launch_token_file_path(paths, self.port);
+        lokalbot_core::access::write_secret_atomic(&token_file, format!("{token}\n").as_bytes())
             .map_err(|err| {
-            AiError::ServerStart(format!(
-                "could not write authentication token file {}: {err}",
-                token_file.display()
-            ))
-        })?;
+                AiError::ServerStart(format!(
+                    "could not write authentication token file {}: {err}",
+                    token_file.display()
+                ))
+            })?;
         let _token_file_guard = TokenFileGuard(token_file.clone());
         let unified_plan = inferd_binary.as_deref().and_then(|inferd_bin| {
             inferd::build_role_launch_plan(
@@ -2678,6 +2710,7 @@ impl RuntimeManager {
             inner: Arc::new(ServerInner {
                 role,
                 port: role.port(),
+                token: new_token(),
                 installer: installer.clone(),
                 state: Mutex::new(ServerState {
                     phase: Phase::Stopped,
@@ -3901,6 +3934,7 @@ mod tests {
         let server = ServerInner {
             role: Role::Main,
             port,
+            token: new_token(),
             installer: manager.shared.installer.clone(),
             state: Mutex::new(ServerState {
                 phase: Phase::Stopped,
@@ -3948,6 +3982,7 @@ mod tests {
         Arc::new(ServerInner {
             role: Role::Main,
             port: 9,
+            token: new_token(),
             installer: manager.shared.installer.clone(),
             state: Mutex::new(ServerState {
                 phase: Phase::Running(Box::new(Running {
@@ -4132,6 +4167,7 @@ mod tests {
         let server = ServerInner {
             role: Role::Autocomplete,
             port,
+            token: new_token(),
             installer: inner.installer.clone(),
             state: Mutex::new(ServerState {
                 phase: Phase::Stopped,
@@ -4270,9 +4306,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = LibraryPaths::new(dir.path());
         let token = new_token();
-        let token_file = token_file_path(&paths, 17_872);
+        let token_file = launch_token_file_path(&paths, 17_872);
         let guard = {
-            lokalbot_core::access::write_private_atomic(
+            lokalbot_core::access::write_secret_atomic(
                 &token_file,
                 format!("{token}\n").as_bytes(),
             )
@@ -4299,6 +4335,129 @@ mod tests {
         assert_eq!(args[flag_idx + 1], token_file.to_string_lossy());
         drop(guard);
         assert!(!token_file.exists());
+    }
+
+    #[test]
+    fn token_files_are_named_per_launch_and_only_dead_owners_are_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let first = launch_token_file_path(&paths, 17_872);
+        let second = launch_token_file_path(&paths, 17_872);
+        assert_ne!(first, second);
+        let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            token_file_owner(&name(&first), 17_872),
+            Some(std::process::id())
+        );
+        assert_eq!(token_file_owner(&name(&first), 1_787), None);
+        assert_eq!(token_file_owner("llama-server-17872.json", 17_872), None);
+
+        let dead = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let dead_pid = dead.id();
+        let mut dead = dead;
+        dead.wait().unwrap();
+        let stale = dir
+            .path()
+            .join(format!("llama-server-17872-{dead_pid}-0123abcd.token"));
+        let live_other = dir
+            .path()
+            .join(format!("llama-server-17873-{dead_pid}-0123abcd.token"));
+        for file in [&first, &second, &stale, &live_other] {
+            std::fs::write(file, b"t\n").unwrap();
+        }
+        remove_stale_token_files(&paths, 17_872);
+        assert!(first.exists() && second.exists());
+        assert!(live_other.exists());
+        assert_eq!(stale.exists(), process::pid_alive(dead_pid));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restarts_in_one_process_keep_the_token_and_use_a_fresh_token_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        let log = dir.path().join("launches.log");
+        let binary = dir.path().join(SERVER_BINARY);
+        let script = format!(
+            "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = --api-key-file ]; then\n    printf '%s %s\\n' \"$2\" \"$(cat \"$2\")\" >> '{}'\n  fi\n  shift\ndone\nexit 3\n",
+            log.display()
+        );
+        std::fs::write(&binary, script).unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wait_until_runnable(&binary);
+        let record = InstallRecord {
+            build: LLAMA_BUILD.into(),
+            asset: "test".into(),
+            sha256: String::new(),
+            backend: LlamaBackend::Cpu,
+            server: SERVER_BINARY.into(),
+            version: String::new(),
+            flags: Vec::new(),
+            probe: PROBE_VERSION,
+            cuda_libraries: None,
+            cuda_unverified: false,
+        };
+        let server_on = |port: u16| ServerInner {
+            role: Role::Main,
+            port,
+            token: new_token(),
+            installer: manager.shared.installer.clone(),
+            state: Mutex::new(ServerState {
+                phase: Phase::Stopped,
+                leases: 0,
+                held_open: 0,
+                idle_since: None,
+                desired: None,
+            }),
+            changed: Condvar::new(),
+        };
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let this_process = server_on(port);
+        let other_process = server_on(port);
+        for server in [&this_process, &this_process, &other_process] {
+            assert!(
+                server
+                    .launch(
+                        "test",
+                        Path::new("test.gguf"),
+                        None,
+                        LlamaBackend::Cpu,
+                        &record,
+                        &binary,
+                    )
+                    .is_err()
+            );
+        }
+
+        let launches: Vec<(String, String)> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (file, token) = line.split_once(' ').unwrap();
+                (file.to_string(), token.to_string())
+            })
+            .collect();
+        assert_eq!(launches.len(), 3);
+        assert_eq!(launches[0].1, this_process.token);
+        assert_eq!(launches[1].1, this_process.token);
+        assert_eq!(launches[2].1, other_process.token);
+        assert_ne!(this_process.token, other_process.token);
+        assert_ne!(launches[0].0, launches[1].0);
+        assert_ne!(launches[1].0, launches[2].0);
+        for (file, _) in &launches {
+            assert!(Path::new(file).starts_with(dir.path()));
+            assert!(!Path::new(file).exists());
+        }
     }
 
     #[test]

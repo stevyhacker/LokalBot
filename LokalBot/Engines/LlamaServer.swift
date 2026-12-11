@@ -205,6 +205,7 @@ actor LlamaServer {
         self.unifiedSettingLoader = unifiedSettingLoader
         self.binaryProvider = binaryProvider
         self.processPathResolver = processPathResolver
+        self.sessionAuthenticationToken = Self.makeAuthenticationToken()
     }
 
     private var process: Process?
@@ -212,6 +213,8 @@ actor LlamaServer {
     private var loadedModelPath: String?
     private var loadedProjectorPath: String?
     private var loadedAuthenticationToken: String?
+    private let sessionAuthenticationToken: String
+    private var launchAuthenticationTokenURL: URL?
     private var loadedUnifiedMode: Bool?
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
@@ -220,10 +223,7 @@ actor LlamaServer {
     private var ownershipLock: LocalRuntimeOwnershipLock?
 
     func authenticationToken() -> String {
-        if let loadedAuthenticationToken { return loadedAuthenticationToken }
-        let created = Self.makeAuthenticationToken()
-        loadedAuthenticationToken = created
-        return created
+        sessionAuthenticationToken
     }
 
     nonisolated static func serverArguments(
@@ -351,6 +351,12 @@ actor LlamaServer {
 
     private func start(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
         await stop()
+        do {
+            try Self.ensurePrivateRuntimeDirectory()
+        } catch {
+            throw ServerError.failedToStart(
+                "could not make the local server folder private: \(error.localizedDescription)")
+        }
         ownershipLock = try LocalRuntimeOwnershipLock.acquire(
             at: pidMarkerURL.appendingPathExtension("owner-lock"))
         let binary: URL
@@ -374,8 +380,8 @@ actor LlamaServer {
             currentReservedBytes: { Int64(clamping: ModelRuntimeRegistry.shared.totalEstimatedBytes) })
         do {
             try Task.checkCancellation()
-            let authenticationToken = Self.makeAuthenticationToken()
-            try writeAuthenticationTokenFile(authenticationToken)
+            let authenticationToken = sessionAuthenticationToken
+            let authenticationTokenURL = try writeAuthenticationTokenFile(authenticationToken)
             let unifiedSetting = unifiedSettingLoader()
             let unifiedPlan = UnifiedInferMode.launchPlan(
                 role: role,
@@ -638,6 +644,7 @@ actor LlamaServer {
     private func writePidMarker(_ marker: LocalLlamaServerMarker) {
         do {
             let data = try JSONEncoder().encode(marker)
+            try Self.ensurePrivateRuntimeDirectory()
             try PrivateFileWriter.writeAtomically(data, to: pidMarkerURL)
         } catch {
             lokalbotLog(
@@ -654,16 +661,51 @@ actor LlamaServer {
         LocalLlamaServerAuthentication.markerURL(port: port)
     }
 
-    private var authenticationTokenURL: URL {
-        AppDirectories.localServerSupport
-            .appendingPathComponent("llama-server-\(port).auth-token")
+    private nonisolated static func ensurePrivateRuntimeDirectory() throws {
+        try PrivateFileWriter.ensurePrivateRootDirectory(at: AppDirectories.localServerSupport)
     }
 
-    private func writeAuthenticationTokenFile(_ token: String) throws {
+    nonisolated static func authenticationTokenFileName(port: Int, ownerPID: pid_t, launchID: UUID) -> String {
+        "llama-server-\(port)-\(ownerPID)-\(launchID.uuidString).auth-token"
+    }
+
+    nonisolated static func authenticationTokenFileOwner(fileName: String, port: Int) -> pid_t? {
+        let prefix = "llama-server-\(port)-"
+        let suffix = ".auth-token"
+        guard fileName.hasPrefix(prefix), fileName.hasSuffix(suffix) else { return nil }
+        let middle = fileName.dropFirst(prefix.count).dropLast(suffix.count)
+        guard let owner = middle.split(separator: "-", maxSplits: 1).first else { return nil }
+        return pid_t(owner)
+    }
+
+    private func removeStaleAuthenticationTokenFiles(in directory: URL) {
+        let legacyName = "llama-server-\(port).auth-token"
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names {
+            let stale: Bool
+            if name == legacyName {
+                stale = true
+            } else if let owner = Self.authenticationTokenFileOwner(fileName: name, port: port), owner != getpid() {
+                stale = kill(owner, 0) != 0 && errno == ESRCH
+            } else {
+                stale = false
+            }
+            if stale {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
+    }
+
+    private func writeAuthenticationTokenFile(_ token: String) throws -> URL {
+        let directory = AppDirectories.localServerSupport
+        let url = directory.appendingPathComponent(
+            Self.authenticationTokenFileName(port: port, ownerPID: getpid(), launchID: UUID()))
         do {
-            try PrivateFileWriter.writeAtomically(
-                Data((token + "\n").utf8),
-                to: authenticationTokenURL)
+            try Self.ensurePrivateRuntimeDirectory()
+            removeStaleAuthenticationTokenFiles(in: directory)
+            launchAuthenticationTokenURL = url
+            try PrivateFileWriter.writeAtomically(Data((token + "\n").utf8), to: url)
+            return url
         } catch {
             lokalbotLog(
                 "llama-server: failed to write localhost authentication token file port=\(port): \(error.localizedDescription)")
@@ -672,7 +714,9 @@ actor LlamaServer {
     }
 
     private func removeAuthenticationTokenFile() {
-        try? FileManager.default.removeItem(at: authenticationTokenURL)
+        guard let url = launchAuthenticationTokenURL else { return }
+        launchAuthenticationTokenURL = nil
+        try? FileManager.default.removeItem(at: url)
     }
 
     private func healthy() async -> Bool {

@@ -89,7 +89,6 @@ fn create_private_new_file(path: &Path) -> std::io::Result<std::fs::File> {
 #[cfg(windows)]
 mod windows_acl {
     use std::ffi::c_void;
-    use std::os::windows::ffi::OsStrExt as _;
     use std::os::windows::io::FromRawHandle as _;
     use std::path::Path;
 
@@ -199,11 +198,7 @@ mod windows_acl {
             lpSecurityDescriptor: sd,
             bInheritHandle: 0,
         };
-        let wide: Vec<u16> = path
-            .as_os_str()
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
+        let wide = crate::private_fs::win32_path(path)?;
         let handle = unsafe {
             CreateFileW(
                 wide.as_ptr(),
@@ -218,7 +213,9 @@ mod windows_acl {
         if handle == INVALID_HANDLE_VALUE || handle.is_null() {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(unsafe { std::fs::File::from_raw_handle(handle as _) })
+        let file = unsafe { std::fs::File::from_raw_handle(handle as _) };
+        crate::private_fs::require_persistent_acls(&file, path)?;
+        Ok(file)
     }
 }
 
