@@ -51,6 +51,18 @@ SwiftUI's `.frame(minHeight:)` reports `minHeight` as the view's minimum height 
 
 Where: `LokalBot/Views/Window/MenuBarRows.swift` (`MenuBarRowChrome`, `MenuBarSwitchRow`), `LokalBot/Views/Window/MenuBarView.swift` (`MenuBarPanel`), `LokalBotTests/Views/Window/MenuBarRowLayoutTests.swift` (`MenuBarRowLayoutTests`).
 
+### Dock policy caches `menuBarOnly` instead of decoding settings on every window event
+
+`NSWindow.didBecomeKeyNotification` and `NSWindow.willCloseNotification` call `DockPolicy.sync()` on the main thread. Decoding the full `AppSettings` JSON blob from `UserDefaults` on every focus or close event burned main-thread work. `DockPolicy` reads `AppDelegate.appState?.settings.menuBarOnly` directly once `AppState` exists, caches the decoded boolean during early launch or standalone calls, updates on `SettingsStore` changes, and invalidates the cache on `AppSettings.save` to standard defaults.
+
+Where: `LokalBot/AppLifecycle.swift` (`DockPolicy`), `LokalBot/Services/App/SettingsStore.swift` (`SettingsStore`), `LokalBot/Models/Settings/AppSettings.swift` (`AppSettings.save`), `LokalBotTests/AppDelegateLifecycleTests.swift`.
+
+### Quit stops only instantiated services and cancels tracked tasks
+
+`AppState.prepareForTermination()` runs inside the 10-second `TerminationDeadline` budget. Touching `lazy var` services unconditionally during quit instantiated subsystems that were never used during the session (SQLite stores, schedulers, hotkeys, and coordinators) just to call `stop()`. Lazy services stopped on quit now use explicit optional backing storage via `cached(_:make:)` so quit stops only what was created, and `AppDelegate.applicationShouldTerminate` checks `prepareRecordingForTermination()` without constructing `RecordingController`. Tracked long-running tasks (`libraryLoadTask`, `outcomeRefreshTask`, `meetingRadarFinishTask`, `modelChecksRefreshTask`, `completionHintTask`, `recordingImportTask`, `speakerVoiceLearning`, `searchIndexEnqueueTask`, `notesEmbeddingDebounce`, embedding tasks, and `agentInstaller`) are cancelled on quit.
+
+Where: `LokalBot/AppState.swift` (`AppState.prepareForTermination`, `AppState.prepareRecordingForTermination`), `LokalBot/AppLifecycle.swift` (`AppDelegate.applicationShouldTerminate`), `LokalBotTests/AppStateFanOutTests.swift`.
+
 ## Redraws and observation
 
 ### Published state is assigned only when it changes
@@ -70,6 +82,24 @@ Where: `LokalBot/AppState.swift` (`AppState.init`).
 `LokalBotApp` reads window titles, the root text size, the menu commands' titles and enablement, and the status item's glyph (recording, day memory paused, something needs attention) from `AppSceneState`. Observing `AppState` there re-ran the App body, rebuilt every menu and re-evaluated every scene on each `AppState` change, background ones such as processing progress included. The values are read again after each `AppState` change and published only when one of them differs.
 
 Where: `LokalBot/Support/AppSceneState.swift` (`AppSceneState`).
+
+### Settings status uses an `@Observable` model instead of a `Color.clear` bridge view
+
+`SettingsView` previously attached a `Color.clear` `SettingsStatusObserver` view holding nine `@ObservedObject` references that recomputed `SettingsStatus` during `body` and pushed updates back through `@Binding` in `onChange`, triggering a second render pass and wrapping `AppUpdateManager.shared` and `PermissionManager.shared` in `@StateObject`. `SettingsStatusModel` (`@Observable`) now subscribes directly to the nine sources via Combine, coalesces updates onto one main-queue turn, updates `DownloadTimeEstimator` in the same pass, and writes `status` only when the value changes. `SettingsView` observes the two singletons with `@ObservedObject`.
+
+Where: `LokalBot/Views/Settings/SettingsPageHeader.swift` (`SettingsStatusModel`), `LokalBot/Views/Settings/SettingsView.swift` (`SettingsView`), `LokalBotTests/Models/Settings/SettingsStatusTests.swift`.
+
+### Incremental migration plan from `AppState` (`ObservableObject`) to `@Observable` and Swift 6
+
+Migrating the 3,500-line `AppState` and all SwiftUI views to `@Observable` and Swift 6 in one change carries too much regression risk. Move in four small stages:
+
+1. Convert leaf view models and status aggregators to `@Observable` first, following `SettingsStatusModel`: `AppSceneState`, `PowerSourceMonitor`, `AppUpdateManager`, `PermissionManager`, `ResourceMonitorViewModel`, `ModelCheckController`, `AgentRuntimeInstaller`, and `RecallWorkspace`. Replace any remaining `@StateObject` wrappers around shared singletons with `@ObservedObject` before converting each type.
+2. Extract the highest-churn UI state out of `AppState` into small `@Observable` stores passed through `.environment(...)`:
+   - `NavigationState`: `navSection`, `settingsTab`, `focusedSettingID`, `selectedMeetingIDs`, `actionSelection`, `selectedPersonID`, `selectedProjectID`, `meetingWorkspaceTabs`, `presentedMeetingSearchID`, `meetingPageSearchRequestRevision`, `evidenceMeetingID`, `evidenceReturnSection`, `askMode`, `askDateScope`, `quickRecallOpenedFromMainWindow`.
+   - `WorkspaceStatusState`: `lastError`, `textRecognitionStalled`, `micRecoveryNeeded`, `dayMemoryPaused`, `importingRecordings`, `embeddingBackfill`, `libraryReady`.
+   - `LibraryStore`: `meetings`, `latestDreamReport`, `dreamMemory`, `actionCompletionHints`, `followUpDraftMeeting`, `followThroughSession`.
+3. Convert the forwarded service controllers (`RecordingController`, `ProcessingPipeline`, `DictationCoordinator`, `OutcomeIndex`, `AudioSourceMonitor`, `EventKitCalendarEventProvider`, `ModelRoles`, `NavigationHandoff`) to `@Observable` and have views observe them directly, then remove the `objectWillChange.sink` forwarders in `AppState.init`.
+4. Move `SettingsStore` behind `@Observable` (or scoped settings slices so changing one preference stops invalidating unrelated pages), replace remaining `@unchecked Sendable` semaphore bridges with structured concurrency or dedicated queues, turn on `-strict-concurrency=targeted` and then `complete`, and switch the app target to Swift 6 mode last.
 
 ### Settings reads health data outside drawing
 

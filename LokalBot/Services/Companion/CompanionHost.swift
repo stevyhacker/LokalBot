@@ -25,6 +25,14 @@ final class CompanionHost: ObservableObject {
         let sharing: CompanionSharing
     }
 
+    struct BridgeTimeouts: Sendable {
+        var promptLookup: TimeInterval = 5
+        var opApply: TimeInterval = 15
+        var upload: TimeInterval = 60
+
+        static let standard = BridgeTimeouts()
+    }
+
     private let root: URL
     private let activityDatabaseURL: URL
     private let factory: CompanionServerFactory?
@@ -32,9 +40,12 @@ final class CompanionHost: ObservableObject {
     private let askResponder: CompanionAskResponder
     private let recordingReceiver: CompanionRecordingReceiver
     private let language: () -> AppLanguage
+    private let keyLoader: @Sendable (CompanionServerFactory) throws -> CompanionStaticKey
+    private let bridgeTimeouts: BridgeTimeouts
     private let serverQueue = DispatchQueue(label: "me.dotenv.LokalBot.companion-server", qos: .userInitiated)
     private let bonjour = CompanionBonjourAdvertiser()
     private var running: Running?
+    private var activeEvents: EventsBridge?
     private var generation = 0
     private var tick: Timer?
     private var wakeObserver: NSObjectProtocol?
@@ -43,7 +54,11 @@ final class CompanionHost: ObservableObject {
     init(root: URL, activityDatabaseURL: URL, factory: CompanionServerFactory?,
          opApplier: CompanionOpApplier, askResponder: CompanionAskResponder,
          recordingReceiver: CompanionRecordingReceiver,
-         language: @escaping () -> AppLanguage) {
+         language: @escaping () -> AppLanguage,
+         keyLoader: @escaping @Sendable (CompanionServerFactory) throws -> CompanionStaticKey = {
+             try CompanionKeyStore.loadOrCreate(factory: $0)
+         },
+         bridgeTimeouts: BridgeTimeouts = .standard) {
         self.root = root
         self.activityDatabaseURL = activityDatabaseURL
         self.factory = factory
@@ -51,6 +66,8 @@ final class CompanionHost: ObservableObject {
         self.askResponder = askResponder
         self.recordingReceiver = recordingReceiver
         self.language = language
+        self.keyLoader = keyLoader
+        self.bridgeTimeouts = bridgeTimeouts
     }
 
     var isListening: Bool {
@@ -74,6 +91,7 @@ final class CompanionHost: ObservableObject {
                 return
             }
             running.publisher.update(context: context(for: sharing))
+            activeEvents?.setAcceptsRecordings(sharing.acceptsRecordings)
             self.running = Running(server: running.server, publisher: running.publisher,
                                    fingerprint: running.fingerprint, sharing: sharing)
             updateBonjour()
@@ -91,6 +109,8 @@ final class CompanionHost: ObservableObject {
 
     func stop() {
         generation &+= 1
+        activeEvents?.invalidate()
+        activeEvents = nil
         tick?.invalidate()
         tick = nil
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
@@ -103,6 +123,7 @@ final class CompanionHost: ObservableObject {
         status = .off
         guard let stopping = running else { return }
         running = nil
+        stopping.publisher.stop()
         serverQueue.async { stopping.server.stop() }
     }
 
@@ -115,11 +136,16 @@ final class CompanionHost: ObservableObject {
         let attempt = generation
         status = .starting
         actionError = nil
-        let events = EventsBridge(host: self)
+        activeEvents?.invalidate()
+        let events = EventsBridge(host: self, timeouts: bridgeTimeouts)
+        events.setAcceptsRecordings(sharing.acceptsRecordings)
+        activeEvents = events
         let configuration = (databaseURL: databaseURL, macName: Self.macName, port: sharing.port)
-        serverQueue.async { [weak self] in
+        let queue = serverQueue
+        let keyLoader = self.keyLoader
+        queue.async { [weak self] in
             let result = Result { () -> (CompanionServer, String, Int) in
-                let key = try CompanionKeyStore.loadOrCreate(factory: factory)
+                let key = try keyLoader(factory)
                 let folder = configuration.databaseURL.deletingLastPathComponent()
                 try FileManager.default.createDirectory(
                     at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -133,13 +159,16 @@ final class CompanionHost: ObservableObject {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, attempt == self.generation else {
-                        if case .success(let started) = result { self?.serverQueue.async { started.0.stop() } }
+                        events.invalidate()
+                        if case .success(let started) = result { queue.async { started.0.stop() } }
                         return
                     }
                     switch result {
                     case .success(let (server, fingerprint, port)):
                         self.didStart(server: server, fingerprint: fingerprint, port: port, sharing: sharing)
                     case .failure(let error):
+                        events.invalidate()
+                        if self.activeEvents === events { self.activeEvents = nil }
                         lokalbotLog("companion host failed to start: \(error.localizedDescription)")
                         self.status = .failed(error.localizedDescription)
                     }
@@ -294,20 +323,52 @@ final class CompanionHost: ObservableObject {
     fileprivate var promptLanguage: AppLanguage { language() }
 
     private final class EventsBridge: CompanionServerEvents, @unchecked Sendable {
-        private weak var host: CompanionHost?
+        private struct BridgeState {
+            var stopped = false
+            var acceptsRecordings = false
+            var waiters: [UUID: (semaphore: DispatchSemaphore, cancel: () -> Void)] = [:]
+        }
 
-        init(host: CompanionHost) {
+        private weak var host: CompanionHost?
+        private let timeouts: BridgeTimeouts
+        private let state = OSAllocatedUnfairLock(initialState: BridgeState())
+
+        init(host: CompanionHost, timeouts: BridgeTimeouts) {
             self.host = host
+            self.timeouts = timeouts
+        }
+
+        deinit {
+            invalidate()
+        }
+
+        func setAcceptsRecordings(_ enabled: Bool) {
+            state.withLock { $0.acceptsRecordings = enabled }
+        }
+
+        func invalidate() {
+            let pending = state.withLock { current -> [(semaphore: DispatchSemaphore, cancel: () -> Void)] in
+                current.stopped = true
+                current.acceptsRecordings = false
+                let waiters = Array(current.waiters.values)
+                current.waiters.removeAll()
+                return waiters
+            }
+            for waiter in pending {
+                waiter.cancel()
+                waiter.semaphore.signal()
+            }
         }
 
         func approvePairing(deviceName: String, platform: String) -> Bool {
-            let language = DispatchQueue.main.sync { MainActor.assumeIsolated { host?.promptLanguage } }
-            guard let language else { return false }
+            guard let language = runOnMain(timeout: timeouts.promptLookup, work: { $0.promptLanguage }) else {
+                return false
+            }
             return CompanionPairingPrompt.ask(deviceName: deviceName, platform: platform, language: language)
         }
 
         func applyOp(_ json: String) -> CompanionOpResult {
-            let applied = DispatchQueue.main.sync { MainActor.assumeIsolated { host?.applyOp(json) } }
+            let applied = runOnMain(timeout: timeouts.opApply) { $0.applyOp(json) }
             guard let (result, publisher) = applied else {
                 return CompanionOpResult(status: .rejected, message: "Sharing is turned off on your Mac.")
             }
@@ -319,6 +380,10 @@ final class CompanionHost: ObservableObject {
         }
 
         func ask(_ requestJSON: String, output: CompanionAskOutput) {
+            guard !state.withLock({ $0.stopped }) else {
+                output.failed("Sharing with phones and tablets is turned off on your Mac.")
+                return
+            }
             DispatchQueue.main.async { [weak host] in
                 MainActor.assumeIsolated {
                     guard let host else {
@@ -331,25 +396,90 @@ final class CompanionHost: ObservableObject {
         }
 
         func devicesChanged() {
+            guard !state.withLock({ $0.stopped }) else { return }
             DispatchQueue.main.async { [weak host] in
                 MainActor.assumeIsolated { host?.refreshDevices() }
             }
         }
 
         func acceptsRecordings() -> Bool {
-            DispatchQueue.main.sync { MainActor.assumeIsolated { host?.acceptsRecordings == true } }
+            state.withLock { !$0.stopped && $0.acceptsRecordings }
         }
 
         func receiveRecording(_ json: String, fileURL: URL) -> CompanionUploadOutcome {
+            guard !Thread.isMainThread else {
+                return .deferred("Sharing with phones and tablets is busy on your Mac.")
+            }
             let finished = DispatchSemaphore(value: 0)
             let outcome = OSAllocatedUnfairLock<CompanionUploadOutcome?>(initialState: nil)
-            Task { @MainActor [weak host] in
+            let token = UUID()
+            let taskBox = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+            let registered = state.withLock { current -> Bool in
+                guard !current.stopped else { return false }
+                current.waiters[token] = (finished, { taskBox.withLock { $0 }?.cancel() })
+                return true
+            }
+            guard registered else {
+                return .deferred("Sharing with phones and tablets is turned off on your Mac.")
+            }
+
+            let task = Task { @MainActor [weak host, weak self] in
                 let result = await host?.receiveRecording(json, fileURL: fileURL)
                 outcome.withLock { $0 = result }
+                _ = self?.state.withLock { $0.waiters.removeValue(forKey: token) }
                 finished.signal()
             }
-            finished.wait()
+            let alreadyInvalidated = state.withLock { current -> Bool in
+                taskBox.withLock { $0 = task }
+                return current.stopped
+            }
+            if alreadyInvalidated {
+                task.cancel()
+                finished.signal()
+            }
+
+            let waited = finished.wait(timeout: .now() + timeouts.upload)
+            _ = state.withLock { $0.waiters.removeValue(forKey: token) }
+            if waited == .timedOut {
+                task.cancel()
+                return .deferred("This Mac timed out while importing the recording. Try again.")
+            }
             return outcome.withLock { $0 } ?? .deferred("Sharing with phones and tablets is turned off on your Mac.")
+        }
+
+        private func runOnMain<T: Sendable>(
+            timeout: TimeInterval,
+            work: @escaping @MainActor (CompanionHost) -> T
+        ) -> T? {
+            if Thread.isMainThread {
+                guard !state.withLock({ $0.stopped }), let host else { return nil }
+                return MainActor.assumeIsolated { work(host) }
+            }
+            let finished = DispatchSemaphore(value: 0)
+            let result = OSAllocatedUnfairLock<T?>(initialState: nil)
+            let token = UUID()
+            let item = DispatchWorkItem { [weak host, weak self] in
+                if let host, self?.state.withLock({ !$0.stopped }) == true {
+                    let value = MainActor.assumeIsolated { work(host) }
+                    result.withLock { $0 = value }
+                }
+                _ = self?.state.withLock { $0.waiters.removeValue(forKey: token) }
+                finished.signal()
+            }
+            let registered = state.withLock { current -> Bool in
+                guard !current.stopped else { return false }
+                current.waiters[token] = (finished, { item.cancel() })
+                return true
+            }
+            guard registered else { return nil }
+            DispatchQueue.main.async(execute: item)
+            let waited = finished.wait(timeout: .now() + timeout)
+            _ = state.withLock { $0.waiters.removeValue(forKey: token) }
+            if waited == .timedOut {
+                item.cancel()
+                return nil
+            }
+            return result.withLock { $0 }
         }
     }
 }

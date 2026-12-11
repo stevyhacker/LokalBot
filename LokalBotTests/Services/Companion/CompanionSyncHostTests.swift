@@ -60,6 +60,180 @@ final class CompanionSyncHostTests: XCTestCase {
         XCTAssertEqual(try server.pairedDevices(), [])
         XCTAssertEqual(server.connectedDeviceIDs(), [])
     }
+
+    @MainActor
+    func testDeallocatingCompanionHostDuringStartStopsLeakedServer() async throws {
+        let startEntered = expectation(description: "server start entered")
+        let serverStopped = expectation(description: "leaked server stopped")
+        let releaseStart = DispatchSemaphore(value: 0)
+        let fakeServer = StubCompanionServer(
+            onStart: {
+                startEntered.fulfill()
+                _ = releaseStart.wait(timeout: .now() + 5)
+            },
+            onStop: { serverStopped.fulfill() })
+        let factory = Self.stubFactory(server: fakeServer) { _ in }
+
+        var host: CompanionHost? = makeStubHost(factory: factory)
+        var sharing = CompanionSharing()
+        sharing.enabled = true
+        host?.apply(sharing)
+
+        await fulfillment(of: [startEntered], timeout: 2)
+        host = nil
+        releaseStart.signal()
+        await fulfillment(of: [serverStopped], timeout: 2)
+        XCTAssertEqual(fakeServer.stopCount, 1)
+    }
+
+    @MainActor
+    func testEventsBridgeAcceptsRecordingsWithoutMainSyncAndStopUnblocksUpload() async throws {
+        let capturedEvents = OSAllocatedUnfairLock<CompanionServerEvents?>(initialState: nil)
+        let fakeServer = StubCompanionServer(onStart: {}, onStop: {})
+        let factory = Self.stubFactory(server: fakeServer) { events in
+            capturedEvents.withLock { $0 = events }
+        }
+        let uploadStarted = expectation(description: "upload started")
+        let host = makeStubHost(
+            factory: factory,
+            importRecording: { _, _ in
+                uploadStarted.fulfill()
+                try await Task.sleep(for: .seconds(30))
+                throw CancellationError()
+            })
+
+        var sharing = CompanionSharing()
+        sharing.enabled = true
+        sharing.acceptsRecordings = true
+        host.apply(sharing)
+
+        let deadline = Date().addingTimeInterval(2)
+        while !host.isListening, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(host.isListening)
+        let events = try XCTUnwrap(capturedEvents.withLock { $0 })
+
+        XCTAssertTrue(events.acceptsRecordings())
+        sharing.acceptsRecordings = false
+        host.apply(sharing)
+        XCTAssertFalse(events.acceptsRecordings())
+        sharing.acceptsRecordings = true
+        host.apply(sharing)
+        XCTAssertTrue(events.acceptsRecordings())
+
+        let outcomeBox = OSAllocatedUnfairLock<CompanionUploadOutcome?>(initialState: nil)
+        let finished = expectation(description: "receiveRecording unblocked")
+        let startedAt = Date()
+        let fileURL = fixture.root.appendingPathComponent("upload.m4a")
+        try Data("audio".utf8).write(to: fileURL)
+        let payload = """
+        {"id":"\(UUID().uuidString)","title":"Check-in","startedAt":"2026-11-20T10:00:00Z","format":"aac-adts","deviceName":"Phone"}
+        """
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome = events.receiveRecording(payload, fileURL: fileURL)
+            outcomeBox.withLock { $0 = outcome }
+            finished.fulfill()
+        }
+
+        await fulfillment(of: [uploadStarted], timeout: 2)
+        host.stop()
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 5)
+        XCTAssertEqual(outcomeBox.withLock { $0 }?.status, .deferred)
+    }
+
+    @MainActor
+    private func makeStubHost(
+        factory: CompanionServerFactory,
+        importRecording: @escaping @MainActor (URL, MeetingImportService.DeviceOrigin) async throws -> Meeting = { _, _ in
+            throw CancellationError()
+        }
+    ) -> CompanionHost {
+        let storage = StorageManager(rootURL: fixture.root)
+        let outcomes = OutcomeIndex(storage: storage)
+        let opApplier = CompanionOpApplier(outcomes: outcomes, meetings: { [] })
+        let askResponder = CompanionAskResponder(dependencies: .init(
+            settings: { AppSettings() },
+            makeEngine: { throw TextEngineError.unavailable("stub") },
+            tools: { StubChatToolRunner() },
+            meetings: { [] }))
+        let receiver = CompanionRecordingReceiver(dependencies: .init(
+            meetingExists: { _ in false },
+            language: { .english },
+            importRecording: importRecording,
+            didImport: { _ in }))
+        return CompanionHost(
+            root: fixture.root,
+            activityDatabaseURL: fixture.activityDatabaseURL,
+            factory: factory,
+            opApplier: opApplier,
+            askResponder: askResponder,
+            recordingReceiver: receiver,
+            language: { .english },
+            keyLoader: { _ in
+                CompanionStaticKey(privateKey: Data(repeating: 1, count: 32),
+                                   publicKey: Data(repeating: 2, count: 32))
+            })
+    }
+
+    private static func stubFactory(
+        server: StubCompanionServer,
+        onCreate: @escaping @Sendable (CompanionServerEvents) -> Void
+    ) -> CompanionServerFactory {
+        CompanionServerFactory(
+            makeServer: { _, events in
+                onCreate(events)
+                return server
+            },
+            generateStaticKey: {
+                CompanionStaticKey(privateKey: Data(repeating: 1, count: 32),
+                                   publicKey: Data(repeating: 2, count: 32))
+            },
+            publicKey: { _ in Data(repeating: 2, count: 32) },
+            keyFingerprint: { _ in "0123456789abcdef" },
+            localAddresses: { ["127.0.0.1"] })
+    }
+}
+
+@MainActor
+private final class StubChatToolRunner: ChatToolRunner {
+    var specs: [ChatToolSpec] { [] }
+    func libraryOverview() -> String { "" }
+    func run(_ call: ChatToolCall) async -> ChatToolResult {
+        ChatToolResult(text: "", summary: "")
+    }
+}
+
+private final class StubCompanionServer: CompanionServer, @unchecked Sendable {
+    private let onStart: @Sendable () -> Void
+    private let onStop: @Sendable () -> Void
+    private let stops = OSAllocatedUnfairLock(initialState: 0)
+
+    init(onStart: @escaping @Sendable () -> Void, onStop: @escaping @Sendable () -> Void) {
+        self.onStart = onStart
+        self.onStop = onStop
+    }
+
+    var stopCount: Int { stops.withLock { $0 } }
+
+    func start() throws { onStart() }
+    func stop() {
+        stops.withLock { $0 += 1 }
+        onStop()
+    }
+    func boundPort() -> Int { 51_234 }
+    func beginPairing(addresses: [String]) throws -> CompanionPairingOffer {
+        CompanionPairingOffer(qrPayload: "lokalbot://pair?d=stub", pairingID: "stub", expiresAt: Date().addingTimeInterval(60))
+    }
+    func cancelPairing() {}
+    func pairedDevices() throws -> [CompanionPairedDevice] { [] }
+    func removeDevice(id: String) throws {}
+    func connectedDeviceIDs() -> Set<String> { [] }
+    func publish(kind: String, key: String, bodyJSON: String) throws -> Bool { false }
+    func remove(kind: String, key: String) throws -> Bool { false }
+    func recordKeys(kind: String) throws -> [String] { [] }
+    func setManifest(bodyJSON: String) throws {}
 }
 
 final class CompanionRecordingTripTests: XCTestCase {

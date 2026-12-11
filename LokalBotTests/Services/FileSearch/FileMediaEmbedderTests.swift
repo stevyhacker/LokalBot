@@ -1,6 +1,7 @@
 import CoreGraphics
 import DigUpKit
 import ImageIO
+import os
 import UniformTypeIdentifiers
 import XCTest
 @testable import LokalBot
@@ -173,6 +174,53 @@ final class FileMediaEmbedderTests: XCTestCase {
         XCTAssertEqual(FileMediaEmbedder.workerInfo.dim, 768)
     }
 
+    func testAsyncEmbedImageReturnsVectorAndCancelsStalledRequests() async throws {
+        MediaEmbedderURLProtocolStub.respond { _ in (200, Self.response(count: 1)) }
+        let embedder = makeEmbedder()
+        let vector = try await embedder.embedImage(png: Data([0x89, 0x50, 0x4E, 0x47]))
+        XCTAssertEqual(vector.count, 768)
+
+        let started = expectation(description: "stalled request started")
+        MediaEmbedderURLProtocolStub.stall { started.fulfill() }
+        let clockStart = Date()
+        let task = Task { try await embedder.embedImage(png: Data([0x89, 0x50, 0x4E, 0x47])) }
+        await fulfillment(of: [started], timeout: 2)
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+            XCTAssertLessThan(Date().timeIntervalSince(clockStart), 5)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    func testCloseUnblocksStalledSynchronousRequest() async {
+        let started = expectation(description: "sync request started")
+        MediaEmbedderURLProtocolStub.stall { started.fulfill() }
+        let embedder = makeEmbedder()
+        let finished = expectation(description: "sync request finished")
+        let clockStart = Date()
+        let errorBox = OSAllocatedUnfairLock<Error?>(initialState: nil)
+
+        DispatchQueue.global(qos: .utility).async {
+            do {
+                _ = try embedder.embedTexts(["title: none | text: hello"])
+            } catch {
+                errorBox.withLock { $0 = error }
+            }
+            finished.fulfill()
+        }
+
+        await fulfillment(of: [started], timeout: 2)
+        embedder.close()
+        await fulfillment(of: [finished], timeout: 2)
+        XCTAssertLessThan(Date().timeIntervalSince(clockStart), 5)
+        XCTAssertTrue(errorBox.withLock { $0 } is WorkerError)
+    }
+
     private func makeEmbedder() -> FileMediaEmbedder {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MediaEmbedderURLProtocolStub.self]
@@ -219,6 +267,7 @@ private final class MediaEmbedderURLProtocolStub: URLProtocol {
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var handler: (([String: Any]) -> (Int, Data))?
+    nonisolated(unsafe) private static var onStall: (() -> Void)?
     nonisolated(unsafe) private static var recorded: [Recorded] = []
 
     static var requests: [Recorded] {
@@ -230,12 +279,21 @@ private final class MediaEmbedderURLProtocolStub: URLProtocol {
     static func respond(_ handler: @escaping ([String: Any]) -> (Int, Data)) {
         lock.lock()
         self.handler = handler
+        onStall = nil
+        lock.unlock()
+    }
+
+    static func stall(onStart: @escaping () -> Void) {
+        lock.lock()
+        handler = nil
+        onStall = onStart
         lock.unlock()
     }
 
     static func reset() {
         lock.lock()
         handler = nil
+        onStall = nil
         recorded = []
         lock.unlock()
     }
@@ -249,7 +307,12 @@ private final class MediaEmbedderURLProtocolStub: URLProtocol {
         Self.lock.lock()
         Self.recorded.append(Recorded(request: request, body: body))
         let handler = Self.handler
+        let onStall = Self.onStall
         Self.lock.unlock()
+        if let onStall {
+            onStall()
+            return
+        }
         let (status, payload) = handler?(body) ?? (500, Data())
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
