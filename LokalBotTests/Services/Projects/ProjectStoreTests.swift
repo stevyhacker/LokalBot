@@ -261,4 +261,34 @@ final class ProjectStoreTests: XCTestCase {
         XCTAssertNil(store.summaries[id])
         XCTAssertNil(ProjectStore(directory: directory).summaries[id])
     }
+
+    func testStaleProfileFromBeforeWithdrawalIsNotWrittenUntilRefreshed() async throws {
+        let store = ProjectStore(directory: directory)
+        let id = try XCTUnwrap(store.track(name: "Atlas"))
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        var staleProfile = ProjectProfile(
+            id: "tracked:" + id.uuidString, name: "Atlas", kind: .tracked(id), otherNames: [],
+            meetings: [], myActions: [], othersActions: [], olderOthersActions: [], decisions: [], reviewNotes: [],
+            days: [], windows: [], people: [], lastActive: nil)
+        staleProfile.workSessions = [
+            .init(id: "t1", dayKey: "2026-05-27", start: start, end: start.addingTimeInterval(1_800),
+                  duration: 1_800, title: "Atlas design", apps: ["Figma"], isAssigned: true),
+        ]
+        staleProfile.evidenceEpoch = store.currentEvidenceEpoch
+
+        try store.withdrawSummariesOrThrow(citingDays: ["2026-05-27"])
+
+        XCTAssertFalse(store.shouldWriteAutomatically(staleProfile))
+        let rejected = store.startWritingSummary(for: staleProfile, automatic: false, location: "this Mac") {
+            NoteEngine()
+        }
+        XCTAssertNil(rejected)
+        XCTAssertNil(store.summaries[id])
+
+        var refreshedProfile = staleProfile
+        refreshedProfile.evidenceEpoch = store.currentEvidenceEpoch
+        XCTAssertTrue(store.shouldWriteAutomatically(refreshedProfile))
+        await store.writeSummary(for: refreshedProfile, automatic: true, location: "this Mac") { NoteEngine() }
+        XCTAssertNotNil(store.summaries[id])
+    }
 }

@@ -14,6 +14,8 @@ final class ProjectStore: ObservableObject {
     private var invalidatedMeetings: [UUID: UInt64] = [:]
     private var invalidatedDays: [String: UInt64] = [:]
 
+    var currentEvidenceEpoch: UInt64 { invalidationEpoch }
+
     init(directory: URL) {
         self.directory = directory
         load()
@@ -156,6 +158,11 @@ final class ProjectStore: ObservableObject {
         guard let id = project.trackedID, !writing.contains(id) else { return false }
         let evidence = ProjectStatusGenerator.evidence(for: project)
         guard !evidence.isEmpty, summaryState(for: project) != .current else { return false }
+        let epoch = project.evidenceEpoch ?? invalidationEpoch
+        guard !isInvalidated(
+            meetingIDs: Set(evidence.meetingIDs),
+            dayKeys: Set(evidence.sourceDayKeys),
+            since: epoch) else { return false }
         return !automaticAttempts.contains(id.uuidString + ProjectStatusGenerator.fingerprint(evidence))
     }
 
@@ -169,9 +176,13 @@ final class ProjectStore: ObservableObject {
                              makeEngine: @escaping @MainActor () async throws -> TextEngine) -> Task<Void, Never>? {
         guard let id = project.trackedID, !writing.contains(id) else { return nil }
         let evidence = ProjectStatusGenerator.evidence(for: project)
+        let startedEpoch = project.evidenceEpoch ?? invalidationEpoch
+        guard !isInvalidated(
+            meetingIDs: Set(evidence.meetingIDs),
+            dayKeys: Set(evidence.sourceDayKeys),
+            since: startedEpoch) else { return nil }
         let attemptKey = id.uuidString + ProjectStatusGenerator.fingerprint(evidence)
         if automatic { automaticAttempts.insert(attemptKey) }
-        let startedEpoch = invalidationEpoch
         writing.insert(id)
         errors[id] = nil
         return Task { [weak self] in

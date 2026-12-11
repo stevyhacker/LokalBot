@@ -2023,6 +2023,13 @@ pub fn build_people_and_projects_with_options(
     Ok((people, projects))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectSummarySave {
+    Saved,
+    Invalidated,
+    Unavailable,
+}
+
 impl Library {
     pub fn projects(&self) -> Result<Vec<ProjectProfile>> {
         Ok(build_people_and_projects(self)?.1)
@@ -2065,13 +2072,13 @@ impl Library {
         &self,
         summary: ProjectSummary,
         started_revision: u64,
-    ) -> Result<bool> {
+    ) -> Result<ProjectSummarySave> {
         let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
         let Some(state) = crate::evidence::read_state(self.paths().root()) else {
-            return Ok(false);
+            return Ok(ProjectSummarySave::Unavailable);
         };
         if summary_invalidated_since(&summary, &state, started_revision) {
-            return Ok(false);
+            return Ok(ProjectSummarySave::Invalidated);
         }
         if let Some(tracked_id) = summary
             .project_id
@@ -2079,10 +2086,10 @@ impl Library {
             .and_then(|raw| Uuid::parse_str(raw).ok())
             && self.project_curation()?.tracked_by_id(tracked_id).is_none()
         {
-            return Ok(false);
+            return Ok(ProjectSummarySave::Invalidated);
         }
         self.save_project_summary_locked(summary)?;
-        Ok(true)
+        Ok(ProjectSummarySave::Saved)
     }
 
     fn save_project_summary_locked(&self, summary: ProjectSummary) -> Result<()> {
@@ -2747,31 +2754,31 @@ mod tests {
         library.save_project_curation(&curation).unwrap();
 
         let base = crate::time::parse_iso("2026-05-27T09:00:00Z").unwrap();
-        let root_a = root.clone();
-        let root_b = root.clone();
+        let lib_a = library.clone();
+        let lib_b = library.clone();
         let handle_a = std::thread::spawn(move || {
-            let lib = Library::open(crate::LibraryPaths::new(&root_a)).unwrap();
-            lib.update_project_curation(|c| {
-                c.assign_work(
-                    "2026-05-27",
-                    base,
-                    base + chrono::Duration::minutes(30),
-                    Some(atlas),
-                )
-            })
-            .unwrap()
+            lib_a
+                .update_project_curation(|c| {
+                    c.assign_work(
+                        "2026-05-27",
+                        base,
+                        base + chrono::Duration::minutes(30),
+                        Some(atlas),
+                    )
+                })
+                .unwrap()
         });
         let handle_b = std::thread::spawn(move || {
-            let lib = Library::open(crate::LibraryPaths::new(&root_b)).unwrap();
-            lib.update_project_curation(|c| {
-                c.assign_work(
-                    "2026-05-27",
-                    base + chrono::Duration::minutes(30),
-                    base + chrono::Duration::minutes(60),
-                    Some(beta),
-                )
-            })
-            .unwrap()
+            lib_b
+                .update_project_curation(|c| {
+                    c.assign_work(
+                        "2026-05-27",
+                        base + chrono::Duration::minutes(30),
+                        base + chrono::Duration::minutes(60),
+                        Some(beta),
+                    )
+                })
+                .unwrap()
         });
         assert!(handle_a.join().unwrap());
         assert!(handle_b.join().unwrap());
@@ -2813,7 +2820,9 @@ mod tests {
 
         let at = crate::time::parse_iso("2026-10-15T12:00:00Z").unwrap();
         let day_key = crate::time::local_day(at).format("%Y-%m-%d").to_string();
-        let started_revision = crate::evidence::current_revision(dir.path()).unwrap();
+        let started_revision = crate::evidence::current_revision_locked(dir.path())
+            .unwrap()
+            .unwrap();
 
         crate::evidence::with_screen_mutation(
             dir.path(),
@@ -2836,20 +2845,37 @@ mod tests {
             engine_name: "Test".into(),
             location: "on this PC".into(),
         };
-        assert!(
-            !library
+        assert_eq!(
+            library
                 .save_project_summary_if_unrevoked(stale.clone(), started_revision)
-                .unwrap()
+                .unwrap(),
+            ProjectSummarySave::Invalidated
         );
         assert!(library.project_summaries().unwrap().is_empty());
 
-        let post_revision = crate::evidence::current_revision(dir.path()).unwrap();
-        assert!(
+        let post_revision = crate::evidence::current_revision_locked(dir.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
             library
-                .save_project_summary_if_unrevoked(stale, post_revision)
-                .unwrap()
+                .save_project_summary_if_unrevoked(stale.clone(), post_revision)
+                .unwrap(),
+            ProjectSummarySave::Saved
         );
         assert_eq!(library.project_summaries().unwrap().len(), 1);
+
+        std::fs::write(dir.path().join(crate::evidence::EVIDENCE_FILE), "not json").unwrap();
+        assert_eq!(
+            crate::evidence::current_revision_locked(dir.path()).unwrap(),
+            None
+        );
+        assert_eq!(
+            library
+                .save_project_summary_if_unrevoked(stale, post_revision)
+                .unwrap(),
+            ProjectSummarySave::Unavailable
+        );
+        std::fs::remove_file(dir.path().join(crate::evidence::EVIDENCE_FILE)).unwrap();
 
         let meeting = library.create_meeting("Atlas sync", "Zoom", at).unwrap();
         let meeting_only = ProjectSummary {

@@ -509,7 +509,8 @@ final class AppState: ObservableObject {
             curation: projectStore.curation,
             peopleCuration: peopleStore.curation,
             root: storage.rootURL,
-            activityDatabaseURL: activityStore.databaseURL))
+            activityDatabaseURL: activityStore.databaseURL,
+            evidenceEpoch: projectStore.currentEvidenceEpoch))
     }
 
     func writeProjectSummary(for project: ProjectProfile, automatic: Bool) {
@@ -2458,6 +2459,7 @@ final class AppState: ObservableObject {
                          comparisonWindowDays: activityOnly ? 1 : DreamCompiler.comparisonWindowDays,
                          activityOnly: activityOnly)
         if !meetingIDs.isEmpty { personalModel.retractIfLoaded() }
+        if navSection == .projects || navSection == .people { refreshConnections() }
         companionHost?.evidenceChanged(days: days, meetingIDs: meetingIDs)
     }
 

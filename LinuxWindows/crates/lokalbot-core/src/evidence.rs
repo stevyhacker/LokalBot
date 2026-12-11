@@ -105,6 +105,11 @@ pub fn current_revision(root: &Path) -> Option<u64> {
     read_state(root).map(|state| state.revision)
 }
 
+pub fn current_revision_locked(root: &Path) -> Result<Option<u64>> {
+    let _lock = StoreLock::acquire(root)?;
+    Ok(current_revision(root))
+}
+
 pub fn read_work_memory(root: &Path) -> Option<Vec<u8>> {
     let state = read_state(root)?;
     let bytes = fs::read(root.join(MEMORY_FILE)).ok()?;

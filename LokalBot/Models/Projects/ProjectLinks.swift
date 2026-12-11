@@ -119,6 +119,7 @@ struct ProjectProfile: Identifiable, Equatable, Sendable {
     var workSessions: [WorkSessionRef] = []
     var screenMoments: [ScreenMomentRef] = []
     var rules: [ProjectCuration.MatchRule] = []
+    var evidenceEpoch: UInt64?
 
     var trackedID: UUID? {
         if case .tracked(let id) = kind { return id }
@@ -138,7 +139,8 @@ struct ProjectProfile: Identifiable, Equatable, Sendable {
                        olderOthersActions: olderOthersActions, decisions: decisions, reviewNotes: reviewNotes,
                        days: days, windows: windows, people: people, lastActive: lastActive,
                        windowCount: windowCount, agentWork: agentWork, digestEntries: digestEntries,
-                       workSessions: workSessions, screenMoments: screenMoments, rules: rules)
+                       workSessions: workSessions, screenMoments: screenMoments, rules: rules,
+                       evidenceEpoch: evidenceEpoch)
     }
 }
 

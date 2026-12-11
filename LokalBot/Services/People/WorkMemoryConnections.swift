@@ -18,6 +18,7 @@ final class WorkMemoryConnections: ObservableObject {
         var root: URL
         var activityDatabaseURL: URL
         var includeScreenText = true
+        var evidenceEpoch: UInt64?
         var now = Date()
     }
 
@@ -126,13 +127,18 @@ final class WorkMemoryConnections: ObservableObject {
         let screenExcerpts: [UUID: [ProjectProfile.ScreenMomentRef]] = input.includeScreenText
             ? loadScreenExcerpts(curation: input.curation, store: store, interval: recentInterval, calendar: calendar)
             : [:]
-        let projects = ProjectLinks.build(.init(
+        var projects = ProjectLinks.build(.init(
             curation: input.curation, memory: input.memory, meetings: recent, summaries: summaries,
             transcripts: transcripts,
             projections: input.projections.filter { recentIDs.contains($0.meeting.id) },
             activity: activity, agentBursts: agentBursts, digests: digests,
             savedMoments: savedMoments, screenExcerpts: screenExcerpts, people: people,
             excludedTopicWords: excludedTopicWords(people: people, activity: activity)), now: input.now)
+        if let evidenceEpoch = input.evidenceEpoch {
+            for index in projects.indices {
+                projects[index].evidenceEpoch = evidenceEpoch
+            }
+        }
 
         var summaryLines: [UUID: [PersonNotes.SummaryLine]] = [:]
         for (id, summary) in summaries { summaryLines[id] = PersonNotes.lines(fromSummary: summary) }
