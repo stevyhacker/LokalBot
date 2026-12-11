@@ -7,9 +7,13 @@ import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import me.dotenv.lokalbot.companion.FakeCapture
 import me.dotenv.lokalbot.companion.PairedTestLibrary
@@ -227,10 +231,17 @@ class RecordingTest {
         assertThat(sentPercent(5_000_000_000, 10_000_000_000)).isEqualTo(50)
     }
 
+    private fun <T> TestScope.observe(flow: StateFlow<T>): StateFlow<T> {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { flow.collect {} }
+        return flow
+    }
+
     @Test
-    fun `the meetings list shows recordings and acts on them`() {
+    fun `the meetings list shows recordings and acts on them`() = runTest {
         library = PairedTestLibrary(rows = listOf(recording(RecordingState.Waiting, id = "a"), recording(RecordingState.Failed, id = "b", message = "No audio")))
         val viewModel = MeetingsViewModel(library)
+        observe(viewModel.computerName)
+        observe(viewModel.recordings)
         assertThat(viewModel.computerName.value).isEqualTo("Studio Computer")
         assertThat(viewModel.recordings.value.map { it.status }).containsExactly(RecordingStatus.Waiting(null), RecordingStatus.Failed("No audio")).inOrder()
 
@@ -247,18 +258,19 @@ class RecordingTest {
     }
 
     @Test
-    fun `a computer with recordings off explains waiting rows but blocks nothing`() {
+    fun `a computer with recordings off explains waiting rows but blocks nothing`() = runTest {
         val turnedOff = object : CompanionRepository by library {
             override suspend fun manifest() = library.manifest()?.copy(recordingsEnabled = false)
         }
         library.recordings.value = listOf(recording(RecordingState.Waiting))
         val viewModel = MeetingsViewModel(turnedOff)
+        observe(viewModel.recordings)
         assertThat(viewModel.recordings.value.single().status).isEqualTo(RecordingStatus.Waiting(null, computerTurnedItOff = true))
         assertThat(turnedOff.canRecord).isTrue()
     }
 
     @Test
-    fun `the removal confirmation counts what hasn't reached the computer`() {
+    fun `the removal confirmation counts what hasn't reached the computer`() = runTest {
         library = PairedTestLibrary(
             rows = listOf(
                 recording(RecordingState.Waiting, id = "a"),
@@ -266,15 +278,15 @@ class RecordingTest {
                 recording(RecordingState.Uploaded, id = "c"),
             ),
         )
-        assertThat(SettingsViewModel(library).unsentRecordings.value).isEqualTo(2)
-        assertThat(SettingsViewModel(TestLibrary.repository()).unsentRecordings.value).isEqualTo(0)
+        assertThat(observe(SettingsViewModel(library).unsentRecordings).value).isEqualTo(2)
+        assertThat(observe(SettingsViewModel(TestLibrary.repository()).unsentRecordings).value).isEqualTo(0)
     }
 
     @Test
-    fun `the sample library records locally onto this device when backed by the unpaired store`() = runBlocking {
+    fun `the sample library records locally onto this device when backed by the unpaired store`() = runTest {
         val dir = Files.createTempDirectory("lokalbot-sample-rec").toFile()
         try {
-            val store = UnpairedRecordingsStore(dir, now = { TestLibrary.now })
+            val store = UnpairedRecordingsStore(dir, now = { TestLibrary.now }, io = UnconfinedTestDispatcher(testScheduler))
             val sample = TestLibrary.repository(localRecordings = store)
             assertThat(sample.canRecord).isTrue()
             val draft = sample.beginRecording("Walkthrough")!!
@@ -283,7 +295,7 @@ class RecordingTest {
             assertThat(sample.recordings.value).hasSize(1)
             assertThat(sample.recordings.value.single().state).isEqualTo(RecordingState.Waiting)
             assertThat(sample.uploadRecordings()).isEqualTo(UploadOutcome.Finished(0, 1, 0))
-            assertThat(MeetingsViewModel(sample).recordings.value.single().status)
+            assertThat(observe(MeetingsViewModel(sample).recordings).value.single().status)
                 .isEqualTo(RecordingStatus.Waiting(null, unpaired = true))
         } finally {
             dir.deleteRecursively()

@@ -8,11 +8,12 @@ use std::collections::HashSet;
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use serde_json::{Value, json};
 
+use crate::cancel::{self, CancelToken};
 use crate::error::{Result, SyncError};
 use crate::keys::{self, KEY_LEN};
 use crate::messages::{Envelope, Message};
@@ -135,7 +136,7 @@ impl SyncClient {
         let tuning = self.tuning();
         let mut reached_wrong_mac = false;
         let mut reached_mac = false;
-        for (socket, stream) in connections(&payload.addresses, payload.port, &tuning) {
+        for (socket, stream) in connections(&payload.addresses, payload.port, &tuning, None) {
             match self.pair_over(stream, &payload, &tuning) {
                 PairAttempt::NoHandshake => reached_mac = true,
                 PairAttempt::WrongMac => reached_wrong_mac = true,
@@ -170,20 +171,15 @@ impl SyncClient {
     }
 
     pub fn sync(&self, extra_addresses: Vec<String>) -> Result<SyncReport> {
-        let _sync = self.sync_lock.lock();
-        let tuning = self.tuning();
-        let pairing = self
-            .store
-            .lock()
-            .pairing()?
-            .ok_or_else(SyncError::not_paired)?;
-        let (channel, mut inbox, address) = self.connect(&pairing, &extra_addresses, &tuning)?;
-        let result = self.run_sync(&channel, &mut inbox, &tuning, &address);
-        if result.is_ok() {
-            let _ = channel.send(&Message::Bye);
-        }
-        channel.close();
-        self.finish(result)
+        self.sync_with(&extra_addresses, None)
+    }
+
+    pub fn sync_cancellable(
+        &self,
+        extra_addresses: Vec<String>,
+        cancel: Arc<CancelToken>,
+    ) -> Result<SyncReport> {
+        self.sync_with(&extra_addresses, Some(&*cancel))
     }
 
     pub fn unpair(&self) -> Result<()> {
@@ -261,46 +257,17 @@ impl SyncClient {
         extra_addresses: Vec<String>,
         listener: Box<dyn AskListener>,
     ) -> Result<String> {
-        let (request_id, request) = parse_request(&request_json)?;
-        let pairing = {
-            let store = self.store.lock();
-            match store.pairing()? {
-                Some(pairing) => pairing,
-                None if store.is_sample()? => {
-                    let now = now_iso();
-                    let result = sample::answer(&store, &request_id, &request, &now)?;
-                    store.save_answer(&request_id, &request, &result, &now)?;
-                    drop(store);
-                    if let Some(answer) = str_field(&result, "answer") {
-                        listener.on_delta(answer.to_owned());
-                    }
-                    return Ok(result.to_string());
-                }
-                None => return Err(SyncError::not_paired()),
-            }
-        };
-        let tuning = self.tuning();
-        let (channel, mut inbox, _) = self.connect(&pairing, &extra_addresses, &tuning)?;
-        let result = run_ask(
-            &channel,
-            &mut inbox,
-            &tuning,
-            &self.device_id,
-            &request_id,
-            &request,
-            &*listener,
-        );
-        channel.close();
-        if let Err(SyncError::Interrupted(_)) = &result {
-            self.store
-                .lock()
-                .queue_question(&request_id, &request, &now_iso())?;
-        }
-        let result = self.finish(result)?;
-        self.store
-            .lock()
-            .save_answer(&request_id, &request, &result, &now_iso())?;
-        Ok(result.to_string())
+        self.ask_with(&request_json, &extra_addresses, &*listener, None)
+    }
+
+    pub fn ask_cancellable(
+        &self,
+        request_json: String,
+        extra_addresses: Vec<String>,
+        listener: Box<dyn AskListener>,
+        cancel: Arc<CancelToken>,
+    ) -> Result<String> {
+        self.ask_with(&request_json, &extra_addresses, &*listener, Some(&*cancel))
     }
 
     pub fn queue_question(&self, request_json: String) -> Result<()> {
@@ -424,8 +391,8 @@ impl SyncClient {
             .lock()
             .pairing()?
             .ok_or_else(SyncError::not_paired)?;
-        let (channel, mut inbox, address) = self.connect(&pairing, &[], &tuning)?;
-        let report = self.run_sync(&channel, &mut inbox, &tuning, &address);
+        let (channel, mut inbox, address) = self.connect(&pairing, &[], &tuning, None)?;
+        let report = self.run_sync(&channel, &mut inbox, &tuning, &address, None);
         self.finish(report)?;
         Ok((channel, inbox))
     }
@@ -437,13 +404,13 @@ impl SyncClient {
             .lock()
             .pairing()?
             .ok_or_else(SyncError::not_paired)?;
-        let (channel, inbox, _) = self.connect(&pairing, &[], &tuning)?;
+        let (channel, inbox, _) = self.connect(&pairing, &[], &tuning, None)?;
         Ok((channel, inbox))
     }
 
     pub(crate) fn open_session(&self, purpose: &str, cursor: u64) -> Result<(Arc<Channel>, Inbox)> {
         let (channel, mut inbox) = self.connect_raw()?;
-        self.hello(&channel, &mut inbox, &self.tuning(), cursor, purpose)?;
+        self.hello(&channel, &mut inbox, &self.tuning(), cursor, purpose, None)?;
         Ok((channel, inbox))
     }
 
@@ -575,22 +542,112 @@ impl SyncClient {
         })
     }
 
+    fn lock_sync(&self, cancel: Option<&CancelToken>) -> Result<MutexGuard<'_, ()>> {
+        if cancel.is_none() {
+            return Ok(self.sync_lock.lock());
+        }
+        loop {
+            cancel::check(cancel)?;
+            if let Some(guard) = self.sync_lock.try_lock_for(Duration::from_millis(25)) {
+                return Ok(guard);
+            }
+        }
+    }
+
+    fn sync_with(
+        &self,
+        extra_addresses: &[String],
+        cancel: Option<&CancelToken>,
+    ) -> Result<SyncReport> {
+        let _sync = self.lock_sync(cancel)?;
+        let tuning = self.tuning();
+        let pairing = self
+            .store
+            .lock()
+            .pairing()?
+            .ok_or_else(SyncError::not_paired)?;
+        let (channel, mut inbox, address) =
+            self.connect(&pairing, extra_addresses, &tuning, cancel)?;
+        let _guard = cancel::guard_channel(cancel, &channel)?;
+        let result = self.run_sync(&channel, &mut inbox, &tuning, &address, cancel);
+        if result.is_ok() {
+            let _ = channel.send(&Message::Bye);
+        }
+        channel.close();
+        cancel::settle(cancel, self.finish(result))
+    }
+
+    fn ask_with(
+        &self,
+        request_json: &str,
+        extra_addresses: &[String],
+        listener: &dyn AskListener,
+        cancel: Option<&CancelToken>,
+    ) -> Result<String> {
+        let (request_id, request) = parse_request(request_json)?;
+        let pairing = {
+            let store = self.store.lock();
+            match store.pairing()? {
+                Some(pairing) => pairing,
+                None if store.is_sample()? => {
+                    let now = now_iso();
+                    let result = sample::answer(&store, &request_id, &request, &now)?;
+                    store.save_answer(&request_id, &request, &result, &now)?;
+                    drop(store);
+                    if let Some(answer) = str_field(&result, "answer") {
+                        listener.on_delta(answer.to_owned());
+                    }
+                    return Ok(result.to_string());
+                }
+                None => return Err(SyncError::not_paired()),
+            }
+        };
+        let tuning = self.tuning();
+        let (channel, mut inbox, _) = self.connect(&pairing, extra_addresses, &tuning, cancel)?;
+        let _guard = cancel::guard_channel(cancel, &channel)?;
+        let result = run_ask(
+            &channel,
+            &mut inbox,
+            &tuning,
+            &self.device_id,
+            &request_id,
+            &request,
+            listener,
+            cancel,
+        );
+        channel.close();
+        let result = cancel::settle(cancel, result);
+        if let Err(SyncError::Interrupted(_)) = &result {
+            self.store
+                .lock()
+                .queue_question(&request_id, &request, &now_iso())?;
+        }
+        let result = self.finish(result)?;
+        self.store
+            .lock()
+            .save_answer(&request_id, &request, &result, &now_iso())?;
+        Ok(result.to_string())
+    }
+
     fn connect(
         &self,
         pairing: &Pairing,
         extra: &[String],
         tuning: &Tuning,
+        cancel: Option<&CancelToken>,
     ) -> Result<(Arc<Channel>, Inbox, String)> {
+        cancel::check(cancel)?;
         let mac_key = pairing.mac_key()?;
         let (_, last_address) = self.store.lock().last_sync()?;
         let mut addresses: Vec<String> = extra.to_vec();
         addresses.extend(last_address);
         addresses.extend(pairing.addresses.iter().cloned());
-        for (socket, stream) in connections(&addresses, pairing.port, tuning) {
-            if let Ok((channel, inbox)) = self.session_over(stream, &mac_key, tuning) {
+        for (socket, stream) in connections(&addresses, pairing.port, tuning, cancel) {
+            if let Ok((channel, inbox)) = self.session_over(stream, &mac_key, tuning, cancel) {
                 return Ok((channel, inbox, socket.to_string()));
             }
         }
+        cancel::check(cancel)?;
         Err(SyncError::Unreachable(
             "Couldn't reach your computer. It may be asleep, or not on this network or Tailscale."
                 .into(),
@@ -602,12 +659,14 @@ impl SyncClient {
         stream: TcpStream,
         mac_key: &[u8; KEY_LEN],
         tuning: &Tuning,
+        cancel: Option<&CancelToken>,
     ) -> Result<(Arc<Channel>, Inbox)> {
+        let _guard = cancel::guard_stream(cancel, &stream)?;
         let mut conn = RawConn::new(stream, tuning)?;
         conn.send_packet(&[PREFACE_SESSION])?;
         let mut handshake = session_handshake(&self.private_key, Some(mac_key))?;
         conn.write_handshake(&mut handshake)?;
-        conn.read_handshake(&mut handshake)?;
+        conn.read_handshake_cancellable(&mut handshake, cancel)?;
         conn.into_channel(handshake.into_transport_mode()?)
     }
 
@@ -618,6 +677,7 @@ impl SyncClient {
         tuning: &Tuning,
         cursor: u64,
         purpose: &str,
+        cancel: Option<&CancelToken>,
     ) -> Result<String> {
         channel.send(&Message::Hello {
             protocol_version: PROTOCOL_VERSION,
@@ -628,7 +688,7 @@ impl SyncClient {
         })?;
         let deadline = Instant::now() + tuning.handshake_timeout;
         loop {
-            match inbox.recv(channel, tuning, Some(deadline))? {
+            match inbox.recv_cancellable(channel, tuning, Some(deadline), cancel)? {
                 Message::Welcome { mac_name, .. } => return Ok(mac_name),
                 Message::Revoked => return Err(SyncError::revoked()),
                 Message::Error { code, message } => {
@@ -645,9 +705,10 @@ impl SyncClient {
         inbox: &mut Inbox,
         tuning: &Tuning,
         address: &str,
+        cancel: Option<&CancelToken>,
     ) -> Result<SyncReport> {
         let cursor = self.store.lock().cursor()?;
-        let mac_name = self.hello(channel, inbox, tuning, cursor, "sync")?;
+        let mac_name = self.hello(channel, inbox, tuning, cursor, "sync", cancel)?;
         self.update_mac_name(&mac_name)?;
         let ops = self.store.lock().take_ops_for_sending()?;
         let mut waiting: HashSet<String> = HashSet::new();
@@ -666,7 +727,7 @@ impl SyncClient {
         let mut caught_up = false;
         let mut highest_seen = cursor;
         while !caught_up || !waiting.is_empty() {
-            match inbox.recv(channel, tuning, None)? {
+            match inbox.recv_cancellable(channel, tuning, None, cancel)? {
                 Message::Records {
                     items,
                     last_seq,
@@ -727,6 +788,7 @@ impl SyncClient {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_ask(
     channel: &Channel,
     inbox: &mut Inbox,
@@ -735,6 +797,7 @@ fn run_ask(
     request_id: &str,
     request: &Value,
     listener: &dyn AskListener,
+    cancel: Option<&CancelToken>,
 ) -> Result<Value> {
     channel.send(&Message::Hello {
         protocol_version: PROTOCOL_VERSION,
@@ -747,7 +810,7 @@ fn run_ask(
     let mut deadline = Instant::now() + tuning.handshake_timeout;
     loop {
         let message = inbox
-            .recv(channel, tuning, Some(deadline))
+            .recv_cancellable(channel, tuning, Some(deadline), cancel)
             .map_err(|e| match e {
                 SyncError::Io(_) if asked => SyncError::Interrupted(
                     "The connection to your computer dropped while it was answering. \
@@ -768,6 +831,7 @@ fn run_ask(
                 request_id: id,
                 text,
             } if id == request_id => {
+                cancel::check(cancel)?;
                 listener.on_delta(text);
                 deadline = Instant::now() + tuning.ask_timeout;
             }
@@ -811,6 +875,7 @@ fn connections<'a>(
     addresses: &'a [String],
     port: u16,
     tuning: &'a Tuning,
+    cancel: Option<&'a CancelToken>,
 ) -> impl Iterator<Item = (SocketAddr, TcpStream)> + 'a {
     let mut seen: HashSet<SocketAddr> = HashSet::new();
     addresses
@@ -818,6 +883,9 @@ fn connections<'a>(
         .flat_map(move |address| net::resolve(address, port))
         .filter(move |socket| seen.insert(*socket))
         .filter_map(move |socket| {
+            if cancel::cancelled(cancel) {
+                return None;
+            }
             net::connect(socket, tuning.connect_timeout)
                 .ok()
                 .map(|stream| (socket, stream))

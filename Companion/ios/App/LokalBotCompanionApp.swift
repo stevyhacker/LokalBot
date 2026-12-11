@@ -2,13 +2,26 @@ import LokalBotCompanionKit
 import SwiftUI
 import UIKit
 
+@MainActor
+final class CompanionAppDelegate: NSObject, UIApplicationDelegate {
+    let environment = AppEnvironment.make()
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        BackgroundRefresh.register(using: environment)
+        return true
+    }
+}
+
 @main
 struct LokalBotCompanionApp: App {
-    @State private var environment = AppEnvironment.make()
+    @UIApplicationDelegateAdaptor(CompanionAppDelegate.self) private var appDelegate
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
-        let environment = environment
+        let environment = appDelegate.environment
         WindowGroup {
             DemoLaunch.Frame { RootView() }
                 .environment(environment.session)
@@ -18,9 +31,6 @@ struct LokalBotCompanionApp: App {
                 .task { await environment.start() }
         }
         .commands { CompanionCommands() }
-        .backgroundTask(.appRefresh(BackgroundRefresh.identifier)) {
-            await environment.backgroundRefresh()
-        }
         .onChange(of: scenePhase) { _, phase in
             environment.scenePhaseChanged(phase)
         }
@@ -30,6 +40,7 @@ struct LokalBotCompanionApp: App {
                 .environment(environment.session)
                 .environment(environment.navigator)
                 .environment(environment.appLock)
+                .environment(environment.recording)
         }
     }
 }
@@ -107,14 +118,36 @@ final class AppEnvironment {
             }
         case .background:
             foregroundSync?.cancel()
-            if session.mode == .paired { BackgroundRefresh.schedule() }
+            if session.mode == .paired {
+                BackgroundRefresh.schedule()
+            } else {
+                BackgroundRefresh.cancel()
+            }
         default:
             break
         }
     }
 
-    func backgroundRefresh() async {
-        BackgroundRefresh.schedule()
-        await session.syncNow()
+    nonisolated func makeBackgroundRefreshCoordinator() -> BackgroundRefreshCoordinator {
+        let session = session
+        let discovery = discovery
+        return BackgroundRefreshCoordinator(
+            storeProvider: { session.backgroundStore },
+            discoverAddresses: { fingerprint in
+                await discovery.addresses(preferringFingerprint: fingerprint)
+            },
+            scheduleNext: { BackgroundRefresh.schedule() },
+            cancelScheduled: { BackgroundRefresh.cancel() },
+            onSynced: {
+                await session.refresh()
+            },
+            onRevoked: {
+                await MainActor.run {
+                    session.notice = CompanionStoreError.revoked.errorDescription
+                }
+                await session.refresh()
+            },
+            budget: BackgroundRefresh.budget
+        )
     }
 }

@@ -11,6 +11,8 @@ public final class CompanionSession {
     }
 
     public private(set) var store: any CompanionStore
+    @ObservationIgnored private nonisolated let storeLock = NSLock()
+    @ObservationIgnored private nonisolated(unsafe) var latestStore: any CompanionStore
     public private(set) var mode: Mode = .loading
     public private(set) var status: SyncStatus = .unpaired
     public private(set) var pairedMac: PairedMac?
@@ -32,6 +34,11 @@ public final class CompanionSession {
 
     public init(store: any CompanionStore) {
         self.store = store
+        self.latestStore = store
+    }
+
+    public nonisolated var backgroundStore: any CompanionStore {
+        storeLock.withLock { latestStore }
     }
 
     public var referenceDate: Date {
@@ -81,6 +88,7 @@ public final class CompanionSession {
 
     public func replaceStore(_ store: any CompanionStore) async {
         self.store = store
+        storeLock.withLock { latestStore = store }
         await refresh()
     }
 
@@ -101,6 +109,7 @@ public final class CompanionSession {
         } catch CompanionStoreError.revoked {
             notice = CompanionStoreError.revoked.errorDescription
             await refresh()
+        } catch is CancellationError {
         } catch {
             lastSyncError = error.localizedDescription
         }

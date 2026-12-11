@@ -8,9 +8,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import me.dotenv.lokalbot.companion.PairOutcome
 import me.dotenv.lokalbot.companion.TestLibrary
@@ -53,9 +56,14 @@ class ViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
+    private fun <T> TestScope.observe(flow: StateFlow<T>): StateFlow<T> {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { flow.collect {} }
+        return flow
+    }
+
     @Test
-    fun `today shows yesterday's digest until today's exists`() {
-        val state = TodayViewModel(repository).state.value
+    fun `today shows yesterday's digest until today's exists`() = runTest {
+        val state = observe(TodayViewModel(repository).state).value
         assertThat(state.loaded).isTrue()
         assertThat(state.digestDay?.date).isEqualTo(TestLibrary.yesterday.toString())
         assertThat(state.digestIsYesterday).isTrue()
@@ -65,16 +73,18 @@ class ViewModelTest {
     }
 
     @Test
-    fun `toggling an action on Today reloads it as pending`() {
+    fun `toggling an action on Today reloads it as pending`() = runTest {
         val viewModel = TodayViewModel(repository)
+        observe(viewModel.state)
         val row = viewModel.state.value.needsAttention.first()
         viewModel.setStatus(row, ActionStatus.Done)
         assertThat(viewModel.state.value.needsAttention.map { it.action.id }).doesNotContain(row.action.id)
     }
 
     @Test
-    fun `action filters toggle back to everyone and all statuses`() {
+    fun `action filters toggle back to everyone and all statuses`() = runTest {
         val viewModel = ActionsViewModel(repository)
+        observe(viewModel.state)
         assertThat(viewModel.state.value.count).isEqualTo(3)
         viewModel.setOwner(OwnerFilter.Mine)
         assertThat(viewModel.state.value.filters.owner).isEqualTo(OwnerFilter.Everyone)
@@ -87,8 +97,9 @@ class ViewModelTest {
     }
 
     @Test
-    fun `meeting search matches titles, people and transcripts`() {
+    fun `meeting search matches titles, people and transcripts`() = runTest {
         val viewModel = MeetingsViewModel(repository)
+        observe(viewModel.state)
         assertThat(viewModel.state.value.days.map { it.day }).containsExactlyElementsIn(TestLibrary.meetingDays).inOrder()
         viewModel.setQuery("northwind")
         assertThat(viewModel.state.value.days.flatMap { it.meetings }.map { it.title }).contains("Call with Northwind")
@@ -101,12 +112,14 @@ class ViewModelTest {
     }
 
     @Test
-    fun `a meeting and an action show a waiting change without reading every action`() {
+    fun `a meeting and an action show a waiting change without reading every action`() = runTest {
         val library = object : CompanionRepository by repository {
             override suspend fun actions(filter: ActionFilter): List<ActionRow> = error("The meeting already says which actions wait.")
         }
         val meeting = MeetingDetailViewModel(library, TestLibrary.DESIGN_REVIEW)
         val action = ActionDetailViewModel(library, TestLibrary.DESIGN_REVIEW, "act-1f2e3d4c")
+        observe(meeting.state)
+        observe(action.state)
         assertThat(meeting.state.value.loaded).isTrue()
         assertThat(meeting.state.value.pendingActionIds).isEmpty()
         assertThat(action.state.value.pending).isFalse()
@@ -125,14 +138,18 @@ class ViewModelTest {
                 meeting.copy(actions = meeting.actions.map { if (it.id == "act-1f2e3d4c") it.copy(syncNote = note) else it })
             }
         }
-        val state = ActionDetailViewModel(refused, TestLibrary.DESIGN_REVIEW, "act-1f2e3d4c").state.value
-        assertThat(state.pending).isFalse()
-        assertThat(state.syncNote).isEqualTo(note)
+        val detail = ActionDetailViewModel(refused, TestLibrary.DESIGN_REVIEW, "act-1f2e3d4c")
+        runTest {
+            observe(detail.state)
+            assertThat(detail.state.value.pending).isFalse()
+            assertThat(detail.state.value.syncNote).isEqualTo(note)
+        }
     }
 
     @Test
-    fun `timeline never moves past today`() {
+    fun `timeline never moves past today`() = runTest {
         val viewModel = TimelineViewModel(repository)
+        observe(viewModel.state)
         assertThat(viewModel.state.value.day).isEqualTo(TestLibrary.today)
         viewModel.step(1)
         assertThat(viewModel.state.value.day).isEqualTo(TestLibrary.today)

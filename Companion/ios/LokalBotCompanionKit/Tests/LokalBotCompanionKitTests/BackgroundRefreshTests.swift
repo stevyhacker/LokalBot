@@ -1,0 +1,253 @@
+import Foundation
+import Testing
+@testable import LokalBotCompanionKit
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    func increment() {
+        lock.withLock { value += 1 }
+    }
+
+    var count: Int {
+        lock.withLock { value }
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func set(_ newValue: Bool) {
+        lock.withLock { value = newValue }
+    }
+
+    var current: Bool {
+        lock.withLock { value }
+    }
+}
+
+private func isOnMainThread() -> Bool {
+    Thread.isMainThread
+}
+
+private actor RefreshStubStore: CompanionStore {
+    let paired: Bool
+    let syncHandler: @Sendable ([String]) async throws -> SyncReport
+    private(set) var syncCalls = 0
+
+    init(
+        paired: Bool,
+        syncHandler: @escaping @Sendable ([String]) async throws -> SyncReport = { _ in
+            SyncReport(received: 0, deleted: 0, opsApplied: 0, cursor: 1, address: "192.168.1.20:17890", finishedAt: Date())
+        }
+    ) {
+        self.paired = paired
+        self.syncHandler = syncHandler
+    }
+
+    func manifest() async throws -> Manifest? { nil }
+    func meetings(fromDay: String?, toDay: String?, limit: Int) async throws -> [Meeting] { [] }
+    func newestMeetings(limit: Int) async throws -> MeetingsPage { MeetingsPage(meetings: [], hasMore: false) }
+    func meeting(id: String) async throws -> Meeting? { nil }
+    func transcript(meetingID: String) async throws -> Transcript? { nil }
+    func days(limit: Int) async throws -> [String] { [] }
+    func day(_ date: String) async throws -> DayRecord? { nil }
+    func actions(_ filter: ActionFilter) async throws -> [ActionRow] { [] }
+    func people() async throws -> [Person] { [] }
+    func person(id: String) async throws -> Person? { nil }
+    func projects() async throws -> [Project] { [] }
+    func project(id: String) async throws -> Project? { nil }
+    func search(_ query: String, limit: Int) async throws -> [SearchHit] { [] }
+    func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws {}
+    func ask(_ request: AskRequest, extraAddresses: [String], onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult {
+        throw CompanionStoreError.notPaired
+    }
+    func queueQuestion(_ request: AskRequest) async throws {}
+    func queuedQuestions() async throws -> [AskRequest] { [] }
+    func askHistory(limit: Int) async throws -> [AskExchange] { [] }
+    func beginRecording(title: String?) async throws -> RecordingItem { throw CompanionStoreError.notPaired }
+    func finishRecording(id: String, durationSeconds: Double) async throws -> RecordingItem { throw CompanionStoreError.notPaired }
+    func recoverRecordings() async throws {}
+    func discardRecording(id: String) async throws {}
+    func setRecordingTitle(id: String, title: String) async throws {}
+    func retryRecording(id: String) async throws {}
+    func recordings() async throws -> [RecordingItem] { [] }
+    func uploadRecordings(extraAddresses: [String], onProgress: @escaping @Sendable (String, Int64, Int64) -> Void) async throws -> UploadReport {
+        UploadReport(uploaded: 0, waiting: 0, failed: 0)
+    }
+    func pair(payload: String) async throws -> PairedMac { throw CompanionStoreError.pairingUnavailable }
+    func pairedMac() async throws -> PairedMac? {
+        guard paired else { return nil }
+        return PairedMac(macName: "Test Mac", macKeyB64: Data(repeating: 1, count: 32).base64EncodedString(),
+                         addresses: ["192.168.1.20"], port: 17890, pairedAt: Date())
+    }
+    func sync(extraAddresses: [String]) async throws -> SyncReport {
+        syncCalls += 1
+        return try await syncHandler(extraAddresses)
+    }
+    func unpair() async throws {}
+    func status() async throws -> SyncStatus {
+        SyncStatus(paired: paired, lastSyncAt: nil, lastAddress: nil, cursor: 0, pendingOps: 0, macName: paired ? "Test Mac" : nil)
+    }
+    func loadSampleLibrary() async throws {}
+    func isSample() async -> Bool { false }
+}
+
+@Suite("Background refresh")
+struct BackgroundRefreshTests {
+    @Test func unpairedSkipsSyncAndCancelsFutureRefreshes() async {
+        let store = RefreshStubStore(paired: false)
+        let scheduled = Counter()
+        let cancelled = Counter()
+        let synced = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: { scheduled.increment() },
+            cancelScheduled: { cancelled.increment() },
+            onSynced: { synced.increment() },
+            budget: .seconds(5)
+        )
+
+        let outcome = await coordinator.run()
+        #expect(outcome == .skippedUnpaired)
+        #expect(scheduled.count == 0)
+        #expect(cancelled.count == 1)
+        #expect(synced.count == 0)
+        #expect(await store.syncCalls == 0)
+    }
+
+    @Test func pairedSchedulesSyncsOffMainActorAndNotifies() async {
+        let ranOnMain = Flag()
+        let store = RefreshStubStore(paired: true) { _ in
+            ranOnMain.set(isOnMainThread())
+            return SyncReport(received: 2, deleted: 0, opsApplied: 0, cursor: 5, address: "192.168.1.20:17890", finishedAt: Date())
+        }
+        let scheduled = Counter()
+        let cancelled = Counter()
+        let synced = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            discoverAddresses: { _ in ["192.168.1.20:17890"] },
+            scheduleNext: { scheduled.increment() },
+            cancelScheduled: { cancelled.increment() },
+            onSynced: { synced.increment() },
+            budget: .seconds(5)
+        )
+
+        let outcome = await coordinator.run()
+        #expect(outcome == .completed)
+        #expect(!ranOnMain.current)
+        #expect(scheduled.count == 1)
+        #expect(cancelled.count == 0)
+        #expect(synced.count == 1)
+        #expect(await store.syncCalls == 1)
+    }
+
+    @Test func budgetExpirationCancelsSyncCleanly() async {
+        let sawCancel = Flag()
+        let store = RefreshStubStore(paired: true) { _ in
+            try await withTaskCancellationHandler {
+                try await Task.sleep(for: .seconds(10))
+                return SyncReport(received: 0, deleted: 0, opsApplied: 0, cursor: 1, address: nil, finishedAt: Date())
+            } onCancel: {
+                sawCancel.set(true)
+            }
+        }
+        let synced = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onSynced: { synced.increment() },
+            budget: .milliseconds(80)
+        )
+
+        let started = ContinuousClock.now
+        let outcome = await coordinator.run()
+        let elapsed = started.duration(to: .now)
+
+        #expect(outcome == .expired)
+        #expect(sawCancel.current)
+        #expect(synced.count == 0)
+        #expect(elapsed < .seconds(2))
+    }
+
+    @Test func externalExpirationCancelsInFlightSync() async {
+        let syncStarted = AsyncStream<Void>.makeStream()
+        let cleanedUp = Flag()
+        let store = RefreshStubStore(paired: true) { _ in
+            syncStarted.continuation.yield()
+            do {
+                try await Task.sleep(for: .seconds(10))
+            } catch {
+                cleanedUp.set(true)
+                throw error
+            }
+            return SyncReport(received: 0, deleted: 0, opsApplied: 0, cursor: 1, address: nil, finishedAt: Date())
+        }
+        let synced = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: {},
+            onSynced: { synced.increment() },
+            budget: .seconds(10)
+        )
+
+        let task = Task { await coordinator.run() }
+        var iterator = syncStarted.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        task.cancel()
+        let outcome = await task.value
+
+        #expect(outcome == .expired)
+        #expect(cleanedUp.current)
+        #expect(synced.count == 0)
+    }
+
+    @Test func revocationCancelsScheduledRefreshAndNotifies() async {
+        let store = RefreshStubStore(paired: true) { _ in
+            throw CompanionStoreError.revoked
+        }
+        let cancelled = Counter()
+        let revoked = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: {},
+            cancelScheduled: { cancelled.increment() },
+            onRevoked: { revoked.increment() },
+            budget: .seconds(5)
+        )
+
+        let outcome = await coordinator.run()
+        #expect(outcome == .failed)
+        #expect(cancelled.count == 1)
+        #expect(revoked.count == 1)
+    }
+
+    @MainActor
+    @Test func cancelledForegroundSyncIsNotReportedAsFailure() async {
+        let syncStarted = AsyncStream<Void>.makeStream()
+        let store = RefreshStubStore(paired: true) { _ in
+            syncStarted.continuation.yield()
+            try await Task.sleep(for: .seconds(10))
+            return SyncReport(received: 0, deleted: 0, opsApplied: 0, cursor: 1, address: nil, finishedAt: Date())
+        }
+        let session = CompanionSession(store: store)
+        await session.start()
+        #expect(session.mode == .paired)
+
+        let sync = Task { await session.syncNow() }
+        var iterator = syncStarted.stream.makeAsyncIterator()
+        _ = await iterator.next()
+        sync.cancel()
+        await sync.value
+
+        #expect(session.lastSyncError == nil)
+        #expect(!session.isSyncing)
+        #expect(session.presentation == .neverSynced)
+        #expect(await store.syncCalls == 1)
+    }
+}

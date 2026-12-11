@@ -157,7 +157,9 @@ final class RustStore: CompanionStore, @unchecked Sendable {
              onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult {
         let json = try CompanionJSON.encodeString(request)
         let listener = DeltaListener(onDelta)
-        let result = try await run(on: asking) { try $0.ask(requestJson: json, extraAddresses: extraAddresses, listener: listener) }
+        let result = try await runCancellable(on: asking) {
+            try $0.askCancellable(requestJson: json, extraAddresses: extraAddresses, listener: listener, cancel: $1)
+        }
         return try CompanionJSON.decode(AskResult.self, from: result)
     }
 
@@ -238,8 +240,11 @@ final class RustStore: CompanionStore, @unchecked Sendable {
                           onProgress: @escaping @Sendable (String, Int64, Int64) -> Void) async throws -> LokalBotCompanionKit.UploadReport {
         await migrateUnpairedToClient()
         let listener = ProgressListener(onProgress)
-        return try await run(on: uploads) { client in
-            let report = try client.uploadRecordings(extraAddresses: extraAddresses, listener: listener)
+        return try await runCancellable(on: uploads) { client, token in
+            let report = try client.uploadRecordingsCancellable(
+                extraAddresses: extraAddresses,
+                listener: listener,
+                cancel: token)
             return LokalBotCompanionKit.UploadReport(uploaded: Int(report.uploaded), waiting: Int(report.waiting),
                                                      failed: Int(report.failed))
         }
@@ -256,8 +261,8 @@ final class RustStore: CompanionStore, @unchecked Sendable {
     }
 
     func sync(extraAddresses: [String]) async throws -> LokalBotCompanionKit.SyncReport {
-        try await run(on: network) { client in
-            let report = try client.sync(extraAddresses: extraAddresses)
+        try await runCancellable(on: network) { client, token in
+            let report = try client.syncCancellable(extraAddresses: extraAddresses, cancel: token)
             return LokalBotCompanionKit.SyncReport(
                 received: Int(report.received), deleted: Int(report.deleted), opsApplied: Int(report.opsApplied),
                 cursor: report.cursor, address: report.address.isEmpty ? nil : report.address,
@@ -327,6 +332,31 @@ final class RustStore: CompanionStore, @unchecked Sendable {
 
     func isSample() async -> Bool {
         (try? await read { try $0.isSample() }) ?? false
+    }
+
+    private func runCancellable<T: Sendable>(
+        on queue: DispatchQueue,
+        _ work: @escaping @Sendable (SyncClient, CancelToken) throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
+        let token = CancelToken()
+        return try await withTaskCancellationHandler {
+            try await run(on: queue) { client in
+                if token.isCancelled() {
+                    throw CancellationError()
+                }
+                do {
+                    return try work(client, token)
+                } catch {
+                    if token.isCancelled() {
+                        throw CancellationError()
+                    }
+                    throw error
+                }
+            }
+        } onCancel: {
+            token.cancel()
+        }
     }
 }
 

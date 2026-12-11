@@ -85,6 +85,7 @@ class PersonViewModel(repository: CompanionRepository, id: String) : LibraryView
 fun PeopleScreen(repository: CompanionRepository) {
     val navigator = LocalAppNavigator.current
     ListDetailLayout(
+        scopeKey = "people-${repository.id}",
         openRequest = navigator.personLink,
         onOpenRequestHandled = { navigator.personLink = null },
         list = { pane -> PeopleList(repository, pane) },
