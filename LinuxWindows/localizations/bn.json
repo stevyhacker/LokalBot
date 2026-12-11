@@ -1159,6 +1159,7 @@
   "{0} pending": "{0}টি মুলতুবি",
   "{0} per suggestion used": "প্রতি পরামর্শে ব্যবহৃত {0}",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} উত্তর শেষ না হওয়া পর্যন্ত যুক্তি করেছে এবং কোনো পরামর্শ লেখেনি। যুক্তি ছাড়া উত্তর দিতে পারে এমন একটি মডেল বেছে নিন।",
+  "{0} s": "{0} সেকেন্ড",
   "{0} s after audio stops": "অডিও বন্ধ হওয়ার পর {0} সেকেন্ড",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "সংরক্ষিত কথোপকথনের {0}টি ফাইল খোলা যায়নি। ফাইলগুলো যেমন ছিল তেমন রাখা হয়েছে; সিস্টেমের ক্রেডেনশিয়াল স্টোর ও ডিস্ক অ্যাক্সেস পরীক্ষা করার পর আবার চেষ্টা করুন।",
   "{0} saved facts": "{0}টি সংরক্ষিত তথ্য",

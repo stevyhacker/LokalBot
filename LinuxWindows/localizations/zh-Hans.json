@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} 项待处理",
   "{0} per suggestion used": "每条采用的建议 {0} 个词",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} 一直在推理，直到回复额度用尽，也没有写出任何建议。请选择无需推理即可回答的模型。",
+  "{0} s": "{0} 秒",
   "{0} s after audio stops": "音频停止后 {0} 秒",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "{0} 个已保存的对话文件无法打开。这些文件已原样保留；请在检查系统凭据存储和磁盘访问后重试。",
   "{0} saved facts": "{0} 条已保存的事实",

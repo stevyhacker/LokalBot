@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} प्रलंबित",
   "{0} per suggestion used": "प्रति सूचना वापरलेले {0}",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} चे उत्तर संपेपर्यंत त्याने तर्क केला आणि कोणतीही सूचना लिहिली नाही. तर्काशिवाय उत्तर देऊ शकणारे मॉडेल निवडा.",
+  "{0} s": "{0} सेकंद",
   "{0} s after audio stops": "{0} से",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "जतन केलेल्या संभाषणाच्या {0} फाइल उघडता आल्या नाहीत. फाइल आहेत तशा ठेवल्या आहेत; सिस्टमचे क्रेडेन्शियल स्टोअर आणि डिस्क प्रवेश तपासल्यानंतर पुन्हा प्रयत्न करा.",
   "{0} saved facts": "{0} जतन केलेली तथ्ये",

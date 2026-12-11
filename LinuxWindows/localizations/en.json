@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} pending",
   "{0} per suggestion used": "{0} per suggestion used",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.",
+  "{0} s": "{0} s",
   "{0} s after audio stops": "{0} s after audio stops",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.",
   "{0} saved facts": "{0} saved facts",

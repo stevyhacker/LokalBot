@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} suna jira",
   "{0} per suggestion used": "{0} a kowace shawara da aka yi amfani da ita",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} ya yi tunani har amsarsa ta ƙare kuma bai rubuta shawara ba. Zaɓi samfurin da zai iya amsawa ba tare da tunani ba.",
+  "{0} s": "daƙiƙa {0}",
   "{0} s after audio stops": "{0} s bayan an dakatar da sauti",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "An kasa buɗe fayilolin tattaunawa da aka adana guda {0}. An bar fayilolin yadda suke; a sake gwadawa bayan duba ma'ajiyar bayanan shaida ta tsarin da damar shiga diski.",
   "{0} saved facts": "Gaskiya {0} da aka adana",

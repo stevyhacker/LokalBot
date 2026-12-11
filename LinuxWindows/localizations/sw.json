@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} zinasubiri",
   "{0} per suggestion used": "{0} kwa kila pendekezo lililotumika",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} ilifikiri hadi jibu lake likaisha na haikuandika pendekezo lolote. Chagua modeli inayoweza kujibu bila kufikiri.",
+  "{0} s": "sekunde {0}",
   "{0} s after audio stops": "{0} s baada ya kusitisha sauti",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "Faili {0} za mazungumzo yaliyohifadhiwa hazikuweza kufunguliwa. Faili zilihifadhiwa kama zilivyo; jaribu tena baada ya kukagua hifadhi ya vitambulisho ya mfumo na ufikiaji wa diski.",
   "{0} saved facts": "Ukweli {0} uliohifadhiwa",

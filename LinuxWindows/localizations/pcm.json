@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} dey pending",
   "{0} per suggestion used": "{0} for each suggestion wey dem use",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} reason until its reply finish and e no write any suggestion. Choose model wey fit answer without reasoning.",
+  "{0} s": "{0} sec",
   "{0} s after audio stops": "{0} s after audio stop",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "{0} saved conversation files no fit open. Dem keep the files as dem be; try again after you check your system credential store and disk access.",
   "{0} saved facts": "{0} facts wey you save",

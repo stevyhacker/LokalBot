@@ -1159,6 +1159,7 @@
   "{0} pending": "В ожидании: {0}",
   "{0} per suggestion used": "{0} на использованную подсказку",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "Модель {0} рассуждала, пока ответ не закончился, и не написала подсказку. Выберите модель, которая умеет отвечать без рассуждений.",
+  "{0} s": "{0} сек",
   "{0} s after audio stops": "{0} с после остановки звука",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "Не удалось открыть сохранённые файлы разговоров: {0}. Файлы сохранены без изменений; повторите попытку после проверки системного хранилища учётных данных и доступа к диску.",
   "{0} saved facts": "Сохранённых фактов: {0}",
