@@ -86,7 +86,72 @@ final class DictationHistoryTests: XCTestCase {
         XCTAssertEqual(DictationHistory.outcome(for: .inserted), .inserted)
         XCTAssertEqual(DictationHistory.outcome(for: .displayed), .shown)
         XCTAssertNil(DictationHistory.outcome(for: .notDelivered(.secureField)))
+        XCTAssertNil(DictationHistory.outcome(for: .failed, targetIssue: .secureField))
+        XCTAssertNil(DictationHistory.outcome(for: .copied, targetIssue: .secureField))
+        XCTAssertNil(DictationHistory.outcome(for: .displayed, targetIssue: .secureField))
         XCTAssertNil(DictationHistory.outcome(for: .cancelled))
+    }
+
+    func testAFailedDictationMeantForAPasswordFieldIsNotKept() {
+        XCTAssertNil(DictationHistory.outcomeAfterFailure(targetIssue: .secureField))
+        XCTAssertEqual(DictationHistory.outcomeAfterFailure(targetIssue: nil), .notInserted)
+        XCTAssertEqual(DictationHistory.outcomeAfterFailure(targetIssue: .fieldUnreadable), .notInserted)
+        XCTAssertEqual(DictationHistory.outcomeAfterFailure(targetIssue: .focusMoved), .notInserted)
+
+        let secureSnapshot = DictationFocusSnapshot(
+            processID: 42,
+            bundleID: "com.example.browser",
+            focusIdentityKey: "password-field",
+            isSecureOrBlocked: true,
+            selection: nil)
+        let secureCapture = DictationFocusCaptureResult(snapshot: secureSnapshot, timedOut: false)
+        XCTAssertEqual(
+            DictationCoordinator.initialDeliveryTargetIssue(for: secureCapture, outputMode: .pasteIntoFocusedApp),
+            .secureField)
+        XCTAssertEqual(
+            DictationCoordinator.initialDeliveryTargetIssue(for: secureCapture, outputMode: .copyToClipboard),
+            .secureField)
+        XCTAssertEqual(
+            DictationCoordinator.initialDeliveryTargetIssue(for: secureCapture, outputMode: .showInLokalBot),
+            .secureField)
+
+        let settings = SettingsStore(initialSettings: AppSettings())
+        let coordinator = DictationCoordinator(
+            storageRoot: root,
+            settingsStore: settings,
+            settingsProvider: { settings.current },
+            makeTextEngine: { _ in fatalError("unused") },
+            canStart: { true },
+            onBusy: {},
+            onError: { _ in },
+            historyStore: store())
+
+        coordinator.recordFailedDictationText("hunter2-secret", targetIssue: .secureField)
+        DictationHistoryStore.flush()
+        XCTAssertTrue(coordinator.history.entries.isEmpty)
+        XCTAssertNil(coordinator.lastTranscript)
+        XCTAssertNil(coordinator.lastComposedText)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store().url.path))
+
+        for delivery in [
+            DictationCoordinator.DeliveryResult.notDelivered(.secureField),
+            .failed,
+            .copied,
+            .displayed,
+        ] {
+            coordinator.recordDeliveredText("hunter2-secret", delivery: delivery, targetIssue: .secureField)
+            DictationHistoryStore.flush()
+            XCTAssertTrue(coordinator.history.entries.isEmpty)
+            XCTAssertNil(coordinator.lastTranscript)
+            XCTAssertNil(coordinator.lastComposedText)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store().url.path))
+        }
+
+        coordinator.recordFailedDictationText("Send the budget summary", targetIssue: .focusMoved)
+        DictationHistoryStore.flush()
+        XCTAssertEqual(coordinator.history.entries.map(\.text), ["Send the budget summary"])
+        XCTAssertEqual(coordinator.history.entries.first?.outcome, .notInserted)
+        XCTAssertEqual(store().load().entries.map(\.text), ["Send the budget summary"])
     }
 
     func testKeepsTheNewestFirstUpToTheLimit() {

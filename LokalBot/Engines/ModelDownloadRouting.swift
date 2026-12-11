@@ -88,7 +88,7 @@ enum ModelDownloadRouting {
 
     static func download(
         from url: URL,
-        session: URLSession,
+        session: URLSession = DownloadURLSession.shared,
         expectedSHA256: String? = nil,
         expectedBytes: Int64? = nil,
         stashDirectory: URL? = nil,
@@ -156,14 +156,17 @@ actor ModelScopeListings {
 
     private var cache: [String: [String: ModelDownloadRouting.ModelScopeFile]] = [:]
 
+    static let defaultSession: URLSession = DownloadURLSession.shared
+
     func files(in repository: String,
-               session: URLSession = .shared) async -> [String: ModelDownloadRouting.ModelScopeFile]? {
+               session: URLSession = ModelScopeListings.defaultSession) async -> [String: ModelDownloadRouting.ModelScopeFile]? {
         if let cached = cache[repository] { return cached }
         guard let url = URL(string: "\(ModelDownloadRouting.modelScopeOrigin)/api/v1/models/\(repository)"
                             + "/repo/files?Revision=master&Recursive=true") else { return nil }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue(AppIdentifiers.bundleID, forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await session.data(for: request),
+        guard let (data, response) = try? await session.data(
+                  for: request, delegate: DownloadURLSession.redirectGuard),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let listing = try? JSONDecoder().decode(Listing.self, from: data) else { return nil }
         let files = Dictionary(listing.data.files.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })

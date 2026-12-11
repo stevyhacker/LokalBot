@@ -248,6 +248,8 @@ enum QwenLlamaASR {
         return data
     }
 
+    static let downloadSession: URLSession = DownloadURLSession.shared
+
     fileprivate static func downloadIfNeeded(_ file: File, from source: URL, to destination: URL, status: String,
                                              progress: ModelPreparationProgressHandler?) async throws {
         if ModelFileValidator.looksLikeGGUF(destination),
@@ -258,7 +260,7 @@ enum QwenLlamaASR {
         DownloadIntegrity.removeFileAndMarker(at: destination)
         report(.init(fractionCompleted: 0, status: status), to: progress)
         let stashed = try await ModelDownloadRouting.download(
-            from: source, session: .shared,
+            from: source, session: downloadSession,
             expectedSHA256: file.sha256, expectedBytes: file.bytes) { update in
             report(.init(fractionCompleted: update.fractionCompleted, status: status), to: progress)
         }

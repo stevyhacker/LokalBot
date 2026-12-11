@@ -139,16 +139,20 @@ impl Updater {
             ureq::Agent::config_builder()
                 .https_only(!self.allow_loopback_http)
                 .http_status_as_error(false)
-                .max_redirects(if self.allow_loopback_http { 0 } else { 5 })
+                .max_redirects(0)
                 .user_agent(concat!("LokalBot/", env!("CARGO_PKG_VERSION")))
                 .timeout_connect(Some(Duration::from_secs(15)))
                 .timeout_global(Some(Duration::from_secs(60)))
                 .build(),
         );
-        let mut response = agent
-            .get(&self.feed_url)
-            .call()
-            .map_err(|err| UpdateError::Network(err.to_string()))?;
+        let max_redirects = if self.allow_loopback_http { 0 } else { 5 };
+        let mut response = lokalbot_ai::download::send_following_safe_redirects(
+            &self.feed_url,
+            false,
+            max_redirects,
+            |url| agent.get(url).call(),
+        )
+        .map_err(|err| UpdateError::Network(err.to_string()))?;
         let status = response.status().as_u16();
         if status == 404 {
             return Ok(Check::Unpublished);

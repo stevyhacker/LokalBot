@@ -1,5 +1,7 @@
 import AVFoundation
 import CryptoKit
+import Darwin
+import Foundation
 
 final class AudioRecoveryJournal {
     struct Segment: Codable {
@@ -38,6 +40,11 @@ final class AudioRecoveryJournal {
     private var framesWritten: Int64 = 0
     private var failedWrite = false
     private(set) var failureDescription: String?
+    private let lockGuard = NSLock()
+    private var activeDirectoryPath: String?
+    private var activeLockFD: Int32 = -1
+    private static let activeLock = NSLock()
+    private static var activeDirectories: Set<String> = []
 
     init(previewURL: URL, format: AVAudioFormat) throws {
         directory = Self.directory(for: previewURL)
@@ -50,6 +57,13 @@ final class AudioRecoveryJournal {
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
+        let canonical = Self.canonicalPath(directory)
+        activeLockFD = try Self.acquireActiveLock(at: canonical)
+        activeDirectoryPath = canonical
+    }
+
+    deinit {
+        releaseActiveLock()
     }
 
     static func directory(for previewURL: URL) -> URL {
@@ -95,7 +109,72 @@ final class AudioRecoveryJournal {
         }
     }
 
-    func close() { checkpoint() }
+    func close() {
+        checkpoint()
+        releaseActiveLock()
+    }
+
+    private func releaseActiveLock() {
+        lockGuard.lock()
+        let path = activeDirectoryPath
+        let fd = activeLockFD
+        activeDirectoryPath = nil
+        activeLockFD = -1
+        lockGuard.unlock()
+        if let path {
+            Self.activeLock.lock()
+            Self.activeDirectories.remove(path)
+            Self.activeLock.unlock()
+        }
+        if fd >= 0 {
+            _ = flock(fd, LOCK_UN)
+            Darwin.close(fd)
+        }
+    }
+
+    private static func canonicalPath(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    private static func acquireActiveLock(at canonical: String) throws -> Int32 {
+        activeLock.lock()
+        guard !activeDirectories.contains(canonical) else {
+            activeLock.unlock()
+            throw CocoaError(.fileWriteFileExists)
+        }
+        activeDirectories.insert(canonical)
+        activeLock.unlock()
+        let fd = open(canonical, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return -1 }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+        let err = errno
+        Darwin.close(fd)
+        if err == EWOULDBLOCK || err == EAGAIN {
+            activeLock.lock()
+            activeDirectories.remove(canonical)
+            activeLock.unlock()
+            throw CocoaError(.fileWriteFileExists)
+        }
+        return -1
+    }
+
+    static func isActive(previewURL: URL) -> Bool {
+        let directory = directory(for: previewURL)
+        guard FileManager.default.fileExists(atPath: directory.path) else { return false }
+        let canonical = canonicalPath(directory)
+        activeLock.lock()
+        let inProcess = activeDirectories.contains(canonical)
+        activeLock.unlock()
+        if inProcess { return true }
+        let fd = open(canonical, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            _ = flock(fd, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK || errno == EAGAIN
+    }
 
     private func checkpoint() {
         file?.close()
@@ -178,6 +257,28 @@ final class AudioRecoveryJournal {
         guard FileManager.default.fileExists(atPath: directory.path) else { return nil }
         guard (try directory.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink == false else {
             throw CocoaError(.fileReadCorruptFile)
+        }
+        let canonical = canonicalPath(directory)
+        activeLock.lock()
+        let inProcess = activeDirectories.contains(canonical)
+        activeLock.unlock()
+        if inProcess { return nil }
+        let recoveryFD = open(canonical, O_RDONLY | O_CLOEXEC)
+        var holdsRecoveryLock = false
+        if recoveryFD >= 0 {
+            if flock(recoveryFD, LOCK_EX | LOCK_NB) == 0 {
+                holdsRecoveryLock = true
+            } else {
+                let err = errno
+                Darwin.close(recoveryFD)
+                if err == EWOULDBLOCK || err == EAGAIN { return nil }
+            }
+        }
+        defer {
+            if holdsRecoveryLock {
+                _ = flock(recoveryFD, LOCK_UN)
+                Darwin.close(recoveryFD)
+            }
         }
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isSymbolicLinkKey]
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))

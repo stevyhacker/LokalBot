@@ -28,6 +28,8 @@ enum NemotronDiarizationModels {
               sha256: "bab76e5f190d0e4a4e174e7fcb1e9beea58c6b2be56e665e2cac8fba6d10f7f1"),
     ]
 
+    static let downloadSession: URLSession = DownloadURLSession.shared
+
     static func prepare(appSupport: URL = AppDirectories.applicationSupport) async throws -> URL {
         let directory = appSupport.appendingPathComponent("Models/NemotronDiarization/\(revision)")
         for artifact in artifacts {
@@ -35,8 +37,9 @@ enum NemotronDiarizationModels {
             let destination = directory.appendingPathComponent(artifact.path)
             if await DownloadIntegrity.verifiedExisting(at: destination, expectedBytes: artifact.bytes,
                                                        expectedSHA256: artifact.sha256) { continue }
+            try UITestRuntime.refuseDownloadInUnitTests(of: "the speaker diarization model")
             let stashed = try await ModelDownloadRouting.download(
-                from: artifact.remoteURL, session: .shared,
+                from: artifact.remoteURL, session: downloadSession,
                 expectedSHA256: artifact.sha256, expectedBytes: artifact.bytes) { _ in }
             defer { DownloadIntegrity.removeFileAndMarker(at: stashed) }
             try Task.checkCancellation()

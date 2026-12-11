@@ -84,6 +84,8 @@ enum MeetingMergeService {
         }
 
         let folder = created.folderURL(in: storage)
+        let activeLease = storage.acquireActiveMeetingLease(for: created)
+        defer { activeLease.release() }
         var foldedSources: [Meeting] = []
         do {
             var merged = created
@@ -141,6 +143,7 @@ enum MeetingMergeService {
                 restored.mergedIntoMeetingID = nil
                 try? storage.saveMeta(restored)
             }
+            activeLease.release()
             try? storage.deleteMeeting(created)
             if let error = error as? MergeError { throw error }
             throw MergeError.cannotCreateMeeting(error.localizedDescription)

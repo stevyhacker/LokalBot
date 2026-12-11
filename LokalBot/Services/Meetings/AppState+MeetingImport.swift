@@ -80,7 +80,7 @@ extension AppState {
             ExternalMeetingReaders.scan(source, urls: urls)
         }.value
         defer { result.cleanup() }
-        let library = storage.loadMeetings(includeMergedSources: true)
+        let library = (try? SessionLookup.loadAllMeetings(root: storage.rootURL, includeMergedSources: true)) ?? []
         return ExternalImportPlan(
             source: source, paths: urls.map(\.path), scan: result.scan,
             importedKeys: ExternalMeetingWriter.importedKeys(in: library),
@@ -105,7 +105,7 @@ extension AppState {
         }.value
         defer { result.cleanup() }
         var summary = ExternalImportSummary(source: source, problems: result.scan.problems)
-        let library = storage.loadMeetings(includeMergedSources: true)
+        let library = (try? SessionLookup.loadAllMeetings(root: storage.rootURL, includeMergedSources: true)) ?? []
         var keys = ExternalMeetingWriter.importedKeys(in: library)
         var ids = Set(library.map(\.id))
         var written: [ExternalMeetingWriter.Result] = []

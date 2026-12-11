@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -24,6 +25,7 @@ const MINIMUM_RANGED_BYTES: u64 = 256 * 1024 * 1024;
 const PART_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CONCURRENT_PARTS: usize = 6;
 const CHUNK: usize = 256 * 1024;
+const MAX_REDIRECTS: usize = 10;
 
 pub const UNPINNED_HUGGING_FACE_MESSAGE: &str = "For safety, Hugging Face models must use an immutable revision and an advertised SHA-256 digest. Remove this model, then add it again from Browse Hugging Face.";
 
@@ -172,7 +174,7 @@ fn download_from(
     }
 
     let agent = download_agent(options);
-    let probe = probe(&agent, &spec.url)?;
+    let probe = probe(&agent, &spec.url, options.allow_loopback_http)?;
     if let Some(total) = probe.total_bytes
         && total != spec.size
     {
@@ -197,7 +199,15 @@ fn download_from(
         )?;
     } else {
         let _ = fs::remove_file(&manifest);
-        download_single(&agent, spec, &part, probe.supports_ranges, cancel, progress)?;
+        download_single(
+            &agent,
+            spec,
+            &part,
+            probe.supports_ranges,
+            options.allow_loopback_http,
+            cancel,
+            progress,
+        )?;
     }
 
     let actual = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
@@ -288,11 +298,220 @@ pub(crate) fn stashed_bytes(part: &Path, size: u64) -> u64 {
     on_disk.min(metadata.len()).min(size)
 }
 
+pub fn allows_redirect(url: &str, allow_loopback_http: bool) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(uri) = trimmed.parse::<ureq::http::Uri>() else {
+        return false;
+    };
+    let Some(scheme) = uri.scheme_str() else {
+        return false;
+    };
+    let Some(authority) = uri.authority() else {
+        return false;
+    };
+    if authority.as_str().contains('@') {
+        return false;
+    }
+    let raw_host = authority.host();
+    let unbracketed = raw_host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(raw_host);
+    let without_zone = unbracketed.split('%').next().unwrap_or(unbracketed);
+    let host = without_zone.strip_suffix('.').unwrap_or(without_zone);
+    if host.is_empty() || host.ends_with('.') {
+        return false;
+    }
+    let is_https = scheme.eq_ignore_ascii_case("https");
+    let is_http = scheme.eq_ignore_ascii_case("http");
+    if allow_loopback_http
+        && (is_https || is_http)
+        && lokalbot_core::access::is_loopback_url(trimmed)
+    {
+        return true;
+    }
+    if !is_https {
+        return false;
+    }
+    if lokalbot_core::access::is_loopback_url(trimmed)
+        || lokalbot_core::access::is_private_network_url(trimmed)
+    {
+        return false;
+    }
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return false;
+    }
+    if host.contains(':') {
+        let Ok(v6) = host.parse::<Ipv6Addr>() else {
+            return false;
+        };
+        return !is_disallowed_ipv6(v6);
+    }
+    if let Some(v4) = parse_ipv4_literal(host) {
+        return !is_disallowed_ipv4(v4);
+    }
+    true
+}
+
+fn is_disallowed_ipv6(v6: Ipv6Addr) -> bool {
+    let segments = v6.segments();
+    let zero_prefix_96 = segments[..6] == [0; 6];
+    let nat64_prefix = segments[..6] == [0x0064, 0xff9b, 0, 0, 0, 0];
+    zero_prefix_96
+        || nat64_prefix
+        || v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_multicast()
+        || (segments[0] & 0xfe00) == 0xfc00
+        || (segments[0] & 0xffc0) == 0xfe80
+        || (segments[0] & 0xffc0) == 0xfec0
+        || v6.to_ipv4_mapped().is_some()
+}
+
+fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
+    let [a, b, c, _] = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || a == 0
+        || a >= 224
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 198 && (b == 18 || b == 19))
+}
+
+fn parse_ipv4_literal(host: &str) -> Option<Ipv4Addr> {
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        return Some(v4);
+    }
+    let parts: Vec<&str> = host.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    let mut values = Vec::with_capacity(parts.len());
+    for part in &parts {
+        values.push(parse_c_ipv4_part(part)?);
+    }
+    let ip: u32 = match values.as_slice() {
+        [a] => u32::try_from(*a).ok()?,
+        [a, b] if *a <= 0xff && *b <= 0x00ff_ffff => ((*a as u32) << 24) | (*b as u32),
+        [a, b, c] if *a <= 0xff && *b <= 0xff && *c <= 0xffff => {
+            ((*a as u32) << 24) | ((*b as u32) << 16) | (*c as u32)
+        }
+        [a, b, c, d] if *a <= 0xff && *b <= 0xff && *c <= 0xff && *d <= 0xff => {
+            ((*a as u32) << 24) | ((*b as u32) << 16) | ((*c as u32) << 8) | (*d as u32)
+        }
+        _ => return None,
+    };
+    Some(Ipv4Addr::from(ip))
+}
+
+fn parse_c_ipv4_part(part: &str) -> Option<u64> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x").or_else(|| part.strip_prefix("0X")) {
+        if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        return u64::from_str_radix(hex, 16).ok();
+    }
+    if part.len() > 1 && part.starts_with('0') {
+        if !part.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+            return None;
+        }
+        return u64::from_str_radix(part, 8).ok();
+    }
+    if !part.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    part.parse::<u64>().ok()
+}
+
+pub fn resolve_redirect_url(current: &str, location: &str) -> Result<String> {
+    let location = location.trim();
+    if location.is_empty() {
+        bail!("Download redirect had an empty Location header.");
+    }
+    if location.contains("://") {
+        return Ok(location.to_string());
+    }
+    let base: ureq::http::Uri = current
+        .parse()
+        .map_err(|_| anyhow!("Download redirect had an invalid base URL."))?;
+    let scheme = base
+        .scheme_str()
+        .ok_or_else(|| anyhow!("Download redirect had no scheme."))?;
+    let authority = base
+        .authority()
+        .ok_or_else(|| anyhow!("Download redirect had no host."))?;
+    if location.starts_with("//") {
+        return Ok(format!("{scheme}:{location}"));
+    }
+    if location.starts_with('/') {
+        return Ok(format!("{scheme}://{authority}{location}"));
+    }
+    let base_path = base.path();
+    let prefix = match base_path.rfind('/') {
+        Some(index) => &base_path[..=index],
+        None => "/",
+    };
+    Ok(format!("{scheme}://{authority}{prefix}{location}"))
+}
+
+pub fn send_following_safe_redirects<F>(
+    initial_url: &str,
+    allow_loopback_http: bool,
+    max_redirects: usize,
+    mut send: F,
+) -> Result<ureq::http::Response<ureq::Body>>
+where
+    F: FnMut(&str) -> std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+{
+    let mut current = initial_url.to_string();
+    for hop in 0..=max_redirects {
+        let response = send(&current).map_err(transport_error)?;
+        let status = response.status().as_u16();
+        if !matches!(status, 301 | 302 | 303 | 307 | 308) {
+            return Ok(response);
+        }
+        let Some(location) = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+        else {
+            return Ok(response);
+        };
+        if max_redirects == 0 {
+            return Ok(response);
+        }
+        if hop == max_redirects {
+            bail!("Download failed: too many redirects.");
+        }
+        let next = resolve_redirect_url(&current, location)?;
+        if !allows_redirect(&next, allow_loopback_http) {
+            bail!("Download refused redirect to disallowed host.");
+        }
+        current = next;
+    }
+    bail!("Download failed: too many redirects.");
+}
+
 pub fn source_refusal(url: &str, sha256: &str, allow_loopback_http: bool) -> Option<String> {
     let lower = url.trim().to_ascii_lowercase();
     let https = lower.starts_with("https://");
     if !https && !(allow_loopback_http && lokalbot_core::access::is_loopback_url(url)) {
         return Some("Model downloads must use an https:// URL.".into());
+    }
+    if !allows_redirect(url, allow_loopback_http) {
+        return Some("Model downloads cannot target a loopback or private-network host.".into());
     }
     if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Some("The download has no valid SHA-256 digest to check it against.".into());
@@ -320,7 +539,7 @@ fn download_agent(options: &Options) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .https_only(!options.allow_loopback_http)
         .http_status_as_error(false)
-        .max_redirects(10)
+        .max_redirects(0)
         .max_idle_connections(0)
         .user_agent(concat!("LokalBot/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(Duration::from_secs(30)))
@@ -335,11 +554,10 @@ struct Probe {
     validator: Option<String>,
 }
 
-fn probe(agent: &ureq::Agent, url: &str) -> Result<Probe> {
-    let response = match agent.head(url).call() {
-        Ok(response) => response,
-        Err(err) => return Err(transport_error(err)),
-    };
+fn probe(agent: &ureq::Agent, url: &str, allow_loopback_http: bool) -> Result<Probe> {
+    let response = send_following_safe_redirects(url, allow_loopback_http, MAX_REDIRECTS, |u| {
+        agent.head(u).call()
+    })?;
     let status = response.status().as_u16();
     if status == 405 || status == 501 {
         return Ok(Probe {
@@ -510,7 +728,16 @@ fn download_ranged(
                     };
                     let mut attempt = 0;
                     let outcome = loop {
-                        match fetch_part(agent, &spec.url, range, total, part, done, cancel) {
+                        match fetch_part(
+                            agent,
+                            &spec.url,
+                            range,
+                            total,
+                            part,
+                            done,
+                            options.allow_loopback_http,
+                            cancel,
+                        ) {
                             Ok(()) => break Ok(()),
                             Err(err)
                                 if attempt == 0
@@ -580,6 +807,7 @@ fn part_error_is_transient(err: &anyhow::Error) -> bool {
     ) || err.downcast_ref::<io::Error>().is_some()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fetch_part(
     agent: &ureq::Agent,
     url: &str,
@@ -587,16 +815,19 @@ fn fetch_part(
     total: u64,
     part: &Path,
     done: &AtomicU64,
+    allow_loopback_http: bool,
     cancel: &AtomicBool,
 ) -> Result<()> {
-    let mut response = agent
-        .get(url)
-        .header("Range", format!("bytes={}-{}", range.start, range.end))
-        .config()
-        .timeout_recv_body(Some(Duration::from_secs(20 * 60)))
-        .build()
-        .call()
-        .map_err(transport_error)?;
+    let mut response =
+        send_following_safe_redirects(url, allow_loopback_http, MAX_REDIRECTS, |u| {
+            agent
+                .get(u)
+                .header("Range", format!("bytes={}-{}", range.start, range.end))
+                .config()
+                .timeout_recv_body(Some(Duration::from_secs(20 * 60)))
+                .build()
+                .call()
+        })?;
     let status = response.status().as_u16();
     if status != 206 {
         bail!("Download failed: server did not honor byte ranges (HTTP {status}).");
@@ -654,6 +885,7 @@ fn download_single(
     spec: &DownloadSpec,
     part: &Path,
     supports_ranges: bool,
+    allow_loopback_http: bool,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<()> {
@@ -663,16 +895,18 @@ fn download_single(
     } else {
         0
     };
-    let mut request = agent.get(&spec.url);
-    if offset > 0 {
-        request = request.header("Range", format!("bytes={offset}-"));
-    }
-    let mut response = request
-        .config()
-        .timeout_recv_body(Some(Duration::from_secs(60 * 60)))
-        .build()
-        .call()
-        .map_err(transport_error)?;
+    let mut response =
+        send_following_safe_redirects(&spec.url, allow_loopback_http, MAX_REDIRECTS, |u| {
+            let mut request = agent.get(u);
+            if offset > 0 {
+                request = request.header("Range", format!("bytes={offset}-"));
+            }
+            request
+                .config()
+                .timeout_recv_body(Some(Duration::from_secs(60 * 60)))
+                .build()
+                .call()
+        })?;
     let status = response.status().as_u16();
     match status {
         206 if offset > 0 => {
@@ -1441,5 +1675,134 @@ mod tests {
         assert!(!crate::error::is_cancelled(&err), "{err:#}");
         assert!(installed(&dest, old_bytes.len() as u64, &old_sha));
         assert_eq!(fs::read(&dest).unwrap(), old_bytes);
+    }
+
+    #[test]
+    fn redirect_policy_refuses_loopback_private_plaintext_and_credentials() {
+        for disallowed in [
+            "http://127.0.0.1/model.gguf",
+            "https://127.0.0.1/model.gguf",
+            "https://127.0.0.1./model.gguf",
+            "https://127.1/model.gguf",
+            "https://0x7f000001/model.gguf",
+            "https://2130706433/model.gguf",
+            "https://0177.0.0.1/model.gguf",
+            "https://10.1/model.gguf",
+            "https://0x0a000001/model.gguf",
+            "https://localhost/model.gguf",
+            "https://localhost./model.gguf",
+            "https://sub.localhost/model.gguf",
+            "https://[::1]/model.gguf",
+            "https://[0::1]/model.gguf",
+            "https://[::0]/model.gguf",
+            "https://[::ffff:127.0.0.1]/model.gguf",
+            "https://[0:0:0:0:0:ffff:127.0.0.1]/model.gguf",
+            "https://[0::ffff:7f00:1]/model.gguf",
+            "https://[::127.0.0.1]/model.gguf",
+            "https://0.0.0.0/model.gguf",
+            "https://[::]/model.gguf",
+            "https://10.0.0.1/model.gguf",
+            "https://172.16.0.1/model.gguf",
+            "https://192.168.1.5/model.gguf",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.0.1/model.gguf",
+            "https://box.ts.net/model.gguf",
+            "https://printer.local/model.gguf",
+            "https://router.home.arpa/model.gguf",
+            "http://cdn.huggingface.co/model.gguf",
+            "https://user:pass@cdn.huggingface.co/model.gguf",
+        ] {
+            assert!(!allows_redirect(disallowed, false), "{disallowed}");
+        }
+        assert!(allows_redirect("https://cdn-lfs.hf.co/model.gguf", false));
+        assert!(allows_redirect("https://1.1.1.1/model.gguf", false));
+        assert!(allows_redirect("http://127.0.0.1:8080/model.gguf", true));
+        assert!(!allows_redirect("https://192.168.1.5/model.gguf", true));
+    }
+
+    #[test]
+    fn downloader_refuses_redirect_to_disallowed_host_without_contacting_target() {
+        use std::io::{BufRead as _, BufReader};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let target_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target_port = target_listener.local_addr().unwrap().port();
+        let target_hits_bg = target_hits.clone();
+        std::thread::spawn(move || {
+            for stream in target_listener.incoming().flatten() {
+                target_hits_bg.fetch_add(1, Ordering::SeqCst);
+                let mut out = stream;
+                let _ = out.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nleak");
+                let _ = out.flush();
+            }
+        });
+
+        let redirect_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let redirect_port = redirect_listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in redirect_listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                let mut out = stream;
+                let _ = write!(
+                    out,
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/secret\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = out.flush();
+            }
+        });
+
+        let agent = download_agent(&Options {
+            allow_loopback_http: true,
+            ..Options::default()
+        });
+        let err = send_following_safe_redirects(
+            &format!("http://127.0.0.1:{redirect_port}/start"),
+            false,
+            MAX_REDIRECTS,
+            |url| agent.get(url).call(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("disallowed"), "{err:#}");
+        assert_eq!(target_hits.load(Ordering::SeqCst), 0);
+
+        let lan_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let lan_port = lan_listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in lan_listener.incoming().flatten() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    if line == "\r\n" {
+                        break;
+                    }
+                    line.clear();
+                }
+                let mut out = stream;
+                let _ = out.write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://192.168.1.5/secret\r\nContent-Length: 0\r\n\r\n",
+                );
+                let _ = out.flush();
+            }
+        });
+        let bytes = payload(64);
+        let dir = tempfile::tempdir().unwrap();
+        let spec = DownloadSpec {
+            url: format!("http://127.0.0.1:{lan_port}/model.gguf"),
+            sha256: hex::encode(Sha256::digest(&bytes)),
+            size: bytes.len() as u64,
+            dest: dir.path().join("model.gguf"),
+        };
+        let err =
+            download_with(&spec, &AtomicBool::new(false), &mut |_, _| {}, &options()).unwrap_err();
+        assert!(err.to_string().contains("disallowed"), "{err:#}");
     }
 }
