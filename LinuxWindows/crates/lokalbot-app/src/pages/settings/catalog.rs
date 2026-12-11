@@ -1053,6 +1053,13 @@ pub const ENTRIES: &[Entry] = &[
         value: |s| s.llama_backend.clone(),
     },
     Entry {
+        id: "settings.unifiedInferenceEnabled",
+        title: "Use unified inference engine (experimental)",
+        category: Models,
+        aliases: "lokalbot-inferd unified inference daemon llama-server llguidance experimental",
+        value: |s| on_off(s.unified_inference_enabled),
+    },
+    Entry {
         id: "settings.cotypingBuiltInModelID",
         title: "Autocomplete model",
         category: Models,
@@ -1830,6 +1837,8 @@ mod tests {
             ("budget", "settings.generationBudgetPreset"),
             ("transcribe model", "settings.transcriptionModel"),
             ("built-in think", "settings.builtInModelID"),
+            ("lokalbot-inferd", "settings.unifiedInferenceEnabled"),
+            ("unified inference", "settings.unifiedInferenceEnabled"),
             ("digest hour", "settings.dayDigestHour"),
             ("microphone", "settings.dictationMicrophoneID"),
             ("granted history", "settings.screenMemoryScope"),
