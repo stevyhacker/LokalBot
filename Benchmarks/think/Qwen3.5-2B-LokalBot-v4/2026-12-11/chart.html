@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Qwen3.5-2B-LokalBot-v4 Fine-Tune Benchmark</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground);
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .kpi {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .kpi-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .kpi-val {
+    font-size: 15px;
+    font-weight: 700;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    line-height: 1.25;
+  }
+  .kpi-sub {
+    font-size: 11px;
+    color: var(--muted-foreground);
+    line-height: 1.35;
+  }
+  .good { color: var(--success); }
+  .warn { color: var(--warning); }
+  .bad { color: var(--destructive); }
+
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .panel-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .panel-note {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .tabs {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--secondary);
+    padding: 3px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: calc(var(--radius) - 4px);
+    cursor: pointer;
+  }
+  .tab-btn.active {
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .c1 { background: var(--chart-1); }
+  .c2 { background: var(--chart-2); }
+  .c3 { background: var(--chart-3); }
+  .c4 { background: var(--chart-4); }
+
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .metric-row {
+    display: grid;
+    grid-template-columns: 184px minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+  }
+  @media (max-width: 540px) {
+    .metric-row { grid-template-columns: 1fr; gap: 4px; }
+  }
+  .m-label {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .m-sub {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .bar-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 78px;
+    align-items: center;
+    gap: 8px;
+  }
+  .track {
+    height: 7px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 180ms ease;
+  }
+  .val {
+    font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    text-align: right;
+    color: var(--foreground);
+    white-space: nowrap;
+  }
+
+  .two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 560px) {
+    .two-col { grid-template-columns: 1fr; }
+  }
+  .sub-box {
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    padding: 12px;
+    background: var(--secondary);
+  }
+  .sub-head {
+    font-size: 12px;
+    font-weight: 700;
+    margin: 0 0 8px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .sub-head span {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .hw-row {
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr) 68px;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .hw-row:last-child { margin-bottom: 0; }
+  .hw-name {
+    font-size: 11px;
+    color: var(--foreground);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+  }
+  .hw-val {
+    font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .diag-list {
+    margin: 0;
+    padding-left: 16px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    line-height: 1.45;
+  }
+  .diag-list li { margin-bottom: 5px; }
+  .diag-list li:last-child { margin-bottom: 0; }
+  .diag-list strong { color: var(--foreground); }
+
+  .spark-wrap {
+    height: 92px;
+    width: 100%;
+    margin-top: 4px;
+  }
+  .spark-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10.5px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    color: var(--muted-foreground);
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kpis">
+    <div class="card kpi">
+      <div class="kpi-label">Winning Checkpoint</div>
+      <div class="kpi-val good">v4-2B s1.0</div>
+      <div class="kpi-sub">1.285 GB · Apache-2.0<br>imatrix Q4_K_M · b12977</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Memory120 (Off)</div>
+      <div class="kpi-val good">107 / 120</div>
+      <div class="kpi-sub">vs 14/120 stock (+93)<br>10/13 SR (0 unwanted)</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Private28 Real</div>
+      <div class="kpi-val good">39.5% Rec</div>
+      <div class="kpi-sub">vs 27.2% stock (+12.3)<br>McNemar p=0.013 · 28/28</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Blind21 Untouched</div>
+      <div class="kpi-val good">27.1% Rec</div>
+      <div class="kpi-sub">21/21 cmp · 0 collapses<br>-70% rej · 2.26x faster</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Before vs After Fine-Tuning (Thinking: Off)</h2>
+        <span class="panel-note">llama.cpp b12977 · frozen snapshots · RTX PRO 6000 for 2B replay</span>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-view="compare" type="button">Before vs After</button>
+        <button class="tab-btn" data-view="scales" type="button">LoRA Scales (1.0 / 0.85 / 0.75)</button>
+      </div>
+    </div>
+    <div class="legend" id="legend-root"></div>
+    <div class="rows" id="bars-root"></div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Real-Meeting Reliability &amp; Speed (Stock 2B vs v4-2B s1)</h2>
+      <span class="panel-note">Same RTX PRO 6000 llama-server (--parallel 4, 32K ctx/slot)</span>
+    </div>
+    <div class="two-col">
+      <div class="sub-box">
+        <div class="sub-head">Validator Rejections <span>lower is cleaner</span></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c3"></span>P28 Stock 2B</div><div class="track"><div class="fill c3" style="width:62.1%"></div></div><div class="hw-val">200 rej</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c2"></span>P28 v4-2B s1</div><div class="track"><div class="fill c2" style="width:37.9%"></div></div><div class="hw-val good">122 rej</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c3"></span>B21 Stock 2B</div><div class="track"><div class="fill c3" style="width:100%"></div></div><div class="hw-val bad">322 rej</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c2"></span>B21 v4-2B s1</div><div class="track"><div class="fill c2" style="width:30.1%"></div></div><div class="hw-val good">97 rej</div></div>
+      </div>
+      <div class="sub-box">
+        <div class="sub-head">Median Meeting Latency <span>lower is faster</span></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c3"></span>P28 Stock 2B</div><div class="track"><div class="fill c3" style="width:73.7%"></div></div><div class="hw-val">23.99 s</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c2"></span>P28 v4-2B s1</div><div class="track"><div class="fill c2" style="width:59.2%"></div></div><div class="hw-val good">19.26 s</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c3"></span>B21 Stock 2B</div><div class="track"><div class="fill c3" style="width:100%"></div></div><div class="hw-val">32.55 s</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c2"></span>B21 v4-2B s1</div><div class="track"><div class="fill c2" style="width:44.3%"></div></div><div class="hw-val good">14.41 s</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Training Curve &amp; Deployment Trade-Offs</h2>
+      <span class="panel-note">4,117 rows · 0 train/val hash overlap · 53.2 min on RTX PRO 6000</span>
+    </div>
+    <div class="two-col">
+      <div class="sub-box">
+        <div class="sub-head">Validation Loss (Steps 50 to 498) <span>best at ep 2.0</span></div>
+        <div class="spark-wrap">
+          <svg viewBox="0 0 300 92" width="100%" height="92" preserveAspectRatio="none">
+            <line x1="12" y1="14" x2="288" y2="14" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3"/>
+            <line x1="12" y1="46" x2="288" y2="46" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3"/>
+            <line x1="12" y1="78" x2="288" y2="78" stroke="var(--border)" stroke-width="1" stroke-dasharray="3 3"/>
+            <polyline fill="none" stroke="var(--chart-2)" stroke-width="2.2"
+              points="12,14 43,39 73,52 104,67 135,76 165,75 196,74 227,77 257,78 288,78"/>
+            <circle cx="12" cy="14" r="3" fill="var(--chart-2)"/>
+            <circle cx="135" cy="76" r="3" fill="var(--chart-2)"/>
+            <circle cx="288" cy="78" r="3.8" fill="var(--success)"/>
+          </svg>
+        </div>
+        <div class="spark-meta">
+          <span>ep 0.2: 0.4932</span>
+          <span>ep 1.0: 0.4204</span>
+          <span class="good">ep 2.0: 0.4177</span>
+        </div>
+      </div>
+      <div class="sub-box">
+        <div class="sub-head">Key Caveats to Keep in Mind <span>before shipping</span></div>
+        <ul class="diag-list">
+          <li><strong>Keep thinking=off default:</strong> Zero think-on rows in v4 broke closing <code>&lt;/think&gt;</code> under <code>low</code> (0/120 Mem on low).</li>
+          <li><strong>User-owner slice:</strong> 13/18 on P28 (stock 16/18) and 4/11 on Blind21 (stock 8/11), while overall recall and owners rose sharply.</li>
+          <li><strong>staging-sr script:</strong> 1 stray non-Serbian Cyrillic char on Golden6 (0 Russian words, 5/5 clean on Ask Cyrillic).</li>
+          <li><strong>Vision projector:</strong> Only 186 LM layers trained; existing <code>mmproj-F16</code> stays compatible (optional 0.67 GB).</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const views = {
+  compare: {
+    legend: [
+      { c: "c1", name: "Qwen3.5-0.8B (0.53 GB, current)" },
+      { c: "c3", name: "Stock Qwen3.5-2B (1.28 GB)" },
+      { c: "c2", name: "Qwen3.5-2B-LokalBot-v4 s1 (1.285 GB)" },
+      { c: "c4", name: "Qwen3.5-4B-LokalBot-v4 (2.74 GB, Balanced ref)" }
+    ],
+    rows: [
+      { label: "Memory120 Overall", sub: "96 EN + 24 SR exact match (off)", pcts: [0.0, 11.7, 89.2, 97.5], txt: ["0/120", "14/120", "107/120", "117/120"] },
+      { label: "Memory120 Serbian Recall", sub: "13 SR gold facts (0 unw on v4)", pcts: [0.0, 0.0, 76.9, 100.0], txt: ["0/13", "0/13", "10/13", "13/13"] },
+      { label: "Private28 Action Recall", sub: "28 frozen real meetings (147 ref)", pcts: [0.0, 27.2, 39.5, 53.7], txt: ["n/a", "27.2%", "39.5%", "53.7%"] },
+      { label: "Private28 Resolved Owner", sub: "Owner attribution rate", pcts: [0.0, 20.7, 38.3, 60.4], txt: ["n/a", "20.7%", "38.3%", "60.4%"] },
+      { label: "Blind21 Action Recall", sub: "21 untouched real meetings (85 ref)", pcts: [0.0, 20.0, 27.1, 42.4], txt: ["n/a", "20.0%", "27.1%", "42.4%"] },
+      { label: "Blind21 Decision Overlap", sub: "40 ref decision segments (12/12 mtgs)", pcts: [0.0, 2.5, 20.0, 40.0], txt: ["n/a", "1/40", "8/40", "16/40"] },
+      { label: "Golden6 Facts Recall", sub: "44 synthetic rubric facts (off)", pcts: [56.8, 70.5, 88.6, 0.0], txt: ["25/44", "31/44", "39/44", "n/a"] },
+      { label: "SparkX26 Extraction", sub: "12 cases (off, + 6/6 16K & tools)", pcts: [58.3, 66.7, 75.0, 75.0], txt: ["7/12", "8/12", "9/12", "9/12"] },
+      { label: "DayDigest Own-Line", sub: "Clean item separation (off, 5x3d)", pcts: [78.5, 46.2, 63.1, 0.0], txt: ["78.5%", "46.2%", "63.1%", "n/a"] },
+      { label: "Multi-Turn Agent (4)", sub: "Native tool trajectories (off)", pcts: [0.0, 50.0, 75.0, 75.0], txt: ["0/4", "2/4", "3/4", "3/4"] }
+    ]
+  },
+  scales: {
+    legend: [
+      { c: "c3", name: "Stock Qwen3.5-2B" },
+      { c: "c2", name: "v4-2B s1.0 (Winner, comp 250.8)" },
+      { c: "c1", name: "v4-2B s0.85 (comp 240.4)" },
+      { c: "c4", name: "v4-2B s0.75 (comp 225.4)" }
+    ],
+    rows: [
+      { label: "Memory120 Overall", sub: "120 frozen held-out cases (off)", pcts: [11.7, 89.2, 87.5, 88.3], txt: ["14/120", "107/120", "105/120", "106/120"] },
+      { label: "Memory120 Serbian", sub: "13 SR gold facts (off)", pcts: [0.0, 76.9, 69.2, 69.2], txt: ["0/13", "10/13", "9/13", "9/13"] },
+      { label: "Private28 Action Recall", sub: "147 ref actions (off)", pcts: [27.2, 39.5, 37.4, 33.3], txt: ["27.2%", "39.5%", "37.4%", "33.3%"] },
+      { label: "Private28 2-Word Strict", sub: "Segment + >=2 content words", pcts: [18.4, 26.5, 29.3, 25.9], txt: ["18.4%", "26.5%", "29.3%", "25.9%"] },
+      { label: "Private28 Resolved Owner", sub: "Owner resolution %", pcts: [20.7, 38.3, 28.5, 23.0], txt: ["20.7%", "38.3%", "28.5%", "23.0%"] },
+      { label: "Private28 SR & Mixed", sub: "28 Serbian + mixed ref actions", pcts: [28.6, 46.4, 35.7, 28.6], txt: ["8/28", "13/28", "10/28", "8/28"] },
+      { label: "Golden6 Facts Recall", sub: "44 synthetic rubric facts (off)", pcts: [70.5, 88.6, 93.2, 93.2], txt: ["31/44", "39/44", "41/44", "41/44"] },
+      { label: "DayDigest Recall", sub: "5x3 days work coverage (off)", pcts: [81.5, 90.8, 95.4, 92.3], txt: ["81.5%", "90.8%", "95.4%", "92.3%"] },
+      { label: "DayDigest Own-Line", sub: "Clean line separation (off)", pcts: [46.2, 63.1, 70.8, 70.8], txt: ["46.2%", "63.1%", "70.8%", "70.8%"] },
+      { label: "Ask Single-Turn (20)", sub: "EN + SR-Latn + SR-Cyrl (off)", pcts: [90.0, 65.0, 60.0, 65.0], txt: ["18/20", "13/20", "12/20", "13/20"] }
+    ]
+  }
+};
+
+const legRoot = document.getElementById("legend-root");
+const barsRoot = document.getElementById("bars-root");
+
+function render(viewKey) {
+  const v = views[viewKey];
+  legRoot.innerHTML = v.legend.map(l => `<span class="leg-item"><span class="swatch ${l.c}"></span>${l.name}</span>`).join("");
+  barsRoot.innerHTML = "";
+  for (const m of v.rows) {
+    const row = document.createElement("div");
+    row.className = "metric-row";
+    const lbl = document.createElement("div");
+    lbl.className = "m-label";
+    lbl.innerHTML = `${m.label}<span class="m-sub">${m.sub}</span>`;
+    const bars = document.createElement("div");
+    bars.className = "bars";
+    for (let i = 0; i < m.pcts.length; i++) {
+      const p = m.pcts[i];
+      const t = m.txt[i];
+      const line = document.createElement("div");
+      line.className = "bar-line";
+      const w = (t === "n/a" || t === "ref*") ? 0 : (p > 0 ? Math.max(2, p) : 0);
+      line.innerHTML = `<div class="track"><div class="fill ${v.legend[i].c}" style="width:${w}%"></div></div><div class="val">${t}</div>`;
+      bars.appendChild(line);
+    }
+    row.appendChild(lbl);
+    row.appendChild(bars);
+    barsRoot.appendChild(row);
+  }
+}
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    render(btn.dataset.view);
+  });
+});
+
+render("compare");
+</script>
+</body>
+</html>

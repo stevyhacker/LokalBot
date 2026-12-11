@@ -600,11 +600,13 @@ test("a reasoning level becomes each server's own request fields", () => {
   const quietOff = applyReasoningLevel(base, "off", "llama-server", "gemma4-e4b", true);
   expect(quietOff.chat_template_kwargs).toEqual({ enable_thinking: false });
   expect(applyReasoningLevel(base, "high", "generic", "gemma", true).chat_template_kwargs).toBeUndefined();
-  const tunedAuto = applyReasoningLevel(base, "automatic", "llama-server", "qwen3.5-4b-lokalbot-v4");
-  expect(tunedAuto.chat_template_kwargs).toEqual({ enable_thinking: false });
-  const tunedLow = applyReasoningLevel(base, "low", "llama-server", "qwen3.5-4b-lokalbot-v4");
-  expect(tunedLow.thinking_budget_tokens).toBe(512);
-  expect(tunedLow.chat_template_kwargs).toEqual({ enable_thinking: true });
+  for (const tuned of ["qwen3.5-4b-lokalbot-v4", "qwen3.5-2b-lokalbot-v4"]) {
+    const tunedAuto = applyReasoningLevel(base, "automatic", "llama-server", tuned);
+    expect(tunedAuto.chat_template_kwargs).toEqual({ enable_thinking: false });
+    const tunedLow = applyReasoningLevel(base, "low", "llama-server", tuned);
+    expect(tunedLow.thinking_budget_tokens).toBe(512);
+    expect(tunedLow.chat_template_kwargs).toEqual({ enable_thinking: true });
+  }
 });
 
 test("a template that takes an effort hears the chosen level, and Off as none", () => {

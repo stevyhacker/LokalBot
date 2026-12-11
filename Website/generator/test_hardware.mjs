@@ -13,7 +13,8 @@ test('hardware calculator covers Mac, Windows, and Linux tiers with v0.14.0 fine
   assert.equal(mac8.budgetGb, 4);
   assert.ok(['comfortable', 'lru'].includes(mac8.status), `expected comfortable/lru on 8 GB Mac, got ${mac8.status}`);
   assert.equal(mac8.rows.find((r) => r.roleKey === 'stt').model.name, 'Qwen3-ASR 0.6B (LokalBot v1)');
-  assert.equal(mac8.rows.find((r) => r.roleKey === 'llm').model.id, 'qwen3.5-0.8b');
+  assert.equal(mac8.rows.find((r) => r.roleKey === 'llm').model.id, 'qwen3.5-2b');
+  assert.equal(mac8.rows.find((r) => r.roleKey === 'llm').model.name, 'Qwen3.5 2B (LokalBot v4)');
   assert.equal(mac8.rows.find((r) => r.roleKey === 'auto').model.id, 'lfm2.5-1.2b');
 
   const mac16 = hw.evaluateStack({ os: 'mac', ramGb: 16, profile: 'auto' });

@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lightweight ~1 GB Local LLM Screen (llama.cpp b12977)</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    color: var(--foreground);
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .card {
+    background: var(--card);
+    color: var(--card-foreground);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .kpi {
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .kpi-label {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground);
+    font-weight: 600;
+  }
+  .kpi-val {
+    font-size: 15px;
+    font-weight: 700;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    line-height: 1.25;
+  }
+  .kpi-sub {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+    line-height: 1.3;
+  }
+  .good { color: var(--success); }
+  .warn { color: var(--warning); }
+  .bad { color: var(--destructive); }
+
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .panel-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin: 0;
+  }
+  .panel-note {
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .tabs {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--secondary);
+    padding: 3px;
+    border-radius: calc(var(--radius) - 2px);
+    border: 1px solid var(--border);
+  }
+  .tab-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: calc(var(--radius) - 4px);
+    cursor: pointer;
+  }
+  .tab-btn.active {
+    background: var(--card);
+    color: var(--foreground);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+    font-size: 11.5px;
+    color: var(--muted-foreground);
+  }
+  .leg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .c1 { background: var(--chart-1); }
+  .c2 { background: var(--chart-2); }
+  .c3 { background: var(--chart-3); }
+  .c4 { background: var(--chart-4); }
+
+  .rows {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .metric-row {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+  }
+  @media (max-width: 540px) {
+    .metric-row { grid-template-columns: 1fr; gap: 4px; }
+  }
+  .m-label {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .m-sub {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .bars {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .bar-line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 74px;
+    align-items: center;
+    gap: 8px;
+  }
+  .track {
+    height: 7px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 180ms ease;
+  }
+  .val {
+    font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    text-align: right;
+    color: var(--foreground);
+    white-space: nowrap;
+  }
+
+  .hw-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  @media (max-width: 560px) {
+    .hw-grid { grid-template-columns: 1fr; }
+  }
+  .hw-box {
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) - 2px);
+    padding: 12px;
+    background: var(--secondary);
+  }
+  .hw-head {
+    font-size: 12px;
+    font-weight: 700;
+    margin: 0 0 8px 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .hw-head span {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+  }
+  .hw-row {
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr) 64px;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .hw-row:last-child { margin-bottom: 0; }
+  .hw-name {
+    font-size: 11px;
+    color: var(--foreground);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hw-val {
+    font-size: 11px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .diag-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  @media (max-width: 580px) {
+    .diag-grid { grid-template-columns: 1fr; }
+  }
+  .diag-box {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+    background: var(--secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .diag-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 2px;
+  }
+  .diag-title {
+    font-size: 12px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .badge {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 2px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .b-good { background: var(--accent-surface, rgba(34,197,94,0.14)); color: var(--success); }
+  .b-warn { background: var(--warning-surface, rgba(234,179,8,0.16)); color: var(--warning); }
+  .b-bad { background: var(--destructive-surface, rgba(239,68,68,0.14)); color: var(--destructive); }
+  .b-muted { background: var(--card); color: var(--muted-foreground); border: 1px solid var(--border); }
+  .diag-stat {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 11.5px;
+    gap: 8px;
+  }
+  .diag-stat span:first-child { color: var(--muted-foreground); white-space: nowrap; }
+  .diag-stat span:last-child {
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-weight: 600;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .diag-note {
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--muted-foreground);
+    line-height: 1.35;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="kpis">
+    <div class="card kpi">
+      <div class="kpi-label">Best Stock Drop-In</div>
+      <div class="kpi-val good">Qwen3.5 2B</div>
+      <div class="kpi-sub">1.28 GB · 6/6 Golden6<br>18/20 Ask · 89% Digest</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Highest Raw Ceiling</div>
+      <div class="kpi-val warn">Spark-X2.6 1.7B</div>
+      <div class="kpi-sub">1.09 GB · 94/120 Mem<br>20/20 Ask · hasMore bug</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">Current Baseline</div>
+      <div class="kpi-val bad">Qwen3.5 0.8B</div>
+      <div class="kpi-sub">0.53 GB · 0–4/120 Mem<br>0/4 Agent · 25/44 G6 (off)</div>
+    </div>
+    <div class="card kpi">
+      <div class="kpi-label">MiniCPM5-1B Q8</div>
+      <div class="kpi-val bad">42/44 G6 / 0 SR</div>
+      <div class="kpi-sub">1.15 GB · 35–42% Digest<br>0/10 SR Ask · 0/24 SR Mem</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title">Quality Across LokalBot ModelEval Suites</h2>
+        <span class="panel-note">Paired Tesla T4 run · llama.cpp v1.1.1 (b12977) · --parallel 2 · 32K ctx/slot</span>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab-btn active" data-mode="low" type="button">Thinking: Low (512)</button>
+        <button class="tab-btn" data-mode="off" type="button">Thinking: Off (0)</button>
+      </div>
+    </div>
+    <div class="legend">
+      <span class="leg-item"><span class="swatch c1"></span>Qwen3.5-0.8B Q4_K_M (0.53 GB)</span>
+      <span class="leg-item"><span class="swatch c2"></span>Spark-X2.6-1.7B Q4_K_M (1.09 GB)</span>
+      <span class="leg-item"><span class="swatch c3"></span>Qwen3.5-2B Q4_K_M (1.28 GB)</span>
+      <span class="leg-item"><span class="swatch c4"></span>MiniCPM5-1B Q8_0 (1.15 GB)</span>
+    </div>
+    <div class="rows" id="bars-root"></div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Footprint &amp; Speed on Tesla T4 (b12977, 65K Unified 2-Slot)</h2>
+      <span class="panel-note">All four fit comfortably on 8 GB machines</span>
+    </div>
+    <div class="hw-grid">
+      <div class="hw-box">
+        <div class="hw-head">Decode Speed (tg128) <span>higher is faster</span></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c1"></span>Qwen3.5 0.8B</div><div class="track"><div class="fill c1" style="width:100%"></div></div><div class="hw-val">204.2 t/s</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c4"></span>MiniCPM5 1B</div><div class="track"><div class="fill c4" style="width:76%"></div></div><div class="hw-val">155.2 t/s</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c2"></span>Spark-X2.6</div><div class="track"><div class="fill c2" style="width:60.9%"></div></div><div class="hw-val">124.3 t/s</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c3"></span>Qwen3.5 2B</div><div class="track"><div class="fill c3" style="width:51.3%"></div></div><div class="hw-val">104.7 t/s</div></div>
+      </div>
+      <div class="hw-box">
+        <div class="hw-head">65K Server VRAM (2 slots, FP16 KV) <span>lower is lighter</span></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c1"></span>Qwen3.5 0.8B</div><div class="track"><div class="fill c1" style="width:57.1%"></div></div><div class="hw-val">1,497 MiB</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c2"></span>Spark-X2.6</div><div class="track"><div class="fill c2" style="width:85.0%"></div></div><div class="hw-val">2,229 MiB</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c3"></span>Qwen3.5 2B</div><div class="track"><div class="fill c3" style="width:85.0%"></div></div><div class="hw-val">2,229 MiB</div></div>
+        <div class="hw-row"><div class="hw-name"><span class="swatch c4"></span>MiniCPM5 1B</div><div class="track"><div class="fill c4" style="width:100%"></div></div><div class="hw-val">2,621 MiB</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="panel-head">
+      <h2 class="panel-title">Per-Model Verdict &amp; Root-Cause Diagnostics</h2>
+      <span class="panel-note">Showing key trade-offs for Lightweight preset adoption</span>
+    </div>
+    <div class="diag-grid">
+      <div class="diag-box">
+        <div class="diag-top">
+          <div class="diag-title"><span class="swatch c3"></span>Qwen3.5-2B Q4_K_M</div>
+          <span class="badge b-good">Best Stock Drop-In</span>
+        </div>
+        <div class="diag-stat"><span>Disk / 65K VRAM</span><span>1.28 GB / 2,229 MiB</span></div>
+        <div class="diag-stat"><span>Golden6 (off / low)</span><span class="good">6/6 · 6/6 (0 rej, 10–11 dec)</span></div>
+        <div class="diag-stat"><span>DayDigest Own-Line / Status</span><span class="good">89.2% / 91.8% (low)</span></div>
+        <div class="diag-stat"><span>Ask &amp; SR Script</span><span class="good">18/20 · 10/10 SR (low)</span></div>
+        <div class="diag-stat"><span>Memory120 (off / low)</span><span class="warn">14/120 · 37/120</span></div>
+        <div class="diag-note">Only stock candidate with zero pipeline stalls, clean Serbian Cyrillic, and optional vision projector. Same base family as proven Qwen3.5-4B-LokalBot-v4 fine-tune.</div>
+      </div>
+
+      <div class="diag-box">
+        <div class="diag-top">
+          <div class="diag-title"><span class="swatch c2"></span>Spark-X2.6-1.7B Q4_K_M</div>
+          <span class="badge b-warn">Best Fine-Tune Base</span>
+        </div>
+        <div class="diag-stat"><span>Disk / 65K VRAM</span><span class="good">1.09 GB / 2,229 MiB</span></div>
+        <div class="diag-stat"><span>Memory120 (off / low)</span><span class="good">65/120 · 94/120 (83 EN)</span></div>
+        <div class="diag-stat"><span>Ask Single / 16K Ctx (low)</span><span class="good">20/20 (10/10 SR) · 6/6</span></div>
+        <div class="diag-stat"><span>SparkX26 Extraction (low)</span><span class="good">10/12 (41/43 fields)</span></div>
+        <div class="diag-stat"><span>Golden6 (off / low)</span><span class="bad">0/6 · 1/6 (hasMore: true)</span></div>
+        <div class="diag-note">Leads every ~1 GB model on Memory120, Ask, and 16K context, and extracts 0-rejection records on Golden6, but loops continuations by emitting hasMore: true and wrote Latin on Cyrillic notes. Needs SFT or a hasMore pipeline fix.</div>
+      </div>
+
+      <div class="diag-box">
+        <div class="diag-top">
+          <div class="diag-title"><span class="swatch c4"></span>MiniCPM5-1B Q8_0</div>
+          <span class="badge b-bad">Skip (SR &amp; Digest)</span>
+        </div>
+        <div class="diag-stat"><span>Disk / 65K VRAM</span><span>1.15 GB / 2,621 MiB</span></div>
+        <div class="diag-stat"><span>Golden6 Facts (off / low)</span><span class="good">37/44 · 42/44 (6/6 cmp)</span></div>
+        <div class="diag-stat"><span>DayDigest Recall (off / low)</span><span class="bad">35.4% · 41.5% (32 noise)</span></div>
+        <div class="diag-stat"><span>Ask Single (off / low)</span><span class="bad">9/20 · 6/20 (0/10 SR)</span></div>
+        <div class="diag-stat"><span>Memory120 (off / low)</span><span class="bad">1/120 · 20/120 (0/24 SR)</span></div>
+        <div class="diag-note">Great synthetic Golden6 fact recall and fast decode (155 t/s), but misses ~60% of DayDigest items, ignores budget-only thinking=0, leaks &lt;/think&gt; tags, and cannot parse Serbian under low thinking.</div>
+      </div>
+
+      <div class="diag-box">
+        <div class="diag-top">
+          <div class="diag-title"><span class="swatch c1"></span>Qwen3.5-0.8B Q4_K_M</div>
+          <span class="badge b-muted">Current Baseline</span>
+        </div>
+        <div class="diag-stat"><span>Disk / 65K VRAM</span><span class="good">0.53 GB / 1,497 MiB</span></div>
+        <div class="diag-stat"><span>Memory120 (off / low)</span><span class="bad">0/120 · 4/120 (225 unw)</span></div>
+        <div class="diag-stat"><span>SparkX26 / Tools (off)</span><span class="warn">7/12 · 4/6 · Atlas FAIL</span></div>
+        <div class="diag-stat"><span>Ask / Agent (off / low)</span><span class="warn">16/20 (0/4) · 15/20 (3/4)</span></div>
+        <div class="diag-stat"><span>Golden6 (off / low)</span><span class="warn">5/6 (25/44) · 6/6 (30/44)</span></div>
+        <div class="diag-note">Lightest and fastest (204 t/s), but non-functional on personal memory retention, misses nearly half of Golden6 facts on off, and fails all 4 multi-turn agent cases without thinking.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const data = {
+  low: [
+    { label: "SparkX26 Extraction", sub: "12 cases (factual fields / 43)", pcts: [79.1, 95.3, 83.7, 65.1], txt: ["34/43", "41/43", "36/43", "28/43"] },
+    { label: "SparkX26 16K Context", sub: "6 archive facts + citations", pcts: [83.3, 100.0, 0.0, 50.0], txt: ["5/6", "6/6", "0/6", "3/6"] },
+    { label: "SparkX26 Native Tools", sub: "6 tool-selection cases", pcts: [83.3, 83.3, 83.3, 100.0], txt: ["5/6", "5/6", "5/6", "6/6"] },
+    { label: "Memory120 Overall", sub: "96 EN + 24 SR exact match", pcts: [3.3, 78.3, 30.8, 16.7], txt: ["4/120", "94/120", "37/120", "20/120"] },
+    { label: "Memory120 Serbian", sub: "24 SR cases (clean + script)", pcts: [4.2, 45.8, 20.8, 0.0], txt: ["1/24", "11/24", "5/24", "0/24"] },
+    { label: "DayDigest Own-Line", sub: "Clean item separation (5x3d)", pcts: [72.3, 73.9, 89.2, 41.5], txt: ["72.3%", "73.9%", "89.2%", "41.5%"] },
+    { label: "DayDigest Status Acc.", sub: "Task status faithfulness", pcts: [88.9, 87.0, 91.8, 78.8], txt: ["88.9%", "87.0%", "91.8%", "78.8%"] },
+    { label: "Ask Single-Turn (20)", sub: "10 EN + 5 SR-Latn + 5 SR-Cyrl", pcts: [75.0, 100.0, 90.0, 30.0], txt: ["15/20", "20/20", "18/20", "6/20"] },
+    { label: "Multi-Turn Agent (4)", sub: "Native tool trajectories", pcts: [75.0, 75.0, 75.0, 75.0], txt: ["3/4", "3/4", "3/4", "3/4"] },
+    { label: "Golden6 Facts Recall", sub: "44 facts (Spark failed 5/6 hasMore)", pcts: [68.2, 15.9, 72.7, 95.5], txt: ["30/44", "7/44*", "32/44", "42/44"] }
+  ],
+  off: [
+    { label: "SparkX26 Extraction", sub: "12 cases (factual fields / 43)", pcts: [74.4, 90.7, 81.4, 62.8], txt: ["32/43", "39/43", "35/43", "27/43"] },
+    { label: "SparkX26 16K Context", sub: "6 archive facts + citations", pcts: [83.3, 83.3, 83.3, 16.7], txt: ["5/6", "5/6", "5/6", "1/6"] },
+    { label: "SparkX26 Native Tools", sub: "6 tool-selection cases", pcts: [66.7, 83.3, 100.0, 83.3], txt: ["4/6", "5/6", "6/6", "5/6"] },
+    { label: "Memory120 Overall", sub: "96 EN + 24 SR exact match", pcts: [0.0, 54.2, 11.7, 0.8], txt: ["0/120", "65/120", "14/120", "1/120"] },
+    { label: "Memory120 Serbian", sub: "24 SR cases (clean + script)", pcts: [0.0, 37.5, 0.0, 0.0], txt: ["0/24", "9/24", "0/24", "0/24"] },
+    { label: "DayDigest Own-Line", sub: "Clean item separation (5x3d)", pcts: [78.5, 70.8, 46.2, 35.4], txt: ["78.5%", "70.8%", "46.2%", "35.4%"] },
+    { label: "DayDigest Status Acc.", sub: "Task status faithfulness", pcts: [66.7, 68.6, 90.0, 100.0], txt: ["66.7%", "68.6%", "90.0%", "100%"] },
+    { label: "Ask Single-Turn (20)", sub: "10 EN + 5 SR-Latn + 5 SR-Cyrl", pcts: [80.0, 75.0, 90.0, 45.0], txt: ["16/20", "15/20", "18/20", "9/20"] },
+    { label: "Multi-Turn Agent (4)", sub: "Native tool trajectories", pcts: [0.0, 25.0, 50.0, 0.0], txt: ["0/4", "1/4", "2/4", "0/4"] },
+    { label: "Golden6 Facts Recall", sub: "44 facts (Spark failed 6/6 hasMore)", pcts: [56.8, 0.0, 72.7, 84.1], txt: ["25/44", "0/44*", "32/44", "37/44"] }
+  ]
+};
+
+const classes = ["c1", "c2", "c3", "c4"];
+const root = document.getElementById("bars-root");
+
+function render(mode) {
+  root.innerHTML = "";
+  for (const m of data[mode]) {
+    const row = document.createElement("div");
+    row.className = "metric-row";
+    const lbl = document.createElement("div");
+    lbl.className = "m-label";
+    lbl.innerHTML = `${m.label}<span class="m-sub">${m.sub}</span>`;
+    const bars = document.createElement("div");
+    bars.className = "bars";
+    for (let i = 0; i < m.pcts.length; i++) {
+      const p = m.pcts[i];
+      const line = document.createElement("div");
+      line.className = "bar-line";
+      line.innerHTML = `<div class="track"><div class="fill ${classes[i]}" style="width:${p > 0 ? Math.max(2, p) : 0}%"></div></div><div class="val">${m.txt[i]}</div>`;
+      bars.appendChild(line);
+    }
+    row.appendChild(lbl);
+    row.appendChild(bars);
+    root.appendChild(row);
+  }
+}
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    render(btn.dataset.mode);
+  });
+});
+
+render("low");
+</script>
+</body>
+</html>

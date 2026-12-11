@@ -249,6 +249,7 @@ final class ModelRoles: ObservableObject {
         DefaultModelUpgradeOffer.DiskAvailability(
             hasLegacyAutocompleteModel: diskState.hasLegacyAutocompleteModel,
             hasDefaultThinkModel: diskState.hasDefaultThinkModel,
+            hasCompactThinkModel: diskState.hasCompactThinkModel,
             hasDefaultAutocompleteModel: diskState.hasDefaultAutocompleteModel,
             qwenASRUpgradeMissingBytes: diskState.qwenASRUpgradeMissingBytes)
     }

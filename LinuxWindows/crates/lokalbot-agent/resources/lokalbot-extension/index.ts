@@ -262,7 +262,7 @@ export function readReasoningPreference(
 }
 
 function isDefaultThinkingOffLlamaModel(model: string): boolean {
-  return /^qwen3\.5-4b-lokalbot-v\d+$/i.test(model.trim());
+  return /^qwen3\.5-(?:2b|4b)-lokalbot-v\d+$/i.test(model.trim());
 }
 
 export function applyReasoningLevel(
