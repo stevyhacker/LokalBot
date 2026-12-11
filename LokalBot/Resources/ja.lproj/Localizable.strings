@@ -1230,6 +1230,8 @@
 "View all" = "すべて表示";
 "visible text" = "表示中のテキスト";
 "Voice" = "声";
+"Audio confirmation before starting" = "開始前の音声確認";
+"Shorter times can mistake notification sounds for meetings." = "時間を短くすると、通知音を会議と誤認することがあります。";
 "Wait before stopping" = "停止前に待機";
 "Waiting for models" = "モデルを待機中";
 "wants to change LokalBot settings." = "LokalBotの設定の変更を求めています。";

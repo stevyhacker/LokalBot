@@ -345,6 +345,24 @@ final class CaptureReplayTests: XCTestCase {
         }
     }
 
+    func testConfiguredAudioConfirmationStartsNativeMeetingEarlier() async throws {
+        let replay = try replay("telemost-desktop-call")
+        let detector = MeetingDetector()
+        detector.startConfirmationSeconds = 4
+        var started: [TimeInterval] = []
+        detector.onMeetingStarted = { _ in started.append(replay.clock.elapsed) }
+
+        for second in stride(from: 0.0, through: 30, by: 2) {
+            await replay.clock.advance(to: second)
+            await detector.tickForTesting()
+        }
+
+        let start = try XCTUnwrap(started.first)
+        XCTAssertEqual(started.count, 1)
+        XCTAssertGreaterThanOrEqual(start, 24)
+        XCTAssertLessThan(start, 32)
+    }
+
     func testNativeTelemostIgnoresShortAudioAndStopsOnceItsCallAudioEnds() async throws {
         let replay = try replay("telemost-desktop-call")
         let detector = MeetingDetector()

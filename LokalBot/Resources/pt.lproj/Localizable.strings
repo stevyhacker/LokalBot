@@ -1230,6 +1230,8 @@
 "View all" = "Ver tudo";
 "visible text" = "texto visível";
 "Voice" = "Voz";
+"Audio confirmation before starting" = "Confirmação de áudio antes de iniciar";
+"Shorter times can mistake notification sounds for meetings." = "Com um tempo mais curto, os sons de notificação podem ser confundidos com reuniões.";
 "Wait before stopping" = "Aguardar antes de parar";
 "Waiting for models" = "Aguardando modelos";
 "wants to change LokalBot settings." = "quer alterar os ajustes do LokalBot.";

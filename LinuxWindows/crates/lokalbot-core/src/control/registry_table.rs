@@ -198,6 +198,18 @@ pub(super) fn table() -> Vec<SettingSpec> {
             "Additional native call apps as a JSON list of objects with an identifier and optional display name. Choose or remove application files in Settings → Meetings; this list is read-only from the terminal.",
         ),
         e(
+            "startConfirmationSeconds",
+            Recording,
+            "Audio confirmation before starting",
+            Number(Some((
+                crate::settings::MIN_START_CONFIRMATION_SECONDS,
+                crate::settings::MAX_START_CONFIRMATION_SECONDS,
+            ))),
+            Consent,
+            "start delay detection seconds audio",
+            "Seconds of audio activity required before starting when a call needs audio confirmation.",
+        ),
+        e(
             "stopDebounceSeconds",
             Recording,
             "Wait before stopping",

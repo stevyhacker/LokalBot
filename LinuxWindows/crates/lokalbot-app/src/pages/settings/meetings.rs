@@ -279,6 +279,12 @@ impl SettingsPage {
             (data.settings.clone(), data.audio_inputs.clone())
         };
 
+        use lokalbot_core::settings::{
+            MAX_START_CONFIRMATION_SECONDS, MIN_START_CONFIRMATION_SECONDS,
+            normalize_start_confirmation_seconds,
+        };
+        let confirmation = normalize_start_confirmation_seconds(settings.start_confirmation_seconds);
+        let confirmation_data = data_entity.clone();
         let debounce = settings.stop_debounce_seconds.round().clamp(5., 120.);
         let debounce_data = data_entity.clone();
         let mut microphone_options: Vec<(SharedString, SharedString)> =
@@ -328,6 +334,27 @@ impl SettingsPage {
                     Some(lokalbot_i18n::tr(DETECTED_APPS).into()),
                     gpui_kit::div(),
                     false,
+                    cx,
+                ),
+            )
+            .row(
+                "settings.startConfirmationSeconds",
+                settings_row::row(
+                    "settings.startConfirmationSeconds",
+                    lokalbot_i18n::tr("Audio confirmation before starting"),
+                    Some(lokalbot_i18n::tr("Shorter times can mistake notification sounds for meetings.").into()),
+                    settings_row::stepper(
+                        "settings-start-confirmation",
+                        lokalbot_i18n::format("{0} s", &[("0", confirmation.to_string())]),
+                        confirmation > MIN_START_CONFIRMATION_SECONDS,
+                        confirmation < MAX_START_CONFIRMATION_SECONDS,
+                        move |step, _, cx| {
+                            let next = normalize_start_confirmation_seconds(confirmation + f64::from(step));
+                            confirmation_data.update(cx, |data, cx| data.update_settings(|s| s.start_confirmation_seconds = next, cx));
+                        },
+                        cx,
+                    ),
+                    self.is_focused("settings.startConfirmationSeconds"),
                     cx,
                 ),
             )

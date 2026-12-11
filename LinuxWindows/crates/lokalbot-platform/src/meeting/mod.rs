@@ -10,7 +10,10 @@ mod win32;
 pub use browser::meet_url;
 use browser::{BrowserDocument, Verdict};
 use lokalbot_core::calendar::{MeetingService, meeting_room};
-use lokalbot_core::settings::{AdditionalCallApp, normalized_executable_name as normalized};
+use lokalbot_core::settings::{
+    AdditionalCallApp, DEFAULT_START_CONFIRMATION_SECONDS, normalize_start_confirmation_seconds,
+    normalized_executable_name as normalized,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetectedMeeting {
@@ -156,7 +159,6 @@ pub(crate) trait EvidenceSource: Send {
 pub const DEFAULT_STOP_DEBOUNCE: Duration = Duration::from_secs(15);
 const MIN_STOP_DEBOUNCE: Duration = Duration::from_secs(5);
 const MAX_STOP_DEBOUNCE: Duration = Duration::from_secs(120);
-const SUSTAINED_START: Duration = Duration::from_secs(12);
 const SUSTAINED_GAP: Duration = Duration::from_secs(6);
 const BROWSER_START: Duration = Duration::from_secs(2);
 const BROWSER_GAP: Duration = Duration::from_secs(4);
@@ -448,6 +450,7 @@ struct Active {
 }
 
 struct Core {
+    start_confirmation: Duration,
     stop_debounce: Duration,
     own_pid: u32,
     active: Option<Active>,
@@ -462,6 +465,7 @@ struct Core {
 impl Core {
     fn new(own_pid: u32) -> Self {
         Self {
+            start_confirmation: Duration::from_secs_f64(DEFAULT_START_CONFIRMATION_SECONDS),
             stop_debounce: DEFAULT_STOP_DEBOUNCE,
             own_pid,
             active: None,
@@ -702,10 +706,10 @@ impl Core {
 
     fn confirm(&mut self, candidate: &Candidate, now: Instant) -> bool {
         let (needed, gap) = match candidate.kind {
-            kind if kind.requires_sustained_mic() => (SUSTAINED_START, SUSTAINED_GAP),
+            kind if kind.requires_sustained_mic() => (self.start_confirmation, SUSTAINED_GAP),
             kind if kind.in_browser() => (BROWSER_START, BROWSER_GAP),
             kind if kind.needs_sustained_evidence() && !self.calendar.active => {
-                (SUSTAINED_START, SUSTAINED_GAP)
+                (self.start_confirmation, SUSTAINED_GAP)
             }
             _ => return true,
         };
@@ -859,6 +863,11 @@ impl MeetingDetector {
             core: Core::new(std::process::id()),
             last_error: None,
         }
+    }
+
+    pub fn set_start_confirmation_seconds(&mut self, seconds: f64) {
+        self.core.start_confirmation =
+            Duration::from_secs_f64(normalize_start_confirmation_seconds(seconds));
     }
 
     pub fn set_stop_debounce(&mut self, debounce: Duration) {
@@ -1645,6 +1654,18 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].0, 12);
         assert!(matches!(&events[0].1, DetectorEvent::Started(m) if m.app_name == "Teams"));
+    }
+
+    #[test]
+    fn teams_uses_the_configured_start_confirmation() {
+        let start = Instant::now();
+        let mut detector = MeetingDetector::with_source(Box::new(Fixed(Evidence::default())));
+        detector.set_start_confirmation_seconds(4.0);
+        let teams = evidence(&[stream(9, "ms-teams.exe")]);
+
+        let events = run(&mut detector.core, start, 0, 20, &teams);
+        assert!(matches!(events.as_slice(), [(4, DetectorEvent::Started(meeting))]
+            if meeting.app_name == "Teams"));
     }
 
     #[test]

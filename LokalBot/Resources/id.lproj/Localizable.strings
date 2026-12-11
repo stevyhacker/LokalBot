@@ -1230,6 +1230,8 @@
 "View all" = "Lihat semua";
 "visible text" = "teks yang terlihat";
 "Voice" = "Suara";
+"Audio confirmation before starting" = "Konfirmasi audio sebelum memulai";
+"Shorter times can mistake notification sounds for meetings." = "Waktu yang lebih singkat dapat membuat suara notifikasi keliru terdeteksi sebagai rapat.";
 "Wait before stopping" = "Tunggu sebelum berhenti";
 "Waiting for models" = "Menunggu model";
 "wants to change LokalBot settings." = "ingin mengubah pengaturan LokalBot.";

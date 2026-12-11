@@ -84,6 +84,7 @@ struct SettingDescriptor: Identifiable {
     }
 
     static let all: [Self] = [
+        .init(id: "settings.startConfirmationSeconds", title: "Audio confirmation before starting", category: .recording, aliases: "start delay detection seconds audio"),
         .init(id: "settings.stopDebounceSeconds", title: "Wait before stopping", category: .recording, aliases: "stop debounce delay seconds audio"),
         .init(id: "settings.cotypingDebounceMs", title: "Pause before suggesting", category: .writing, aliases: "autocomplete delay latency milliseconds", label: "Wait after you stop typing"),
         .init(id: "settings.screenshotIntervalMinutes", title: "Idle capture interval", category: .dayMemory, aliases: "screenshot frequency fallback minutes"),

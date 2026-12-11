@@ -9,6 +9,12 @@ Recording captures a meeting as two tracks, the user's microphone and the call's
 
 ## Starting, stopping and quitting
 
+### Audio-based starts use a configurable confirmation window
+
+The 12-second default filters out short sounds from apps that carry calls and notifications. Desktop users can adjust it from 3 to 30 seconds. The setting is independent of audio source binding, stop timing, and the in-call controls used to verify known browser meetings.
+
+Where: `LokalBot/Services/Recording/MeetingDetector.swift` and `LinuxWindows/crates/lokalbot-platform/src/meeting/mod.rs`.
+
 ### Only the instance holding the library lock closes crash-left recordings, before its engine starts
 
 A crash or power loss leaves `meta.json` without `endedAt`, so the meeting would stay "recording" for good: processing skips live meetings and the player refuses them. At launch, as the macOS app does when it loads a library, each one ends at its audio's last write, or where its longest track ends if that is later, once the WAV headers are repaired, and is queued the way a stopped recording is. Only the instance that holds the library's single-instance lock may do this, and only before its engine starts processing, so a recording that is still running is never closed.
