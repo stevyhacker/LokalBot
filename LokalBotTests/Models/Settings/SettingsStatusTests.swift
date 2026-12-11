@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import LokalBot
 
@@ -529,5 +530,47 @@ final class SettingsPageHistoryTests: XCTestCase {
         history.visit(.general)
         XCTAssertFalse(history.canGoForward)
         XCTAssertEqual(history.goBack(), .overview)
+    }
+}
+
+@MainActor
+final class SettingsStatusModelTests: XCTestCase {
+    func testModelObservesDirectlyIgnoresUnrelatedAppChangesAndStopsAfterUnbind() async {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("settings-status-model-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppState(storage: StorageManager(rootURL: root))
+        app.settings.cotypingEnabled = false
+        let model = SettingsStatusModel()
+        model.bind(app: app, permissions: PermissionManager.shared)
+        XCTAssertEqual(model.status.rowState(.writing), .off)
+
+        var invalidations = 0
+        withObservationTracking {
+            _ = model.status
+        } onChange: {
+            invalidations += 1
+        }
+        app.selectSettingsTab(.privacy)
+        app.navSection = .timeline
+        await drainMainQueue()
+        XCTAssertEqual(invalidations, 0)
+
+        app.settings.cotypingEnabled = true
+        await drainMainQueue()
+        XCTAssertEqual(invalidations, 1)
+        XCTAssertNotEqual(model.status.rowState(.writing), .off)
+
+        model.unbind()
+        let before = model.status.rowState(.writing)
+        app.settings.cotypingEnabled = false
+        await drainMainQueue()
+        XCTAssertEqual(model.status.rowState(.writing), before)
+    }
+
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
     }
 }

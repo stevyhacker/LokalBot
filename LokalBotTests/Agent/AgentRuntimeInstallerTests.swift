@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import LokalBot
 
@@ -251,6 +252,132 @@ final class AgentRuntimeInstallerTests: XCTestCase {
         XCTAssertEqual(installer.phase, .installed)
         XCTAssertTrue(FileManager.default.isExecutableFile(
             atPath: AgentRuntimeLayout.bunBinary(under: root).path))
+        XCTAssertTrue(AgentRuntimeLayout.isIntegrityValid(under: root, manifest: testManifest))
+    }
+
+    func testInstallRunsPackageInstallerOffMainThread() async throws {
+        let root = sandbox.appendingPathComponent("agent-runtime", isDirectory: true)
+        let onMain = OSAllocatedUnfairLock(initialState: true)
+        let baseInstaller = fakePackageInstaller
+        let installer = AgentRuntimeInstaller(
+            root: root,
+            runtimeTemplate: try makeRuntimeTemplate(),
+            packageInstaller: { bun, template, destination in
+                onMain.withLock { $0 = Thread.isMainThread }
+                try await baseInstaller(bun, template, destination)
+            })
+        await installer.installIfNeeded(manifest: try manifest(bunZip: makeBunFixture()))
+        XCTAssertEqual(installer.phase, .installed)
+        XCTAssertFalse(onMain.withLock { $0 })
+    }
+
+    func testFrozenPackageInstallerSetsPrivateStagingCacheAndCleansItUp() async throws {
+        let fakeBun = sandbox.appendingPathComponent("fake-bun-cache")
+        let captureFile = sandbox.appendingPathComponent("captured-env.txt")
+        let script = """
+        #!/bin/sh
+        printf '%s\\n%s\\n' "$BUN_INSTALL_CACHE_DIR" "$BUN_NO_UPDATE_NOTIFIER" > "\(captureFile.path)"
+        test -n "$BUN_INSTALL_CACHE_DIR" || exit 21
+        test -d "$BUN_INSTALL_CACHE_DIR" || exit 22
+        test "$BUN_NO_UPDATE_NOTIFIER" = "1" || exit 23
+        mkdir -p node_modules/@earendil-works/pi-coding-agent/dist/bundle
+        touch node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js
+        """
+        try Data(script.utf8).write(to: fakeBun)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBun.path)
+        let destination = sandbox.appendingPathComponent("pi-destination", isDirectory: true)
+
+        try await AgentRuntimeInstaller.installPackages(
+            bun: fakeBun,
+            template: makeRuntimeTemplate(),
+            destination: destination)
+
+        let captured = try String(contentsOf: captureFile, encoding: .utf8)
+            .split(separator: "\n")
+            .map(String.init)
+        XCTAssertEqual(captured.count, 2)
+        XCTAssertTrue(captured[0].hasPrefix(sandbox.path + "/bun-cache-"), captured[0])
+        XCTAssertEqual(captured[1], "1")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: captured[0]))
+    }
+
+    func testInstallPackagesTimesOutAndTerminatesHangingProcess() async throws {
+        let fakeBun = sandbox.appendingPathComponent("fake-bun-hang")
+        try Data("#!/bin/sh\nexec sleep 30\n".utf8).write(to: fakeBun)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBun.path)
+        let destination = sandbox.appendingPathComponent("pi-timeout", isDirectory: true)
+        let started = Date()
+
+        do {
+            try await AgentRuntimeInstaller.installPackages(
+                bun: fakeBun,
+                template: makeRuntimeTemplate(),
+                destination: destination,
+                timeout: .milliseconds(250))
+            XCTFail("expected timeout error")
+        } catch AgentRuntimeInstaller.InstallError.timedOut {
+            XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    func testInstallPackagesCancelsRunningProcessPromptly() async throws {
+        let fakeBun = sandbox.appendingPathComponent("fake-bun-cancel")
+        try Data("#!/bin/sh\nexec sleep 30\n".utf8).write(to: fakeBun)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBun.path)
+        let destination = sandbox.appendingPathComponent("pi-cancel", isDirectory: true)
+        let template = try makeRuntimeTemplate()
+        let started = Date()
+
+        let task = Task {
+            try await AgentRuntimeInstaller.installPackages(
+                bun: fakeBun,
+                template: template,
+                destination: destination,
+                timeout: .seconds(30))
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        task.cancel()
+
+        do {
+            try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+            XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
+
+    func testAtomicRepairPreservesExistingRuntimeOnFailureAndReplacesOnSuccess() async throws {
+        let root = sandbox.appendingPathComponent("agent-runtime", isDirectory: true)
+        let template = try makeRuntimeTemplate()
+        let testManifest = try manifest(bunZip: makeBunFixture())
+        let initialInstaller = AgentRuntimeInstaller(
+            root: root,
+            runtimeTemplate: template,
+            packageInstaller: fakePackageInstaller)
+        await initialInstaller.installIfNeeded(manifest: testManifest)
+        XCTAssertEqual(initialInstaller.phase, .installed)
+
+        let sentinel = root.appendingPathComponent("existing-sentinel.txt")
+        try Data("keep".utf8).write(to: sentinel)
+
+        let failingInstaller = AgentRuntimeInstaller(
+            root: root,
+            runtimeTemplate: template,
+            packageInstaller: { _, _, _ in throw AgentRuntimeInstaller.InstallError.packageInstall("boom") })
+        await failingInstaller.repair(manifest: testManifest)
+        guard case .failed = failingInstaller.phase else {
+            return XCTFail("expected failure, got \(failingInstaller.phase)")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sentinel.path))
+        XCTAssertTrue(AgentRuntimeLayout.isInstalled(under: root, manifest: testManifest))
+
+        await initialInstaller.repair(manifest: testManifest)
+        XCTAssertEqual(initialInstaller.phase, .installed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sentinel.path))
         XCTAssertTrue(AgentRuntimeLayout.isIntegrityValid(under: root, manifest: testManifest))
     }
 }

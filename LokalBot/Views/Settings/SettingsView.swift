@@ -7,7 +7,7 @@ struct SettingsView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
 
-    @StateObject private var updates = AppUpdateManager.shared
+    @ObservedObject private var updates = AppUpdateManager.shared
     @State private var cliMessage: String?
     @State private var exportingDiagnostics = false
     @State private var confirmingDreamMemoryClear = false
@@ -16,10 +16,12 @@ struct SettingsView: View {
 
     @State private var settingsQuery = ""
     @StateObject private var power = PowerSourceMonitor()
-    @StateObject private var permissions = PermissionManager.shared
+    @ObservedObject private var permissions = PermissionManager.shared
     @ObservedObject private var metrics = GenerationMetricsStore.shared
-    @State private var status = SettingsStatus(.init())
+    @State private var statusModel = SettingsStatusModel()
     @State private var history = SettingsPageHistory(current: .overview)
+
+    private var status: SettingsStatus { statusModel.status }
 
     static let defaultSize = CGSize(width: 1020, height: 816)
 
@@ -67,15 +69,12 @@ struct SettingsView: View {
         }
         .tint(Brand.teal)
         .navigationTitle(Text(LocalizedStringKey(title)))
-        .background(SettingsStatusObserver(
-            app: app, permissions: permissions, modelRoles: app.modelRoles, access: app.agentReadAccess,
-            settingsControl: app.settingsControl, email: app.email, companion: app.companion,
-            calendar: app.calendar, checks: app.modelChecks, status: $status))
         .task {
             WindowAccess.shared.register { openWindow(id: $0) }
         }
         .onAppear {
             history = SettingsPageHistory(current: app.settingsTab)
+            statusModel.bind(app: app, permissions: permissions)
             power.start()
             permissions.startPolling()
             app.calendar.refreshAuthorizationStatus()
@@ -87,6 +86,7 @@ struct SettingsView: View {
         }
         .onChange(of: app.focusedSettingID, initial: true) { revealFocusedSetting() }
         .onDisappear {
+            statusModel.unbind()
             power.stop()
             permissions.stopPolling()
             PermissionGuidanceController.shared.dismiss()

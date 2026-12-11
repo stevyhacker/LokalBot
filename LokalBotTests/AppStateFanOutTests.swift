@@ -150,6 +150,45 @@ final class AppStateFanOutTests: XCTestCase {
         withExtendedLifetime((viewObserver, relayObserver)) {}
     }
 
+    func testPrepareForTerminationDoesNotInstantiateUnusedServices() async {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("termination-lazy-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppState(storage: StorageManager(rootURL: root))
+
+        XCTAssertTrue(app.instantiatedTerminationServiceNamesForTesting.isEmpty)
+        XCTAssertTrue(app.prepareRecordingForTermination())
+        XCTAssertTrue(app.instantiatedTerminationServiceNamesForTesting.isEmpty)
+
+        let finished = await app.prepareForTermination()
+        XCTAssertTrue(finished)
+        XCTAssertEqual(app.instantiatedTerminationServiceNamesForTesting, [])
+    }
+
+    func testPrepareForTerminationCancelsTrackedImportTask() async {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("termination-tasks-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = AppState(storage: StorageManager(rootURL: root))
+        let started = expectation(description: "import started")
+        let cancelled = expectation(description: "import cancelled")
+
+        app.beginRecordingImport(named: "test.m4a") { _ in
+            started.fulfill()
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch {
+                if Task.isCancelled { cancelled.fulfill() }
+            }
+        }
+
+        await fulfillment(of: [started], timeout: 2)
+        let finished = await app.prepareForTermination()
+        XCTAssertTrue(finished)
+        await fulfillment(of: [cancelled], timeout: 2)
+        XCTAssertEqual(app.instantiatedTerminationServiceNamesForTesting, [])
+    }
+
     private func drainMainQueue() async {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }

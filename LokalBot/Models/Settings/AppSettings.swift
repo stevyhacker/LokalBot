@@ -943,6 +943,9 @@ struct AppSettings: Codable, Equatable {
     func save(to defaults: UserDefaults = Self.defaults) {
         if let data = try? JSONEncoder().encode(self) {
             defaults.set(data, forKey: Self.key)
+            if defaults === Self.defaults {
+                DockPolicy.invalidateSettingsCache()
+            }
         }
     }
 

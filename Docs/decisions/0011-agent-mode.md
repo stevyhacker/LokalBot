@@ -11,7 +11,7 @@ Agent Mode runs the pi coding agent on Bun inside LokalBot, so a model can read 
 
 ### Setup assembles the runtime in staging and swaps it in only after every digest matches
 
-Setup downloads and verifies Bun, then installs pi from the public npm registry with the frozen lockfile bundled in the app. Everything is assembled in a staging folder and swapped into place only after every digest matched, so a failed setup leaves nothing half-written. The package install uses a private cache inside staging, so nothing lands in the user's `~/.bun` and no stale cache entry can stand in for a download (the lockfile's integrity hashes are still checked).
+Setup downloads and verifies Bun, then installs pi from the public npm registry with the frozen lockfile bundled in the app. Everything is assembled in a staging folder and swapped into place only after every digest matched, so a failed setup leaves nothing half-written. The package install uses a private cache inside staging (`BUN_INSTALL_CACHE_DIR`, with `BUN_NO_UPDATE_NOTIFIER=1`), so nothing lands in the user's `~/.bun` and no stale cache entry can stand in for a download (the lockfile's integrity hashes are still checked). On macOS, archive extraction, package installation, SHA-256 tree hashing, assembly, and replacement run off `@MainActor` on a dedicated utility queue with cancellation and process timeouts (120 s for archive extraction, 600 s for `bun install`), and existing installs are swapped with `FileManager.replaceItemAt` so `root` is never removed before its replacement is in place.
 
 Where: `LokalBot/Agent/AgentRuntimeInstaller.swift`, `LinuxWindows/crates/lokalbot-agent/src/install.rs` (`package_install_command`).
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 protocol CompanionRecordSink: AnyObject {
     @discardableResult func publish(kind: String, key: String, bodyJSON: String) throws -> Bool
@@ -32,11 +33,18 @@ final class CompanionPublisher: @unchecked Sendable {
         var isEmpty: Bool { !full && meetingIDs.isEmpty && dayKeys.isEmpty && !connections }
     }
 
+    private struct ControlState {
+        var stopped = false
+        var debounceItem: DispatchWorkItem?
+        var waiters: [UUID: () -> Void] = [:]
+    }
+
     private let queue = DispatchQueue(label: "me.dotenv.LokalBot.companion-publisher", qos: .utility)
     private let sink: CompanionRecordSink
     private let calendar: Calendar
     private let debounce: DispatchTimeInterval
     private let clock: () -> Date
+    private let control = OSAllocatedUnfairLock(initialState: ControlState())
 
     private var context: Context
     private var pending = Pending()
@@ -53,28 +61,57 @@ final class CompanionPublisher: @unchecked Sendable {
         self.clock = clock
     }
 
+    deinit {
+        stop()
+    }
+
+    private var isStopped: Bool {
+        control.withLock { $0.stopped }
+    }
+
+    func stop() {
+        let (debounceItem, wakeups) = control.withLock { state -> (DispatchWorkItem?, [() -> Void]) in
+            state.stopped = true
+            let item = state.debounceItem
+            state.debounceItem = nil
+            let pendingWaiters = Array(state.waiters.values)
+            state.waiters.removeAll()
+            return (item, pendingWaiters)
+        }
+        debounceItem?.cancel()
+        for wake in wakeups { wake() }
+    }
+
     func update(context next: Context) {
-        queue.async { [self] in
-            let rebuild = next.sharing.recordScope != context.sharing.recordScope || next.root != context.root
-            context = next
+        guard !isStopped else { return }
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            let rebuild = next.sharing.recordScope != self.context.sharing.recordScope || next.root != self.context.root
+            self.context = next
             if rebuild {
-                library = nil
-                projectionCache = [:]
-                enqueue { $0.full = true }
+                self.library = nil
+                self.projectionCache = [:]
+                self.enqueue { $0.full = true }
             } else {
-                publishManifest()
+                self.publishManifest()
             }
         }
     }
 
     func reconcileAll() {
-        queue.async { [self] in enqueue { $0.full = true } }
+        guard !isStopped else { return }
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            self.enqueue { $0.full = true }
+        }
     }
 
     func meetingsChanged(_ ids: Set<UUID>, days: [Date] = []) {
+        guard !isStopped else { return }
         let keys = Set(days.map { CompanionJSON.day($0, calendar: calendar) })
-        queue.async { [self] in
-            enqueue {
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            self.enqueue {
                 $0.meetingIDs.formUnion(ids)
                 $0.dayKeys.formUnion(keys)
                 $0.connections = true
@@ -83,50 +120,161 @@ final class CompanionPublisher: @unchecked Sendable {
     }
 
     func daysChanged(_ days: [Date]) {
+        guard !isStopped else { return }
         let keys = Set(days.map { CompanionJSON.day($0, calendar: calendar) })
         guard !keys.isEmpty else { return }
-        queue.async { [self] in enqueue { $0.dayKeys.formUnion(keys) } }
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            self.enqueue { $0.dayKeys.formUnion(keys) }
+        }
     }
 
     func connectionsChanged() {
-        queue.async { [self] in enqueue { $0.connections = true } }
+        guard !isStopped else { return }
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            self.enqueue { $0.connections = true }
+        }
     }
 
     func refreshTodayIfActive(window: TimeInterval = 15 * 60) {
-        queue.async { [self] in
-            let now = clock()
-            let latest = ActivityStore(databaseURL: context.activityDatabaseURL, readOnly: true).latestActivityEnd()
+        guard !isStopped else { return }
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else { return }
+            let now = self.clock()
+            let latest = ActivityStore(databaseURL: self.context.activityDatabaseURL, readOnly: true).latestActivityEnd()
             guard let latest, now.timeIntervalSince(latest) <= window else { return }
-            let key = CompanionJSON.day(now, calendar: calendar)
-            enqueue { $0.dayKeys.insert(key) }
+            let key = CompanionJSON.day(now, calendar: self.calendar)
+            self.enqueue { $0.dayKeys.insert(key) }
         }
     }
 
     @discardableResult
     func republishNow(meetingID: UUID, timeout: TimeInterval = 30) -> Bool {
         let done = DispatchSemaphore(value: 0)
-        queue.async { [self] in
-            pending.meetingIDs.insert(meetingID)
-            pending.connections = true
-            _ = drain()
-            done.signal()
+        let completion = OSAllocatedUnfairLock(initialState: (signaled: false, succeeded: false))
+        let token = UUID()
+        let finish: @Sendable (Bool) -> Void = { ok in
+            let shouldSignal = completion.withLock { state -> Bool in
+                guard !state.signaled else { return false }
+                state.signaled = true
+                state.succeeded = ok
+                return true
+            }
+            if shouldSignal { done.signal() }
         }
-        return done.wait(timeout: .now() + timeout) == .success
+        let registered = control.withLock { state -> Bool in
+            guard !state.stopped else { return false }
+            state.waiters[token] = { finish(false) }
+            return true
+        }
+        guard registered else { return false }
+
+        queue.async { [weak self] in
+            guard let self, !self.isStopped else {
+                finish(false)
+                return
+            }
+            self.pending.meetingIDs.insert(meetingID)
+            self.pending.connections = true
+            _ = self.drain()
+            _ = self.control.withLock { $0.waiters.removeValue(forKey: token) }
+            finish(!self.isStopped)
+        }
+
+        let waited = done.wait(timeout: .now() + timeout)
+        _ = control.withLock { $0.waiters.removeValue(forKey: token) }
+        return waited == .success && completion.withLock { $0.succeeded }
+    }
+
+    @discardableResult
+    func republishNowAsync(meetingID: UUID, timeout: Duration = .seconds(30)) async -> Bool {
+        guard !Task.isCancelled, !isStopped else { return false }
+        let token = UUID()
+        let state = OSAllocatedUnfairLock<(continuation: CheckedContinuation<Bool, Never>?, result: Bool?)>(
+            initialState: (nil, nil))
+        let resolve: @Sendable (Bool) -> Void = { [weak self] ok in
+            _ = self?.control.withLock { $0.waiters.removeValue(forKey: token) }
+            let continuation = state.withLock { current -> CheckedContinuation<Bool, Never>? in
+                guard current.result == nil else { return nil }
+                current.result = ok
+                let pending = current.continuation
+                current.continuation = nil
+                return pending
+            }
+            continuation?.resume(returning: ok)
+        }
+        let registered = control.withLock { current -> Bool in
+            guard !current.stopped else { return false }
+            current.waiters[token] = { resolve(false) }
+            return true
+        }
+        guard registered else { return false }
+
+        let components = timeout.components
+        let millis = components.seconds * 1_000 + components.attoseconds / 1_000_000_000_000_000
+        let interval = DispatchTimeInterval.milliseconds(Int(max(1, min(millis, Int64(Int.max)))))
+        let timeoutItem = DispatchWorkItem { resolve(false) }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + interval, execute: timeoutItem)
+        defer { timeoutItem.cancel() }
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let immediate = state.withLock { current -> Bool? in
+                    if let result = current.result { return result }
+                    current.continuation = continuation
+                    return nil
+                }
+                if let immediate {
+                    continuation.resume(returning: immediate)
+                    return
+                }
+                queue.async { [weak self] in
+                    guard let self, !self.isStopped else {
+                        resolve(false)
+                        return
+                    }
+                    self.pending.meetingIDs.insert(meetingID)
+                    self.pending.connections = true
+                    _ = self.drain()
+                    resolve(!self.isStopped)
+                }
+            }
+        } onCancel: {
+            resolve(false)
+        }
     }
 
     @discardableResult
     func flush() -> Report {
-        queue.sync { drain() }
+        guard !isStopped else { return Report() }
+        return queue.sync {
+            guard !isStopped else { return Report() }
+            return drain()
+        }
     }
 
     private func enqueue(_ change: (inout Pending) -> Void) {
+        guard !isStopped else { return }
         change(&pending)
         guard !scheduled else { return }
         scheduled = true
-        queue.asyncAfter(deadline: .now() + debounce) { [self] in
-            scheduled = false
-            _ = drain()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.isStopped else { return }
+            self.scheduled = false
+            self.control.withLock { $0.debounceItem = nil }
+            _ = self.drain()
         }
+        let allowed = control.withLock { state -> Bool in
+            guard !state.stopped else { return false }
+            state.debounceItem = item
+            return true
+        }
+        guard allowed else {
+            scheduled = false
+            return
+        }
+        queue.asyncAfter(deadline: .now() + debounce, execute: item)
     }
 
     private func drain() -> Report {

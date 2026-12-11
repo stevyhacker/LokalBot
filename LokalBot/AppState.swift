@@ -654,7 +654,17 @@ final class AppState: ObservableObject {
         onWorkflowStateChanged: { [weak self] meetings in
             self?.actionWorkflowStateDidChange(for: meetings)
         })
-    private(set) lazy var cotypingLearning = CotypingLearningStore(storageRoot: storage.rootURL)
+    private func cached<T>(_ storage: inout T?, make: () -> T) -> T {
+        if let storage { return storage }
+        let created = make()
+        storage = created
+        return created
+    }
+
+    private var cachedCotypingLearning: CotypingLearningStore?
+    var cotypingLearning: CotypingLearningStore {
+        cached(&cachedCotypingLearning) { CotypingLearningStore(storageRoot: storage.rootURL) }
+    }
     let detector = MeetingDetector()
     let audioMonitor = AudioSourceMonitor()
     private(set) lazy var agentAccess = AgentAccessManager(
@@ -677,207 +687,253 @@ final class AppState: ObservableObject {
     private(set) lazy var agentReadAccess = AgentReadAccess(
         meetings: agentAccess, screenMemory: screenMemoryAccess, personalContext: personalContextAccess,
         files: filesAccess, agentNotes: agentNotesAccess, root: storage.rootURL)
-    private(set) lazy var settingsControl = SettingsControlAccessManager(
-        gate: SettingsControlGate(root: storage.rootURL),
-        makeHandler: { [weak self] in
-            guard let self else { return { _, _ in .failure(.appNotRunning("LokalBot is shutting down.")) } }
-            let handler = AppControlHandler(app: self, gate: SettingsControlGate(root: self.storage.rootURL))
-            return { request, peer in await handler.handle(request, from: peer) }
-        },
-        onError: { [weak self] message in self?.lastError = message },
-        onDisable: { [weak self] in self?.settingsApprovals.denyAll() })
+    private var cachedSettingsControl: SettingsControlAccessManager?
+    var settingsControl: SettingsControlAccessManager {
+        cached(&cachedSettingsControl) {
+            SettingsControlAccessManager(
+                gate: SettingsControlGate(root: storage.rootURL),
+                makeHandler: { [weak self] in
+                    guard let self else { return { _, _ in .failure(.appNotRunning("LokalBot is shutting down.")) } }
+                    let handler = AppControlHandler(app: self, gate: SettingsControlGate(root: self.storage.rootURL))
+                    return { request, peer in await handler.handle(request, from: peer) }
+                },
+                onError: { [weak self] message in self?.lastError = message },
+                onDisable: { [weak self] in self?.settingsApprovals.denyAll() })
+        }
+    }
     private(set) lazy var agentSettingsChanges = AgentSettingsChanges(root: storage.rootURL)
     private(set) lazy var settingsApprovals = SettingsApprovals()
     private(set) lazy var agentSetup = AgentSetupRequests(
         controlDirectory: SettingsControlGate(root: storage.rootURL).controlDirectory)
     var agentSecrets = AgentSecretStore.keychain
-    private(set) lazy var quickRecallHotKey: QuickRecallHotKeyController = {
-        let controller = QuickRecallHotKeyController()
-        controller.onInvoke = { [weak self] in self?.openQuickRecall() }
-        return controller
-    }()
+    private var cachedQuickRecallHotKey: QuickRecallHotKeyController?
+    var quickRecallHotKey: QuickRecallHotKeyController {
+        cached(&cachedQuickRecallHotKey) {
+            let controller = QuickRecallHotKeyController()
+            controller.onInvoke = { [weak self] in self?.openQuickRecall() }
+            return controller
+        }
+    }
     var shortcutSourceApplication: NSRunningApplication?
     @Published var quickRecallOpenedFromMainWindow = false
-    private(set) lazy var selectionActionsHotKey: QuickRecallHotKeyController = {
-        let controller = QuickRecallHotKeyController(
-            identifier: QuickRecallHotKeyController.selectionActionsIdentifier)
-        controller.onInvoke = { [weak self] in self?.selectionActions.invoke() }
-        return controller
-    }()
-    private(set) lazy var selectionActions = SelectionActionsController(dependencies: .init(
-        capture: { [weak self] in
-            await SelectionCapture.capture(
-                excludedApps: self?.settings.excludedAppList ?? [],
-                excludedDomains: self?.settings.excludedScreenDomainList ?? [])
-        },
-        makeEngine: { [weak self] in
-            guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
-            return try await self.thinkExecution.makeTextEngine(
-                self.settings, priority: .interactive, purpose: "selection action")
-        },
-        memory: { [weak self] query in
-            await self?.selectionMemoryContext(query: query) ?? .empty
-        },
-        deliver: { text, capture in
-            await SelectionDelivery.deliver(text, capture: capture)
-        },
-        copy: { text in SelectionDelivery.copy(text) },
-        returnFocus: { source in
-            guard let application = NSRunningApplication(processIdentifier: source.processID) else { return }
-            Task { await FocusReturn.activate(application) }
-        },
-        openPanel: { WindowAccess.shared.open("selection-actions") },
-        report: { [weak self] message in self?.lastError = message }))
-    private(set) lazy var windowHandoffHotKey: QuickRecallHotKeyController = {
-        let controller = QuickRecallHotKeyController(
-            identifier: QuickRecallHotKeyController.windowHandoffIdentifier)
-        controller.onInvoke = { [weak self] in self?.windowHandoff.invoke() }
-        return controller
-    }()
-    private(set) lazy var windowHandoff = WindowHandoffController(dependencies: .init(
-        capture: { [weak self] in
-            guard let self else { return WindowHandoffCapture(issue: .unreadable) }
-            return await WindowHandoffCapturer.capture(
-                excludedApps: self.settings.excludedAppList,
-                excludedDomains: self.settings.excludedScreenDomainList)
-        },
-        makeEngine: { [weak self] in
-            guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
-            return try await self.thinkExecution.makeTextEngine(
-                self.settings, priority: .interactive, purpose: "hand off")
-        },
-        targets: { WindowHandoffTarget.availableOnThisMac },
-        writePackage: { [weak self] capture, brief in
-            guard let self else { throw CocoaError(.fileWriteUnknown) }
-            return try WindowHandoffPackage.write(capture, brief: brief, library: self.storage.rootURL)
-        },
-        deliver: { [weak self] package, target in
-            guard let self else { return "LokalBot is shutting down." }
-            return self.deliverWindowHandoff(package, to: target)
-        },
-        returnFocus: { source in
-            guard let application = NSRunningApplication(processIdentifier: source.processID) else { return }
-            Task { await FocusReturn.activate(application) }
-        },
-        openPanel: { WindowAccess.shared.open("window-handoff") },
-        closePanel: { WindowAccess.shared.close("window-handoff") }))
+    private var cachedSelectionActionsHotKey: QuickRecallHotKeyController?
+    var selectionActionsHotKey: QuickRecallHotKeyController {
+        cached(&cachedSelectionActionsHotKey) {
+            let controller = QuickRecallHotKeyController(
+                identifier: QuickRecallHotKeyController.selectionActionsIdentifier)
+            controller.onInvoke = { [weak self] in self?.selectionActions.invoke() }
+            return controller
+        }
+    }
+    private var cachedSelectionActions: SelectionActionsController?
+    var selectionActions: SelectionActionsController {
+        cached(&cachedSelectionActions) {
+            SelectionActionsController(dependencies: .init(
+                capture: { [weak self] in
+                    await SelectionCapture.capture(
+                        excludedApps: self?.settings.excludedAppList ?? [],
+                        excludedDomains: self?.settings.excludedScreenDomainList ?? [])
+                },
+                makeEngine: { [weak self] in
+                    guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    return try await self.thinkExecution.makeTextEngine(
+                        self.settings, priority: .interactive, purpose: "selection action")
+                },
+                memory: { [weak self] query in
+                    await self?.selectionMemoryContext(query: query) ?? .empty
+                },
+                deliver: { text, capture in
+                    await SelectionDelivery.deliver(text, capture: capture)
+                },
+                copy: { text in SelectionDelivery.copy(text) },
+                returnFocus: { source in
+                    guard let application = NSRunningApplication(processIdentifier: source.processID) else { return }
+                    Task { await FocusReturn.activate(application) }
+                },
+                openPanel: { WindowAccess.shared.open("selection-actions") },
+                report: { [weak self] message in self?.lastError = message }))
+        }
+    }
+    private var cachedWindowHandoffHotKey: QuickRecallHotKeyController?
+    var windowHandoffHotKey: QuickRecallHotKeyController {
+        cached(&cachedWindowHandoffHotKey) {
+            let controller = QuickRecallHotKeyController(
+                identifier: QuickRecallHotKeyController.windowHandoffIdentifier)
+            controller.onInvoke = { [weak self] in self?.windowHandoff.invoke() }
+            return controller
+        }
+    }
+    private var cachedWindowHandoff: WindowHandoffController?
+    var windowHandoff: WindowHandoffController {
+        cached(&cachedWindowHandoff) {
+            WindowHandoffController(dependencies: .init(
+                capture: { [weak self] in
+                    guard let self else { return WindowHandoffCapture(issue: .unreadable) }
+                    return await WindowHandoffCapturer.capture(
+                        excludedApps: self.settings.excludedAppList,
+                        excludedDomains: self.settings.excludedScreenDomainList)
+                },
+                makeEngine: { [weak self] in
+                    guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    return try await self.thinkExecution.makeTextEngine(
+                        self.settings, priority: .interactive, purpose: "hand off")
+                },
+                targets: { WindowHandoffTarget.availableOnThisMac },
+                writePackage: { [weak self] capture, brief in
+                    guard let self else { throw CocoaError(.fileWriteUnknown) }
+                    return try WindowHandoffPackage.write(capture, brief: brief, library: self.storage.rootURL)
+                },
+                deliver: { [weak self] package, target in
+                    guard let self else { return "LokalBot is shutting down." }
+                    return self.deliverWindowHandoff(package, to: target)
+                },
+                returnFocus: { source in
+                    guard let application = NSRunningApplication(processIdentifier: source.processID) else { return }
+                    Task { await FocusReturn.activate(application) }
+                },
+                openPanel: { WindowAccess.shared.open("window-handoff") },
+                closePanel: { WindowAccess.shared.close("window-handoff") }))
+        }
+    }
     private(set) lazy var shadowMemoryTools = ShadowMemoryTools(
         libraryTools: libraryTools,
         meetings: { [weak self] in self?.meetings ?? [] },
         settings: { [store = settingsStore] in store.current },
         personalClaims: { [weak self] in self?.personalModel.usableClaims() ?? [] })
     private lazy var shadowOverlay = ShadowOverlayController(settingsStore: settingsStore)
-    private(set) lazy var shadow: ShadowCoordinator = {
-        let coordinator = ShadowCoordinator(
-            storageRoot: storage.rootURL,
-            settingsStore: settingsStore,
-            dependencies: .init(
-                settings: { [store = settingsStore] in store.current },
-                canStart: { [weak self] in
-                    guard let self else { return false }
-                    return !self.recording.isRecording
-                        && !self.recording.isStarting
-                        && self.pendingRecordingStart == nil
-                        && !self.dictation.isStarting
-                        && !self.dictation.state.isWorking
-                },
-                capture: { excludedApps, excludedDomains in
-                    await ShadowCapturer.capture(
-                        excludedApps: excludedApps,
-                        excludedDomains: excludedDomains)
-                },
-                makeEngine: { [weak self] config in
-                    guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
-                    return try await self.thinkExecution.makeTextEngine(
-                        config,
-                        priority: .interactive,
-                        purpose: "shadow mode",
-                        prefersVision: true)
-                },
-                tools: { [weak self] in self?.shadowMemoryTools },
-                transcribe: { [weak self] audioURL, config in
-                    guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
-                    return try await self.transcribeShadowAudio(audioURL, config: config)
-                },
-                synthesizeSpeech: { text, config in
-                    try await KokoroSpeechEngine.shared.synthesize(.init(
-                        text: text,
-                        voice: config.speechVoice,
-                        speed: config.speechSpeed,
-                        outputURL: nil))
-                },
-                writeHandoffPackage: { [weak self] capture, brief in
-                    guard let self else { throw CocoaError(.fileWriteUnknown) }
-                    return try WindowHandoffPackage.write(capture, brief: brief, library: self.storage.rootURL)
-                },
-                deliverHandoff: { [weak self] package, target in
-                    guard let self else { return "LokalBot is shutting down." }
-                    return self.deliverWindowHandoff(package, to: target)
-                },
-                openMeeting: { [weak self] meetingID in
-                    self?.openMeeting(meetingID)
-                    WindowAccess.shared.open("main")
-                },
-                onError: { [weak self] message in self?.lastError = message }))
-        coordinator.attachOverlay(shadowOverlay)
-        return coordinator
-    }()
+    private var cachedShadow: ShadowCoordinator?
+    var shadow: ShadowCoordinator {
+        cached(&cachedShadow) {
+            let coordinator = ShadowCoordinator(
+                storageRoot: storage.rootURL,
+                settingsStore: settingsStore,
+                dependencies: .init(
+                    settings: { [store = settingsStore] in store.current },
+                    canStart: { [weak self] in
+                        guard let self else { return false }
+                        return self.cachedRecording?.isRecording != true
+                            && self.cachedRecording?.isStarting != true
+                            && self.pendingRecordingStart == nil
+                            && self.cachedDictation?.isStarting != true
+                            && self.cachedDictation?.state.isWorking != true
+                    },
+                    capture: { excludedApps, excludedDomains in
+                        await ShadowCapturer.capture(
+                            excludedApps: excludedApps,
+                            excludedDomains: excludedDomains)
+                    },
+                    makeEngine: { [weak self] config in
+                        guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                        return try await self.thinkExecution.makeTextEngine(
+                            config,
+                            priority: .interactive,
+                            purpose: "shadow mode",
+                            prefersVision: true)
+                    },
+                    tools: { [weak self] in self?.shadowMemoryTools },
+                    transcribe: { [weak self] audioURL, config in
+                        guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                        return try await self.transcribeShadowAudio(audioURL, config: config)
+                    },
+                    synthesizeSpeech: { text, config in
+                        try await KokoroSpeechEngine.shared.synthesize(.init(
+                            text: text,
+                            voice: config.speechVoice,
+                            speed: config.speechSpeed,
+                            outputURL: nil))
+                    },
+                    writeHandoffPackage: { [weak self] capture, brief in
+                        guard let self else { throw CocoaError(.fileWriteUnknown) }
+                        return try WindowHandoffPackage.write(capture, brief: brief, library: self.storage.rootURL)
+                    },
+                    deliverHandoff: { [weak self] package, target in
+                        guard let self else { return "LokalBot is shutting down." }
+                        return self.deliverWindowHandoff(package, to: target)
+                    },
+                    openMeeting: { [weak self] meetingID in
+                        self?.openMeeting(meetingID)
+                        WindowAccess.shared.open("main")
+                    },
+                    onError: { [weak self] message in self?.lastError = message }))
+            coordinator.attachOverlay(shadowOverlay)
+            return coordinator
+        }
+    }
     private let dailyMemoryExportScheduler = DailyMemoryExportScheduler()
-    private lazy var meetingNoteExport = MeetingNoteExportScheduler(
-        canRun: { [weak self] in self?.pipeline.hasActiveWork == false })
+    private var cachedMeetingNoteExport: MeetingNoteExportScheduler?
+    private var meetingNoteExport: MeetingNoteExportScheduler {
+        cached(&cachedMeetingNoteExport) {
+            MeetingNoteExportScheduler(
+                canRun: { [weak self] in self?.pipeline.hasActiveWork == false })
+        }
+    }
     private var meetingNoteCurationObserver: AnyCancellable?
-    private(set) lazy var memoryRoutines = MemoryRoutineScheduler(
-        storageRoot: storage.rootURL,
-        databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"),
-        canRun: { [weak self] in
-            guard let self else { return false }
-            let cotypingGenerating: Bool
-            if case .generating = self.cotyping.state {
-                cotypingGenerating = true
-            } else {
-                cotypingGenerating = false
-            }
-            return !self.recording.isRecording
-                && !self.recording.isStarting
-                && !self.dictation.isStarting
-                && !self.dictation.state.isWorking
-                && !self.shadow.phase.isBusy
-                && !cotypingGenerating
-                && !self.pipeline.hasActiveWork
-        })
+    private var cachedMemoryRoutines: MemoryRoutineScheduler?
+    var memoryRoutines: MemoryRoutineScheduler {
+        cached(&cachedMemoryRoutines) {
+            MemoryRoutineScheduler(
+                storageRoot: storage.rootURL,
+                databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"),
+                canRun: { [weak self] in
+                    guard let self else { return false }
+                    let cotypingGenerating: Bool
+                    if case .generating = self.cachedCotyping?.state {
+                        cotypingGenerating = true
+                    } else {
+                        cotypingGenerating = false
+                    }
+                    return self.cachedRecording?.isRecording != true
+                        && self.cachedRecording?.isStarting != true
+                        && self.cachedDictation?.isStarting != true
+                        && self.cachedDictation?.state.isWorking != true
+                        && self.cachedShadow?.phase.isBusy != true
+                        && !cotypingGenerating
+                        && !self.pipeline.hasActiveWork
+                })
+        }
+    }
     @Published var latestDreamReport: DreamReport?
     @Published private(set) var dreamMemory: DreamMemory?
     private var dreamObserver: AnyCancellable?
     private(set) lazy var dreamStore = DreamStore(root: storage.rootURL)
-    private(set) lazy var dreaming: DreamScheduler = {
-        let scheduler = DreamScheduler()
-        dreamObserver = scheduler.objectWillChange.sink { [weak self] in
-            self?.objectWillChange.send()
+    private var cachedDreaming: DreamScheduler?
+    var dreaming: DreamScheduler {
+        cached(&cachedDreaming) {
+            let scheduler = DreamScheduler()
+            dreamObserver = scheduler.objectWillChange.sink { [weak self] in
+                self?.objectWillChange.send()
+            }
+            return scheduler
         }
-        return scheduler
-    }()
+    }
     let calendar = EventKitCalendarEventProvider()
-    private(set) lazy var email: EmailController = {
-        let controller = EmailController(root: storage.rootURL)
-        controller.attendeeAddresses = { [weak self] in self?.emailAttendeeAddresses() ?? [] }
-        controller.nextMeetingStart = { [weak self] in self?.nextMeetingWithAttendeesStart() }
-        controller.canSync = { [weak self] in self?.libraryReady == true }
-        return controller
-    }()
-    private(set) lazy var fileSearch: FileSearchService = {
-        let service = FileSearchService.live(storage: storage)
-        service.isRecording = { [weak self] in
-            guard let self else { return false }
-            return self.recording.isRecording || self.recording.isStarting
+    private var cachedEmail: EmailController?
+    var email: EmailController {
+        cached(&cachedEmail) {
+            let controller = EmailController(root: storage.rootURL)
+            controller.attendeeAddresses = { [weak self] in self?.emailAttendeeAddresses() ?? [] }
+            controller.nextMeetingStart = { [weak self] in self?.nextMeetingWithAttendeesStart() }
+            controller.canSync = { [weak self] in self?.libraryReady == true }
+            return controller
         }
-        service.transcribeMoment = { [weak self] hit in await self?.fileMoments.passage(for: hit) }
-        return service
-    }()
+    }
+    private var cachedFileSearch: FileSearchService?
+    var fileSearch: FileSearchService {
+        cached(&cachedFileSearch) {
+            let service = FileSearchService.live(storage: storage)
+            service.isRecording = { [weak self] in
+                guard let self else { return false }
+                return self.cachedRecording?.isRecording == true || self.cachedRecording?.isStarting == true
+            }
+            service.transcribeMoment = { [weak self] hit in await self?.fileMoments.passage(for: hit) }
+            return service
+        }
+    }
     private(set) lazy var fileMoments = FileMomentTranscriber.live(
         settings: { [weak self] in self?.settings ?? AppSettings() },
         isRecording: { [weak self] in
             guard let self else { return true }
-            return self.recording.isRecording || self.recording.isStarting
+            return self.cachedRecording?.isRecording == true || self.cachedRecording?.isStarting == true
         })
     private var cachedSearchIndex: SearchIndex?
     var searchIndex: SearchIndex {
@@ -890,7 +946,10 @@ final class AppState: ObservableObject {
     }
     private(set) lazy var activityStore = ActivityStore(
         databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"))
-    private(set) lazy var sampler = ActivitySampler(store: activityStore)
+    private var cachedSampler: ActivitySampler?
+    var sampler: ActivitySampler {
+        cached(&cachedSampler) { ActivitySampler(store: activityStore) }
+    }
     private var cachedEmbeddingIndex: EmbeddingIndex?
     var embeddingIndex: EmbeddingIndex {
         if let cachedEmbeddingIndex { return cachedEmbeddingIndex }
@@ -917,7 +976,7 @@ final class AppState: ObservableObject {
         created.pauseReason = { [weak self] in
             guard let self else { return nil }
             return FileSearchService.PauseReason.current(
-                isRecording: self.recording.isRecording || self.recording.isStarting)
+                isRecording: self.cachedRecording?.isRecording == true || self.cachedRecording?.isStarting == true)
         }
         cachedScreenImages = created
         return created
@@ -935,20 +994,25 @@ final class AppState: ObservableObject {
             cachedScreenImages?.stop()
         }
     }
-    private(set) lazy var screenshots = ScreenshotService(
-        store: activityStore, storage: storage, sampler: sampler,
-        isMeetingRecordingActive: { [weak self] in
-            guard let self else { return false }
-            return self.recording.isRecording || self.recording.isStarting
-        }, activeMeetingID: { [weak self] in
-            self?.recording.currentMeeting?.id
-        }, isHighPriorityInteractionActive: { [weak self] in
-            guard let self else { return false }
-            if self.dictation.state.isWorking { return true }
-            if case .generating = self.cotyping.state { return true }
-            return false
-        }) { [store = settingsStore] in
-        store.current
+    private var cachedScreenshots: ScreenshotService?
+    var screenshots: ScreenshotService {
+        cached(&cachedScreenshots) {
+            ScreenshotService(
+                store: activityStore, storage: storage, sampler: sampler,
+                isMeetingRecordingActive: { [weak self] in
+                    guard let self else { return false }
+                    return self.cachedRecording?.isRecording == true || self.cachedRecording?.isStarting == true
+                }, activeMeetingID: { [weak self] in
+                    self?.cachedRecording?.currentMeeting?.id
+                }, isHighPriorityInteractionActive: { [weak self] in
+                    guard let self else { return false }
+                    if self.cachedDictation?.state.isWorking == true { return true }
+                    if case .generating = self.cachedCotyping?.state { return true }
+                    return false
+                }) { [store = settingsStore] in
+                store.current
+            }
+        }
     }
     private(set) lazy var pipelineJobStore = PipelineJobStore(
         databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"))
@@ -1004,162 +1068,200 @@ final class AppState: ObservableObject {
 
     let modelChecks = ModelCheckController()
     private(set) lazy var speechModelDownload = ModelSpeechDownloadController()
-    private(set) lazy var dayDigest = DayDigestLifecycle(
-        storage: storage,
-        activityStore: activityStore,
-        pipeline: pipeline,
-        meetings: { [weak self] in
-            guard let self else { return [] }
-            return (self.currentMeeting.map { [$0] } ?? []) + self.meetings
-        },
-        settings: { [store = settingsStore] in store.current },
-        prepareEvidence: { [weak self] day in await self?.codingAgentEvidence.refresh(including: day) },
-        onGenerated: { [weak self] day in self?.dayDigestDidChange(on: day) })
-    private(set) lazy var codingAgentEvidence = CodingAgentEvidenceIngestor(
-        store: activityStore,
-        configuration: { [store = settingsStore] in AppState.codingAgentConfiguration(store.current) },
-        mutateEvidence: { [weak self] days, mutation in
-            try self?.withPrimaryEvidenceChange(on: days, .revision, mutation)
-        },
-        onChange: { [weak self] days in self?.codingAgentEvidenceDidChange(on: days) },
-        waitUntilReady: { [weak self] in await self?.waitForLibrary() })
-    private(set) lazy var agentNotes = AgentMemoryIngestor(
-        store: AgentMemoryStore(root: storage.rootURL),
-        configuration: { [store = settingsStore] in AgentMemoryIngestor.Configuration(settings: store.current) },
-        waitUntilReady: { [weak self] in await self?.waitForLibrary() })
+    private var cachedDayDigest: DayDigestLifecycle?
+    var dayDigest: DayDigestLifecycle {
+        cached(&cachedDayDigest) {
+            DayDigestLifecycle(
+                storage: storage,
+                activityStore: activityStore,
+                pipeline: pipeline,
+                meetings: { [weak self] in
+                    guard let self else { return [] }
+                    return (self.currentMeeting.map { [$0] } ?? []) + self.meetings
+                },
+                settings: { [store = settingsStore] in store.current },
+                prepareEvidence: { [weak self] day in await self?.codingAgentEvidence.refresh(including: day) },
+                onGenerated: { [weak self] day in self?.dayDigestDidChange(on: day) })
+        }
+    }
+    private var cachedCodingAgentEvidence: CodingAgentEvidenceIngestor?
+    var codingAgentEvidence: CodingAgentEvidenceIngestor {
+        cached(&cachedCodingAgentEvidence) {
+            CodingAgentEvidenceIngestor(
+                store: activityStore,
+                configuration: { [store = settingsStore] in AppState.codingAgentConfiguration(store.current) },
+                mutateEvidence: { [weak self] days, mutation in
+                    try self?.withPrimaryEvidenceChange(on: days, .revision, mutation)
+                },
+                onChange: { [weak self] days in self?.codingAgentEvidenceDidChange(on: days) },
+                waitUntilReady: { [weak self] in await self?.waitForLibrary() })
+        }
+    }
+    private var cachedAgentNotes: AgentMemoryIngestor?
+    var agentNotes: AgentMemoryIngestor {
+        cached(&cachedAgentNotes) {
+            AgentMemoryIngestor(
+                store: AgentMemoryStore(root: storage.rootURL),
+                configuration: { [store = settingsStore] in AgentMemoryIngestor.Configuration(settings: store.current) },
+                waitUntilReady: { [weak self] in await self?.waitForLibrary() })
+        }
+    }
     var agentNotesIndex: AgentNotesIndex { AgentNotesIndex(root: storage.rootURL) }
-    private(set) lazy var recording = RecordingController(
-        storage: storage,
-        settingsStore: settingsStore,
-        audioMonitor: audioMonitor,
-        pipeline: pipeline,
-        isInteractive: { [weak self] in self?.interactive ?? false },
-        onError: { [weak self] message in
-            guard let message else {
-                if self?.lastError == RecordingController.silentSystemAudioMessage {
-                    self?.lastError = nil
-                }
-                return
-            }
-            self?.lastError = message
-        },
-        onMicPermissionDenied: { [weak self] in self?.micRecoveryNeeded = true },
-        onMeetingFinished: { [weak self] meeting in self?.meetings.insert(meeting, at: 0) })
-    private(set) lazy var dictation = DictationCoordinator(
-        storageRoot: storage.rootURL,
-        settingsStore: settingsStore,
-        settingsProvider: { [weak self, store = settingsStore] in
-            self?.dictationTranscriptionSettings(store.current) ?? store.current
-        },
-        makeTextEngine: { [weak self] sessionSettings in
-            guard let self else {
-                throw TextEngineError.unavailable("LokalBot is shutting down.")
-            }
-            let config = sessionSettings.dictationCompositionTextEngineSettings
-            return try await self.thinkExecution.makeTextEngine(
-                config,
-                priority: .interactive,
-                purpose: "dictation compose")
-        },
-        canStart: { [weak self] in
-            guard let self else { return false }
-            return !self.recording.isRecording
-                && !self.recording.isStarting
-                && self.pendingRecordingStart == nil
-                && !self.shadow.phase.isListening
-        },
-        onBusy: { [weak self] in
-            guard let self else { return }
-            if self.shadow.phase.isListening {
-                self.lastError = "Finish Shadow Mode before starting dictation."
-            } else {
-                self.lastError = "Stop the current meeting recording before starting dictation."
-            }
-        },
-        onError: { [weak self] message in
-            self?.lastError = message
-        },
-        onMicPermissionDenied: { [weak self] in
-            self?.micRecoveryNeeded = true
-        }, onDictatedForLearning: { [weak self] spokenText, appName in
-            self?.keepDictationForLearning(spokenText, appName: appName)
-        }, memoryContextProvider: { [weak self] field, settings in
-            guard let self, self.libraryReady else { return .empty }
-            let root = self.storage.rootURL
-            let meetings = self.meetings
-            let task = Task.detached(priority: .userInitiated) {
-                CotypingMemoryContextProvider.load(root: root, meetings: meetings, field: field,
-                                                   settings: settings, allowBodyMatch: false)
-            }
-            return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        })
+    private var cachedRecording: RecordingController?
+    var recording: RecordingController {
+        cached(&cachedRecording) {
+            RecordingController(
+                storage: storage,
+                settingsStore: settingsStore,
+                audioMonitor: audioMonitor,
+                pipeline: pipeline,
+                isInteractive: { [weak self] in self?.interactive ?? false },
+                onError: { [weak self] message in
+                    guard let message else {
+                        if self?.lastError == RecordingController.silentSystemAudioMessage {
+                            self?.lastError = nil
+                        }
+                        return
+                    }
+                    self?.lastError = message
+                },
+                onMicPermissionDenied: { [weak self] in self?.micRecoveryNeeded = true },
+                onMeetingFinished: { [weak self] meeting in self?.meetings.insert(meeting, at: 0) })
+        }
+    }
+    private var cachedDictation: DictationCoordinator?
+    var dictation: DictationCoordinator {
+        cached(&cachedDictation) {
+            DictationCoordinator(
+                storageRoot: storage.rootURL,
+                settingsStore: settingsStore,
+                settingsProvider: { [weak self, store = settingsStore] in
+                    self?.dictationTranscriptionSettings(store.current) ?? store.current
+                },
+                makeTextEngine: { [weak self] sessionSettings in
+                    guard let self else {
+                        throw TextEngineError.unavailable("LokalBot is shutting down.")
+                    }
+                    let config = sessionSettings.dictationCompositionTextEngineSettings
+                    return try await self.thinkExecution.makeTextEngine(
+                        config,
+                        priority: .interactive,
+                        purpose: "dictation compose")
+                },
+                canStart: { [weak self] in
+                    guard let self else { return false }
+                    return self.cachedRecording?.isRecording != true
+                        && self.cachedRecording?.isStarting != true
+                        && self.pendingRecordingStart == nil
+                        && self.cachedShadow?.phase.isListening != true
+                },
+                onBusy: { [weak self] in
+                    guard let self else { return }
+                    if self.cachedShadow?.phase.isListening == true {
+                        self.lastError = "Finish Shadow Mode before starting dictation."
+                    } else {
+                        self.lastError = "Stop the current meeting recording before starting dictation."
+                    }
+                },
+                onError: { [weak self] message in
+                    self?.lastError = message
+                },
+                onMicPermissionDenied: { [weak self] in
+                    self?.micRecoveryNeeded = true
+                }, onDictatedForLearning: { [weak self] spokenText, appName in
+                    self?.keepDictationForLearning(spokenText, appName: appName)
+                }, memoryContextProvider: { [weak self] field, settings in
+                    guard let self, self.libraryReady else { return .empty }
+                    let root = self.storage.rootURL
+                    let meetings = self.meetings
+                    let task = Task.detached(priority: .userInitiated) {
+                        CotypingMemoryContextProvider.load(root: root, meetings: meetings, field: field,
+                                                           settings: settings, allowBodyMatch: false)
+                    }
+                    return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+                })
+        }
+    }
     private(set) lazy var cotypingServer = RemoteCotypingEngine(
         route: { [store = settingsStore] in store.current.cotypingRoute() })
-    private(set) lazy var cotypingEngine = CotypingEngineSelector(
-        http: CotypingEngine(
-            makeEngine: { [weak self] in
-                guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
-                return try await self.thinkExecution.makeTextEngine(
-                    self.settings.cotypingTextEngineSettings,
-                    server: .cotyping,
-                    priority: .interactive,
-                    purpose: "cotyping")
-            },
-            stopRuntime: { await LlamaServer.cotyping.stop() }),
-        server: cotypingServer,
-        makeLocal: { modelPath in
-            LocalLlamaCotypingEngine(runtime: .forAutocomplete(), modelPath: modelPath)
-        },
-        settings: { [store = settingsStore] in store.current },
-        storage: storage)
-    private(set) lazy var cotyping = CotypingCoordinator(
-        engine: cotypingEngine,
-        settingsProvider: { [store = settingsStore] in store.current },
-        learningStore: cotypingLearning,
-        memoryContextProvider: { [weak self] field, settings in
-            guard let self, self.libraryReady,
-                  CotypingMemoryContext.Policy(settings: settings).enabled else { return .empty }
-            let root = self.storage.rootURL
-            let meetings = self.meetings
-            let task = Task.detached(priority: .userInitiated) {
-                CotypingMemoryContextProvider.load(root: root, meetings: meetings, field: field, settings: settings)
-            }
-            return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        },
-        isMeetingRecordingActive: { [weak self] in
-            guard let self else { return false }
-            return self.recording.isRecording || self.recording.isStarting
-        })
+    private var cachedCotypingEngine: CotypingEngineSelector?
+    var cotypingEngine: CotypingEngineSelector {
+        cached(&cachedCotypingEngine) {
+            CotypingEngineSelector(
+                http: CotypingEngine(
+                    makeEngine: { [weak self] in
+                        guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                        return try await self.thinkExecution.makeTextEngine(
+                            self.settings.cotypingTextEngineSettings,
+                            server: .cotyping,
+                            priority: .interactive,
+                            purpose: "cotyping")
+                    },
+                    stopRuntime: { await LlamaServer.cotyping.stop() }),
+                server: cotypingServer,
+                makeLocal: { modelPath in
+                    LocalLlamaCotypingEngine(runtime: .forAutocomplete(), modelPath: modelPath)
+                },
+                settings: { [store = settingsStore] in store.current },
+                storage: storage)
+        }
+    }
+    private var cachedCotyping: CotypingCoordinator?
+    var cotyping: CotypingCoordinator {
+        cached(&cachedCotyping) {
+            CotypingCoordinator(
+                engine: cotypingEngine,
+                settingsProvider: { [store = settingsStore] in store.current },
+                learningStore: cotypingLearning,
+                memoryContextProvider: { [weak self] field, settings in
+                    guard let self, self.libraryReady,
+                          CotypingMemoryContext.Policy(settings: settings).enabled else { return .empty }
+                    let root = self.storage.rootURL
+                    let meetings = self.meetings
+                    let task = Task.detached(priority: .userInitiated) {
+                        CotypingMemoryContextProvider.load(root: root, meetings: meetings, field: field, settings: settings)
+                    }
+                    return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+                },
+                isMeetingRecordingActive: { [weak self] in
+                    guard let self else { return false }
+                    return self.cachedRecording?.isRecording == true || self.cachedRecording?.isStarting == true
+                })
+        }
+    }
     private(set) lazy var liveTranscriber = LiveMeetingTranscriber(
         storageRoot: storage.rootURL,
         settings: { [store = settingsStore] in store.current })
-    private(set) lazy var meetingRadar: MeetingRadar = {
-        let settings: () -> AppSettings = { [store = settingsStore] in store.current }
-        let evidence = LibraryRadarEvidenceSource(
-            meetings: { [weak self] in self?.meetings ?? [] },
-            searchIndex: searchIndex,
-            embeddingIndex: embeddingIndex,
-            settings: settings)
-        let screens = Self.radarScreenSource(store: activityStore)
-        let answers = AppLiveAnswerEnvironment(app: self)
+    private var cachedMeetingRadar: MeetingRadar?
+    var meetingRadar: MeetingRadar {
+        cached(&cachedMeetingRadar) {
+            let settings: () -> AppSettings = { [store = settingsStore] in store.current }
+            let evidence = LibraryRadarEvidenceSource(
+                meetings: { [weak self] in self?.meetings ?? [] },
+                searchIndex: searchIndex,
+                embeddingIndex: embeddingIndex,
+                settings: settings)
+            let screens = Self.radarScreenSource(store: activityStore)
+            let answers = AppLiveAnswerEnvironment(app: self)
 #if LOKALBOT_UI_TEST_HOST
-        if MuseUITestTransport.isEnabled {
+            if MuseUITestTransport.isEnabled {
+                return MeetingRadar(
+                    transcriber: liveTranscriber, evidenceSource: evidence, screenSource: screens,
+                    answerEnvironment: answers, answerCall: MuseUITestTransport.answerCall(settings: settings),
+                    settings: settings, call: MuseUITestTransport.radarCall(settings: settings),
+                    modelName: { _ in MetaModelAPI.museSpark.id }, sendsScreenCrops: true)
+            }
+#endif
             return MeetingRadar(
                 transcriber: liveTranscriber, evidenceSource: evidence, screenSource: screens,
-                answerEnvironment: answers, answerCall: MuseUITestTransport.answerCall(settings: settings),
-                settings: settings, call: MuseUITestTransport.radarCall(settings: settings),
-                modelName: { _ in MetaModelAPI.museSpark.id }, sendsScreenCrops: true)
+                answerEnvironment: answers, settings: settings,
+                engine: { [weak self] purpose in
+                    guard let self else { throw CancellationError() }
+                    return try await self.thinkExecution.makeTextEngine(
+                        self.settings, priority: .interactive, purpose: purpose)
+                })
         }
-#endif
-        return MeetingRadar(
-            transcriber: liveTranscriber, evidenceSource: evidence, screenSource: screens,
-            answerEnvironment: answers, settings: settings,
-            engine: { [weak self] purpose in
-                guard let self else { throw CancellationError() }
-                return try await self.thinkExecution.makeTextEngine(
-                    self.settings, priority: .interactive, purpose: purpose)
-            })
-    }()
+    }
 
     private(set) lazy var liveRadarPanel = LiveRadarPanelController(app: self)
 
@@ -1205,28 +1307,33 @@ final class AppState: ObservableObject {
             return self.agentNotesIndex
         })
 
-    private(set) lazy var chat = ChatViewModel(
-        makeEngine: { [weak self] in
-            guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
-            return try await self.thinkExecution.makeTextEngine(
-                self.settings,
-                priority: .interactive,
-                purpose: "chat")
-        },
-        tools: libraryTools,
-        store: ChatStore(rootURL: storage.rootURL),
-        workMemory: { [weak self] in
-            guard let self else { return "" }
-            return ChatPrompt.workMemoryContext(
-                memory: (try? self.dreamStore.loadMemory()) ?? nil,
-                dreamingEnabled: self.settings.dreamingEnabled)
-        },
-        personalModel: personalModel,
-        askMemoryEnabled: { [weak self] in self?.settings.askMemoryEnabled ?? false },
-        precomputedAnswer: { [weak self] query, meetingIDs in
-            self?.precomputedSampleAnswer(query: query, meetingIDs: meetingIDs)
-        },
-        deferHistoryLoading: true)
+    private var cachedChat: ChatViewModel?
+    var chat: ChatViewModel {
+        cached(&cachedChat) {
+            ChatViewModel(
+                makeEngine: { [weak self] in
+                    guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
+                    return try await self.thinkExecution.makeTextEngine(
+                        self.settings,
+                        priority: .interactive,
+                        purpose: "chat")
+                },
+                tools: libraryTools,
+                store: ChatStore(rootURL: storage.rootURL),
+                workMemory: { [weak self] in
+                    guard let self else { return "" }
+                    return ChatPrompt.workMemoryContext(
+                        memory: (try? self.dreamStore.loadMemory()) ?? nil,
+                        dreamingEnabled: self.settings.dreamingEnabled)
+                },
+                personalModel: personalModel,
+                askMemoryEnabled: { [weak self] in self?.settings.askMemoryEnabled ?? false },
+                precomputedAnswer: { [weak self] query, meetingIDs in
+                    self?.precomputedSampleAnswer(query: query, meetingIDs: meetingIDs)
+                },
+                deferHistoryLoading: true)
+        }
+    }
 
     private var companionHost: CompanionHost?
     private var companionCurationObserver: AnyCancellable?
@@ -1307,10 +1414,15 @@ final class AppState: ObservableObject {
     }()
 
     let agentInstaller = AgentRuntimeInstaller()
-    private(set) lazy var agentSessions = AgentSessionTabs(
-        settings: { [store = settingsStore] in store.current },
-        storage: storage,
-        thinkExecution: thinkExecution)
+    private var cachedAgentSessions: AgentSessionTabs?
+    var agentSessions: AgentSessionTabs {
+        cached(&cachedAgentSessions) {
+            AgentSessionTabs(
+                settings: { [store = settingsStore] in store.current },
+                storage: storage,
+                thinkExecution: thinkExecution)
+        }
+    }
     var agentController: AgentSessionController {
         agentSessions.ensureSelectedController()
     }
@@ -1333,6 +1445,12 @@ final class AppState: ObservableObject {
     private var cotypingRuntimeTask: Task<Void, Never>?
     private var cotypingRuntimeTaskID: UUID?
     private var libraryLoadTask: Task<Void, Never>?
+    private var outcomeRefreshTask: Task<Void, Never>?
+    private var meetingRadarFinishTask: Task<Void, Never>?
+    private var modelChecksRefreshTask: Task<Void, Never>?
+#if DEBUG
+    private var captureTraceTask: Task<Void, Never>?
+#endif
     private var embeddingBackfillTask: (token: UUID, task: Task<Void, Never>)?
     @Published private(set) var embeddingBackfill: BackgroundCount?
     let backgroundActivity = BackgroundActivityMonitor()
@@ -1345,13 +1463,18 @@ final class AppState: ObservableObject {
         source: String,
         systemAudioPolicy: RecordingSystemAudioPolicy
     )?
-    private lazy var searchIndexWorkQueue = SearchIndexWorkQueue(
-        databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"),
-        rootURL: storage.rootURL)
+    private var cachedSearchIndexWorkQueue: SearchIndexWorkQueue?
+    private var searchIndexWorkQueue: SearchIndexWorkQueue {
+        cached(&cachedSearchIndexWorkQueue) {
+            SearchIndexWorkQueue(
+                databaseURL: storage.rootURL.appendingPathComponent("lokalbotv3.sqlite"),
+                rootURL: storage.rootURL)
+        }
+    }
     private var searchIndexEnqueueTask: Task<Void, Never>?
 
-    var isRecording: Bool { recording.isRecording }
-    var currentMeeting: Meeting? { recording.currentMeeting }
+    var isRecording: Bool { cachedRecording?.isRecording ?? false }
+    var currentMeeting: Meeting? { cachedRecording?.currentMeeting }
 
     func startRecording(
         context: MeetingDetectionContext? = nil,
@@ -1391,9 +1514,12 @@ final class AppState: ObservableObject {
         if settings.cotypingEnabled {
             cotyping.meetingRecordingStateChanged(active: active)
         }
-        if let radarMeetingID = meetingRadar.meetingID, radarMeetingID != recording.currentMeeting?.id {
-            Task {
-                await meetingRadar.finish()
+        if let radarMeetingID = cachedMeetingRadar?.meetingID, radarMeetingID != recording.currentMeeting?.id {
+            meetingRadarFinishTask?.cancel()
+            meetingRadarFinishTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                await self.cachedMeetingRadar?.finish()
+                guard !Task.isCancelled else { return }
                 if let finished = self.meetings.first(where: { $0.id == radarMeetingID }) {
                     self.searchIndex.reindex(finished, storage: self.storage)
                 }
@@ -1487,8 +1613,9 @@ final class AppState: ObservableObject {
         }
         modelRolesObserver = modelRoles.readinessChanges.sink { [weak self] in
             self?.objectWillChange.send()
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+            self?.modelChecksRefreshTask?.cancel()
+            self?.modelChecksRefreshTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled else { return }
                 self.modelChecks.readinessChanged(app: self)
             }
         }
@@ -1680,7 +1807,11 @@ final class AppState: ObservableObject {
             self.applyCompanionSetting()
             self.speakerIdentity.maintainRetention(meetings: { [weak self] in self?.meetings ?? [] })
             self.learnSpeakerVoices(after: .seconds(60))
-            Task { await self.outcomeIndex.refreshInBackground(meetings: merged) }
+            self.outcomeRefreshTask?.cancel()
+            self.outcomeRefreshTask = Task { @MainActor [weak self] in
+                guard let self, !Task.isCancelled else { return }
+                await self.outcomeIndex.refreshInBackground(meetings: merged)
+            }
             self.pipeline.resumePending(meetings: merged)
             if self.settings.autoTranscribe {
                 self.pipeline.enqueueMissingTranscriptions(
@@ -1745,6 +1876,7 @@ final class AppState: ObservableObject {
         let previous = searchIndexEnqueueTask
         searchIndexEnqueueTask = Task {
             await previous?.value
+            guard !Task.isCancelled else { return }
             await work(worker)
         }
     }
@@ -1868,16 +2000,55 @@ final class AppState: ObservableObject {
         }
     }
 
+    func prepareRecordingForTermination() -> Bool {
+        cachedRecording?.prepareForTermination() ?? true
+    }
+
+    var instantiatedTerminationServiceNamesForTesting: Set<String> {
+        var names: Set<String> = []
+        if cachedRecording != nil { names.insert("recording") }
+        if cachedSettingsControl != nil { names.insert("settingsControl") }
+        if companionHost != nil { names.insert("companionHost") }
+        if cachedSearchIndexWorkQueue != nil { names.insert("searchIndexWorkQueue") }
+        if cachedSampler != nil { names.insert("sampler") }
+        if cachedScreenshots != nil { names.insert("screenshots") }
+        if cachedQuickRecallHotKey != nil { names.insert("quickRecallHotKey") }
+        if cachedSelectionActionsHotKey != nil { names.insert("selectionActionsHotKey") }
+        if cachedSelectionActions != nil { names.insert("selectionActions") }
+        if cachedWindowHandoffHotKey != nil { names.insert("windowHandoffHotKey") }
+        if cachedWindowHandoff != nil { names.insert("windowHandoff") }
+        if cachedShadow != nil { names.insert("shadow") }
+        if cachedMeetingNoteExport != nil { names.insert("meetingNoteExport") }
+        if cachedMemoryRoutines != nil { names.insert("memoryRoutines") }
+        if cachedDreaming != nil { names.insert("dreaming") }
+        if cachedEmail != nil { names.insert("email") }
+        if cachedFileSearch != nil { names.insert("fileSearch") }
+        if cachedAgentNotes != nil { names.insert("agentNotes") }
+        if cachedScreenImages != nil { names.insert("screenImages") }
+        if cachedChat != nil { names.insert("chat") }
+        if cachedDictation != nil { names.insert("dictation") }
+        if cachedCotyping != nil { names.insert("cotyping") }
+        if cachedCotypingLearning != nil { names.insert("cotypingLearning") }
+        if cachedAgentSessions != nil { names.insert("agentSessions") }
+        if cachedCotypingEngine != nil { names.insert("cotypingEngine") }
+        if cachedHealthScheduler != nil { names.insert("healthScheduler") }
+        if cachedCodingAgentEvidence != nil { names.insert("codingAgentEvidence") }
+        if cachedDayDigest != nil { names.insert("dayDigest") }
+        if cachedMeetingRadar != nil { names.insert("meetingRadar") }
+        return names
+    }
+
     func prepareForTermination() async -> Bool {
         if let terminationCleanupTask {
             return await terminationCleanupTask.value
         }
         let task = Task { @MainActor in
-            guard recording.prepareForTermination() else { return false }
+            guard prepareRecordingForTermination() else { return false }
             interactive = false
             settingsStore.flush()
-            settingsControl.stop()
+            cachedSettingsControl?.stop()
             companionHost?.stop()
+            agentInstaller.cancel()
             let pendingCotypingRuntimeTask = self.cotypingRuntimeTask
             pendingCotypingRuntimeTask?.cancel()
             await pendingCotypingRuntimeTask?.value
@@ -1885,6 +2056,26 @@ final class AppState: ObservableObject {
             cotypingRuntimeTaskID = nil
             libraryLoadTask?.cancel()
             libraryLoadTask = nil
+            outcomeRefreshTask?.cancel()
+            outcomeRefreshTask = nil
+            meetingRadarFinishTask?.cancel()
+            meetingRadarFinishTask = nil
+            modelChecksRefreshTask?.cancel()
+            modelChecksRefreshTask = nil
+#if DEBUG
+            captureTraceTask?.cancel()
+            captureTraceTask = nil
+#endif
+            completionHintTask?.cancel()
+            completionHintTask = nil
+            recordingImportTask?.cancel()
+            recordingImportTask = nil
+            speakerVoiceLearning?.cancel()
+            speakerVoiceLearning = nil
+            searchIndexEnqueueTask?.cancel()
+            searchIndexEnqueueTask = nil
+            for debounce in notesEmbeddingDebounce.values { debounce.cancel() }
+            notesEmbeddingDebounce.removeAll()
             embeddingBackfillTask?.task.cancel()
             embeddingBackfillTask = nil
             embeddingBackfill = nil
@@ -1893,33 +2084,39 @@ final class AppState: ObservableObject {
             embeddingIndexTasks.removeAll()
             for entry in indexCleanupTasks.values { entry.task.cancel() }
             indexCleanupTasks.removeAll()
-            await searchIndexWorkQueue.stop()
+            await cachedSearchIndexWorkQueue?.stop()
             pendingRecordingStart = nil
             detector.stop()
             audioMonitor.stop()
-            sampler.stop()
-            screenshots.stop()
-            quickRecallHotKey.stop()
-            selectionActionsHotKey.stop()
-            selectionActions.stop()
-            windowHandoffHotKey.stop()
-            windowHandoff.stop()
-            shadow.stop()
+            cachedSampler?.stop()
+            cachedScreenshots?.stop()
+            cachedQuickRecallHotKey?.stop()
+            cachedSelectionActionsHotKey?.stop()
+            cachedSelectionActions?.stop()
+            cachedWindowHandoffHotKey?.stop()
+            cachedWindowHandoff?.stop()
+            cachedShadow?.stop()
             dailyMemoryExportScheduler.stop()
-            meetingNoteExport.stop()
-            memoryRoutines.stop()
-            dreaming.stop()
-            email.stop()
-            if settings.fileSearchEnabled { fileSearch.stop() }
-            agentNotes.stop()
+            cachedMeetingNoteExport?.stop()
+            cachedMemoryRoutines?.stop()
+            cachedDreaming?.stop()
+            cachedEmail?.stop()
+            cachedFileSearch?.stop()
+            cachedAgentNotes?.stop()
+            cachedCodingAgentEvidence?.stop()
+            cachedDayDigest?.stopAutomaticGeneration()
+            cachedHealthScheduler?.stop()
+            cachedMeetingRadar?.stop()
             cachedScreenImages?.stop()
-            chat.stop()
-            dictation.stop()
-            cotyping.stop()
-            await cotypingLearning.flushPersistence()
-            await CotypingStatsStore.shared.flushPersistence()
-            await agentSessions.shutdownAll()
-            await cotypingEngine.unload()
+            cachedChat?.stop()
+            cachedDictation?.stop()
+            cachedCotyping?.stop()
+            await cachedCotypingLearning?.flushPersistence()
+            if cachedCotyping != nil {
+                await CotypingStatsStore.shared.flushPersistence()
+            }
+            await cachedAgentSessions?.shutdownAll()
+            await cachedCotypingEngine?.unload()
             await LlamaServer.shared.stop()
             await LlamaServer.embedder.stop()
             await LlamaServer.cotyping.stop()
@@ -2069,9 +2266,10 @@ final class AppState: ObservableObject {
         let previous = recordingImportTask
         recordingImportTask = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             var failures: [String] = []
             for url in files {
+                guard !Task.isCancelled else { break }
                 do {
                     let meeting = try await MeetingImportService.importRecording(from: url, storage: self.storage)
                     self.meetings.append(meeting)
@@ -2096,7 +2294,7 @@ final class AppState: ObservableObject {
         let previous = recordingImportTask
         recordingImportTask = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             await work(self)
             if let index = self.importingRecordings.firstIndex(of: name) {
                 self.importingRecordings.remove(at: index)
@@ -2159,7 +2357,7 @@ final class AppState: ObservableObject {
         let previous = recordingImportTask
         recordingImportTask = Task { @MainActor [weak self] in
             await previous?.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             do {
                 let meeting = try await MeetingImportService.importRecording(
                     from: url, storage: self.storage, sample: recording)
@@ -2840,7 +3038,10 @@ final class AppState: ObservableObject {
             loader.input(for: day, now: now), dayKey: DreamDay.key(for: day))
     }
 
-    private(set) lazy var healthScheduler = LibraryHealthScheduler()
+    private var cachedHealthScheduler: LibraryHealthScheduler?
+    var healthScheduler: LibraryHealthScheduler {
+        cached(&cachedHealthScheduler) { LibraryHealthScheduler() }
+    }
 
     @discardableResult
     func runHealthCheckNow(notify: Bool = true) -> URL? {
@@ -2895,11 +3096,13 @@ final class AppState: ObservableObject {
         CaptureTraceRecorder.active = recorder
         CaptureEnvironment.install(recorder.environment)
         lokalbotLog("capture trace: recording \(seconds)s")
-        Task { @MainActor [weak self] in
+        captureTraceTask?.cancel()
+        captureTraceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             CaptureEnvironment.reset()
             CaptureTraceRecorder.active = nil
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.captureTraceTask = nil
             do {
                 let url = try recorder.finish(to: DiagnosticsPaths.captureTraces(root: self.storage.rootURL))
                 lokalbotLog("capture trace: wrote \(url.lastPathComponent)")
