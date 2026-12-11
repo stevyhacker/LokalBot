@@ -88,6 +88,53 @@ final class LlamaServerIsolationTests: XCTestCase {
             forExecutable: "/opt/homebrew/bin/llama-server", under: support))
     }
 
+    func testRuntimeFolderAcceptsLokalBotInferdRuntimesAndBundles() throws {
+        let support = URL(fileURLWithPath: "/Users/me/Library/Application Support", isDirectory: true)
+        func folder(_ relativePath: String) -> String? {
+            OrphanedLlamaServerPolicy.runtimeFolder(
+                forExecutable: support.path + "/" + relativePath, under: support)?.lastPathComponent
+        }
+        XCTAssertEqual(folder("me.dotenv.LokalBot/lokalbot-inferd/0c73a9/lokalbot-inferd"), "me.dotenv.LokalBot")
+        XCTAssertEqual(folder("me.dotenv.LokalBot.dev/lokalbot-inferd/lokalbot-inferd"), "me.dotenv.LokalBot.dev")
+        XCTAssertEqual(folder("me.dotenv.LokalBot.unit-tests/llama-cpp/lokalbot-inferd"), "me.dotenv.LokalBot.unit-tests")
+        XCTAssertEqual(
+            OrphanedLlamaServerPolicy.runtimeFolder(
+                forExecutable: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd",
+                under: support)?.lastPathComponent,
+            "me.dotenv.LokalBot")
+        XCTAssertEqual(
+            OrphanedLlamaServerPolicy.runtimeFolder(
+                forExecutable: "/Applications/LokalBot Dev.app/Contents/Helpers/lokalbot-inferd",
+                under: support)?.lastPathComponent,
+            "me.dotenv.LokalBot.dev")
+        XCTAssertEqual(
+            OrphanedLlamaServerPolicy.runtimeFolder(
+                forExecutable: "/tmp/LokalBot UI Test Host.app/Contents/Helpers/lokalbot-inferd",
+                under: support)?.lastPathComponent,
+            "me.dotenv.LokalBot.uitesthost")
+
+        XCTAssertNil(folder("com.example.Other/lokalbot-inferd/lokalbot-inferd"))
+        XCTAssertNil(OrphanedLlamaServerPolicy.runtimeFolder(
+            forExecutable: "/opt/homebrew/bin/lokalbot-inferd", under: support))
+        XCTAssertNil(OrphanedLlamaServerPolicy.runtimeFolder(
+            forExecutable: "/Applications/Other.app/Contents/Helpers/lokalbot-inferd", under: support))
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("spoof-bundle-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let spoofContents = tempRoot.appendingPathComponent("LokalBot.app/Contents", isDirectory: true)
+        let spoofHelpers = spoofContents.appendingPathComponent("Helpers", isDirectory: true)
+        try FileManager.default.createDirectory(at: spoofHelpers, withIntermediateDirectories: true)
+        let spoofPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.Spoof</string></dict></plist>
+        """
+        try Data(spoofPlist.utf8).write(to: spoofContents.appendingPathComponent("Info.plist"))
+        let spoofInferd = spoofHelpers.appendingPathComponent("lokalbot-inferd")
+        XCTAssertNil(OrphanedLlamaServerPolicy.runtimeFolder(forExecutable: spoofInferd.path, under: support))
+    }
+
     func testOnlyAMarkerWithALiveOwnerProtectsAHelper() {
         let marker = LocalLlamaServerMarker(
             pid: 42, port: 17_873, binaryPath: "/x/llama-server", modelPath: "/x/model.gguf",
@@ -182,11 +229,43 @@ final class OrphanedLlamaServerReclaimTests: XCTestCase {
         XCTAssertEqual(LlamaServer.listeningPIDs(onPort: port), [helper])
     }
 
+    func testStopsOrphanedBundledInferdAndProtectsLiveOwnerAcrossRuntimeFolders() async throws {
+        let port = try unusedPort()
+        let appHelpers = root
+            .appendingPathComponent("LokalBot.app/Contents/Helpers", isDirectory: true)
+        let helper = try startStandIn(in: appHelpers, executableName: "lokalbot-inferd", port: port, reparented: true)
+
+        let unitTestsDir = root.appendingPathComponent("me.dotenv.LokalBot.unit-tests", isDirectory: true)
+        try FileManager.default.createDirectory(at: unitTestsDir, withIntermediateDirectories: true)
+        let owner = try XCTUnwrap(SystemResourceSampler.processUsage(for: getpid()))
+        try writeMarker(in: "me.dotenv.LokalBot.unit-tests", helper: helper, port: port,
+                        ownerPID: getpid(), ownerStartTime: owner.startTime)
+
+        let whileLive = await LlamaServer.stopOrphanedHelpers([helper], port: port, applicationSupport: root)
+        XCTAssertTrue(whileLive.isEmpty)
+        XCTAssertEqual(LlamaServer.listeningPIDs(onPort: port), [helper])
+
+        try writeMarker(in: "me.dotenv.LokalBot.unit-tests", helper: helper, port: port,
+                        ownerPID: try exitedProcessIdentifier(), ownerStartTime: 1)
+        let afterOwnerDied = await LlamaServer.stopOrphanedHelpers([helper], port: port, applicationSupport: root)
+        XCTAssertEqual(afterOwnerDied, [helper])
+        XCTAssertTrue(LlamaServer.listeningPIDs(onPort: port).isEmpty)
+    }
+
     private func startHelper(in folder: String, port: Int, reparented: Bool) throws -> pid_t {
         let directory = root.appendingPathComponent(folder, isDirectory: true)
             .appendingPathComponent("llama-cpp/test", isDirectory: true)
+        return try startStandIn(in: directory, executableName: "llama-server", port: port, reparented: reparented)
+    }
+
+    private func startStandIn(
+        in directory: URL,
+        executableName: String,
+        port: Int,
+        reparented: Bool
+    ) throws -> pid_t {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let executable = directory.appendingPathComponent("llama-server")
+        let executable = directory.appendingPathComponent(executableName)
         try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/nc"), to: executable)
         guard try run("/usr/bin/codesign", ["--force", "--sign", "-", executable.path]).status == 0 else {
             throw XCTSkip("Could not sign the stand-in helper.")

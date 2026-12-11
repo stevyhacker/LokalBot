@@ -41,18 +41,10 @@ struct SettingsControlGate {
     }
 
     func enable() throws {
-        let fileManager = FileManager.default
-        try fileManager.createDirectory(
-            at: controlDirectory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try fileManager.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: controlDirectory.path)
-        try Data(UUID().uuidString.utf8).write(to: markerURL, options: .atomic)
-        try fileManager.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: markerURL.path)
+        try PrivateFileWriter.writeAtomically(
+            Data(UUID().uuidString.utf8),
+            to: markerURL,
+            ensurePrivateParent: true)
     }
 
     func disable() {

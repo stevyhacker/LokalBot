@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 
@@ -54,8 +55,7 @@ pub fn set_meetings_access(paths: &LibraryPaths, enabled: bool) -> std::io::Resu
     let marker = paths.control_dir().join(MEETINGS_MARKER);
     if enabled {
         ensure_private_dir(&paths.control_dir())?;
-        crate::library::write_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
-        restrict_file(&marker);
+        write_private_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
         Ok(())
     } else {
         remove_if_exists(&marker)
@@ -70,8 +70,7 @@ pub fn set_settings_control(paths: &LibraryPaths, enabled: bool) -> std::io::Res
     let marker = paths.control_dir().join(SETTINGS_CONTROL_MARKER);
     if enabled {
         ensure_private_dir(&paths.control_dir())?;
-        crate::library::write_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
-        restrict_file(&marker);
+        write_private_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
         Ok(())
     } else {
         remove_if_exists(&marker)
@@ -125,8 +124,7 @@ pub fn issue_agent_capability(
     ensure_private_dir(&dir)?;
     let path = dir.join(format!("{id}.json"));
     let bytes = serde_json::to_vec(&record).map_err(std::io::Error::other)?;
-    crate::library::write_atomic(&path, &bytes)?;
-    restrict_file(&path);
+    write_private_atomic(&path, &bytes)?;
     Ok(format!("{id}.{secret}"))
 }
 
@@ -167,8 +165,8 @@ fn validate_capability(paths: &LibraryPaths, token: &str) -> bool {
 }
 
 pub fn touch_wake(paths: &LibraryPaths) -> std::io::Result<()> {
-    std::fs::create_dir_all(paths.control_dir())?;
-    std::fs::write(paths.control_dir().join(WAKE_FILE), b"")
+    ensure_private_dir(&paths.control_dir())?;
+    write_private_atomic(&paths.control_dir().join(WAKE_FILE), b"")
 }
 
 pub fn consume_wake(paths: &LibraryPaths) -> bool {
@@ -181,9 +179,9 @@ pub fn wake_pending(paths: &LibraryPaths) -> bool {
 }
 
 pub fn write_wake_error(paths: &LibraryPaths, message: &str) -> std::io::Result<()> {
-    std::fs::create_dir_all(paths.control_dir())?;
-    std::fs::write(
-        paths.control_dir().join(WAKE_ERROR_FILE),
+    ensure_private_dir(&paths.control_dir())?;
+    write_private_atomic(
+        &paths.control_dir().join(WAKE_ERROR_FILE),
         message.as_bytes(),
     )
 }
@@ -222,8 +220,7 @@ pub fn set_screen_access(paths: &LibraryPaths, scope: Option<ScreenScope>) -> st
             ensure_private_dir(&paths.control_dir())?;
             let json =
                 serde_json::to_vec(&ScreenProfile { scope }).map_err(std::io::Error::other)?;
-            crate::library::write_atomic(&marker, &json)?;
-            restrict_file(&marker);
+            write_private_atomic(&marker, &json)?;
             Ok(())
         }
         None => remove_if_exists(&marker),
@@ -237,24 +234,319 @@ fn remove_if_exists(path: &Path) -> std::io::Result<()> {
     }
 }
 
-pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     std::fs::create_dir_all(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = dir.join(format!(
+        ".{file_name}.{}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let written = (|| -> std::io::Result<()> {
+        let mut file = create_private_new_file(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    Ok(())
+    written
 }
 
-pub(crate) fn restrict_file(path: &Path) {
+fn create_private_new_file(path: &Path) -> std::io::Result<std::fs::File> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        Ok(file)
     }
-    #[cfg(not(unix))]
-    let _ = path;
+    #[cfg(windows)]
+    {
+        windows_acl::create_private_file(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+    }
+}
+
+pub fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+    if let Some(parent) = dir.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let meta = std::fs::symlink_metadata(dir)?;
+                if !meta.is_dir() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "path exists and is not a directory",
+                    ));
+                }
+            }
+            Err(err) => return Err(err),
+        }
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        windows_acl::ensure_private_dir(dir)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        std::fs::create_dir_all(dir)
+    }
+}
+
+pub fn restrict_file(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(windows)]
+    {
+        windows_acl::restrict_existing_file(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+mod windows_acl {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::os::windows::io::FromRawHandle as _;
+    use std::path::Path;
+
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GENERIC_WRITE, GetLastError, HANDLE,
+        HLOCAL, INVALID_HANDLE_VALUE, LocalFree,
+    };
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    struct HandleGuard(HANDLE);
+
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    struct LocalFreeGuard(HLOCAL);
+
+    impl Drop for LocalFreeGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    LocalFree(self.0);
+                }
+            }
+        }
+    }
+
+    fn wide_path(path: &Path) -> Vec<u16> {
+        path.as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    fn current_user_sid() -> std::io::Result<String> {
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            let _token_guard = HandleGuard(token);
+            let mut needed = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &raw mut needed);
+            let min_bytes = std::mem::size_of::<TOKEN_USER>();
+            let byte_len = (needed as usize).max(min_bytes);
+            let word_len = byte_len.div_ceil(std::mem::size_of::<usize>());
+            let mut aligned = vec![0usize; word_len];
+            let buf_bytes = u32::try_from(aligned.len() * std::mem::size_of::<usize>())
+                .map_err(|_| std::io::Error::other("token buffer size overflow"))?;
+            let ok = GetTokenInformation(
+                token,
+                TokenUser,
+                aligned.as_mut_ptr().cast::<c_void>(),
+                buf_bytes,
+                &raw mut needed,
+            );
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if (needed as usize) < min_bytes {
+                return Err(std::io::Error::other("truncated TOKEN_USER buffer"));
+            }
+            let user = &*aligned.as_ptr().cast::<TOKEN_USER>();
+            let mut sid_ptr: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &raw mut sid_ptr) == 0 || sid_ptr.is_null() {
+                return Err(std::io::Error::last_os_error());
+            }
+            let _sid_guard = LocalFreeGuard(sid_ptr.cast());
+            let mut len = 0usize;
+            while *sid_ptr.add(len) != 0 {
+                len += 1;
+            }
+            Ok(String::from_utf16_lossy(std::slice::from_raw_parts(
+                sid_ptr, len,
+            )))
+        }
+    }
+
+    fn owner_security_descriptor(for_directory: bool) -> std::io::Result<LocalFreeGuard> {
+        let sid = current_user_sid()?;
+        let sddl = if for_directory {
+            format!("D:P(A;OICI;FA;;;{sid})")
+        } else {
+            format!("D:P(A;;FA;;;{sid})")
+        };
+        let wide: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide.as_ptr(),
+                SDDL_REVISION_1,
+                &raw mut sd,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 || sd.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(LocalFreeGuard(sd))
+    }
+
+    fn apply_owner_dacl(path: &Path, for_directory: bool) -> std::io::Result<()> {
+        let sd = owner_security_descriptor(for_directory)?;
+        let mut dacl_present = 0i32;
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut dacl_defaulted = 0i32;
+        let ok = unsafe {
+            GetSecurityDescriptorDacl(
+                sd.0,
+                &raw mut dacl_present,
+                &raw mut dacl,
+                &raw mut dacl_defaulted,
+            )
+        };
+        if ok == 0 || dacl_present == 0 || dacl.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut wide = wide_path(path);
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                wide.as_mut_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            return Err(std::io::Error::from_raw_os_error(status as i32));
+        }
+        Ok(())
+    }
+
+    pub(super) fn create_private_file(path: &Path) -> std::io::Result<std::fs::File> {
+        let sd = owner_security_descriptor(false)?;
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
+        let wide = wide_path(path);
+        let handle = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_NONE,
+                &raw const sa,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE || handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(unsafe { std::fs::File::from_raw_handle(handle as _) })
+    }
+
+    pub(super) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
+        let sd = owner_security_descriptor(true)?;
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: 0,
+        };
+        let wide = wide_path(dir);
+        let ok = unsafe { CreateDirectoryW(wide.as_ptr(), &raw const sa) };
+        if ok != 0 {
+            return Ok(());
+        }
+        let err = unsafe { GetLastError() };
+        if err != ERROR_ALREADY_EXISTS {
+            return Err(std::io::Error::from_raw_os_error(err as i32));
+        }
+        let meta = std::fs::symlink_metadata(dir)?;
+        if !meta.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "path exists and is not a directory",
+            ));
+        }
+        apply_owner_dacl(dir, true)
+    }
+
+    pub(super) fn restrict_existing_file(path: &Path) -> std::io::Result<()> {
+        apply_owner_dacl(path, false)
+    }
 }
 
 pub fn origin_of(url: &str) -> Option<String> {
@@ -532,5 +824,62 @@ mod tests {
                 .unwrap()
                 .starts_with("global:")
         );
+    }
+
+    #[test]
+    fn control_wake_and_gate_files_have_private_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+
+        touch_wake(&paths).unwrap();
+        write_wake_error(&paths, "server unavailable").unwrap();
+        set_meetings_access(&paths, true).unwrap();
+        set_settings_control(&paths, true).unwrap();
+        set_screen_access(&paths, Some(ScreenScope::Today)).unwrap();
+        let token = issue_agent_capability(&paths, chrono::Duration::hours(1)).unwrap();
+        let cap_id = token.split('.').next().unwrap().to_lowercase();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&paths.control_dir()), 0o700);
+            assert_eq!(mode(&paths.control_dir().join(CAPABILITY_DIR)), 0o700);
+            assert_eq!(mode(&paths.control_dir().join(WAKE_FILE)), 0o600);
+            assert_eq!(mode(&paths.control_dir().join(WAKE_ERROR_FILE)), 0o600);
+            assert_eq!(mode(&paths.control_dir().join(MEETINGS_MARKER)), 0o600);
+            assert_eq!(
+                mode(&paths.control_dir().join(SETTINGS_CONTROL_MARKER)),
+                0o600
+            );
+            assert_eq!(mode(&paths.control_dir().join(SCREEN_MARKER)), 0o600);
+            assert_eq!(
+                mode(
+                    &paths
+                        .control_dir()
+                        .join(CAPABILITY_DIR)
+                        .join(format!("{cap_id}.json"))
+                ),
+                0o600
+            );
+
+            std::fs::set_permissions(paths.control_dir(), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+            let wake_path = paths.control_dir().join(WAKE_FILE);
+            std::fs::set_permissions(&wake_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            touch_wake(&paths).unwrap();
+            assert_eq!(mode(&paths.control_dir()), 0o700);
+            assert_eq!(mode(&wake_path), 0o600);
+        }
+
+        let blocking_dir = paths.control_dir().join("occupied");
+        std::fs::create_dir(&blocking_dir).unwrap();
+        assert!(write_private_atomic(&blocking_dir, b"x").is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(paths.control_dir())
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
     }
 }

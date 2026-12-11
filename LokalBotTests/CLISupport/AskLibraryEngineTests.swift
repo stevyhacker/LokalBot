@@ -277,4 +277,38 @@ final class AskLibraryEngineTests: XCTestCase {
         LocalLlamaServerAuthentication.apply(to: &request, token: "secret")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
     }
+
+    func testValidatedTokenAcceptsLlamaServerAndInferdAndRejectsOtherBinaries() {
+        let token = String(repeating: "a", count: 64)
+        let port = 17_872
+        func validate(binaryPath: String, actualPath: String? = nil, alive: Bool = true, listening: [pid_t] = [4242]) -> String? {
+            let marker = LocalLlamaServerMarker(
+                pid: 4242,
+                port: port,
+                binaryPath: binaryPath,
+                modelPath: "/models/qwen.gguf",
+                authenticationToken: token)
+            return LocalLlamaServerAuthentication.validatedToken(
+                marker: marker,
+                port: port,
+                processExists: { _ in alive },
+                processPath: { _ in actualPath ?? binaryPath },
+                listeningPIDs: { _ in listening })
+        }
+
+        XCTAssertEqual(
+            validate(binaryPath: "/Users/me/Library/Application Support/me.dotenv.LokalBot/llama-cpp/abc/llama-server"),
+            token)
+        XCTAssertEqual(
+            validate(binaryPath: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd"),
+            token)
+        XCTAssertEqual(
+            validate(binaryPath: "/Users/me/Library/Application Support/me.dotenv.LokalBot/lokalbot-inferd/lokalbot-inferd"),
+            token)
+
+        XCTAssertNil(validate(binaryPath: "/usr/bin/python3"))
+        XCTAssertNil(validate(binaryPath: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd", actualPath: "/usr/bin/nc"))
+        XCTAssertNil(validate(binaryPath: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd", alive: false))
+        XCTAssertNil(validate(binaryPath: "/Applications/LokalBot.app/Contents/Helpers/lokalbot-inferd", listening: [9999]))
+    }
 }

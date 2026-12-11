@@ -1479,28 +1479,75 @@ pub fn marker_path(paths: &LibraryPaths, port: u16) -> PathBuf {
     paths.root().join(format!("llama-server-{port}.json"))
 }
 
+pub fn token_file_path(paths: &LibraryPaths, port: u16) -> PathBuf {
+    paths.root().join(format!("llama-server-{port}.token"))
+}
+
+struct TokenFileGuard(PathBuf);
+
+impl Drop for TokenFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn llama_server_args(
+    model_path: &Path,
+    port: u16,
+    context: u32,
+    flags: &[String],
+    token_file: &Path,
+    extra_args: &[String],
+) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "-m".into(),
+        model_path.to_string_lossy().into_owned(),
+        "--host".into(),
+        "127.0.0.1".into(),
+        "--port".into(),
+        port.to_string(),
+        "-c".into(),
+        context.to_string(),
+        "-ngl".into(),
+        "99".into(),
+    ];
+    if flags.iter().any(|f| f == "--jinja") || flags.is_empty() {
+        args.push("--jinja".into());
+    }
+    if flags.iter().any(|f| f == "--no-ui") {
+        args.push("--no-ui".into());
+    } else if flags.iter().any(|f| f == "--no-webui") {
+        args.push("--no-webui".into());
+    }
+    args.extend([
+        "--api-key-file".into(),
+        token_file.to_string_lossy().into_owned(),
+    ]);
+    args.extend(extra_args.iter().cloned());
+    args
+}
+
 pub fn read_marker(paths: &LibraryPaths, port: u16) -> Option<ServerMarker> {
     serde_json::from_slice(&std::fs::read(marker_path(paths, port)).ok()?).ok()
 }
 
 fn write_marker(paths: &LibraryPaths, marker: &ServerMarker) {
     let path = marker_path(paths, marker.port);
-    let Ok(bytes) = serde_json::to_vec_pretty(marker) else {
-        return;
+    let bytes = match serde_json::to_vec_pretty(marker) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            log::warn!(
+                "llama-server: could not encode helper marker for port {}: {err}",
+                marker.port
+            );
+            return;
+        }
     };
-    let written = lokalbot_core::library::write_atomic(&path, &bytes);
-    if written.is_err() {
+    if let Err(err) = lokalbot_core::access::write_private_atomic(&path, &bytes) {
         log::warn!(
-            "llama-server: could not record the helper marker for port {}",
+            "llama-server: could not record helper marker for port {}: {err}",
             marker.port
         );
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        if written.is_ok() {
-            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        }
     }
 }
 
@@ -2166,6 +2213,15 @@ impl ServerInner {
             .into());
         }
         let token = new_token();
+        let token_file = token_file_path(paths, self.port);
+        lokalbot_core::access::write_private_atomic(&token_file, format!("{token}\n").as_bytes())
+            .map_err(|err| {
+            AiError::ServerStart(format!(
+                "could not write authentication token file {}: {err}",
+                token_file.display()
+            ))
+        })?;
+        let _token_file_guard = TokenFileGuard(token_file.clone());
         let unified_plan = inferd_binary.as_deref().and_then(|inferd_bin| {
             inferd::build_role_launch_plan(
                 self.role,
@@ -2175,7 +2231,7 @@ impl ServerInner {
                 model_path,
                 self.port,
                 context,
-                &token,
+                &token_file,
                 inferd_bin,
                 detected_vram_mib,
             )
@@ -2193,28 +2249,14 @@ impl ServerInner {
             cmd.args(&plan.args);
             (plan.binary, cmd)
         } else {
-            let mut args: Vec<String> = vec![
-                "-m".into(),
-                model_path.to_string_lossy().into_owned(),
-                "--host".into(),
-                "127.0.0.1".into(),
-                "--port".into(),
-                self.port.to_string(),
-                "-c".into(),
-                context.to_string(),
-                "-ngl".into(),
-                "99".into(),
-            ];
-            if record.flags.iter().any(|f| f == "--jinja") || record.flags.is_empty() {
-                args.push("--jinja".into());
-            }
-            if record.flags.iter().any(|f| f == "--no-ui") {
-                args.push("--no-ui".into());
-            } else if record.flags.iter().any(|f| f == "--no-webui") {
-                args.push("--no-webui".into());
-            }
-            args.extend(["--api-key".into(), token.clone()]);
-            args.extend(extra_args.iter().cloned());
+            let args = llama_server_args(
+                model_path,
+                self.port,
+                context,
+                &record.flags,
+                &token_file,
+                &extra_args,
+            );
             let mut cmd = server_command(binary);
             cmd.args(&args);
             (binary.to_path_buf(), cmd)
@@ -4221,6 +4263,42 @@ mod tests {
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
         );
         assert_ne!(token, new_token());
+    }
+
+    #[test]
+    fn llama_server_args_uses_api_key_file_and_never_puts_secret_on_argv() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let token = new_token();
+        let token_file = token_file_path(&paths, 17_872);
+        let guard = {
+            lokalbot_core::access::write_private_atomic(
+                &token_file,
+                format!("{token}\n").as_bytes(),
+            )
+            .unwrap();
+            TokenFileGuard(token_file.clone())
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&token_file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let args = llama_server_args(
+            Path::new("/models/qwen.gguf"),
+            17_872,
+            32_768,
+            &["--jinja".into(), "--no-webui".into()],
+            &token_file,
+            &["--parallel".into(), "2".into()],
+        );
+        assert!(!args.contains(&"--api-key".to_string()));
+        assert!(!args.contains(&token));
+        let flag_idx = args.iter().position(|a| a == "--api-key-file").unwrap();
+        assert_eq!(args[flag_idx + 1], token_file.to_string_lossy());
+        drop(guard);
+        assert!(!token_file.exists());
     }
 
     #[test]

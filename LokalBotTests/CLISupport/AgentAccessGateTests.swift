@@ -104,4 +104,80 @@ final class AgentAccessGateTests: XCTestCase {
         try gate.enable()
         XCTAssertTrue(gate.isAuthorized(environment: [:]))
     }
+
+    func testGateControlFilesAndDirectoriesUsePrivatePermissions() throws {
+        let (gate, root) = makeGate()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        func mode(of url: URL) throws -> Int {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            let number = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber)
+            return number.intValue & 0o777
+        }
+
+        try FileManager.default.createDirectory(
+            at: gate.controlDirectory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o755])
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o755],
+            ofItemAtPath: gate.controlDirectory.path)
+        try Data("stale".utf8).write(to: gate.accessMarkerURL)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644],
+            ofItemAtPath: gate.accessMarkerURL.path)
+
+        try gate.enable()
+        let capability = try gate.issueScopedCapability(validFor: 120)
+        try gate.touchWake()
+        gate.writeWakeError("server unavailable")
+
+        let screenGate = ScreenMemoryAccessGate(root: root)
+        try screenGate.enable(profile: .safeDefault)
+
+        let settingsGate = SettingsControlGate(root: root)
+        try settingsGate.enable()
+
+        let filesGate = FilesAccessGate(root: root)
+        try filesGate.enable()
+        try filesGate.writeProjection(FilesAccessProjection(
+            generatedAt: Date(timeIntervalSince1970: 1_780_000_000),
+            folders: ["/tmp/docs"]))
+
+        let personalGate = PersonalContextAccessGate(root: root)
+        try personalGate.enable()
+        try personalGate.writeProjection(PersonalContextProjection(
+            generatedAt: Date(timeIntervalSince1970: 1_780_000_000),
+            claims: []))
+
+        let notesGate = AgentNotesAccessGate(root: root)
+        try notesGate.enable()
+
+        let setupURL = gate.controlDirectory.appendingPathComponent("setup-request.json")
+        try AgentSetup.write(["mode": "local"], to: setupURL)
+
+        XCTAssertEqual(try mode(of: gate.controlDirectory), 0o700)
+        XCTAssertEqual(try mode(of: gate.capabilityDirectory), 0o700)
+        XCTAssertEqual(try mode(of: gate.accessMarkerURL), 0o600)
+        XCTAssertEqual(try mode(of: gate.wakeFileURL), 0o600)
+        XCTAssertEqual(try mode(of: gate.wakeErrorURL), 0o600)
+        XCTAssertEqual(try mode(of: screenGate.accessMarkerURL), 0o600)
+        XCTAssertEqual(try mode(of: settingsGate.markerURL), 0o600)
+        XCTAssertEqual(try mode(of: filesGate.accessMarkerURL), 0o600)
+        XCTAssertEqual(try mode(of: filesGate.projectionURL), 0o600)
+        XCTAssertEqual(try mode(of: personalGate.accessMarkerURL), 0o600)
+        XCTAssertEqual(try mode(of: personalGate.projectionURL), 0o600)
+        XCTAssertEqual(try mode(of: notesGate.accessMarkerURL), 0o600)
+        XCTAssertEqual(try mode(of: setupURL), 0o600)
+
+        let capabilityID = try XCTUnwrap(capability.token.split(separator: ".").first).lowercased()
+        let capabilityFile = gate.capabilityDirectory.appendingPathComponent("\(capabilityID).json")
+        XCTAssertEqual(try mode(of: capabilityFile), 0o600)
+
+        let blockingDir = gate.controlDirectory.appendingPathComponent("occupied", isDirectory: true)
+        try FileManager.default.createDirectory(at: blockingDir, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try PrivateFileWriter.writeAtomically(Data("x".utf8), to: blockingDir))
+        let entries = try FileManager.default.contentsOfDirectory(atPath: gate.controlDirectory.path)
+        XCTAssertFalse(entries.contains { $0.hasSuffix(".tmp") })
+    }
 }
