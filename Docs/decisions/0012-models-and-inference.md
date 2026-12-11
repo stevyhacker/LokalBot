@@ -69,15 +69,17 @@ Where: `LokalBot/AppLifecycle.swift` (`AppDelegate.applicationShouldTerminate`).
 
 ### Windows and Linux run a pinned prebuilt llama.cpp release with an app-local Visual C++ runtime
 
-macOS bundles a source build; the port downloads the pinned prebuilt release of ggml-org/llama.cpp once, verifies it and unpacks it into `<root>/runtimes/llama-cpp/<build>-<asset tag>/`. On Windows the bundled Visual C++ runtime is copied beside the server (Microsoft's app-local deployment), which Windows loads before any copy in System32, so the server needs no Visual C++ Redistributable and never runs against an older one; a copy that differs after an update is replaced, or at a later start if a running server holds it. The load check has to allow for a just-unpacked binary that can't run while a process forked by another thread still holds the file open from when it was written.
+macOS bundles a source build; the port downloads the pinned prebuilt release of ggml-org/llama.cpp once, verifies it and unpacks it into `<root>/runtimes/llama-cpp/<build>-<asset tag>/`. On Windows the bundled Visual C++ runtime is copied beside the server (Microsoft's app-local deployment), which Windows loads before any copy in System32, so the server needs no Visual C++ Redistributable and never runs against an older one; a copy that differs after an update is replaced, or at a later start if a running server holds it. Server capability/device probes and staging directory replacement retry transient OS file-lock errors (`ETXTBSY` on Unix; `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION` and `ERROR_DIR_NOT_EMPTY` on Windows) so a just-unpacked binary or an antivirus scan on the 43 MB `ggml-vulkan.dll` does not fail installation.
 
-Where: `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`deploy_vc_runtime`, `check_loads`).
+Where: `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`deploy_vc_runtime`, `check_loads`, `run_server_capture`, `rename_retrying`, `remove_dir_retrying`), `LinuxWindows/crates/lokalbot-ai/src/download.rs` (`rename_retrying`).
 
 ### After an app update, the new llama.cpp build is fetched in the background
 
 An update can move to another llama.cpp build, and every feature counts the runtime as missing until it's there; someone who had set it up shouldn't have to find that out. At launch the new build is fetched in the background, retried when that fails, and what older versions installed is removed once it's there. CUDA stays an explicit download, and built-in models run on Vulkan or CPU until then.
 
-Where: `LinuxWindows/crates/lokalbot-engine/src/models.rs` (`Models::finish_runtime_update`).
+Under Automatic, transient Vulkan download, unpack, rename or device-probe failures propagate so background updates retry instead of silently installing CPU and deleting a working Vulkan build. Only a missing Vulkan loader, an unreadable `libvulkan.so.1` or a completed device probe reporting no usable hardware GPU falls back to CPU and records that choice in `backend.json`. Likewise, a non-downloading caller (`Role::Autocomplete`) that temporarily borrows an unconfirmed CPU build does not pin CPU as the session's active backend, and launch-time recovery re-triggers Vulkan installation when a current-build CPU runtime is present on Automatic without a current-build `backend.json` confirmation while a Vulkan loader is available. Runtime launch fallback from Vulkan to CPU skips non-Vulkan errors (missing model, port conflicts, missing system libraries) and writes `backend.json = cpu` only after the CPU launch actually succeeds.
+
+Where: `LinuxWindows/crates/lokalbot-engine/src/models.rs` (`Models::finish_runtime_update`), `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`Installer::resolve_without_cuda`, `Installer::needs_vulkan_recovery`, `ServerInner::start`).
 
 ### `llama-server` stderr keeps only crash lines after startup
 

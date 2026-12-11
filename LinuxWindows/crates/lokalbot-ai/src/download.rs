@@ -224,11 +224,43 @@ fn download_from(
         );
     }
     let _ = fs::remove_file(sidecar_path(&spec.dest));
-    fs::rename(&part, &spec.dest).with_context(|| format!("installing {}", spec.dest.display()))?;
+    rename_retrying(&part, &spec.dest, cancel)
+        .with_context(|| format!("installing {}", spec.dest.display()))?;
     write_sidecar(&spec.dest, &digest)?;
     let _ = fs::remove_file(&manifest);
     progress(spec.size, spec.size);
     Ok(())
+}
+
+fn rename_retrying(from: &Path, to: &Path, cancel: &AtomicBool) -> Result<()> {
+    let started = std::time::Instant::now();
+    let mut delay = Duration::from_millis(50);
+    loop {
+        crate::error::check_cancelled(cancel)?;
+        match fs::rename(from, to) {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if is_transient_rename_error(&err)
+                    && started.elapsed() < Duration::from_secs(10) =>
+            {
+                std::thread::sleep(delay);
+                delay = delay.saturating_mul(2).min(Duration::from_millis(500));
+            }
+            Err(err) => return Err(err.into()),
+        }
+    }
+}
+
+fn is_transient_rename_error(err: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(err.raw_os_error(), Some(5 | 32))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = err;
+        false
+    }
 }
 
 pub(crate) fn stashed_bytes(part: &Path, size: u64) -> u64 {

@@ -277,10 +277,12 @@ impl Models {
     }
 
     pub fn finish_runtime_update(&self) {
-        if !self.shared.runtime.has_other_builds() {
+        if !self.shared.runtime.has_other_builds() && !self.shared.runtime.update_pending() {
             return;
         }
-        self.runtime_updating.store(true, Ordering::Release);
+        if self.runtime_updating.swap(true, Ordering::AcqRel) {
+            return;
+        }
         let this = self.clone();
         let spawned = std::thread::Builder::new()
             .name("lokalbot-runtime-update".into())
