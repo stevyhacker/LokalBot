@@ -171,6 +171,12 @@ Zero-width space, soft hyphen and word joiner are invisible, usually left by a t
 
 Where: `LinuxWindows/scripts/sync-localizations.py` (`INVISIBLE`).
 
+### Every shipped desktop executable is signed on Windows and installed on Arch
+
+`lokalbot-inferd` ships beside `lokalbot` and `lokalbot-cli` in the Windows archive, the Inno Setup installer and the Linux archive. SignPath's `windows-binaries.xml` and `windows-sign.yml` stage, sign and verify all three executables against `ProductName = LokalBot` (set in each crate's `build.rs`), and the AUR `lokalbot-bin` `PKGBUILD` and `check-aur-package.sh` install, `ldd`-check and smoke-run `/usr/bin/lokalbot-inferd`.
+
+Where: `.github/workflows/windows-sign.yml`, `LinuxWindows/packaging/windows/signpath/windows-binaries.xml`, `LinuxWindows/packaging/aur/lokalbot-bin/PKGBUILD`, `LinuxWindows/scripts/ci/check-aur-package.sh`.
+
 ## Phone apps
 
 ### One tag ships every platform, and the phone apps' build number is the Mac build number
@@ -267,9 +273,27 @@ Where: `Scripts/tests/test_ci_pipeline.py` (`test_a_drift_run_without_the_key_is
 
 ### The bundle is attached to the release whatever the registry switch says
 
-A step-level condition there is how the bundle went missing from releases.
+A step-level condition there is how the bundle went missing from releases. `mcp-registry.yml` builds `LokalBot.mcpb` in a read-only `build-bundle` job (running `Scripts/release/build-mcpb.sh` with `npm ci --ignore-scripts` against the SHA-512-locked `Scripts/release/mcpb/package-lock.json` in a temp folder separate from the archive stage) and attaches it in `bundle` (`contents: write`), which runs no npm code; neither job gates building or uploading on `MCP_REGISTRY_PUBLISH`.
 
-Where: `Scripts/tests/test_ci_pipeline.py` (`test_the_bundle_is_attached_whatever_the_registry_switch_says`).
+Where: `.github/workflows/mcp-registry.yml`, `Scripts/release/build-mcpb.sh`, `Scripts/release/mcpb/package-lock.json`, `Scripts/tests/test_ci_pipeline.py` (`test_the_bundle_is_attached_whatever_the_registry_switch_says`).
+
+### Privileged release jobs verify downloaded tools by hash and trap key files before writing
+
+`release.yml` holds Developer ID, notarization and Sparkle credentials in the same job that builds the DMG and appcast, so `dmgbuild` and its transitive dependencies (`ds-store`, `mac-alias`) install from `Scripts/release/dmgbuild-requirements.txt` with `--require-hashes --only-binary=:all:`, and `Sparkle-sign + generate appcast` registers an `EXIT` trap to delete `$RUNNER_TEMP/sparkle-ed25519.key` before writing the secret. The composite actions `.github/actions/lokalbot-infer` and `.github/actions/lokalbot-sync` download a version-pinned `rustup-init` binary and verify its SHA-256 before setting executable permissions, rather than piping `sh.rustup.rs` to `sh` (which `dtolnay/rust-toolchain` also falls back to when `rustup` is absent).
+
+Where: `.github/workflows/release.yml`, `Scripts/release/dmgbuild-requirements.txt`, `.github/actions/lokalbot-infer/action.yml`, `.github/actions/lokalbot-sync/action.yml`, `Scripts/tests/test_release_signing_boundary.py`.
+
+### Workflow tokens default to read-only, checkouts drop credentials, and pull-request nightly jobs hold no issue-write scope
+
+`lint.yml`, `release.yml` and `nightly.yml` set top-level `permissions: contents: read`; write scopes live only on the jobs that publish or open issues, and checkouts that do not push set `persist-credentials: false`. Because `model-drift` and `model-pins` in `nightly.yml` also run on `pull_request`, their issue-filing steps run in separate downstream reporter jobs (`model-drift-report`, `model-pins-failed`) gated to non-PR runs with `GH_REPO` set explicitly (since they do not check out the repository).
+
+Where: `.github/workflows/lint.yml`, `.github/workflows/release.yml`, `.github/workflows/nightly.yml`, `Scripts/tests/test_release_signing_boundary.py`.
+
+### UI test relevance derives its Mac inference crates from the XCFramework build script
+
+`Scripts/ci/ui-relevance.py` parses the crate loop in `Scripts/build/build-infer-xcframework.sh` and includes `LinuxWindows/Cargo.toml`, `LinuxWindows/Cargo.lock` and `LinuxWindows/rust-toolchain.toml`, so changes to any crate or workspace file compiled into the Mac app cannot drift out of the UI gate.
+
+Where: `Scripts/ci/ui-relevance.py`, `Scripts/build/build-infer-xcframework.sh`, `Scripts/tests/test_ui_relevance.py`.
 
 ### Self-hosted Linux runners cannot reach Tailscale or private networks
 

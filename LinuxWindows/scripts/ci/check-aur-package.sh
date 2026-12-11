@@ -42,11 +42,12 @@ if [ "${1:-}" = "--in-container" ]; then
   pacman -Qlq lokalbot-bin | grep -v '/$'
   test -x /usr/bin/lokalbot
   test -x /usr/bin/lokalbot-cli
+  test -x /usr/bin/lokalbot-inferd
   test -f /usr/share/applications/com.lokalbot.LokalBot.desktop
   test -f /usr/share/icons/hicolor/512x512/apps/com.lokalbot.LokalBot.png
 
   echo "== libraries"
-  for binary in /usr/bin/lokalbot /usr/bin/lokalbot-cli; do
+  for binary in /usr/bin/lokalbot /usr/bin/lokalbot-cli /usr/bin/lokalbot-inferd; do
     ldd "$binary"
     if ldd "$binary" | grep 'not found' > /dev/null; then
       echo "$binary has a missing library" >&2
@@ -67,6 +68,7 @@ if [ "${1:-}" = "--in-container" ]; then
   echo "  lokalbot-cli $version, pkgver $pkgver"
   [ "$version" = "$pkgver" ] || { echo "lokalbot-cli reports '$version', not $pkgver" >&2; exit 1; }
   lokalbot-cli --help > /dev/null
+  lokalbot-inferd --help > /dev/null
   echo "OK"
   exit 0
 fi

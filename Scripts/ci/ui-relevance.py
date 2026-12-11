@@ -9,16 +9,33 @@ run's pending check blocks merging until it passes. Drafts cannot be merged.
 """
 import fnmatch
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+INFER_BUILD_SCRIPT = ROOT / "Scripts/build/build-infer-xcframework.sh"
+
+
+def infer_crate_patterns(script_path=INFER_BUILD_SCRIPT):
+    text = Path(script_path).read_text(encoding="utf-8")
+    match = re.search(r"for\s+crate\s+in\s+([^;\n]+);\s*do", text)
+    if not match:
+        raise RuntimeError(f"Could not find infer crate list in {script_path}")
+    crates = match.group(1).split()
+    if not crates:
+        raise RuntimeError(f"Empty infer crate list in {script_path}")
+    return [f"LinuxWindows/crates/{crate}/**" for crate in crates]
+
 
 UI_PATTERNS = [
     "LokalBot/**", "LokalBotUITests/**", "CLI/**", "project.yml", "Scripts/test/ui-tests.sh",
     "LokalBot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved",
     "Scripts/ci/**", "Scripts/build/**",
+    "LinuxWindows/Cargo.toml", "LinuxWindows/Cargo.lock", "LinuxWindows/rust-toolchain.toml",
     "LinuxWindows/crates/lokalbot-sync/**", ".github/actions/lokalbot-sync/**",
-    "LinuxWindows/crates/lokalbot-infer-proto/**", "LinuxWindows/crates/lokalbot-infer-ipc/**",
-    "LinuxWindows/crates/lokalbot-infer-ffi/**", ".github/actions/lokalbot-infer/**",
+    *infer_crate_patterns(), ".github/actions/lokalbot-infer/**",
     "LokalBotTests/Fixtures/stub-openai.ts",
     ".agents/skills/lokalbot-cli/SKILL.md",
     "LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md", "LICENSES/**",

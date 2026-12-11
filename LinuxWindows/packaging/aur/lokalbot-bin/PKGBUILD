@@ -7,7 +7,7 @@
 
 pkgname=lokalbot-bin
 _pkgname=lokalbot
-pkgver=0.11.0
+pkgver=0.15.2
 pkgrel=1
 pkgdesc='Personal context engine: meeting notes, screen recall and dictation with on-device AI (alpha)'
 arch=('x86_64')
@@ -43,11 +43,11 @@ conflicts=("$_pkgname")
 # The release binaries are already stripped.
 options=('!strip' '!debug')
 source_x86_64=("https://github.com/stevyhacker/LokalBot/releases/download/v$pkgver/LokalBot-$pkgver-linux-$CARCH.tar.gz")
-sha256sums_x86_64=('1010199e8597ebe53bec3023b477a722ecfca803de8ab4920dff13b7e5ada09b')
+sha256sums_x86_64=('3da38f9d799f1a3e1b95faa5c7eab00b6d0c223d2ca340b61deeac8cfa3db821')
 
 package() {
   cd "LokalBot-$pkgver-linux-$CARCH"
-  install -Dm755 lokalbot lokalbot-cli -t "$pkgdir/usr/bin/"
+  install -Dm755 lokalbot lokalbot-cli lokalbot-inferd -t "$pkgdir/usr/bin/"
   install -Dm644 com.lokalbot.LokalBot.desktop -t "$pkgdir/usr/share/applications/"
   # Lists LokalBot as an input source on GNOME. Archives after 0.12.0 have it.
   if [ -f com.lokalbot.LokalBot.xml ]; then
