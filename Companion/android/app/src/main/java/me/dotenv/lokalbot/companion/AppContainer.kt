@@ -3,7 +3,13 @@ package me.dotenv.lokalbot.companion
 import android.app.Application
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import java.io.File
+import java.security.GeneralSecurityException
+import java.security.ProviderException
+import java.time.Instant
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -24,6 +30,8 @@ import me.dotenv.lokalbot.companion.data.RecordingState
 import me.dotenv.lokalbot.companion.data.RustRepository
 import me.dotenv.lokalbot.companion.data.UnpairedRecordingsStore
 import me.dotenv.lokalbot.companion.data.UploadOutcome
+import me.dotenv.lokalbot.companion.pairing.PairingLink
+import me.dotenv.lokalbot.companion.pairing.PairingLinkResult
 import me.dotenv.lokalbot.companion.pairing.PairingPayload
 import me.dotenv.lokalbot.companion.recording.MediaRecorderCapture
 import me.dotenv.lokalbot.companion.recording.MeetingRecorder
@@ -37,6 +45,7 @@ import me.dotenv.lokalbot.sync.RecordingInfo
 import me.dotenv.lokalbot.sync.SyncClient
 import me.dotenv.lokalbot.sync.SyncException
 import me.dotenv.lokalbot.sync.generateStaticKey
+import me.dotenv.lokalbot.sync.parsePairingPayload
 
 sealed interface PairOutcome {
     data class Paired(val macName: String) : PairOutcome
@@ -88,7 +97,7 @@ class AppContainer(private val app: Application) {
             return
         }
         withContext(Dispatchers.IO) {
-            runCatching { openClient(deviceName()) }.getOrNull()?.let { client ->
+            runCatching { openEphemeralClient(deviceName()) }.getOrNull()?.let { client ->
                 runCatching { client.discardRecording(id) }
                 val remaining = unsentRecordings(client)
                 client.close()
@@ -96,7 +105,10 @@ class AppContainer(private val app: Application) {
                     _revokedRecordings.value = _revokedRecordings.value.filterNot { it.id == id }
                 } else {
                     _revokedRecordings.value = remaining
-                    if (remaining.isEmpty()) eraseFiles()
+                    if (remaining.isEmpty()) {
+                        eraseStorageFiles()
+                        eraseIdentity()
+                    }
                 }
             }
         }
@@ -105,7 +117,8 @@ class AppContainer(private val app: Application) {
     suspend fun discardHeldRecordings() {
         withContext(Dispatchers.IO) {
             unpairedRecordings.clearAll()
-            eraseFiles()
+            eraseStorageFiles()
+            eraseIdentity()
         }
         _revokedRecordings.value = emptyList()
     }
@@ -121,7 +134,7 @@ class AppContainer(private val app: Application) {
             }
             if (mode != LibraryMode.Paired && databaseFile.exists()) {
                 _revokedRecordings.value = withContext(Dispatchers.IO) {
-                    runCatching { openClient(deviceName()) }.getOrNull()?.let { client ->
+                    runCatching { openEphemeralClient(deviceName()) }.getOrNull()?.let { client ->
                         unsentRecordings(client).also { client.close() }
                     }.orEmpty()
                 }
@@ -144,14 +157,39 @@ class AppContainer(private val app: Application) {
 
     suspend fun deviceName(): String = preferences.deviceName() ?: defaultDeviceName()
 
+    fun parsePairingLink(text: String, now: Instant = Instant.now()): PairingLinkResult {
+        val link = PairingLink.extractLink(text) ?: return PairingLinkResult.NotALink
+        return try {
+            val info = parsePairingPayload(link)
+            val expiresAt = runCatching { Instant.parse(info.expiresAt) }.getOrNull() ?: return PairingLinkResult.NotALink
+            val payload = PairingPayload(
+                v = 1,
+                macName = info.macName,
+                macKey = info.macKeyB64,
+                addrs = info.addresses,
+                port = info.port.toInt(),
+                pid = "",
+                psk = "",
+                exp = expiresAt.epochSecond,
+            )
+            if (payload.isExpired(now)) PairingLinkResult.Expired else PairingLinkResult.Valid(payload, link)
+        } catch (_: SyncException) {
+            when (val fallback = PairingLink.parse(text, now)) {
+                is PairingLinkResult.Valid -> PairingLinkResult.NotALink
+                else -> fallback
+            }
+        }
+    }
+
     suspend fun pair(link: String, payload: PairingPayload, deviceName: String): PairOutcome = withContext(Dispatchers.IO) {
         _removedByMac.value = false
         if (recorder.isActive) return@withContext PairOutcome.Failed(app.getString(R.string.pair_failed_recording))
         val name = deviceName.trim().ifEmpty { defaultDeviceName() }
         preferences.setDeviceName(name)
         val client = try {
-            openClient(name)
+            openClientOrRecoverKey(name)
         } catch (e: Throwable) {
+            if (e is CancellationException) throw e
             return@withContext PairOutcome.Failed(app.getString(R.string.pair_failed_core, e.message.orEmpty()))
         }
         try {
@@ -189,7 +227,12 @@ class AppContainer(private val app: Application) {
                 runCatching { current.unpairAndClose() }
                 unpairedRecordings.clearAll()
             }
-            if (wasPaired || _revokedRecordings.value.isEmpty()) eraseFiles()
+            if (wasPaired) {
+                eraseIdentity()
+                eraseStorageFiles()
+            } else if (_revokedRecordings.value.isEmpty()) {
+                eraseStorageFiles()
+            }
         }
         if (wasPaired) _revokedRecordings.value = emptyList()
         SyncWorker.cancel(app)
@@ -224,11 +267,30 @@ class AppContainer(private val app: Application) {
     }
 
     private suspend fun openPaired(): CompanionRepository? = withContext(Dispatchers.IO) {
-        val client = runCatching { openClient(deviceName()) }.getOrNull() ?: return@withContext null
+        val name = deviceName()
+        val client = try {
+            openClient(name)
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            if (isKeyVaultCorruption(e)) {
+                Log.w(TAG, "device key unreadable, resetting pairing: ${e::class.simpleName}: ${e.message}")
+                recoverFromUnreadableKey(name)
+            } else {
+                Log.w(TAG, "could not open paired store: ${e::class.simpleName}: ${e.message}")
+            }
+            return@withContext null
+        }
         if (client.pairedMac() == null) {
-            _revokedRecordings.value = unsentRecordings(client).orEmpty()
+            val held = unsentRecordings(client)
             client.close()
-            preferences.setMode(LibraryMode.None)
+            _revokedRecordings.value = held.orEmpty()
+            eraseAfterRevocation(
+                hasHeldRecordings = held == null || held.isNotEmpty(),
+                keyVault = keyVault,
+                preferences = preferences,
+                databaseFile = databaseFile,
+                recordingsDir = recordingsDir,
+            )
             return@withContext null
         }
         val library = paired(client)
@@ -261,18 +323,40 @@ class AppContainer(private val app: Application) {
         recorder.abort()
         _repository.value = null
         withContext(Dispatchers.IO) {
-            library.heldAfterRevocation()
+            val held = library.unsentRecordings()
             library.close()
-            val held = runCatching { openClient(deviceName()) }.getOrNull()?.let { client ->
-                unsentRecordings(client).also { client.close() }
-            }
             _revokedRecordings.value = held.orEmpty()
-            if (held != null && held.isEmpty()) eraseFiles()
+            eraseAfterRevocation(
+                hasHeldRecordings = held == null || held.isNotEmpty(),
+                keyVault = keyVault,
+                preferences = preferences,
+                databaseFile = databaseFile,
+                recordingsDir = recordingsDir,
+            )
         }
         SyncWorker.cancel(app)
         UploadWorker.cancel(app)
-        preferences.setMode(LibraryMode.None)
         _removedByMac.value = true
+    }
+
+    private suspend fun recoverFromUnreadableKey(deviceName: String) {
+        val held = if (databaseFile.exists()) {
+            runCatching { openEphemeralClient(deviceName) }.getOrNull()?.let { ephemeral ->
+                unsentRecordings(ephemeral).also { ephemeral.close() }
+            }
+        } else {
+            emptyList()
+        }
+        _revokedRecordings.value = held.orEmpty()
+        eraseAfterRevocation(
+            hasHeldRecordings = held == null || held.isNotEmpty(),
+            keyVault = keyVault,
+            preferences = preferences,
+            databaseFile = databaseFile,
+            recordingsDir = recordingsDir,
+        )
+        SyncWorker.cancel(app)
+        UploadWorker.cancel(app)
     }
 
     private fun unsentRecordings(client: SyncClient): List<DeviceRecording>? {
@@ -296,10 +380,22 @@ class AppContainer(private val app: Application) {
         filePath = info.filePath,
     )
 
-    private fun eraseFiles() {
-        listOf("", "-wal", "-shm").forEach { File(databaseFile.path + it).delete() }
-        recordingsDir.deleteRecursively()
+    private suspend fun eraseIdentity() {
         keyVault.erase()
+        preferences.resetDeviceId()
+    }
+
+    private fun eraseStorageFiles() {
+        eraseDatabaseAndRecordings(databaseFile, recordingsDir)
+    }
+
+    private suspend fun openClientOrRecoverKey(deviceName: String): SyncClient = try {
+        openClient(deviceName)
+    } catch (e: Throwable) {
+        if (e is CancellationException || !isKeyVaultCorruption(e)) throw e
+        Log.w(TAG, "resetting unreadable device key before pairing: ${e::class.simpleName}: ${e.message}")
+        eraseIdentity()
+        openClient(deviceName)
     }
 
     private suspend fun openClient(deviceName: String): SyncClient = SyncClient(
@@ -309,6 +405,16 @@ class AppContainer(private val app: Application) {
             deviceName = deviceName,
             platform = "android",
             staticPrivateKey = keyVault.loadOrCreate { generateStaticKey().privateKey },
+        ),
+    )
+
+    private fun openEphemeralClient(deviceName: String): SyncClient = SyncClient(
+        ClientConfig(
+            dbPath = databaseFile.absolutePath,
+            deviceId = UUID.randomUUID().toString(),
+            deviceName = deviceName,
+            platform = "android",
+            staticPrivateKey = generateStaticKey().privateKey,
         ),
     )
 
@@ -332,5 +438,29 @@ class AppContainer(private val app: Application) {
 
     companion object {
         const val SAMPLE_ASSET = "sample-library.json"
+        private const val TAG = "LokalBot"
+
+        internal fun isKeyVaultCorruption(error: Throwable): Boolean =
+            error is GeneralSecurityException || error is ProviderException || error is IllegalArgumentException
+
+        internal fun eraseDatabaseAndRecordings(databaseFile: File, recordingsDir: File) {
+            listOf("", "-wal", "-shm").forEach { File(databaseFile.path + it).delete() }
+            recordingsDir.deleteRecursively()
+        }
+
+        internal suspend fun eraseAfterRevocation(
+            hasHeldRecordings: Boolean,
+            keyVault: DeviceKeyVault,
+            preferences: AppPreferences,
+            databaseFile: File,
+            recordingsDir: File,
+        ) {
+            keyVault.erase()
+            preferences.resetDeviceId()
+            if (!hasHeldRecordings) {
+                eraseDatabaseAndRecordings(databaseFile, recordingsDir)
+            }
+            preferences.setMode(LibraryMode.None)
+        }
     }
 }

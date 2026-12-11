@@ -14,9 +14,14 @@ import me.dotenv.lokalbot.companion.data.model.RecordJson
 import me.dotenv.lokalbot.companion.data.model.RecordKind
 
 object TestLibrary {
-    val json: String by lazy {
-        val path = System.getProperty("lokalbot.sampleLibrary") ?: "../../protocol/fixtures/sample-library.json"
-        File(path).readText()
+    val sampleFile: File by lazy {
+        File(System.getProperty("lokalbot.sampleLibrary") ?: "../../protocol/fixtures/sample-library.json")
+    }
+
+    val json: String by lazy { sampleFile.readText() }
+
+    val schemaEdgeCasesJson: String by lazy {
+        File(sampleFile.parentFile, "schema-edge-cases.json").readText()
     }
 
     private val envelopes: List<RecordEnvelope> by lazy {

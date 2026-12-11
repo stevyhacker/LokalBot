@@ -65,7 +65,13 @@ fun CompanionRoot(container: AppContainer, actions: RootActions) {
     when {
         !ready -> Box(Modifier.fillMaxSize().background(palette.window))
         pairing || actions.pairingLink != null -> {
-            val pairingViewModel = viewModel { PairingViewModel(pair = container::pair, initialDeviceName = container::deviceName) }
+            val pairingViewModel = viewModel {
+                PairingViewModel(
+                    pair = container::pair,
+                    initialDeviceName = container::deviceName,
+                    parseLink = container::parsePairingLink,
+                )
+            }
             PairingScreen(
                 viewModel = pairingViewModel,
                 initialLink = actions.pairingLink,

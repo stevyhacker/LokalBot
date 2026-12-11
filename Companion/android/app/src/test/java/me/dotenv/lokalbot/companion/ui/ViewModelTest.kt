@@ -119,7 +119,12 @@ class ViewModelTest {
 
     @Test
     fun `an action shows that the computer didn't make a change`() {
-        val note = SyncNote("This action changed on your computer. Open the meeting to update it.")
+        val note = SyncNote(
+            status = "unmatched",
+            requestedStatus = ActionStatus.Done,
+            at = "2026-10-31T07:12:30.000Z",
+            message = "This action changed on your computer. Open the meeting to update it.",
+        )
         val refused = object : CompanionRepository by repository {
             override suspend fun meeting(id: String): Meeting? = repository.meeting(id)?.let { meeting ->
                 meeting.copy(actions = meeting.actions.map { if (it.id == "act-1f2e3d4c") it.copy(syncNote = note) else it })

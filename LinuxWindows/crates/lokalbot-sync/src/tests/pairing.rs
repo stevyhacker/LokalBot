@@ -209,3 +209,51 @@ fn pairing_replaces_sample_data() {
         Err(SyncError::InvalidInput(_))
     ));
 }
+
+#[test]
+fn pairing_rejects_public_addresses_when_parsing_and_pairing() {
+    let host = Host::new();
+    let base = host.offer();
+    let phone = Phone::new();
+    for addrs in [
+        vec!["8.8.8.8"],
+        vec!["127.0.0.1", "8.8.8.8"],
+        vec!["2001:4860:4860::8888"],
+        vec!["::ffff:8.8.8.8"],
+        vec!["134744072"],
+        vec!["attacker.example.com"],
+        vec!["evil.ts.net.attacker.com"],
+    ] {
+        let payload = tampered(&base, "addrs", serde_json::json!(addrs));
+        assert!(
+            matches!(
+                parse_pairing_payload(payload.clone()),
+                Err(SyncError::InvalidInput(_))
+            ),
+            "{addrs:?}"
+        );
+        assert!(
+            matches!(phone.client.pair(payload), Err(SyncError::InvalidInput(_))),
+            "{addrs:?}"
+        );
+    }
+    assert!(host.server.paired_devices().unwrap().is_empty());
+}
+
+#[test]
+fn sync_skips_public_extra_addresses_without_waiting_on_them() {
+    let host = Host::new();
+    let phone = Phone::new();
+    phone.client.pair(host.offer()).unwrap();
+    let started = std::time::Instant::now();
+    let report = phone
+        .client
+        .sync(vec![
+            "8.8.8.8:17890".into(),
+            "203.0.113.1:17890".into(),
+            "[2001:4860:4860::8888]:17890".into(),
+        ])
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(report.address.starts_with("127.0.0.1:"));
+}

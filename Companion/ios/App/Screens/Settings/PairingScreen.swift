@@ -1,5 +1,6 @@
 import AVFoundation
 import LokalBotCompanionKit
+@preconcurrency import LokalBotSync
 import SwiftUI
 
 struct PairingScreen: View {
@@ -197,12 +198,21 @@ struct PairingScreen: View {
     }
 
     private static func step(reading text: String) -> Step {
+        guard let link = PairingPayload.link(in: text) else {
+            return .failed(PairingPayload.ParseError.notAPairingLink.localizedDescription)
+        }
         do {
-            let payload = try PairingPayload.parse(text)
+            let info = try parsePairingPayload(payload: link)
+            guard let expiresAt = CompanionJSON.parseInstant(info.expiresAt) else {
+                return .failed(PairingPayload.ParseError.unreadable.localizedDescription)
+            }
+            let payload = PairingPayload(
+                version: 1, macName: info.macName, macKey: info.macKeyB64,
+                addresses: info.addresses, port: info.port, expiresAt: expiresAt)
             if payload.isExpired() { return .failed(CompanionStoreError.pairingExpired.errorDescription ?? "") }
-            return .confirm(payload, link: PairingPayload.link(in: text) ?? text)
+            return .confirm(payload, link: link)
         } catch {
-            return .failed(error.localizedDescription)
+            return .failed(RustStore.storeError(error).localizedDescription)
         }
     }
 

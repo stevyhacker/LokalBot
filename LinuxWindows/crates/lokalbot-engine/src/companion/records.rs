@@ -341,7 +341,7 @@ pub struct AskRequest {
     pub scope: Option<AskRequestScope>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskCitation {
     pub index: usize,
@@ -352,7 +352,7 @@ pub struct AskCitation {
     pub label: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AskResult {
     pub request_id: String,

@@ -179,4 +179,37 @@ struct AskModelTests {
     @Test func searchTermsDropQuestionWords() {
         #expect(AskModel.searchTerms("What did we decide about the pricing tiers?") == "pricing tiers")
     }
+
+    @Test func askRevocationTransitionsSessionToUnpairedAndSetsNotice() async throws {
+        let status = SyncStatus(paired: true, lastSyncAt: SampleLibrary.referenceDate, lastAddress: "192.168.1.20:17890",
+                                cursor: 19, macName: "Sample Mac")
+        let store = try FixtureStore.sampleLibrary(configuration: .init(
+            now: { SampleLibrary.referenceDate }, pairedStatus: status, revokesOnAsk: true))
+        let session = CompanionSession(store: store)
+        await session.start()
+        #expect(session.mode == .paired)
+
+        let model = AskModel()
+        model.draft = "What did we decide about onboarding?"
+        await model.submit(session)
+
+        #expect(session.mode == .unpaired)
+        #expect(session.notice == CompanionStoreError.revoked.errorDescription)
+    }
+
+    @Test func queuedAskRevocationTransitionsSessionToUnpairedAndSetsNotice() async throws {
+        let status = SyncStatus(paired: true, lastSyncAt: SampleLibrary.referenceDate, lastAddress: "192.168.1.20:17890",
+                                cursor: 19, macName: "Sample Mac")
+        let store = try FixtureStore.sampleLibrary(configuration: .init(
+            now: { SampleLibrary.referenceDate }, pairedStatus: status, revokesOnAsk: true))
+        try await store.queueQuestion(AskRequest(conversationId: "c1", question: "Queued question?"))
+        let session = CompanionSession(store: store)
+        await session.start()
+        #expect(session.mode == .paired)
+
+        await session.syncNow()
+
+        #expect(session.mode == .unpaired)
+        #expect(session.notice == CompanionStoreError.revoked.errorDescription)
+    }
 }
