@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} tertunda",
   "{0} per suggestion used": "{0} per saran digunakan",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} bernalar sampai balasannya habis dan tidak menulis saran. Pilih model yang dapat menjawab tanpa bernalar.",
+  "{0} s": "{0} dtk",
   "{0} s after audio stops": "{0} s setelah audio berhenti",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "{0} file percakapan tersimpan tidak dapat dibuka. File tersebut dipertahankan apa adanya; coba lagi setelah memeriksa penyimpanan kredensial sistem dan akses disk Anda.",
   "{0} saved facts": "{0} fakta tersimpan",

@@ -1159,6 +1159,7 @@
   "{0} pending": "保留中 {0} 件",
   "{0} per suggestion used": "使用した候補1件あたり {0}",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} は返信の上限に達するまで推論し続け、候補を書き出しませんでした。推論せずに回答できるモデルを選んでください。",
+  "{0} s": "{0} 秒",
   "{0} s after audio stops": "音声停止後 {0} 秒後",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "保存された会話ファイル {0} 件を開けませんでした。ファイルはそのまま保持されています。システムの認証情報ストアとディスクへのアクセスを確認してから、もう一度お試しください。",
   "{0} saved facts": "保存した事実 {0} 件",

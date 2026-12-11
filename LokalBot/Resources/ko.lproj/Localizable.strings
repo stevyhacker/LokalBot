@@ -1230,6 +1230,8 @@
 "View all" = "모두 보기";
 "visible text" = "보이는 텍스트";
 "Voice" = "음성";
+"Audio confirmation before starting" = "시작 전 오디오 확인";
+"Shorter times can mistake notification sounds for meetings." = "시간이 짧으면 알림 소리가 회의로 잘못 감지될 수 있습니다.";
 "Wait before stopping" = "중지 전 대기 시간";
 "Waiting for models" = "모델 대기 중";
 "wants to change LokalBot settings." = "LokalBot 설정을 변경하려고 합니다.";

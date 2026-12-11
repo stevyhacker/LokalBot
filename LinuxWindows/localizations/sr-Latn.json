@@ -1159,6 +1159,7 @@
   "{0} pending": "Na čekanju: {0}",
   "{0} per suggestion used": "{0} po iskorišćenom predlogu",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "Model {0} je rezonovao dok mu se odgovor nije iscrpeo i nije napisao predlog. Izaberite model koji može da odgovori bez rezonovanja.",
+  "{0} s": "{0} sek",
   "{0} s after audio stops": "{0} s nakon prekida zvuka",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "Broj sačuvanih datoteka razgovora koje nisu mogle da se otvore: {0}. Datoteke su sačuvane nepromenjene; pokušajte ponovo nakon provere sistemskog skladišta akreditiva i pristupa disku.",
   "{0} saved facts": "Sačuvanih činjenica: {0}",

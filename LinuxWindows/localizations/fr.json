@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} en attente",
   "{0} per suggestion used": "{0} par suggestion utilisée",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} a raisonné jusqu’à épuiser sa réponse et n’a écrit aucune suggestion. Choisissez un modèle capable de répondre sans raisonner.",
+  "{0} s": "{0} s",
   "{0} s after audio stops": "{0} s après l'arrêt du son",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "{0} fichiers de conversation enregistrés n’ont pas pu être ouverts. Les fichiers ont été conservés tels quels ; réessayez après avoir vérifié le magasin d’identifiants de votre système et l’accès au disque.",
   "{0} saved facts": "{0} faits enregistrés",

@@ -201,6 +201,18 @@ pub const ENTRIES: &[Entry] = &[
         value: |s| lokalbot_i18n::tr(s.auto_record_mode.label()).into(),
     },
     Entry {
+        id: "settings.startConfirmationSeconds",
+        title: "Audio confirmation before starting",
+        category: Meetings,
+        aliases: "start delay detection seconds audio",
+        value: |s| {
+            let seconds = lokalbot_core::settings::normalize_start_confirmation_seconds(
+                s.start_confirmation_seconds,
+            );
+            lokalbot_i18n::format("{0} s", &[("0", seconds.to_string())])
+        },
+    },
+    Entry {
         id: "settings.stopDebounceSeconds",
         title: "Wait before stopping",
         category: Meetings,

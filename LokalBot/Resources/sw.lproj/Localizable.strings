@@ -1230,6 +1230,8 @@
 "View all" = "Tazama vyote";
 "visible text" = "maandishi yanayoonekana";
 "Voice" = "Sauti";
+"Audio confirmation before starting" = "Uthibitishaji wa sauti kabla ya kuanza";
+"Shorter times can mistake notification sounds for meetings." = "Muda mfupi unaweza kufanya sauti za arifa zitambuliwe kimakosa kama mikutano.";
 "Wait before stopping" = "Subiri kabla ya kusimamisha";
 "Waiting for models" = "Inasubiri modeli";
 "wants to change LokalBot settings." = "anataka kubadilisha mipangilio ya LokalBot.";

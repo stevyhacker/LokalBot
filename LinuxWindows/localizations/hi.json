@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} लंबित",
   "{0} per suggestion used": "प्रति सुझाव इस्तेमाल हुए {0}",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} तब तक तर्क करता रहा जब तक उसका जवाब खत्म नहीं हो गया और उसने कोई सुझाव नहीं लिखा। ऐसा मॉडल चुनें जो बिना तर्क किए जवाब दे सके।",
+  "{0} s": "{0} सेकंड",
   "{0} s after audio stops": "ऑडियो रुकने के {0} सेकंड बाद",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "सहेजी गई बातचीत की {0} फ़ाइलें खोली नहीं जा सकीं। फ़ाइलें जैसी थीं वैसी रखी गई हैं; सिस्टम के क्रेडेंशियल स्टोर और डिस्क एक्सेस की जाँच के बाद फिर कोशिश करें।",
   "{0} saved facts": "{0} सहेजे गए तथ्य",

@@ -76,7 +76,7 @@ final class MeetingDetector {
 
     nonisolated private static let expressBundleID = "ru.unlimitedtech.express.desktop"
 
-    nonisolated static let nativeAudioMinimumConfirmationDuration: TimeInterval = 12
+    nonisolated static let nativeAudioMinimumConfirmationDuration = AppSettings.defaultStartConfirmationSeconds
 
     nonisolated static let nativeAudioConfirmationGapTolerance: TimeInterval = 6
 
@@ -110,6 +110,7 @@ final class MeetingDetector {
     var onMeetingEnded: ((MeetingDetectionEnd) -> Void)?
     var onBrowserObservation: ((UUID, Bool, Date?) -> Void)?
     var onVerifiedSourceAvailable: ((MeetingDetectionContext) -> Void)?
+    var startConfirmationSeconds = MeetingDetector.nativeAudioMinimumConfirmationDuration
     var stopDebounce: TimeInterval = AppSettings.defaultStopDebounceSeconds
     nonisolated static let calendarBackedGrace: TimeInterval = 180
     nonisolated static let browserObservationGrace: TimeInterval = 120
@@ -501,7 +502,7 @@ final class MeetingDetector {
                 lastAudioSeenAt: pendingStart.lastAudioSeenAt,
                 now: now,
                 gapTolerance: Self.nativeAudioConfirmationGapTolerance,
-                minimumDuration: Self.nativeAudioMinimumConfirmationDuration) {
+                minimumDuration: startConfirmationSeconds) {
             case .stillWaiting:
                 let gapRemaining = Self.nativeAudioConfirmationGapTolerance
                     - now.timeIntervalSince(pendingStart.lastAudioSeenAt)
@@ -564,18 +565,18 @@ final class MeetingDetector {
             cancelPendingStartRecheck()
             lokalbotLog(
                 "detector waiting for sustained audio app=\(app.bundleID) "
-                    + "needs=\(Int(Self.nativeAudioMinimumConfirmationDuration))s")
+                    + "needs=\(Int(startConfirmationSeconds))s")
         }
         guard let pendingStart = startConfirmation.window else { return false }
         if MeetingMatcher.sustainedAudioConfirmed(
             firstSeenAt: pendingStart.firstSeenAt,
             now: now,
-            minimumDuration: Self.nativeAudioMinimumConfirmationDuration) {
+            minimumDuration: startConfirmationSeconds) {
             return true
         }
         let elapsed = now.timeIntervalSince(pendingStart.firstSeenAt)
         scheduleStartConfirmationRecheck(
-            after: Self.nativeAudioMinimumConfirmationDuration - elapsed,
+            after: startConfirmationSeconds - elapsed,
             generation: pendingStart.generation)
         return false
     }
@@ -606,7 +607,7 @@ final class MeetingDetector {
         }
         let gapRemaining = Self.nativeAudioConfirmationGapTolerance
             - now.timeIntervalSince(pending.lastAudioSeenAt)
-        let confirmationRemaining = Self.nativeAudioMinimumConfirmationDuration
+        let confirmationRemaining = startConfirmationSeconds
             - now.timeIntervalSince(pending.firstSeenAt)
         cancelPendingStartRecheck()
         scheduleStartConfirmationRecheck(

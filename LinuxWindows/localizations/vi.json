@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} đang chờ",
   "{0} per suggestion used": "{0} mỗi gợi ý được dùng",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} đã suy luận cho đến khi hết dung lượng phản hồi và không viết ra gợi ý nào. Hãy chọn mô hình có thể trả lời mà không cần suy luận.",
+  "{0} s": "{0} giây",
   "{0} s after audio stops": "{0} giây sau khi âm thanh dừng",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "Không thể mở {0} tệp cuộc trò chuyện đã lưu. Các tệp được giữ nguyên; hãy thử lại sau khi kiểm tra kho thông tin xác thực của hệ thống và quyền truy cập đĩa.",
   "{0} saved facts": "{0} thông tin đã lưu",

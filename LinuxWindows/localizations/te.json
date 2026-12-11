@@ -1159,6 +1159,7 @@
   "{0} pending": "{0} పెండింగ్‌లో ఉన్నాయి",
   "{0} per suggestion used": "ప్రతి సూచనకు వాడినవి {0}",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0} సమాధానం అయిపోయే వరకు తర్కించింది, ఏ సూచననూ రాయలేదు. తర్కించకుండా సమాధానం ఇవ్వగల మోడల్‌ను ఎంచుకోండి.",
+  "{0} s": "{0} సె",
   "{0} s after audio stops": "{0} సె",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "సేవ్ చేసిన సంభాషణ ఫైల్స్ {0} తెరవడం సాధ్యం కాలేదు. ఫైల్స్ యథాతథంగా ఉంచబడ్డాయి; సిస్టమ్ క్రెడెన్షియల్ స్టోర్ మరియు డిస్క్ యాక్సెస్ తనిఖీ చేసిన తర్వాత మళ్లీ ప్రయత్నించండి.",
   "{0} saved facts": "సేవ్ చేసిన {0} వాస్తవాలు",

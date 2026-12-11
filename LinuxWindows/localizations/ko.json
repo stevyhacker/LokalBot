@@ -1159,6 +1159,7 @@
   "{0} pending": "대기 중 {0}개",
   "{0} per suggestion used": "사용한 제안당 {0}",
   "{0} reasoned until its reply ran out and wrote no suggestion. Choose a model that can answer without reasoning.": "{0}이(가) 응답 한도에 도달할 때까지 추론만 하고 제안을 작성하지 않았습니다. 추론 없이 답할 수 있는 모델을 선택하세요.",
+  "{0} s": "{0}초",
   "{0} s after audio stops": "오디오 중지 후 {0} s",
   "{0} saved conversation files could not be opened. The files were preserved; retry after checking your system's credential store and disk access.": "저장된 대화 파일 {0}개를 열 수 없습니다. 파일은 그대로 보존되었습니다. 시스템 자격 증명 저장소와 디스크 접근을 확인한 후 다시 시도하세요.",
   "{0} saved facts": "저장된 사실 {0}개",
