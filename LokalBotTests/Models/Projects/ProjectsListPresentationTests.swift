@@ -25,6 +25,7 @@ final class ProjectsListPresentationTests: XCTestCase {
         case .tracked(let id): prefix = "tracked:" + id.uuidString
         case .suggestedTopic: prefix = "topic:" + name.lowercased()
         case .suggestedReview: prefix = "review:" + name.lowercased()
+        case .suggestedWork: prefix = "work:" + name.lowercased()
         }
         return ProjectProfile(
             id: prefix, name: name, kind: kind, otherNames: otherNames, meetings: meetings, myActions: [],
@@ -348,6 +349,10 @@ final class ProjectsListPresentationTests: XCTestCase {
         XCTAssertNil(ProjectNoteLink.meetingID(from: try XCTUnwrap(URL(string: "https://example.com/meeting/x"))))
         XCTAssertNil(ProjectNoteLink.meetingID(
             from: try XCTUnwrap(URL(string: ProjectNoteLink.scheme + "://meeting/not-an-id"))))
+        let dayURL = try XCTUnwrap(ProjectNoteLink.url(dayKey: "2026-11-09"))
+        XCTAssertEqual(ProjectNoteLink.dayKey(from: dayURL), "2026-11-09")
+        XCTAssertNil(ProjectNoteLink.dayKey(
+            from: try XCTUnwrap(URL(string: ProjectNoteLink.scheme + "://timeline/not-a-day"))))
     }
 
     func testToolbarSubtitleSaysActivityOrSinceWhenItIsTracked() {

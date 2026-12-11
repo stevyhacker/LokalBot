@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::spinner::Spinner;
@@ -11,7 +11,9 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, StyledText, UnderlineStyle, div, px,
 };
 use lokalbot_ai::project_status;
-use lokalbot_core::{ActionThread, ProjectKind, ProjectProfile, ProjectSummary, ReviewNote};
+use lokalbot_core::{
+    ActionThread, ProjectDigestKind, ProjectKind, ProjectProfile, ProjectSummary, ReviewNote,
+};
 use uuid::Uuid;
 
 use super::model::{self, Home};
@@ -115,6 +117,9 @@ impl ProjectsPage {
             if !project.decisions.is_empty() {
                 main.push(self.decisions(project, now, cx));
             }
+            if let Some(work) = self.recent_work(project, now, cx) {
+                main.push(work);
+            }
             if let Some(meetings) = self.meetings(project, lokalbot_i18n::tr("Meetings"), now, cx) {
                 main.push(meetings);
             }
@@ -122,6 +127,9 @@ impl ProjectsPage {
             let shown = model::list_projects(&self.projects, None);
             let home = model::suggestion_home(project, &shown);
             main.push(self.suggestion_card(project, home.as_ref(), now, cx));
+            if let Some(work) = self.recent_work(project, now, cx) {
+                main.push(work);
+            }
             if let Some(meetings) =
                 self.meetings(project, lokalbot_i18n::tr("Where it came up"), now, cx)
             {
@@ -187,7 +195,7 @@ impl ProjectsPage {
                     .text_color(lb.supporting)
                     .child(ui::text::paragraph(fill(
                         lokalbot_i18n::tr(
-                            "Meetings, actions and window titles that say “%@” will show up here. If the work goes by another name, like a codename or a client, add it.",
+                            "Meetings, actions, Timeline work, and window titles for “%@” will show up here. You can also assign sessions from Timeline or add other names.",
                         ),
                         &[&project.name],
                     ))),
@@ -382,13 +390,17 @@ impl ProjectsPage {
                     .items_center()
                     .child(Spinner::new().xsmall().color(lb.text_secondary))
                     .child(div().text_size(ty::BODY).text_color(lb.supporting).child(
-                        model::writing(evidence.meetings.len(), !evidence.review_notes.is_empty()),
+                        model::writing(
+                            evidence.meetings.len(),
+                            !evidence.review_notes.is_empty(),
+                            evidence.has_timeline_evidence(),
+                        ),
                     ))
                     .into_any_element()
             }
             None if !evidence.is_empty() => quiet(lokalbot_i18n::tr("No note yet.")),
             None => quiet(lokalbot_i18n::tr(
-                "Nothing names this project yet. A note can be written once meetings or overnight reviews mention it.",
+                "Nothing names this project yet. A note can be written once meetings, Timeline work, or overnight reviews mention it.",
             )),
         };
         SectionPanelLead::new("project-summary")
@@ -418,17 +430,31 @@ impl ProjectsPage {
                 .as_deref()
                 .and_then(|id| Uuid::parse_str(id).ok())
                 .zip(point.meeting_title.as_deref());
-            let citation = match meeting {
-                Some((_, title)) => {
+            let timeline_day = if meeting.is_none() {
+                point
+                    .day_key
+                    .as_deref()
+                    .and_then(|key| NaiveDate::parse_from_str(key, "%Y-%m-%d").ok())
+            } else {
+                None
+            };
+            let is_link = meeting.is_some() || timeline_day.is_some();
+            let citation = match (meeting, timeline_day) {
+                (Some((_, title)), _) => {
                     model::point_citation(title, point.meeting_date.as_deref(), now)
                 }
-                None => lokalbot_i18n::tr("Overnight review").to_string(),
+                (None, Some(_)) => model::timeline_point_citation(
+                    point.resolved_source_kind(),
+                    point.day_key.as_deref(),
+                    now,
+                ),
+                (None, None) => lokalbot_i18n::tr("Overnight review").to_string(),
             };
             let text = format!("{}  ", point.text.trim());
             let full = format!("{text}{citation}");
             let range = text.len()..full.len();
             let style = HighlightStyle {
-                color: Some(if meeting.is_some() {
+                color: Some(if is_link {
                     lb.accent_text
                 } else {
                     lb.text_secondary
@@ -443,12 +469,10 @@ impl ProjectsPage {
                 }),
                 ..style
             };
-            let styled = StyledText::new(full.clone()).with_highlights([(
-                range.clone(),
-                if meeting.is_some() { link_style } else { style },
-            )]);
-            let line: AnyElement = match meeting {
-                Some((id, _)) => {
+            let styled = StyledText::new(full.clone())
+                .with_highlights([(range.clone(), if is_link { link_style } else { style })]);
+            let line: AnyElement = match (meeting, timeline_day) {
+                (Some((id, _)), _) => {
                     let page = cx.entity();
                     div()
                         .w_full()
@@ -463,7 +487,22 @@ impl ProjectsPage {
                         )
                         .into_any_element()
                 }
-                None => div()
+                (None, Some(day)) => {
+                    let page = cx.entity();
+                    div()
+                        .w_full()
+                        .text_align(crate::i18n::content_alignment(&full))
+                        .child(
+                            InteractiveText::new(("project-point", index), styled).on_click(
+                                vec![range],
+                                move |_, _, cx| {
+                                    page.update(cx, |page, cx| page.open_timeline_day(day, cx))
+                                },
+                            ),
+                        )
+                        .into_any_element()
+                }
+                (None, None) => div()
                     .w_full()
                     .text_align(crate::i18n::content_alignment(&full))
                     .child(styled)
@@ -618,6 +657,116 @@ impl ProjectsPage {
             )
             .children(rows)
             .into_any_element()
+    }
+
+    fn recent_work(
+        &self,
+        project: &ProjectProfile,
+        now: DateTime<Utc>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let mut items = recent_work_items(project);
+        if items.is_empty() {
+            return None;
+        }
+        items.sort_by_key(|item| std::cmp::Reverse(item.date));
+        let lb = cx.lb().clone();
+        let total = items.len();
+        let hidden = hidden_count(total, model::VISIBLE_TIMELINE_WORK);
+        let shown = if self.shows_all_recent_work {
+            total
+        } else {
+            model::VISIBLE_TIMELINE_WORK
+        };
+        let rows: Vec<AnyElement> = items
+            .into_iter()
+            .take(shown)
+            .enumerate()
+            .map(|(index, item)| {
+                let page = cx.entity();
+                let day = NaiveDate::parse_from_str(&item.day_key, "%Y-%m-%d").ok();
+                let group: SharedString = format!("project-work-{index}").into();
+                h_flex()
+                    .id(("project-work", index))
+                    .group(group.clone())
+                    .w_full()
+                    .gap(px(10.))
+                    .items_start()
+                    .py(px(7.))
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        if let Some(day) = day {
+                            page.update(cx, |page, cx| page.open_timeline_day(day, cx));
+                        }
+                    })
+                    .child(div().flex_none().pt(px(2.)).child(ui::icon(
+                        item.icon,
+                        px(13.),
+                        lb.text_secondary,
+                    )))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .line_clamp(2)
+                                    .text_size(ty::BODY)
+                                    .text_color(lb.text)
+                                    .group_hover(group, |s| s.underline())
+                                    .child(item.title),
+                            )
+                            .when_some(item.detail.filter(|d| !d.is_empty()), |this, detail| {
+                                this.child(
+                                    div()
+                                        .line_clamp(2)
+                                        .text_size(ty::SECONDARY)
+                                        .text_color(lb.supporting)
+                                        .child(detail),
+                                )
+                            }),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .items_end()
+                            .gap(px(1.))
+                            .child(
+                                div()
+                                    .text_size(ty::SECONDARY)
+                                    .text_color(lb.supporting)
+                                    .child(short_date(item.date, now)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(ty::CAPTION)
+                                    .text_color(lb.text_tertiary)
+                                    .child(item.source),
+                            ),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let expanded = self.shows_all_recent_work;
+        Some(
+            v_flex()
+                .w_full()
+                .child(
+                    section_heading(lokalbot_i18n::tr("Timeline work"), Some(total), None, cx)
+                        .pb(px(2.)),
+                )
+                .child(profile::divided(rows, cx))
+                .when(hidden > 0, |this| {
+                    this.child(div().pt(px(6.)).child(more_link(
+                        "project-work-more",
+                        model::show_all(expanded, total),
+                        |page| page.shows_all_recent_work = !page.shows_all_recent_work,
+                        cx,
+                    )))
+                })
+                .into_any_element(),
+        )
     }
 
     fn meetings(
@@ -1013,11 +1162,174 @@ impl ProjectsPage {
             )
             .into_any_element()
         };
+        let rules: Vec<AnyElement> = project
+            .rules
+            .iter()
+            .enumerate()
+            .map(|(index, rule)| {
+                let page = cx.entity();
+                let rule_id = rule.id;
+                let text = match rule.app.as_deref() {
+                    Some(app) if !app.is_empty() => format!("{app}: {}", rule.value),
+                    _ => rule.value.clone(),
+                };
+                h_flex()
+                    .w_full()
+                    .gap(px(6.))
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ty::SECONDARY)
+                            .text_color(lb.text_secondary)
+                            .child(text),
+                    )
+                    .child(
+                        div()
+                            .id(("project-remove-rule", index))
+                            .flex_none()
+                            .cursor_pointer()
+                            .child(ui::icon(Ico::Close, px(11.), lb.text_tertiary))
+                            .on_click(move |_, _, cx| {
+                                page.update(cx, |page, cx| page.remove_rule(rule_id, cx))
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
         side_block(lokalbot_i18n::tr("Names"), None, cx)
             .child(h_flex().w_full().flex_wrap().gap(px(6.)).children(chips))
+            .when(!rules.is_empty(), |this| {
+                this.child(
+                    v_flex()
+                        .w_full()
+                        .gap(px(4.))
+                        .pt(px(6.))
+                        .child(
+                            div()
+                                .text_size(ty::CAPTION)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(lb.text_secondary)
+                                .child(lokalbot_i18n::tr("Timeline rules")),
+                        )
+                        .children(rules),
+                )
+            })
             .child(div().pt(px(2.)).child(edit))
             .into_any_element()
     }
+}
+
+struct RecentWorkItem {
+    day_key: String,
+    date: DateTime<Utc>,
+    icon: Ico,
+    source: String,
+    title: String,
+    detail: Option<String>,
+}
+
+fn recent_work_items(project: &ProjectProfile) -> Vec<RecentWorkItem> {
+    let mut items = Vec::new();
+    for work in &project.agent_work {
+        let mut details = Vec::new();
+        if let Some(branch) = work.branch.as_deref().filter(|b| !b.is_empty()) {
+            details.push(branch.to_string());
+        }
+        if work.commits > 0 {
+            details.push(if work.commits == 1 {
+                "1 commit".into()
+            } else {
+                format!("{} commits", work.commits)
+            });
+        }
+        if !work.opened_pull_requests.is_empty() {
+            details.push(if work.opened_pull_requests.len() == 1 {
+                "1 PR opened".into()
+            } else {
+                format!("{} PRs opened", work.opened_pull_requests.len())
+            });
+        }
+        if work.merged_pull_requests > 0 {
+            details.push(format!("{} merged", work.merged_pull_requests));
+        }
+        if details.is_empty()
+            && let Some(prompt) = work.prompts.first()
+        {
+            details.push(prompt.clone());
+        }
+        items.push(RecentWorkItem {
+            day_key: work.day_key.clone(),
+            date: work.date,
+            icon: Ico::Terminal,
+            source: work.agent.clone(),
+            title: work.title.clone(),
+            detail: (!details.is_empty()).then(|| details.join(" · ")),
+        });
+    }
+    for entry in &project.digest_entries {
+        let icon = match entry.kind {
+            ProjectDigestKind::FocusBlock | ProjectDigestKind::Highlight => Ico::FileText,
+            ProjectDigestKind::Decision => Ico::Check,
+            ProjectDigestKind::Blocker => Ico::TriangleAlert,
+            ProjectDigestKind::FollowUp => Ico::CornerDownRight,
+        };
+        items.push(RecentWorkItem {
+            day_key: entry.day_key.clone(),
+            date: entry.date,
+            icon,
+            source: lokalbot_i18n::tr("Day digest").to_string(),
+            title: entry.title.clone().unwrap_or_else(|| entry.text.clone()),
+            detail: entry.title.as_ref().map(|_| entry.text.clone()),
+        });
+    }
+    for session in &project.work_sessions {
+        let duration = model::duration(session.duration);
+        let apps = session.apps.join(", ");
+        let detail = if apps.is_empty() {
+            duration
+        } else {
+            format!("{apps} · {duration}")
+        };
+        items.push(RecentWorkItem {
+            day_key: session.day_key.clone(),
+            date: session.start,
+            icon: Ico::Clock,
+            source: lokalbot_i18n::tr(if session.is_assigned {
+                "Assigned session"
+            } else {
+                "Timeline"
+            })
+            .to_string(),
+            title: session.title.clone(),
+            detail: Some(detail),
+        });
+    }
+    for moment in &project.screen_moments {
+        if !moment.is_saved && moment.excerpt.is_empty() {
+            continue;
+        }
+        items.push(RecentWorkItem {
+            day_key: moment.day_key.clone(),
+            date: moment.timestamp,
+            icon: if moment.is_saved {
+                Ico::Bookmark
+            } else {
+                Ico::Image
+            },
+            source: lokalbot_i18n::tr(if moment.is_saved {
+                "Saved moment"
+            } else {
+                "Screen context"
+            })
+            .to_string(),
+            title: moment.excerpt.clone(),
+            detail: (!moment.app.is_empty()).then(|| moment.app.clone()),
+        });
+    }
+    items
 }
 
 fn review_note(index: usize, note: &ReviewNote, now: DateTime<Utc>, cx: &App) -> AnyElement {

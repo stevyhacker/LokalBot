@@ -177,7 +177,7 @@ struct ProjectsWorkspaceView: View {
     private func askButton(_ project: ProjectProfile) -> some View {
         Button {
             app.openAsk(query: "What is the latest on \(project.name)?",
-                        meetingIDs: project.meetings.isEmpty ? nil : project.meetingIDs)
+                        meetingIDs: (project.meetings.isEmpty || project.hasTimelineWork) ? nil : project.meetingIDs)
         } label: {
             Label("Ask about \(project.name)", systemImage: "magnifyingglass")
         }

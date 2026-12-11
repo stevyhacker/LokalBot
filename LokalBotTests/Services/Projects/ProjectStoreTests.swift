@@ -96,4 +96,199 @@ final class ProjectStoreTests: XCTestCase {
         XCTAssertFalse(store.shouldWriteAutomatically(profile), "A failed automatic write is not retried on every visit")
         XCTAssertTrue(store.shouldWriteAutomatically(project(id, line: "Larkspur is paused.")))
     }
+
+    func testAssignmentsRulesMergeAndDayWithdrawalPersist() async throws {
+        let store = ProjectStore(directory: directory)
+        let atlas = try XCTUnwrap(store.track(name: "Atlas"))
+        let legacy = try XCTUnwrap(store.track(name: "Legacy"))
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        let end = start.addingTimeInterval(1_800)
+
+        store.assignWork(dayKey: "2026-05-27", start: start, end: end, to: legacy)
+        store.addRule(kind: .agentProject, value: "legacy-repo", to: legacy)
+        store.merge(legacy, into: atlas)
+
+        let reloaded = ProjectStore(directory: directory)
+        XCTAssertEqual(reloaded.curation.assignments.first?.projectID, atlas)
+        XCTAssertEqual(reloaded.curation.rules.first?.projectID, atlas)
+
+        var timelineProfile = ProjectProfile(
+            id: "tracked:" + atlas.uuidString, name: "Atlas", kind: .tracked(atlas), otherNames: [],
+            meetings: [], myActions: [], othersActions: [], olderOthersActions: [], decisions: [], reviewNotes: [],
+            days: [], windows: [], people: [], lastActive: nil)
+        timelineProfile.workSessions = [
+            .init(id: "t1", dayKey: "2026-05-27", start: start, end: end, duration: 1_800,
+                  title: "Atlas design", apps: ["Figma"], isAssigned: true),
+        ]
+        await reloaded.writeSummary(for: timelineProfile, automatic: false, location: "this Mac") { NoteEngine() }
+        XCTAssertEqual(reloaded.summaries[atlas]?.sourceDayKeys, ["2026-05-27"])
+
+        reloaded.withdrawSummaries(citingDays: ["2026-05-27"])
+        XCTAssertNil(reloaded.summaries[atlas])
+
+        if let ruleID = reloaded.curation.rules.first?.id {
+            reloaded.removeRule(ruleID)
+        }
+        reloaded.clearWorkAssignment(dayKey: "2026-05-27", start: start, end: end)
+        XCTAssertTrue(reloaded.curation.rules.isEmpty)
+        XCTAssertTrue(reloaded.curation.assignments.isEmpty)
+    }
+
+    func testAssignAndClearWorkSplitOverlappingAssignments() throws {
+        let store = ProjectStore(directory: directory)
+        let atlas = try XCTUnwrap(store.track(name: "Atlas"))
+        let beta = try XCTUnwrap(store.track(name: "Beta"))
+        let base = Date(timeIntervalSince1970: 1_780_000_000)
+        let at: (Int) -> Date = { base.addingTimeInterval(TimeInterval($0 * 60)) }
+
+        store.assignWork(dayKey: "2026-05-27", start: at(0), end: at(90), to: nil)
+        store.assignWork(dayKey: "2026-05-27", start: at(0), end: at(45), to: atlas)
+        let afterSplit = store.curation.assignments.sorted { $0.start < $1.start }
+        XCTAssertEqual(afterSplit.count, 2)
+        XCTAssertEqual(afterSplit[0].projectID, atlas)
+        XCTAssertEqual(afterSplit[0].start, at(0))
+        XCTAssertEqual(afterSplit[0].end, at(45))
+        XCTAssertNil(afterSplit[1].projectID)
+        XCTAssertEqual(afterSplit[1].start, at(45))
+        XCTAssertEqual(afterSplit[1].end, at(90))
+
+        store.assignWork(dayKey: "2026-05-27", start: at(15), end: at(30), to: beta)
+        let afterMiddle = store.curation.assignments.sorted { $0.start < $1.start }
+        XCTAssertEqual(afterMiddle.map(\.projectID), [atlas, beta, atlas, nil])
+        XCTAssertEqual(afterMiddle.map(\.start), [at(0), at(15), at(30), at(45)])
+        XCTAssertEqual(afterMiddle.map(\.end), [at(15), at(30), at(45), at(90)])
+
+        store.clearWorkAssignment(dayKey: "2026-05-27", start: at(45), end: at(60))
+        let afterPartialClear = store.curation.assignments.sorted { $0.start < $1.start }
+        XCTAssertEqual(afterPartialClear.count, 4)
+        XCTAssertNil(afterPartialClear[3].projectID)
+        XCTAssertEqual(afterPartialClear[3].start, at(60))
+        XCTAssertEqual(afterPartialClear[3].end, at(90))
+    }
+
+    func testInFlightSummaryIsDiscardedAfterWithdrawal() async throws {
+        let store = ProjectStore(directory: directory)
+        let id = try XCTUnwrap(store.track(name: "Atlas"))
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        var profile = ProjectProfile(
+            id: "tracked:" + id.uuidString, name: "Atlas", kind: .tracked(id), otherNames: [],
+            meetings: [], myActions: [], othersActions: [], olderOthersActions: [], decisions: [], reviewNotes: [],
+            days: [], windows: [], people: [], lastActive: nil)
+        profile.workSessions = [
+            .init(id: "t1", dayKey: "2026-05-27", start: start, end: start.addingTimeInterval(1_800),
+                  duration: 1_800, title: "Atlas design", apps: ["Figma"], isAssigned: true),
+        ]
+
+        actor Gate {
+            private var startedContinuation: CheckedContinuation<Void, Never>?
+            private var releaseContinuation: CheckedContinuation<Void, Never>?
+            private var isStarted = false
+            private var isReleased = false
+
+            func markStartedAndWait() async {
+                isStarted = true
+                startedContinuation?.resume()
+                startedContinuation = nil
+                if isReleased { return }
+                await withCheckedContinuation { releaseContinuation = $0 }
+            }
+
+            func waitUntilStarted() async {
+                if isStarted { return }
+                await withCheckedContinuation { startedContinuation = $0 }
+            }
+
+            func release() {
+                isReleased = true
+                releaseContinuation?.resume()
+                releaseContinuation = nil
+            }
+        }
+
+        struct GatedEngine: TextEngine {
+            let gate: Gate
+            var displayName: String { "Gated" }
+            func generate(system: String, prompt: String, context: [String]) async throws -> String {
+                await gate.markStartedAndWait()
+                return #"{"overview": "Stale summary.", "points": [{"text": "Worked on Atlas.", "source": "T1"}], "open_questions": []}"#
+            }
+        }
+
+        let gate = Gate()
+        let task = try XCTUnwrap(store.startWritingSummary(for: profile, automatic: true, location: "this Mac") {
+            GatedEngine(gate: gate)
+        })
+        await gate.waitUntilStarted()
+        try store.withdrawSummariesOrThrow(citingDays: ["2026-05-27"])
+        await gate.release()
+        await task.value
+
+        XCTAssertNil(store.summaries[id])
+        XCTAssertNil(ProjectStore(directory: directory).summaries[id])
+        XCTAssertTrue(store.shouldWriteAutomatically(profile))
+
+        await store.writeSummary(for: profile, automatic: false, location: "this Mac") { NoteEngine() }
+        XCTAssertNotNil(store.summaries[id])
+    }
+
+    func testWithdrawalPropagatesNonEnoentRemovalFailure() async throws {
+        let store = ProjectStore(directory: directory)
+        let id = try XCTUnwrap(store.track(name: "Atlas"))
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        var profile = ProjectProfile(
+            id: "tracked:" + id.uuidString, name: "Atlas", kind: .tracked(id), otherNames: [],
+            meetings: [], myActions: [], othersActions: [], olderOthersActions: [], decisions: [], reviewNotes: [],
+            days: [], windows: [], people: [], lastActive: nil)
+        profile.workSessions = [
+            .init(id: "t1", dayKey: "2026-05-27", start: start, end: start.addingTimeInterval(1_800),
+                  duration: 1_800, title: "Atlas design", apps: ["Figma"], isAssigned: true),
+        ]
+        await store.writeSummary(for: profile, automatic: false, location: "this Mac") { NoteEngine() }
+        XCTAssertNotNil(store.summaries[id])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        }
+
+        XCTAssertThrowsError(try store.withdrawSummariesOrThrow(citingDays: ["2026-05-27"]))
+        XCTAssertNotNil(store.lastError)
+        XCTAssertNotNil(store.summaries[id])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        try store.withdrawSummariesOrThrow(citingDays: ["2026-05-27"])
+        XCTAssertNil(store.lastError)
+        XCTAssertNil(store.summaries[id])
+        XCTAssertNil(ProjectStore(directory: directory).summaries[id])
+    }
+
+    func testStaleProfileFromBeforeWithdrawalIsNotWrittenUntilRefreshed() async throws {
+        let store = ProjectStore(directory: directory)
+        let id = try XCTUnwrap(store.track(name: "Atlas"))
+        let start = Date(timeIntervalSince1970: 1_780_000_000)
+        var staleProfile = ProjectProfile(
+            id: "tracked:" + id.uuidString, name: "Atlas", kind: .tracked(id), otherNames: [],
+            meetings: [], myActions: [], othersActions: [], olderOthersActions: [], decisions: [], reviewNotes: [],
+            days: [], windows: [], people: [], lastActive: nil)
+        staleProfile.workSessions = [
+            .init(id: "t1", dayKey: "2026-05-27", start: start, end: start.addingTimeInterval(1_800),
+                  duration: 1_800, title: "Atlas design", apps: ["Figma"], isAssigned: true),
+        ]
+        staleProfile.evidenceEpoch = store.currentEvidenceEpoch
+
+        try store.withdrawSummariesOrThrow(citingDays: ["2026-05-27"])
+
+        XCTAssertFalse(store.shouldWriteAutomatically(staleProfile))
+        let rejected = store.startWritingSummary(for: staleProfile, automatic: false, location: "this Mac") {
+            NoteEngine()
+        }
+        XCTAssertNil(rejected)
+        XCTAssertNil(store.summaries[id])
+
+        var refreshedProfile = staleProfile
+        refreshedProfile.evidenceEpoch = store.currentEvidenceEpoch
+        XCTAssertTrue(store.shouldWriteAutomatically(refreshedProfile))
+        await store.writeSummary(for: refreshedProfile, automatic: true, location: "this Mac") { NoteEngine() }
+        XCTAssertNotNil(store.summaries[id])
+    }
 }

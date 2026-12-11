@@ -479,6 +479,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var timeThisWeekSeconds: Double
     public var people: [PersonRef]
     public var meetingIds: [String]
+    public var recentWork: [RecentWork]
 
     public struct YourAction: Codable, Sendable, Hashable {
         public var meetingId: String
@@ -512,9 +513,25 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         }
     }
 
+    public struct RecentWork: Codable, Sendable, Hashable {
+        public var day: String
+        public var kind: String
+        public var title: String
+        public var detail: String?
+        public var seconds: Double?
+
+        public init(day: String, kind: String, title: String, detail: String? = nil, seconds: Double? = nil) {
+            self.day = day
+            self.kind = kind
+            self.title = title
+            self.detail = detail
+            self.seconds = seconds
+        }
+    }
+
     public init(id: String, name: String, whereItStands: String? = nil, yourActions: [YourAction] = [],
                 waitingOnOthers: [WaitingOn] = [], decisions: [LinkedText] = [], timeThisWeekSeconds: Double = 0,
-                people: [PersonRef] = [], meetingIds: [String] = []) {
+                people: [PersonRef] = [], meetingIds: [String] = [], recentWork: [RecentWork] = []) {
         self.id = id
         self.name = name
         self.whereItStands = whereItStands
@@ -524,5 +541,20 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.timeThisWeekSeconds = timeThisWeekSeconds
         self.people = people
         self.meetingIds = meetingIds
+        self.recentWork = recentWork
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        whereItStands = try container.decodeIfPresent(String.self, forKey: .whereItStands)
+        yourActions = try container.decodeIfPresent([YourAction].self, forKey: .yourActions) ?? []
+        waitingOnOthers = try container.decodeIfPresent([WaitingOn].self, forKey: .waitingOnOthers) ?? []
+        decisions = try container.decodeIfPresent([LinkedText].self, forKey: .decisions) ?? []
+        timeThisWeekSeconds = try container.decodeIfPresent(Double.self, forKey: .timeThisWeekSeconds) ?? 0
+        people = try container.decodeIfPresent([PersonRef].self, forKey: .people) ?? []
+        meetingIds = try container.decodeIfPresent([String].self, forKey: .meetingIds) ?? []
+        recentWork = try container.decodeIfPresent([RecentWork].self, forKey: .recentWork) ?? []
     }
 }

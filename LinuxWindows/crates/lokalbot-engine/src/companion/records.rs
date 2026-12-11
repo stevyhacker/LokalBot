@@ -279,6 +279,18 @@ pub struct WaitingOn {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProjectWork {
+    pub day: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectBody {
     pub id: String,
     pub name: String,
@@ -290,6 +302,8 @@ pub struct ProjectBody {
     pub time_this_week_seconds: f64,
     pub people: Vec<NamedRef>,
     pub meeting_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_work: Vec<ProjectWork>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

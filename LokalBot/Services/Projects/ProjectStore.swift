@@ -10,6 +10,11 @@ final class ProjectStore: ObservableObject {
 
     let directory: URL
     private var automaticAttempts: Set<String> = []
+    private var invalidationEpoch: UInt64 = 0
+    private var invalidatedMeetings: [UUID: UInt64] = [:]
+    private var invalidatedDays: [String: UInt64] = [:]
+
+    var currentEvidenceEpoch: UInt64 { invalidationEpoch }
 
     init(directory: URL) {
         self.directory = directory
@@ -52,6 +57,17 @@ final class ProjectStore: ObservableObject {
         updated.tracked[index].otherNames = Self.cleanOtherNames(
             target.otherNames + source.allNames, excluding: target.name)
         updated.tracked.removeAll { $0.id == sourceID }
+        for assignmentIndex in updated.assignments.indices where updated.assignments[assignmentIndex].projectID == sourceID {
+            updated.assignments[assignmentIndex].projectID = targetID
+        }
+        var seenRules: Set<String> = []
+        var mergedRules: [ProjectCuration.MatchRule] = []
+        for var rule in updated.rules {
+            if rule.projectID == sourceID { rule.projectID = targetID }
+            let key = Self.ruleDeduplicationKey(rule)
+            if seenRules.insert(key).inserted { mergedRules.append(rule) }
+        }
+        updated.rules = mergedRules
         save(curation: updated)
         removeSummary(for: sourceID)
     }
@@ -61,10 +77,52 @@ final class ProjectStore: ObservableObject {
         update(id, name: project.name, otherNames: project.otherNames + [name])
     }
 
+    func assignWork(dayKey: String, start: Date, end: Date, to projectID: UUID?) {
+        guard end > start else { return }
+        if let projectID, curation.tracked(projectID) == nil { return }
+        var updated = curation
+        updated.assignments = Self.carving(updated.assignments, dayKey: dayKey, start: start, end: end)
+        updated.assignments.append(ProjectCuration.WorkAssignment(
+            id: UUID(), projectID: projectID, dayKey: dayKey, start: start, end: end, createdAt: Date()))
+        save(curation: updated)
+    }
+
+    func clearWorkAssignment(dayKey: String, start: Date, end: Date) {
+        guard end > start else { return }
+        var updated = curation
+        let carved = Self.carving(updated.assignments, dayKey: dayKey, start: start, end: end)
+        guard carved != updated.assignments else { return }
+        updated.assignments = carved
+        save(curation: updated)
+    }
+
+    func addRule(kind: ProjectCuration.MatchRule.Kind, value: String, app: String? = nil, to projectID: UUID) {
+        let cleaned = Self.cleanName(value)
+        guard !cleaned.isEmpty, curation.tracked(projectID) != nil else { return }
+        let cleanedApp = app.map(Self.cleanName).flatMap { $0.isEmpty ? nil : $0 }
+        let newRule = ProjectCuration.MatchRule(
+            id: UUID(), projectID: projectID, kind: kind, value: cleaned, app: cleanedApp, createdAt: Date())
+        let matchKey = Self.ruleMatchKey(kind: kind, value: cleaned, app: cleanedApp)
+        var updated = curation
+        updated.rules.removeAll { Self.ruleMatchKey(kind: $0.kind, value: $0.value, app: $0.app) == matchKey }
+        updated.rules.append(newRule)
+        save(curation: updated)
+    }
+
+    func removeRule(_ id: UUID) {
+        var updated = curation
+        let before = updated.rules.count
+        updated.rules.removeAll { $0.id == id }
+        guard updated.rules.count != before else { return }
+        save(curation: updated)
+    }
+
     func stopTracking(_ id: UUID) {
         guard curation.tracked(id) != nil else { return }
         var updated = curation
         updated.tracked.removeAll { $0.id == id }
+        updated.assignments.removeAll { $0.projectID == id }
+        updated.rules.removeAll { $0.projectID == id }
         save(curation: updated)
         removeSummary(for: id)
     }
@@ -100,6 +158,11 @@ final class ProjectStore: ObservableObject {
         guard let id = project.trackedID, !writing.contains(id) else { return false }
         let evidence = ProjectStatusGenerator.evidence(for: project)
         guard !evidence.isEmpty, summaryState(for: project) != .current else { return false }
+        let epoch = project.evidenceEpoch ?? invalidationEpoch
+        guard !isInvalidated(
+            meetingIDs: Set(evidence.meetingIDs),
+            dayKeys: Set(evidence.sourceDayKeys),
+            since: epoch) else { return false }
         return !automaticAttempts.contains(id.uuidString + ProjectStatusGenerator.fingerprint(evidence))
     }
 
@@ -113,22 +176,41 @@ final class ProjectStore: ObservableObject {
                              makeEngine: @escaping @MainActor () async throws -> TextEngine) -> Task<Void, Never>? {
         guard let id = project.trackedID, !writing.contains(id) else { return nil }
         let evidence = ProjectStatusGenerator.evidence(for: project)
-        if automatic { automaticAttempts.insert(id.uuidString + ProjectStatusGenerator.fingerprint(evidence)) }
+        let startedEpoch = project.evidenceEpoch ?? invalidationEpoch
+        guard !isInvalidated(
+            meetingIDs: Set(evidence.meetingIDs),
+            dayKeys: Set(evidence.sourceDayKeys),
+            since: startedEpoch) else { return nil }
+        let attemptKey = id.uuidString + ProjectStatusGenerator.fingerprint(evidence)
+        if automatic { automaticAttempts.insert(attemptKey) }
         writing.insert(id)
         errors[id] = nil
         return Task { [weak self] in
-            await self?.finishWritingSummary(id: id, evidence: evidence, location: location, makeEngine: makeEngine)
+            await self?.finishWritingSummary(
+                id: id,
+                evidence: evidence,
+                attemptKey: attemptKey,
+                startedEpoch: startedEpoch,
+                location: location,
+                makeEngine: makeEngine)
         }
     }
 
-    private func finishWritingSummary(id: UUID, evidence: ProjectStatusGenerator.Evidence, location: String,
+    private func finishWritingSummary(id: UUID, evidence: ProjectStatusGenerator.Evidence,
+                                      attemptKey: String, startedEpoch: UInt64, location: String,
                                       makeEngine: @MainActor () async throws -> TextEngine) async {
         defer { writing.remove(id) }
         do {
             let engine = try await makeEngine()
             let summary = try await ProjectStatusGenerator.generate(
                 evidence: evidence, projectID: id, engine: engine, location: location)
-            guard curation.tracked(id) != nil else { return }
+            let citedMeetings = Set(evidence.meetingIDs).union(summary.meetingIDs)
+            let citedDays = Set(evidence.sourceDayKeys).union(summary.sourceDayKeys)
+            guard curation.tracked(id) != nil,
+                  !isInvalidated(meetingIDs: citedMeetings, dayKeys: citedDays, since: startedEpoch) else {
+                automaticAttempts.remove(attemptKey)
+                return
+            }
             var updated = summaries
             updated[id] = summary
             save(summaries: updated)
@@ -139,16 +221,45 @@ final class ProjectStore: ObservableObject {
         }
     }
 
-    func withdrawSummaries(citing meetingIDs: Set<UUID>) {
-        guard !meetingIDs.isEmpty else { return }
-        let kept = summaries.filter { $0.value.meetingIDs.allSatisfy { !meetingIDs.contains($0) } }
+    func withdrawSummariesOrThrow(citing meetingIDs: Set<UUID> = [], citingDays dayKeys: Set<String> = []) throws {
+        guard !meetingIDs.isEmpty || !dayKeys.isEmpty else { return }
+        invalidationEpoch &+= 1
+        for id in meetingIDs { invalidatedMeetings[id] = invalidationEpoch }
+        for day in dayKeys { invalidatedDays[day] = invalidationEpoch }
+        automaticAttempts.removeAll()
+        let kept = summaries.filter { entry in
+            entry.value.meetingIDs.allSatisfy { !meetingIDs.contains($0) }
+                && entry.value.sourceDayKeys.allSatisfy { !dayKeys.contains($0) }
+        }
         guard kept.count != summaries.count else { return }
-        save(summaries: kept)
+        do {
+            try persistSummaries(kept)
+            summaries = kept
+            lastError = nil
+        } catch {
+            lastError = "Could not save project summaries: \(error.localizedDescription)"
+            throw error
+        }
+    }
+
+    func withdrawSummaries(citing meetingIDs: Set<UUID>) {
+        try? withdrawSummariesOrThrow(citing: meetingIDs)
+    }
+
+    func withdrawSummaries(citingDays dayKeys: Set<String>) {
+        try? withdrawSummariesOrThrow(citingDays: dayKeys)
     }
 
     func withdrawSummaries(missingFrom library: Set<UUID>) {
         let cited: Set<UUID> = Set(summaries.values.flatMap(\.meetingIDs))
         withdrawSummaries(citing: cited.subtracting(library))
+    }
+
+    private func isInvalidated(meetingIDs: Set<UUID>, dayKeys: Set<String>, since epoch: UInt64) -> Bool {
+        guard invalidationEpoch > epoch else { return false }
+        if meetingIDs.contains(where: { (invalidatedMeetings[$0] ?? 0) > epoch }) { return true }
+        if dayKeys.contains(where: { (invalidatedDays[$0] ?? 0) > epoch }) { return true }
+        return false
     }
 
     private func removeSummary(for id: UUID) {
@@ -187,15 +298,26 @@ final class ProjectStore: ObservableObject {
 
     private func save(summaries updated: [UUID: ProjectStatusSummary]) {
         do {
-            let list = updated.values.sorted { $0.projectID.uuidString < $1.projectID.uuidString }
-            if list.isEmpty {
-                try? FileManager.default.removeItem(at: summariesURL)
-            } else {
-                try write(list, to: summariesURL)
-            }
+            try persistSummaries(updated)
             summaries = updated
+            lastError = nil
         } catch {
             lastError = "Could not save project summaries: \(error.localizedDescription)"
+        }
+    }
+
+    private func persistSummaries(_ updated: [UUID: ProjectStatusSummary]) throws {
+        let list = updated.values.sorted { $0.projectID.uuidString < $1.projectID.uuidString }
+        if list.isEmpty {
+            do {
+                try FileManager.default.removeItem(at: summariesURL)
+            } catch let error as CocoaError where error.code == .fileNoSuchFile {
+                return
+            } catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+                return
+            }
+        } else {
+            try write(list, to: summariesURL)
         }
     }
 
@@ -224,5 +346,39 @@ final class ProjectStore: ObservableObject {
             result.append(cleaned)
         }
         return result
+    }
+
+    private static func carving(
+        _ assignments: [ProjectCuration.WorkAssignment],
+        dayKey: String,
+        start: Date,
+        end: Date
+    ) -> [ProjectCuration.WorkAssignment] {
+        var result: [ProjectCuration.WorkAssignment] = []
+        for existing in assignments {
+            guard existing.dayKey == dayKey, existing.end > start, existing.start < end else {
+                result.append(existing)
+                continue
+            }
+            if existing.start < start {
+                result.append(ProjectCuration.WorkAssignment(
+                    id: UUID(), projectID: existing.projectID, dayKey: existing.dayKey,
+                    start: existing.start, end: start, createdAt: existing.createdAt))
+            }
+            if existing.end > end {
+                result.append(ProjectCuration.WorkAssignment(
+                    id: UUID(), projectID: existing.projectID, dayKey: existing.dayKey,
+                    start: end, end: existing.end, createdAt: existing.createdAt))
+            }
+        }
+        return result
+    }
+
+    private static func ruleMatchKey(kind: ProjectCuration.MatchRule.Kind, value: String, app: String?) -> String {
+        kind.rawValue + "\u{1f}" + PeopleDirectory.normalized(value) + "\u{1f}" + PeopleDirectory.normalized(app ?? "")
+    }
+
+    private static func ruleDeduplicationKey(_ rule: ProjectCuration.MatchRule) -> String {
+        rule.projectID.uuidString + "\u{1f}" + ruleMatchKey(kind: rule.kind, value: rule.value, app: rule.app)
     }
 }

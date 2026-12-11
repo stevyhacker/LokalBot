@@ -301,4 +301,102 @@ final class ProjectLinksTests: XCTestCase {
         XCTAssertTrue(ProjectTopicDetector.topics(
             meetings: meetings, summaries: summaries, projections: [], excludedWords: []).isEmpty)
     }
+
+    func testProjectsAggregateTimelineDigestsAgentWorkMomentsAndAssignedSessions() throws {
+        let atlasID = UUID()
+        let start = now.addingTimeInterval(-7_200)
+        let end = now.addingTimeInterval(-3_600)
+        let todayKey = ProjectLinks.dayKey(now, calendar: .current)
+        var curation = ProjectCuration()
+        curation.tracked = [.init(id: atlasID, name: "Atlas", otherNames: [], createdAt: now)]
+        curation.assignments = [
+            .init(id: UUID(), projectID: atlasID, dayKey: todayKey, start: start, end: end, createdAt: now),
+        ]
+        curation.rules = [
+            .init(id: UUID(), projectID: atlasID, kind: .agentProject, value: "atlas-backend", app: nil, createdAt: now),
+        ]
+        let activity = [
+            ActivityBlock(id: 1, app: "Figma", title: "Wireframes v3", start: start, end: end),
+        ]
+        let agentBurst = CodingAgentBurst(
+            agent: .claudeCode,
+            sessionID: "s1",
+            title: "Webhook retry fix",
+            project: "atlas-backend",
+            branch: "feat/retry",
+            start: start,
+            end: start.addingTimeInterval(1_800),
+            activeDuration: 1_800,
+            prompts: ["Add exponential backoff for webhook retries"],
+            promptCount: 1,
+            finalReply: "Added retry loop and unit tests.",
+            changedFiles: ["retry.swift"],
+            changedFileCount: 1,
+            actions: [.commit(message: "Add webhook retry"), .openedPullRequest(title: "Webhook retry")],
+            pullRequests: ["https://github.com/example/atlas-backend/pull/9"],
+            toolCallCount: 4)
+        let otherBurst = CodingAgentBurst(
+            agent: .codex,
+            sessionID: "s2",
+            title: "CLI parser",
+            project: "standalone-cli",
+            branch: "main",
+            start: now.addingTimeInterval(-18_000),
+            end: now.addingTimeInterval(-16_200),
+            activeDuration: 1_800,
+            prompts: ["Implement CLI flags"],
+            promptCount: 1,
+            finalReply: nil,
+            changedFiles: [],
+            changedFileCount: 0,
+            actions: [],
+            pullRequests: [],
+            toolCallCount: 1)
+        let digest = ProjectLinks.DayDigestInput(
+            dayKey: todayKey,
+            date: now,
+            markdown: """
+            ## At a Glance
+            - Wrapped up Atlas webhook retries before handoff.
+
+            ## Focus Blocks
+            - **Webhook retries** (09:00–10:00) · Completed: Finished Atlas retry loop.
+
+            ## Decisions
+            - Keep Atlas backoff capped at 30 seconds.
+
+            ## Blockers
+            - Waiting on Atlas staging credentials.
+            """)
+        let saved = ActivityStore.SavedMoment(
+            snapshotID: 42, ts: start.addingTimeInterval(300), path: "", app: "Figma",
+            windowTitle: "Wireframes v3", trigger: "manual", note: "Approved checkout layout", createdAt: now)
+        let excerpt = ProjectProfile.ScreenMomentRef(
+            id: 99, dayKey: todayKey, timestamp: start.addingTimeInterval(600),
+            app: "Chrome", windowTitle: "Atlas Dashboard", excerpt: "Atlas error rate dropped to 0.1%", isSaved: false)
+
+        let projects = ProjectLinks.build(.init(
+            curation: curation,
+            meetings: [],
+            activity: activity,
+            agentBursts: [agentBurst, otherBurst],
+            digests: [digest],
+            savedMoments: [saved],
+            screenExcerpts: [atlasID: [excerpt]]), now: now)
+
+        let atlas = try XCTUnwrap(projects.first { $0.trackedID == atlasID })
+        XCTAssertFalse(ProjectPagePresentation.isEmpty(atlas))
+        XCTAssertEqual(atlas.trackedSeconds, 3_600, accuracy: 0.1)
+        XCTAssertEqual(atlas.workSessions.count, 1)
+        XCTAssertTrue(atlas.workSessions.first?.isAssigned == true)
+        XCTAssertEqual(atlas.agentWork.count, 1)
+        XCTAssertEqual(atlas.agentWork.first?.commits, 1)
+        XCTAssertEqual(atlas.agentWork.first?.openedPullRequests, ["Webhook retry"])
+        XCTAssertFalse(atlas.digestEntries.isEmpty)
+        XCTAssertEqual(atlas.screenMoments.count, 2)
+        XCTAssertTrue(atlas.screenMoments.first?.isSaved == true)
+
+        let suggested = projects.first { $0.name == "standalone-cli" }
+        XCTAssertEqual(suggested?.kind, .suggestedWork)
+    }
 }

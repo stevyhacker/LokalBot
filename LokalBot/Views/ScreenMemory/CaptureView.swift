@@ -10,6 +10,8 @@ final class CaptureModel: ObservableObject {
         didSet { refreshProjection() }
     }
     @Published private(set) var agentBursts: [CodingAgentBurst] = []
+    @Published private(set) var projectCuration = ProjectCuration()
+    @Published private(set) var projectAttribution = TimelineProjectAttribution(bursts: [])
     @Published private(set) var projectSplit = TimelineProjectAttribution.DaySplit()
     @Published var shots: [ActivityStore.Screenshot] = []
     @Published private(set) var rewindFrames: [ScreenRewindFrame] = []
@@ -36,8 +38,25 @@ final class CaptureModel: ObservableObject {
 
     @Published private(set) var workSessions: [TimelineWorkSession] = []
 
+    func updateProjectCuration(_ curation: ProjectCuration) {
+        guard curation != projectCuration else { return }
+        let selectedStart = selectedSession?.start
+        projectCuration = curation
+        refreshProjection()
+        if let selectedSessionID, !workSessions.contains(where: { $0.id == selectedSessionID }) {
+            if let selectedStart,
+               let match = workSessions.first(where: { $0.start <= selectedStart && $0.end >= selectedStart }) {
+                self.selectedSessionID = match.id
+            } else {
+                self.selectedSessionID = nil
+            }
+        }
+    }
+
     private func refreshProjection() {
-        let projection = DayActivityProjection(blocks: blocks, day: day, agentBursts: agentBursts)
+        let projection = DayActivityProjection(
+            blocks: blocks, day: day, agentBursts: agentBursts, curation: projectCuration)
+        projectAttribution = projection.attribution
         workSessions = projection.sessions
         projectSplit = projection.attribution.split(of: blocks)
     }
@@ -114,6 +133,7 @@ final class CaptureModel: ObservableObject {
         let generation = overviewGeneration, requestedDay = day
         let url = app.activityStore.databaseURL
         let loadDigest = app.dayDigest.backgroundSnapshotLoader(for: requestedDay)
+        projectCuration = app.projectStore.curation
         overviewLoading = true
         overviewTask = Task { @MainActor in
             let snapshot = await ActivityStore.readInBackground(at: url) { store in
@@ -233,6 +253,9 @@ struct TimelineContentView: View {
         }
         .onAppear(perform: consumePendingScreenMoment)
         .onChange(of: app.navigationHandoff.revision) { consumePendingScreenMoment() }
+        .onChange(of: app.projectStore.curation) { _, updated in
+            model.updateProjectCuration(updated)
+        }
     }
 
     private func dayBody(meetings: [Meeting], now: Date) -> some View {
@@ -279,7 +302,16 @@ struct TimelineContentView: View {
                         entries: model.blocks.count, moments: model.rewindFrames.count),
                     selection: selection,
                     sceneCount: { sceneCount(of: $0) },
-                    onSelect: select
+                    onSelect: select,
+                    sessionMenu: { row in
+                        if case .work(let sessionID) = row.kind,
+                           let session = model.workSessions.first(where: { $0.id == sessionID }) {
+                            AnyView(TimelineSessionProjectMenuItems(
+                                session: session, day: model.day, attribution: model.projectAttribution))
+                        } else {
+                            nil
+                        }
+                    }
                 ) {
                     TimelinePausedLine(sampler: app.sampler)
                 }

@@ -42,6 +42,7 @@ pub struct ProjectsPage {
     note_considered: Option<(String, Option<u64>)>,
     shows_all_others: bool,
     shows_all_meetings: bool,
+    shows_all_recent_work: bool,
     list_scroll: ScrollHandle,
     detail_scroll: ScrollHandle,
     page_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -100,6 +101,7 @@ impl ProjectsPage {
             note_considered: None,
             shows_all_others: false,
             shows_all_meetings: false,
+            shows_all_recent_work: false,
             list_scroll: ScrollHandle::new(),
             detail_scroll: ScrollHandle::new(),
             page_bounds: Rc::new(Cell::new(None)),
@@ -168,6 +170,8 @@ impl ProjectsPage {
                         cx,
                     )
                 });
+            } else {
+                data.update(cx, |data, cx| data.mark_library_changed(cx));
             }
             let _ = this.update(cx, |this, cx| this.reload(cx));
         })
@@ -215,10 +219,17 @@ impl ProjectsPage {
 
     fn stop_tracking(&mut self, id: Uuid, cx: &mut Context<Self>) {
         let mut curation = self.curation.clone();
-        curation.tracked.retain(|p| p.id != id);
+        curation.stop_tracking(id);
         self.select(None);
         self.save_curation(curation, None, cx);
         self.remove_note(id, cx);
+    }
+
+    fn remove_rule(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let mut curation = self.curation.clone();
+        if curation.remove_rule(id) {
+            self.save_curation(curation, None, cx);
+        }
     }
 
     fn merge(&mut self, source: Uuid, target: Uuid, cx: &mut Context<Self>) {
@@ -276,6 +287,7 @@ impl ProjectsPage {
         if self.selected != id {
             self.shows_all_others = false;
             self.shows_all_meetings = false;
+            self.shows_all_recent_work = false;
             self.detail_scroll
                 .set_offset(gpui_kit::point(px(0.), px(0.)));
         }
@@ -346,6 +358,11 @@ impl ProjectsPage {
         };
         self.data
             .update(cx, |data, cx| data.open_meeting(id, tab, at, cx));
+    }
+
+    fn open_timeline_day(&self, day: chrono::NaiveDate, cx: &mut App) {
+        self.data
+            .update(cx, |data, cx| data.open_timeline(day, None, cx));
     }
 
     fn compact_toolbar(&self) -> bool {
@@ -479,7 +496,11 @@ impl ProjectsPage {
                 "What is the latest on {0}?",
                 &[("0", project.name.to_string())],
             );
-            let meeting_ids: Vec<Uuid> = project.meetings.iter().map(|m| m.id).collect();
+            let meeting_ids: Vec<Uuid> = if project.has_timeline_work() {
+                Vec::new()
+            } else {
+                project.meetings.iter().map(|m| m.id).collect()
+            };
             let ask = Button::new("project-ask")
                 .icon(Icon::new(Ico::Search))
                 .tooltip(label.clone())

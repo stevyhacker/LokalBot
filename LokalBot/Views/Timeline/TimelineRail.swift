@@ -9,6 +9,7 @@ struct TimelineRail<Banner: View>: View {
     let selection: TimelineListSelection
     var sceneCount: (TimelineDayList.Row) -> Int = { _ in 0 }
     let onSelect: (TimelineListSelection) -> Void
+    var sessionMenu: (TimelineDayList.Row) -> AnyView? = { _ in nil }
     @ViewBuilder var banner: Banner
     @FocusState private var focused: Bool
 
@@ -93,6 +94,7 @@ struct TimelineRail<Banner: View>: View {
                 ForEach(Array(section.entries.enumerated()), id: \.element.id) { index, entry in
                     switch entry {
                     case .row(let row):
+                        let menu = sessionMenu(row)
                         TimelineListRow(
                             row: row, metrics: metrics, isSelected: selection == .row(row.id),
                             joinsAbove: Self.isRow(section.entries, at: index - 1),
@@ -100,6 +102,9 @@ struct TimelineRail<Banner: View>: View {
                             sceneCount: sceneCount(row),
                             onSelect: { select(.row(row.id)) })
                             .id(TimelineListSelection.row(row.id).scrollID)
+                            .contextMenu {
+                                if let menu { menu }
+                            }
                     case .away(let start, let end):
                         TimelineListAwayRow(start: start, end: end, metrics: metrics)
                     }

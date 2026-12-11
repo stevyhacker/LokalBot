@@ -5,10 +5,12 @@ struct CompanionRecordBuilder {
     let activity: ActivityStore?
     private let peopleByMeeting: [UUID: [CompanionNamedRef]]
     private let projectsByMeeting: [UUID: [CompanionProjectRef]]
+    private let projectCuration: ProjectCuration
 
     init(library: CompanionLibrary, activity: ActivityStore? = nil) {
         self.library = library
         self.activity = activity
+        projectCuration = ProjectCuration.load(libraryRoot: library.root) ?? ProjectCuration()
         var people: [UUID: [CompanionNamedRef]] = [:]
         for person in library.people {
             for meeting in person.meetings {
@@ -261,7 +263,8 @@ struct CompanionRecordBuilder {
         guard classes.timeline else { return nil }
         let blocks = activity?.blocks(in: interval) ?? []
         let bursts = activity?.codingAgentBursts(in: interval) ?? []
-        let projection = DayActivityProjection(blocks: blocks, day: day, agentBursts: bursts, calendar: calendar)
+        let projection = DayActivityProjection(
+            blocks: blocks, day: day, agentBursts: bursts, curation: projectCuration, calendar: calendar)
         var sessions = projection.sessions.map(workSession)
         for task in TimelineAgentTask.tasks(from: projection.attribution.bursts) {
             let seconds = task.bursts.reduce(0) { $0 + $1.activeDuration }
@@ -373,10 +376,11 @@ struct CompanionRecordBuilder {
                       seen.insert(person.id).inserted else { return nil }
                 return CompanionNamedRef(id: person.id, displayName: person.name)
             }
+            let recent = recentWork(for: project)
             let body = CompanionProjectBody(
                 id: key,
                 name: project.name,
-                whereItStands: library.projectSummaries[trackedID].flatMap(Self.whereItStands),
+                whereItStands: library.projectSummaries[trackedID].flatMap { Self.whereItStands($0, classes: classes) },
                 yourActions: project.myActions.filter { $0.status == .open }.map { thread in
                     let reference = thread.latestReference
                     return .init(meetingId: CompanionJSON.id(reference.meetingID), actionId: reference.action.id,
@@ -395,20 +399,117 @@ struct CompanionRecordBuilder {
                 decisions: project.decisions.map { .init(meetingId: CompanionJSON.id($0.meetingID), text: $0.text) },
                 timeThisWeekSeconds: project.trackedSeconds,
                 people: people,
-                meetingIds: project.meetings.map { CompanionJSON.id($0.id) })
+                meetingIds: project.meetings.map { CompanionJSON.id($0.id) },
+                recentWork: recent.isEmpty ? nil : recent)
             guard let json = try? CompanionJSON.encode(body) else { return nil }
             return CompanionRecord(kind: .project, key: key, bodyJSON: json)
         }
     }
 
-    static func whereItStands(_ summary: ProjectStatusSummary) -> String? {
+    private func recentWork(for project: ProjectProfile) -> [CompanionProjectBody.RecentWork] {
+        var items: [(sortKey: String, item: CompanionProjectBody.RecentWork)] = []
+        if classes.timeline {
+            for work in project.agentWork {
+                var detailParts: [String] = [work.agent]
+                if work.commits > 0 {
+                    detailParts.append(work.commits == 1 ? "1 commit" : "\(work.commits) commits")
+                }
+                if !work.openedPullRequests.isEmpty {
+                    let count = work.openedPullRequests.count
+                    detailParts.append(count == 1 ? "1 PR" : "\(count) PRs")
+                }
+                items.append((
+                    work.dayKey + "2",
+                    CompanionProjectBody.RecentWork(
+                        day: work.dayKey,
+                        kind: "agent",
+                        title: work.title,
+                        detail: detailParts.joined(separator: " · "),
+                        seconds: work.activeSeconds > 0 ? work.activeSeconds : nil)))
+            }
+            for session in project.workSessions {
+                let apps = session.apps.joined(separator: ", ")
+                let title: String
+                if classes.sharesWindowTitles {
+                    title = session.title
+                } else if !apps.isEmpty {
+                    title = apps
+                } else {
+                    title = project.name
+                }
+                let rawDetail: String? = session.isAssigned ? "Assigned session" : (apps.isEmpty ? nil : apps)
+                items.append((
+                    session.dayKey + "0",
+                    CompanionProjectBody.RecentWork(
+                        day: session.dayKey,
+                        kind: "session",
+                        title: title,
+                        detail: rawDetail == title ? nil : rawDetail,
+                        seconds: session.duration > 0 ? session.duration : nil)))
+            }
+        }
+        if classes.digests {
+            for entry in project.digestEntries {
+                let title = entry.title ?? entry.text
+                let detail = entry.title != nil && entry.text != entry.title ? entry.text : nil
+                items.append((
+                    entry.dayKey + "1",
+                    CompanionProjectBody.RecentWork(
+                        day: entry.dayKey,
+                        kind: "digest",
+                        title: title,
+                        detail: detail,
+                        seconds: nil)))
+            }
+        }
+        return items
+            .sorted { $0.sortKey > $1.sortKey }
+            .prefix(12)
+            .map(\.item)
+    }
+
+    private static func sourcePermitted(
+        _ kind: ProjectStatusSummary.Point.SourceKind,
+        classes: CompanionSharing.DataClasses
+    ) -> Bool {
+        switch kind {
+        case .meeting:
+            true
+        case .digest:
+            classes.digests
+        case .agent:
+            classes.timeline
+        case .timeline:
+            classes.sharesWindowTitles
+        case .review, .moment:
+            false
+        }
+    }
+
+    static func whereItStands(_ summary: ProjectStatusSummary,
+                              classes: CompanionSharing.DataClasses = .all) -> String? {
+        let unlabelledSafe: Bool
+        if !summary.evidenceSources.isEmpty {
+            unlabelledSafe = summary.evidenceSources.allSatisfy { sourcePermitted($0, classes: classes) }
+        } else {
+            unlabelledSafe = !summary.points.contains { point in
+                let kind = point.resolvedSourceKind
+                return kind != .review && !sourcePermitted(kind, classes: classes)
+            }
+        }
         var parts: [String] = []
-        let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !overview.isEmpty { parts.append(overview) }
-        let points = summary.points.filter { $0.meetingID != nil }.map { "- \($0.text)" }
+        if unlabelledSafe {
+            let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !overview.isEmpty { parts.append(overview) }
+        }
+        let points = summary.points
+            .filter { sourcePermitted($0.resolvedSourceKind, classes: classes) }
+            .map { "- \($0.text)" }
         if !points.isEmpty { parts.append(points.joined(separator: "\n")) }
-        let questions = summary.openQuestions.map { "- \($0)" }
-        if !questions.isEmpty { parts.append("**Open questions**\n" + questions.joined(separator: "\n")) }
+        if unlabelledSafe {
+            let questions = summary.openQuestions.map { "- \($0)" }
+            if !questions.isEmpty { parts.append("**Open questions**\n" + questions.joined(separator: "\n")) }
+        }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 }

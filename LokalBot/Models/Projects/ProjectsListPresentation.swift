@@ -149,11 +149,13 @@ enum ProjectTimePresentation {
 enum ProjectPagePresentation {
     static let visibleOthersActions = 3
     static let visibleMeetings = 4
+    static let visibleTimelineWork = 5
 
     static func isEmpty(_ project: ProjectProfile) -> Bool {
         project.meetings.isEmpty && project.myActions.isEmpty && project.othersActions.isEmpty
             && project.olderOthersActions.isEmpty && project.decisions.isEmpty && project.reviewNotes.isEmpty
-            && project.people.isEmpty && project.trackedSeconds < ProjectTimePresentation.minimumSeconds
+            && project.people.isEmpty && !project.hasTimelineWork
+            && project.trackedSeconds < ProjectTimePresentation.minimumSeconds
     }
 
     static func othersActions(_ project: ProjectProfile) -> [ActionThread] {
@@ -168,9 +170,19 @@ enum ProjectNoteLink {
         URL(string: scheme + "://meeting/" + meetingID.uuidString)
     }
 
+    static func url(dayKey: String) -> URL? {
+        URL(string: scheme + "://timeline/" + dayKey)
+    }
+
     static func meetingID(from url: URL) -> UUID? {
         guard url.scheme == scheme, url.host == "meeting" else { return nil }
         return UUID(uuidString: url.lastPathComponent)
+    }
+
+    static func dayKey(from url: URL) -> String? {
+        guard url.scheme == scheme, url.host == "timeline" else { return nil }
+        let key = url.lastPathComponent
+        return AskDayScope.date(for: key) != nil ? key : nil
     }
 }
 
@@ -197,6 +209,7 @@ enum ProjectsWording {
 
     static func suggestionSource(_ project: ProjectProfile, localize: (String) -> String = { $0 }) -> String {
         if project.kind == .suggestedReview { return localize("From overnight review") }
+        if project.kind == .suggestedWork { return localize("From Timeline") }
         let count = project.meetings.count
         return String(format: localize(count == 1 ? "In %lld meeting" : "In %lld meetings"), count)
     }
@@ -264,14 +277,25 @@ enum ProjectsWording {
                       when, summary.engineName, summary.location)
     }
 
-    static func writing(meetings: Int, hasReviewNotes: Bool, localize: (String) -> String = { $0 }) -> String {
-        if meetings == 0 { return localize("Writing where it stands from the overnight review…") }
+    static func writing(meetings: Int, hasReviewNotes: Bool, hasTimelineWork: Bool = false,
+                        localize: (String) -> String = { $0 }) -> String {
+        if meetings == 0 {
+            if hasTimelineWork && !hasReviewNotes {
+                return localize("Writing where it stands from Timeline work…")
+            }
+            if hasTimelineWork && hasReviewNotes {
+                return localize("Writing where it stands from Timeline work and the overnight review…")
+            }
+            return localize("Writing where it stands from the overnight review…")
+        }
         let key: String
-        switch (meetings == 1, hasReviewNotes) {
-        case (true, false): key = "Writing where it stands from %lld meeting…"
-        case (false, false): key = "Writing where it stands from %lld meetings…"
-        case (true, true): key = "Writing where it stands from %lld meeting and the overnight review…"
-        case (false, true): key = "Writing where it stands from %lld meetings and the overnight review…"
+        switch (meetings == 1, hasTimelineWork, hasReviewNotes) {
+        case (true, false, false): key = "Writing where it stands from %lld meeting…"
+        case (false, false, false): key = "Writing where it stands from %lld meetings…"
+        case (true, false, true): key = "Writing where it stands from %lld meeting and the overnight review…"
+        case (false, false, true): key = "Writing where it stands from %lld meetings and the overnight review…"
+        case (true, true, _): key = "Writing where it stands from %lld meeting and Timeline work…"
+        case (false, true, _): key = "Writing where it stands from %lld meetings and Timeline work…"
         }
         return String(format: localize(key), meetings)
     }
@@ -283,12 +307,40 @@ enum ProjectsWording {
         if project.kind == .suggestedReview {
             return String(format: localize("The overnight review found work on %@"), project.name)
         }
+        if project.kind == .suggestedWork {
+            return String(format: localize("Timeline recorded work on %@"), project.name)
+        }
         guard let first = project.meetings.map(\.startedAt).min() else { return project.name }
         let count = project.meetings.count
         return String(
             format: localize(count == 1 ? "%1$@ came up in %2$lld meeting since %3$@"
                                         : "%1$@ came up in %2$lld meetings since %3$@"),
             project.name, count, PeopleWording.shortDate(first, now: now, calendar: calendar, locale: locale))
+    }
+
+    static func pointSourceCitation(
+        _ point: ProjectStatusSummary.Point, now: Date = Date(), calendar: Calendar = .current,
+        locale: Locale = .current, localize: (String) -> String = { $0 }
+    ) -> String {
+        let base: String
+        switch point.resolvedSourceKind {
+        case .meeting:
+            if let title = point.meetingTitle {
+                return point.meetingDate.map {
+                    PeopleWording.meetingLink(title: title, date: $0, locale: locale)
+                } ?? title
+            }
+            return localize("Overnight review")
+        case .digest: base = localize("Day digest")
+        case .agent: base = localize("Coding agent")
+        case .timeline: base = localize("Timeline")
+        case .moment: base = localize("Screen moment")
+        case .review: return localize("Overnight review")
+        }
+        guard let dayKey = point.dayKey, let date = AskDayScope.date(for: dayKey, calendar: calendar) else {
+            return base
+        }
+        return base + " · " + PeopleWording.shortDate(date, now: now, calendar: calendar, locale: locale)
     }
 
     static func suggestionReason(home: ProjectSuggestionHome.Match?,
@@ -310,7 +362,10 @@ enum ProjectsWording {
     }
 
     static func timeSource(for project: ProjectProfile, localize: (String) -> String = { $0 }) -> String {
-        String(format: localize("Time in windows whose titles name %@"),
-               ([project.name] + project.otherNames).joined(separator: ", "))
+        let key = (project.hasTimelineWork || !project.rules.isEmpty)
+            ? "Time from assigned sessions, coding agents, and windows naming %@"
+            : "Time in windows whose titles name %@"
+        return String(format: localize(key),
+                      ([project.name] + project.otherNames).joined(separator: ", "))
     }
 }

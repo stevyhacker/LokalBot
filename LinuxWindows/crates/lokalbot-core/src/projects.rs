@@ -7,11 +7,14 @@ use regex::Regex;
 use uuid::Uuid;
 
 use crate::actions::{OutcomeProjection, attention_sorted, cluster_threads};
+use crate::coding_agents::CodingAgentBurst;
+use crate::coding_agents::attribution::{Attribution, Outcomes};
 use crate::library::{Library, read_json, write_json};
 use crate::model::*;
 use crate::people::{self as people_mod, AppliedNames, PeopleInput, normalized};
 
 pub const REVIEW_DAYS: i64 = 7;
+pub const RECENT_WORK_DAYS: i64 = 30;
 pub const MAXIMUM_WINDOWS: usize = 6;
 pub const MAXIMUM_DECISIONS: usize = 8;
 pub const MAXIMUM_MENTION_CHARACTERS: usize = 180;
@@ -19,6 +22,13 @@ pub const MAXIMUM_MENTIONS_PER_MEETING: usize = 3;
 pub const RECENT_OTHERS_ACTION_DAYS: i64 = 14;
 pub const MINIMUM_TOPIC_MEETINGS: usize = 3;
 pub const MAXIMUM_TOPICS: usize = 10;
+pub const MAXIMUM_AGENT_WORK: usize = 10;
+pub const MAXIMUM_DIGEST_ENTRIES: usize = 12;
+pub const MAXIMUM_WORK_SESSIONS: usize = 10;
+pub const MAXIMUM_SCREEN_MOMENTS: usize = 8;
+pub const MINIMUM_SUGGESTED_WORK_SECONDS: f64 = 15.0 * 60.0;
+pub const MINIMUM_SUGGESTED_WORK_SESSIONS: usize = 2;
+pub const MAXIMUM_SUGGESTED_WORK_PROJECTS: usize = 6;
 const MAXIMUM_PERSON_PROJECTS: usize = 5;
 const PERSON_PROJECT_MEETINGS: usize = 20;
 
@@ -681,13 +691,35 @@ struct MeetingText<'a> {
     transcript_words: HashSet<String>,
 }
 
+static SCREEN_TOKEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*\[screen:\d+\]").expect("valid regex"));
+
+struct DaySessionEntry {
+    day_key: String,
+    session: WorkSession,
+}
+
+struct ParsedDayDigest {
+    day_key: String,
+    day: NaiveDate,
+    date: DateTime<Utc>,
+    digest: DayDigest,
+}
+
 struct Context<'a> {
     texts: Vec<MeetingText<'a>>,
     threads: Vec<ActionThread>,
     projections: &'a [OutcomeProjection],
     activity: Vec<ActivityBlock>,
+    curation: &'a ProjectCuration,
+    attribution: &'a Attribution,
+    day_sessions: Vec<DaySessionEntry>,
+    digests: Vec<ParsedDayDigest>,
+    saved_moments: Vec<ScreenMoment>,
+    screen_excerpts: HashMap<Uuid, Vec<ProjectScreenMoment>>,
     people: &'a [PersonProfile],
     window_start: DateTime<Utc>,
+    recent_work_start: DateTime<Utc>,
     now: DateTime<Utc>,
     today: NaiveDate,
 }
@@ -762,8 +794,15 @@ fn profile(
     other_names: Vec<String>,
     term_sets: Vec<HashSet<String>>,
     review_notes: Vec<ReviewNote>,
+    rules: Vec<MatchRule>,
     context: &Context,
 ) -> ProjectProfile {
+    let tracked_id = if kind == ProjectKind::Tracked {
+        id.strip_prefix("tracked:")
+            .and_then(|raw| Uuid::parse_str(raw).ok())
+    } else {
+        None
+    };
     let mut linked: Vec<(&Meeting, Vec<ProjectMention>)> = Vec::new();
     let mut titled: HashSet<Uuid> = HashSet::new();
     for text in &context.texts {
@@ -813,22 +852,55 @@ fn profile(
         }
     }
 
+    let project_key = normalized(&name);
     let mut per_day: BTreeMap<String, f64> = BTreeMap::new();
     let mut per_window: HashMap<(String, String), f64> = HashMap::new();
-    for block in context
-        .activity
-        .iter()
-        .filter(|b| b.end > context.window_start && b.start < context.now)
-    {
-        if !matches(&term_sets, &block.title) {
-            continue;
-        }
+    for block in context.activity.iter().filter(|b| {
+        b.end > context.window_start
+            && b.start < context.now
+            && !crate::timeline::is_system_app(&b.app)
+    }) {
         let start = block.start.max(context.window_start);
         let end = block.end.min(context.now);
         if end <= start {
             continue;
         }
-        let seconds = (end - start).num_milliseconds() as f64 / 1000.0;
+        let clipped = ActivityBlock {
+            id: block.id,
+            app: block.app.clone(),
+            title: block.title.clone(),
+            start,
+            end,
+        };
+        let seconds = if !context.attribution.is_empty() {
+            let shares = context.attribution.shares(&clipped);
+            let matched = shares
+                .iter()
+                .find(|s| normalized(&s.project) == project_key)
+                .map_or(0.0, |s| s.seconds);
+            if matched > 0.0 {
+                matched
+            } else if tracked_id.is_none()
+                && context
+                    .attribution
+                    .explicit_assignment(start, end)
+                    .is_none()
+                && shares.is_empty()
+                && matches(&term_sets, &block.title)
+            {
+                (end - start).num_milliseconds() as f64 / 1000.0
+            } else {
+                continue;
+            }
+        } else {
+            if !matches(&term_sets, &block.title) {
+                continue;
+            }
+            (end - start).num_milliseconds() as f64 / 1000.0
+        };
+        if seconds <= 0.0 {
+            continue;
+        }
         *per_day
             .entry(crate::time::local_day(start).format("%Y-%m-%d").to_string())
             .or_default() += seconds;
@@ -853,6 +925,11 @@ fn profile(
     });
     let window_count = windows.len();
     windows.truncate(MAXIMUM_WINDOWS);
+
+    let work_sessions = linked_work_sessions(&name, tracked_id, &term_sets, context);
+    let agent_work = linked_agent_work(&name, tracked_id, &term_sets, context);
+    let digest_entries = linked_digest_entries(tracked_id, &term_sets, &rules, context);
+    let screen_moments = linked_screen_moments(tracked_id, &term_sets, &rules, context);
 
     let mut decisions: Vec<(MeetingRef, Decision)> = context
         .projections
@@ -904,6 +981,19 @@ fn profile(
             last_active = Some(last_active.map_or(start, |l| l.max(start)));
         }
     }
+    for day_key in work_sessions
+        .first()
+        .map(|s| s.day_key.as_str())
+        .into_iter()
+        .chain(agent_work.first().map(|w| w.day_key.as_str()))
+        .chain(digest_entries.first().map(|e| e.day_key.as_str()))
+        .chain(screen_moments.first().map(|m| m.day_key.as_str()))
+    {
+        if let Ok(date) = NaiveDate::parse_from_str(day_key, "%Y-%m-%d") {
+            let start = crate::time::local_day_bounds(date).0;
+            last_active = Some(last_active.map_or(start, |l| l.max(start)));
+        }
+    }
     ProjectProfile {
         id,
         kind,
@@ -929,18 +1019,651 @@ fn profile(
         last_active,
         summary: None,
         review_notes,
+        agent_work,
+        digest_entries,
+        work_sessions,
+        screen_moments,
+        rules,
     }
+}
+
+fn build_day_sessions(
+    activity: &[ActivityBlock],
+    attribution: &Attribution,
+    since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Vec<DaySessionEntry> {
+    let mut by_day: BTreeMap<String, Vec<ActivityBlock>> = BTreeMap::new();
+    for block in activity
+        .iter()
+        .filter(|b| b.end > since && b.start < now && !crate::timeline::is_system_app(&b.app))
+    {
+        let start = block.start.max(since);
+        let end = block.end.min(now);
+        if end <= start {
+            continue;
+        }
+        let key = crate::time::local_day(start).format("%Y-%m-%d").to_string();
+        by_day.entry(key).or_default().push(ActivityBlock {
+            id: block.id,
+            app: block.app.clone(),
+            title: block.title.clone(),
+            start,
+            end,
+        });
+    }
+    let mut entries = Vec::new();
+    for (day_key, blocks) in by_day.into_iter().rev() {
+        let sessions = crate::timeline::attributed_sessions(&blocks, Some(attribution));
+        for session in sessions {
+            entries.push(DaySessionEntry {
+                day_key: day_key.clone(),
+                session,
+            });
+        }
+    }
+    entries.sort_by_key(|e| std::cmp::Reverse(e.session.start));
+    entries
+}
+
+fn linked_work_sessions(
+    project_name: &str,
+    tracked_id: Option<Uuid>,
+    term_sets: &[HashSet<String>],
+    context: &Context,
+) -> Vec<ProjectWorkSession> {
+    let project_key = normalized(project_name);
+    let mut result = Vec::new();
+    for entry in &context.day_sessions {
+        let session = &entry.session;
+        let assignment = context
+            .attribution
+            .explicit_assignment(session.start, session.end);
+        let is_assigned =
+            tracked_id.is_some() && assignment.and_then(|a| a.project_id) == tracked_id;
+        let matched_by_share = session
+            .project_shares
+            .iter()
+            .any(|s| normalized(&s.project) == project_key && (s.seconds >= 60.0 || is_assigned));
+        let matched_by_title = tracked_id.is_none()
+            && assignment.is_none()
+            && session.project_shares.is_empty()
+            && session.notable_titles.iter().any(|t| matches(term_sets, t));
+        if !(is_assigned || matched_by_share || matched_by_title) {
+            continue;
+        }
+        if !is_assigned && session.active_seconds < 60.0 {
+            continue;
+        }
+        let title = if session.title_names_project
+            && let Some((_, task)) = session.title.split_once(" · ")
+        {
+            task.to_string()
+        } else if !session.title.is_empty() {
+            session.title.clone()
+        } else {
+            crate::timeline::app_summary(&session.apps)
+        };
+        result.push(ProjectWorkSession {
+            id: format!("{}:{}", entry.day_key, session.id),
+            day_key: entry.day_key.clone(),
+            start: session.start,
+            end: session.end,
+            duration: session.active_seconds,
+            title: crate::text::redact(&title),
+            apps: session.apps.iter().take(4).cloned().collect(),
+            is_assigned,
+        });
+        if result.len() == MAXIMUM_WORK_SESSIONS {
+            break;
+        }
+    }
+    result
+}
+
+fn linked_agent_work(
+    project_name: &str,
+    tracked_id: Option<Uuid>,
+    term_sets: &[HashSet<String>],
+    context: &Context,
+) -> Vec<ProjectAgentWork> {
+    let project_key = normalized(project_name);
+    let mut order: Vec<String> = Vec::new();
+    let mut grouped: HashMap<String, Vec<&CodingAgentBurst>> = HashMap::new();
+    for burst in context
+        .attribution
+        .bursts
+        .iter()
+        .filter(|b| b.end > context.recent_work_start && b.start < context.now)
+    {
+        if let Some(assignment) = context
+            .attribution
+            .explicit_assignment(burst.start, burst.end)
+        {
+            if tracked_id.is_none() || assignment.project_id != tracked_id {
+                continue;
+            }
+        } else {
+            let canonical = context.attribution.canonical_project(burst);
+            let matches_canonical = canonical
+                .as_deref()
+                .is_some_and(|c| normalized(c) == project_key);
+            let matches_repo = burst
+                .pull_request_references()
+                .iter()
+                .any(|pr| matches(term_sets, &pr.repository));
+            let matches_raw = burst
+                .work_project()
+                .as_deref()
+                .is_some_and(|p| matches(term_sets, p));
+            if tracked_id.is_some() {
+                if !matches_canonical
+                    && !(canonical == burst.work_project() && (matches_repo || matches_raw))
+                {
+                    continue;
+                }
+            } else if !matches_canonical && !matches_repo && !matches_raw {
+                continue;
+            }
+        }
+        let day_key = crate::time::local_day(burst.start)
+            .format("%Y-%m-%d")
+            .to_string();
+        let key = format!("{day_key}:{}:{}", burst.agent.raw_value(), burst.session_id);
+        if !grouped.contains_key(&key) {
+            order.push(key.clone());
+        }
+        grouped.entry(key).or_default().push(burst);
+    }
+    let mut refs = Vec::new();
+    for key in order {
+        let Some(bursts) = grouped.get(&key) else {
+            continue;
+        };
+        let Some(first) = bursts.first().copied() else {
+            continue;
+        };
+        let latest = bursts.last().copied().unwrap_or(first);
+        let day_key = crate::time::local_day(first.start)
+            .format("%Y-%m-%d")
+            .to_string();
+        let outcomes = Outcomes::of(bursts.iter().copied());
+        let mut prompts = Vec::new();
+        for burst in bursts {
+            for prompt in &burst.prompts {
+                if prompts.len() >= 3 {
+                    break;
+                }
+                let cleaned = crate::text::redact(prompt).trim().to_string();
+                if cleaned.is_empty() || prompts.contains(&cleaned) {
+                    continue;
+                }
+                prompts.push(excerpt(&cleaned, term_sets, 180));
+            }
+        }
+        let final_reply = bursts
+            .iter()
+            .rev()
+            .find_map(|b| b.final_reply.as_deref())
+            .map(|raw| {
+                crate::text::redact(raw)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(240)
+                    .collect::<String>()
+            })
+            .filter(|s| !s.is_empty());
+        let branch = bursts
+            .iter()
+            .rev()
+            .find_map(|b| b.branch.as_deref().filter(|s| !s.is_empty()))
+            .map(str::to_string);
+        let changed_file_count = bursts
+            .iter()
+            .map(|b| b.changed_file_count)
+            .max()
+            .unwrap_or(0);
+        let active_seconds = bursts.iter().map(|b| b.active_duration).sum();
+        let date = bursts.iter().map(|b| b.end).max().unwrap_or(first.end);
+        refs.push(ProjectAgentWork {
+            id: key,
+            day_key,
+            date,
+            agent: first.agent.display_name().to_string(),
+            project: first
+                .work_project()
+                .unwrap_or_else(|| first.project.clone()),
+            branch,
+            title: crate::text::redact(&latest.work_title()),
+            prompts,
+            final_reply,
+            changed_file_count,
+            opened_pull_requests: outcomes
+                .opened_pull_requests
+                .iter()
+                .map(|pr| crate::text::redact(pr))
+                .collect(),
+            merged_pull_requests: outcomes.merged_pull_requests,
+            commits: outcomes.commits,
+            active_seconds,
+        });
+    }
+    refs.sort_by_key(|r| std::cmp::Reverse(r.date));
+    refs.truncate(MAXIMUM_AGENT_WORK);
+    refs
+}
+
+fn strip_screen_tokens(text: &str) -> String {
+    cleaned_line(&SCREEN_TOKEN.replace_all(text, ""))
+}
+
+fn parse_time_range(range: &str, day: NaiveDate) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let numbers: Vec<u32> = range
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<u32>().ok())
+        .collect();
+    if numbers.len() != 4
+        || numbers[0] >= 24
+        || numbers[2] >= 24
+        || numbers[1] >= 60
+        || numbers[3] >= 60
+    {
+        return None;
+    }
+    let (day_start, day_end) = crate::time::local_day_bounds(day);
+    let start = day_start
+        + chrono::Duration::hours(i64::from(numbers[0]))
+        + chrono::Duration::minutes(i64::from(numbers[1]));
+    let raw_end = day_start
+        + chrono::Duration::hours(i64::from(numbers[2]))
+        + chrono::Duration::minutes(i64::from(numbers[3]));
+    let end = if raw_end > start { raw_end } else { day_end };
+    (end > start).then_some((start, end))
+}
+
+fn build_digest_block_text(title: Option<&str>, summary: &str, next_step: Option<&str>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(title) = title.filter(|t| !t.is_empty()) {
+        parts.push(title.to_string());
+    }
+    if !summary.is_empty() && Some(summary) != title {
+        parts.push(summary.to_string());
+    }
+    if let Some(next) = next_step.filter(|n| !n.is_empty()) {
+        parts.push(format!("Next: {next}"));
+    }
+    parts.join(" — ").chars().take(260).collect()
+}
+
+fn linked_digest_entries(
+    tracked_id: Option<Uuid>,
+    term_sets: &[HashSet<String>],
+    rules: &[MatchRule],
+    context: &Context,
+) -> Vec<ProjectDigestEntry> {
+    let assignments: Vec<&WorkAssignment> = tracked_id
+        .map(|id| context.curation.assignments_for(id))
+        .unwrap_or_default();
+    let matches_text = |text: &str| -> bool {
+        if matches(term_sets, text) {
+            return true;
+        }
+        let folded = crate::ids::fold(text);
+        rules.iter().any(|r| {
+            let needle = crate::ids::fold(&r.value);
+            !needle.is_empty() && folded.contains(needle.as_str())
+        })
+    };
+    let overlaps_assignment = |range: Option<&str>, day_key: &str, day: NaiveDate| -> bool {
+        let Some(range) = range else {
+            return false;
+        };
+        if assignments.is_empty() {
+            return false;
+        }
+        let Some((start, end)) = parse_time_range(range, day) else {
+            return false;
+        };
+        assignments
+            .iter()
+            .any(|a| a.day_key == day_key && a.end > start && a.start < end)
+    };
+    let mut result = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    fn push_entry(
+        result: &mut Vec<ProjectDigestEntry>,
+        seen: &mut HashSet<String>,
+        entry: ProjectDigestEntry,
+    ) {
+        if result.len() >= MAXIMUM_DIGEST_ENTRIES {
+            return;
+        }
+        let key = format!(
+            "{}|{:?}|{}",
+            entry.day_key,
+            entry.kind,
+            normalized(&entry.text)
+        );
+        if seen.insert(key) {
+            result.push(entry);
+        }
+    }
+    for parsed in &context.digests {
+        for (index, task) in parsed.digest.tasks.iter().enumerate() {
+            let raw_title = (!task.title.is_empty()).then(|| strip_screen_tokens(&task.title));
+            let raw_summary = strip_screen_tokens(&task.summary);
+            let raw_next = task.next_step.as_deref().map(strip_screen_tokens);
+            let combined = format!(
+                "{} {} {}",
+                raw_title.as_deref().unwrap_or(""),
+                raw_summary,
+                raw_next.as_deref().unwrap_or("")
+            );
+            if !matches_text(&combined)
+                && !overlaps_assignment(task.time_range.as_deref(), &parsed.day_key, parsed.day)
+            {
+                continue;
+            }
+            let text =
+                build_digest_block_text(raw_title.as_deref(), &raw_summary, raw_next.as_deref());
+            if text.is_empty() {
+                continue;
+            }
+            let status = match task.status {
+                TaskStatus::Completed => Some("completed".to_string()),
+                TaskStatus::InProgress => Some("in_progress".to_string()),
+                TaskStatus::Blocked => Some("blocked".to_string()),
+                TaskStatus::Unknown => None,
+            };
+            push_entry(
+                &mut result,
+                &mut seen,
+                ProjectDigestEntry {
+                    id: format!("{}:focus:{index}", parsed.day_key),
+                    day_key: parsed.day_key.clone(),
+                    date: parsed.date,
+                    kind: ProjectDigestKind::FocusBlock,
+                    title: raw_title.map(|t| crate::text::redact(&t)),
+                    text: crate::text::redact(&text),
+                    status,
+                    time_range: task.time_range.clone(),
+                },
+            );
+        }
+        for (index, decision) in parsed.digest.decisions.iter().enumerate() {
+            let cleaned = strip_screen_tokens(decision);
+            if !cleaned.is_empty() && matches_text(&cleaned) {
+                push_entry(
+                    &mut result,
+                    &mut seen,
+                    ProjectDigestEntry {
+                        id: format!("{}:decision:{index}", parsed.day_key),
+                        day_key: parsed.day_key.clone(),
+                        date: parsed.date,
+                        kind: ProjectDigestKind::Decision,
+                        title: None,
+                        text: crate::text::redact(&cleaned),
+                        status: None,
+                        time_range: None,
+                    },
+                );
+            }
+        }
+        for (index, blocker) in parsed.digest.blockers.iter().enumerate() {
+            let cleaned = strip_screen_tokens(blocker);
+            if !cleaned.is_empty() && matches_text(&cleaned) {
+                push_entry(
+                    &mut result,
+                    &mut seen,
+                    ProjectDigestEntry {
+                        id: format!("{}:blocker:{index}", parsed.day_key),
+                        day_key: parsed.day_key.clone(),
+                        date: parsed.date,
+                        kind: ProjectDigestKind::Blocker,
+                        title: None,
+                        text: crate::text::redact(&cleaned),
+                        status: Some("blocked".to_string()),
+                        time_range: None,
+                    },
+                );
+            }
+        }
+        for (index, task) in parsed.digest.follow_up_tasks.iter().enumerate() {
+            let raw_title = (!task.title.is_empty()).then(|| strip_screen_tokens(&task.title));
+            let raw_summary = strip_screen_tokens(&task.summary);
+            let combined = format!("{} {}", raw_title.as_deref().unwrap_or(""), raw_summary);
+            if !matches_text(&combined)
+                && !overlaps_assignment(task.time_range.as_deref(), &parsed.day_key, parsed.day)
+            {
+                continue;
+            }
+            let text = build_digest_block_text(raw_title.as_deref(), &raw_summary, None);
+            if text.is_empty() {
+                continue;
+            }
+            push_entry(
+                &mut result,
+                &mut seen,
+                ProjectDigestEntry {
+                    id: format!("{}:followup:{index}", parsed.day_key),
+                    day_key: parsed.day_key.clone(),
+                    date: parsed.date,
+                    kind: ProjectDigestKind::FollowUp,
+                    title: raw_title.map(|t| crate::text::redact(&t)),
+                    text: crate::text::redact(&text),
+                    status: None,
+                    time_range: task.time_range.clone(),
+                },
+            );
+        }
+        for (index, line) in parsed.digest.at_a_glance_markdown.lines().enumerate() {
+            let cleaned = strip_screen_tokens(line);
+            if cleaned.chars().count() >= 12 && matches_text(&cleaned) {
+                push_entry(
+                    &mut result,
+                    &mut seen,
+                    ProjectDigestEntry {
+                        id: format!("{}:highlight:{index}", parsed.day_key),
+                        day_key: parsed.day_key.clone(),
+                        date: parsed.date,
+                        kind: ProjectDigestKind::Highlight,
+                        title: None,
+                        text: crate::text::redact(&excerpt(&cleaned, term_sets, 220)),
+                        status: None,
+                        time_range: None,
+                    },
+                );
+            }
+        }
+        if result.len() >= MAXIMUM_DIGEST_ENTRIES {
+            break;
+        }
+    }
+    result
+}
+
+fn linked_screen_moments(
+    tracked_id: Option<Uuid>,
+    term_sets: &[HashSet<String>],
+    rules: &[MatchRule],
+    context: &Context,
+) -> Vec<ProjectScreenMoment> {
+    let mut by_id: HashMap<i64, ProjectScreenMoment> = HashMap::new();
+    let matches_rule = |app: &str, title: &str| -> bool {
+        let app_norm = app.trim().to_lowercase();
+        let folded = crate::ids::fold(title);
+        rules.iter().any(|rule| {
+            if rule.kind != MatchRuleKind::WindowTitle {
+                return false;
+            }
+            if let Some(rule_app) = rule.app.as_deref().map(|a| a.trim().to_lowercase())
+                && !rule_app.is_empty()
+                && rule_app != app_norm
+            {
+                return false;
+            }
+            let needle = crate::ids::fold(&rule.value);
+            !needle.is_empty() && folded.contains(needle.as_str())
+        })
+    };
+    for moment in context
+        .saved_moments
+        .iter()
+        .filter(|m| m.ts >= context.recent_work_start && m.ts <= context.now)
+    {
+        if let Some(assignment) = context
+            .attribution
+            .explicit_assignment(moment.ts, moment.ts + chrono::Duration::seconds(1))
+        {
+            if tracked_id.is_none() || assignment.project_id != tracked_id {
+                continue;
+            }
+        } else {
+            let note = moment.saved_note.as_deref().unwrap_or("");
+            let combined = format!("{note} {}", moment.window_title);
+            if !matches(term_sets, &combined) && !matches_rule(&moment.app, &moment.window_title) {
+                continue;
+            }
+        }
+        let note = moment
+            .saved_note
+            .as_deref()
+            .map(|n| crate::text::redact(n).trim().to_string())
+            .unwrap_or_default();
+        let title = crate::timeline::strip_browser_chrome(&moment.window_title);
+        let excerpt_text = if note.is_empty() {
+            crate::text::redact(if title.is_empty() {
+                &moment.app
+            } else {
+                &title
+            })
+        } else {
+            note
+        };
+        by_id.insert(
+            moment.id,
+            ProjectScreenMoment {
+                id: moment.id,
+                day_key: crate::time::local_day(moment.ts)
+                    .format("%Y-%m-%d")
+                    .to_string(),
+                timestamp: moment.ts,
+                app: moment.app.clone(),
+                window_title: crate::text::redact(&title),
+                excerpt: excerpt_text.chars().take(200).collect(),
+                is_saved: true,
+            },
+        );
+    }
+    if let Some(tracked_id) = tracked_id
+        && let Some(excerpts) = context.screen_excerpts.get(&tracked_id)
+    {
+        for item in excerpts
+            .iter()
+            .filter(|m| m.timestamp >= context.recent_work_start && m.timestamp <= context.now)
+        {
+            if let Some(assignment) = context.attribution.explicit_assignment(
+                item.timestamp,
+                item.timestamp + chrono::Duration::seconds(1),
+            ) && assignment.project_id != Some(tracked_id)
+            {
+                continue;
+            }
+            by_id.entry(item.id).or_insert_with(|| item.clone());
+        }
+    }
+    let mut items: Vec<ProjectScreenMoment> = by_id.into_values().collect();
+    items.sort_by(|a, b| {
+        b.is_saved
+            .cmp(&a.is_saved)
+            .then_with(|| b.timestamp.cmp(&a.timestamp))
+    });
+    items.truncate(MAXIMUM_SCREEN_MOMENTS);
+    items
+}
+
+fn suggested_work_projects(
+    bursts: &[CodingAgentBurst],
+    attribution: &Attribution,
+    hidden: &HashSet<String>,
+    covered_keys: &HashSet<String>,
+    covered_terms: &[HashSet<String>],
+    since: DateTime<Utc>,
+) -> Vec<String> {
+    let mut seconds_by_key: HashMap<String, f64> = HashMap::new();
+    let mut sessions_by_key: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut display_name: HashMap<String, String> = HashMap::new();
+    for burst in bursts.iter().filter(|b| b.end > since) {
+        let Some(raw) = burst.work_project() else {
+            continue;
+        };
+        let canonical = attribution.canonical_project(burst).unwrap_or(raw);
+        if attribution.tracked_project_id(&canonical).is_some() {
+            continue;
+        }
+        let key = normalized(&canonical);
+        if key.is_empty() || hidden.contains(&key) || covered_keys.contains(&key) {
+            continue;
+        }
+        let terms = significant_terms(&canonical);
+        if !terms.is_empty()
+            && covered_terms
+                .iter()
+                .any(|t| !t.is_empty() && (t == &terms || t.is_subset(&terms)))
+        {
+            continue;
+        }
+        *seconds_by_key.entry(key.clone()).or_default() += burst.active_duration;
+        sessions_by_key
+            .entry(key.clone())
+            .or_default()
+            .insert(format!("{}:{}", burst.agent.raw_value(), burst.session_id));
+        display_name.entry(key).or_insert(canonical);
+    }
+    let mut keys: Vec<String> = seconds_by_key
+        .keys()
+        .filter(|k| {
+            seconds_by_key.get(*k).copied().unwrap_or(0.0) >= MINIMUM_SUGGESTED_WORK_SECONDS
+                || sessions_by_key.get(*k).map_or(0, HashSet::len)
+                    >= MINIMUM_SUGGESTED_WORK_SESSIONS
+        })
+        .cloned()
+        .collect();
+    keys.sort_by(|a, b| {
+        seconds_by_key
+            .get(b)
+            .copied()
+            .unwrap_or(0.0)
+            .partial_cmp(&seconds_by_key.get(a).copied().unwrap_or(0.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| display_name.get(a).cmp(&display_name.get(b)))
+    });
+    keys.truncate(MAXIMUM_SUGGESTED_WORK_PROJECTS);
+    keys.into_iter()
+        .filter_map(|k| display_name.remove(&k))
+        .collect()
 }
 
 pub fn build_people_and_projects(
     library: &Library,
 ) -> Result<(Vec<PersonProfile>, Vec<ProjectProfile>)> {
-    build_people_and_projects_from(library, library.list_own_meetings()?)
+    build_people_and_projects_with_options(library, library.list_own_meetings()?, true)
 }
 
 pub fn build_people_and_projects_from(
     library: &Library,
     meetings: Vec<Meeting>,
+) -> Result<(Vec<PersonProfile>, Vec<ProjectProfile>)> {
+    build_people_and_projects_with_options(library, meetings, true)
+}
+
+pub fn build_people_and_projects_with_options(
+    library: &Library,
+    meetings: Vec<Meeting>,
+    include_screen_text: bool,
 ) -> Result<(Vec<PersonProfile>, Vec<ProjectProfile>)> {
     let projections: Vec<OutcomeProjection> = meetings
         .iter()
@@ -970,9 +1693,29 @@ pub fn build_people_and_projects_from(
         .collect();
     let window_start =
         crate::time::local_day_bounds(today - chrono::Duration::days(REVIEW_DAYS - 1)).0;
+    let recent_work_start =
+        crate::time::local_day_bounds(today - chrono::Duration::days(RECENT_WORK_DAYS - 1)).0;
     let activity = library
-        .activity_blocks(window_start, now)
+        .activity_blocks(recent_work_start, now)
         .unwrap_or_default();
+    let agent_bursts = library
+        .coding_agent_bursts(recent_work_start, now)
+        .unwrap_or_default();
+    let project_curation = library.project_curation().unwrap_or_default();
+    let attribution = Attribution::with_curation(&agent_bursts, &project_curation);
+    let day_sessions = build_day_sessions(&activity, &attribution, recent_work_start, now);
+    let digests = load_recent_digests(library, today);
+    let saved_moments: Vec<ScreenMoment> = library
+        .screen_moments(recent_work_start, now)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| m.is_saved)
+        .collect();
+    let screen_excerpts = if include_screen_text {
+        load_screen_excerpts(library, &project_curation, recent_work_start, now)
+    } else {
+        HashMap::new()
+    };
     let mut outcome_texts: HashMap<Uuid, Vec<String>> = HashMap::new();
     for projection in &projections {
         let mut texts: Vec<String> = projection
@@ -1040,13 +1783,19 @@ pub fn build_people_and_projects_from(
         threads,
         projections: &projections,
         activity: activity.clone(),
+        curation: &project_curation,
+        attribution: &attribution,
+        day_sessions,
+        digests,
+        saved_moments,
+        screen_excerpts,
         people: &people,
         window_start,
+        recent_work_start,
         now,
         today,
     };
 
-    let project_curation = library.project_curation().unwrap_or_default();
     let saved_summaries = library.project_summaries().unwrap_or_default();
     let review_projects: Vec<crate::dream::MemoryProject> =
         crate::evidence::read_work_memory(library.paths().root())
@@ -1082,6 +1831,7 @@ pub fn build_people_and_projects_from(
             project.other_names.clone(),
             term_sets,
             notes,
+            project_curation.rules_for(project.id),
             &context,
         ));
     }
@@ -1146,6 +1896,7 @@ pub fn build_people_and_projects_from(
             Vec::new(),
             vec![HashSet::from([key])],
             Vec::new(),
+            Vec::new(),
             &context,
         ));
     }
@@ -1164,6 +1915,36 @@ pub fn build_people_and_projects_from(
             Vec::new(),
             vec![significant_terms(&project.name)],
             vec![note_of(project)],
+            Vec::new(),
+            &context,
+        ));
+    }
+    let covered_keys: HashSet<String> = projects
+        .iter()
+        .flat_map(|p| std::iter::once(&p.name).chain(&p.other_names))
+        .map(|n| normalized(n))
+        .collect();
+    let mut covered_terms = tracked_terms;
+    covered_terms.extend(review_terms);
+    for project in &projects {
+        covered_terms.push(significant_terms(&project.name));
+    }
+    for candidate in suggested_work_projects(
+        &attribution.bursts,
+        &attribution,
+        &hidden,
+        &covered_keys,
+        &covered_terms,
+        recent_work_start,
+    ) {
+        projects.push(profile(
+            format!("work:{}", normalized(&candidate)),
+            candidate.clone(),
+            ProjectKind::SuggestedWork,
+            Vec::new(),
+            vec![significant_terms(&candidate)],
+            Vec::new(),
+            Vec::new(),
             &context,
         ));
     }
@@ -1242,6 +2023,13 @@ pub fn build_people_and_projects_from(
     Ok((people, projects))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectSummarySave {
+    Saved,
+    Invalidated,
+    Unavailable,
+}
+
 impl Library {
     pub fn projects(&self) -> Result<Vec<ProjectProfile>> {
         Ok(build_people_and_projects(self)?.1)
@@ -1252,7 +2040,21 @@ impl Library {
     }
 
     pub fn save_project_curation(&self, curation: &ProjectCuration) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
         write_json(&self.paths().projects_dir().join("tracked.json"), curation)
+    }
+
+    pub fn update_project_curation(
+        &self,
+        mutate: impl FnOnce(&mut ProjectCuration) -> bool,
+    ) -> Result<bool> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        let mut curation = self.project_curation()?;
+        if !mutate(&mut curation) {
+            return Ok(false);
+        }
+        write_json(&self.paths().projects_dir().join("tracked.json"), &curation)?;
+        Ok(true)
     }
 
     pub fn project_summaries(&self) -> Result<Vec<ProjectSummary>> {
@@ -1262,6 +2064,35 @@ impl Library {
     }
 
     pub fn save_project_summary(&self, summary: ProjectSummary) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        self.save_project_summary_locked(summary)
+    }
+
+    pub fn save_project_summary_if_unrevoked(
+        &self,
+        summary: ProjectSummary,
+        started_revision: u64,
+    ) -> Result<ProjectSummarySave> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        let Some(state) = crate::evidence::read_state(self.paths().root()) else {
+            return Ok(ProjectSummarySave::Unavailable);
+        };
+        if summary_invalidated_since(&summary, &state, started_revision) {
+            return Ok(ProjectSummarySave::Invalidated);
+        }
+        if let Some(tracked_id) = summary
+            .project_id
+            .strip_prefix("tracked:")
+            .and_then(|raw| Uuid::parse_str(raw).ok())
+            && self.project_curation()?.tracked_by_id(tracked_id).is_none()
+        {
+            return Ok(ProjectSummarySave::Invalidated);
+        }
+        self.save_project_summary_locked(summary)?;
+        Ok(ProjectSummarySave::Saved)
+    }
+
+    fn save_project_summary_locked(&self, summary: ProjectSummary) -> Result<()> {
         let mut all = self.project_summaries()?;
         all.retain(|s| s.project_id != summary.project_id);
         all.push(summary);
@@ -1269,6 +2100,7 @@ impl Library {
     }
 
     pub fn remove_project_summary(&self, project_id: &str) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
         let path = self.paths().projects_dir().join("summaries.json");
         let mut all = self.project_summaries()?;
         let before = all.len();
@@ -1284,6 +2116,217 @@ impl Library {
         }
         write_project_summaries(&path, all)
     }
+
+    pub fn withdraw_project_summaries_citing_days(&self, day_keys: &HashSet<String>) -> Result<()> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        withdraw_summaries_citing_days(self.paths().root(), day_keys)
+    }
+}
+
+fn summary_invalidated_since(
+    summary: &ProjectSummary,
+    state: &crate::evidence::EvidenceState,
+    started_revision: u64,
+) -> bool {
+    if state.revision <= started_revision {
+        return false;
+    }
+    let activity = state.invalidated_activity_days.as_ref();
+    if summary.source_day_keys.iter().any(|day| {
+        let day_rev = state.invalidated_days.get(day).copied().unwrap_or(0);
+        let act_rev = activity.and_then(|m| m.get(day)).copied().unwrap_or(0);
+        day_rev.max(act_rev) > started_revision
+    }) {
+        return true;
+    }
+    if let Some(meetings) = state.invalidated_meetings.as_ref()
+        && summary
+            .meeting_ids
+            .iter()
+            .any(|id| meetings.get(&id.to_uppercase()).copied().unwrap_or(0) > started_revision)
+    {
+        return true;
+    }
+    (summary
+        .evidence_sources
+        .contains(&ProjectSourceKind::Review)
+        || (summary.meeting_ids.is_empty() && summary.source_day_keys.is_empty()))
+        && state.memory_cleared_revision.unwrap_or(0) > started_revision
+}
+
+pub(crate) fn withdraw_summaries_citing_days(
+    root: &std::path::Path,
+    day_keys: &HashSet<String>,
+) -> Result<()> {
+    withdraw_summaries(root, &HashSet::new(), day_keys)
+}
+
+pub(crate) fn withdraw_summaries(
+    root: &std::path::Path,
+    meeting_ids: &HashSet<String>,
+    day_keys: &HashSet<String>,
+) -> Result<()> {
+    if meeting_ids.is_empty() && day_keys.is_empty() {
+        return Ok(());
+    }
+    let upper_meetings: HashSet<String> = meeting_ids.iter().map(|id| id.to_uppercase()).collect();
+    let path = root.join("projects").join("summaries.json");
+    let stored: Vec<ProjectSummary> = read_json(&path)?.unwrap_or_default();
+    let mut all: Vec<ProjectSummary> = stored.into_iter().map(summary_from_disk).collect();
+    let before = all.len();
+    all.retain(|summary| {
+        summary
+            .meeting_ids
+            .iter()
+            .all(|id| !upper_meetings.contains(&id.to_uppercase()))
+            && summary
+                .source_day_keys
+                .iter()
+                .all(|key| !day_keys.contains(key))
+    });
+    if all.len() == before {
+        return Ok(());
+    }
+    if all.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
+            _ => Ok(()),
+        };
+    }
+    write_project_summaries(&path, all)
+}
+
+fn load_recent_digests(library: &Library, today: NaiveDate) -> Vec<ParsedDayDigest> {
+    let mut result = Vec::new();
+    for offset in 0..RECENT_WORK_DAYS {
+        let day = today - chrono::Duration::days(offset);
+        let Ok(Some(digest)) = library.day_digest(day) else {
+            continue;
+        };
+        if digest.markdown.trim().is_empty() {
+            continue;
+        }
+        let date = crate::time::local_day_bounds(day).0;
+        result.push(ParsedDayDigest {
+            day_key: day.format("%Y-%m-%d").to_string(),
+            day,
+            date,
+            digest,
+        });
+    }
+    result
+}
+
+fn load_screen_excerpts(
+    library: &Library,
+    curation: &ProjectCuration,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> HashMap<Uuid, Vec<ProjectScreenMoment>> {
+    let mut result: HashMap<Uuid, Vec<ProjectScreenMoment>> = HashMap::new();
+    for project in &curation.tracked {
+        let mut by_id: HashMap<i64, ProjectScreenMoment> = HashMap::new();
+        for name in project.all_names() {
+            let query = name.trim();
+            if query.chars().count() < 3 {
+                continue;
+            }
+            let Ok(hits) = library.search_ocr(
+                query,
+                crate::search::MatchMode::All,
+                Some((start, end)),
+                None,
+                4,
+            ) else {
+                continue;
+            };
+            for hit in hits {
+                if by_id.contains_key(&hit.moment.id) {
+                    continue;
+                }
+                let cleaned = crate::text::redact(&hit.snippet.replace(['«', '»'], ""))
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if cleaned.is_empty() {
+                    continue;
+                }
+                let title = crate::timeline::strip_browser_chrome(&hit.moment.window_title);
+                by_id.insert(
+                    hit.moment.id,
+                    ProjectScreenMoment {
+                        id: hit.moment.id,
+                        day_key: crate::time::local_day(hit.moment.ts)
+                            .format("%Y-%m-%d")
+                            .to_string(),
+                        timestamp: hit.moment.ts,
+                        app: hit.moment.app,
+                        window_title: crate::text::redact(&title),
+                        excerpt: cleaned.chars().take(200).collect(),
+                        is_saved: false,
+                    },
+                );
+                if by_id.len() >= 4 {
+                    break;
+                }
+            }
+            if by_id.len() >= 4 {
+                break;
+            }
+        }
+        let mut assignments: Vec<&WorkAssignment> = curation
+            .assignments_for(project.id)
+            .into_iter()
+            .filter(|a| a.end > start && a.start < end)
+            .collect();
+        assignments.sort_by_key(|a| std::cmp::Reverse(a.start));
+        for assignment in assignments.into_iter().take(4) {
+            if by_id
+                .values()
+                .any(|m| m.timestamp >= assignment.start && m.timestamp <= assignment.end)
+            {
+                continue;
+            }
+            let Ok(moments) = library.screen_moments(assignment.start, assignment.end) else {
+                continue;
+            };
+            let Some(moment) = moments
+                .into_iter()
+                .find(|m| m.text.as_deref().is_some_and(|t| t.trim().len() >= 16))
+            else {
+                continue;
+            };
+            let Some(text) = moment.text.as_deref() else {
+                continue;
+            };
+            let cleaned = crate::text::redact(text)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
+            if cleaned.len() < 16 {
+                continue;
+            }
+            let title = crate::timeline::strip_browser_chrome(&moment.window_title);
+            by_id.insert(
+                moment.id,
+                ProjectScreenMoment {
+                    id: moment.id,
+                    day_key: assignment.day_key.clone(),
+                    timestamp: moment.ts,
+                    app: moment.app,
+                    window_title: crate::text::redact(&title),
+                    excerpt: cleaned.chars().take(200).collect(),
+                    is_saved: moment.is_saved,
+                },
+            );
+        }
+        if !by_id.is_empty() {
+            let mut list: Vec<ProjectScreenMoment> = by_id.into_values().collect();
+            list.sort_by_key(|m| std::cmp::Reverse(m.timestamp));
+            result.insert(project.id, list);
+        }
+    }
+    result
 }
 
 pub(crate) fn write_project_summaries(
@@ -1380,13 +2423,22 @@ mod tests {
                 end: now - chrono::Duration::minutes(10 * index),
             })
             .collect();
+        let curation = ProjectCuration::default();
+        let attribution = Attribution::new(&[]);
         let context = Context {
             texts: Vec::new(),
             threads: Vec::new(),
             projections: &[],
             activity,
+            curation: &curation,
+            attribution: &attribution,
+            day_sessions: Vec::new(),
+            digests: Vec::new(),
+            saved_moments: Vec::new(),
+            screen_excerpts: HashMap::new(),
             people: &[],
             window_start: now - chrono::Duration::days(REVIEW_DAYS),
+            recent_work_start: now - chrono::Duration::days(RECENT_WORK_DAYS),
             now,
             today: crate::time::local_day(now),
         };
@@ -1396,6 +2448,7 @@ mod tests {
             ProjectKind::Tracked,
             Vec::new(),
             vec![significant_terms("Atlas")],
+            Vec::new(),
             Vec::new(),
             &context,
         );
@@ -1455,9 +2508,14 @@ mod tests {
                 meeting_id: Some(crate::ids::uuid_upper(&Uuid::new_v4())),
                 meeting_title: Some("Laptop refresh".into()),
                 meeting_date: Some("2026-10-15".into()),
+                source_kind: None,
+                day_key: None,
+                source_title: None,
             }],
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
+            source_day_keys: Vec::new(),
+            evidence_sources: vec![ProjectSourceKind::Meeting, ProjectSourceKind::Agent],
             evidence_fingerprint: "abc".into(),
             generated_at: crate::time::parse_iso("2026-10-18T09:00:00Z").unwrap(),
             engine_name: "Qwen3.5 4B".into(),
@@ -1478,6 +2536,10 @@ mod tests {
             "untracked notes would break the macOS decoder"
         );
         assert_eq!(entries[0]["projectID"], crate::ids::uuid_upper(&id));
+        assert_eq!(
+            entries[0]["evidenceSources"],
+            serde_json::json!(["meeting", "agent"])
+        );
         let date = entries[0]["points"][0]["meetingDate"].as_str().unwrap();
         assert!(crate::time::parse_iso(date).is_some(), "{date}");
 
@@ -1515,5 +2577,322 @@ mod tests {
         assert!(within_one_edit("milena", "milana"));
         assert!(within_one_edit("milena", "milen"));
         assert!(!within_one_edit("milena", "marko"));
+    }
+
+    #[test]
+    fn projects_aggregate_timeline_digests_agent_work_moments_and_assignments() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let now = Utc::now();
+        let start = now - chrono::Duration::hours(2);
+        let end = now - chrono::Duration::hours(1);
+        let day_key = crate::time::local_day(now).format("%Y-%m-%d").to_string();
+        let atlas_id = Uuid::new_v4();
+        let mut curation = ProjectCuration::default();
+        curation.tracked.push(TrackedProject {
+            id: atlas_id,
+            name: "Atlas".into(),
+            other_names: Vec::new(),
+            created_at: now,
+        });
+        curation.assign_work(&day_key, start, end, Some(atlas_id));
+        curation.add_rule(MatchRuleKind::AgentProject, "atlas-backend", None, atlas_id);
+        library.save_project_curation(&curation).unwrap();
+
+        library
+            .append_activity("Figma", "Wireframes v3", start, end)
+            .unwrap();
+        library
+            .upsert_coding_agent_bursts(&[
+                crate::coding_agents::CodingAgentBurst {
+                    agent: crate::coding_agents::CodingAgentKind::ClaudeCode,
+                    session_id: "s1".into(),
+                    title: "Webhook retry fix".into(),
+                    project: "atlas-backend".into(),
+                    branch: Some("feat/retry".into()),
+                    start,
+                    end: start + chrono::Duration::minutes(30),
+                    active_duration: 1800.0,
+                    prompts: vec!["Add backoff".into()],
+                    prompt_count: 1,
+                    final_reply: Some("Added retry loop.".into()),
+                    changed_files: vec!["retry.rs".into()],
+                    changed_file_count: 1,
+                    actions: vec![crate::coding_agents::CodingAgentAction::Commit {
+                        message: "Add retry".into(),
+                    }],
+                    pull_requests: Vec::new(),
+                    tool_call_count: 2,
+                },
+                crate::coding_agents::CodingAgentBurst {
+                    agent: crate::coding_agents::CodingAgentKind::Codex,
+                    session_id: "s2".into(),
+                    title: "Standalone CLI".into(),
+                    project: "standalone-cli".into(),
+                    branch: Some("main".into()),
+                    start: now - chrono::Duration::hours(5),
+                    end: now - chrono::Duration::hours(4),
+                    active_duration: 2400.0,
+                    prompts: vec!["Add parser".into()],
+                    prompt_count: 1,
+                    final_reply: None,
+                    changed_files: Vec::new(),
+                    changed_file_count: 0,
+                    actions: Vec::new(),
+                    pull_requests: Vec::new(),
+                    tool_call_count: 1,
+                },
+            ])
+            .unwrap();
+        let shot = library
+            .record_screen_moment(&crate::timeline::NewScreenMoment {
+                ts: start + chrono::Duration::minutes(5),
+                app: "Figma".into(),
+                window_title: "Wireframes v3".into(),
+                trigger: "manual".into(),
+                path: String::new(),
+                text: "Atlas rollout metrics".into(),
+                text_source: "ocr".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        library
+            .save_moment(shot, "Approved checkout layout")
+            .unwrap();
+        let journal = library.journal_path(crate::time::local_day(now));
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        std::fs::write(
+            &journal,
+            "## Day summary\n\n### At a glance\n- Wrapped up Atlas retries.\n\n### Decisions and next steps\n- Decision: Cap Atlas backoff at 30s.\n- Blocker: Waiting on Atlas staging keys.\n",
+        )
+        .unwrap();
+
+        let projects = library.projects().unwrap();
+        let atlas = projects
+            .iter()
+            .find(|p| p.tracked_id() == Some(atlas_id))
+            .unwrap();
+        assert!(atlas.week_seconds >= 3599.0);
+        assert_eq!(atlas.work_sessions.len(), 1);
+        assert!(atlas.work_sessions[0].is_assigned);
+        assert_eq!(atlas.agent_work.len(), 1);
+        assert_eq!(atlas.agent_work[0].commits, 1);
+        assert!(!atlas.digest_entries.is_empty());
+        assert!(!atlas.screen_moments.is_empty());
+        assert!(atlas.screen_moments[0].is_saved);
+        assert!(
+            projects
+                .iter()
+                .any(|p| p.name == "standalone-cli" && p.kind == ProjectKind::SuggestedWork)
+        );
+    }
+
+    #[test]
+    fn withdraw_summaries_citing_days_removes_only_affected_summaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let first_id = Uuid::new_v4();
+        let second_id = Uuid::new_v4();
+        let make = |id: Uuid, days: Vec<String>| ProjectSummary {
+            project_id: format!("tracked:{}", crate::ids::uuid_upper(&id)),
+            overview: "Status".into(),
+            points: Vec::new(),
+            open_questions: Vec::new(),
+            meeting_ids: Vec::new(),
+            source_day_keys: days,
+            evidence_sources: Vec::new(),
+            evidence_fingerprint: "fp".into(),
+            generated_at: Utc::now(),
+            engine_name: "Test".into(),
+            location: "on this PC".into(),
+        };
+        library
+            .save_project_summary(make(first_id, vec!["2026-10-15".into()]))
+            .unwrap();
+        library
+            .save_project_summary(make(second_id, vec!["2026-10-16".into()]))
+            .unwrap();
+
+        let days = HashSet::from(["2026-10-15".to_string()]);
+        withdraw_summaries_citing_days(dir.path(), &days).unwrap();
+
+        let remaining = library.project_summaries().unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(
+            remaining[0].project_id,
+            format!("tracked:{}", crate::ids::uuid_upper(&second_id))
+        );
+    }
+
+    #[test]
+    fn update_project_curation_serializes_concurrent_edits_without_clobbering() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let library = Library::open(crate::LibraryPaths::new(&root)).unwrap();
+        let atlas = Uuid::new_v4();
+        let beta = Uuid::new_v4();
+        let curation = ProjectCuration {
+            version: 1,
+            tracked: vec![
+                TrackedProject {
+                    id: atlas,
+                    name: "Atlas".into(),
+                    other_names: Vec::new(),
+                    created_at: Utc::now(),
+                },
+                TrackedProject {
+                    id: beta,
+                    name: "Beta".into(),
+                    other_names: Vec::new(),
+                    created_at: Utc::now(),
+                },
+            ],
+            hidden_names: Vec::new(),
+            assignments: Vec::new(),
+            rules: Vec::new(),
+        };
+        library.save_project_curation(&curation).unwrap();
+
+        let base = crate::time::parse_iso("2026-05-27T09:00:00Z").unwrap();
+        let lib_a = library.clone();
+        let lib_b = library.clone();
+        let handle_a = std::thread::spawn(move || {
+            lib_a
+                .update_project_curation(|c| {
+                    c.assign_work(
+                        "2026-05-27",
+                        base,
+                        base + chrono::Duration::minutes(30),
+                        Some(atlas),
+                    )
+                })
+                .unwrap()
+        });
+        let handle_b = std::thread::spawn(move || {
+            lib_b
+                .update_project_curation(|c| {
+                    c.assign_work(
+                        "2026-05-27",
+                        base + chrono::Duration::minutes(30),
+                        base + chrono::Duration::minutes(60),
+                        Some(beta),
+                    )
+                })
+                .unwrap()
+        });
+        assert!(handle_a.join().unwrap());
+        assert!(handle_b.join().unwrap());
+
+        let final_curation = library.project_curation().unwrap();
+        assert_eq!(final_curation.assignments.len(), 2);
+        assert!(
+            final_curation
+                .assignments
+                .iter()
+                .any(|a| a.project_id == Some(atlas))
+        );
+        assert!(
+            final_curation
+                .assignments
+                .iter()
+                .any(|a| a.project_id == Some(beta))
+        );
+    }
+
+    #[test]
+    fn save_project_summary_if_unrevoked_discards_stale_in_flight_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let atlas = Uuid::new_v4();
+        let curation = ProjectCuration {
+            version: 1,
+            tracked: vec![TrackedProject {
+                id: atlas,
+                name: "Atlas".into(),
+                other_names: Vec::new(),
+                created_at: Utc::now(),
+            }],
+            hidden_names: Vec::new(),
+            assignments: Vec::new(),
+            rules: Vec::new(),
+        };
+        library.save_project_curation(&curation).unwrap();
+
+        let at = crate::time::parse_iso("2026-10-15T12:00:00Z").unwrap();
+        let day_key = crate::time::local_day(at).format("%Y-%m-%d").to_string();
+        let started_revision = crate::evidence::current_revision_locked(dir.path())
+            .unwrap()
+            .unwrap();
+
+        crate::evidence::with_screen_mutation(
+            dir.path(),
+            &[at],
+            crate::evidence::EvidenceChange::Removal,
+            || Ok(()),
+        )
+        .unwrap();
+
+        let stale = ProjectSummary {
+            project_id: format!("tracked:{}", crate::ids::uuid_upper(&atlas)),
+            overview: "Stale".into(),
+            points: Vec::new(),
+            open_questions: Vec::new(),
+            meeting_ids: Vec::new(),
+            source_day_keys: vec![day_key.clone()],
+            evidence_sources: vec![ProjectSourceKind::Timeline],
+            evidence_fingerprint: "fp1".into(),
+            generated_at: Utc::now(),
+            engine_name: "Test".into(),
+            location: "on this PC".into(),
+        };
+        assert_eq!(
+            library
+                .save_project_summary_if_unrevoked(stale.clone(), started_revision)
+                .unwrap(),
+            ProjectSummarySave::Invalidated
+        );
+        assert!(library.project_summaries().unwrap().is_empty());
+
+        let post_revision = crate::evidence::current_revision_locked(dir.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            library
+                .save_project_summary_if_unrevoked(stale.clone(), post_revision)
+                .unwrap(),
+            ProjectSummarySave::Saved
+        );
+        assert_eq!(library.project_summaries().unwrap().len(), 1);
+
+        std::fs::write(dir.path().join(crate::evidence::EVIDENCE_FILE), "not json").unwrap();
+        assert_eq!(
+            crate::evidence::current_revision_locked(dir.path()).unwrap(),
+            None
+        );
+        assert_eq!(
+            library
+                .save_project_summary_if_unrevoked(stale, post_revision)
+                .unwrap(),
+            ProjectSummarySave::Unavailable
+        );
+        std::fs::remove_file(dir.path().join(crate::evidence::EVIDENCE_FILE)).unwrap();
+
+        let meeting = library.create_meeting("Atlas sync", "Zoom", at).unwrap();
+        let meeting_only = ProjectSummary {
+            project_id: format!("tracked:{}", crate::ids::uuid_upper(&atlas)),
+            overview: "Meeting only".into(),
+            points: Vec::new(),
+            open_questions: Vec::new(),
+            meeting_ids: vec![crate::ids::uuid_upper(&meeting.id)],
+            source_day_keys: Vec::new(),
+            evidence_sources: vec![ProjectSourceKind::Meeting],
+            evidence_fingerprint: "fp2".into(),
+            generated_at: Utc::now(),
+            engine_name: "Test".into(),
+            location: "on this PC".into(),
+        };
+        library.save_project_summary(meeting_only).unwrap();
+        library.delete_meeting(&meeting).unwrap();
+        assert!(library.project_summaries().unwrap().is_empty());
     }
 }

@@ -6,6 +6,7 @@ use lokalbot_ai::project_status;
 use lokalbot_ai::remote_gate::Priority;
 use lokalbot_ai::think::allows_automatic_main_inference;
 use lokalbot_core::ProjectProfile;
+use lokalbot_core::projects::ProjectSummarySave;
 use parking_lot::Mutex;
 
 use crate::models::Models;
@@ -39,6 +40,30 @@ fn due_automatically(
 
 fn attempt_key(project_id: &str, fingerprint: &str) -> String {
     format!("{project_id}{fingerprint}")
+}
+
+fn finish_save(
+    outcome: ProjectSummarySave,
+    automatic: bool,
+    attempts: &Mutex<HashSet<String>>,
+    key: &str,
+) -> Result<()> {
+    match outcome {
+        ProjectSummarySave::Saved => Ok(()),
+        ProjectSummarySave::Invalidated => {
+            attempts.lock().remove(key);
+            Ok(())
+        }
+        ProjectSummarySave::Unavailable => {
+            if automatic {
+                Ok(())
+            } else {
+                Err(anyhow!(
+                    "Project evidence is temporarily unavailable. Try again once pending changes finish."
+                ))
+            }
+        }
+    }
 }
 
 impl ProjectNotes {
@@ -80,6 +105,11 @@ impl ProjectNotes {
                 return;
             }
             let library = &notes.shared.library;
+            let Ok(Some(_)) =
+                lokalbot_core::evidence::current_revision_locked(library.paths().root())
+            else {
+                return;
+            };
             let Ok(projects) = library.projects() else {
                 return;
             };
@@ -121,6 +151,19 @@ impl ProjectNotes {
                 "Download the Think model in Settings → Models first."
             ));
         }
+        let started_revision = match lokalbot_core::evidence::current_revision_locked(
+            shared.library.paths().root(),
+        )? {
+            Some(revision) => revision,
+            None => {
+                if automatic {
+                    return Ok(());
+                }
+                return Err(anyhow!(
+                    "Project evidence is temporarily unavailable. Try again once pending changes finish."
+                ));
+            }
+        };
         let settings = shared.settings();
         let think = shared
             .think(&settings)?
@@ -135,16 +178,11 @@ impl ProjectNotes {
         if automatic && !allows_automatic_main_inference(&shared.settings()) {
             return Ok(());
         }
-        if !shared
+        let outcome = shared
             .library
-            .projects()?
-            .iter()
-            .any(|p| p.id == project_id)
-        {
-            return Ok(());
-        }
-        shared.library.save_project_summary(summary)?;
-        Ok(())
+            .save_project_summary_if_unrevoked(summary.clone(), started_revision)?;
+        let key = attempt_key(&project.id, &summary.evidence_fingerprint);
+        finish_save(outcome, automatic, &self.attempts, &key)
     }
 
     fn finished(&self, project_id: String) {
@@ -191,6 +229,11 @@ mod tests {
             last_active: None,
             summary: None,
             review_notes: Vec::new(),
+            agent_work: Vec::new(),
+            digest_entries: Vec::new(),
+            work_sessions: Vec::new(),
+            screen_moments: Vec::new(),
+            rules: Vec::new(),
         }
     }
 
@@ -201,6 +244,8 @@ mod tests {
             points: Vec::new(),
             open_questions: Vec::new(),
             meeting_ids: Vec::new(),
+            source_day_keys: Vec::new(),
+            evidence_sources: Vec::new(),
             evidence_fingerprint: fingerprint.into(),
             generated_at: Utc::now(),
             engine_name: "test".into(),
@@ -237,5 +282,40 @@ mod tests {
         let mut empty = project(ProjectKind::Tracked);
         empty.meetings.clear();
         assert!(!due_automatically(&empty, &none, &none));
+    }
+
+    #[test]
+    fn unavailable_save_keeps_automatic_retry_suppressed_and_errors_on_manual() {
+        let attempts = Mutex::new(HashSet::from(["tracked:1fp".to_string()]));
+        assert!(
+            finish_save(
+                ProjectSummarySave::Unavailable,
+                true,
+                &attempts,
+                "tracked:1fp"
+            )
+            .is_ok()
+        );
+        assert!(attempts.lock().contains("tracked:1fp"));
+        assert!(
+            finish_save(
+                ProjectSummarySave::Unavailable,
+                false,
+                &attempts,
+                "tracked:1fp"
+            )
+            .is_err()
+        );
+        assert!(attempts.lock().contains("tracked:1fp"));
+        assert!(
+            finish_save(
+                ProjectSummarySave::Invalidated,
+                true,
+                &attempts,
+                "tracked:1fp"
+            )
+            .is_ok()
+        );
+        assert!(!attempts.lock().contains("tracked:1fp"));
     }
 }

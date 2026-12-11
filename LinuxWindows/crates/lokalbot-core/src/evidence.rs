@@ -101,6 +101,15 @@ pub fn read_state(root: &Path) -> Option<EvidenceState> {
     }
 }
 
+pub fn current_revision(root: &Path) -> Option<u64> {
+    read_state(root).map(|state| state.revision)
+}
+
+pub fn current_revision_locked(root: &Path) -> Result<Option<u64>> {
+    let _lock = StoreLock::acquire(root)?;
+    Ok(current_revision(root))
+}
+
 pub fn read_work_memory(root: &Path) -> Option<Vec<u8>> {
     let state = read_state(root)?;
     let bytes = fs::read(root.join(MEMORY_FILE)).ok()?;
@@ -194,6 +203,15 @@ fn meeting_change<T>(
             .map_err(anyhow::Error::from)?;
         if change == EvidenceChange::Removal {
             retract_generated_journals(root, dates.iter().map(|at| crate::time::local_day(*at)))?;
+            let meeting_ids: std::collections::HashSet<String> = meetings
+                .iter()
+                .map(|meeting| ids::uuid_upper(&meeting.id))
+                .collect();
+            let day_keys: std::collections::HashSet<String> = dates
+                .iter()
+                .map(|at| crate::time::local_day(*at).format("%Y-%m-%d").to_string())
+                .collect();
+            crate::projects::withdraw_summaries(root, &meeting_ids, &day_keys)?;
         }
         mutation()
     })();
@@ -233,6 +251,11 @@ pub fn with_screen_mutation<T>(
             .map_err(anyhow::Error::from)?;
         if change == EvidenceChange::Removal {
             retract_generated_journals(root, dates.iter().map(|at| crate::time::local_day(*at)))?;
+            let day_keys: std::collections::HashSet<String> = dates
+                .iter()
+                .map(|at| crate::time::local_day(*at).format("%Y-%m-%d").to_string())
+                .collect();
+            crate::projects::withdraw_summaries_citing_days(root, &day_keys)?;
         }
         mutation()
     })();

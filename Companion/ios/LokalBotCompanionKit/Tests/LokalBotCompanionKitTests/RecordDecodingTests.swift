@@ -132,4 +132,23 @@ struct RecordDecodingTests {
         #expect(result.citations[1].meetingId == nil)
         #expect(result.location == .remote)
     }
+
+    @Test func projectDecodesOptionalRecentWork() throws {
+        let legacy = try CompanionJSON.decode(Project.self, from: """
+        { "id": "p1", "name": "Onboarding", "yourActions": [], "waitingOnOthers": [],
+          "decisions": [], "timeThisWeekSeconds": 600, "people": [], "meetingIds": [] }
+        """)
+        #expect(legacy.recentWork.isEmpty)
+
+        let withWork = try CompanionJSON.decode(Project.self, from: """
+        { "id": "p1", "name": "Onboarding", "yourActions": [], "waitingOnOthers": [],
+          "decisions": [], "timeThisWeekSeconds": 600, "people": [], "meetingIds": [],
+          "recentWork": [ { "day": "2026-10-30", "kind": "agent", "title": "Onboarding step reducer",
+                            "detail": "Claude Code · 1 commit", "seconds": 900 } ] }
+        """)
+        #expect(withWork.recentWork.count == 1)
+        #expect(withWork.recentWork[0].day == "2026-10-30")
+        #expect(withWork.recentWork[0].kind == "agent")
+        #expect(withWork.recentWork[0].seconds == 900)
+    }
 }

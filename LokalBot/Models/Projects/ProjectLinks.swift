@@ -5,6 +5,7 @@ struct ProjectProfile: Identifiable, Equatable, Sendable {
         case tracked(UUID)
         case suggestedTopic
         case suggestedReview
+        case suggestedWork
     }
 
     struct Mention: Equatable, Sendable {
@@ -41,6 +42,63 @@ struct ProjectProfile: Identifiable, Equatable, Sendable {
         let seconds: TimeInterval
     }
 
+    struct AgentWorkRef: Identifiable, Equatable, Sendable {
+        let id: String
+        let dayKey: String
+        let date: Date
+        let agent: String
+        let project: String
+        let branch: String?
+        let title: String
+        let prompts: [String]
+        let finalReply: String?
+        let changedFileCount: Int
+        let openedPullRequests: [String]
+        let mergedPullRequests: Int
+        let commits: Int
+        let activeSeconds: TimeInterval
+    }
+
+    struct DigestRef: Identifiable, Equatable, Sendable {
+        enum Kind: String, Equatable, Sendable {
+            case focusBlock
+            case decision
+            case blocker
+            case followUp
+            case highlight
+        }
+
+        let id: String
+        let dayKey: String
+        let date: Date
+        let kind: Kind
+        let title: String?
+        let text: String
+        let status: String?
+        let timeRange: String?
+    }
+
+    struct WorkSessionRef: Identifiable, Equatable, Sendable {
+        let id: String
+        let dayKey: String
+        let start: Date
+        let end: Date
+        let duration: TimeInterval
+        let title: String
+        let apps: [String]
+        let isAssigned: Bool
+    }
+
+    struct ScreenMomentRef: Identifiable, Equatable, Sendable {
+        let id: Int64
+        let dayKey: String
+        let timestamp: Date
+        let app: String
+        let windowTitle: String
+        let excerpt: String
+        let isSaved: Bool
+    }
+
     let id: String
     let name: String
     let kind: Kind
@@ -56,6 +114,12 @@ struct ProjectProfile: Identifiable, Equatable, Sendable {
     var people: [String]
     var lastActive: Date?
     var windowCount = 0
+    var agentWork: [AgentWorkRef] = []
+    var digestEntries: [DigestRef] = []
+    var workSessions: [WorkSessionRef] = []
+    var screenMoments: [ScreenMomentRef] = []
+    var rules: [ProjectCuration.MatchRule] = []
+    var evidenceEpoch: UInt64?
 
     var trackedID: UUID? {
         if case .tracked(let id) = kind { return id }
@@ -65,23 +129,42 @@ struct ProjectProfile: Identifiable, Equatable, Sendable {
     var openActionCount: Int { myActions.count + othersActions.count }
     var trackedSeconds: TimeInterval { days.reduce(0) { $0 + $1.seconds } }
     var meetingIDs: Set<UUID> { Set(meetings.map(\.id)) }
+    var hasTimelineWork: Bool {
+        !agentWork.isEmpty || !digestEntries.isEmpty || !workSessions.isEmpty || !screenMoments.isEmpty
+    }
 
     func tracked(as trackedID: UUID, selectionID: String) -> ProjectProfile {
         ProjectProfile(id: selectionID, name: name, kind: .tracked(trackedID), otherNames: otherNames,
                        meetings: meetings, myActions: myActions, othersActions: othersActions,
                        olderOthersActions: olderOthersActions, decisions: decisions, reviewNotes: reviewNotes,
                        days: days, windows: windows, people: people, lastActive: lastActive,
-                       windowCount: windowCount)
+                       windowCount: windowCount, agentWork: agentWork, digestEntries: digestEntries,
+                       workSessions: workSessions, screenMoments: screenMoments, rules: rules,
+                       evidenceEpoch: evidenceEpoch)
     }
 }
 
 enum ProjectLinks {
     static let reviewDays = 7
+    static let recentWorkDays = 30
     static let maximumWindows = 6
     static let maximumDecisions = 8
     static let maximumMentionCharacters = 180
     static let maximumMentionsPerMeeting = 3
     static let recentOthersActionDays = 14
+    static let maximumAgentWork = 10
+    static let maximumDigestEntries = 12
+    static let maximumWorkSessions = 10
+    static let maximumScreenMoments = 8
+    static let minimumSuggestedWorkSeconds: TimeInterval = 15 * 60
+    static let minimumSuggestedWorkSessions = 2
+    static let maximumSuggestedWorkProjects = 6
+
+    struct DayDigestInput: Equatable, Sendable {
+        let dayKey: String
+        let date: Date
+        let markdown: String
+    }
 
     struct TranscriptLine: Equatable, Sendable {
         let start: TimeInterval
@@ -116,6 +199,10 @@ enum ProjectLinks {
         var transcripts: [UUID: TranscriptText] = [:]
         var projections: [MeetingOutcomeProjection] = []
         var activity: [ActivityBlock] = []
+        var agentBursts: [CodingAgentBurst] = []
+        var digests: [DayDigestInput] = []
+        var savedMoments: [ActivityStore.SavedMoment] = []
+        var screenExcerpts: [UUID: [ProjectProfile.ScreenMomentRef]] = [:]
         var people: [PersonProfile] = []
         var excludedTopicWords: Set<String> = []
     }
@@ -153,11 +240,26 @@ enum ProjectLinks {
         let mentions: [ProjectProfile.Mention]
     }
 
+    private struct ParsedDigest {
+        let dayKey: String
+        let date: Date
+        let presentation: DayDigestPresentation
+    }
+
+    private struct DaySessionEntry {
+        let dayKey: String
+        let session: TimelineWorkSession
+    }
+
     private struct Context {
         let input: Input
         let texts: [MeetingText]
         let threads: [ActionThread]
+        let attribution: TimelineProjectAttribution
+        let daySessions: [DaySessionEntry]
+        let parsedDigests: [ParsedDigest]
         let windowStart: Date
+        let recentWorkStart: Date
         let now: Date
         let calendar: Calendar
     }
@@ -171,8 +273,19 @@ enum ProjectLinks {
             .filter { $0.status != .done }
         let windowStart: Date = calendar.date(byAdding: .day, value: -(reviewDays - 1),
                                               to: calendar.startOfDay(for: now)) ?? now
+        let recentWorkStart: Date = calendar.date(byAdding: .day, value: -(recentWorkDays - 1),
+                                                  to: calendar.startOfDay(for: now)) ?? now
+        let attribution = TimelineProjectAttribution(bursts: input.agentBursts, curation: input.curation)
+        let daySessions = buildDaySessions(
+            activity: input.activity, attribution: attribution, since: recentWorkStart,
+            now: now, calendar: calendar)
+        let parsedDigests: [ParsedDigest] = input.digests
+            .filter { $0.date >= recentWorkStart && !$0.markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.dayKey > $1.dayKey }
+            .map { ParsedDigest(dayKey: $0.dayKey, date: $0.date, presentation: DayDigestPresentation(markdown: $0.markdown)) }
         let context = Context(input: input, texts: meetingTexts(meetings, input: input), threads: threads,
-                              windowStart: windowStart, now: now, calendar: calendar)
+                              attribution: attribution, daySessions: daySessions, parsedDigests: parsedDigests,
+                              windowStart: windowStart, recentWorkStart: recentWorkStart, now: now, calendar: calendar)
         let curation: ProjectCuration = input.curation
         let reviewProjects: [DreamMemory.Project] = input.memory?.activeProjects ?? []
 
@@ -186,7 +299,8 @@ enum ProjectLinks {
             for note in notes { attachedReviewNames.insert(note.name) }
             result.append(profile(
                 id: "tracked:" + project.id.uuidString, name: project.name, kind: .tracked(project.id),
-                otherNames: project.otherNames, termSets: termSets, reviewNotes: notes, context: context))
+                otherNames: project.otherNames, termSets: termSets, reviewNotes: notes,
+                rules: curation.rules(for: project.id), context: context))
         }
 
         let reviewSuggestions: [DreamMemory.Project] = reviewProjects.filter { project in
@@ -207,7 +321,7 @@ enum ProjectLinks {
             if reviewTerms.contains(where: { $0.contains(key) }) { continue }
             topicProfiles.append(profile(
                 id: "topic:" + key, name: topic.name, kind: .suggestedTopic,
-                otherNames: [], termSets: [[key]], reviewNotes: [], context: context))
+                otherNames: [], termSets: [[key]], reviewNotes: [], rules: [], context: context))
         }
         result.append(contentsOf: topicProfiles.sorted { (lhs: ProjectProfile, rhs: ProjectProfile) -> Bool in
             if lhs.meetings.count != rhs.meetings.count { return lhs.meetings.count > rhs.meetings.count }
@@ -217,15 +331,28 @@ enum ProjectLinks {
             result.append(profile(
                 id: "review:" + PeopleDirectory.normalized(project.name), name: project.name,
                 kind: .suggestedReview, otherNames: [], termSets: [significantTerms(project.name)],
-                reviewNotes: [project], context: context))
+                reviewNotes: [project], rules: [], context: context))
+        }
+        let coveredKeys: Set<String> = Set(result.flatMap { [$0.name] + $0.otherNames }.map(PeopleDirectory.normalized))
+        let coveredTerms: [Set<String>] = trackedTermSets + reviewTerms + topicProfiles.map { significantTerms($0.name) }
+        for candidate in suggestedWorkProjects(
+            bursts: attribution.bursts, attribution: attribution, curation: curation,
+            coveredKeys: coveredKeys, coveredTerms: coveredTerms, since: recentWorkStart) {
+            result.append(profile(
+                id: "work:" + PeopleDirectory.normalized(candidate), name: candidate,
+                kind: .suggestedWork, otherNames: [], termSets: [significantTerms(candidate)],
+                reviewNotes: [], rules: [], context: context))
         }
         return result
     }
 
     private static func profile(
         id: String, name: String, kind: ProjectProfile.Kind, otherNames: [String],
-        termSets: [Set<String>], reviewNotes: [DreamMemory.Project], context: Context
+        termSets: [Set<String>], reviewNotes: [DreamMemory.Project],
+        rules: [ProjectCuration.MatchRule], context: Context
     ) -> ProjectProfile {
+        let trackedID: UUID?
+        if case .tracked(let id) = kind { trackedID = id } else { trackedID = nil }
         let linked: [LinkedMeeting] = linkedMeetings(termSets: termSets, texts: context.texts)
         let linkedIDs: Set<UUID> = Set(linked.map(\.meeting.id))
         var titledIDs: Set<UUID> = []
@@ -247,9 +374,18 @@ enum ProjectLinks {
                 older.append(thread)
             }
         }
-        let time = trackedTime(termSets: termSets, activity: context.input.activity,
+        let time = trackedTime(projectName: name, trackedID: trackedID, termSets: termSets,
+                               activity: context.input.activity, attribution: context.attribution,
                                windowStart: context.windowStart, now: context.now,
                                calendar: context.calendar)
+        let workSessions = linkedWorkSessions(
+            projectName: name, trackedID: trackedID, termSets: termSets, context: context)
+        let agentWork = linkedAgentWork(
+            projectName: name, trackedID: trackedID, termSets: termSets, context: context)
+        let digestEntries = linkedDigestEntries(
+            trackedID: trackedID, termSets: termSets, rules: rules, context: context)
+        let screenMoments = linkedScreenMoments(
+            trackedID: trackedID, termSets: termSets, rules: rules, context: context)
         let meetingRefs: [ProjectProfile.MeetingRef] = linked.map { (item: LinkedMeeting) -> ProjectProfile.MeetingRef in
             ProjectProfile.MeetingRef(id: item.meeting.id, title: item.meeting.displayTitle,
                                       startedAt: item.meeting.startedAt, mentions: item.mentions)
@@ -265,13 +401,26 @@ enum ProjectLinks {
         if let key = time.days.first?.dayKey, let day = AskDayScope.date(for: key) {
             lastActive = max(lastActive ?? day, day)
         }
+        if let key = workSessions.first?.dayKey, let day = AskDayScope.date(for: key) {
+            lastActive = max(lastActive ?? day, day)
+        }
+        if let key = agentWork.first?.dayKey, let day = AskDayScope.date(for: key) {
+            lastActive = max(lastActive ?? day, day)
+        }
+        if let key = digestEntries.first?.dayKey, let day = AskDayScope.date(for: key) {
+            lastActive = max(lastActive ?? day, day)
+        }
+        if let key = screenMoments.first?.dayKey, let day = AskDayScope.date(for: key) {
+            lastActive = max(lastActive ?? day, day)
+        }
         return ProjectProfile(
             id: id, name: name, kind: kind, otherNames: otherNames, meetings: meetingRefs,
             myActions: mine, othersActions: others, olderOthersActions: older,
             decisions: decisions(termSets: termSets, linkedIDs: linkedIDs, projections: context.input.projections),
             reviewNotes: notes, days: time.days, windows: time.windows,
             people: people(in: linkedIDs, from: context.input.people), lastActive: lastActive,
-            windowCount: time.windowCount)
+            windowCount: time.windowCount, agentWork: agentWork, digestEntries: digestEntries,
+            workSessions: workSessions, screenMoments: screenMoments, rules: rules)
     }
 
     static func isRecent(_ thread: ActionThread, now: Date, calendar: Calendar) -> Bool {
@@ -338,21 +487,47 @@ enum ProjectLinks {
     }
 
     private static func trackedTime(
-        termSets: [Set<String>], activity: [ActivityBlock], windowStart: Date, now: Date, calendar: Calendar
+        projectName: String,
+        trackedID: UUID?,
+        termSets: [Set<String>],
+        activity: [ActivityBlock],
+        attribution: TimelineProjectAttribution,
+        windowStart: Date,
+        now: Date,
+        calendar: Calendar
     ) -> (days: [ProjectProfile.DayTime], windows: [ProjectProfile.WindowTime], windowCount: Int) {
         var perDay: [String: TimeInterval] = [:]
         var perWindow: [String: ProjectProfile.WindowTime] = [:]
-        for block in activity where block.end > windowStart && block.start < now {
-            guard matches(termSets, in: block.title) else { continue }
+        let projectKey = PeopleDirectory.normalized(projectName)
+        for block in activity where block.end > windowStart && block.start < now && !TimelineWorkSession.isSystemOnly(app: block.app) {
             let start: Date = max(block.start, windowStart)
             let end: Date = min(block.end, now)
             guard end > start else { continue }
-            let seconds: TimeInterval = end.timeIntervalSince(start)
-            perDay[dayKey(start, calendar: calendar), default: 0] += seconds
+            let clipped = ActivityBlock(id: block.id, app: block.app, title: block.title, start: start, end: end)
+            let attributedSeconds: TimeInterval
+            if !attribution.isEmpty {
+                let shares = attribution.shares(for: clipped)
+                let matchedShare = shares.first { PeopleDirectory.normalized($0.project) == projectKey }?.seconds ?? 0
+                if matchedShare > 0 {
+                    attributedSeconds = matchedShare
+                } else if trackedID == nil,
+                          attribution.explicitAssignment(for: start, end: end) == nil,
+                          shares.isEmpty,
+                          matches(termSets, in: block.title) {
+                    attributedSeconds = end.timeIntervalSince(start)
+                } else {
+                    continue
+                }
+            } else {
+                guard matches(termSets, in: block.title) else { continue }
+                attributedSeconds = end.timeIntervalSince(start)
+            }
+            guard attributedSeconds > 0 else { continue }
+            perDay[dayKey(start, calendar: calendar), default: 0] += attributedSeconds
             let title: String = TimelineWorkSession.strippingBrowserChrome(block.title)
             let key: String = block.app + "|" + title
             let previous: TimeInterval = perWindow[key]?.seconds ?? 0
-            perWindow[key] = ProjectProfile.WindowTime(app: block.app, title: title, seconds: previous + seconds)
+            perWindow[key] = ProjectProfile.WindowTime(app: block.app, title: title, seconds: previous + attributedSeconds)
         }
         let days: [ProjectProfile.DayTime] = perDay
             .map { ProjectProfile.DayTime(dayKey: $0.key, seconds: $0.value) }
@@ -361,6 +536,389 @@ enum ProjectLinks {
             $0.seconds == $1.seconds ? $0.title < $1.title : $0.seconds > $1.seconds
         }
         return (days, Array(windows.prefix(maximumWindows)), windows.count)
+    }
+
+    private static func buildDaySessions(
+        activity: [ActivityBlock],
+        attribution: TimelineProjectAttribution,
+        since: Date,
+        now: Date,
+        calendar: Calendar
+    ) -> [DaySessionEntry] {
+        var blocksByDay: [String: [ActivityBlock]] = [:]
+        for block in activity where block.end > since && block.start < now && !TimelineWorkSession.isSystemOnly(app: block.app) {
+            let start = max(block.start, since)
+            let end = min(block.end, now)
+            guard end > start else { continue }
+            let key = dayKey(start, calendar: calendar)
+            blocksByDay[key, default: []].append(
+                ActivityBlock(id: block.id, app: block.app, title: block.title, start: start, end: end))
+        }
+        var entries: [DaySessionEntry] = []
+        for key in blocksByDay.keys.sorted(by: >) {
+            guard let blocks = blocksByDay[key] else { continue }
+            let sessions = TimelineWorkSession.sessions(from: blocks, attribution: attribution)
+            for session in sessions {
+                entries.append(DaySessionEntry(dayKey: key, session: session))
+            }
+        }
+        return entries.sorted { $0.session.start > $1.session.start }
+    }
+
+    private static func linkedWorkSessions(
+        projectName: String,
+        trackedID: UUID?,
+        termSets: [Set<String>],
+        context: Context
+    ) -> [ProjectProfile.WorkSessionRef] {
+        let projectKey = PeopleDirectory.normalized(projectName)
+        var result: [ProjectProfile.WorkSessionRef] = []
+        for entry in context.daySessions {
+            let session = entry.session
+            let assignment = context.attribution.explicitAssignment(for: session.start, end: session.end)
+            let isAssigned = trackedID != nil && assignment?.projectID == trackedID
+            let matchedByShare = session.projectShares.contains {
+                PeopleDirectory.normalized($0.project) == projectKey && ($0.seconds >= 60 || isAssigned)
+            }
+            let matchedByTitle = trackedID == nil && assignment == nil && session.projectShares.isEmpty
+                && session.notableTitles.contains { matches(termSets, in: $0) }
+            guard isAssigned || matchedByShare || matchedByTitle else { continue }
+            guard isAssigned || session.activeDuration >= 60 else { continue }
+            let displayTitle: String
+            if let task = session.taskTitle, !task.isEmpty {
+                displayTitle = task
+            } else if !session.title.isEmpty {
+                displayTitle = session.title
+            } else {
+                displayTitle = TimelineWorkSession.appSummary(session.usedApps)
+            }
+            result.append(ProjectProfile.WorkSessionRef(
+                id: "\(entry.dayKey):\(session.id)",
+                dayKey: entry.dayKey,
+                start: session.start,
+                end: session.end,
+                duration: session.activeDuration,
+                title: ScreenContextPrivacy.redact(displayTitle).text,
+                apps: Array(session.usedApps.prefix(4)),
+                isAssigned: isAssigned))
+            if result.count == maximumWorkSessions { break }
+        }
+        return result
+    }
+
+    private static func linkedAgentWork(
+        projectName: String,
+        trackedID: UUID?,
+        termSets: [Set<String>],
+        context: Context
+    ) -> [ProjectProfile.AgentWorkRef] {
+        let projectKey = PeopleDirectory.normalized(projectName)
+        let recent = context.attribution.bursts.filter { $0.end > context.recentWorkStart && $0.start < context.now }
+        var groupedOrder: [String] = []
+        var grouped: [String: [CodingAgentBurst]] = [:]
+        for burst in recent {
+            if let assignment = context.attribution.explicitAssignment(for: burst.start, end: burst.end) {
+                guard trackedID != nil && assignment.projectID == trackedID else { continue }
+            } else {
+                let canonical = context.attribution.canonicalProject(for: burst)
+                let matchesCanonical = canonical.map { PeopleDirectory.normalized($0) == projectKey } ?? false
+                let matchesRepo = burst.pullRequestReferences.contains { matches(termSets, in: $0.repository) }
+                let matchesRaw = burst.workProject.map { matches(termSets, in: $0) } ?? false
+                if trackedID != nil {
+                    guard matchesCanonical || (canonical == burst.workProject && (matchesRepo || matchesRaw)) else { continue }
+                } else {
+                    guard matchesCanonical || matchesRepo || matchesRaw else { continue }
+                }
+            }
+            let day = dayKey(burst.start, calendar: context.calendar)
+            let key = "\(day):\(burst.agent.rawValue):\(burst.sessionID)"
+            if grouped[key] == nil { groupedOrder.append(key) }
+            grouped[key, default: []].append(burst)
+        }
+        var refs: [ProjectProfile.AgentWorkRef] = []
+        for key in groupedOrder {
+            guard let bursts = grouped[key], let first = bursts.first else { continue }
+            let day = dayKey(first.start, calendar: context.calendar)
+            let outcomes = TimelineAgentOutcomes(bursts)
+            let latest = bursts.last ?? first
+            var prompts: [String] = []
+            for burst in bursts {
+                for prompt in burst.prompts where prompts.count < 3 {
+                    let cleaned = ScreenContextPrivacy.redact(prompt).text
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !cleaned.isEmpty, !prompts.contains(cleaned) else { continue }
+                    prompts.append(excerpt(cleaned, around: termSets, limit: 180))
+                }
+            }
+            let reply = bursts.reversed().compactMap(\.finalReply).first.map { raw -> String in
+                let cleaned = ScreenContextPrivacy.redact(raw).text
+                    .replacingOccurrences(of: "\n", with: " ")
+                    .split(whereSeparator: \.isWhitespace)
+                    .joined(separator: " ")
+                return String(cleaned.prefix(240))
+            }
+            let branch = bursts.reversed().compactMap(\.branch).first { !$0.isEmpty }
+            let changedFiles = bursts.map(\.changedFileCount).max() ?? 0
+            let active = bursts.reduce(0) { $0 + $1.activeDuration }
+            refs.append(ProjectProfile.AgentWorkRef(
+                id: key,
+                dayKey: day,
+                date: bursts.map(\.end).max() ?? first.end,
+                agent: first.agent.displayName,
+                project: first.workProject ?? first.project,
+                branch: branch,
+                title: ScreenContextPrivacy.redact(latest.workTitle).text,
+                prompts: prompts,
+                finalReply: reply?.isEmpty == true ? nil : reply,
+                changedFileCount: changedFiles,
+                openedPullRequests: outcomes.openedPullRequests.map { ScreenContextPrivacy.redact($0).text },
+                mergedPullRequests: outcomes.mergedPullRequests,
+                commits: outcomes.commits,
+                activeSeconds: active))
+        }
+        return Array(refs.sorted { $0.date > $1.date }.prefix(maximumAgentWork))
+    }
+
+    private static func linkedDigestEntries(
+        trackedID: UUID?,
+        termSets: [Set<String>],
+        rules: [ProjectCuration.MatchRule],
+        context: Context
+    ) -> [ProjectProfile.DigestRef] {
+        let assignments = trackedID.map { context.input.curation.assignments(for: $0) } ?? []
+        var result: [ProjectProfile.DigestRef] = []
+        var seen: Set<String> = []
+
+        func matchesText(_ text: String) -> Bool {
+            if matches(termSets, in: text) { return true }
+            let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            for rule in rules {
+                let needle = rule.value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                if !needle.isEmpty && folded.contains(needle) { return true }
+            }
+            return false
+        }
+
+        func overlapsAssignment(timeRange: String?, dayKey: String, date: Date) -> Bool {
+            guard let timeRange, !assignments.isEmpty,
+                  let interval = TimelineDayList.interval(fromTimeRange: timeRange, day: date, calendar: context.calendar)
+            else { return false }
+            return assignments.contains {
+                $0.dayKey == dayKey && $0.end > interval.start && $0.start < interval.end
+            }
+        }
+
+        func append(_ entry: ProjectProfile.DigestRef) {
+            guard result.count < maximumDigestEntries else { return }
+            let dedup = entry.dayKey + "|" + entry.kind.rawValue + "|" + PeopleDirectory.normalized(entry.text)
+            guard seen.insert(dedup).inserted else { return }
+            result.append(entry)
+        }
+
+        for digest in context.parsedDigests {
+            let p = digest.presentation
+            for block in p.focusBlocks {
+                let rawTitle = block.title.map(stripScreenTokens)
+                let rawSummary = stripScreenTokens(block.summaryMarkdown)
+                let combined = [rawTitle ?? "", rawSummary, block.nextStep.map(stripScreenTokens) ?? ""].joined(separator: " ")
+                guard matchesText(combined)
+                    || overlapsAssignment(timeRange: block.timeRange, dayKey: digest.dayKey, date: digest.date)
+                else { continue }
+                let text = buildDigestBlockText(title: rawTitle, summary: rawSummary, nextStep: block.nextStep.map(stripScreenTokens))
+                guard !text.isEmpty else { continue }
+                let status: String? = block.status.map {
+                    switch $0 {
+                    case .completed: "completed"
+                    case .inProgress: "in_progress"
+                    case .blocked: "blocked"
+                    }
+                }
+                append(ProjectProfile.DigestRef(
+                    id: "\(digest.dayKey):focus:\(block.id)",
+                    dayKey: digest.dayKey,
+                    date: digest.date,
+                    kind: .focusBlock,
+                    title: rawTitle.map { ScreenContextPrivacy.redact($0).text },
+                    text: ScreenContextPrivacy.redact(text).text,
+                    status: status,
+                    timeRange: block.timeRange))
+            }
+            for (index, decision) in p.decisions.enumerated() {
+                let cleaned = stripScreenTokens(decision)
+                guard !cleaned.isEmpty, matchesText(cleaned) else { continue }
+                append(ProjectProfile.DigestRef(
+                    id: "\(digest.dayKey):decision:\(index)",
+                    dayKey: digest.dayKey,
+                    date: digest.date,
+                    kind: .decision,
+                    title: nil,
+                    text: ScreenContextPrivacy.redact(cleaned).text,
+                    status: nil,
+                    timeRange: nil))
+            }
+            for (index, blocker) in p.blockers.enumerated() {
+                let cleaned = stripScreenTokens(blocker)
+                guard !cleaned.isEmpty, matchesText(cleaned) else { continue }
+                append(ProjectProfile.DigestRef(
+                    id: "\(digest.dayKey):blocker:\(index)",
+                    dayKey: digest.dayKey,
+                    date: digest.date,
+                    kind: .blocker,
+                    title: nil,
+                    text: ScreenContextPrivacy.redact(cleaned).text,
+                    status: "blocked",
+                    timeRange: nil))
+            }
+            for block in p.followUps {
+                let rawTitle = block.title.map(stripScreenTokens)
+                let rawSummary = stripScreenTokens(block.summaryMarkdown)
+                let combined = [rawTitle ?? "", rawSummary].joined(separator: " ")
+                guard matchesText(combined)
+                    || overlapsAssignment(timeRange: block.timeRange, dayKey: digest.dayKey, date: digest.date)
+                else { continue }
+                let text = buildDigestBlockText(title: rawTitle, summary: rawSummary, nextStep: nil)
+                guard !text.isEmpty else { continue }
+                append(ProjectProfile.DigestRef(
+                    id: "\(digest.dayKey):followup:\(block.id)",
+                    dayKey: digest.dayKey,
+                    date: digest.date,
+                    kind: .followUp,
+                    title: rawTitle.map { ScreenContextPrivacy.redact($0).text },
+                    text: ScreenContextPrivacy.redact(text).text,
+                    status: nil,
+                    timeRange: block.timeRange))
+            }
+            let highlightLines = p.atAGlanceMarkdown
+                .components(separatedBy: "\n")
+                .map { cleanedLine(stripScreenTokens($0)) }
+                .filter { $0.count >= 12 }
+            for (index, line) in highlightLines.enumerated() where matchesText(line) {
+                append(ProjectProfile.DigestRef(
+                    id: "\(digest.dayKey):highlight:\(index)",
+                    dayKey: digest.dayKey,
+                    date: digest.date,
+                    kind: .highlight,
+                    title: nil,
+                    text: ScreenContextPrivacy.redact(excerpt(line, around: termSets, limit: 220)).text,
+                    status: nil,
+                    timeRange: nil))
+            }
+            if result.count == maximumDigestEntries { break }
+        }
+        return result
+    }
+
+    private static func linkedScreenMoments(
+        trackedID: UUID?,
+        termSets: [Set<String>],
+        rules: [ProjectCuration.MatchRule],
+        context: Context
+    ) -> [ProjectProfile.ScreenMomentRef] {
+        var byID: [Int64: ProjectProfile.ScreenMomentRef] = [:]
+
+        func matchesRule(app: String, title: String) -> Bool {
+            let appNorm = app.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let folded = title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            for rule in rules where rule.kind == .windowTitle {
+                if let ruleApp = rule.app?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                   !ruleApp.isEmpty, ruleApp != appNorm { continue }
+                let needle = rule.value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+                if !needle.isEmpty && folded.contains(needle) { return true }
+            }
+            return false
+        }
+
+        for moment in context.input.savedMoments where moment.ts >= context.recentWorkStart && moment.ts <= context.now {
+            let assignment = context.attribution.explicitAssignment(
+                for: moment.ts, end: moment.ts.addingTimeInterval(1))
+            if let assignment {
+                guard trackedID != nil && assignment.projectID == trackedID else { continue }
+            } else {
+                let text = moment.note + " " + moment.windowTitle
+                guard matches(termSets, in: text) || matchesRule(app: moment.app, title: moment.windowTitle) else { continue }
+            }
+            let note = ScreenContextPrivacy.redact(moment.note).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = TimelineWorkSession.strippingBrowserChrome(moment.windowTitle)
+            let excerptText = note.isEmpty ? ScreenContextPrivacy.redact(title.isEmpty ? moment.app : title).text : note
+            byID[moment.snapshotID] = ProjectProfile.ScreenMomentRef(
+                id: moment.snapshotID,
+                dayKey: dayKey(moment.ts, calendar: context.calendar),
+                timestamp: moment.ts,
+                app: moment.app,
+                windowTitle: ScreenContextPrivacy.redact(title).text,
+                excerpt: String(excerptText.prefix(200)),
+                isSaved: true)
+        }
+        if let trackedID, let excerpts = context.input.screenExcerpts[trackedID] {
+            for item in excerpts where item.timestamp >= context.recentWorkStart && item.timestamp <= context.now {
+                if let assignment = context.attribution.explicitAssignment(
+                    for: item.timestamp, end: item.timestamp.addingTimeInterval(1)),
+                   assignment.projectID != trackedID {
+                    continue
+                }
+                if byID[item.id] == nil {
+                    byID[item.id] = item
+                }
+            }
+        }
+        return Array(byID.values.sorted { lhs, rhs in
+            if lhs.isSaved != rhs.isSaved { return lhs.isSaved }
+            return lhs.timestamp > rhs.timestamp
+        }.prefix(maximumScreenMoments))
+    }
+
+    private static func suggestedWorkProjects(
+        bursts: [CodingAgentBurst],
+        attribution: TimelineProjectAttribution,
+        curation: ProjectCuration,
+        coveredKeys: Set<String>,
+        coveredTerms: [Set<String>],
+        since: Date
+    ) -> [String] {
+        var secondsByKey: [String: TimeInterval] = [:]
+        var sessionsByKey: [String: Set<String>] = [:]
+        var displayName: [String: String] = [:]
+        for burst in bursts where burst.end > since {
+            guard let raw = burst.workProject else { continue }
+            let canonical = attribution.canonicalProject(for: burst) ?? raw
+            if attribution.trackedProjectID(named: canonical) != nil { continue }
+            let key = PeopleDirectory.normalized(canonical)
+            guard !key.isEmpty, !curation.isHidden(canonical), !coveredKeys.contains(key) else { continue }
+            let terms = significantTerms(canonical)
+            if !terms.isEmpty, coveredTerms.contains(where: { !$0.isEmpty && ($0 == terms || $0.isSubset(of: terms)) }) {
+                continue
+            }
+            secondsByKey[key, default: 0] += burst.activeDuration
+            sessionsByKey[key, default: []].insert("\(burst.agent.rawValue):\(burst.sessionID)")
+            displayName[key] = displayName[key] ?? canonical
+        }
+        return secondsByKey.keys
+            .filter { key in
+                (secondsByKey[key] ?? 0) >= minimumSuggestedWorkSeconds
+                    || (sessionsByKey[key]?.count ?? 0) >= minimumSuggestedWorkSessions
+            }
+            .sorted { lhs, rhs in
+                let left = secondsByKey[lhs] ?? 0, right = secondsByKey[rhs] ?? 0
+                if left != right { return left > right }
+                return (displayName[lhs] ?? lhs) < (displayName[rhs] ?? rhs)
+            }
+            .prefix(maximumSuggestedWorkProjects)
+            .compactMap { displayName[$0] }
+    }
+
+    private static func stripScreenTokens(_ text: String) -> String {
+        let stripped = text.replacingOccurrences(
+            of: #"\s*\[screen:\d+\]"#, with: "", options: .regularExpression)
+        return cleanedLine(stripped)
+    }
+
+    private static func buildDigestBlockText(title: String?, summary: String, nextStep: String?) -> String {
+        var parts: [String] = []
+        if let title, !title.isEmpty { parts.append(title) }
+        if !summary.isEmpty && summary != title { parts.append(summary) }
+        if let nextStep, !nextStep.isEmpty { parts.append("Next: " + nextStep) }
+        let joined = parts.joined(separator: " — ")
+        return String(joined.prefix(260))
     }
 
     private static func people(in linkedIDs: Set<UUID>, from people: [PersonProfile]) -> [String] {

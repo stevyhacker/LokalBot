@@ -8,6 +8,7 @@ struct TimelineContextPanel: View {
     @State private var expandedTitles: Set<String> = []
     @State private var showsAllMoments = false
     @State private var deletingRange = false
+    @State private var creatingProjectForSession: TimelineWorkSession?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,6 +20,9 @@ struct TimelineContextPanel: View {
             expandedTitles = []
         }
         .onChange(of: model.day) { deletingRange = false }
+        .sheet(item: $creatingProjectForSession) { session in
+            TimelineNewProjectSheet(session: session, day: model.day)
+        }
     }
 
     @ViewBuilder
@@ -141,12 +145,15 @@ struct TimelineContextPanel: View {
         let colorKey: String? = row.map(\.colorKey) ?? (session.project ?? session.primaryApp)
         return TimelinePage(onShowDigest: onShowDigest) {
             SectionPanelLead {
-                TimelinePageHeader(
-                    title: Text(verbatim: text.title),
-                    subtitle: TimelineSessionWording.subtitle(for: session, localize: language.catalog),
-                    identifier: "timeline.sessionPreview") {
-                    StatusDot(color: TimelineRowColor.color(for: colorKey), size: 12)
-                        .padding(.top, 7)
+                VStack(alignment: .leading, spacing: 10) {
+                    TimelinePageHeader(
+                        title: Text(verbatim: text.title),
+                        subtitle: TimelineSessionWording.subtitle(for: session, localize: language.catalog),
+                        identifier: "timeline.sessionPreview") {
+                        StatusDot(color: TimelineRowColor.color(for: colorKey), size: 12)
+                            .padding(.top, 7)
+                    }
+                    sessionProjectControl(session)
                 }
             }
 
@@ -214,6 +221,38 @@ struct TimelineContextPanel: View {
                 Label("Ask about this session", systemImage: "magnifyingglass")
             }
             .buttonStyle(.bordered)
+        }
+    }
+
+    private func sessionProjectControl(_ session: TimelineWorkSession) -> some View {
+        let attribution = model.projectAttribution
+        let assignment = attribution.explicitAssignment(for: session.start, end: session.end)
+        let currentName: String? = assignment?.projectID.flatMap { app.projectStore.curation.tracked($0)?.name }
+            ?? session.project
+        let trackedID: UUID? = assignment?.projectID
+            ?? currentName.flatMap { attribution.trackedProjectID(named: $0) }
+        return HStack(spacing: 8) {
+            Menu {
+                TimelineSessionProjectMenuItems(
+                    session: session, day: model.day, attribution: attribution,
+                    onCreateProject: { creatingProjectForSession = session })
+            } label: {
+                Label(currentName ?? app.settings.appLanguage.localized("Assign to project"),
+                      systemImage: currentName != nil ? "folder.fill" : "folder.badge.plus")
+                    .font(AppFont.scaled(.callout))
+            }
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
+            .fixedSize()
+            .accessibilityIdentifier("timeline.session.assignProject")
+            if let trackedID {
+                Button("Open project") {
+                    app.openProject(ProjectsWorkspaceView.trackedSelectionID(trackedID))
+                }
+                .buttonStyle(.workspaceLink)
+                .font(AppFont.scaled(.callout))
+                .accessibilityIdentifier("timeline.session.openProject")
+            }
         }
     }
 
@@ -817,5 +856,164 @@ private struct TimelineAgentTaskBlock: View {
             result.append(PullRequestLink(label: "\(reference.repository) #\(reference.number)", url: url))
         }
         return result
+    }
+}
+
+struct TimelineSessionProjectMenuItems: View {
+    @EnvironmentObject private var app: AppState
+    let session: TimelineWorkSession
+    let day: Date
+    let attribution: TimelineProjectAttribution
+    var onCreateProject: (() -> Void)?
+
+    private var dayKey: String { ProjectLinks.dayKey(session.start, calendar: .current) }
+
+    private var trackedProjects: [ProjectCuration.TrackedProject] {
+        app.projectStore.curation.tracked.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    private var explicitAssignment: ProjectCuration.WorkAssignment? {
+        attribution.explicitAssignment(for: session.start, end: session.end)
+    }
+
+    private var activeTrackedID: UUID? {
+        if let explicit = explicitAssignment { return explicit.projectID }
+        return session.project.flatMap { attribution.trackedProjectID(named: $0) }
+    }
+
+    private var reusableRuleCandidate: (kind: ProjectCuration.MatchRule.Kind, value: String, app: String?)? {
+        if let agentProject = session.agentBursts.compactMap(\.workProject).first {
+            return (.agentProject, agentProject, nil)
+        }
+        if let topTitle = session.titleEvidence.first?.title, !topTitle.isEmpty {
+            return (.windowTitle, topTitle, session.primaryApp)
+        }
+        return nil
+    }
+
+    var body: some View {
+        let tracked = trackedProjects
+        if !tracked.isEmpty {
+            ForEach(tracked) { project in
+                Button {
+                    app.projectStore.assignWork(
+                        dayKey: dayKey, start: session.start, end: session.end, to: project.id)
+                } label: {
+                    if activeTrackedID == project.id {
+                        Label(project.name, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: project.name)
+                    }
+                }
+            }
+        }
+        if let onCreateProject {
+            if !tracked.isEmpty { Divider() }
+            Button("New project from session…", action: onCreateProject)
+        }
+        if !tracked.isEmpty, let candidate = reusableRuleCandidate {
+            Divider()
+            Menu("Always link “\(candidate.value)” to") {
+                ForEach(tracked) { project in
+                    Button {
+                        app.projectStore.addRule(
+                            kind: candidate.kind, value: candidate.value, app: candidate.app, to: project.id)
+                    } label: {
+                        Text(verbatim: project.name)
+                    }
+                }
+            }
+        }
+        if let trackedID = activeTrackedID {
+            Divider()
+            Button("Open project") {
+                app.openProject(ProjectsWorkspaceView.trackedSelectionID(trackedID))
+            }
+        }
+        if explicitAssignment != nil || session.project != nil {
+            Divider()
+            if explicitAssignment != nil {
+                Button("Clear assignment") {
+                    app.projectStore.clearWorkAssignment(
+                        dayKey: dayKey, start: session.start, end: session.end)
+                }
+            }
+            if session.project != nil && explicitAssignment?.projectID != nil || (explicitAssignment == nil && session.project != nil) {
+                Button("Unassign from project") {
+                    app.projectStore.assignWork(
+                        dayKey: dayKey, start: session.start, end: session.end, to: nil)
+                }
+            }
+        }
+    }
+}
+
+private struct TimelineNewProjectSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    let session: TimelineWorkSession
+    let day: Date
+    @State private var name: String
+    @State private var saveRule = true
+
+    init(session: TimelineWorkSession, day: Date) {
+        self.session = session
+        self.day = day
+        let initial = session.agentBursts.compactMap(\.workProject).first
+            ?? session.project
+            ?? session.titleEvidence.first?.title
+            ?? ""
+        _name = State(initialValue: initial)
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var ruleCandidate: (kind: ProjectCuration.MatchRule.Kind, value: String, app: String?)? {
+        if let agentProject = session.agentBursts.compactMap(\.workProject).first {
+            return (.agentProject, agentProject, nil)
+        }
+        if let topTitle = session.titleEvidence.first?.title, !topTitle.isEmpty {
+            return (.windowTitle, topTitle, session.primaryApp)
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Track a project from this session")
+                .font(.scaled(.title3).bold())
+            Form {
+                TextField("Project name", text: $name)
+                    .accessibilityIdentifier("timeline.newProject.name")
+            }
+            .formStyle(.columns)
+            if let candidate = ruleCandidate {
+                Toggle("Always link “\(candidate.value)” to this project", isOn: $saveRule)
+                    .toggleStyle(.checkbox)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Track and assign") {
+                    let dayKey = ProjectLinks.dayKey(session.start, calendar: .current)
+                    if let id = app.projectStore.track(name: trimmedName) {
+                        app.projectStore.assignWork(
+                            dayKey: dayKey, start: session.start, end: session.end, to: id)
+                        if saveRule, let candidate = ruleCandidate {
+                            app.projectStore.addRule(
+                                kind: candidate.kind, value: candidate.value, app: candidate.app, to: id)
+                        }
+                    }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmedName.isEmpty)
+            }
+        }
+        .padding(24)
+        .frame(width: 440)
     }
 }

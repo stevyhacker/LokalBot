@@ -199,7 +199,7 @@ pub fn attributed_sessions(
             shares: Vec::new(),
         })
         .collect();
-    let Some(attribution) = attribution.filter(|a| !a.bursts.is_empty()) else {
+    let Some(attribution) = attribution.filter(|a| !a.is_empty() || !a.bursts.is_empty()) else {
         return app_groups(titled.iter().collect())
             .iter()
             .filter_map(|group| make_session(group))
@@ -215,7 +215,7 @@ pub fn attributed_sessions(
         project_groups(titled.iter().collect())
     };
     let sessions = groups.iter().filter_map(|g| make_session(g)).collect();
-    assign_agent_work(&attribution.bursts, sessions)
+    assign_agent_work(attribution, sessions)
 }
 
 fn app_groups<'a, 'b>(titled: Vec<&'a Titled<'b>>) -> Vec<Vec<&'a Titled<'b>>> {
@@ -333,9 +333,10 @@ fn cut_index(blocks: &[&Titled], from: usize) -> Option<usize> {
 }
 
 fn assign_agent_work(
-    bursts: &[CodingAgentBurst],
+    attribution: &Attribution,
     mut sessions: Vec<WorkSession>,
 ) -> Vec<WorkSession> {
+    let bursts = &attribution.bursts;
     let mut assigned: Vec<Vec<CodingAgentBurst>> = vec![Vec::new(); sessions.len()];
     for burst in bursts {
         let mut best: Option<(usize, f64)> = None;
@@ -358,13 +359,20 @@ fn assign_agent_work(
     }
     for (session, listed) in sessions.iter_mut().zip(assigned) {
         session.agent_bursts = listed;
-        name_after_project(session, bursts);
+        name_after_project(session, attribution);
     }
     sessions
 }
 
-fn name_after_project(session: &mut WorkSession, bursts: &[CodingAgentBurst]) {
-    let threshold = (session.active_seconds * PROJECT_TITLE_SHARE).max(60.0);
+fn name_after_project(session: &mut WorkSession, attribution: &Attribution) {
+    let explicit = attribution
+        .explicit_assignment(session.start, session.end)
+        .is_some_and(|a| a.project_id.is_some());
+    let threshold = if explicit {
+        0.0
+    } else {
+        (session.active_seconds * PROJECT_TITLE_SHARE).max(60.0)
+    };
     let Some(top) = session.project_shares.first().cloned() else {
         return;
     };
@@ -378,11 +386,12 @@ fn name_after_project(session: &mut WorkSession, bursts: &[CodingAgentBurst]) {
         named.push(second.project.clone());
     }
     let projects = named.join(", ");
-    let on_project =
-        |burst: &&CodingAgentBurst| burst.work_project().as_ref() == Some(&top.project);
+    let on_project = |burst: &&CodingAgentBurst| {
+        attribution.canonical_project(burst).as_ref() == Some(&top.project)
+    };
     let listed: Vec<&CodingAgentBurst> = session.agent_bursts.iter().filter(on_project).collect();
     let candidates: Vec<&CodingAgentBurst> = if listed.is_empty() {
-        bursts.iter().filter(on_project).collect()
+        attribution.bursts.iter().filter(on_project).collect()
     } else {
         listed
     };
@@ -1011,7 +1020,8 @@ impl Library {
             log::warn!("reading coding-agent sessions: {err:#}");
             Vec::new()
         });
-        let attribution = Attribution::new(&agent_bursts);
+        let curation = self.project_curation().unwrap_or_default();
+        let attribution = Attribution::with_curation(&agent_bursts, &curation);
         let project_split = attribution.split(&blocks);
         let sessions = interleaved_sessions(&blocks, &meetings, Some(&attribution));
         let tracked_seconds = sessions
