@@ -223,13 +223,24 @@ fn download_from(
             file_name(&spec.dest)
         );
     }
-    let _ = fs::remove_file(sidecar_path(&spec.dest));
-    rename_retrying(&part, &spec.dest, cancel)
-        .with_context(|| format!("installing {}", spec.dest.display()))?;
-    write_sidecar(&spec.dest, &digest)?;
+    promote_download(&part, &spec.dest, &digest, cancel)?;
     let _ = fs::remove_file(&manifest);
     progress(spec.size, spec.size);
     Ok(())
+}
+
+fn promote_download(part: &Path, dest: &Path, digest: &str, cancel: &AtomicBool) -> Result<()> {
+    crate::error::check_cancelled(cancel)?;
+    let sidecar = sidecar_path(dest);
+    let previous_sidecar = fs::read(&sidecar).ok();
+    let _ = fs::remove_file(&sidecar);
+    if let Err(err) = rename_retrying(part, dest, cancel) {
+        if let Some(bytes) = previous_sidecar {
+            let _ = lokalbot_core::library::write_atomic(&sidecar, &bytes);
+        }
+        return Err(err).with_context(|| format!("installing {}", dest.display()));
+    }
+    write_sidecar(dest, digest)
 }
 
 fn rename_retrying(from: &Path, to: &Path, cancel: &AtomicBool) -> Result<()> {
@@ -1403,5 +1414,32 @@ mod tests {
             safe_relative(Path::new("./a/b")),
             Some(PathBuf::from("a/b"))
         );
+    }
+
+    #[test]
+    fn failed_or_cancelled_promotion_preserves_existing_file_and_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("model.gguf");
+        let part = with_suffix(&dest, ".part");
+        let old_bytes = payload(64);
+        let old_sha = hex::encode(Sha256::digest(&old_bytes));
+        fs::write(&dest, &old_bytes).unwrap();
+        write_sidecar(&dest, &old_sha).unwrap();
+        assert!(installed(&dest, old_bytes.len() as u64, &old_sha));
+
+        let new_bytes = payload(96);
+        let new_sha = hex::encode(Sha256::digest(&new_bytes));
+        fs::write(&part, &new_bytes).unwrap();
+
+        let err = promote_download(&part, &dest, &new_sha, &AtomicBool::new(true)).unwrap_err();
+        assert!(crate::error::is_cancelled(&err), "{err:#}");
+        assert!(installed(&dest, old_bytes.len() as u64, &old_sha));
+        assert_eq!(fs::read(&dest).unwrap(), old_bytes);
+
+        fs::remove_file(&part).unwrap();
+        let err = promote_download(&part, &dest, &new_sha, &AtomicBool::new(false)).unwrap_err();
+        assert!(!crate::error::is_cancelled(&err), "{err:#}");
+        assert!(installed(&dest, old_bytes.len() as u64, &old_sha));
+        assert_eq!(fs::read(&dest).unwrap(), old_bytes);
     }
 }

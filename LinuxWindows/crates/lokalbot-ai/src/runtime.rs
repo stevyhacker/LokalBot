@@ -833,6 +833,14 @@ impl Installer {
         outcome
     }
 
+    fn has_unvalidated_automatic_vulkan(&self) -> bool {
+        self.automatic()
+            && self.vulkan_loader_available()
+            && self.saved_choice().is_none()
+            && *self.active.lock() != Some(LlamaBackend::Vulkan)
+            && self.record(LlamaBackend::Vulkan).is_some()
+    }
+
     fn needs_vulkan_recovery(&self) -> bool {
         LlamaBackend::preference(&self.preference()).is_none()
             && self.vulkan_loader_available()
@@ -1008,8 +1016,8 @@ impl Installer {
                     log::warn!(
                         "llama.cpp Vulkan runtime could not load its Vulkan library ({error:#}); using the CPU build"
                     );
-                    self.save_choice(LlamaBackend::Cpu, None);
                     let (record, binary) = self.install(LlamaBackend::Cpu, cancel, progress)?;
+                    self.save_choice(LlamaBackend::Cpu, None);
                     *self.active.lock() = Some(LlamaBackend::Cpu);
                     return Ok((LlamaBackend::Cpu, record, binary));
                 }
@@ -1400,7 +1408,7 @@ fn probe_gpu_status(binary: &Path, backend: LlamaBackend) -> GpuProbe {
                 GpuProbe::Transient(message)
             };
         }
-        return GpuProbe::Unavailable(format!(
+        return GpuProbe::Transient(format!(
             "{} device detection failed: {}",
             backend.label(),
             out.stderr.chars().take(1000).collect::<String>()
@@ -2606,6 +2614,7 @@ impl RuntimeManager {
 
     pub fn update_pending(&self) -> bool {
         (self.usable_backend().is_none() && self.shared.installer.other_build_installed())
+            || self.shared.installer.has_unvalidated_automatic_vulkan()
             || self.shared.installer.needs_vulkan_recovery()
     }
 
@@ -2627,7 +2636,9 @@ impl RuntimeManager {
     }
 
     pub fn remove_other_builds(&self) -> bool {
-        if self.usable_backend().is_none() {
+        if self.usable_backend().is_none()
+            || self.shared.installer.has_unvalidated_automatic_vulkan()
+        {
             return false;
         }
         let installer = &self.shared.installer;
@@ -2698,6 +2709,7 @@ impl RuntimeManager {
 
     fn automatic_backend(&self) -> Option<String> {
         let installer = &self.shared.installer;
+        let skip_unvalidated_vulkan = installer.has_unvalidated_automatic_vulkan();
         let candidates = [
             *installer.active.lock(),
             installer.saved_choice().map(|c| c.backend),
@@ -2706,7 +2718,10 @@ impl RuntimeManager {
             .into_iter()
             .flatten()
             .chain([LlamaBackend::Vulkan, LlamaBackend::Cpu])
-            .filter(|backend| *backend != LlamaBackend::Cuda)
+            .filter(|backend| {
+                *backend != LlamaBackend::Cuda
+                    && !(skip_unvalidated_vulkan && *backend == LlamaBackend::Vulkan)
+            })
             .find(|backend| installer.record(*backend).is_some())
             .map(|backend| backend.label().to_string())
     }
@@ -4519,5 +4534,109 @@ mod tests {
 
         installer.save_choice(LlamaBackend::Cpu, None);
         assert!(!manager.update_pending());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn crashed_vulkan_device_probe_keeps_update_pending_and_preserves_older_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+        let root = installer.root();
+        let older = older_install(&root, "ubuntu-vulkan-x64");
+        std::fs::write(
+            root.join("backend.json"),
+            br#"{"build":"b12110","backend":"vulkan","device":"AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)"}"#,
+        )
+        .unwrap();
+
+        let downloads = root.join(".downloads");
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        let crashing_probe = "#!/bin/sh\nif [ \"$1\" = \"--list-devices\" ]; then\n  echo 'vulkan crash' >&2\n  exit 1\nfi\necho 'version: test'\n";
+        seed_archive(
+            &downloads,
+            vulkan,
+            &[(SERVER_BINARY, crashing_probe.as_bytes())],
+        );
+        let cpu = asset(LlamaBackend::Cpu).unwrap();
+        let cpu_server = "#!/bin/sh\necho 'version: test'\n";
+        seed_archive(&downloads, cpu, &[(SERVER_BINARY, cpu_server.as_bytes())]);
+
+        let err = manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("Vulkan device detection failed"),
+            "{err:#}"
+        );
+        assert!(installer.record(LlamaBackend::Vulkan).is_some());
+        assert!(installer.record(LlamaBackend::Cpu).is_none());
+        assert_eq!(manager.usable_backend(), None);
+        assert!(manager.update_pending());
+        assert!(!manager.remove_other_builds());
+        assert!(older.exists());
+        assert_eq!(
+            installer.remembered_choice().unwrap().backend,
+            LlamaBackend::Vulkan
+        );
+
+        let (_, binary) = installer.record(LlamaBackend::Vulkan).unwrap();
+        let working_probe = "#!/bin/sh\nif [ \"$1\" = \"--list-devices\" ]; then\n  printf 'Available devices:\\n  Vulkan0: AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)\\n'\nelse\n  echo 'version: test'\nfi\n";
+        std::fs::write(&binary, working_probe.as_bytes()).unwrap();
+        wait_until_runnable(&binary);
+
+        manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap();
+        assert_eq!(manager.usable_backend().as_deref(), Some("Vulkan"));
+        assert!(!manager.update_pending());
+        assert!(!manager.remove_other_builds());
+        assert!(!older.exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn missing_vulkan_library_does_not_persist_cpu_when_cpu_install_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            llama_backend: "auto".into(),
+            ..Settings::default()
+        };
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+        let installer = &manager.shared.installer;
+        *installer.vulkan_loader_override.lock() = Some(true);
+        let root = installer.root();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("backend.json"),
+            br#"{"build":"b12110","backend":"vulkan","device":"AMD Radeon RX 6600 XT (8176 MiB, 7378 MiB free)"}"#,
+        )
+        .unwrap();
+
+        let downloads = root.join(".downloads");
+        let vulkan = asset(LlamaBackend::Vulkan).unwrap();
+        let missing_vk = "#!/bin/sh\necho \"$0: error while loading shared libraries: libvulkan.so.1: cannot open shared object file: No such file or directory\" >&2\nexit 127\n";
+        seed_archive(
+            &downloads,
+            vulkan,
+            &[(SERVER_BINARY, missing_vk.as_bytes())],
+        );
+        let cpu = asset(LlamaBackend::Cpu).unwrap();
+        seed_archive(&downloads, cpu, &[("unrelated-file", b"broken")]);
+
+        let err = manager
+            .install_for_built_in_models(&settings, &AtomicBool::new(false), &mut |_, _| {})
+            .unwrap_err();
+        assert!(format!("{err:#}").contains(SERVER_BINARY), "{err:#}");
+        assert_eq!(installer.saved_choice(), None);
+        assert_eq!(
+            installer.remembered_choice().unwrap().backend,
+            LlamaBackend::Vulkan
+        );
     }
 }
