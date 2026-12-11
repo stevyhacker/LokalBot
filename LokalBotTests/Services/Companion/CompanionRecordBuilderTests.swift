@@ -331,4 +331,75 @@ final class CompanionRecordBuilderTests: XCTestCase {
         XCTAssertFalse(hidingTitles.contains("Timeline point"))
         XCTAssertTrue(hidingTitles.contains("Meeting point"))
     }
+
+    func testSharedProtocolFixturesDecodeAndRoundTrip() throws {
+        var root = URL(filePath: #filePath)
+        for _ in 0..<4 { root.deleteLastPathComponent() }
+        let fixtures = root.appending(path: "Companion/protocol/fixtures")
+
+        func assertRecordBodiesDecode(_ records: [[String: Any]]) throws {
+            let decoder = JSONDecoder()
+            for envelope in records {
+                let kind = try XCTUnwrap(envelope["kind"] as? String)
+                let bodyObj = try XCTUnwrap(envelope["body"])
+                let data = try JSONSerialization.data(withJSONObject: bodyObj)
+                let reencoded: String
+                switch kind {
+                case "manifest":
+                    reencoded = try CompanionJSON.encode(try decoder.decode(CompanionManifestBody.self, from: data))
+                case "meeting":
+                    reencoded = try CompanionJSON.encode(try decoder.decode(CompanionMeetingBody.self, from: data))
+                case "transcript":
+                    reencoded = try CompanionJSON.encode(try decoder.decode(CompanionTranscriptBody.self, from: data))
+                case "day":
+                    reencoded = try CompanionJSON.encode(try decoder.decode(CompanionDayBody.self, from: data))
+                case "person":
+                    reencoded = try CompanionJSON.encode(try decoder.decode(CompanionPersonBody.self, from: data))
+                case "project":
+                    reencoded = try CompanionJSON.encode(try decoder.decode(CompanionProjectBody.self, from: data))
+                default:
+                    XCTFail("Unknown kind \(kind)")
+                    return
+                }
+                XCTAssertFalse(reencoded.contains(":null"), "optional fields must be omitted for \(kind)")
+            }
+        }
+
+        let sampleData = try Data(contentsOf: fixtures.appending(path: "sample-library.json"))
+        let sampleRecords = try XCTUnwrap(try JSONSerialization.jsonObject(with: sampleData) as? [[String: Any]])
+        XCTAssertGreaterThanOrEqual(sampleRecords.count, 19)
+        try assertRecordBodiesDecode(sampleRecords)
+
+        let edgeData = try Data(contentsOf: fixtures.appending(path: "schema-edge-cases.json"))
+        let edge = try XCTUnwrap(try JSONSerialization.jsonObject(with: edgeData) as? [String: Any])
+        let edgeRecords = try XCTUnwrap(edge["records"] as? [[String: Any]])
+        XCTAssertEqual(edgeRecords.count, 8)
+        try assertRecordBodiesDecode(edgeRecords)
+
+        let decoder = JSONDecoder()
+        let dayWithoutGeneratedAt = try XCTUnwrap(edgeRecords.first { ($0["kind"] as? String) == "day" && ($0["key"] as? String) == "2026-10-31" })
+        let decodedDay = try decoder.decode(
+            CompanionDayBody.self,
+            from: try JSONSerialization.data(withJSONObject: try XCTUnwrap(dayWithoutGeneratedAt["body"])))
+        XCTAssertNotNil(decodedDay.digest)
+        XCTAssertNil(decodedDay.digest?.generatedAt)
+
+        let askRequests = try decoder.decode(
+            [CompanionAskRequest].self,
+            from: try JSONSerialization.data(withJSONObject: try XCTUnwrap(edge["askRequests"])))
+        XCTAssertEqual(askRequests.count, 2)
+        XCTAssertNil(askRequests[0].scope)
+        XCTAssertEqual(askRequests[1].scope?.day, "2026-10-30")
+
+        let askResults = try decoder.decode(
+            [CompanionAskResult].self,
+            from: try JSONSerialization.data(withJSONObject: try XCTUnwrap(edge["askResults"])))
+        XCTAssertEqual(askResults.map(\.location), ["mac", "remote", "cloud-relay"])
+
+        let ops = try decoder.decode(
+            [CompanionSetStatusOp].self,
+            from: try JSONSerialization.data(withJSONObject: try XCTUnwrap(edge["setStatusOps"])))
+        XCTAssertEqual(ops.count, 1)
+        XCTAssertEqual(ops[0].type, CompanionSetStatusOp.typeName)
+    }
 }

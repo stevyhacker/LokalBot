@@ -1,0 +1,330 @@
+{
+  "records": [
+    {
+      "kind": "manifest",
+      "key": "library",
+      "version": 1,
+      "seq": 1,
+      "deleted": false,
+      "sortKey": "2026-10-31T10:12:00.000Z",
+      "body": {
+        "schemaVersion": 1,
+        "libraryName": "Minimal",
+        "macName": "Work Mac",
+        "dataClasses": {
+          "meetings": true,
+          "transcripts": false,
+          "digests": false,
+          "timeline": false,
+          "windowTitles": false,
+          "people": false,
+          "projects": false
+        },
+        "historyDays": 90,
+        "askEnabled": false,
+        "recordingsEnabled": false,
+        "generatedAt": "2026-10-31T10:12:00.000Z"
+      }
+    },
+    {
+      "kind": "day",
+      "key": "2026-10-31",
+      "version": 1,
+      "seq": 2,
+      "deleted": false,
+      "sortKey": "2026-10-31",
+      "body": {
+        "date": "2026-10-31",
+        "digest": {
+          "markdown": "## Highlights\n- Shipped edge-case fixtures",
+          "userEdited": true,
+          "sections": {
+            "highlights": [
+              "Shipped edge-case fixtures"
+            ],
+            "decisions": [],
+            "tasks": [],
+            "blockers": [],
+            "followUps": []
+          }
+        },
+        "meetingIds": []
+      }
+    },
+    {
+      "kind": "meeting",
+      "key": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e99",
+      "version": 2,
+      "seq": 3,
+      "deleted": false,
+      "sortKey": "2026-10-31T09:00:00.000Z",
+      "body": {
+        "id": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e99",
+        "title": "Merged quick check-in",
+        "startedAt": "2026-10-31T09:00:00.000Z",
+        "endedAt": "2026-10-31T09:05:00.000Z",
+        "day": "2026-10-31",
+        "timeZoneOffsetMinutes": 0,
+        "durationSeconds": 300,
+        "people": [],
+        "projects": [],
+        "actions": [
+          {
+            "id": "act-min",
+            "text": "Follow up without optional fields",
+            "ownerIsUser": false,
+            "ownerUnclear": true,
+            "status": "deferred",
+            "importance": 2,
+            "citations": [
+              {
+                "start": 12.5,
+                "end": 18.0,
+                "excerpt": "We can defer this."
+              }
+            ]
+          }
+        ],
+        "decisions": [],
+        "openQuestions": [],
+        "hasTranscript": false,
+        "mergedInto": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e01"
+      }
+    },
+    {
+      "kind": "transcript",
+      "key": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e99",
+      "version": 1,
+      "seq": 4,
+      "deleted": false,
+      "sortKey": "2026-10-31T09:00:00.000Z",
+      "body": {
+        "meetingId": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e99",
+        "segments": [
+          {
+            "start": 0.0,
+            "end": 4.2,
+            "speaker": "Speaker 1",
+            "colorIndex": -1,
+            "text": "Quick check-in."
+          }
+        ]
+      }
+    },
+    {
+      "kind": "person",
+      "key": "person:no-history",
+      "version": 1,
+      "seq": 5,
+      "deleted": false,
+      "sortKey": "2026-10-31T09:05:00.000Z",
+      "body": {
+        "id": "person:no-history",
+        "displayName": "Jordan Lee",
+        "openWork": [],
+        "decisionsTogether": [],
+        "meetingIds": []
+      }
+    },
+    {
+      "kind": "project",
+      "key": "7a1d0c55-2b8f-4f3a-a6c4-5e6f7a8b9c99",
+      "version": 1,
+      "seq": 6,
+      "deleted": false,
+      "sortKey": "2026-10-31T09:05:00.000Z",
+      "body": {
+        "id": "7a1d0c55-2b8f-4f3a-a6c4-5e6f7a8b9c99",
+        "name": "Minimal Project",
+        "yourActions": [],
+        "waitingOnOthers": [],
+        "decisions": [],
+        "timeThisWeekSeconds": 0,
+        "people": [],
+        "meetingIds": []
+      }
+    },
+    {
+      "kind": "project",
+      "key": "7a1d0c55-2b8f-4f3a-a6c4-5e6f7a8b9c98",
+      "version": 1,
+      "seq": 7,
+      "deleted": false,
+      "sortKey": "2026-10-31T09:06:00.000Z",
+      "body": {
+        "id": "7a1d0c55-2b8f-4f3a-a6c4-5e6f7a8b9c98",
+        "name": "Active Project",
+        "whereItStands": "In progress",
+        "yourActions": [],
+        "waitingOnOthers": [],
+        "decisions": [],
+        "timeThisWeekSeconds": 1800,
+        "people": [],
+        "meetingIds": [],
+        "recentWork": [
+          {
+            "day": "2026-10-31",
+            "kind": "digest",
+            "title": "Wrapped up fixture checks"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "day",
+      "key": "2026-10-30",
+      "version": 1,
+      "seq": 8,
+      "deleted": false,
+      "sortKey": "2026-10-30",
+      "body": {
+        "date": "2026-10-30",
+        "timeline": {
+          "trackedSeconds": 1200,
+          "sessions": [
+            {
+              "start": "2026-10-30T10:00:00.000Z",
+              "end": "2026-10-30T10:20:00.000Z",
+              "title": "Code",
+              "kind": "work",
+              "apps": [
+                {
+                  "name": "Xcode",
+                  "seconds": 1200
+                }
+              ]
+            }
+          ],
+          "byProject": [],
+          "byApp": [
+            {
+              "name": "Xcode",
+              "seconds": 1200
+            }
+          ],
+          "savedMoments": []
+        },
+        "meetingIds": []
+      }
+    }
+  ],
+  "askRequests": [
+    {
+      "requestId": "req-minimal",
+      "conversationId": "conv-1",
+      "question": "What happened yesterday?",
+      "history": []
+    },
+    {
+      "requestId": "req-scoped",
+      "conversationId": "conv-1",
+      "question": "What did we agree?",
+      "history": [
+        {
+          "role": "user",
+          "text": "Earlier question"
+        },
+        {
+          "role": "assistant",
+          "text": "Earlier answer"
+        }
+      ],
+      "scope": {
+        "day": "2026-10-30",
+        "meetingId": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e01"
+      }
+    }
+  ],
+  "askResults": [
+    {
+      "requestId": "req-mac",
+      "answer": "Answered on computer [1].",
+      "citations": [
+        {
+          "index": 1,
+          "meetingId": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e01",
+          "at": 724.0,
+          "label": "Design review · 12:04"
+        },
+        {
+          "index": 2,
+          "label": "screen moment at 14:32"
+        }
+      ],
+      "engineLabel": "Qwen3.6 35B",
+      "location": "mac",
+      "answeredAt": "2026-10-31T07:15:02.000Z"
+    },
+    {
+      "requestId": "req-remote",
+      "answer": "Answered remotely.",
+      "citations": [],
+      "engineLabel": "Claude",
+      "location": "remote",
+      "answeredAt": "2026-10-31T07:16:02.000Z"
+    },
+    {
+      "requestId": "req-unknown-location",
+      "answer": "Answered by an unknown engine location.",
+      "citations": [],
+      "engineLabel": "Future Engine",
+      "location": "cloud-relay",
+      "answeredAt": "2026-10-31T07:17:02.000Z"
+    }
+  ],
+  "setStatusOps": [
+    {
+      "type": "action.setStatus",
+      "opId": "op-1",
+      "meetingId": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e01",
+      "actionId": "act-1f2e3d4c",
+      "actionText": "Send the revised pricing deck to Maya",
+      "status": "done",
+      "at": "2026-10-31T07:12:00.000Z"
+    }
+  ],
+  "actionRows": [
+    {
+      "meetingId": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e01",
+      "meetingTitle": "Design review — onboarding",
+      "meetingStartedAt": "2026-10-29T09:30:00.000Z",
+      "action": {
+        "id": "act-1f2e3d4c",
+        "text": "Send the revised pricing deck to Maya",
+        "owner": "You",
+        "ownerIsUser": true,
+        "ownerUnclear": false,
+        "status": "open",
+        "importance": 4,
+        "citations": []
+      },
+      "pending": false,
+      "syncNote": {
+        "status": "unmatched",
+        "requestedStatus": "done",
+        "at": "2026-10-31T07:12:30.000Z",
+        "message": "This action changed on your computer."
+      }
+    },
+    {
+      "meetingId": "3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e01",
+      "meetingTitle": "Design review — onboarding",
+      "meetingStartedAt": "2026-10-29T09:30:00.000Z",
+      "action": {
+        "id": "act-2",
+        "text": "Reopen deferred action",
+        "ownerIsUser": true,
+        "ownerUnclear": false,
+        "status": "deferred",
+        "importance": 3,
+        "citations": []
+      },
+      "pending": false,
+      "syncNote": {
+        "status": "rejected",
+        "requestedStatus": "open",
+        "at": "2026-10-31T07:13:00.000Z"
+      }
+    }
+  ]
+}

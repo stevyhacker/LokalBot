@@ -61,20 +61,41 @@ public struct Manifest: Codable, Sendable, Hashable {
     public var generatedAt: Date
 
     public struct DataClasses: Codable, Sendable, Hashable {
-        public var meetings = true
-        public var transcripts = true
-        public var digests = true
-        public var timeline = true
-        public var windowTitles = true
-        public var people = true
-        public var projects = true
+        public var meetings: Bool
+        public var transcripts: Bool
+        public var digests: Bool
+        public var timeline: Bool
+        public var windowTitles: Bool
+        public var people: Bool
+        public var projects: Bool
 
-        public init() {}
+        public init(meetings: Bool = false, transcripts: Bool = false, digests: Bool = false,
+                    timeline: Bool = false, windowTitles: Bool = false, people: Bool = false,
+                    projects: Bool = false) {
+            self.meetings = meetings
+            self.transcripts = transcripts
+            self.digests = digests
+            self.timeline = timeline
+            self.windowTitles = windowTitles
+            self.people = people
+            self.projects = projects
+        }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            meetings = try container.decodeIfPresent(Bool.self, forKey: .meetings) ?? false
+            transcripts = try container.decodeIfPresent(Bool.self, forKey: .transcripts) ?? false
+            digests = try container.decodeIfPresent(Bool.self, forKey: .digests) ?? false
+            timeline = try container.decodeIfPresent(Bool.self, forKey: .timeline) ?? false
+            windowTitles = try container.decodeIfPresent(Bool.self, forKey: .windowTitles) ?? false
+            people = try container.decodeIfPresent(Bool.self, forKey: .people) ?? false
+            projects = try container.decodeIfPresent(Bool.self, forKey: .projects) ?? false
+        }
     }
 
     public init(schemaVersion: Int = 1, libraryName: String, macName: String,
                 dataClasses: DataClasses = .init(), historyDays: Int = 0,
-                askEnabled: Bool = true, recordingsEnabled: Bool? = nil, generatedAt: Date) {
+                askEnabled: Bool = false, recordingsEnabled: Bool? = nil, generatedAt: Date) {
         self.schemaVersion = schemaVersion
         self.libraryName = libraryName
         self.macName = macName
@@ -221,10 +242,24 @@ public struct ActionItem: Codable, Sendable, Hashable, Identifiable {
 }
 
 public struct ActionSyncNote: Codable, Sendable, Hashable {
+    public var status: String
+    public var requestedStatus: ActionStatus
+    public var at: Date?
     public var message: String?
 
-    public init(message: String? = nil) {
+    public init(status: String = "", requestedStatus: ActionStatus = .open, at: Date? = nil, message: String? = nil) {
+        self.status = status
+        self.requestedStatus = requestedStatus
+        self.at = at
         self.message = message
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        status = try container.decodeIfPresent(String.self, forKey: .status) ?? ""
+        requestedStatus = try container.decodeIfPresent(ActionStatus.self, forKey: .requestedStatus) ?? .open
+        at = (try container.decodeIfPresent(String.self, forKey: .at)).flatMap(CompanionJSON.parseInstant)
+        message = try container.decodeIfPresent(String.self, forKey: .message)
     }
 }
 
@@ -307,7 +342,7 @@ public struct DayRecord: Codable, Sendable, Hashable, Identifiable {
 
 public struct DayDigest: Codable, Sendable, Hashable {
     public var markdown: String
-    public var generatedAt: Date
+    public var generatedAt: Date?
     public var userEdited: Bool
     public var sections: Sections
 
@@ -332,7 +367,7 @@ public struct DayDigest: Codable, Sendable, Hashable {
         }
     }
 
-    public init(markdown: String, generatedAt: Date, userEdited: Bool = false, sections: Sections) {
+    public init(markdown: String, generatedAt: Date? = nil, userEdited: Bool = false, sections: Sections) {
         self.markdown = markdown
         self.generatedAt = generatedAt
         self.userEdited = userEdited

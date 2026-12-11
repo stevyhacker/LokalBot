@@ -348,6 +348,7 @@ private fun ScanStep(problem: LinkProblem?, onSubmit: (String) -> Unit) {
                     LinkProblem.NotALink -> R.string.pair_problem_not_link
                     LinkProblem.Expired -> R.string.pair_problem_expired
                     LinkProblem.Unsupported -> R.string.pair_problem_unsupported
+                    LinkProblem.DisallowedAddress -> R.string.pair_problem_disallowed_address
                 },
             ),
             style = LokalBotType.secondary,

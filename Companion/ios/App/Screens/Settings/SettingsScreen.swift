@@ -155,7 +155,7 @@ struct SettingsScreen: View {
     }
 
     private var receivesSection: some View {
-        let classes = session.manifest?.dataClasses ?? .init()
+        let classes = session.manifest?.dataClasses ?? Manifest.DataClasses()
         let items: [(String, String, Bool)] = [
             ("Meetings and summaries", "waveform.circle", classes.meetings),
             ("Transcripts", "text.quote", classes.transcripts),

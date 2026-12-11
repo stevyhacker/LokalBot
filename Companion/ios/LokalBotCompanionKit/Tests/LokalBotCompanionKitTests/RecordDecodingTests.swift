@@ -151,4 +151,69 @@ struct RecordDecodingTests {
         #expect(withWork.recentWork[0].kind == "agent")
         #expect(withWork.recentWork[0].seconds == 900)
     }
+
+    @Test func dataClassesDefaultToOffWhenNilOrOmitted() throws {
+        let defaults = Manifest.DataClasses()
+        #expect(!defaults.meetings)
+        #expect(!defaults.transcripts)
+        #expect(!defaults.digests)
+        #expect(!defaults.timeline)
+        #expect(!defaults.windowTitles)
+        #expect(!defaults.people)
+        #expect(!defaults.projects)
+
+        let decodedEmpty = try CompanionJSON.decode(Manifest.DataClasses.self, from: "{}")
+        #expect(decodedEmpty == defaults)
+    }
+
+    @Test func decodesSharedSchemaEdgeCasesFixture() throws {
+        struct EdgeFixture: Decodable {
+            let records: [RecordEnvelope]
+            let askRequests: [AskRequest]
+            let askResults: [AskResult]
+            let actionRows: [ActionRow]
+        }
+
+        var companion = URL(filePath: #filePath)
+        for _ in 0..<5 { companion.deleteLastPathComponent() }
+        let url = companion.appending(path: "protocol/fixtures/schema-edge-cases.json")
+        let data = try Data(contentsOf: url)
+        let fixture = try CompanionJSON.decoder().decode(EdgeFixture.self, from: data)
+
+        #expect(fixture.records.count == 8)
+        for envelope in fixture.records {
+            if case .unknown = envelope.body { Issue.record("Unknown body for \(envelope.kind)") }
+            if case .tombstone = envelope.body { Issue.record("Unexpected tombstone \(envelope.key)") }
+        }
+
+        let dayEnvelope = try #require(fixture.records.first { $0.kind == "day" && $0.key == "2026-10-31" })
+        guard case .day(let day) = dayEnvelope.body else { Issue.record("expected day"); return }
+        let digest = try #require(day.digest)
+        #expect(digest.generatedAt == nil)
+        #expect(digest.userEdited)
+        #expect(digest.sections.highlights == ["Shipped edge-case fixtures"])
+
+        #expect(fixture.askRequests.count == 2)
+        #expect(fixture.askRequests[0].scope == nil)
+        #expect(fixture.askRequests[1].scope?.day == "2026-10-30")
+
+        #expect(fixture.askResults.count == 3)
+        #expect(fixture.askResults[0].location == .mac)
+        #expect(fixture.askResults[0].citations[1].meetingId == nil)
+        #expect(fixture.askResults[1].location == .remote)
+        #expect(fixture.askResults[2].location == .remote)
+
+        #expect(fixture.actionRows.count == 2)
+        let firstNote = try #require(fixture.actionRows[0].syncNote)
+        #expect(firstNote.status == "unmatched")
+        #expect(firstNote.requestedStatus == .done)
+        #expect(firstNote.at == CompanionJSON.parseInstant("2026-10-31T07:12:30.000Z"))
+        #expect(firstNote.message == "This action changed on your computer.")
+
+        let secondNote = try #require(fixture.actionRows[1].syncNote)
+        #expect(secondNote.status == "rejected")
+        #expect(secondNote.requestedStatus == .open)
+        #expect(secondNote.at == CompanionJSON.parseInstant("2026-10-31T07:13:00.000Z"))
+        #expect(secondNote.message == nil)
+    }
 }

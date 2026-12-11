@@ -58,13 +58,23 @@ public struct AskResult: Codable, Sendable, Hashable {
     public var answeredAt: Date
 
     public init(requestId: String, answer: String, citations: [AskCitation] = [],
-                engineLabel: String, location: AnswerLocation = .mac, answeredAt: Date) {
+                engineLabel: String, location: AnswerLocation = .remote, answeredAt: Date) {
         self.requestId = requestId
         self.answer = answer
         self.citations = citations
         self.engineLabel = engineLabel
         self.location = location
         self.answeredAt = answeredAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        requestId = try container.decode(String.self, forKey: .requestId)
+        answer = try container.decode(String.self, forKey: .answer)
+        citations = try container.decodeIfPresent([AskCitation].self, forKey: .citations) ?? []
+        engineLabel = try container.decode(String.self, forKey: .engineLabel)
+        location = try container.decodeIfPresent(AnswerLocation.self, forKey: .location) ?? .remote
+        answeredAt = try container.decode(Date.self, forKey: .answeredAt)
     }
 }
 

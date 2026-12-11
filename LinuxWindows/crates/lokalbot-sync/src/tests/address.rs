@@ -1,6 +1,7 @@
 use std::net::{IpAddr, SocketAddr};
+use std::time::Duration;
 
-use crate::net::{is_allowed_peer, local_addresses, resolve};
+use crate::net::{connect, is_allowed_pairing_address, is_allowed_peer, local_addresses, resolve};
 use crate::server::listen_hosts;
 
 #[test]
@@ -108,4 +109,84 @@ fn stored_addresses_resolve_to_sockets() {
             .iter()
             .all(|s| s.port() == 5 && s.ip().is_loopback())
     );
+}
+
+#[test]
+fn resolve_and_connect_drop_public_addresses() {
+    for address in [
+        "8.8.8.8",
+        "8.8.8.8:17890",
+        "1.1.1.1:443",
+        "145.239.232.15",
+        "0.0.0.0:17890",
+        "224.0.0.1:17890",
+        "2001:4860:4860::8888",
+        "[2001:4860:4860::8888]:17890",
+        "::ffff:8.8.8.8",
+        "[::ffff:8.8.8.8]:17890",
+        "134744072",
+        "134744072:17890",
+    ] {
+        assert!(resolve(address, 17890).is_empty(), "{address}");
+    }
+
+    let public_socket: SocketAddr = "8.8.8.8:17890".parse().unwrap();
+    let err = connect(public_socket, Duration::from_millis(50)).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+
+    let mapped_public: SocketAddr = "[::ffff:8.8.8.8]:17890".parse().unwrap();
+    let err = connect(mapped_public, Duration::from_millis(50)).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
+}
+
+#[test]
+fn pairing_address_filter_table() {
+    let cases = [
+        ("127.0.0.1", true),
+        ("127.0.0.1:17890", true),
+        ("192.168.1.20", true),
+        ("10.0.0.5:17890", true),
+        ("172.16.0.1", true),
+        ("100.101.102.103", true),
+        ("169.254.1.2", true),
+        ("::1", true),
+        ("[::1]:17890", true),
+        ("fd7a:115c:a1e0::1", true),
+        ("[fd7a:115c:a1e0::1]:17890", true),
+        ("fe80::1", true),
+        ("::ffff:192.168.1.20", true),
+        ("localhost", true),
+        ("localhost:17890", true),
+        ("macbook.local", true),
+        ("macbook.local.", true),
+        ("macbook.tail1234.ts.net", true),
+        ("macbook.tail1234.ts.net:17890", true),
+        ("macbook.home.arpa", true),
+        ("", false),
+        ("   ", false),
+        ("8.8.8.8", false),
+        ("8.8.8.8:17890", false),
+        ("8.8.8.8.", false),
+        ("1.1.1.1", false),
+        ("0.0.0.0", false),
+        ("2001:4860:4860::8888", false),
+        ("[2001:4860:4860::8888]:17890", false),
+        ("::ffff:8.8.8.8", false),
+        ("[::ffff:8.8.8.8]:17890", false),
+        ("134744072", false),
+        ("0x08080808", false),
+        ("127.1", false),
+        ("attacker.example.com", false),
+        ("attacker.example.com:17890", false),
+        ("macbook.ts.net.attacker.com", false),
+        ("ts.net", false),
+        (".ts.net", false),
+        ("local", false),
+        (".local", false),
+        ("a..ts.net", false),
+        ("[192.168.1.20]", false),
+    ];
+    for (address, allowed) in cases {
+        assert_eq!(is_allowed_pairing_address(address), allowed, "{address}");
+    }
 }

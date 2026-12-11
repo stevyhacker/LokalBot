@@ -383,6 +383,7 @@
     <string name="pair_problem_not_link">That isn\'t a LokalBot pairing code.</string>
     <string name="pair_problem_expired">This code has expired. Show a new one on your computer.</string>
     <string name="pair_problem_unsupported">This code is from a newer LokalBot. Update this app and try again.</string>
+    <string name="pair_problem_disallowed_address">This pairing code contains an address outside your local network or Tailscale.</string>
     <string name="pair_confirm_title">Pair with %1$s?</string>
     <string name="pair_confirm_message">Your computer will ask you to allow this device. After that, it syncs your shared work here, newest first.</string>
     <string name="pair_button">Pair</string>

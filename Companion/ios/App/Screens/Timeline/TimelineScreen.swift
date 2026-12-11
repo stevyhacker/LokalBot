@@ -19,7 +19,7 @@ struct TimelineScreen: View {
                     ScrollView {
                         if let selectedSession {
                             SessionDetailView(session: selectedSession, timeZone: model.timeZone,
-                                              windowTitlesShared: session.manifest?.dataClasses.windowTitles ?? true) {
+                                              windowTitlesShared: session.manifest?.dataClasses.windowTitles ?? false) {
                                 self.selectedSession = nil
                             }
                             .pageColumn(maxWidth: 760)
@@ -52,7 +52,7 @@ struct TimelineScreen: View {
             NavigationStack {
                 ScrollView {
                     SessionDetailView(session: session, timeZone: model.timeZone,
-                                      windowTitlesShared: self.session.manifest?.dataClasses.windowTitles ?? true, onBack: nil)
+                                      windowTitlesShared: self.session.manifest?.dataClasses.windowTitles ?? false, onBack: nil)
                         .pageColumn(maxWidth: 760)
                 }
                 .toolbar {
@@ -131,7 +131,7 @@ struct DayDigestScreen: View {
         .sheet(item: $selectedSession) { work in
             ScrollView {
                 SessionDetailView(session: work, timeZone: model.timeZone,
-                                  windowTitlesShared: session.manifest?.dataClasses.windowTitles ?? true, onBack: nil)
+                                  windowTitlesShared: session.manifest?.dataClasses.windowTitles ?? false, onBack: nil)
                     .pageColumn(maxWidth: 760)
             }
             .presentationDetents([.medium, .large])
@@ -343,9 +343,15 @@ struct TimelineDayPane: View {
                 if let digest = model.record?.digest {
                     VStack(alignment: .leading, spacing: 12) {
                         DayDigestView(digest: digest)
-                        Text((digest.userEdited ? "Edited on your computer · " : "") + "Written \(format.time(digest.generatedAt, in: model.timeZone))")
-                            .font(LBTokens.Typography.caption)
-                            .workspaceSupportingForeground()
+                        let meta = [
+                            digest.userEdited ? "Edited on your computer" : nil,
+                            digest.generatedAt.map { "Written \(format.time($0, in: model.timeZone))" },
+                        ].compactMap { $0 }.joined(separator: " · ")
+                        if !meta.isEmpty {
+                            Text(meta)
+                                .font(LBTokens.Typography.caption)
+                                .workspaceSupportingForeground()
+                        }
                     }
                 } else {
                     Text(model.day == model.today

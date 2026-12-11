@@ -7,14 +7,17 @@ public actor FixtureStore: CompanionStore {
         public var pairedStatus: SyncStatus?
         public var macReachable: Bool
         public var droppedAnswers: Int
+        public var revokesOnAsk: Bool
 
         public init(now: @escaping @Sendable () -> Date = { Date() }, keepsChangesPending: Bool = false,
-                    pairedStatus: SyncStatus? = nil, macReachable: Bool = true, droppedAnswers: Int = 0) {
+                    pairedStatus: SyncStatus? = nil, macReachable: Bool = true, droppedAnswers: Int = 0,
+                    revokesOnAsk: Bool = false) {
             self.now = now
             self.keepsChangesPending = keepsChangesPending
             self.pairedStatus = pairedStatus
             self.macReachable = macReachable
             self.droppedAnswers = droppedAnswers
+            self.revokesOnAsk = revokesOnAsk
         }
     }
 
@@ -222,6 +225,10 @@ public actor FixtureStore: CompanionStore {
 
     public func ask(_ request: AskRequest, extraAddresses: [String],
                     onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult {
+        if configuration.revokesOnAsk {
+            forgetPairingKeepingRecordings()
+            throw CompanionStoreError.revoked
+        }
         guard configuration.macReachable else { throw CompanionStoreError.unreachable }
         let (answer, citations) = sampleAnswer(to: request.question)
         if configuration.droppedAnswers > 0 {

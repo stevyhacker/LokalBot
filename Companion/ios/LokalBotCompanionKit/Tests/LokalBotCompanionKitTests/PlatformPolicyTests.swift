@@ -114,4 +114,53 @@ struct PlatformPolicyTests {
         #expect(shortPage.meetings.count == 1)
         #expect(!shortPage.hasMore)
     }
+
+    @Test func clientSlotDropsRevokedClientEvenWhenRecreationFails() throws {
+        final class FakeClient: Sendable {
+            let generation: Int
+            init(_ generation: Int) { self.generation = generation }
+        }
+        enum FakeError: Error { case keychainUnavailable }
+
+        let state = NSLock()
+        nonisolated(unsafe) var nextGeneration = 1
+        nonisolated(unsafe) var shouldFailMake = false
+        nonisolated(unsafe) var eraseCount = 0
+
+        let first = FakeClient(0)
+        let slot = ClientSlot<FakeClient>(
+            initial: first,
+            make: {
+                try state.withLock {
+                    if shouldFailMake { throw FakeError.keychainUnavailable }
+                    let gen = nextGeneration
+                    nextGeneration += 1
+                    return FakeClient(gen)
+                }
+            },
+            eraseIdentity: {
+                state.withLock { eraseCount += 1 }
+            })
+
+        #expect(try slot.acquire() === first)
+        state.withLock { shouldFailMake = true }
+        slot.reset()
+        #expect(!slot.hasLiveClient)
+        #expect(state.withLock { eraseCount } == 1)
+        #expect(throws: FakeError.keychainUnavailable) { _ = try slot.acquire() }
+        #expect(!slot.hasLiveClient)
+
+        state.withLock { shouldFailMake = false }
+        let second = try slot.acquire()
+        #expect(second !== first)
+        #expect(second.generation == 1)
+
+        slot.reset(ifSameAs: first)
+        #expect(try slot.acquire() === second)
+        #expect(state.withLock { eraseCount } == 1)
+
+        slot.reset(ifSameAs: second)
+        #expect(!slot.hasLiveClient)
+        #expect(state.withLock { eraseCount } == 2)
+    }
 }

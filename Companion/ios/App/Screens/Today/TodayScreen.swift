@@ -110,7 +110,7 @@ struct TodayScreen: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let digest = model.digestRecord?.digest {
                     DayDigestView(digest: digest)
-                    Text("Written \(format.ago(digest.generatedAt, now: session.referenceDate)) on \(session.macName)")
+                    Text(digest.generatedAt.map { "Written \(format.ago($0, now: session.referenceDate)) on \(session.macName)" } ?? "Written on \(session.macName)")
                         .font(LBTokens.Typography.caption)
                         .workspaceSupportingForeground()
                 } else {

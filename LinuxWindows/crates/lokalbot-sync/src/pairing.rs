@@ -86,13 +86,24 @@ impl Payload {
         let pairing_id: [u8; PAIRING_ID_LEN] = b64url_decode(&json.pid)?
             .try_into()
             .map_err(|_| invalid())?;
+        let mac_key = key_array(&b64url_decode(&json.mac_key)?, "computer's key")?;
+        let psk = key_array(&b64url_decode(&json.psk)?, "pairing secret")?;
+        if json
+            .addrs
+            .iter()
+            .any(|address| !crate::net::is_allowed_pairing_address(address))
+        {
+            return Err(SyncError::invalid(
+                "This pairing code contains an address outside your local network or Tailscale.",
+            ));
+        }
         Ok(Self {
             mac_name: json.mac_name,
-            mac_key: key_array(&b64url_decode(&json.mac_key)?, "computer's key")?,
+            mac_key,
             addresses: json.addrs,
             port: json.port,
             pairing_id,
-            psk: key_array(&b64url_decode(&json.psk)?, "pairing secret")?,
+            psk,
             expires_at: json.exp,
         })
     }
