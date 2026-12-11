@@ -6,13 +6,69 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+private final class BackgroundTaskCompletion: @unchecked Sendable {
+    private let task: BGAppRefreshTask
+    private let lock = NSLock()
+    private var completed = false
+
+    init(task: BGAppRefreshTask) {
+        self.task = task
+    }
+
+    func finish(success: Bool) {
+        let shouldComplete = lock.withLock {
+            guard !completed else { return false }
+            completed = true
+            return true
+        }
+        if shouldComplete {
+            task.setTaskCompleted(success: success)
+        }
+    }
+}
+
 enum BackgroundRefresh {
     static let identifier = "me.dotenv.LokalBot.companion.refresh"
+    static let budget: Duration = BackgroundRefreshCoordinator.defaultBudget
+    private static let queue = DispatchQueue(label: "me.dotenv.LokalBot.companion.refresh", qos: .utility)
+
+    static func register(using environment: AppEnvironment) {
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: queue) { task in
+            guard let refreshTask = task as? BGAppRefreshTask else {
+                task.setTaskCompleted(success: false)
+                return
+            }
+            handle(refreshTask, environment: environment)
+        }
+    }
+
+    private static func handle(_ task: BGAppRefreshTask, environment: AppEnvironment) {
+        let coordinator = environment.makeBackgroundRefreshCoordinator()
+        let completion = BackgroundTaskCompletion(task: task)
+        let work = Task.detached(priority: .utility) {
+            await coordinator.run()
+        }
+        task.expirationHandler = {
+            work.cancel()
+            Task.detached(priority: .utility) {
+                _ = await work.value
+                completion.finish(success: false)
+            }
+        }
+        Task.detached(priority: .utility) {
+            let outcome = await work.value
+            completion.finish(success: outcome == .completed || outcome == .skippedUnpaired)
+        }
+    }
 
     static func schedule() {
         let request = BGAppRefreshTaskRequest(identifier: identifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
+    }
+
+    static func cancel() {
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
     }
 }
 

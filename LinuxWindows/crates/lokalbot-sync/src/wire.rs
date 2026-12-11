@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use snow::{Builder, HandshakeState, TransportState};
 
+use crate::cancel::{self, CancelToken};
 use crate::error::{Result, SyncError};
 use crate::keys::KEY_LEN;
 use crate::messages::Message;
@@ -206,8 +207,13 @@ impl RawConn {
     }
 
     pub fn recv_packet(&mut self) -> Result<Vec<u8>> {
+        self.recv_packet_cancellable(None)
+    }
+
+    fn recv_packet_cancellable(&mut self, cancel: Option<&CancelToken>) -> Result<Vec<u8>> {
         let deadline = Instant::now() + self.tuning.handshake_timeout;
         loop {
+            cancel::check(cancel)?;
             if let Some(packet) = self.packets.read_until(&mut self.stream, Some(deadline))? {
                 return Ok(packet);
             }
@@ -226,7 +232,15 @@ impl RawConn {
     }
 
     pub fn read_handshake(&mut self, handshake: &mut HandshakeState) -> Result<()> {
-        let packet = self.recv_packet()?;
+        self.read_handshake_cancellable(handshake, None)
+    }
+
+    pub fn read_handshake_cancellable(
+        &mut self,
+        handshake: &mut HandshakeState,
+        cancel: Option<&CancelToken>,
+    ) -> Result<()> {
+        let packet = self.recv_packet_cancellable(cancel)?;
         let mut buffer = vec![0u8; MAX_PACKET];
         handshake.read_message(&packet, &mut buffer)?;
         Ok(())
@@ -381,7 +395,18 @@ impl Inbox {
         tuning: &Tuning,
         deadline: Option<Instant>,
     ) -> Result<Message> {
+        self.recv_cancellable(channel, tuning, deadline, None)
+    }
+
+    pub fn recv_cancellable(
+        &mut self,
+        channel: &Channel,
+        tuning: &Tuning,
+        deadline: Option<Instant>,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Message> {
         loop {
+            cancel::check(cancel)?;
             if let Some(message) = self.poll(channel)? {
                 return Ok(message);
             }

@@ -18,6 +18,7 @@ import me.dotenv.lokalbot.companion.data.model.AskRequest
 import me.dotenv.lokalbot.companion.data.model.AskResult
 import me.dotenv.lokalbot.companion.data.model.AskTurn
 import me.dotenv.lokalbot.companion.ui.common.LibraryViewModel
+import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
 
 enum class TurnPhase { Streaming, Done, Failed, MacUnreachable, Queued, Waiting }
 
@@ -77,6 +78,7 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
     }
 
     private fun run(request: AskRequest) {
+        job?.cancel()
         job = viewModelScope.launch {
             repository.ask(request).collect { event ->
                 updateTurn(request.requestId) { turn ->
@@ -104,6 +106,7 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
 
     fun stop() {
         job?.cancel()
+        job = null
         _state.update { state -> state.copy(turns = state.turns.map { if (it.phase == TurnPhase.Streaming) it.copy(phase = TurnPhase.Failed) else it }) }
     }
 
@@ -125,19 +128,21 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
 
     fun newConversation() {
         job?.cancel()
+        job = null
         _state.update { it.copy(conversationId = newId(), turns = emptyList()) }
     }
 
     fun openConversation(id: String) {
         val conversation = _state.value.conversations.firstOrNull { it.id == id } ?: return
         job?.cancel()
+        job = null
         _state.update {
             it.copy(
                 conversationId = id,
                 turns = conversation.exchanges.map { exchange ->
                     AskTurnState(
                         request = exchange.request,
-                        askedAt = exchange.result.answeredAt?.let { at -> runCatching { Instant.parse(at) }.getOrNull() } ?: repository.now(),
+                        askedAt = exchange.result.answeredAt?.let { at -> runCatchingNonCancellation { Instant.parse(at) }.getOrNull() } ?: repository.now(),
                         answer = exchange.result.answer,
                         result = exchange.result,
                         phase = TurnPhase.Done,

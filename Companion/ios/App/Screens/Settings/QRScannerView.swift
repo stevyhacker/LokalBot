@@ -74,6 +74,7 @@ private struct MetadataScannerRepresentable: UIViewControllerRepresentable {
 final class MetadataScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
     private let onCode: (String) -> Void
     private let session = AVCaptureSession()
+    private let sessionQueue = DispatchQueue(label: "me.dotenv.LokalBot.companion.qrSession", qos: .userInitiated)
     private var preview: AVCaptureVideoPreviewLayer?
 
     init(onCode: @escaping (String) -> Void) {
@@ -86,19 +87,25 @@ final class MetadataScannerController: UIViewController, AVCaptureMetadataOutput
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        guard let device = AVCaptureDevice.default(for: .video),
-              let input = try? AVCaptureDeviceInput(device: device),
-              session.canAddInput(input) else { return }
-        session.addInput(input)
-        let output = AVCaptureMetadataOutput()
-        guard session.canAddOutput(output) else { return }
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspectFill
         view.layer.addSublayer(preview)
         self.preview = preview
+        nonisolated(unsafe) let session = session
+        let delegate = self
+        sessionQueue.async {
+            session.beginConfiguration()
+            defer { session.commitConfiguration() }
+            guard let device = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: device),
+                  session.canAddInput(input) else { return }
+            session.addInput(input)
+            let output = AVCaptureMetadataOutput()
+            guard session.canAddOutput(output) else { return }
+            session.addOutput(output)
+            output.setMetadataObjectsDelegate(delegate, queue: .main)
+            output.metadataObjectTypes = [.qr]
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -109,12 +116,21 @@ final class MetadataScannerController: UIViewController, AVCaptureMetadataOutput
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         nonisolated(unsafe) let session = session
-        DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
+        sessionQueue.async {
+            if !session.isRunning {
+                session.startRunning()
+            }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        session.stopRunning()
+        nonisolated(unsafe) let session = session
+        sessionQueue.async {
+            if session.isRunning {
+                session.stopRunning()
+            }
+        }
     }
 
     nonisolated func metadataOutput(_ output: AVCaptureMetadataOutput, didOutput metadataObjects: [AVMetadataObject],

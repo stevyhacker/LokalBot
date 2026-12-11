@@ -51,6 +51,10 @@ impl SyncError {
     pub(crate) fn revoked() -> Self {
         Self::Revoked("Your computer removed this device. Its local copy was erased.".into())
     }
+
+    pub(crate) fn cancelled() -> Self {
+        Self::Io("Cancelled.".into())
+    }
 }
 
 impl From<std::io::Error> for SyncError {

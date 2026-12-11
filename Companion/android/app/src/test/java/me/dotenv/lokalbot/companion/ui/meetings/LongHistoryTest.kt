@@ -6,8 +6,12 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.jsonObject
@@ -43,11 +47,17 @@ class LongHistoryTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
+    private fun <T> TestScope.observe(flow: StateFlow<T>): StateFlow<T> {
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { flow.collect {} }
+        return flow
+    }
+
     private fun MeetingsViewModel.shown() = state.value.days.flatMap { it.meetings }.map { it.id }
 
     @Test
-    fun `the list goes on past the meetings it loads first`() {
+    fun `the list goes on past the meetings it loads first`() = runTest {
         val viewModel = MeetingsViewModel(repository)
+        observe(viewModel.state)
         assertThat(viewModel.shown()).hasSize(MeetingsViewModel.PAGE)
         assertThat(viewModel.shown()).doesNotContain(OLDEST)
         assertThat(viewModel.state.value.hasMore).isTrue()
@@ -63,12 +73,13 @@ class LongHistoryTest {
     }
 
     @Test
-    fun `a meeting the page couldn't use doesn't end the list`() {
+    fun `a meeting the page couldn't use doesn't end the list`() = runTest {
         val short = object : CompanionRepository by repository {
             override suspend fun newestMeetings(limit: Int): MeetingsPage =
                 repository.newestMeetings(limit).let { it.copy(meetings = it.meetings.drop(1)) }
         }
         val viewModel = MeetingsViewModel(short)
+        observe(viewModel.state)
         assertThat(viewModel.shown()).hasSize(MeetingsViewModel.PAGE - 1)
         assertThat(viewModel.state.value.hasMore).isTrue()
 
@@ -78,8 +89,9 @@ class LongHistoryTest {
     }
 
     @Test
-    fun `search finds a meeting older than the ones the list loads first`() {
+    fun `search finds a meeting older than the ones the list loads first`() = runTest {
         val viewModel = MeetingsViewModel(repository)
+        observe(viewModel.state)
         viewModel.setQuery("kickoff")
         assertThat(viewModel.shown()).containsExactly(OLDEST)
         viewModel.setQuery("Ines")
@@ -95,20 +107,20 @@ class LongHistoryTest {
     }
 
     @Test
-    fun `a person and a project list meetings older than the newest thousand`() {
-        assertThat(PersonViewModel(repository, PERSON).state.value.meetings.map { it.id }).containsExactly(NEWEST, OLDEST).inOrder()
-        assertThat(ProjectViewModel(repository, PROJECT).state.value.meetings.map { it.id }).containsExactly(NEWEST, OLDEST).inOrder()
+    fun `a person and a project list meetings older than the newest thousand`() = runTest {
+        assertThat(observe(PersonViewModel(repository, PERSON).state).value.meetings.map { it.id }).containsExactly(NEWEST, OLDEST).inOrder()
+        assertThat(observe(ProjectViewModel(repository, PROJECT).state).value.meetings.map { it.id }).containsExactly(NEWEST, OLDEST).inOrder()
     }
 
     @Test
-    fun `the timeline goes back to the first recorded day`() {
+    fun `the timeline goes back to the first recorded day`() = runTest {
         val first = LocalDate.parse("2023-01-01")
         val days = (0 until 1005L).map { first.plusDays(it).toString() }
         val library = FixtureRepository(
             days.map { envelope(RecordKind.DAY, it, DayRecord.serializer(), DayRecord(it)) },
             fixedNow = Instant.parse("${days.last()}T12:00:00Z"),
         )
-        val state = TimelineViewModel(library).state.value
+        val state = observe(TimelineViewModel(library).state).value
         assertThat(state.recordedDays).hasSize(days.size)
         assertThat(state.earliest).isEqualTo(first)
     }

@@ -4,7 +4,6 @@ import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.mapLatest
@@ -13,6 +12,7 @@ import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.data.model.DayRecord
 import me.dotenv.lokalbot.companion.data.model.Meeting
 import me.dotenv.lokalbot.companion.ui.common.LibraryViewModel
+import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
 
 data class TimelineState(
     val today: LocalDate,
@@ -32,8 +32,8 @@ class TimelineViewModel(repository: CompanionRepository) : LibraryViewModel(repo
         .mapLatest { day ->
             val today = repository.today()
             val key = day.toString()
-            val days = repository.days(limit = Int.MAX_VALUE)
-            val earliestRecorded = days.lastOrNull()?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+            val days = repository.days(limit = MAX_DAYS)
+            val earliestRecorded = days.lastOrNull()?.let { runCatchingNonCancellation { LocalDate.parse(it) }.getOrNull() }
             TimelineState(
                 today = today,
                 day = day,
@@ -44,11 +44,15 @@ class TimelineViewModel(repository: CompanionRepository) : LibraryViewModel(repo
                 loaded = true,
             )
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TimelineState(repository.today(), repository.today()))
+        .stateIn(viewModelScope, sharingStarted, TimelineState(repository.today(), repository.today()))
 
     fun select(date: LocalDate) {
         day.value = minOf(date, repository.today())
     }
 
     fun step(days: Long) = select(day.value.plusDays(days))
+
+    companion object {
+        const val MAX_DAYS = 3_650
+    }
 }

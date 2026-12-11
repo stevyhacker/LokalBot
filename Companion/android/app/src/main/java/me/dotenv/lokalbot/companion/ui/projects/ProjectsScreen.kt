@@ -97,6 +97,7 @@ class ProjectViewModel(repository: CompanionRepository, id: String) : LibraryVie
 fun ProjectsScreen(repository: CompanionRepository) {
     val navigator = LocalAppNavigator.current
     ListDetailLayout(
+        scopeKey = "projects-${repository.id}",
         openRequest = navigator.projectLink,
         onOpenRequestHandled = { navigator.projectLink = null },
         list = { pane -> ProjectList(repository, pane) },

@@ -65,6 +65,7 @@ fun MeetingsScreen(repository: CompanionRepository) {
     val navigator = LocalAppNavigator.current
     val link = navigator.meetingLink
     ListDetailLayout(
+        scopeKey = "meetings-${repository.id}",
         openRequest = link?.meetingId,
         onOpenRequestHandled = { if (navigator.meetingLink?.at == null) navigator.meetingLink = null },
         list = { pane -> MeetingList(repository, pane) },

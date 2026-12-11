@@ -8,6 +8,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
@@ -20,20 +21,23 @@ import me.dotenv.lokalbot.companion.data.UploadOutcome
 
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        if (!isUnmeteredOrVpn(applicationContext)) return Result.success()
         val container = (applicationContext as CompanionApp).container
-        container.syncInBackground()
-        return Result.success()
+        return runSyncWork(
+            isStopped = ::isStopped,
+            isNetworkAllowed = { isUnmeteredOrVpn(applicationContext) },
+            sync = { container.syncInBackground() },
+        )
     }
 
     companion object {
         private const val WORK_NAME = "lokalbot-sync"
+        internal val PERIODIC_POLICY = ExistingPeriodicWorkPolicy.KEEP
 
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<SyncWorker>(30, TimeUnit.MINUTES)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK_NAME, PERIODIC_POLICY, request)
         }
 
         fun cancel(context: Context) {
@@ -46,25 +50,39 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) ||
                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
         }
+
+        internal suspend fun runSyncWork(
+            isStopped: () -> Boolean,
+            isNetworkAllowed: () -> Boolean,
+            sync: suspend () -> Unit,
+        ): ListenableWorker.Result {
+            if (isStopped() || !isNetworkAllowed()) return ListenableWorker.Result.success()
+            sync()
+            return ListenableWorker.Result.success()
+        }
     }
 }
 
 class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        if (!SyncWorker.isUnmeteredOrVpn(applicationContext)) return Result.retry()
         val container = (applicationContext as CompanionApp).container
-        return if (shouldRetry(container.uploadInBackground())) Result.retry() else Result.success()
+        return runUploadWork(
+            isStopped = ::isStopped,
+            isNetworkAllowed = { SyncWorker.isUnmeteredOrVpn(applicationContext) },
+            upload = { container.uploadInBackground() },
+        )
     }
 
     companion object {
         private const val WORK_NAME = "lokalbot-upload"
+        internal val WORK_POLICY = ExistingWorkPolicy.APPEND_OR_REPLACE
 
         fun enqueue(context: Context) {
             val request = OneTimeWorkRequestBuilder<UploadWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+            WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, WORK_POLICY, request)
         }
 
         fun cancel(context: Context) {
@@ -74,6 +92,17 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         fun shouldRetry(outcome: UploadOutcome): Boolean = when (outcome) {
             is UploadOutcome.Finished -> outcome.waiting > 0
             is UploadOutcome.Failed -> outcome.reason != SyncFailure.Revoked && outcome.reason != SyncFailure.NotPaired
+        }
+
+        internal suspend fun runUploadWork(
+            isStopped: () -> Boolean,
+            isNetworkAllowed: () -> Boolean,
+            upload: suspend () -> UploadOutcome,
+        ): ListenableWorker.Result {
+            if (isStopped() || !isNetworkAllowed()) return ListenableWorker.Result.retry()
+            val outcome = upload()
+            if (isStopped()) return ListenableWorker.Result.retry()
+            return if (shouldRetry(outcome)) ListenableWorker.Result.retry() else ListenableWorker.Result.success()
         }
     }
 }

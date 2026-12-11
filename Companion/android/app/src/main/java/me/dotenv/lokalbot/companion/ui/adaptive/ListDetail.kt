@@ -14,7 +14,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
+import me.dotenv.lokalbot.companion.ui.DetailEntryScope
+import me.dotenv.lokalbot.companion.ui.DetailEntryScopes
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotMotion
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 
@@ -26,6 +29,7 @@ data class ListPaneState(
 
 @Composable
 fun ListDetailLayout(
+    scopeKey: String,
     openRequest: String?,
     onOpenRequestHandled: () -> Unit,
     list: @Composable (ListPaneState) -> Unit,
@@ -34,6 +38,7 @@ fun ListDetailLayout(
     modifier: Modifier = Modifier,
 ) {
     val layout = LocalWindowLayout.current
+    val detailScopes: DetailEntryScopes = viewModel(key = "detail-scope-$scopeKey") { DetailEntryScopes() }
     PaneHost { originX ->
         val directive = rememberPaneDirective(layout, originX)
         val navigator = rememberListDetailPaneScaffoldNavigator<String>(scaffoldDirective = directive)
@@ -41,6 +46,10 @@ fun ListDetailLayout(
         val twoPane = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Expanded &&
             navigator.scaffoldValue[ListDetailPaneScaffoldRole.Detail] == PaneAdaptedValue.Expanded
         val selected = navigator.currentDestination?.contentKey
+
+        LaunchedEffect(selected) {
+            if (selected == null) detailScopes.clear()
+        }
 
         LaunchedEffect(openRequest) {
             if (openRequest != null) {
@@ -74,7 +83,9 @@ fun ListDetailLayout(
                         if (key == null) {
                             placeholder()
                         } else {
-                            detail(key, if (twoPane) null else ({ scope.launch { navigator.navigateBack() } }))
+                            DetailEntryScope(detailScopes, key) {
+                                detail(key, if (twoPane) null else ({ scope.launch { navigator.navigateBack() } }))
+                            }
                         }
                     }
                 }

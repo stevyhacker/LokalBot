@@ -11,6 +11,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,7 +30,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.ZoneId
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.dotenv.lokalbot.companion.AppContainer
 import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.CompanionRepository
@@ -58,6 +61,10 @@ fun CompanionRoot(container: AppContainer, actions: RootActions) {
     val repository by container.repository.collectAsStateWithLifecycle()
     val removedByMac by container.removedByMac.collectAsStateWithLifecycle()
     val heldRecordings by container.heldRecordings.collectAsStateWithLifecycle()
+    val libraryScopes: LibraryScopes = viewModel()
+    LaunchedEffect(repository) {
+        if (repository == null) libraryScopes.clear()
+    }
     val scope = rememberCoroutineScope()
     var pairing by rememberSaveable { mutableStateOf(false) }
     val palette = LokalBotTheme.palette
@@ -96,7 +103,7 @@ fun CompanionRoot(container: AppContainer, actions: RootActions) {
         }
         else -> {
             val library = repository!!
-            LibraryScope(library) {
+            LibraryScope(library, libraryScopes) {
                 LokalBotApp(
                     repository = library,
                     settingsActions = SettingsActions(
@@ -105,7 +112,7 @@ fun CompanionRoot(container: AppContainer, actions: RootActions) {
                         onAppLockChange = actions.onAppLockChange,
                         onPair = { pairing = true },
                         onRemoveLibrary = { scope.launch { container.removeLibrary() } },
-                        storageBytes = container.storageBytes(),
+                        loadStorageBytes = { withContext(Dispatchers.IO) { container.storageBytes() } },
                         versionName = actions.versionName,
                     ),
                     recorder = container.recorder,
@@ -124,15 +131,49 @@ class LibraryScopes : ViewModel() {
         return ViewModelStore().also { current = library to it }
     }
 
-    override fun onCleared() {
+    fun clear() {
         current?.second?.clear()
+        current = null
+    }
+
+    override fun onCleared() {
+        clear()
     }
 }
 
 @Composable
-fun LibraryScope(library: CompanionRepository, content: @Composable () -> Unit) {
-    val scopes: LibraryScopes = viewModel()
+fun LibraryScope(
+    library: CompanionRepository,
+    scopes: LibraryScopes = viewModel(),
+    content: @Composable () -> Unit,
+) {
     val store = scopes.storeFor(library)
+    val owner = remember(store) { object : ViewModelStoreOwner { override val viewModelStore = store } }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
+}
+
+class DetailEntryScopes : ViewModel() {
+    private var current: Pair<String, ViewModelStore>? = null
+
+    fun storeFor(entryKey: String): ViewModelStore {
+        current?.takeIf { it.first == entryKey }?.let { return it.second }
+        current?.second?.clear()
+        return ViewModelStore().also { current = entryKey to it }
+    }
+
+    fun clear() {
+        current?.second?.clear()
+        current = null
+    }
+
+    override fun onCleared() {
+        clear()
+    }
+}
+
+@Composable
+fun DetailEntryScope(scopes: DetailEntryScopes, entryKey: String, content: @Composable () -> Unit) {
+    val store = scopes.storeFor(entryKey)
     val owner = remember(store) { object : ViewModelStoreOwner { override val viewModelStore = store } }
     CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
 }
