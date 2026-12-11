@@ -34,6 +34,8 @@
   "About {0} to download": "डाउनलोड करने के लिए लगभग {0}",
   "Accessible text + pixels": "सुलभ पाठ + पिक्सेल",
   "Accessible text only": "केवल पहुंच योग्य पाठ",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "सक्रिय रनटाइम: लीगेसी llama-server (सक्रिय अनुरोध पूरे होने पर एकीकृत lokalbot-inferd पर स्विच होगा)।",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "सक्रिय रनटाइम: एकीकृत lokalbot-inferd (सक्रिय अनुरोध पूरे होने पर लीगेसी llama-server पर स्विच होगा)।",
   "Add a server URL for autocomplete under Where autocomplete runs.": "“स्वतः पूर्णता कहाँ चलती है” में स्वतः पूर्णता के लिए सर्वर URL जोड़ें।",
   "Add a space after accepting a word": "शब्द स्वीकारने के बाद स्पेस जोड़ें",
   "Add one rule at a time.": "एक समय में एक नियम जोड़ें।",

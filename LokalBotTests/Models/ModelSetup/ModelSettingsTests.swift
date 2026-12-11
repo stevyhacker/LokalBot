@@ -365,6 +365,35 @@ final class ModelSettingsTests: XCTestCase {
         XCTAssertNotEqual(first, ModelCheckIdentity(role: .think, settings: settings, apiKey: "synthetic-first-key"))
     }
 
+    func testUnifiedInferenceToggleInvalidatesLocalThinkAndAutocompleteCheckIdentity() {
+        var legacy = AppSettings()
+        legacy.summarizerBackend = .builtIn
+        legacy.unifiedInferenceEnabled = false
+        var unified = legacy
+        unified.unifiedInferenceEnabled = true
+
+        XCTAssertNotEqual(
+            ModelCheckIdentity(role: .think, settings: legacy, environment: [:]),
+            ModelCheckIdentity(role: .think, settings: unified, environment: [:])
+        )
+        XCTAssertNotEqual(
+            ModelCheckIdentity(role: .autocomplete, settings: legacy, environment: [:]),
+            ModelCheckIdentity(role: .autocomplete, settings: unified, environment: [:])
+        )
+        XCTAssertEqual(
+            ModelCheckIdentity(role: .transcribe, settings: legacy, environment: [:]),
+            ModelCheckIdentity(role: .transcribe, settings: unified, environment: [:])
+        )
+        XCTAssertEqual(
+            ModelCheckIdentity(role: .think, settings: legacy, environment: ["LOKALBOT_INFER_LEGACY": "1"]),
+            ModelCheckIdentity(role: .think, settings: unified, environment: ["LOKALBOT_INFER_LEGACY": "1"])
+        )
+        XCTAssertEqual(
+            ModelCheckIdentity(role: .think, settings: legacy, environment: ["LOKALBOT_INFER_UNIFIED": "1"]),
+            ModelCheckIdentity(role: .think, settings: unified, environment: ["LOKALBOT_INFER_UNIFIED": "1"])
+        )
+    }
+
     func testDefaultModelUpgradeOfferTargetsOnlyLegacyDefaultsAndRespectsDismissal() throws {
         let fresh = AppSettings()
         XCTAssertNil(DefaultModelUpgradeOffer.current(settings: fresh, availability: .init()))

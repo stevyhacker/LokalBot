@@ -34,6 +34,8 @@
   "About {0} to download": "Oko {0} za preuzimanje",
   "Accessible text + pixels": "Pristupačan tekst + pikseli",
   "Accessible text only": "Samo dostupan tekst",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Aktivno okruženje: klasični llama-server (prelazi na objedinjeni lokalbot-inferd kada se aktivni zahtevi završe).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Aktivno okruženje: objedinjeni lokalbot-inferd (prelazi na klasični llama-server kada se aktivni zahtevi završe).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Dodajte URL servera za automatsko dovršavanje u odeljku „Gde radi automatsko dovršavanje“.",
   "Add a space after accepting a word": "Dodaj razmak nakon prihvatanja reči",
   "Add one rule at a time.": "Dodajte jedno po jedno pravilo.",

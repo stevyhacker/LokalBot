@@ -34,6 +34,8 @@
   "About {0} to download": "О {0} для скачивания",
   "Accessible text + pixels": "Доступный текст + пиксели",
   "Accessible text only": "Только доступный текст",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Активная среда: классический llama-server (переключится на единый lokalbot-inferd после завершения текущих запросов).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Активная среда: единый lokalbot-inferd (переключится на классический llama-server после завершения текущих запросов).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Укажите URL сервера для автодополнения в разделе «Где работает автодополнение».",
   "Add a space after accepting a word": "Добавлять пробел после принятия слова",
   "Add one rule at a time.": "Добавляйте по одному правилу за раз.",

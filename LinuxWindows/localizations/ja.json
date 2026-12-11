@@ -34,6 +34,8 @@
   "About {0} to download": "ダウンロードする{0}について",
   "Accessible text + pixels": "アクセシブルなテキスト + ピクセル",
   "Accessible text only": "アクセス可能なテキストのみ",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "有効なランタイム: 従来の llama-server（実行中のリクエスト完了後に統合 lokalbot-inferd へ切り替わります）。",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "有効なランタイム: 統合 lokalbot-inferd（実行中のリクエスト完了後に従来の llama-server へ切り替わります）。",
   "Add a server URL for autocomplete under Where autocomplete runs.": "「自動補完の実行場所」で、自動補完用のサーバーURLを追加してください。",
   "Add a space after accepting a word": "単語を受け入れたあとにスペースを追加",
   "Add one rule at a time.": "ルールは一度に 1 つずつ追加します。",

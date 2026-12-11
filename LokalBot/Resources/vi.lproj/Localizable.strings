@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Đang viết tình hình hiện tại từ %lld cuộc họp và Dòng thời gian…";
 "Writing where it stands from Timeline work and the overnight review…" = "Đang viết tình hình hiện tại từ Dòng thời gian và đánh giá qua đêm…";
 "Writing where it stands from Timeline work…" = "Đang viết tình hình hiện tại từ Dòng thời gian…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Runtime đang dùng: llama-server cũ (bắt buộc bởi LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Runtime đang dùng: llama-server cũ (lokalbot-inferd không đi kèm bản dựng này).";
+"Active runtime: legacy llama-server." = "Runtime đang dùng: llama-server cũ.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Runtime đang dùng: lokalbot-inferd hợp nhất (được bật qua biến môi trường).";
+"Active runtime: unified lokalbot-inferd." = "Runtime đang dùng: lokalbot-inferd hợp nhất.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "Chạy các mô hình Think, nhúng và tự hoàn thành tích hợp sẵn trên lokalbot-inferd để tái sử dụng prompt nhanh hơn, prefill theo khối và lược đồ JSON LLGuidance. Các mô hình đa phương thức và giọng nói vẫn chạy trên llama-server. Khi chuyển đổi, các máy chủ mô hình cục bộ sẽ khởi động lại.";
+"Use unified inference engine (experimental)" = "Dùng công cụ suy luận hợp nhất (thử nghiệm)";

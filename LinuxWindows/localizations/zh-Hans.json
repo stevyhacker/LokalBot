@@ -34,6 +34,8 @@
   "About {0} to download": "关于{0}下载",
   "Accessible text + pixels": "可访问的文本 + 像素",
   "Accessible text only": "仅限无障碍文本",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "当前运行时：旧版 llama-server（当前请求完成后将切换至统一 lokalbot-inferd）。",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "当前运行时：统一 lokalbot-inferd（当前请求完成后将切换至旧版 llama-server）。",
   "Add a server URL for autocomplete under Where autocomplete runs.": "请在“自动补全的运行位置”中为自动补全添加服务器 URL。",
   "Add a space after accepting a word": "接受单词后添加空格",
   "Add one rule at a time.": "一次添加一项规则。",

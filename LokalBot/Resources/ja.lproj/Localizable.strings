@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "%lld 件の会議とタイムラインの作業から現状を作成中…";
 "Writing where it stands from Timeline work and the overnight review…" = "タイムラインの作業と夜間レビューから現状を作成中…";
 "Writing where it stands from Timeline work…" = "タイムラインの作業から現状を作成中…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "有効なランタイム: 従来の llama-server（LOKALBOT_INFER_LEGACY により強制）。";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "有効なランタイム: 従来の llama-server（このビルドには lokalbot-inferd が同梱されていません）。";
+"Active runtime: legacy llama-server." = "有効なランタイム: 従来の llama-server。";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "有効なランタイム: 統合 lokalbot-inferd（環境変数で有効化）。";
+"Active runtime: unified lokalbot-inferd." = "有効なランタイム: 統合 lokalbot-inferd。";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "組み込みのThink、埋め込み、オートコンプリートモデルを lokalbot-inferd で実行し、プロンプト再利用の高速化、チャンク分割プリフィル、LLGuidance JSONスキーマを利用します。マルチモーダルおよび音声モデルは llama-server のままです。切り替えるとローカルモデルサーバーが再起動されます。";
+"Use unified inference engine (experimental)" = "統合推論エンジンを使用（試験的）";

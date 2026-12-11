@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "회의 %lld개와 타임라인 작업을 바탕으로 현황 작성 중…";
 "Writing where it stands from Timeline work and the overnight review…" = "타임라인 작업과 야간 검토를 바탕으로 현황 작성 중…";
 "Writing where it stands from Timeline work…" = "타임라인 작업을 바탕으로 현황 작성 중…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "활성 런타임: 기존 llama-server (LOKALBOT_INFER_LEGACY로 강제됨).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "활성 런타임: 기존 llama-server (이 빌드에 lokalbot-inferd가 포함되지 않음).";
+"Active runtime: legacy llama-server." = "활성 런타임: 기존 llama-server.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "활성 런타임: 통합 lokalbot-inferd (환경 변수로 활성화됨).";
+"Active runtime: unified lokalbot-inferd." = "활성 런타임: 통합 lokalbot-inferd.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "내장 Think, 임베딩 및 자동 완성 모델을 lokalbot-inferd에서 실행하여 더 빠른 프롬프트 재사용, 청크 프리필 및 LLGuidance JSON 스키마를 제공합니다. 멀티모달 및 음성 모델은 llama-server에 유지됩니다. 전환하면 로컬 모델 서버가 다시 시작됩니다.";
+"Use unified inference engine (experimental)" = "통합 추론 엔진 사용 (실험적)";
