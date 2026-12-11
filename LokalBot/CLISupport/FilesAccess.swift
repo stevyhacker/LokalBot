@@ -34,9 +34,10 @@ struct FilesAccessGate {
     }
 
     func enable() throws {
-        try prepareControlDirectory()
-        try Data(UUID().uuidString.utf8).write(to: accessMarkerURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accessMarkerURL.path)
+        try PrivateFileWriter.writeAtomically(
+            Data(UUID().uuidString.utf8),
+            to: accessMarkerURL,
+            ensurePrivateParent: true)
     }
 
     func disable() {
@@ -45,12 +46,13 @@ struct FilesAccessGate {
     }
 
     func writeProjection(_ projection: FilesAccessProjection) throws {
-        try prepareControlDirectory()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(projection).write(to: projectionURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: projectionURL.path)
+        try PrivateFileWriter.writeAtomically(
+            try encoder.encode(projection),
+            to: projectionURL,
+            ensurePrivateParent: true)
     }
 
     func removeProjection() {
@@ -65,13 +67,6 @@ struct FilesAccessGate {
               projection.version <= FilesAccessProjection.currentVersion,
               !projection.folders.isEmpty else { return nil }
         return projection
-    }
-
-    private func prepareControlDirectory() throws {
-        let fileManager = FileManager.default
-        try fileManager.createDirectory(at: controlDirectory, withIntermediateDirectories: true,
-                                        attributes: [.posixPermissions: 0o700])
-        try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: controlDirectory.path)
     }
 }
 

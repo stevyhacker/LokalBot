@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -41,9 +42,55 @@ struct Args {
     #[arg(long)]
     vram_mib: Option<u64>,
     #[arg(long)]
-    token: Option<String>,
+    token_file: Option<PathBuf>,
     #[arg(long, default_value_t = false)]
     in_memory_backend: bool,
+}
+
+fn load_token_from_file(path: &Path) -> Result<String> {
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(anyhow!(
+                "token file {} is not a regular file",
+                path.display()
+            ));
+        }
+        if (metadata.permissions().mode() & 0o077) != 0 {
+            return Err(anyhow!(
+                "token file {} must not be accessible to group or other users",
+                path.display()
+            ));
+        }
+        file
+    };
+    #[cfg(not(unix))]
+    let mut file = {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if metadata.file_type().is_symlink() || !metadata.is_file() {
+            return Err(anyhow!(
+                "token file {} is not a regular file",
+                path.display()
+            ));
+        }
+        std::fs::File::open(path)?
+    };
+    let mut raw = String::new();
+    file.read_to_string(&mut raw)?;
+    let token = raw.trim_end_matches(['\r', '\n']).to_string();
+    if token.is_empty() || token.trim() != token || token.bytes().any(|b| b.is_ascii_control()) {
+        return Err(anyhow!(
+            "token file {} must contain a non-empty token without surrounding whitespace or control characters",
+            path.display()
+        ));
+    }
+    Ok(token)
 }
 
 fn detect_system_ram_mib() -> u64 {
@@ -246,6 +293,11 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
             moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
         })?;
     }
+    let authentication_token = args
+        .token_file
+        .as_deref()
+        .map(load_token_from_file)
+        .transpose()?;
     let owner_pid = args.owner_pid;
     let initial_ppid = current_ppid();
     let shutdown = engine.shutdown_flag();
@@ -255,7 +307,7 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
             marker_path: args.marker,
             http_port: args.http_port,
             owner_pid,
-            authentication_token: args.token,
+            authentication_token,
         },
         shutdown,
         engine,
@@ -329,6 +381,66 @@ mod tests {
                 real_ppid.wrapping_add(1).max(2),
                 Some(real_ppid.wrapping_add(1).max(2))
             ));
+        }
+    }
+
+    #[test]
+    fn cli_accepts_token_file_and_rejects_argv_token() {
+        let parsed = Args::try_parse_from([
+            "lokalbot-inferd",
+            "--socket",
+            "/tmp/inferd.sock",
+            "--marker",
+            "/tmp/inferd.pid.json",
+            "--token-file",
+            "/tmp/inferd.token",
+        ])
+        .unwrap();
+        assert_eq!(parsed.token_file, Some(PathBuf::from("/tmp/inferd.token")));
+
+        let rejected = Args::try_parse_from([
+            "lokalbot-inferd",
+            "--socket",
+            "/tmp/inferd.sock",
+            "--marker",
+            "/tmp/inferd.pid.json",
+            "--token",
+            "secret-on-argv",
+        ]);
+        assert!(rejected.is_err());
+    }
+
+    #[test]
+    fn load_token_from_file_enforces_private_mode_and_validates_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let token_path = dir.path().join("token");
+        let secret = "a".repeat(64);
+        std::fs::write(&token_path, format!("{secret}\r\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert!(load_token_from_file(&token_path).is_err());
+            std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(load_token_from_file(&token_path).unwrap(), secret);
+
+        #[cfg(unix)]
+        {
+            let link_path = dir.path().join("token.link");
+            std::os::unix::fs::symlink(&token_path, &link_path).unwrap();
+            assert!(load_token_from_file(&link_path).is_err());
+        }
+
+        for invalid in ["", "\n", " padded\n", "bad\x00token\n"] {
+            std::fs::write(&token_path, invalid).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                std::fs::set_permissions(&token_path, std::fs::Permissions::from_mode(0o600))
+                    .unwrap();
+            }
+            assert!(load_token_from_file(&token_path).is_err());
         }
     }
 }

@@ -84,18 +84,10 @@ struct ScreenMemoryAccessGate {
     }
 
     func enable(profile: ScreenMemoryAccessProfile = .safeDefault) throws {
-        let fileManager = FileManager.default
-        try fileManager.createDirectory(
-            at: controlDirectory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try fileManager.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: controlDirectory.path)
-        try JSONEncoder().encode(profile).write(to: accessMarkerURL, options: .atomic)
-        try fileManager.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: accessMarkerURL.path)
+        try PrivateFileWriter.writeAtomically(
+            try JSONEncoder().encode(profile),
+            to: accessMarkerURL,
+            ensurePrivateParent: true)
     }
 
     func updateProfile(_ profile: ScreenMemoryAccessProfile) throws {

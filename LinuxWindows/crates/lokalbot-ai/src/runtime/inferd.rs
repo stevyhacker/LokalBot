@@ -7,9 +7,9 @@ use anyhow::{Result, anyhow};
 use lokalbot_core::LibraryPaths;
 use lokalbot_infer_core::{LEGACY_ENV_VAR, RuntimeMode};
 use lokalbot_infer_ipc::{DaemonMarker, next_unique_request_id, read_marker};
-use lokalbot_infer_proto::{
-    ABI_VERSION, InferEvent, InferEventKind, InferRequest, InferStats, ResidencySnapshot,
-};
+#[cfg(unix)]
+use lokalbot_infer_proto::InferEventKind;
+use lokalbot_infer_proto::{ABI_VERSION, InferEvent, InferRequest, InferStats, ResidencySnapshot};
 use parking_lot::Mutex;
 
 use crate::process;
@@ -197,7 +197,7 @@ pub fn build_role_launch_plan(
     model_path: &Path,
     port: u16,
     context_tokens: u32,
-    token: &str,
+    token_file: &Path,
     inferd_binary: &Path,
     total_vram_mib: Option<u64>,
 ) -> Option<UnifiedProcessLaunchPlan> {
@@ -227,8 +227,8 @@ pub fn build_role_launch_plan(
         role_arg.to_string(),
         "--context-tokens".into(),
         context_tokens.max(512).to_string(),
-        "--token".into(),
-        token.to_string(),
+        "--token-file".into(),
+        token_file.to_string_lossy().into_owned(),
     ];
     if let Some(ram_mib) = detect_system_ram_mib() {
         args.push("--ram-mib".into());
@@ -253,7 +253,7 @@ pub fn build_main_launch_plan(
     model_path: &Path,
     port: u16,
     context_tokens: u32,
-    token: &str,
+    token_file: &Path,
     inferd_binary: &Path,
 ) -> Option<UnifiedProcessLaunchPlan> {
     build_role_launch_plan(
@@ -264,7 +264,7 @@ pub fn build_main_launch_plan(
         model_path,
         port,
         context_tokens,
-        token,
+        token_file,
         inferd_binary,
         None,
     )
@@ -279,7 +279,7 @@ pub fn role_server_launch_plan_with_setting(
     model_path: &Path,
     port: u16,
     context_tokens: u32,
-    token: &str,
+    token_file: &Path,
     total_vram_mib: Option<u64>,
     setting_enabled: bool,
 ) -> Option<UnifiedProcessLaunchPlan> {
@@ -295,7 +295,7 @@ pub fn role_server_launch_plan_with_setting(
         model_path,
         port,
         context_tokens,
-        token,
+        token_file,
         &inferd_binary,
         total_vram_mib,
     )
@@ -310,7 +310,7 @@ pub fn role_server_launch_plan(
     model_path: &Path,
     port: u16,
     context_tokens: u32,
-    token: &str,
+    token_file: &Path,
     total_vram_mib: Option<u64>,
 ) -> Option<UnifiedProcessLaunchPlan> {
     role_server_launch_plan_with_setting(
@@ -321,7 +321,7 @@ pub fn role_server_launch_plan(
         model_path,
         port,
         context_tokens,
-        token,
+        token_file,
         total_vram_mib,
         false,
     )
@@ -335,7 +335,7 @@ pub fn main_server_launch_plan(
     model_path: &Path,
     port: u16,
     context_tokens: u32,
-    token: &str,
+    token_file: &Path,
 ) -> Option<UnifiedProcessLaunchPlan> {
     role_server_launch_plan(
         super::Role::Main,
@@ -345,7 +345,7 @@ pub fn main_server_launch_plan(
         model_path,
         port,
         context_tokens,
-        token,
+        token_file,
         None,
     )
 }
@@ -721,6 +721,7 @@ mod tests {
         for file in [&llama_bin, &lib_path, &inferd_bin, &model_path] {
             std::fs::write(file, b"").unwrap();
         }
+        let token_file = dir.path().join("llama-server-17872.token");
         let plan = build_main_launch_plan(
             &paths,
             &llama_bin,
@@ -728,7 +729,7 @@ mod tests {
             &model_path,
             17_872,
             32_768,
-            "secret-tok",
+            &token_file,
             &inferd_bin,
         )
         .unwrap();
@@ -740,8 +741,12 @@ mod tests {
         assert!(plan.args.contains(&"qwen4-35b-a3b".to_string()));
         assert!(plan.args.contains(&"--role".to_string()));
         assert!(plan.args.contains(&"think".to_string()));
-        assert!(plan.args.contains(&"--token".to_string()));
-        assert!(plan.args.contains(&"secret-tok".to_string()));
+        assert!(plan.args.contains(&"--token-file".to_string()));
+        assert!(
+            plan.args
+                .contains(&token_file.to_string_lossy().into_owned())
+        );
+        assert!(!plan.args.contains(&"--token".to_string()));
         assert!(plan.args.contains(&"--ram-mib".to_string()));
 
         let auto_plan = build_role_launch_plan(
@@ -752,7 +757,7 @@ mod tests {
             &model_path,
             17_874,
             4_096,
-            "tok-a",
+            &token_file,
             &inferd_bin,
             Some(8_192),
         )
@@ -769,7 +774,7 @@ mod tests {
             &model_path,
             17_873,
             2_048,
-            "tok-e",
+            &token_file,
             &inferd_bin,
             None,
         )
@@ -785,7 +790,7 @@ mod tests {
                 &model_path,
                 17_875,
                 2_048,
-                "tok-m",
+                &token_file,
                 &inferd_bin,
                 None,
             )

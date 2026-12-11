@@ -28,6 +28,7 @@ unicode-normalization.workspace = true
 aes-gcm = "0.10"
 
 [target.'cfg(windows)'.dependencies]
+lokalbot-infer-ipc.workspace = true
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",

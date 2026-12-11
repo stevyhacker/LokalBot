@@ -1,5 +1,10 @@
 import CryptoKit
 import Foundation
+import os
+
+private let agentAccessGateLogger = Logger(
+    subsystem: AppIdentifiers.appBundleID,
+    category: "AgentAccessGate")
 
 struct AgentAccessCapability: Equatable, Sendable {
     fileprivate let id: String
@@ -83,17 +88,10 @@ struct AgentAccessGate {
     }
 
     func enable() throws {
-        try FileManager.default.createDirectory(
-            at: controlDirectory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: controlDirectory.path)
-        try Data(UUID().uuidString.utf8).write(to: accessMarkerURL, options: .atomic)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: accessMarkerURL.path)
+        try PrivateFileWriter.writeAtomically(
+            Data(UUID().uuidString.utf8),
+            to: accessMarkerURL,
+            ensurePrivateParent: true)
     }
 
     func disable() {
@@ -109,13 +107,12 @@ struct AgentAccessGate {
         let record = CapabilityRecord(
             digest: Self.digest(secret),
             expiresAt: Date().addingTimeInterval(max(60, lifetime)))
-        try FileManager.default.createDirectory(
-            at: capabilityDirectory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
+        try PrivateFileWriter.ensurePrivateDirectory(at: controlDirectory)
         let url = capabilityURL(id: id)
-        try JSONEncoder().encode(record).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try PrivateFileWriter.writeAtomically(
+            try JSONEncoder().encode(record),
+            to: url,
+            ensurePrivateParent: true)
         return AgentAccessCapability(id: id, token: "\(id).\(secret)")
     }
 
@@ -139,17 +136,10 @@ struct AgentAccessGate {
     }
 
     func touchWake() throws {
-        try FileManager.default.createDirectory(
-            at: controlDirectory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: controlDirectory.path)
-        try Data().write(to: wakeFileURL, options: .atomic)
-        try FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: wakeFileURL.path)
+        try PrivateFileWriter.writeAtomically(
+            Data(),
+            to: wakeFileURL,
+            ensurePrivateParent: true)
     }
 
     func consumeWake() -> Bool {
@@ -163,17 +153,15 @@ struct AgentAccessGate {
     }
 
     func writeWakeError(_ message: String) {
-        try? FileManager.default.createDirectory(
-            at: controlDirectory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o700],
-            ofItemAtPath: controlDirectory.path)
-        try? Data(message.utf8).write(to: wakeErrorURL, options: .atomic)
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: wakeErrorURL.path)
+        do {
+            try PrivateFileWriter.writeAtomically(
+                Data(message.utf8),
+                to: wakeErrorURL,
+                ensurePrivateParent: true)
+        } catch {
+            agentAccessGateLogger.error(
+                "failed to write wake error: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     func clearWakeError() {
