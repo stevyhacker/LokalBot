@@ -36,7 +36,8 @@ struct AgentApprovalPolicy: Equatable {
         let normalizedTool = tool.lowercased()
         if Self.isFileChange(tool: normalizedTool) || normalizedTool == "read" {
             if Self.isProtected(path, roots: protectedWriteRoots) { return .ask }
-            if let path, path.isEmpty || Self.canonicalFileURL(URL(fileURLWithPath: path)) == nil { return .ask }
+            guard let path, !path.isEmpty,
+                  Self.canonicalFileURL(URL(fileURLWithPath: path)) != nil else { return .ask }
         }
 
         if Self.requestMatchesSelectedWorkspace(
@@ -189,13 +190,17 @@ struct AgentApprovalPolicy: Equatable {
 
     static func isSensitiveWorkspacePath(_ path: String?, relativeTo workspace: URL? = nil) -> Bool {
         guard let path, !path.isEmpty else { return false }
-        let requestedURL: URL
-        if path.hasPrefix("/") || workspace == nil {
-            requestedURL = URL(fileURLWithPath: path).standardizedFileURL
+        let rawPath: String
+        if path.hasPrefix("/") {
+            rawPath = path
+        } else if let workspace {
+            let base = workspace.path.hasSuffix("/") ? String(workspace.path.dropLast()) : workspace.path
+            rawPath = "\(base)/\(path)"
         } else {
-            requestedURL = URL(fileURLWithPath: path, relativeTo: workspace).standardizedFileURL
+            rawPath = path
         }
-        let candidates = [requestedURL, canonicalFileURL(requestedURL)].compactMap { $0 }
+        let rawURL = URL(fileURLWithPath: rawPath)
+        let candidates = [rawURL, rawURL.standardizedFileURL, canonicalFileURL(rawURL)].compactMap { $0 }
         return candidates.contains { url in
             let lowered = url.pathComponents.map { $0.lowercased() }
             if lowered.contains(where: sensitiveReadDirectories.contains) { return true }

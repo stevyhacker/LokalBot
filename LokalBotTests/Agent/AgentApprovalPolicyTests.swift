@@ -51,7 +51,9 @@ final class AgentApprovalPolicyTests: XCTestCase {
         let root = workspace.path
         XCTAssertEqual(verdict(policy, tool: "read", path: "/private/notes.txt",
                                requestWorkspace: root), .allow)
-        XCTAssertEqual(verdict(policy, tool: "READ", requestWorkspace: root), .allow)
+        XCTAssertEqual(verdict(policy, tool: "READ", path: "/private/notes.txt",
+                               requestWorkspace: root), .allow)
+        XCTAssertEqual(verdict(policy, tool: "READ", requestWorkspace: root), .ask)
         XCTAssertEqual(verdict(policy, tool: "bash", path: "\(root)/script.sh",
                                requestWorkspace: root), .ask)
         XCTAssertEqual(verdict(policy, tool: "write", path: "\(root)/note.txt",
@@ -85,7 +87,11 @@ final class AgentApprovalPolicyTests: XCTestCase {
         var policy = AgentApprovalPolicy()
         policy.mode = .fullAccess
         let root = workspace.path
-        for tool in ["read", "write", "edit", "bash", "BASH", "mcp__stub__touch", "codemode", "unknown"] {
+        for tool in ["read", "write", "edit"] {
+            XCTAssertEqual(verdict(policy, tool: tool, path: "\(root)/note.txt", requestWorkspace: root), .allow, tool)
+            XCTAssertEqual(verdict(policy, tool: tool, requestWorkspace: root), .ask, "\(tool) without path")
+        }
+        for tool in ["bash", "BASH", "mcp__stub__touch", "codemode", "unknown"] {
             XCTAssertEqual(verdict(policy, tool: tool, requestWorkspace: root), .allow, tool)
         }
         XCTAssertEqual(verdict(policy, tool: "bash",
@@ -477,6 +483,64 @@ final class AgentApprovalPolicyTests: XCTestCase {
                     .allow,
                     "\(tool) \(ordinary)")
             }
+        }
+    }
+
+    func testMissingPathOnFileToolsFailsClosedEvenWithEmptyProtectedRoots() {
+        let root = workspace.path
+        for mode in [AgentApprovalMode.approveReads, .approveReadsAndEdits, .fullAccess] {
+            var policy = AgentApprovalPolicy(mode: mode, protectedWriteRoots: [])
+            policy.approveWorkspaceFileChangesForAutomation()
+            for tool in ["read", "write", "edit"] {
+                for missing in [nil, ""] as [String?] {
+                    XCTAssertEqual(
+                        policy.verdict(
+                            tool: tool,
+                            path: missing,
+                            requestWorkspace: root,
+                            selectedWorkspace: workspace),
+                        .ask,
+                        "\(mode) \(tool) \(String(describing: missing))")
+                }
+            }
+        }
+    }
+
+    func testSensitiveSymlinkParentTraversalStillAsks() throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agent-policy-sensitive-dotdot-\(UUID().uuidString)", isDirectory: true)
+        let root = parent.appendingPathComponent("workspace", isDirectory: true)
+        let sshSub = root.appendingPathComponent(".ssh/sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sshSub, withIntermediateDirectories: true)
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: sshSub)
+        defer { try? FileManager.default.removeItem(at: parent) }
+
+        let traversed = "\(root.path)/link/../authorized_keys"
+        XCTAssertTrue(AgentApprovalPolicy.isSensitiveWorkspacePath(traversed, relativeTo: root))
+        XCTAssertTrue(AgentApprovalPolicy.isSensitiveWorkspacePath("link/../authorized_keys", relativeTo: root))
+
+        let approveReads = AgentApprovalPolicy(mode: .approveReads)
+        XCTAssertEqual(
+            approveReads.verdict(tool: "read", path: traversed, requestWorkspace: root.path, selectedWorkspace: root),
+            .ask)
+
+        var approveReadsAndEdits = AgentApprovalPolicy(mode: .approveReadsAndEdits)
+        approveReadsAndEdits.allowForSession(
+            tool: "write",
+            path: root.appendingPathComponent("inside.txt").path,
+            requestWorkspace: root.path,
+            selectedWorkspace: root)
+        approveReadsAndEdits.approveWorkspaceFileChangesForAutomation()
+        for tool in ["read", "write", "edit"] {
+            XCTAssertEqual(
+                approveReadsAndEdits.verdict(
+                    tool: tool,
+                    path: traversed,
+                    requestWorkspace: root.path,
+                    selectedWorkspace: root),
+                .ask,
+                "\(tool) \(traversed)")
         }
     }
 }

@@ -132,9 +132,7 @@ impl ApprovalPolicy {
             if is_protected(path, &self.protected_write_roots) {
                 return Verdict::Ask;
             }
-            if let Some(path) = path
-                && canonical_path(Path::new(path)).is_none()
-            {
+            if path.and_then(|p| canonical_path(Path::new(p))).is_none() {
                 return Verdict::Ask;
             }
         }
@@ -1229,6 +1227,75 @@ mod tests {
                     "{tool} {ordinary}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn missing_path_on_file_tools_fails_closed_even_with_empty_protected_roots() {
+        let f = fixture();
+        let ws = s(&f.workspace);
+        for mode in [
+            ApprovalMode::ApproveReads,
+            ApprovalMode::ApproveReadsAndEdits,
+            ApprovalMode::FullAccess,
+        ] {
+            let mut policy = ApprovalPolicy::new(mode, Vec::new());
+            policy.approve_workspace_file_changes_for_automation();
+            for tool in ["read", "write", "edit"] {
+                for missing in [None, Some("")] {
+                    assert_eq!(
+                        policy.verdict(tool, missing, None, Some(&ws), &f.workspace),
+                        Verdict::Ask,
+                        "{mode:?} {tool} {missing:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sensitive_symlink_parent_traversal_still_asks() {
+        let f = fixture();
+        let ws = s(&f.workspace);
+        let ssh_sub = f.workspace.join(".ssh/sub");
+        std::fs::create_dir_all(&ssh_sub).unwrap();
+        let link = f.workspace.join("link");
+        std::os::unix::fs::symlink(&ssh_sub, &link).unwrap();
+
+        let traversed = format!("{}/link/../authorized_keys", f.workspace.display());
+        assert!(is_sensitive_workspace_path(
+            Some(&traversed),
+            Some(&f.workspace)
+        ));
+        assert!(is_sensitive_workspace_path(
+            Some("link/../authorized_keys"),
+            Some(&f.workspace)
+        ));
+
+        let approve_reads = ApprovalPolicy::new(ApprovalMode::ApproveReads, Vec::new());
+        assert_eq!(
+            approve_reads.verdict("read", Some(&traversed), None, Some(&ws), &f.workspace),
+            Verdict::Ask
+        );
+
+        let inside = s(&f.workspace.join("inside.txt"));
+        let mut approve_reads_and_edits =
+            ApprovalPolicy::new(ApprovalMode::ApproveReadsAndEdits, Vec::new());
+        approve_reads_and_edits.allow_for_session("write", Some(&inside), Some(&ws), &f.workspace);
+        approve_reads_and_edits.approve_workspace_file_changes_for_automation();
+        for tool in ["read", "write", "edit"] {
+            assert_eq!(
+                approve_reads_and_edits.verdict(
+                    tool,
+                    Some(&traversed),
+                    None,
+                    Some(&ws),
+                    &f.workspace
+                ),
+                Verdict::Ask,
+                "{tool} {traversed}"
+            );
         }
     }
 
