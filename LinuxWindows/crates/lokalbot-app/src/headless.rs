@@ -1,10 +1,18 @@
+use std::io::Write as _;
+
 use chrono::{Local, NaiveDate, Utc};
 use lokalbot_core::{Library, LibraryPaths, Settings};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Health { day: Option<String>, json: bool },
-    Dream { day: Option<String> },
+    Health {
+        day: Option<String>,
+        json: bool,
+    },
+    #[cfg(debug_assertions)]
+    Dream {
+        day: Option<String>,
+    },
     ExportDiagnostics(std::path::PathBuf),
 }
 
@@ -21,6 +29,7 @@ pub fn parse(arguments: &[String]) -> Option<Command> {
             json: arguments.iter().any(|argument| argument == "--json"),
         });
     }
+    #[cfg(debug_assertions)]
     if arguments.iter().any(|argument| argument == "--dream") {
         return Some(Command::Dream {
             day: value("--dream")
@@ -60,10 +69,21 @@ fn health(
 
 pub fn run(command: &Command, paths: &LibraryPaths) -> i32 {
     let result = (|| -> Result<(), String> {
+        let _instance = match lokalbot_platform::acquire_instance(paths.root()) {
+            Ok(guard) => guard,
+            Err(lokalbot_platform::InstanceError::AlreadyRunning) => {
+                return Err(format!(
+                    "another instance is using {}",
+                    paths.root().display()
+                ));
+            }
+            Err(err) => return Err(format!("could not lock library: {err}")),
+        };
         let settings = Settings::load(&paths.settings_file());
         let library = Library::open(paths.clone()).map_err(|err| format!("{err:#}"))?;
         match command {
             Command::Health { day, json } => health(&library, &settings, day.as_deref(), *json),
+            #[cfg(debug_assertions)]
             Command::Dream { day } => {
                 let day = lokalbot_engine::dreaming::validated_day(
                     day.as_deref(),
@@ -104,10 +124,15 @@ pub fn run(command: &Command, paths: &LibraryPaths) -> i32 {
             }
         }
     })();
+    let _ = std::io::stdout().flush();
     match result {
-        Ok(()) => 0,
+        Ok(()) => {
+            let _ = std::io::stderr().flush();
+            0
+        }
         Err(message) => {
             eprintln!("lokalbot: {message}");
+            let _ = std::io::stderr().flush();
             1
         }
     }
@@ -124,16 +149,20 @@ mod tests {
     #[test]
     fn flags_parse_like_the_mac() {
         assert_eq!(parse(&args(&["lokalbot"])), None);
+        #[cfg(debug_assertions)]
         assert_eq!(
             parse(&args(&["lokalbot", "--dream"])),
             Some(Command::Dream { day: None })
         );
+        #[cfg(debug_assertions)]
         assert_eq!(
             parse(&args(&["lokalbot", "--dream", "2026-10-19"])),
             Some(Command::Dream {
                 day: Some("2026-10-19".into())
             })
         );
+        #[cfg(not(debug_assertions))]
+        assert_eq!(parse(&args(&["lokalbot", "--dream"])), None);
         assert_eq!(
             parse(&args(&["lokalbot", "--health"])),
             Some(Command::Health {
@@ -189,6 +218,29 @@ mod tests {
             1
         );
         let zip = dir.path().join("out.zip");
+        assert_eq!(run(&Command::ExportDiagnostics(zip.clone()), &paths), 0);
+        assert!(zip.is_file());
+    }
+
+    #[test]
+    fn headless_refuses_to_run_while_another_instance_holds_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let guard = lokalbot_platform::acquire_instance(paths.root()).unwrap();
+        let zip = dir.path().join("blocked.zip");
+        assert_eq!(
+            run(
+                &Command::Health {
+                    day: Some("2026-10-15".into()),
+                    json: true,
+                },
+                &paths,
+            ),
+            1
+        );
+        assert_eq!(run(&Command::ExportDiagnostics(zip.clone()), &paths), 1);
+        assert!(!zip.exists());
+        drop(guard);
         assert_eq!(run(&Command::ExportDiagnostics(zip.clone()), &paths), 0);
         assert!(zip.is_file());
     }

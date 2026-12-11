@@ -62,6 +62,46 @@ class UpgradeSettingsTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/upgrade-fixtures.yml", job)
         self.assertIn("tag: ${{ github.ref_name }}", job)
 
+    def test_generator_opens_new_releases_without_gated_headless_search(self):
+        generator = (SOURCE / "Scripts/test/upgrade-fixtures/generate.sh").read_text()
+        self.assertIn("--export-diagnostics", generator)
+        self.assertIn("lokalbot-cli", generator)
+        self.assertIn("--exclude .instance.lock", generator)
+
+    def test_release_build_excludes_test_only_headless_flags(self):
+        def strip_blocks(text, markers):
+            out, depth, skipping = [], 0, False
+            for line in text.splitlines():
+                stripped = line.strip()
+                if not skipping and stripped in {f"#if {m}" for m in markers}:
+                    skipping = True
+                    depth = 1
+                elif skipping and stripped.startswith("#if "):
+                    depth += 1
+                elif skipping and stripped == "#endif":
+                    depth -= 1
+                    if depth == 0:
+                        skipping = False
+                elif not skipping:
+                    out.append(line)
+            return "\n".join(out)
+
+        headless_release = strip_blocks(
+            (SOURCE / "LokalBot/HeadlessCommands.swift").read_text(),
+            {"LOKALBOT_TEST_HOOKS", "DEBUG"},
+        )
+        for flag in (
+            "--chat", "--agent", "--search", "--record", "--shot-test",
+            "--digest", "--dream", "--agent-sessions", "--process",
+            "--set-boundaries", "--search-screen", "--record-capture",
+        ):
+            self.assertNotIn(f'"{flag}"', headless_release, f"{flag} must be excluded from Release")
+        policy_release = strip_blocks(
+            (SOURCE / "LokalBot/Agent/AgentApprovalPolicy.swift").read_text(),
+            {"LOKALBOT_TEST_HOOKS", "DEBUG"},
+        )
+        self.assertNotIn("approveWorkspaceFileChangesForAutomation", policy_release)
+
 
 if __name__ == "__main__":
     unittest.main()

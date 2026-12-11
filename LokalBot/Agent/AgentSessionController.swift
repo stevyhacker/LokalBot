@@ -640,9 +640,11 @@ final class AgentSessionController: ObservableObject {
         set { policy.allowsLibraryLookups = newValue }
     }
 
+#if LOKALBOT_TEST_HOOKS
     func approveWorkspaceFileChangesForAutomation() {
         policy.approveWorkspaceFileChangesForAutomation()
     }
+#endif
 
     func respondToApproval(id: String, approved: Bool, scope: ApprovalScope) async {
         guard let client else { return }

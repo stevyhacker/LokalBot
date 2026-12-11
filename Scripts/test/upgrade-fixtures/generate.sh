@@ -34,11 +34,27 @@ MOUNT=$(hdiutil attach -nobrowse -readonly "$WORK/LokalBot.dmg" | tail -1 | awk 
 cp -R "$MOUNT/LokalBot.app" "$WORK/LokalBot.app"
 hdiutil detach "$MOUNT" -quiet
 
-LOKALBOT_STORAGE_ROOT="$LIB" "$WORK/LokalBot.app/Contents/MacOS/LokalBot" --search "caching" \
-  > "$WORK/search.log" 2>&1 || { cat "$WORK/search.log"; exit 1; }
+APP_BIN="$WORK/LokalBot.app/Contents/MacOS/LokalBot"
+CLI_BIN="$WORK/LokalBot.app/Contents/Helpers/lokalbot-cli"
+if grep -aq -- '--export-diagnostics' "$APP_BIN"; then
+  LOKALBOT_STORAGE_ROOT="$LIB" "$APP_BIN" --export-diagnostics "$WORK/diagnostics.zip" \
+    > "$WORK/open.log" 2>&1 || { cat "$WORK/open.log"; exit 1; }
+  if [[ -x "$CLI_BIN" ]]; then
+    mkdir -p "$LIB/control"
+    touch "$LIB/control/agent-access-enabled"
+    LOKALBOT_STORAGE_ROOT="$LIB" "$CLI_BIN" search "caching" \
+      > "$WORK/search.log" 2>&1 || { cat "$WORK/search.log"; exit 1; }
+    grep -qi "caching" "$WORK/search.log" || { cat "$WORK/search.log"; exit 1; }
+    rm -f "$LIB/control/agent-access-enabled"
+    rmdir "$LIB/control" 2>/dev/null || true
+  fi
+else
+  LOKALBOT_STORAGE_ROOT="$LIB" "$APP_BIN" --search "caching" \
+    > "$WORK/search.log" 2>&1 || { cat "$WORK/search.log"; exit 1; }
+fi
 
 mkdir -p "$OUT"
-rsync -a --exclude models --exclude debug.log --exclude 'debug.log.*' "$LIB/" "$OUT/library/"
+rsync -a --exclude models --exclude debug.log --exclude 'debug.log.*' --exclude .instance.lock "$LIB/" "$OUT/library/"
 for db in "$OUT"/library/*.sqlite; do
   sqlite3 "$db" 'PRAGMA wal_checkpoint(TRUNCATE)' >/dev/null
   rm -f "$db-wal" "$db-shm"

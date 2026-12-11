@@ -1093,6 +1093,7 @@ impl AgentSession {
         }
     }
 
+    #[cfg(any(test, debug_assertions))]
     pub fn approve_workspace_file_changes_for_automation(&mut self) {
         self.policy.approve_workspace_file_changes_for_automation();
     }
