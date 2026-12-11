@@ -2,6 +2,10 @@
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
 BIN="${LOKALBOT_APP:?}/Contents/MacOS/LokalBot"
+if ! grep -aq -- '--digest' "$BIN"; then
+  echo "$BIN was built without LOKALBOT_TEST_HOOKS; set LOKALBOT_APP to a Debug build" >&2
+  exit 2
+fi
 LIB=$(mktemp -d /tmp/lokalbot-scale.XXXXXX)
 DAY=$(date +%Y-%m-%d)
 SUITE="me.dotenv.LokalBot.scale.$$"

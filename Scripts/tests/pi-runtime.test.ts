@@ -1089,5 +1089,43 @@ test("Agent extension asks before reading private keys and credential files insi
     await call("read", { path: "credentials.json" }, workspace);
     expect(approvals).toHaveLength(2);
     expect(approvals[1].path).toBe(join(workspace, "credentials.json"));
+    await call("write", { path: "credentials.json", content: "x" }, workspace);
+    expect(approvals).toHaveLength(3);
+    expect(approvals[2].path).toBe(join(workspace, "credentials.json"));
+    await call("edit", { path: "credentials.json", edits: [{ oldText: "a", newText: "b" }] }, workspace);
+    expect(approvals).toHaveLength(4);
+    expect(approvals[3].path).toBe(join(workspace, "credentials.json"));
+  });
+});
+
+test("dangling symlinks fail closed without falling back to requestedPath", async () => {
+  await withExtensionFixture(async ({ root, workspace, library, call, approvals }) => {
+    const outside = join(root, "outside");
+    await mkdir(outside, { recursive: true });
+    await symlink(join(outside, "missing"), join(workspace, "dangling-outside"));
+    await symlink(join(library, "missing"), join(workspace, "dangling-library"));
+    await symlink(join(outside, "missing-creds"), join(workspace, "credentials.json"));
+
+    const targets = [
+      "dangling-outside",
+      "dangling-outside/new.txt",
+      "dangling-library",
+      "dangling-library/new.txt",
+      "credentials.json",
+    ];
+    for (const target of targets) {
+      const before = approvals.length;
+      await call("read", { path: target }, workspace);
+      expect(approvals).toHaveLength(before + 1);
+      expect(approvals[before].path).toBeUndefined();
+
+      await call("write", { path: target, content: "x" }, workspace);
+      expect(approvals).toHaveLength(before + 2);
+      expect(approvals[before + 1].path).toBeUndefined();
+
+      await call("edit", { path: target, edits: [{ oldText: "a", newText: "b" }] }, workspace);
+      expect(approvals).toHaveLength(before + 3);
+      expect(approvals[before + 2].path).toBeUndefined();
+    }
   });
 });

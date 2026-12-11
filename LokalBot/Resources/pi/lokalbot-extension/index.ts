@@ -157,7 +157,7 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
     if (needsApproval) {
       const approved = await ctx.ui.confirm(
         "lokalbot_tool_approval",
-        JSON.stringify(approvalPayload(event.toolName, event.input, toolCwd)),
+        JSON.stringify(approvalPayload(event.toolName, event.input, toolCwd, protectedRoots)),
       );
       if (!approved) {
         return {
@@ -406,27 +406,26 @@ function requestedPath(value: unknown, toolName: string, cwd: string): string | 
   }
 }
 
-function entryExists(path: string): boolean {
+function entryState(path: string): "exists" | "missing" | "error" {
   try {
     lstatSync(path);
-    return true;
-  } catch {
-    return false;
+    return "exists";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "error";
   }
 }
 
-function canonicalPath(value: unknown, toolName: string, cwd: string): string | undefined {
-  const requested = requestedPath(value, toolName, cwd);
-  return requested === undefined ? undefined : canonicalize(requested);
-}
-
 function canonicalize(requested: string): string | undefined {
+  const normalized = resolve(requested);
   try {
-    return realpathSync(requested);
+    return realpathSync(normalized);
   } catch {
-    let ancestor = requested;
+    let ancestor = normalized;
     const suffix: string[] = [];
-    while (!entryExists(ancestor)) {
+    while (true) {
+      const state = entryState(ancestor);
+      if (state === "exists") break;
+      if (state === "error") return undefined;
       const parent = dirname(ancestor);
       if (parent === ancestor) return undefined;
       suffix.unshift(basename(ancestor));
@@ -438,6 +437,29 @@ function canonicalize(requested: string): string | undefined {
       return undefined;
     }
   }
+}
+
+function approvalPath(
+  value: unknown,
+  toolName: string,
+  cwd: string,
+  protectedRoots: string[],
+): string | undefined {
+  const requested = requestedPath(value, toolName, cwd);
+  if (requested === undefined) return undefined;
+  const canonical = canonicalize(requested);
+  if (canonical === undefined) return undefined;
+  const workspaceRoot = canonicalize(process.cwd());
+  if (workspaceRoot === undefined) return undefined;
+  if (
+    isSensitiveWorkspacePath(requested, resolve(cwd))
+    && !isSensitiveWorkspacePath(canonical, workspaceRoot)
+    && isInside(canonical, workspaceRoot)
+    && !protectedRoots.some((root) => isInside(canonical, root))
+  ) {
+    return requested;
+  }
+  return canonical;
 }
 
 function isInside(path: string, root: string): boolean {
@@ -462,8 +484,8 @@ function requiresApproval(toolName: string, input: unknown, protectedRoots: stri
   const args = (input ?? {}) as Record<string, unknown>;
   const requested = requestedPath(args.path ?? args.file_path, "read", cwd);
   const path = requested === undefined ? undefined : canonicalize(requested);
-  const workspaceRoot = realpathSync(process.cwd());
-  return !path || protectedRoots.some((root) => isInside(path, root))
+  const workspaceRoot = canonicalize(process.cwd());
+  return !path || !workspaceRoot || protectedRoots.some((root) => isInside(path, root))
     || !isInside(path, workspaceRoot)
     || isSensitiveWorkspacePath(path, workspaceRoot)
     || (requested !== undefined && isSensitiveWorkspacePath(requested, resolve(cwd)));
@@ -483,7 +505,12 @@ function boundedText(value: unknown): { text: string; truncated: boolean } {
   return { text: text.slice(0, MAX_APPROVAL_TEXT), truncated: true };
 }
 
-function approvalPayload(toolName: string, input: unknown, cwd: string): Record<string, unknown> {
+function approvalPayload(
+  toolName: string,
+  input: unknown,
+  cwd: string,
+  protectedRoots: string[],
+): Record<string, unknown> {
   const args = (input ?? {}) as Record<string, unknown>;
   const payload: Record<string, unknown> = {
     tool: toolName,
@@ -499,8 +526,7 @@ function approvalPayload(toolName: string, input: unknown, cwd: string): Record<
       break;
     }
     case "write": {
-      payload.path = canonicalPath(args.path ?? args.file_path, toolName, cwd)
-        ?? requestedPath(args.path ?? args.file_path, toolName, cwd);
+      payload.path = approvalPath(args.path ?? args.file_path, toolName, cwd, protectedRoots);
       const bounded = boundedText(args.content);
       payload.content = bounded.text;
       payload.truncated = bounded.truncated;
@@ -520,22 +546,13 @@ function approvalPayload(toolName: string, input: unknown, cwd: string): Record<
             };
           })
         : [];
-      payload.path = canonicalPath(args.path ?? args.file_path, toolName, cwd)
-        ?? requestedPath(args.path ?? args.file_path, toolName, cwd);
+      payload.path = approvalPath(args.path ?? args.file_path, toolName, cwd, protectedRoots);
       payload.edits = edits.slice(0, 100);
       payload.truncated = wasTruncated || edits.length > 100;
       break;
     }
     case "read": {
-      const requested = requestedPath(args.path ?? args.file_path, toolName, cwd);
-      const canonical = requested === undefined ? undefined : canonicalize(requested);
-      const workspaceRoot = realpathSync(process.cwd());
-      if (requested && isSensitiveWorkspacePath(requested, resolve(cwd))
-        && (!canonical || !isSensitiveWorkspacePath(canonical, workspaceRoot))) {
-        payload.path = requested;
-      } else {
-        payload.path = canonical ?? requested;
-      }
+      payload.path = approvalPath(args.path ?? args.file_path, toolName, cwd, protectedRoots);
       break;
     }
     default:

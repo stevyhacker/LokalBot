@@ -1,8 +1,14 @@
 #!/bin/bash
 set -uo pipefail
 
-BIN="${LOKALBOT_APP:-/Applications/LokalBot.app}/Contents/MacOS/LokalBot"
-[ -x "$BIN" ] || { echo "no binary at $BIN — run Scripts/build/install-app.sh first"; exit 2; }
+APP="${LOKALBOT_APP:-/Applications/LokalBot.app}"
+BIN="$APP/Contents/MacOS/LokalBot"
+[ -x "$BIN" ] || BIN="$APP/Contents/MacOS/LokalBot Dev"
+[ -x "$BIN" ] || { echo "no binary at $APP — run Scripts/build/install-app.sh first"; exit 2; }
+if ! grep -aq -- '--shot-test' "$BIN"; then
+  echo "$BIN was built without LOKALBOT_TEST_HOOKS; set LOKALBOT_APP to a Debug build" >&2
+  exit 2
+fi
 
 ROOT=$(mktemp -d /tmp/lokalbot-e2e.XXXXXX)
 export LOKALBOT_STORAGE_ROOT="$ROOT"

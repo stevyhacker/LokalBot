@@ -354,4 +354,129 @@ final class AgentApprovalPolicyTests: XCTestCase {
                 "\(mode)")
         }
     }
+
+    func testDanglingSymlinksFailClosedAcrossModesAndProtectedRoots() throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agent-policy-dangling-\(UUID().uuidString)", isDirectory: true)
+        let root = parent.appendingPathComponent("workspace", isDirectory: true)
+        let outside = parent.appendingPathComponent("outside", isDirectory: true)
+        let protected = parent.appendingPathComponent("protected", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: protected, withIntermediateDirectories: true)
+        let outsideLink = root.appendingPathComponent("dangling-outside")
+        let protectedLink = root.appendingPathComponent("dangling-protected")
+        try FileManager.default.createSymbolicLink(
+            at: outsideLink,
+            withDestinationURL: outside.appendingPathComponent("missing"))
+        try FileManager.default.createSymbolicLink(
+            at: protectedLink,
+            withDestinationURL: protected.appendingPathComponent("missing"))
+        defer { try? FileManager.default.removeItem(at: parent) }
+
+        let targets = [
+            outsideLink.path,
+            outsideLink.appendingPathComponent("new.txt").path,
+            protectedLink.path,
+            protectedLink.appendingPathComponent("new.txt").path,
+        ]
+
+        for target in targets {
+            XCTAssertNil(AgentApprovalPolicy.canonicalFileURL(URL(fileURLWithPath: target)), target)
+            for roots in [[], [protected]] {
+                for mode in [AgentApprovalMode.approveReads, .approveReadsAndEdits, .fullAccess] {
+                    var policy = AgentApprovalPolicy(mode: mode, protectedWriteRoots: roots)
+                    policy.approveWorkspaceFileChangesForAutomation()
+                    for tool in ["read", "write", "edit"] {
+                        XCTAssertEqual(
+                            policy.verdict(
+                                tool: tool,
+                                path: target,
+                                requestWorkspace: root.path,
+                                selectedWorkspace: root),
+                            .ask,
+                            "\(mode) \(tool) \(target) roots=\(roots.count)")
+                    }
+                    XCTAssertFalse(
+                        AgentApprovalPolicy.canPersistApproval(
+                            tool: "write",
+                            path: target,
+                            requestWorkspace: root.path,
+                            selectedWorkspace: root,
+                            protectedWriteRoots: roots),
+                        target)
+                }
+            }
+        }
+    }
+
+    func testSensitiveWorkspaceWritesAndEditsStillAsk() throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agent-policy-sensitive-\(UUID().uuidString)", isDirectory: true)
+        let root = parent.appendingPathComponent("workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let plain = root.appendingPathComponent("plain.txt")
+        try Data("ok".utf8).write(to: plain)
+        let linkedCreds = root.appendingPathComponent("credentials.json")
+        try FileManager.default.createSymbolicLink(at: linkedCreds, withDestinationURL: plain)
+        defer { try? FileManager.default.removeItem(at: parent) }
+
+        let sensitivePaths = [
+            root.appendingPathComponent("server.pem").path,
+            root.appendingPathComponent("id_rsa").path,
+            root.appendingPathComponent(".ssh/authorized_keys").path,
+            root.appendingPathComponent("secrets.yaml").path,
+            linkedCreds.path,
+        ]
+
+        var modePolicy = AgentApprovalPolicy(mode: .approveReadsAndEdits)
+        modePolicy.allowForSession(
+            tool: "write",
+            path: root.appendingPathComponent("inside.txt").path,
+            requestWorkspace: root.path,
+            selectedWorkspace: root)
+        modePolicy.allowForSession(
+            tool: "edit",
+            path: root.appendingPathComponent("inside.txt").path,
+            requestWorkspace: root.path,
+            selectedWorkspace: root)
+        modePolicy.approveWorkspaceFileChangesForAutomation()
+
+        var sessionOnly = AgentApprovalPolicy(mode: .askBeforeChanges)
+        sessionOnly.allowForSession(
+            tool: "write",
+            path: root.appendingPathComponent("inside.txt").path,
+            requestWorkspace: root.path,
+            selectedWorkspace: root)
+        sessionOnly.approveWorkspaceFileChangesForAutomation()
+
+        for path in sensitivePaths {
+            for tool in ["write", "edit"] {
+                XCTAssertEqual(
+                    modePolicy.verdict(tool: tool, path: path, requestWorkspace: root.path, selectedWorkspace: root),
+                    .ask,
+                    "approveReadsAndEdits \(tool) \(path)")
+                XCTAssertEqual(
+                    sessionOnly.verdict(tool: tool, path: path, requestWorkspace: root.path, selectedWorkspace: root),
+                    .ask,
+                    "session/automation \(tool) \(path)")
+                XCTAssertFalse(
+                    AgentApprovalPolicy.canPersistApproval(
+                        tool: tool,
+                        path: path,
+                        requestWorkspace: root.path,
+                        selectedWorkspace: root),
+                    "\(tool) \(path)")
+            }
+        }
+
+        for ordinary in [root.appendingPathComponent("inside.txt").path, root.appendingPathComponent(".env").path] {
+            for tool in ["write", "edit"] {
+                XCTAssertEqual(
+                    modePolicy.verdict(tool: tool, path: ordinary, requestWorkspace: root.path, selectedWorkspace: root),
+                    .allow,
+                    "\(tool) \(ordinary)")
+            }
+        }
+    }
 }

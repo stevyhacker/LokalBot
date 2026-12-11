@@ -93,9 +93,15 @@ Where: `LinuxWindows/crates/lokalbot-agent/resources/lokalbot-extension/index.ts
 
 ### Paths are canonicalized through the nearest existing ancestor, and dangling links fail closed
 
-Symlinks are resolved through the nearest existing ancestor and any not-yet-created suffix is appended, so a path through a symlink cannot escape because its last component does not exist yet, and a symlinked parent cannot turn an apparently local write into an external one. A dangling link stops the walk and fails closed. The Mac host uses the same rule as the bundled extension.
+Symlinks are resolved component by component with `lstat` / `symlink_metadata` and `realpath` / `dunce::canonicalize` through the existing prefix, and any not-yet-created suffix is appended, so a path through a symlink cannot escape because its last component does not exist yet, a symlinked parent cannot turn an apparently local write into an external one, and `..` cannot collapse lexically past a symlink. A dangling link, symlink loop, `..` past a missing component, or non-`ENOENT` stat error stops the walk and fails closed. The bundled extension never falls back to `requestedPath` in `approvalPayload` when canonicalization fails, and the macOS and Windows/Linux hosts both ask whenever a file-tool path cannot be canonicalized, including in `ApproveReadsAndEdits` and `FullAccess`.
 
-Where: `LokalBot/Resources/pi/lokalbot-extension/index.ts` (`canonicalize`), `LinuxWindows/crates/lokalbot-agent/resources/lokalbot-extension/index.ts` (`canonicalize`), `LokalBot/Agent/AgentApprovalPolicy.swift` (`AgentApprovalPolicy.canonicalFileURL`).
+Where: `LokalBot/Resources/pi/lokalbot-extension/index.ts` (`canonicalize`, `approvalPath`), `LinuxWindows/crates/lokalbot-agent/resources/lokalbot-extension/index.ts` (`canonicalize`, `approvalPath`), `LokalBot/Agent/AgentApprovalPolicy.swift` (`AgentApprovalPolicy.canonicalFileURL`, `AgentApprovalPolicy.verdict`), `LinuxWindows/crates/lokalbot-agent/src/policy.rs` (`canonical_path`, `ApprovalPolicy::verdict`).
+
+### Sensitive workspace paths ask on writes and edits too
+
+Private keys, credential files and sensitive directories (`.ssh`, `.aws`, `.gnupg`) inside the selected workspace still ask in `ApproveReadsAndEdits` for `write` and `edit` as well as `read`, and `canPersistApproval` / `can_persist_approval` rejects them so session-scoped or automation file grants cannot auto-approve overwriting or creating sensitive files. When a valid workspace symlink has a sensitive name pointing to an ordinary workspace file, the extension keeps the requested sensitive path in the approval payload for `read`, `write` and `edit` so the host still asks.
+
+Where: `LokalBot/Agent/AgentApprovalPolicy.swift` (`AgentApprovalPolicy.verdict`, `AgentApprovalPolicy.canPersistApproval`), `LinuxWindows/crates/lokalbot-agent/src/policy.rs` (`ApprovalPolicy::verdict`, `ApprovalPolicy::can_persist_approval`), `LokalBot/Resources/pi/lokalbot-extension/index.ts` (`approvalPath`), `LinuxWindows/crates/lokalbot-agent/resources/lokalbot-extension/index.ts` (`approvalPath`).
 
 ### Relative tool paths resolve against the session's saved folder
 

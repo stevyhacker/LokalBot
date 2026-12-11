@@ -8,6 +8,24 @@ import AppKit
 @main
 enum LokalBotMain {
     @MainActor private static var libraryLock: LibraryInstanceLock?
+    @MainActor private static var headlessApp: AppState?
+
+    @MainActor
+    private static func runPreStartup(_ work: @escaping @MainActor () async -> Int32) -> Never {
+        var finished = false
+        var exitCode: Int32 = 0
+        Task { @MainActor in
+            exitCode = await work()
+            finished = true
+            CFRunLoopStop(CFRunLoopGetMain())
+        }
+        while !finished {
+            CFRunLoopRun()
+        }
+        fflush(stdout)
+        fflush(stderr)
+        exit(exitCode)
+    }
 
     @MainActor
     static func main() {
@@ -18,54 +36,51 @@ enum LokalBotMain {
             return
         }
         if case .cotypingReplay(let input, let engine)? = HeadlessCommand.parse(CommandLine.arguments) {
-            Task { @MainActor in exit(await CotypingQualityReplay.run(input: input, engine: engine)) }
-            RunLoop.main.run()
-            return
+            runPreStartup { await CotypingQualityReplay.run(input: input, engine: engine) }
         }
         if case .cotypingEngineBench(let model, let passes)? = HeadlessCommand.parse(CommandLine.arguments) {
-            Task { @MainActor in exit(await CotypingBenchmarkRunner.runEngine(model: model, passes: passes)) }
-            RunLoop.main.run()
-            return
+            runPreStartup { await CotypingBenchmarkRunner.runEngine(model: model, passes: passes) }
         }
         if case .dictationReplay(let input, let endpoint)? = HeadlessCommand.parse(CommandLine.arguments) {
-            Task { @MainActor in exit(await DictationContextReplay.run(input: input, endpoint: endpoint)) }
-            RunLoop.main.run()
-            return
+            runPreStartup { await DictationContextReplay.run(input: input, endpoint: endpoint) }
         }
         if DictationSpeechReplay.isRequested(CommandLine.arguments) {
             guard let replay = DictationSpeechReplay.parse(CommandLine.arguments) else {
                 FileHandle.standardError.write(Data((DictationSpeechReplay.usage + "\n").utf8))
                 exit(2)
             }
-            Task { @MainActor in exit(await DictationSpeechReplay.run(replay)) }
-            RunLoop.main.run()
-            return
+            runPreStartup { await DictationSpeechReplay.run(replay) }
         }
         if let replay = MeetingRadarReplay.parse(CommandLine.arguments) {
-            Task { @MainActor in
-                exit(await MeetingRadarReplay.run(replay))
-            }
-            RunLoop.main.run()
-            return
+            runPreStartup { await MeetingRadarReplay.run(replay) }
         }
         if let replay = FollowThroughReplay.parse(CommandLine.arguments) {
-            Task { @MainActor in exit(await FollowThroughReplay.run(input: replay.input, model: replay.model)) }
-            RunLoop.main.run()
-            return
+            runPreStartup { await FollowThroughReplay.run(input: replay.input, model: replay.model) }
         }
         if case .cotypingMeasurements? = HeadlessCommand.parse(CommandLine.arguments) {
-            exit(CotypingStatsStore.printSaved())
+            let code = CotypingStatsStore.printSaved()
+            fflush(stdout)
+            fflush(stderr)
+            exit(code)
         }
         if case .eventTaps? = HeadlessCommand.parse(CommandLine.arguments) {
-            exit(EventTapAudit.printCurrent())
+            let code = EventTapAudit.printCurrent()
+            fflush(stdout)
+            fflush(stderr)
+            exit(code)
         }
         routeStartup(
             migrate: { DataMigration.runIfNeeded() },
             launchApplication: {
                 HeadlessCommand.requested = HeadlessCommand.parse(CommandLine.arguments)
+#if LOKALBOT_TEST_HOOKS
                 if case .agentSessions(let dayKey)? = HeadlessCommand.requested {
-                    exit(CodingAgentSessionsCLI.run(dayKey: dayKey))
+                    let code = CodingAgentSessionsCLI.run(dayKey: dayKey)
+                    fflush(stdout)
+                    fflush(stderr)
+                    exit(code)
                 }
+#endif
 #if DEBUG
                 if case .recordCapture(_, let scenario) = HeadlessCommand.requested {
                     let recorder = CaptureTraceRecorder(scenario: scenario, origin: scenario == "real" ? .real : .scripted)
@@ -94,7 +109,34 @@ enum LokalBotMain {
                     }
                 }
 #endif
-                if HeadlessCommand.requested == nil, !UITestRuntime.isEnabled, !UITestRuntime.isUnitTesting {
+                if HeadlessCommand.requested != nil {
+                    let root = AppDirectories.libraryRoot
+                    guard let lock = LibraryInstanceLock.acquire(root: root) else {
+                        FileHandle.standardError.write(
+                            Data("LokalBot: another instance is using \(root.path)\n".utf8))
+                        exit(1)
+                    }
+                    libraryLock = lock
+                    NSApplication.shared.setActivationPolicy(.prohibited)
+                    var finished = false
+                    var exitCode: Int32 = 0
+                    HeadlessCommandRunner.onExit = { code in
+                        exitCode = code
+                        finished = true
+                        CFRunLoopStop(CFRunLoopGetMain())
+                    }
+                    headlessApp = AppState()
+                    while !finished {
+                        CFRunLoopRun()
+                    }
+                    HeadlessCommandRunner.onExit = nil
+                    headlessApp = nil
+                    libraryLock = nil
+                    fflush(stdout)
+                    fflush(stderr)
+                    exit(exitCode)
+                }
+                if !UITestRuntime.isEnabled, !UITestRuntime.isUnitTesting {
                     let root = AppDirectories.libraryRoot
                     guard let lock = LibraryInstanceLock.acquire(root: root) else {
                         lokalbotLog("another LokalBot is using \(root.path); activating it and exiting")

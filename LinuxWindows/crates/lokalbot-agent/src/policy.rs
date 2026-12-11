@@ -105,6 +105,7 @@ pub struct ApprovalPolicy {
     pub mode: ApprovalMode,
     pub protected_write_roots: Vec<PathBuf>,
     session_allowed_tools: BTreeSet<String>,
+    #[cfg(any(test, debug_assertions))]
     automation_approves_workspace_file_changes: bool,
     pub model_runs_on_this_computer: bool,
 }
@@ -127,10 +128,15 @@ impl ApprovalPolicy {
         selected_workspace: &Path,
     ) -> Verdict {
         let tool = tool.to_lowercase();
-        if (tool == "read" || is_file_change(&tool))
-            && is_protected(path, &self.protected_write_roots)
-        {
-            return Verdict::Ask;
+        if tool == "read" || is_file_change(&tool) {
+            if is_protected(path, &self.protected_write_roots) {
+                return Verdict::Ask;
+            }
+            if let Some(path) = path
+                && canonical_path(Path::new(path)).is_none()
+            {
+                return Verdict::Ask;
+            }
         }
         if request_matches_selected_workspace(request_workspace, selected_workspace) {
             if tool == "bash" && self.model_runs_on_this_computer && is_library_lookup(command) {
@@ -151,7 +157,10 @@ impl ApprovalPolicy {
                     {
                         return Verdict::Allow;
                     }
-                    if is_file_change(&tool) && is_inside_workspace(path, selected_workspace) {
+                    if is_file_change(&tool)
+                        && is_inside_workspace(path, selected_workspace)
+                        && !is_sensitive_workspace_path(path, Some(selected_workspace))
+                    {
                         return Verdict::Allow;
                     }
                 }
@@ -167,9 +176,11 @@ impl ApprovalPolicy {
         ) {
             return Verdict::Ask;
         }
-        if self.automation_approves_workspace_file_changes
-            || self.session_allowed_tools.contains(&tool)
-        {
+        #[cfg(any(test, debug_assertions))]
+        if self.automation_approves_workspace_file_changes {
+            return Verdict::Allow;
+        }
+        if self.session_allowed_tools.contains(&tool) {
             return Verdict::Allow;
         }
         Verdict::Ask
@@ -193,13 +204,17 @@ impl ApprovalPolicy {
         }
     }
 
+    #[cfg(any(test, debug_assertions))]
     pub fn approve_workspace_file_changes_for_automation(&mut self) {
         self.automation_approves_workspace_file_changes = true;
     }
 
     pub fn reset_session(&mut self) {
         self.session_allowed_tools.clear();
-        self.automation_approves_workspace_file_changes = false;
+        #[cfg(any(test, debug_assertions))]
+        {
+            self.automation_approves_workspace_file_changes = false;
+        }
     }
 
     pub fn can_persist_approval(
@@ -209,7 +224,10 @@ impl ApprovalPolicy {
         selected_workspace: &Path,
         protected_write_roots: &[PathBuf],
     ) -> bool {
-        if !is_file_change(&tool.to_lowercase()) || is_protected(path, protected_write_roots) {
+        if !is_file_change(&tool.to_lowercase())
+            || is_protected(path, protected_write_roots)
+            || is_sensitive_workspace_path(path, Some(selected_workspace))
+        {
             return false;
         }
         let (Some(path), Some(request_workspace)) = (path, request_workspace) else {
@@ -432,26 +450,49 @@ fn is_protected(path: Option<&str>, roots: &[PathBuf]) -> bool {
 }
 
 pub fn canonical_path(path: &Path) -> Option<PathBuf> {
+    if path.as_os_str().is_empty() {
+        return None;
+    }
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         std::env::current_dir().ok()?.join(path)
     };
-    let normalized = lexically_normalized(&absolute);
-    let mut ancestor = normalized.clone();
-    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
-    while std::fs::symlink_metadata(&ancestor).is_err() {
-        let name = ancestor.file_name()?.to_os_string();
-        suffix.push(name);
-        if !ancestor.pop() {
-            return None;
+    let mut current = PathBuf::new();
+    let mut missing = false;
+    for component in absolute.components() {
+        match component {
+            Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            Component::RootDir => current.push(Component::RootDir),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if missing {
+                    return None;
+                }
+                current.push(Component::ParentDir);
+                current = dunce::canonicalize(&current).ok()?;
+            }
+            Component::Normal(part) => {
+                let candidate = current.join(part);
+                if missing {
+                    current = candidate;
+                    continue;
+                }
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(_) => current = dunce::canonicalize(&candidate).ok()?,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        missing = true;
+                        current = candidate;
+                    }
+                    Err(_) => return None,
+                }
+            }
         }
     }
-    let mut resolved = dunce::canonicalize(&ancestor).ok()?;
-    for component in suffix.into_iter().rev() {
-        resolved.push(component);
+    if current.as_os_str().is_empty() {
+        return None;
     }
-    Some(resolved)
+    Some(current)
 }
 
 pub(crate) fn lexically_normalized(path: &Path) -> PathBuf {
@@ -1067,6 +1108,127 @@ mod tests {
                 Verdict::Allow,
                 "{mode:?}"
             );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_symlinks_fail_closed_across_modes_and_protected_roots() {
+        let f = fixture();
+        let ws = s(&f.workspace);
+        let outside_link = f.workspace.join("dangling-outside");
+        let protected_link = f.workspace.join("dangling-protected");
+        std::os::unix::fs::symlink(f.outside.join("missing"), &outside_link).unwrap();
+        std::os::unix::fs::symlink(f.protected.join("missing"), &protected_link).unwrap();
+
+        let targets = [
+            s(&outside_link),
+            s(&outside_link.join("new.txt")),
+            s(&protected_link),
+            s(&protected_link.join("new.txt")),
+        ];
+
+        for target in targets {
+            assert_eq!(canonical_path(Path::new(&target)), None, "{target}");
+            for roots in [Vec::new(), vec![f.protected.clone()]] {
+                for mode in [
+                    ApprovalMode::ApproveReads,
+                    ApprovalMode::ApproveReadsAndEdits,
+                    ApprovalMode::FullAccess,
+                ] {
+                    let mut policy = ApprovalPolicy::new(mode, roots.clone());
+                    policy.approve_workspace_file_changes_for_automation();
+                    for tool in ["read", "write", "edit"] {
+                        assert_eq!(
+                            policy.verdict(tool, Some(&target), None, Some(&ws), &f.workspace),
+                            Verdict::Ask,
+                            "{mode:?} {tool} {target} roots={}",
+                            roots.len()
+                        );
+                    }
+                    assert!(
+                        !ApprovalPolicy::can_persist_approval(
+                            "write",
+                            Some(&target),
+                            Some(&ws),
+                            &f.workspace,
+                            &roots,
+                        ),
+                        "{target}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sensitive_workspace_writes_and_edits_still_ask() {
+        let f = fixture();
+        let ws = s(&f.workspace);
+        let inside = s(&f.workspace.join("inside.txt"));
+        let env_file = s(&f.workspace.join(".env"));
+        let mut sensitive_paths = vec![
+            s(&f.workspace.join("server.pem")),
+            s(&f.workspace.join("id_rsa")),
+            s(&f.workspace.join(".ssh/authorized_keys")),
+            s(&f.workspace.join("secrets.yaml")),
+            s(&f.workspace.join("credentials.json")),
+        ];
+        #[cfg(unix)]
+        {
+            let plain = f.workspace.join("plain.txt");
+            std::fs::write(&plain, "ok").unwrap();
+            let linked = f.workspace.join("token.json");
+            std::os::unix::fs::symlink(&plain, &linked).unwrap();
+            sensitive_paths.push(s(&linked));
+        }
+
+        let mut mode_policy = ApprovalPolicy::new(
+            ApprovalMode::ApproveReadsAndEdits,
+            vec![f.protected.clone()],
+        );
+        mode_policy.allow_for_session("write", Some(&inside), Some(&ws), &f.workspace);
+        mode_policy.allow_for_session("edit", Some(&inside), Some(&ws), &f.workspace);
+        mode_policy.approve_workspace_file_changes_for_automation();
+
+        let mut session_only =
+            ApprovalPolicy::new(ApprovalMode::AskBeforeChanges, vec![f.protected.clone()]);
+        session_only.allow_for_session("write", Some(&inside), Some(&ws), &f.workspace);
+        session_only.approve_workspace_file_changes_for_automation();
+
+        for path in &sensitive_paths {
+            for tool in ["write", "edit"] {
+                assert_eq!(
+                    mode_policy.verdict(tool, Some(path), None, Some(&ws), &f.workspace),
+                    Verdict::Ask,
+                    "ApproveReadsAndEdits {tool} {path}"
+                );
+                assert_eq!(
+                    session_only.verdict(tool, Some(path), None, Some(&ws), &f.workspace),
+                    Verdict::Ask,
+                    "session/automation {tool} {path}"
+                );
+                assert!(
+                    !ApprovalPolicy::can_persist_approval(
+                        tool,
+                        Some(path),
+                        Some(&ws),
+                        &f.workspace,
+                        std::slice::from_ref(&f.protected),
+                    ),
+                    "{tool} {path}"
+                );
+            }
+        }
+
+        for ordinary in [&inside, &env_file] {
+            for tool in ["write", "edit"] {
+                assert_eq!(
+                    mode_policy.verdict(tool, Some(ordinary), None, Some(&ws), &f.workspace),
+                    Verdict::Allow,
+                    "{tool} {ordinary}"
+                );
+            }
         }
     }
 

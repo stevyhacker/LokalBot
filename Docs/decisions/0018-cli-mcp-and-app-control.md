@@ -287,6 +287,12 @@ Exporting diagnostics refuses a target folder that already exists and leaves it 
 
 Where: `LokalBotTests/Services/Diagnostics/DiagnosticsExporterTests.swift` (`testExportRefusesAnExistingFolderAndLeavesItIntact`).
 
+### Headless library and automation flags are excluded from shipped Release builds, and remaining headless commands hold the instance lock
+
+Headless flags that read or mutate the library, invoke models, capture audio or screen content, scan coding-agent sessions, or enable `approveWorkspaceFileChangesForAutomation()` (`--chat`, `--agent`, `--search`, `--record`, `--shot-test`, `--digest`, `--dream`, `--agent-sessions`, `--process`, `--set-boundaries`, `--search-screen`) are compiled only when `LOKALBOT_TEST_HOOKS` is set on macOS (Debug builds) and `--dream` is compiled only under `debug_assertions` on Windows and Linux. Shipped Release binaries omit those flags and `approveWorkspaceFileChangesForAutomation()`. Headless commands that stay available against a library (`--health`, `--export-diagnostics`, and `--cotyping-bench` on macOS) acquire `LibraryInstanceLock` / `acquire_instance` before opening the library, refuse with exit 1 when another instance holds the lock, flush settings and stdio, and tear down app state and the lock before exiting. `Scripts/test/upgrade-fixtures/generate.sh` opens signed Release builds with `--export-diagnostics` and verifies search through the embedded `lokalbot-cli`, falling back to `--search` only for older releases without `--export-diagnostics`.
+
+Where: `LokalBot/HeadlessCommands.swift`, `LokalBot/LokalBotApp.swift`, `LokalBot/Agent/AgentApprovalPolicy.swift`, `LinuxWindows/crates/lokalbot-app/src/headless.rs`, `Scripts/test/upgrade-fixtures/generate.sh`.
+
 ## Consequences
 
 - A new kind of agent data needs its own marker in `control/` that the CLI can check with the app closed, and no other grant may imply it. A new setting reachable from the terminal needs a consent classification with a narrowing direction.

@@ -3,14 +3,6 @@ import AVFoundation
 import AppKit
 
 enum HeadlessCommand: Equatable {
-    case process(folder: URL, transcribe: Bool, summarize: Bool)
-    case search(query: String)
-    case record(seconds: Int)
-    case shotTest
-    case digest(dayKey: String?)
-    case dream(dayKey: String?)
-    case chat(question: String)
-    case agent(prompt: String)
     case cotypingBench
     case cotypingEngineBench(model: URL, passes: Int)
     case cotypingReplay(input: URL, engine: CotypingQualityReplay.Engine)
@@ -19,38 +11,34 @@ enum HeadlessCommand: Equatable {
     case dictationReplay(input: URL, endpoint: URL)
     case exportDiagnostics(destination: URL)
     case health(dayKey: String?, json: Bool)
+#if DEBUG
     case recordCapture(seconds: Int, scenario: String)
+#endif
 #if LOKALBOT_TEST_HOOKS
+    case process(folder: URL, transcribe: Bool, summarize: Bool)
+    case search(query: String)
+    case record(seconds: Int)
+    case shotTest
+    case digest(dayKey: String?)
+    case dream(dayKey: String?)
+    case chat(question: String)
+    case agent(prompt: String)
     case setBoundaries(folder: URL, start: TimeInterval, end: TimeInterval)
     case searchScreen(query: String)
-#endif
     case agentSessions(dayKey: String?)
+#endif
 
     @MainActor static var requested: HeadlessCommand?
 
+    static var testHooksEnabled: Bool {
+#if LOKALBOT_TEST_HOOKS
+        true
+#else
+        false
+#endif
+    }
+
     static func parse(_ args: [String]) -> HeadlessCommand? {
-        if let flag = args.firstIndex(of: "--process"), args.count > flag + 1 {
-            return .process(
-                folder: URL(fileURLWithPath: args[flag + 1], isDirectory: true),
-                transcribe: !args.contains("--summary-only"),
-                summarize: !args.contains("--no-summary"))
-        }
-        if let flag = args.firstIndex(of: "--search"), args.count > flag + 1 {
-            return .search(query: args[flag + 1])
-        }
-        if let flag = args.firstIndex(of: "--record"), args.count > flag + 1,
-           let seconds = Int(args[flag + 1]) {
-            return .record(seconds: seconds)
-        }
-        if args.contains("--shot-test") { return .shotTest }
-        if let flag = args.firstIndex(of: "--digest") {
-            let next = args.count > flag + 1 ? args[flag + 1] : nil
-            return .digest(dayKey: next.flatMap { $0.hasPrefix("--") ? nil : $0 })
-        }
-        if let flag = args.firstIndex(of: "--dream") {
-            let next = args.count > flag + 1 ? args[flag + 1] : nil
-            return .dream(dayKey: next.flatMap { $0.hasPrefix("--") ? nil : $0 })
-        }
         if args.contains("--cotyping-bench") {
             guard let flag = args.firstIndex(of: "--model-path"), args.count > flag + 1 else { return .cotypingBench }
             let passes = args.firstIndex(of: "--passes").flatMap { args.count > $0 + 1 ? Int(args[$0 + 1]) : nil }
@@ -76,7 +64,35 @@ enum HeadlessCommand: Equatable {
         if let flag = args.firstIndex(of: "--export-diagnostics"), args.count > flag + 1 {
             return .exportDiagnostics(destination: URL(fileURLWithPath: args[flag + 1]))
         }
+#if DEBUG
+        if let flag = args.firstIndex(of: "--record-capture"), args.count > flag + 1, let seconds = Int(args[flag + 1]) {
+            let scenario = args.firstIndex(of: "--scenario").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
+            return .recordCapture(seconds: seconds, scenario: scenario ?? "real")
+        }
+#endif
 #if LOKALBOT_TEST_HOOKS
+        if let flag = args.firstIndex(of: "--process"), args.count > flag + 1 {
+            return .process(
+                folder: URL(fileURLWithPath: args[flag + 1], isDirectory: true),
+                transcribe: !args.contains("--summary-only"),
+                summarize: !args.contains("--no-summary"))
+        }
+        if let flag = args.firstIndex(of: "--search"), args.count > flag + 1 {
+            return .search(query: args[flag + 1])
+        }
+        if let flag = args.firstIndex(of: "--record"), args.count > flag + 1,
+           let seconds = Int(args[flag + 1]) {
+            return .record(seconds: seconds)
+        }
+        if args.contains("--shot-test") { return .shotTest }
+        if let flag = args.firstIndex(of: "--digest") {
+            let next = args.count > flag + 1 ? args[flag + 1] : nil
+            return .digest(dayKey: next.flatMap { $0.hasPrefix("--") ? nil : $0 })
+        }
+        if let flag = args.firstIndex(of: "--dream") {
+            let next = args.count > flag + 1 ? args[flag + 1] : nil
+            return .dream(dayKey: next.flatMap { $0.hasPrefix("--") ? nil : $0 })
+        }
         if let flag = args.firstIndex(of: "--set-boundaries"), args.count > flag + 3,
            let start = TimeInterval(args[flag + 2]), let end = TimeInterval(args[flag + 3]) {
             return .setBoundaries(folder: URL(fileURLWithPath: args[flag + 1], isDirectory: true), start: start, end: end)
@@ -84,13 +100,6 @@ enum HeadlessCommand: Equatable {
         if let flag = args.firstIndex(of: "--search-screen"), args.count > flag + 1 {
             return .searchScreen(query: args[flag + 1])
         }
-#endif
-#if DEBUG
-        if let flag = args.firstIndex(of: "--record-capture"), args.count > flag + 1, let seconds = Int(args[flag + 1]) {
-            let scenario = args.firstIndex(of: "--scenario").flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil }
-            return .recordCapture(seconds: seconds, scenario: scenario ?? "real")
-        }
-#endif
         if let flag = args.firstIndex(of: "--chat"), args.count > flag + 1 {
             return .chat(question: args[flag + 1])
         }
@@ -101,9 +110,11 @@ enum HeadlessCommand: Equatable {
         if let flag = args.firstIndex(of: "--agent"), args.count > flag + 1 {
             return .agent(prompt: args[flag + 1])
         }
+#endif
         return nil
     }
 
+#if LOKALBOT_TEST_HOOKS
     static func validatedDreamTarget(
         dayKey: String?,
         now: Date = Date(),
@@ -127,8 +138,10 @@ enum HeadlessCommand: Equatable {
         }
         return target
     }
+#endif
 }
 
+#if LOKALBOT_TEST_HOOKS
 enum DreamDayArgumentError: LocalizedError, Equatable {
     case invalidFormat(String)
     case notHistorical(String)
@@ -189,15 +202,34 @@ enum CodingAgentSessionsCLI {
         return blocks.joined(separator: "\n\n")
     }
 }
+#endif
 
 @MainActor
 struct HeadlessCommandRunner {
+#if LOKALBOT_TEST_HOOKS
     static let recordSystemAudioPolicy: RecordingSystemAudioPolicy = .microphoneOnly
+#endif
+    static var onExit: (@MainActor (Int32) -> Void)?
 
     let app: AppState
 
     func run(_ command: HeadlessCommand) {
         switch command {
+        case .cotypingBench: runCotypingBench()
+        case .cotypingEngineBench(let model, let passes):
+            Task { @MainActor in finish(await CotypingBenchmarkRunner.runEngine(model: model, passes: passes)) }
+        case .cotypingReplay(let input, let engine):
+            Task { @MainActor in finish(await CotypingQualityReplay.run(input: input, engine: engine)) }
+        case .dictationReplay(let input, let endpoint):
+            Task { @MainActor in finish(await DictationContextReplay.run(input: input, endpoint: endpoint)) }
+        case .exportDiagnostics(let destination): runExportDiagnostics(to: destination)
+        case .health(let dayKey, let json): runHealth(dayKey: dayKey, json: json)
+        case .cotypingMeasurements: finish(CotypingStatsStore.printSaved())
+        case .eventTaps: finish(EventTapAudit.printCurrent())
+#if DEBUG
+        case .recordCapture(let seconds, let scenario): runRecordCapture(seconds: seconds, scenario: scenario)
+#endif
+#if LOKALBOT_TEST_HOOKS
         case .process(let folder, let transcribe, let summarize):
             runProcess(folder: folder, transcribe: transcribe, summarize: summarize)
         case .search(let query): runSearch(query: query)
@@ -207,80 +239,31 @@ struct HeadlessCommandRunner {
         case .dream(let dayKey): runDream(dayKey: dayKey)
         case .chat(let question): runChat(question: question)
         case .agent(let prompt): runAgent(prompt: prompt)
-        case .cotypingBench: runCotypingBench()
-        case .cotypingEngineBench(let model, let passes):
-            Task { @MainActor in exit(await CotypingBenchmarkRunner.runEngine(model: model, passes: passes)) }
-        case .cotypingReplay(let input, let engine):
-            Task { @MainActor in exit(await CotypingQualityReplay.run(input: input, engine: engine)) }
-        case .dictationReplay(let input, let endpoint):
-            Task { @MainActor in exit(await DictationContextReplay.run(input: input, endpoint: endpoint)) }
-        case .exportDiagnostics(let destination): runExportDiagnostics(to: destination)
-        case .health(let dayKey, let json): runHealth(dayKey: dayKey, json: json)
-        case .recordCapture(let seconds, let scenario): runRecordCapture(seconds: seconds, scenario: scenario)
-#if LOKALBOT_TEST_HOOKS
         case .setBoundaries(let folder, let start, let end): runSetBoundaries(folder: folder, start: start, end: end)
         case .searchScreen(let query): runSearchScreen(query: query)
+        case .agentSessions(let dayKey): finish(CodingAgentSessionsCLI.run(dayKey: dayKey))
 #endif
-        case .agentSessions(let dayKey): exit(CodingAgentSessionsCLI.run(dayKey: dayKey))
-        case .cotypingMeasurements: exit(CotypingStatsStore.printSaved())
-        case .eventTaps: exit(EventTapAudit.printCurrent())
         }
     }
 
-    private func runProcess(folder: URL, transcribe: Bool, summarize: Bool) {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
-              let decoded = try? decoder.decode(Meeting.self, from: data) else {
-            print("LokalBot --process: no readable meta.json in \(folder.path)")
-            exit(2)
-        }
-        app.pipeline.enqueue(decoded, transcribe: transcribe, summarize: summarize)
-        waitForPipeline(decoded.id, label: "--process", folder: folder)
-    }
-
-    private func waitForPipeline(_ id: Meeting.ID, label: String, folder: URL) {
-        Task { @MainActor in
-            while true {
-                try? await Task.sleep(for: .milliseconds(500))
-                switch app.pipeline.stages[id] {
-                case .none:
-                    print("LokalBot \(label): done → \(folder.path)")
-                    await LlamaServer.shared.stop()
-                    exit(0)
-                case .failed(let message):
-                    print("LokalBot \(label): FAILED — \(message)")
-                    await LlamaServer.shared.stop()
-                    exit(1)
-                default:
-                    continue
-                }
-            }
+    private func finish(_ code: Int32) {
+        app.settingsStore.flush()
+        if let onExit = Self.onExit {
+            onExit(code)
+        } else {
+            fflush(stdout)
+            fflush(stderr)
+            exit(code)
         }
     }
-
-#if LOKALBOT_TEST_HOOKS
-    private func runSetBoundaries(folder: URL, start: TimeInterval, end: TimeInterval) {
-        guard let meeting = app.meetings.first(where: { $0.folderURL(in: app.storage).standardizedFileURL == folder.standardizedFileURL }) else {
-            print("LokalBot --set-boundaries: no meeting at \(folder.path)")
-            exit(2)
-        }
-        do {
-            try app.setMeetingBoundaries(Meeting.ContentRange(start: start, end: end), for: meeting)
-        } catch {
-            print("LokalBot --set-boundaries: FAILED — \(error.localizedDescription)")
-            exit(1)
-        }
-        waitForPipeline(meeting.id, label: "--set-boundaries", folder: folder)
-    }
-#endif
 
     private func runHealth(dayKey: String?, json: Bool) {
         let day: Date
         if let dayKey {
             guard let parsed = DreamDay.date(fromKey: dayKey), DreamDay.key(for: parsed) == dayKey else {
                 print("LokalBot --health: invalid day \(dayKey) (expected yyyy-MM-dd)")
-                exit(2)
+                finish(2)
+                return
             }
             day = parsed
         } else {
@@ -301,14 +284,44 @@ struct HeadlessCommandRunner {
         } else {
             print(LibraryHealthReportStore.markdown(report))
         }
-        exit(report.status == .fail ? 1 : 0)
+        finish(report.status == .fail ? 1 : 0)
     }
 
-    private func runRecordCapture(seconds: Int, scenario: String) {
+    private func runExportDiagnostics(to destination: URL) {
+        do {
+            let manifest = try app.exportDiagnostics(to: destination)
+            let missing = manifest.missing.isEmpty ? "none" : manifest.missing.joined(separator: ", ")
+            print("LokalBot --export-diagnostics: \(destination.path) (missing: \(missing))")
+            finish(0)
+        } catch {
+            print("LokalBot --export-diagnostics: FAILED — \(error.localizedDescription)")
+            finish(1)
+        }
+    }
+
+    private func runCotypingBench() {
+        Task { @MainActor in
+            let settings = app.settings
+            var config = CotypingConfiguration.standard
+            config.maxResponseTokens = settings.cotypingMaxResponseTokens
+            config.maxResponseWords = settings.cotypingMaxWords
+            let summary = await CotypingBenchmarkRunner.run(
+                engine: app.cotypingEngine,
+                config: config,
+                personalization: settings.cotypingPersonalization)
+            print(summary.jsonReport())
+            await app.cotypingEngine.unload()
+            await LlamaServer.shared.stop()
+            finish(summary.results.allSatisfy(\.passedSafety) ? 0 : 1)
+        }
+    }
+
 #if DEBUG
+    private func runRecordCapture(seconds: Int, scenario: String) {
         guard let recorder = CaptureTraceRecorder.active else {
             print("LokalBot --record-capture: FAILED — recorder was not installed at launch")
-            exit(1)
+            finish(1)
+            return
         }
         app.sampler.start()
         app.screenshots.start()
@@ -321,31 +334,72 @@ struct HeadlessCommandRunner {
             do {
                 let url = try recorder.finish(to: DiagnosticsPaths.captureTraces(root: app.storage.rootURL))
                 print("LokalBot --record-capture: \(url.path)")
-                exit(0)
+                finish(0)
             } catch {
                 print("LokalBot --record-capture: FAILED — \(error.localizedDescription)")
-                exit(1)
+                finish(1)
             }
         }
+    }
 #endif
+
+#if LOKALBOT_TEST_HOOKS
+    private func runProcess(folder: URL, transcribe: Bool, summarize: Bool) {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let data = try? Data(contentsOf: folder.appendingPathComponent("meta.json")),
+              let decoded = try? decoder.decode(Meeting.self, from: data) else {
+            print("LokalBot --process: no readable meta.json in \(folder.path)")
+            finish(2)
+            return
+        }
+        app.pipeline.enqueue(decoded, transcribe: transcribe, summarize: summarize)
+        waitForPipeline(decoded.id, label: "--process", folder: folder)
     }
 
-    private func runExportDiagnostics(to destination: URL) {
-        do {
-            let manifest = try app.exportDiagnostics(to: destination)
-            let missing = manifest.missing.isEmpty ? "none" : manifest.missing.joined(separator: ", ")
-            print("LokalBot --export-diagnostics: \(destination.path) (missing: \(missing))")
-            exit(0)
-        } catch {
-            print("LokalBot --export-diagnostics: FAILED — \(error.localizedDescription)")
-            exit(1)
+    private func waitForPipeline(_ id: Meeting.ID, label: String, folder: URL) {
+        Task { @MainActor in
+            while true {
+                try? await Task.sleep(for: .milliseconds(500))
+                switch app.pipeline.stages[id] {
+                case .none:
+                    print("LokalBot \(label): done → \(folder.path)")
+                    await LlamaServer.shared.stop()
+                    finish(0)
+                    return
+                case .failed(let message):
+                    print("LokalBot \(label): FAILED — \(message)")
+                    await LlamaServer.shared.stop()
+                    finish(1)
+                    return
+                default:
+                    continue
+                }
+            }
         }
+    }
+
+    private func runSetBoundaries(folder: URL, start: TimeInterval, end: TimeInterval) {
+        guard let meeting = app.meetings.first(where: { $0.folderURL(in: app.storage).standardizedFileURL == folder.standardizedFileURL }) else {
+            print("LokalBot --set-boundaries: no meeting at \(folder.path)")
+            finish(2)
+            return
+        }
+        do {
+            try app.setMeetingBoundaries(Meeting.ContentRange(start: start, end: end), for: meeting)
+        } catch {
+            print("LokalBot --set-boundaries: FAILED — \(error.localizedDescription)")
+            finish(1)
+            return
+        }
+        waitForPipeline(meeting.id, label: "--set-boundaries", folder: folder)
     }
 
     private func runRecord(seconds: Int) {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             print("LokalBot --record: SKIP (microphone not granted)")
-            exit(3)
+            finish(3)
+            return
         }
         app.startRecording(
             context: nil,
@@ -355,12 +409,17 @@ struct HeadlessCommandRunner {
             try? await Task.sleep(for: .seconds(seconds))
             guard app.isRecording else {
                 print("LokalBot --record: FAILED to start — \(app.lastError ?? "no error recorded")")
-                exit(1)
+                finish(1)
+                return
             }
             app.stopRecording(process: false)
-            guard let meeting = app.meetings.first else { print("LokalBot --record: no meeting"); exit(1) }
+            guard let meeting = app.meetings.first else {
+                print("LokalBot --record: no meeting")
+                finish(1)
+                return
+            }
             print("LokalBot --record: done → \(meeting.folderURL(in: app.storage).path)")
-            exit(0)
+            finish(0)
         }
     }
 
@@ -368,14 +427,16 @@ struct HeadlessCommandRunner {
         Task { @MainActor in
             guard CGPreflightScreenCaptureAccess() else {
                 print("LokalBot --shot-test: SKIP (screen recording not granted)")
-                exit(3)
+                finish(3)
+                return
             }
             let before = Date()
             app.screenshots.captureNow()
             try? await Task.sleep(for: .seconds(8))
             guard let shot = app.activityStore.screenshots(on: Date()).last(where: { $0.ts >= before }) else {
                 print("LokalBot --shot-test: FAILED (no screenshot row — see debug.log)")
-                exit(1)
+                finish(1)
+                return
             }
             guard shot.hasPixels,
                   FileManager.default.isReadableFile(atPath: shot.path),
@@ -384,10 +445,11 @@ struct HeadlessCommandRunner {
                   !decrypted.isEmpty,
                   NSImage(data: decrypted) != nil else {
                 print("LokalBot --shot-test: FAILED (encrypted screenshot did not round-trip)")
-                exit(1)
+                finish(1)
+                return
             }
             print("LokalBot --shot-test: ok (encrypted image round-trip; app: \(shot.app))")
-            exit(0)
+            finish(0)
         }
     }
 
@@ -399,7 +461,8 @@ struct HeadlessCommandRunner {
                     guard let parsed = DreamDay.date(fromKey: dayKey),
                           DreamDay.key(for: parsed) == dayKey else {
                         print("LokalBot --digest: invalid day \(dayKey) (expected yyyy-MM-dd)")
-                        exit(2)
+                        finish(2)
+                        return
                     }
                     day = parsed
                 } else {
@@ -418,11 +481,11 @@ struct HeadlessCommandRunner {
                     modelID: config.builtInModelID,
                     day: day))
                 await LlamaServer.shared.stop()
-                exit(0)
+                finish(0)
             } catch {
                 print("LokalBot --digest: FAILED — \(error.localizedDescription)")
                 await LlamaServer.shared.stop()
-                exit(1)
+                finish(1)
             }
         }
     }
@@ -436,7 +499,8 @@ struct HeadlessCommandRunner {
                 calendar: calendar)
         } catch {
             print("LokalBot --dream: \(error.localizedDescription)")
-            exit(2)
+            finish(2)
+            return
         }
         Task { @MainActor in
             do {
@@ -456,11 +520,11 @@ struct HeadlessCommandRunner {
                 print("LokalBot --dream: \(kind) → "
                       + app.dreamStore.reportJSONURL(forDayKey: target.dayKey).path)
                 await LlamaServer.shared.stop()
-                exit(0)
+                finish(0)
             } catch {
                 print("LokalBot --dream: FAILED — \(error.localizedDescription)")
                 await LlamaServer.shared.stop()
-                exit(1)
+                finish(1)
             }
         }
     }
@@ -499,12 +563,12 @@ struct HeadlessCommandRunner {
                 print("LokalBot --chat: \(answer)")
                 await LlamaServer.shared.stop()
                 await LlamaServer.embedder.stop()
-                exit(0)
+                finish(0)
             } catch {
                 print("LokalBot --chat: FAILED — \(error.localizedDescription)")
                 await LlamaServer.shared.stop()
                 await LlamaServer.embedder.stop()
-                exit(1)
+                finish(1)
             }
         }
     }
@@ -513,14 +577,16 @@ struct HeadlessCommandRunner {
         Task { @MainActor in
             guard AgentRuntimeLayout.isInstalled() else {
                 print("LokalBot --agent: SKIP (agent runtime not installed; enable Agent Mode in the app once)")
-                exit(3)
+                finish(3)
+                return
             }
             let controller = app.agentController
             controller.approveWorkspaceFileChangesForAutomation()
             await controller.start()
             if case .failed(let reason) = controller.state {
                 print("LokalBot --agent: FAILED to start — \(reason)")
-                exit(1)
+                finish(1)
+                return
             }
             await controller.send(prompt: prompt)
             for _ in 0..<100 where controller.state != .running {
@@ -553,37 +619,18 @@ struct HeadlessCommandRunner {
             } else {
                 print("LokalBot --agent: FAILED — no assistant reply")
             }
-            exit(ok ? 0 : 1)
+            finish(ok ? 0 : 1)
         }
     }
 
-    private func runCotypingBench() {
-        Task { @MainActor in
-            let settings = app.settings
-            var config = CotypingConfiguration.standard
-            config.maxResponseTokens = settings.cotypingMaxResponseTokens
-            config.maxResponseWords = settings.cotypingMaxWords
-            let summary = await CotypingBenchmarkRunner.run(
-                engine: app.cotypingEngine,
-                config: config,
-                personalization: settings.cotypingPersonalization)
-            print(summary.jsonReport())
-            await app.cotypingEngine.unload()
-            await LlamaServer.shared.stop()
-            exit(summary.results.allSatisfy(\.passedSafety) ? 0 : 1)
-        }
-    }
-
-#if LOKALBOT_TEST_HOOKS
     private func runSearchScreen(query: String) {
         let hits = app.activityStore.searchOCR(query)
         print("LokalBot --search-screen: \(hits.count) screen hit(s)")
         for hit in hits {
             print("[screen] \(hit.app) @ \(hit.ts.formatted(.iso8601)): \(hit.snippet)")
         }
-        exit(hits.isEmpty ? 1 : 0)
+        finish(hits.isEmpty ? 1 : 0)
     }
-#endif
 
     private func runSearch(query: String) {
         let hits = app.searchIndex.search(query)
@@ -604,9 +651,11 @@ struct HeadlessCommandRunner {
                                  String(hit.text.prefix(90))))
                 }
                 await LlamaServer.embedder.stop()
-                exit(hits.isEmpty && semantic.isEmpty ? 1 : 0)
+                finish(hits.isEmpty && semantic.isEmpty ? 1 : 0)
+                return
             }
-            exit(hits.isEmpty ? 1 : 0)
+            finish(hits.isEmpty ? 1 : 0)
         }
     }
+#endif
 }
