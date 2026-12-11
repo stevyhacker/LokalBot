@@ -207,6 +207,20 @@ impl Binding {
     }
 }
 
+fn outcome_after_failure(binding: &Binding) -> Option<Outcome> {
+    (*binding != Binding::Issue(DeliveryCheck::SecureField)).then_some(Outcome::NotInserted)
+}
+
+fn should_suppress_ui_text(
+    binding: &Binding,
+    delivered: &Delivered,
+    password_manager: bool,
+) -> bool {
+    password_manager
+        || *binding == Binding::Issue(DeliveryCheck::SecureField)
+        || matches!(delivered, Delivered::Withheld(DeliveryCheck::SecureField))
+}
+
 fn idle_microphone_status(silent_for: Option<Duration>, elapsed: Duration) -> Option<&'static str> {
     const PATIENCE: Duration = Duration::from_secs(2);
     match silent_for {
@@ -884,14 +898,19 @@ fn process(
     if spoken.trim().is_empty() {
         return Err(anyhow!("No speech detected."));
     }
+    let binding = Binding::of(&job.pressed.read);
+    let sensitive_target =
+        binding == Binding::Issue(DeliveryCheck::SecureField) || started_in.password_manager;
     let compose = settings.dictation_intent == DictationIntent::Compose;
     if !compose || !requests_context(&spoken) {
         job.cancel_screen.store(true, Ordering::Relaxed);
     }
     if compose {
-        shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
-            text: spoken.clone(),
-        }));
+        if !sensitive_target {
+            shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
+                text: spoken.clone(),
+            }));
+        }
         shared.emit(EngineEvent::Dictation(DictationUpdate::Composing));
     }
     let mut providers = LiveProviders::new(
@@ -924,7 +943,9 @@ fn process(
             if !is_current() {
                 return Err(DictationError::Cancelled.into());
             }
-            recent.keep(shared, &spoken, Outcome::NotInserted, &started_in);
+            if let Some(outcome) = outcome_after_failure(&binding) {
+                recent.keep(shared, &spoken, outcome, &started_in);
+            }
             return Err(anyhow!(
                 "{}: {err:#}",
                 lokalbot_i18n::tr("Could not compose dictation")
@@ -940,7 +961,6 @@ fn process(
     } else {
         settings.dictation_output_mode
     };
-    let binding = Binding::of(&job.pressed.read);
     let delivered = deliver(&text, mode, &binding, is_current);
     match &delivered {
         Ok(Delivered::Cancelled) => return Err(DictationError::Cancelled.into()),
@@ -950,7 +970,11 @@ fn process(
         Ok(Delivered::Copied(_) | Delivered::Withheld(_)) => {
             recent.keep(shared, &text, Outcome::Copied, &started_in)
         }
-        Err(_) => recent.keep(shared, &text, Outcome::NotInserted, &started_in),
+        Err(_) => {
+            if let Some(outcome) = outcome_after_failure(&binding) {
+                recent.keep(shared, &text, outcome, &started_in);
+            }
+        }
     }
     let delivered = delivered?;
     let inserted = delivered == Delivered::Inserted;
@@ -960,6 +984,7 @@ fn process(
     let read_back = inserted
         .then(|| ReadBack::of(&binding, &job.pressed, &text, shared))
         .flatten();
+    let suppress_text = should_suppress_ui_text(&binding, &delivered, started_in.password_manager);
     let notice = match delivered {
         Delivered::Inserted | Delivered::Shown | Delivered::Cancelled => None,
         Delivered::Copied(notice) => Some(notice),
@@ -978,9 +1003,13 @@ fn process(
     Ok((
         DictationUpdate::Finished {
             inserted,
-            text,
+            text: if suppress_text { String::new() } else { text },
             notice,
-            spoken: spoken.trim().to_string(),
+            spoken: if suppress_text {
+                String::new()
+            } else {
+                spoken.trim().to_string()
+            },
             engine,
             context,
         },
@@ -1591,6 +1620,46 @@ mod tests {
         );
         assert!(fakes.pasted.borrow().is_empty());
         assert_eq!(*fakes.copied.borrow(), ["text"]);
+    }
+
+    #[test]
+    fn a_failed_dictation_meant_for_a_password_field_is_not_kept() {
+        let mut secure = snapshot(None);
+        secure.secure = true;
+        let binding = Binding::of(&FocusRead::Snapshot(secure));
+        assert_eq!(outcome_after_failure(&binding), None);
+        assert_eq!(
+            outcome_after_failure(&Binding::of(&still(None))),
+            Some(Outcome::NotInserted)
+        );
+        assert_eq!(
+            outcome_after_failure(&Binding::Unknown),
+            Some(Outcome::NotInserted)
+        );
+        assert_eq!(
+            outcome_after_failure(&Binding::Issue(DeliveryCheck::FieldUnreadable)),
+            Some(Outcome::NotInserted)
+        );
+        assert!(should_suppress_ui_text(
+            &binding,
+            &Delivered::Copied("notice".into()),
+            false
+        ));
+        assert!(should_suppress_ui_text(
+            &Binding::of(&still(None)),
+            &Delivered::Withheld(DeliveryCheck::SecureField),
+            false
+        ));
+        assert!(should_suppress_ui_text(
+            &Binding::of(&still(None)),
+            &Delivered::Inserted,
+            true
+        ));
+        assert!(!should_suppress_ui_text(
+            &Binding::of(&still(None)),
+            &Delivered::Inserted,
+            false
+        ));
     }
 
     #[test]

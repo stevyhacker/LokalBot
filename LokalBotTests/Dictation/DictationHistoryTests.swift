@@ -89,6 +89,44 @@ final class DictationHistoryTests: XCTestCase {
         XCTAssertNil(DictationHistory.outcome(for: .cancelled))
     }
 
+    func testAFailedDictationMeantForAPasswordFieldIsNotKept() {
+        XCTAssertNil(DictationHistory.outcomeAfterFailure(targetIssue: .secureField))
+        XCTAssertEqual(DictationHistory.outcomeAfterFailure(targetIssue: nil), .notInserted)
+        XCTAssertEqual(DictationHistory.outcomeAfterFailure(targetIssue: .fieldUnreadable), .notInserted)
+        XCTAssertEqual(DictationHistory.outcomeAfterFailure(targetIssue: .focusMoved), .notInserted)
+
+        let settings = SettingsStore(initialSettings: AppSettings())
+        let coordinator = DictationCoordinator(
+            storageRoot: root,
+            settingsStore: settings,
+            settingsProvider: { settings.current },
+            makeTextEngine: { _ in fatalError("unused") },
+            canStart: { true },
+            onBusy: {},
+            onError: { _ in },
+            historyStore: store())
+
+        coordinator.recordFailedDictationText("hunter2-secret", targetIssue: .secureField)
+        DictationHistoryStore.flush()
+        XCTAssertTrue(coordinator.history.entries.isEmpty)
+        XCTAssertNil(coordinator.lastTranscript)
+        XCTAssertNil(coordinator.lastComposedText)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store().url.path))
+
+        coordinator.recordDeliveredText("hunter2-secret", delivery: .notDelivered(.secureField))
+        DictationHistoryStore.flush()
+        XCTAssertTrue(coordinator.history.entries.isEmpty)
+        XCTAssertNil(coordinator.lastTranscript)
+        XCTAssertNil(coordinator.lastComposedText)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store().url.path))
+
+        coordinator.recordFailedDictationText("Send the budget summary", targetIssue: .focusMoved)
+        DictationHistoryStore.flush()
+        XCTAssertEqual(coordinator.history.entries.map(\.text), ["Send the budget summary"])
+        XCTAssertEqual(coordinator.history.entries.first?.outcome, .notInserted)
+        XCTAssertEqual(store().load().entries.map(\.text), ["Send the budget summary"])
+    }
+
     func testKeepsTheNewestFirstUpToTheLimit() {
         var history = DictationHistory()
         for index in 1...(DictationHistory.limit + 3) {

@@ -75,6 +75,10 @@ struct DictationHistory: Equatable, Sendable {
         case .copied, .notDelivered, .unconfirmed, .failed: .copied
         }
     }
+
+    static func outcomeAfterFailure(targetIssue: DictationDeliveryCheck?) -> DictationHistoryEntry.Outcome? {
+        targetIssue == .secureField ? nil : .notInserted
+    }
 }
 
 @MainActor

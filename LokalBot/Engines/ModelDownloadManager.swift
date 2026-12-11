@@ -1,5 +1,71 @@
 import Foundation
 
+enum DownloadURLSession {
+    static let redirectGuard = HTTPSRedirectGuard()
+    static let shared: URLSession = make()
+
+    static func defaultConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.default
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 7 * 24 * 60 * 60
+        configuration.waitsForConnectivity = true
+        configuration.httpMaximumConnectionsPerHost = ParallelRangeDownloader.defaultMaxConcurrentParts
+        configuration.networkServiceType = .responsiveData
+        configuration.httpShouldSetCookies = false
+        return configuration
+    }
+
+    static func make(configuration: URLSessionConfiguration = defaultConfiguration()) -> URLSession {
+        configuration.httpShouldSetCookies = false
+        return URLSession(configuration: configuration, delegate: redirectGuard, delegateQueue: nil)
+    }
+
+    static func ephemeral(requestTimeout: TimeInterval = 20) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = requestTimeout
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return make(configuration: configuration)
+    }
+
+    static func allowsRedirect(to url: URL?) -> Bool {
+        guard let destination = url,
+              destination.scheme?.lowercased() == "https",
+              destination.user == nil,
+              destination.password == nil,
+              let host = destination.host?.lowercased(),
+              !host.isEmpty else {
+            return false
+        }
+        let trimmed = host.hasSuffix(".") ? String(host.dropLast()) : host
+        if trimmed == "localhost"
+            || trimmed.hasSuffix(".localhost")
+            || trimmed.hasPrefix("0.")
+            || trimmed == "::"
+            || trimmed == "0:0:0:0:0:0:0:0"
+            || trimmed.hasPrefix("::ffff:") {
+            return false
+        }
+        guard !InferenceEndpointPolicy.isLoopback(destination),
+              !InferenceEndpointPolicy.isPrivateNetwork(destination) else {
+            return false
+        }
+        return true
+    }
+
+    final class HTTPSRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(DownloadURLSession.allowsRedirect(to: request.url) ? request : nil)
+        }
+    }
+}
+
 @MainActor
 final class ModelDownloadManager: ObservableObject {
 
@@ -65,38 +131,12 @@ final class ModelDownloadManager: ObservableObject {
         self.sha256Digest = sha256Digest
     }
 
-    private static func makeSession() -> URLSession {
-        let configuration = URLSessionConfiguration.default
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 7 * 24 * 60 * 60
-        configuration.waitsForConnectivity = true
-        configuration.httpMaximumConnectionsPerHost = ParallelRangeDownloader.defaultMaxConcurrentParts
-        configuration.networkServiceType = .responsiveData
-        configuration.httpShouldSetCookies = false
-        return URLSession(configuration: configuration, delegate: HTTPSRedirectGuard(), delegateQueue: nil)
+    nonisolated static func makeSession() -> URLSession {
+        DownloadURLSession.make()
     }
 
     nonisolated static func allowsRedirect(to url: URL?) -> Bool {
-        guard let destination = url,
-              destination.scheme?.lowercased() == "https",
-              !InferenceEndpointPolicy.isLoopback(destination),
-              !InferenceEndpointPolicy.isPrivateNetwork(destination) else {
-            return false
-        }
-        return true
-    }
-
-    private final class HTTPSRedirectGuard: NSObject, URLSessionTaskDelegate {
-        func urlSession(
-            _ session: URLSession,
-            task: URLSessionTask,
-            willPerformHTTPRedirection response: HTTPURLResponse,
-            newRequest request: URLRequest,
-            completionHandler: @escaping (URLRequest?) -> Void
-        ) {
-            completionHandler(ModelDownloadManager.allowsRedirect(to: request.url) ? request : nil)
-        }
+        DownloadURLSession.allowsRedirect(to: url)
     }
 
     func download(_ entry: ModelCatalog.Entry, storage: StorageManager) {
