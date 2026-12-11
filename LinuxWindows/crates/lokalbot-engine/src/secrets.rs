@@ -122,6 +122,26 @@ pub fn openai_api_key() -> Result<Option<String>> {
     read_api_key_from(&KeyringBackend, OPENAI_COMPATIBLE, "API key")
 }
 
+pub fn tolerates_unreadable_store(base_url: &str) -> bool {
+    lokalbot_core::access::is_loopback_url(base_url)
+        || lokalbot_core::access::is_private_network_url(base_url)
+}
+
+pub fn api_key_for_server(
+    base_url: &str,
+    purpose: &str,
+    lookup: Result<Option<String>>,
+) -> Result<Option<String>> {
+    match lookup {
+        Ok(key) => Ok(key),
+        Err(err) if tolerates_unreadable_store(base_url) => {
+            log::warn!("{purpose}: {err:#}");
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 const REMOTE_TRANSCRIPTION: &str = "remote-transcription-api-key";
 
 pub fn save_remote_transcription_api_key(key: &str) -> Result<()> {
@@ -763,6 +783,31 @@ mod tests {
         backend.insert_error(OPENAI_COMPATIBLE, "secret service locked");
         let err = read_api_key_from(&backend, OPENAI_COMPATIBLE, "API key").unwrap_err();
         assert!(format!("{err:#}").contains("secret service locked"));
+    }
+
+    #[test]
+    fn an_unreadable_store_still_reaches_local_and_private_servers_without_a_key() {
+        let keyless = [
+            "http://127.0.0.1:8080/v1",
+            "http://localhost:11434/v1",
+            "http://192.168.1.20:8000/v1",
+            "http://100.101.102.103:8000/v1",
+            "https://box.tailnet.ts.net/v1",
+            "http://studio.local:8000/v1",
+        ];
+        for url in keyless {
+            let key = api_key_for_server(url, "test", Err(anyhow::anyhow!("no secret service")))
+                .unwrap_or_else(|err| panic!("{url}: {err:#}"));
+            assert_eq!(key, None, "{url}");
+        }
+
+        let public = "https://api.openai.com/v1";
+        let err = api_key_for_server(public, "test", Err(anyhow::anyhow!("no secret service")))
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("no secret service"));
+
+        let saved = api_key_for_server(public, "test", Ok(Some("sk-test".to_string()))).unwrap();
+        assert_eq!(saved.as_deref(), Some("sk-test"));
     }
 
     #[test]

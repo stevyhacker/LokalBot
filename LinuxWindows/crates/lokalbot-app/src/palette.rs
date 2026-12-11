@@ -415,6 +415,7 @@ pub fn run(command: &PaletteCommand, cx: &mut App) {
             data.update(cx, |data, cx| {
                 data.agent_request = Some(request);
                 data.navigate(Section::Agent, cx);
+                cx.notify();
             });
         }
     }

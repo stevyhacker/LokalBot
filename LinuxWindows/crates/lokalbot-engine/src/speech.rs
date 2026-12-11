@@ -47,7 +47,7 @@ impl Drop for Urgent<'_> {
 
 fn server_client(settings: &Settings) -> Result<Client> {
     let local_transcription =
-        lokalbot_core::access::is_loopback_url(&settings.remote_transcription_base_url);
+        crate::secrets::tolerates_unreadable_store(&settings.remote_transcription_base_url);
     let remote_key = match crate::secrets::remote_transcription_api_key() {
         Ok(key) => key.unwrap_or_default(),
         Err(err) if local_transcription => {

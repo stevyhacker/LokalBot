@@ -670,7 +670,8 @@ impl QuickRecall {
         };
         self.data.update(cx, |data, cx| {
             data.ask_open_conversation = Some(id);
-            data.navigate(Section::Ask, cx)
+            data.navigate(Section::Ask, cx);
+            cx.notify();
         });
         super::activate_main(cx);
         self.close(window, cx);

@@ -470,6 +470,7 @@ fn shortcuts_applied(data: &Entity<AppData>, outcomes: Vec<ShortcutOutcome>, cx:
                 ),
             }
         }
+        data.mark_settings_ui_changed();
         cx.notify();
     });
 }
@@ -677,6 +678,8 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
         DesktopEvent::ShortcutsUnavailable => data.update(cx, |data, cx| {
             let inactive = data.settings.dictation_enabled;
             data.set_dictation_shortcut_inactive(inactive, cx);
+            data.mark_settings_ui_changed();
+            cx.notify();
         }),
         #[cfg(target_os = "linux")]
         DesktopEvent::Terminate => crate::quit::request(cx),
