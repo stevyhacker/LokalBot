@@ -40,7 +40,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::geometry::{Rect, Rgb};
-use super::{AcceptKeys, Edit, FieldSnapshot, InterceptedKey, KeyHandler};
+use super::{
+    AcceptKeys, Edit, FieldSnapshot, HookDispatchState, InterceptedKey, KeyHandler,
+    dispatch_keyboard_hook_event,
+};
 
 pub(super) const MARKER: usize = 0x4C4F_4B41;
 const CHUNK: usize = 20;
@@ -53,25 +56,12 @@ enum Command {
 }
 
 struct HookState {
-    handler: KeyHandler,
-    active: Arc<AtomicBool>,
-    thread_id: u32,
+    dispatch: HookDispatchState,
     hook: Option<HHOOK>,
-    keys: AcceptKeys,
-    taken: [bool; 4],
 }
 
 thread_local! {
     static STATE: RefCell<Option<HookState>> = const { RefCell::new(None) };
-}
-
-fn index(key: InterceptedKey) -> usize {
-    match key {
-        InterceptedKey::Tab => 0,
-        InterceptedKey::Escape => 1,
-        InterceptedKey::RightArrow => 2,
-        InterceptedKey::Backtick => 3,
-    }
 }
 
 fn intercepted(info: &KBDLLHOOKSTRUCT) -> Option<InterceptedKey> {
@@ -106,55 +96,42 @@ fn modifiers_down() -> bool {
 }
 
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
-        let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        if let Some(key) = intercepted(info)
-            && info.dwExtraInfo != MARKER
-        {
-            let message = wparam.0 as u32;
-            let pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
-            let released = message == WM_KEYUP || message == WM_SYSKEYUP;
-            let mut wake_thread = None;
-            let take = STATE.with(|state| {
-                let mut state = state.borrow_mut();
-                let Some(state) = state.as_mut() else {
-                    return false;
-                };
-                if state.hook.is_none() {
-                    return false;
-                }
-                let active = state.active.load(Ordering::SeqCst);
-                let slot = index(key);
-                if state.taken[slot] {
-                    if released {
-                        state.taken[slot] = false;
-                        if !active && state.taken == [false; 4] {
-                            wake_thread = Some(state.thread_id);
-                        }
-                        return true;
-                    }
-                    if pressed && (!active || !state.keys.takes(key)) {
-                        return true;
-                    }
-                }
-                if !state.keys.takes(key) {
-                    return false;
-                }
-                if active && pressed && !modifiers_down() {
-                    state.taken[slot] = true;
-                    (state.handler)(key);
-                    true
-                } else {
-                    false
-                }
-            });
-            if let Some(thread_id) = wake_thread {
-                crate::win32_loop::wake(thread_id);
-            }
-            if take {
-                return LRESULT(1);
-            }
+    let take = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if code != HC_ACTION as i32 {
+            return false;
         }
+        let info_ptr = lparam.0 as *const KBDLLHOOKSTRUCT;
+        if info_ptr.is_null() {
+            return false;
+        }
+        let info = unsafe { &*info_ptr };
+        let Some(key) = intercepted(info) else {
+            return false;
+        };
+        if info.dwExtraInfo == MARKER {
+            return false;
+        }
+        let message = wparam.0 as u32;
+        let pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        let released = message == WM_KEYUP || message == WM_SYSKEYUP;
+        let outcome = STATE.with(|state| {
+            dispatch_keyboard_hook_event(
+                state,
+                |inner| &mut inner.dispatch,
+                key,
+                pressed,
+                released,
+                modifiers_down,
+            )
+        });
+        if let Some(thread_id) = outcome.wake_thread {
+            crate::win32_loop::wake(thread_id);
+        }
+        outcome.take
+    }))
+    .unwrap_or(false);
+    if take {
+        return LRESULT(1);
     }
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
@@ -229,12 +206,15 @@ fn run(
         |thread_id| {
             STATE.with(|state| {
                 *state.borrow_mut() = Some(HookState {
-                    handler,
-                    active,
-                    thread_id,
+                    dispatch: HookDispatchState {
+                        handler,
+                        active,
+                        thread_id,
+                        installed: false,
+                        keys: AcceptKeys::default(),
+                        taken: [false; 4],
+                    },
                     hook: None,
-                    keys: AcceptKeys::default(),
-                    taken: [false; 4],
                 })
             });
             let _ = ready.send(thread_id);
@@ -244,8 +224,10 @@ fn run(
                 match command {
                     Command::Sync => {}
                     Command::Keys(keys) => STATE.with(|state| {
-                        if let Some(state) = state.borrow_mut().as_mut() {
-                            state.keys = keys;
+                        if let Ok(mut guard) = state.try_borrow_mut()
+                            && let Some(state) = guard.as_mut()
+                        {
+                            state.dispatch.keys = keys;
                         }
                     }),
                     Command::Stop => {
@@ -261,44 +243,78 @@ fn run(
     force_unhook();
 }
 
+enum HookAction {
+    Install,
+    Remove(HHOOK),
+    None,
+}
+
 fn sync_hook() {
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let Some(state) = state.as_mut() else {
-            return;
+    let action = STATE.with(|cell| {
+        let Ok(mut state) = cell.try_borrow_mut() else {
+            return HookAction::None;
         };
-        let want = state.active.load(Ordering::SeqCst);
+        let Some(state) = state.as_mut() else {
+            return HookAction::None;
+        };
+        let want = state.dispatch.active.load(Ordering::SeqCst);
         match (want, state.hook) {
-            (true, None) => {
-                let installed = unsafe {
-                    let module = GetModuleHandleW(None).ok();
-                    SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), module.map(Into::into), 0)
-                };
-                match installed {
-                    Ok(hook) => state.hook = Some(hook),
-                    Err(err) => log::warn!("autocomplete: the keyboard hook failed: {err}"),
-                }
-            }
-            (false, Some(hook)) if state.taken == [false; 4] => {
-                let _ = unsafe { UnhookWindowsHookEx(hook) };
+            (true, None) => HookAction::Install,
+            (false, Some(hook)) if state.dispatch.taken == [false; 4] => {
                 state.hook = None;
+                state.dispatch.installed = false;
+                HookAction::Remove(hook)
             }
-            _ => {}
+            _ => HookAction::None,
         }
     });
+    match action {
+        HookAction::Install => {
+            let installed = unsafe {
+                let module = GetModuleHandleW(None).ok();
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), module.map(Into::into), 0)
+            };
+            match installed {
+                Ok(hook) => {
+                    let discard = STATE.with(|cell| {
+                        let Ok(mut state) = cell.try_borrow_mut() else {
+                            return Some(hook);
+                        };
+                        let Some(state) = state.as_mut() else {
+                            return Some(hook);
+                        };
+                        if state.hook.is_some() {
+                            return Some(hook);
+                        }
+                        state.hook = Some(hook);
+                        state.dispatch.installed = true;
+                        None
+                    });
+                    if let Some(hook) = discard {
+                        let _ = unsafe { UnhookWindowsHookEx(hook) };
+                    }
+                }
+                Err(err) => log::warn!("autocomplete: the keyboard hook failed: {err}"),
+            }
+        }
+        HookAction::Remove(hook) => {
+            let _ = unsafe { UnhookWindowsHookEx(hook) };
+        }
+        HookAction::None => {}
+    }
 }
 
 fn force_unhook() {
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        let Some(state) = state.as_mut() else {
-            return;
-        };
-        if let Some(hook) = state.hook.take() {
-            let _ = unsafe { UnhookWindowsHookEx(hook) };
-        }
-        state.taken = [false; 4];
+    let hook = STATE.with(|cell| {
+        let mut state = cell.try_borrow_mut().ok()?;
+        let state = state.as_mut()?;
+        state.dispatch.installed = false;
+        state.dispatch.taken = [false; 4];
+        state.hook.take()
     });
+    if let Some(hook) = hook {
+        let _ = unsafe { UnhookWindowsHookEx(hook) };
+    }
 }
 
 fn key_input(vk: VIRTUAL_KEY, up: bool) -> INPUT {
