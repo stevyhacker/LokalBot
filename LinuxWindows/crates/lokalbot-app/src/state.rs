@@ -422,10 +422,14 @@ pub(crate) struct SettingsWriter {
 struct RunningGuard<'a> {
     state: &'a Mutex<SettingsSaveState>,
     idle: &'a Condvar,
+    disarmed: bool,
 }
 
 impl Drop for RunningGuard<'_> {
     fn drop(&mut self) {
+        if self.disarmed {
+            return;
+        }
         let mut state = self.state.lock();
         state.running = false;
         self.idle.notify_all();
@@ -451,7 +455,8 @@ impl SettingsWriter {
         if state.pending.as_ref() == Some(&bytes) {
             return false;
         }
-        if state.pending.is_none() && state.last_written.as_ref() == Some(&bytes) {
+        if !state.running && state.pending.is_none() && state.last_written.as_ref() == Some(&bytes)
+        {
             return false;
         }
         state.pending = Some(bytes);
@@ -466,9 +471,10 @@ impl SettingsWriter {
     where
         F: FnMut(&Path, &[u8]) -> std::io::Result<()>,
     {
-        let _guard = RunningGuard {
+        let mut guard = RunningGuard {
             state: &self.state,
             idle: &self.idle,
+            disarmed: false,
         };
         loop {
             let next = {
@@ -476,7 +482,12 @@ impl SettingsWriter {
                 match state.pending.take() {
                     Some(bytes) if state.last_written.as_ref() == Some(&bytes) => continue,
                     Some(bytes) => bytes,
-                    None => return,
+                    None => {
+                        state.running = false;
+                        guard.disarmed = true;
+                        self.idle.notify_all();
+                        return;
+                    }
                 }
             };
             match write(&self.path, &next) {
@@ -1860,5 +1871,79 @@ mod tests {
         writer.drain_with(lokalbot_core::library::write_atomic);
         let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved.retention_days, 77);
+    }
+
+    #[test]
+    fn settings_writer_persists_revert_while_write_is_in_flight() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+
+        let original = Settings {
+            retention_days: 15,
+            ..Default::default()
+        };
+        let original_bytes = serde_json::to_vec_pretty(&original).unwrap();
+        lokalbot_core::library::write_atomic(&path, &original_bytes).unwrap();
+        let writer = SettingsWriter::new(path.clone(), Some(&original));
+
+        let edited = Settings {
+            retention_days: 90,
+            ..Default::default()
+        };
+        let edited_bytes = serde_json::to_vec_pretty(&edited).unwrap();
+        assert!(writer.enqueue_bytes(edited_bytes));
+
+        let (started_tx, started_rx) = crossbeam_channel::bounded(1);
+        let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+        let worker_writer = writer.clone();
+        let handle = std::thread::spawn(move || {
+            let mut count = 0usize;
+            worker_writer.drain_with(|path, bytes| {
+                count += 1;
+                if count == 1 {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.recv();
+                }
+                lokalbot_core::library::write_atomic(path, bytes)
+            });
+            count
+        });
+
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!writer.enqueue_bytes(original_bytes));
+        release_tx.send(()).unwrap();
+
+        assert_eq!(handle.join().unwrap(), 2);
+        writer.flush();
+        let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.retention_days, 15);
+    }
+
+    #[test]
+    fn settings_writer_clean_exit_handoff_never_strands_pending_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let writer = SettingsWriter::new(path.clone(), None);
+
+        for day in 1..=25u32 {
+            let next = Settings {
+                retention_days: day,
+                ..Default::default()
+            };
+            if writer.enqueue_bytes(serde_json::to_vec_pretty(&next).unwrap()) {
+                let worker = writer.clone();
+                std::thread::spawn(move || {
+                    worker.drain_with(lokalbot_core::library::write_atomic);
+                });
+            }
+        }
+        writer.flush();
+        let state = writer.state.lock();
+        assert!(!state.running);
+        assert!(state.pending.is_none());
+        drop(state);
+
+        let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.retention_days, 25);
     }
 }

@@ -159,12 +159,19 @@ impl DigestScheduler {
             return;
         }
         let shared = self.shared.clone();
+        let err_shared = self.shared.clone();
         let running = self.running.clone();
-        std::thread::spawn(move || {
-            if let Err(err) = generate(&shared, &running, day, false) {
-                shared.error(format!("The digest could not be written: {err:#}"));
-            }
-        });
+        if let Err(err) = std::thread::Builder::new()
+            .name("lokalbot-digest-run".into())
+            .spawn(move || {
+                if let Err(err) = generate(&shared, &running, day, false) {
+                    shared.error(format!("The digest could not be written: {err:#}"));
+                }
+            })
+        {
+            log::error!("could not start the digest worker thread: {err}");
+            err_shared.error(format!("The digest could not be written: {err}"));
+        }
     }
 
     pub fn stop(&self) {
