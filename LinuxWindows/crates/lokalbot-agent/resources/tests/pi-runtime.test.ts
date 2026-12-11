@@ -1032,3 +1032,27 @@ test.skipIf(windows)("sensitive workspace symlinks keep their requested name on 
     ]);
   });
 });
+
+test.skipIf(windows)("sensitive links to outside files keep their requested name, links into the library keep the library path", async () => {
+  await withExtensionFixture(async ({ root, workspace, library, call, approvals }) => {
+    const outside = join(root, "outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "plain.txt"), "data");
+    await writeFile(join(library, "notes.txt"), "private");
+    await symlink(join(outside, "plain.txt"), join(workspace, "credentials.json"));
+    await symlink(join(library, "notes.txt"), join(workspace, "secrets.yaml"));
+    for (const name of ["credentials.json", "secrets.yaml"]) {
+      await call("read", { path: name }, workspace);
+      await call("write", { path: name, content: "x" }, workspace);
+      await call("edit", { path: name, edits: [{ oldText: "a", newText: "b" }] }, workspace);
+    }
+    expect(approvals.map((approval) => approval.path)).toEqual([
+      join(workspace, "credentials.json"),
+      join(workspace, "credentials.json"),
+      join(workspace, "credentials.json"),
+      join(library, "notes.txt"),
+      join(library, "notes.txt"),
+      join(library, "notes.txt"),
+    ]);
+  });
+});

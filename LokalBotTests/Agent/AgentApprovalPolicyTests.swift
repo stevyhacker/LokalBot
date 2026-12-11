@@ -543,4 +543,49 @@ final class AgentApprovalPolicyTests: XCTestCase {
                 "\(tool) \(traversed)")
         }
     }
+
+    func testSensitiveNameLinkedToAnOrdinaryFileOutsideTheWorkspaceStillAsks() throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("agent-policy-sensitive-outside-\(UUID().uuidString)", isDirectory: true)
+        let root = parent.appendingPathComponent("workspace", isDirectory: true)
+        let outside = parent.appendingPathComponent("outside", isDirectory: true)
+        let protected = parent.appendingPathComponent("protected", isDirectory: true)
+        for folder in [root, outside, protected] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let plain = outside.appendingPathComponent("plain.txt")
+        try Data("ok".utf8).write(to: plain)
+        let link = root.appendingPathComponent("credentials.json")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: plain)
+        defer { try? FileManager.default.removeItem(at: parent) }
+
+        let approveReads = AgentApprovalPolicy(mode: .approveReads, protectedWriteRoots: [protected])
+        XCTAssertEqual(
+            approveReads.verdict(tool: "read", path: plain.path, requestWorkspace: root.path, selectedWorkspace: root),
+            .allow)
+        XCTAssertEqual(
+            approveReads.verdict(tool: "read", path: link.path, requestWorkspace: root.path, selectedWorkspace: root),
+            .ask)
+
+        var approveReadsAndEdits = AgentApprovalPolicy(mode: .approveReadsAndEdits, protectedWriteRoots: [protected])
+        approveReadsAndEdits.approveWorkspaceFileChangesForAutomation()
+        for tool in ["read", "write", "edit"] {
+            XCTAssertEqual(
+                approveReadsAndEdits.verdict(
+                    tool: tool,
+                    path: link.path,
+                    requestWorkspace: root.path,
+                    selectedWorkspace: root),
+                .ask,
+                tool)
+            XCTAssertFalse(
+                AgentApprovalPolicy.canPersistApproval(
+                    tool: tool,
+                    path: link.path,
+                    requestWorkspace: root.path,
+                    selectedWorkspace: root,
+                    protectedWriteRoots: [protected]),
+                tool)
+        }
+    }
 }

@@ -30,6 +30,7 @@ final class SettingsStore: ObservableObject {
     }
 
     func flush() {
+        guard persistTask != nil else { return }
         persistTask?.cancel()
         persistTask = nil
         current.save()

@@ -1299,6 +1299,53 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn sensitive_name_linked_to_an_ordinary_file_outside_the_workspace_still_asks() {
+        let f = fixture();
+        let ws = s(&f.workspace);
+        let plain = f.outside.join("plain.txt");
+        std::fs::write(&plain, "ok").unwrap();
+        let link = f.workspace.join("credentials.json");
+        std::os::unix::fs::symlink(&plain, &link).unwrap();
+        let plain = s(&plain);
+        let link = s(&link);
+
+        let approve_reads =
+            ApprovalPolicy::new(ApprovalMode::ApproveReads, vec![f.protected.clone()]);
+        assert_eq!(
+            approve_reads.verdict("read", Some(&plain), None, Some(&ws), &f.workspace),
+            Verdict::Allow
+        );
+        assert_eq!(
+            approve_reads.verdict("read", Some(&link), None, Some(&ws), &f.workspace),
+            Verdict::Ask
+        );
+
+        let mut approve_reads_and_edits = ApprovalPolicy::new(
+            ApprovalMode::ApproveReadsAndEdits,
+            vec![f.protected.clone()],
+        );
+        approve_reads_and_edits.approve_workspace_file_changes_for_automation();
+        for tool in ["read", "write", "edit"] {
+            assert_eq!(
+                approve_reads_and_edits.verdict(tool, Some(&link), None, Some(&ws), &f.workspace),
+                Verdict::Ask,
+                "{tool}"
+            );
+            assert!(
+                !ApprovalPolicy::can_persist_approval(
+                    tool,
+                    Some(&link),
+                    Some(&ws),
+                    &f.workspace,
+                    std::slice::from_ref(&f.protected),
+                ),
+                "{tool}"
+            );
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_paths_compare_without_case() {

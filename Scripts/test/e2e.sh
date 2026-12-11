@@ -5,7 +5,14 @@ APP="${LOKALBOT_APP:-/Applications/LokalBot.app}"
 BIN="$APP/Contents/MacOS/LokalBot"
 [ -x "$BIN" ] || BIN="$APP/Contents/MacOS/LokalBot Dev"
 [ -x "$BIN" ] || { echo "no binary at $APP — run Scripts/build/install-app.sh first"; exit 2; }
-if ! grep -aq -- '--shot-test' "$BIN"; then
+has_test_hooks() {
+  local file
+  for file in "$BIN" "$BIN.debug.dylib"; do
+    [[ -f "$file" ]] && grep -aq -- "$1" "$file" && return 0
+  done
+  return 1
+}
+if ! has_test_hooks '--shot-test'; then
   echo "$BIN was built without LOKALBOT_TEST_HOOKS; set LOKALBOT_APP to a Debug build" >&2
   exit 2
 fi

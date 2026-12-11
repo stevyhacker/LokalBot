@@ -454,7 +454,6 @@ function approvalPath(
   if (
     isSensitiveWorkspacePath(requested, resolve(cwd))
     && !isSensitiveWorkspacePath(canonical, workspaceRoot)
-    && isInside(canonical, workspaceRoot)
     && !protectedRoots.some((root) => isInside(canonical, root))
   ) {
     return requested;
