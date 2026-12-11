@@ -283,7 +283,8 @@ impl SettingsPage {
             MAX_START_CONFIRMATION_SECONDS, MIN_START_CONFIRMATION_SECONDS,
             normalize_start_confirmation_seconds,
         };
-        let confirmation = normalize_start_confirmation_seconds(settings.start_confirmation_seconds);
+        let confirmation =
+            normalize_start_confirmation_seconds(settings.start_confirmation_seconds);
         let confirmation_data = data_entity.clone();
         let debounce = settings.stop_debounce_seconds.round().clamp(5., 120.);
         let debounce_data = data_entity.clone();

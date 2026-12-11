@@ -11,7 +11,7 @@ Recording captures a meeting as two tracks, the user's microphone and the call's
 
 ### Audio-based starts use a configurable confirmation window
 
-The 12-second default filters out short sounds from apps that carry calls and notifications. Desktop users can adjust it from 3 to 30 seconds. The setting is independent of audio source binding, stop timing, and the in-call controls used to verify known browser meetings.
+The 12-second default filters out short sounds from apps that carry calls and notifications. Desktop users can adjust it from 3 to 30 seconds. A shorter window can start more recordings, so a change that lowers it through app control requires approval. The setting is independent of audio source binding, stop timing, and the in-call controls used to verify known browser meetings.
 
 Where: `LokalBot/Services/Recording/MeetingDetector.swift` and `LinuxWindows/crates/lokalbot-platform/src/meeting/mod.rs`.
 

@@ -107,6 +107,9 @@ extension SettingSpec {
             return true
         case "autoRecordMode":
             return choiceRank(new) < choiceRank(old)
+        case "startConfirmationSeconds":
+            guard let before = old?.intValue, let after = new.intValue else { return true }
+            return after < before
         case "screenContextCaptureMode":
             return choiceRank(new) > choiceRank(old)
         case "openRouterDataPolicy":

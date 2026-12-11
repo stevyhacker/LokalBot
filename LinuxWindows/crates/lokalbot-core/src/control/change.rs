@@ -175,6 +175,12 @@ impl SettingSpec {
             "requireCalendarForBrowser" => return *new == json!(false),
             "retentionDays" | "keepOCRTextForever" => return true,
             "autoRecordMode" => return self.choice_rank(Some(new)) < self.choice_rank(old),
+            "startConfirmationSeconds" => {
+                return match (old.and_then(Value::as_i64), new.as_i64()) {
+                    (Some(before), Some(after)) => after < before,
+                    _ => true,
+                };
+            }
             "screenContextCaptureMode" => {
                 return self.choice_rank(Some(new)) > self.choice_rank(old);
             }
@@ -944,6 +950,14 @@ mod tests {
             class("dailyMemoryExportFolder", json!("/x"), json!("")),
             Narrowing
         );
+        assert_eq!(
+            class("startConfirmationSeconds", json!(12), json!(4)),
+            Widening
+        );
+        assert_eq!(
+            class("startConfirmationSeconds", json!(4), json!(12)),
+            Narrowing
+        );
         assert_eq!(class("retentionDays", json!(14), json!(7)), Widening);
         assert_eq!(class("retentionDays", json!(14), json!(30)), Widening);
         assert_eq!(
@@ -1034,6 +1048,7 @@ mod tests {
                 ("retentionDays" | "keepOCRTextForever", _) => continue,
                 ("requireCalendarForBrowser", _) => json!(true),
                 ("autoRecordMode", _) => json!("Never auto-record"),
+                ("startConfirmationSeconds", _) => json!(30),
                 ("screenContextCaptureMode", _) => json!("Activity only"),
                 ("openRouterDataPolicy", _) => json!("privateOnly"),
                 ("modelDownloadSource", _) => json!("huggingFace"),

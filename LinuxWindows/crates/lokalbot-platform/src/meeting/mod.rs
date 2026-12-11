@@ -1664,8 +1664,10 @@ mod tests {
         let teams = evidence(&[stream(9, "ms-teams.exe")]);
 
         let events = run(&mut detector.core, start, 0, 20, &teams);
-        assert!(matches!(events.as_slice(), [(4, DetectorEvent::Started(meeting))]
-            if meeting.app_name == "Teams"));
+        assert!(
+            matches!(events.as_slice(), [(4, DetectorEvent::Started(meeting))]
+            if meeting.app_name == "Teams")
+        );
     }
 
     #[test]

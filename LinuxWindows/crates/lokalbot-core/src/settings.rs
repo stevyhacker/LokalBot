@@ -11,7 +11,10 @@ pub const MIN_START_CONFIRMATION_SECONDS: i64 = 3;
 pub const MAX_START_CONFIRMATION_SECONDS: i64 = 30;
 
 pub fn normalize_start_confirmation_seconds(seconds: i64) -> i64 {
-    seconds.clamp(MIN_START_CONFIRMATION_SECONDS, MAX_START_CONFIRMATION_SECONDS)
+    seconds.clamp(
+        MIN_START_CONFIRMATION_SECONDS,
+        MAX_START_CONFIRMATION_SECONDS,
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

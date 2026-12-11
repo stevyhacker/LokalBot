@@ -160,6 +160,8 @@ struct SettingSpec: Equatable {
 }
 
 enum SettingRegistry {
+    static let startConfirmationSecondsRange = 3...30
+
     static let internalKeys: Set<String> = [
         "meetingSettingsVersion",
         "cotypingSettingsVersion",
@@ -307,7 +309,7 @@ enum SettingRegistry {
               aliases: "native app bundle custom corporate eXpress",
               summary: "Additional native call apps as a JSON list of objects with an identifier and optional display name. Choose or remove apps in Settings → Meetings; this list is read-only from the terminal."),
         entry("startConfirmationSeconds", .recording, "Audio confirmation before starting",
-              .integer(AppSettings.startConfirmationSecondsRange), .consent,
+              .integer(startConfirmationSecondsRange), .consent,
               aliases: "start delay detection seconds audio",
               summary: "Seconds of audio activity required before starting when a call needs audio confirmation."),
         entry("stopDebounceSeconds", .recording, "Wait before stopping", .number(5...120),
