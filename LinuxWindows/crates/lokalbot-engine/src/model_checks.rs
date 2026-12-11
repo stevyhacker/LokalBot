@@ -24,17 +24,13 @@ fn spoken_samples() -> Vec<f32> {
         .collect()
 }
 
-fn local_runtime_identity(settings: &Settings) -> String {
-    if lokalbot_ai::runtime::inferd::unified_enabled_with_setting(
-        settings.unified_inference_enabled,
-    ) {
-        "unified".into()
-    } else {
-        "legacy".into()
-    }
-}
-
-pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> Vec<String> {
+fn identity_with_runtime(
+    role: ModelRole,
+    settings: &Settings,
+    api_key: &str,
+    unified_runtime: bool,
+) -> Vec<String> {
+    let local_runtime = if unified_runtime { "unified" } else { "legacy" };
     let entry_identity = |id: &str| match lokalbot_ai::catalog::entry(id) {
         Some(entry) => format!("{id}\n{}\n{}\n{}", entry.file, entry.url(), entry.sha256),
         None => id.to_string(),
@@ -61,7 +57,7 @@ pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> V
                     vec![
                         backend,
                         entry_identity(&settings.built_in_model_id),
-                        local_runtime_identity(settings),
+                        local_runtime.into(),
                     ]
                 }
                 SummarizerBackend::Ollama => vec![
@@ -103,9 +99,16 @@ pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> V
         }
         ModelRole::Autocomplete => vec![
             entry_identity(&settings.cotyping_built_in_model_id),
-            local_runtime_identity(settings),
+            local_runtime.into(),
         ],
     }
+}
+
+pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> Vec<String> {
+    let unified_runtime = lokalbot_ai::runtime::inferd::unified_enabled_with_setting(
+        settings.unified_inference_enabled,
+    );
+    identity_with_runtime(role, settings, api_key, unified_runtime)
 }
 
 fn connection_identity(settings: &Settings, backend: SummarizerBackend) -> Vec<String> {
@@ -423,17 +426,33 @@ mod tests {
             unified_inference_enabled: true,
             ..Default::default()
         };
+        let check = |role, settings: &Settings, legacy_env, unified_env| {
+            let active = lokalbot_ai::runtime::inferd::unified_enabled_from_values_with_setting(
+                legacy_env,
+                unified_env,
+                settings.unified_inference_enabled,
+            );
+            identity_with_runtime(role, settings, "", active)
+        };
         assert_ne!(
-            identity(ModelRole::Think, &legacy, ""),
-            identity(ModelRole::Think, &unified, "")
+            check(ModelRole::Think, &legacy, None, None),
+            check(ModelRole::Think, &unified, None, None)
         );
         assert_ne!(
-            identity(ModelRole::Autocomplete, &legacy, ""),
-            identity(ModelRole::Autocomplete, &unified, "")
+            check(ModelRole::Autocomplete, &legacy, None, None),
+            check(ModelRole::Autocomplete, &unified, None, None)
         );
         assert_eq!(
-            identity(ModelRole::Transcribe, &legacy, ""),
-            identity(ModelRole::Transcribe, &unified, "")
+            check(ModelRole::Transcribe, &legacy, None, None),
+            check(ModelRole::Transcribe, &unified, None, None)
+        );
+        assert_eq!(
+            check(ModelRole::Think, &legacy, Some("1"), None),
+            check(ModelRole::Think, &unified, Some("1"), None)
+        );
+        assert_eq!(
+            check(ModelRole::Think, &legacy, None, Some("1")),
+            check(ModelRole::Think, &unified, None, Some("1"))
         );
     }
 

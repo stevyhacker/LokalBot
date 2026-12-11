@@ -373,16 +373,24 @@ final class ModelSettingsTests: XCTestCase {
         unified.unifiedInferenceEnabled = true
 
         XCTAssertNotEqual(
-            ModelCheckIdentity(role: .think, settings: legacy),
-            ModelCheckIdentity(role: .think, settings: unified)
+            ModelCheckIdentity(role: .think, settings: legacy, environment: [:]),
+            ModelCheckIdentity(role: .think, settings: unified, environment: [:])
         )
         XCTAssertNotEqual(
-            ModelCheckIdentity(role: .autocomplete, settings: legacy),
-            ModelCheckIdentity(role: .autocomplete, settings: unified)
+            ModelCheckIdentity(role: .autocomplete, settings: legacy, environment: [:]),
+            ModelCheckIdentity(role: .autocomplete, settings: unified, environment: [:])
         )
         XCTAssertEqual(
-            ModelCheckIdentity(role: .transcribe, settings: legacy),
-            ModelCheckIdentity(role: .transcribe, settings: unified)
+            ModelCheckIdentity(role: .transcribe, settings: legacy, environment: [:]),
+            ModelCheckIdentity(role: .transcribe, settings: unified, environment: [:])
+        )
+        XCTAssertEqual(
+            ModelCheckIdentity(role: .think, settings: legacy, environment: ["LOKALBOT_INFER_LEGACY": "1"]),
+            ModelCheckIdentity(role: .think, settings: unified, environment: ["LOKALBOT_INFER_LEGACY": "1"])
+        )
+        XCTAssertEqual(
+            ModelCheckIdentity(role: .think, settings: legacy, environment: ["LOKALBOT_INFER_UNIFIED": "1"]),
+            ModelCheckIdentity(role: .think, settings: unified, environment: ["LOKALBOT_INFER_UNIFIED": "1"])
         )
     }
 

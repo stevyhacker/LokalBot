@@ -4,12 +4,20 @@ import CryptoKit
 struct ModelCheckIdentity: Equatable {
     let parts: [String]
 
-    init(role: ModelRole, settings: AppSettings, apiKey: String = "") {
+    init(
+        role: ModelRole,
+        settings: AppSettings,
+        apiKey: String = "",
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
         func entryIdentity(_ id: String) -> String {
             guard let entry = ModelCatalog.entry(id: id, custom: settings.customBuiltInModels) else { return id }
             return [id, entry.fileName, entry.url, entry.expectedSHA256 ?? ""].joined(separator: "\n")
         }
-        let localRuntime = UnifiedInferMode.isUnifiedEnabled(settingEnabled: settings.unifiedInferenceEnabled)
+        let localRuntime = UnifiedInferMode.isUnifiedEnabled(
+            environment: environment,
+            settingEnabled: settings.unifiedInferenceEnabled
+        )
             ? "unified"
             : "legacy"
         switch role {
