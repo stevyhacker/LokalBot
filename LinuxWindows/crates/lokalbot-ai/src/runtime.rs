@@ -1610,7 +1610,21 @@ struct Running {
 enum Phase {
     Stopped,
     Starting,
+    Stopping,
     Running(Box<Running>),
+}
+
+struct StoppingGuard<'a>(&'a ServerInner);
+
+impl Drop for StoppingGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock();
+        if matches!(state.phase, Phase::Stopping) {
+            state.phase = Phase::Stopped;
+        }
+        drop(state);
+        self.0.changed.notify_all();
+    }
 }
 
 struct ServerState {
@@ -1815,21 +1829,20 @@ impl LlamaServer {
     }
 
     pub fn stop_if_idle(&self) -> bool {
-        let mut state = self.inner.state.lock();
-        if state.leases > 0 {
-            return false;
-        }
-        let phase = std::mem::replace(&mut state.phase, Phase::Stopped);
-        state.idle_since = None;
-        drop(state);
-        let stopped = if let Phase::Running(running) = phase {
-            self.inner.stop_running(*running);
-            true
-        } else {
-            false
+        let running = {
+            let mut state = self.inner.state.lock();
+            if state.leases > 0 || !matches!(state.phase, Phase::Running(_)) {
+                return false;
+            }
+            state.idle_since = None;
+            match std::mem::replace(&mut state.phase, Phase::Stopping) {
+                Phase::Running(running) => running,
+                _ => unreachable!(),
+            }
         };
-        self.inner.changed.notify_all();
-        stopped
+        let _guard = StoppingGuard(&self.inner);
+        self.inner.stop_running(*running);
+        true
     }
 
     pub fn status(&self) -> ServerStatus {
@@ -1892,10 +1905,13 @@ impl ServerInner {
                 Phase::Running(running)
                     if running.model_path == model_path
                         && running.projector_path.as_deref() == projector_path
-                        && self.installer.accepts_backend(running.backend)
-                        && running.unified
-                            == self
-                                .expects_unified_for_backend(running.backend, projector_path) =>
+                        && (task_open
+                            || (self.installer.accepts_backend(running.backend)
+                                && running.unified
+                                    == self.expects_unified_for_backend(
+                                        running.backend,
+                                        projector_path,
+                                    ))) =>
                 {
                     let alive = match running.child.as_mut() {
                         Some(child) => matches!(child.try_wait(), Ok(None)),
@@ -1903,7 +1919,7 @@ impl ServerInner {
                     };
                     if alive { Next::Lease } else { Next::Forget }
                 }
-                Phase::Starting => Next::Wait,
+                Phase::Starting | Phase::Stopping => Next::Wait,
                 Phase::Running(running) if task_open => Next::Held(running.model_id.clone()),
                 Phase::Running(_) if busy => Next::Wait,
                 _ => Next::Start,
@@ -2471,34 +2487,36 @@ impl ServerInner {
     }
 
     fn reap_if_idle(&self) {
-        let mut state = self.state.lock();
-        let should_stop = state.leases == 0
-            && match &state.phase {
-                Phase::Running(running) => {
-                    let timed_out = state
-                        .idle_since
-                        .is_some_and(|since| since.elapsed() >= self.role.idle_timeout());
-                    let mode_changed = running.unified
-                        != self.expects_unified_for_backend(
-                            running.backend,
-                            running.projector_path.as_deref(),
-                        )
-                        || !self.installer.accepts_backend(running.backend);
-                    timed_out || mode_changed
-                }
-                _ => false,
-            };
-        if !should_stop {
-            return;
-        }
-        let phase = std::mem::replace(&mut state.phase, Phase::Stopped);
-        state.idle_since = None;
-        drop(state);
-        if let Phase::Running(running) = phase {
-            log::info!("llama-server {} idle; unloading", self.role.label());
-            self.stop_running(*running);
-        }
-        self.changed.notify_all();
+        let running = {
+            let mut state = self.state.lock();
+            let should_stop = state.leases == 0
+                && match &state.phase {
+                    Phase::Running(running) => {
+                        let timed_out = state
+                            .idle_since
+                            .is_some_and(|since| since.elapsed() >= self.role.idle_timeout());
+                        let mode_changed = running.unified
+                            != self.expects_unified_for_backend(
+                                running.backend,
+                                running.projector_path.as_deref(),
+                            )
+                            || !self.installer.accepts_backend(running.backend);
+                        timed_out || mode_changed
+                    }
+                    _ => false,
+                };
+            if !should_stop {
+                return;
+            }
+            state.idle_since = None;
+            match std::mem::replace(&mut state.phase, Phase::Stopping) {
+                Phase::Running(running) => running,
+                _ => return,
+            }
+        };
+        let _guard = StoppingGuard(self);
+        log::info!("llama-server {} idle; unloading", self.role.label());
+        self.stop_running(*running);
     }
 }
 
@@ -2673,7 +2691,9 @@ impl RuntimeManager {
             .installer
             .unified_enabled
             .swap(enabled, Ordering::AcqRel);
-        if previous != enabled {
+        if inferd::unified_enabled_with_setting(previous)
+            != inferd::unified_enabled_with_setting(enabled)
+        {
             for role in [Role::Main, Role::Embedder, Role::Autocomplete] {
                 self.server(role).stop_if_idle();
             }
@@ -4771,5 +4791,67 @@ mod tests {
             manager.server(Role::QwenAsr).status().running,
             "speech server stays on llama-server"
         );
+    }
+
+    #[test]
+    fn stop_if_idle_preserves_starting_phase() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        manager.server(Role::Main).inner.state.lock().phase = Phase::Starting;
+
+        assert!(!manager.server(Role::Main).stop_if_idle());
+        assert!(matches!(
+            manager.server(Role::Main).inner.state.lock().phase,
+            Phase::Starting
+        ));
+    }
+
+    #[test]
+    fn agent_held_model_reuses_same_model_after_unified_toggle_and_still_refuses_other_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        let cpu_folder = fixture_record(&manager.shared.installer, LlamaBackend::Cpu, None);
+        let lib_name = if cfg!(target_os = "macos") {
+            "libllama.dylib"
+        } else if cfg!(windows) {
+            "llama.dll"
+        } else {
+            "libllama.so"
+        };
+        std::fs::write(cpu_folder.join(lib_name), b"").unwrap();
+        let inferd_dir = manager.paths().runtimes_dir().join("lokalbot-inferd");
+        std::fs::create_dir_all(&inferd_dir).unwrap();
+        let inferd_name = if cfg!(windows) {
+            "lokalbot-inferd.exe"
+        } else {
+            "lokalbot-inferd"
+        };
+        std::fs::write(inferd_dir.join(inferd_name), b"").unwrap();
+
+        let loaded = catalog::entry("qwen3.5-4b").unwrap();
+        let other = catalog::entry("qwen3.5-0.8b").unwrap();
+        let server = running_server(&manager, loaded);
+        let loaded_path = catalog::model_path(manager.paths(), loaded);
+        let other_path = catalog::model_path(manager.paths(), other);
+
+        let task = server
+            .lease_path(loaded.id, &loaded_path, None, true)
+            .unwrap();
+        manager.set_unified_inference_enabled(true);
+        assert!(server.expects_unified_for_backend(LlamaBackend::Cpu, None));
+
+        let shared = server
+            .lease_path(loaded.id, &loaded_path, None, false)
+            .expect("same-model request should reuse Agent-held server");
+        drop(shared);
+
+        let Err(refused) = server.lease_path(other.id, &other_path, None, false) else {
+            panic!("different model must still be refused while Agent holds Main");
+        };
+        assert!(refused.to_string().contains(loaded.display_name));
+
+        drop(task);
+        server.reap_if_idle();
+        assert!(matches!(server.state.lock().phase, Phase::Stopped));
     }
 }

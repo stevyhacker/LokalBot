@@ -34,6 +34,8 @@
   "About {0} to download": "Giới thiệu về {0} để tải xuống",
   "Accessible text + pixels": "Văn bản + pixel có thể truy cập được",
   "Accessible text only": "Chỉ có thể truy cập văn bản",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Runtime đang dùng: llama-server cũ (sẽ chuyển sang lokalbot-inferd hợp nhất sau khi các yêu cầu đang chạy hoàn tất).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Runtime đang dùng: lokalbot-inferd hợp nhất (sẽ chuyển sang llama-server cũ sau khi các yêu cầu đang chạy hoàn tất).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Thêm URL máy chủ cho tự động hoàn thành trong “Nơi tự động hoàn thành chạy”.",
   "Add a space after accepting a word": "Thêm dấu cách sau khi chấp nhận một từ",
   "Add one rule at a time.": "Thêm một quy tắc tại một thời điểm.",

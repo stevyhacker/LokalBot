@@ -34,6 +34,8 @@
   "About {0} to download": "డౌన్‌లోడ్ చేయడానికి {0} గురించి",
   "Accessible text + pixels": "యాక్సెస్ చేయగల టెక్స్ట్ + పిక్సెల్‌లు",
   "Accessible text only": "యాక్సెస్ చేయగల టెక్స్ట్ మాత్రమే",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "సక్రియ రన్‌టైమ్: పాత llama-server (సక్రియ అభ్యర్థనలు పూర్తయిన తర్వాత ఏకీకృత lokalbot-inferd కి మారుతుంది).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "సక్రియ రన్‌టైమ్: ఏకీకృత lokalbot-inferd (సక్రియ అభ్యర్థనలు పూర్తయిన తర్వాత పాత llama-server కి మారుతుంది).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "“స్వయంపూర్తి ఎక్కడ నడుస్తుంది” కింద స్వయంపూర్తి కోసం సర్వర్ URL జోడించండి.",
   "Add a space after accepting a word": "పదాన్ని ఆమోదించాక స్పేస్ జోడించండి",
   "Add one rule at a time.": "ఒక సమయంలో ఒక నియమాన్ని జోడించండి.",

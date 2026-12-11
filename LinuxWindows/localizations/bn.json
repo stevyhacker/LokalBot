@@ -34,6 +34,8 @@
   "About {0} to download": "ডাউনলোড করার জন্য {0} সম্পর্কে",
   "Accessible text + pixels": "অ্যাক্সেসযোগ্য পাঠ্য + পিক্সেল",
   "Accessible text only": "শুধুমাত্র অ্যাক্সেসযোগ্য পাঠ্য",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "সক্রিয় রানটাইম: লিগ্যাসি llama-server (চলমান অনুরোধ শেষ হলে একীভূত lokalbot-inferd-এ পরিবর্তিত হবে)।",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "সক্রিয় রানটাইম: একীভূত lokalbot-inferd (চলমান অনুরোধ শেষ হলে লিগ্যাসি llama-server-এ পরিবর্তিত হবে)।",
   "Add a server URL for autocomplete under Where autocomplete runs.": "“স্বয়ংসম্পূর্ণ কোথায় চলে”-তে স্বয়ংসম্পূর্ণের জন্য একটি সার্ভার URL যোগ করুন।",
   "Add a space after accepting a word": "শব্দ গ্রহণের পরে একটি স্পেস যোগ করুন",
   "Add one rule at a time.": "একবারে একটি নিয়ম যোগ করুন।",

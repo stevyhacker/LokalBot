@@ -365,6 +365,27 @@ final class ModelSettingsTests: XCTestCase {
         XCTAssertNotEqual(first, ModelCheckIdentity(role: .think, settings: settings, apiKey: "synthetic-first-key"))
     }
 
+    func testUnifiedInferenceToggleInvalidatesLocalThinkAndAutocompleteCheckIdentity() {
+        var legacy = AppSettings()
+        legacy.summarizerBackend = .builtIn
+        legacy.unifiedInferenceEnabled = false
+        var unified = legacy
+        unified.unifiedInferenceEnabled = true
+
+        XCTAssertNotEqual(
+            ModelCheckIdentity(role: .think, settings: legacy),
+            ModelCheckIdentity(role: .think, settings: unified)
+        )
+        XCTAssertNotEqual(
+            ModelCheckIdentity(role: .autocomplete, settings: legacy),
+            ModelCheckIdentity(role: .autocomplete, settings: unified)
+        )
+        XCTAssertEqual(
+            ModelCheckIdentity(role: .transcribe, settings: legacy),
+            ModelCheckIdentity(role: .transcribe, settings: unified)
+        )
+    }
+
     func testDefaultModelUpgradeOfferTargetsOnlyLegacyDefaultsAndRespectsDismissal() throws {
         let fresh = AppSettings()
         XCTAssertNil(DefaultModelUpgradeOffer.current(settings: fresh, availability: .init()))

@@ -34,6 +34,8 @@
   "About {0} to download": "Tentang {0} untuk diunduh",
   "Accessible text + pixels": "Teks + piksel yang dapat diakses",
   "Accessible text only": "Hanya teks yang dapat diakses",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Runtime aktif: llama-server lama (beralih ke lokalbot-inferd terpadu setelah permintaan aktif selesai).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Runtime aktif: lokalbot-inferd terpadu (beralih ke llama-server lama setelah permintaan aktif selesai).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Tambahkan URL server untuk pelengkapan otomatis di bagian Tempat pelengkapan otomatis berjalan.",
   "Add a space after accepting a word": "Tambahkan spasi setelah menerima kata",
   "Add one rule at a time.": "Tambahkan aturan satu per satu.",

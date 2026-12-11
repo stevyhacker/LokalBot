@@ -24,6 +24,16 @@ fn spoken_samples() -> Vec<f32> {
         .collect()
 }
 
+fn local_runtime_identity(settings: &Settings) -> String {
+    if lokalbot_ai::runtime::inferd::unified_enabled_with_setting(
+        settings.unified_inference_enabled,
+    ) {
+        "unified".into()
+    } else {
+        "legacy".into()
+    }
+}
+
 pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> Vec<String> {
     let entry_identity = |id: &str| match lokalbot_ai::catalog::entry(id) {
         Some(entry) => format!("{id}\n{}\n{}\n{}", entry.file, entry.url(), entry.sha256),
@@ -48,7 +58,11 @@ pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> V
             let backend = format!("{:?}", settings.summarizer_backend);
             match settings.summarizer_backend {
                 SummarizerBackend::BuiltIn => {
-                    vec![backend, entry_identity(&settings.built_in_model_id)]
+                    vec![
+                        backend,
+                        entry_identity(&settings.built_in_model_id),
+                        local_runtime_identity(settings),
+                    ]
                 }
                 SummarizerBackend::Ollama => vec![
                     backend,
@@ -87,7 +101,10 @@ pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> V
                 }
             }
         }
-        ModelRole::Autocomplete => vec![entry_identity(&settings.cotyping_built_in_model_id)],
+        ModelRole::Autocomplete => vec![
+            entry_identity(&settings.cotyping_built_in_model_id),
+            local_runtime_identity(settings),
+        ],
     }
 }
 
@@ -396,6 +413,27 @@ mod tests {
         assert_eq!(
             identity(ModelRole::Autocomplete, &settings, ""),
             identity(ModelRole::Autocomplete, &changed, "")
+        );
+    }
+
+    #[test]
+    fn toggling_unified_inference_invalidates_local_think_and_autocomplete_checks() {
+        let legacy = Settings::default();
+        let unified = Settings {
+            unified_inference_enabled: true,
+            ..Default::default()
+        };
+        assert_ne!(
+            identity(ModelRole::Think, &legacy, ""),
+            identity(ModelRole::Think, &unified, "")
+        );
+        assert_ne!(
+            identity(ModelRole::Autocomplete, &legacy, ""),
+            identity(ModelRole::Autocomplete, &unified, "")
+        );
+        assert_eq!(
+            identity(ModelRole::Transcribe, &legacy, ""),
+            identity(ModelRole::Transcribe, &unified, "")
         );
     }
 

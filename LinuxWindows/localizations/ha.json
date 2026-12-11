@@ -34,6 +34,8 @@
   "About {0} to download": "Game da {0} don saukewa",
   "Accessible text + pixels": "Rubutun da za a iya samun dama + pixels",
   "Accessible text only": "Rubutun da za a iya samu kawai",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Injin da ke aiki: tsohon llama-server (zai koma haɗaɗɗen lokalbot-inferd da zarar buƙatun da ke aiki sun ƙare).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Injin da ke aiki: haɗaɗɗen lokalbot-inferd (zai koma tsohon llama-server da zarar buƙatun da ke aiki sun ƙare).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Ƙara URL ɗin sabar don kammalawa kai tsaye a ƙarƙashin Inda kammalawa kai tsaye ke gudana.",
   "Add a space after accepting a word": "Ƙara sarari bayan karɓar kalma",
   "Add one rule at a time.": "Ƙara doka ɗaya lokaci guda.",
