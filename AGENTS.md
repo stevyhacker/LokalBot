@@ -1,6 +1,6 @@
 # LokalBot
 
-LokalBot is a private work-memory app for macOS, with a Windows and Linux app (`LinuxWindows/`, Rust + GPUI) in alpha and iPhone, iPad and Android companion apps (`Companion/`). Meetings are one input. Preserve local processing defaults, capture exclusions, retention behavior, and separate consent boundaries for meeting-library access, screen memory, remote inference origins, Agent Mode actions, and sharing with phones and tablets. [PRIVACY.md](PRIVACY.md) defines the data and network contract.
+LokalBot is a private work-memory app for macOS, Windows and Linux (`LinuxWindows/`, Rust + GPUI) and iPhone, iPad and Android companion apps (`Companion/`). Preserve local processing defaults, capture exclusions, retention behavior, and separate consent boundaries for meeting-library access, screen memory, remote inference origins, Agent Mode actions, and sharing with phones and tablets. [PRIVACY.md](PRIVACY.md) defines the data and network contract.
 
 ## Working agreements
 
@@ -14,6 +14,7 @@ LokalBot is a private work-memory app for macOS, with a Windows and Linux app (`
 - Code carries no comments. Put a non-obvious decision in its area's ADR under `Docs/decisions/`, file a known shortcut as an issue, and say the rest in code. The Lint workflow's comment ratchet (`Scripts/ci/comment-ratchet.py`) fails when a file gains comments; the `/delete-comment` skill (`.claude/skills/delete-comment/SKILL.md`) removes the ones left. Lint and formatter directives, shebangs and license notices are not comments.
 - When asked to reinstall the installed app, use `Scripts/build/reinstall-preserve-permissions.sh`. Preserve its identity and permissions; do not use a delete-first installation.
 - `project.yml` owns the generated Xcode project. Run `xcodegen generate` after changing project configuration or adding/removing source files. Preserve dependency pins unless the task calls for an update or a verified incompatibility blocks it.
+- When asked to do a new feature/bugfix whatever task, implement it across all platforms, for example don't skip Windows or Linux if you do it for macOS, also keep the companion apps platforms in sync so Android and iOS/iPadOS don't diverge.
 
 ## References by task
 
