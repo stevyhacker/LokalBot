@@ -5,8 +5,6 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import java.io.File
-import java.security.GeneralSecurityException
-import java.security.ProviderException
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -272,7 +270,7 @@ class AppContainer(private val app: Application) {
             openClient(name)
         } catch (e: Throwable) {
             if (e is CancellationException) throw e
-            if (isKeyVaultCorruption(e)) {
+            if (e is DeviceKeyVault.UnreadableKey) {
                 Log.w(TAG, "device key unreadable, resetting pairing: ${e::class.simpleName}: ${e.message}")
                 recoverFromUnreadableKey(name)
             } else {
@@ -391,8 +389,7 @@ class AppContainer(private val app: Application) {
 
     private suspend fun openClientOrRecoverKey(deviceName: String): SyncClient = try {
         openClient(deviceName)
-    } catch (e: Throwable) {
-        if (e is CancellationException || !isKeyVaultCorruption(e)) throw e
+    } catch (e: DeviceKeyVault.UnreadableKey) {
         Log.w(TAG, "resetting unreadable device key before pairing: ${e::class.simpleName}: ${e.message}")
         eraseIdentity()
         openClient(deviceName)
@@ -404,7 +401,7 @@ class AppContainer(private val app: Application) {
             deviceId = preferences.deviceId(),
             deviceName = deviceName,
             platform = "android",
-            staticPrivateKey = keyVault.loadOrCreate { generateStaticKey().privateKey },
+            staticPrivateKey = keyVault.loadIdentity { generateStaticKey().privateKey },
         ),
     )
 
@@ -439,9 +436,6 @@ class AppContainer(private val app: Application) {
     companion object {
         const val SAMPLE_ASSET = "sample-library.json"
         private const val TAG = "LokalBot"
-
-        internal fun isKeyVaultCorruption(error: Throwable): Boolean =
-            error is GeneralSecurityException || error is ProviderException || error is IllegalArgumentException
 
         internal fun eraseDatabaseAndRecordings(databaseFile: File, recordingsDir: File) {
             listOf("", "-wal", "-shm").forEach { File(databaseFile.path + it).delete() }

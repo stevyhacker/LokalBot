@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.nio.file.Files
+import java.security.GeneralSecurityException
 import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 import javax.crypto.spec.SecretKeySpec
@@ -12,7 +13,6 @@ import kotlinx.coroutines.runBlocking
 import me.dotenv.lokalbot.companion.AppContainer
 import me.dotenv.lokalbot.companion.AppPreferences
 import me.dotenv.lokalbot.companion.LibraryMode
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -96,6 +96,32 @@ class UnpairKeyErasureTest {
     }
 
     @Test
+    fun `transient vault failures preserve identity and allow a later retry`() = runBlocking {
+        val dir = Files.createTempDirectory("paired-retry").toFile()
+        try {
+            val file = File(dir, "device-key.bin")
+            val secret = ByteArray(32) { 17 }
+            DeviceKeyVault(file, keyProvider = { testKey() }).store(secret)
+            val before = file.readBytes()
+            for (failure in listOf(ProviderException("busy"), GeneralSecurityException("locked"), IllegalArgumentException())) {
+                val blocked = DeviceKeyVault(file, keyProvider = { throw failure })
+                val result = runCatching { blocked.loadIdentity { error("must not replace") } }
+                assertThat(result.exceptionOrNull()).isSameInstanceAs(failure)
+                assertThat(file.readBytes()).isEqualTo(before)
+            }
+            var calls = 0
+            val vault = DeviceKeyVault(file, keyProvider = {
+                if (++calls == 1) throw ProviderException("busy")
+                testKey()
+            })
+            assertThat(vault.loadIdentity { error("must not replace") }).isEqualTo(secret)
+            assertThat(calls).isEqualTo(2)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `corrupted device key triggers recovery instead of bricking paired mode`() = runBlocking {
         val dir = Files.createTempDirectory("unpair-corrupt").toFile()
         try {
@@ -113,12 +139,12 @@ class UnpairKeyErasureTest {
             tampered[tampered.lastIndex] = (tampered.last().toInt() xor 0xFF).toByte()
             keyFile.writeBytes(tampered)
 
-            val thrown = assertThrows(AEADBadTagException::class.java) {
-                vault.loadOrCreate { ByteArray(32) { 1 } }
-            }
-            assertThat(AppContainer.isKeyVaultCorruption(thrown)).isTrue()
-            assertThat(AppContainer.isKeyVaultCorruption(ProviderException("keystore error"))).isTrue()
-            assertThat(AppContainer.isKeyVaultCorruption(IllegalArgumentException("bad envelope"))).isTrue()
+            val thrown = runCatching { vault.loadIdentity { error("must not replace") } }.exceptionOrNull()
+            assertThat(thrown).isInstanceOf(DeviceKeyVault.UnreadableKey::class.java)
+            assertThat(thrown?.cause).isInstanceOf(AEADBadTagException::class.java)
+            keyFile.writeBytes(byteArrayOf(1, 0))
+            val malformed = runCatching { vault.loadIdentity { error("must not replace") } }.exceptionOrNull()
+            assertThat(malformed).isInstanceOf(DeviceKeyVault.UnreadableKey::class.java)
 
             AppContainer.eraseAfterRevocation(
                 hasHeldRecordings = false,

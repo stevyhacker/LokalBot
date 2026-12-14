@@ -1,18 +1,22 @@
 package me.dotenv.lokalbot.companion.security
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.delay
 
 class DeviceKeyVault(
     private val file: File,
@@ -21,7 +25,30 @@ class DeviceKeyVault(
     private val keyEraser: (() -> Unit)? = null,
     private val keyGenerator: ((Boolean) -> SecretKey)? = null,
 ) {
+    internal class UnreadableKey(cause: Throwable) : Exception("Device key cannot be recovered", cause)
+    private class InvalidEnvelope(message: String) : IllegalArgumentException(message)
+
     private val lock = Any()
+
+    internal suspend fun loadIdentity(generate: () -> ByteArray): ByteArray {
+        var retried = false
+        while (true) {
+            try {
+                return loadOrCreate(generate)
+            } catch (e: Exception) {
+                when (e) {
+                    is InvalidEnvelope, is AEADBadTagException, is KeyPermanentlyInvalidatedException ->
+                        throw UnreadableKey(e)
+                    is ProviderException, is GeneralSecurityException -> {
+                        if (retried) throw e
+                        retried = true
+                        delay(250)
+                    }
+                    else -> throw e
+                }
+            }
+        }
+    }
 
     fun loadOrCreate(generate: () -> ByteArray): ByteArray = synchronized(lock) {
         loadUnlocked()?.let { return it }
@@ -128,9 +155,9 @@ class DeviceKeyVault(
         }
 
         fun unpackEnvelope(bytes: ByteArray): Pair<ByteArray, ByteArray> {
-            require(bytes.size > 2 && bytes[0] == FORMAT) { "Unknown device key format" }
+            if (bytes.size <= 2 || bytes[0] != FORMAT) throw InvalidEnvelope("Unknown device key format")
             val ivLength = bytes[1].toInt() and 0xFF
-            require(ivLength > 0 && 2 + ivLength < bytes.size) { "Corrupt device key envelope" }
+            if (ivLength == 0 || 2 + ivLength >= bytes.size) throw InvalidEnvelope("Corrupt device key envelope")
             return bytes.copyOfRange(2, 2 + ivLength) to bytes.copyOfRange(2 + ivLength, bytes.size)
         }
     }
