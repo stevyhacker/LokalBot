@@ -173,7 +173,7 @@ GUIDES = [
         </ul>
 
         <h2>Install without admin rights</h2>
-        <p>Run <code>winget install LokalBot</code>, or download and run <code>LokalBot-&lt;version&gt;-windows-x86_64-setup.exe</code> from the <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">latest release</a>. Both install for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, without administrator rights, and add a Start menu shortcut, <code>lokalbot-cli</code> on <code>PATH</code>, and an Installed apps entry. Uninstalling keeps your library. Scoop (<code>scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket &amp;&amp; scoop install lokalbot/lokalbot</code>) and a portable zip are also available.</p>
+        <p>Run <code>winget install LokalBot</code>, or download and run <code>LokalBot-&lt;version&gt;-windows-x86_64-setup.exe</code> from the <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">latest release</a>. Both install for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, without administrator rights, and add a Start menu shortcut, an Installed apps entry, and <code>lokalbot-cli</code> on <code>PATH</code> (an optional installer task, on by default). Uninstalling keeps your library. Scoop (<code>scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket</code>, then <code>scoop install lokalbot/lokalbot</code>) and a portable zip are also available.</p>
         <p>The app isn't code-signed yet, so SmartScreen asks before the first launch: choose <strong>More info > Run anyway</strong>. Updates are signed: LokalBot checks for a new version once a day, verifies the download's signature, and installs it only when you choose <strong>Install and Relaunch</strong>, updating the Installed apps entry so <code>winget upgrade LokalBot</code> stays in sync too.</p>
 
         <h2>Models and hardware</h2>
@@ -458,7 +458,7 @@ GUIDES = [
         <h2>Windows (alpha)</h2>
         <ul>
           <li><strong>Operating system:</strong> Windows 10 or 11 on an x64 PC.</li>
-          <li><strong>Install:</strong> run <code>winget install LokalBot</code>, or download <a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-asset="windows">the Windows installer</a> from the latest release and run it. Both install LokalBot for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, with a Start menu shortcut, <code>lokalbot-cli</code> on <code>PATH</code>, and no administrator rights. It isn't code-signed yet, so SmartScreen asks first: choose <strong>More info > Run anyway</strong>. Scoop and a portable zip are also available.</li>
+          <li><strong>Install:</strong> run <code>winget install LokalBot</code>, or download <a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-asset="windows">the Windows installer</a> from the latest release and run it. Both install LokalBot for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, with a Start menu shortcut, <code>lokalbot-cli</code> on <code>PATH</code> (an optional installer task, on by default), and no administrator rights. It isn't code-signed yet, so SmartScreen asks first: choose <strong>More info > Run anyway</strong>. Scoop and a portable zip are also available.</li>
           <li><strong>System audio:</strong> WASAPI process loopback records just the meeting app on build 20348 or later, which includes Windows 11. On older builds, or when the app can't be separated, WASAPI loopback records everything the computer plays.</li>
           <li><strong>Disk:</strong> about 4 GB for the default transcription, summary, and search models, plus your recordings.</li>
           <li><strong>GPU:</strong> optional. The built-in llama.cpp runs on a Vulkan GPU or on the CPU.</li>
@@ -550,8 +550,8 @@ GUIDES = [
         "slug": "granola-otter-alternatives-linux-windows",
         "kind": "question",
         "published": "2026-10-26",
-        "updated": "2026-11-26",
-        "updated_label": "November 26, 2026",
+        "updated": "2026-12-14",
+        "updated_label": "December 14, 2026",
         "title": "Granola for Linux? No App Yet: 5 Bot-Free Alternatives (2026)",
         "description": "Granola has no Linux app and Otter is browser-only. 5 meeting note takers for Linux and Windows, compared on local transcription and free limits.",
         "eyebrow": "Linux and Windows",

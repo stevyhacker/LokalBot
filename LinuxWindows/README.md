@@ -184,11 +184,12 @@ release has none yet, use a CI run's artifacts (`lokalbot-linux-x86_64`, `lokalb
 - **Windows** 10/11 (x64): install with winget (`winget install LokalBot`), or download and run
   `LokalBot-<version>-windows-x86_64-setup.exe`. Both install for your user into
   `%LOCALAPPDATA%\Programs\LokalBot` without administrator rights, add a Start menu shortcut (which also
-  lets notifications show LokalBot's name), an Installed apps entry, and put `lokalbot-cli` on your `PATH`;
-  uninstalling keeps your library. IT administrators can pass `/ALLUSERS /VERYSILENT` to the installer for
-  machine-wide deployment into `%ProgramFiles%\LokalBot`. Also available via
-  [Scoop](https://github.com/stevyhacker/scoop-bucket):
-  `scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket && scoop install lokalbot/lokalbot`,
+  lets notifications show LokalBot's name) and an Installed apps entry, and put `lokalbot-cli` on your
+  `PATH` by default (an optional installer task since v0.13.2; you can also install the CLI from
+  **Settings → Advanced → Agent CLI**). Uninstalling keeps your library. IT administrators can pass
+  `/ALLUSERS /VERYSILENT` to the installer for machine-wide deployment into `%ProgramFiles%\LokalBot`.
+  Also available via [Scoop](https://github.com/stevyhacker/scoop-bucket)
+  (`scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket`, then `scoop install lokalbot/lokalbot`),
   or extract the portable `LokalBot-<version>-windows-x86_64.zip` anywhere and run `lokalbot.exe`. Binaries are
   not code-signed yet, so SmartScreen may ask you to confirm.
 
