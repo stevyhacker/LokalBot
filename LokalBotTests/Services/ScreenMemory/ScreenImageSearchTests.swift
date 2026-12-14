@@ -141,7 +141,7 @@ final class ScreenImageSearchTests: XCTestCase {
             makeLoader: {
                 { path in
                     recorder.record(path)
-                    return Self.picture()
+                    return Self.pictureAtEmbeddingSize()
                 }
             })
         images.isEnabled = { true }
@@ -286,7 +286,7 @@ final class ScreenImageSearchTests: XCTestCase {
             makeLoader: {
                 { path in
                     recorder.record(path)
-                    return path.contains("broken") ? nil : Self.picture()
+                    return path.contains("broken") ? nil : Self.pictureAtEmbeddingSize()
                 }
             })
         images.isEnabled = { true }
@@ -318,9 +318,11 @@ final class ScreenImageSearchTests: XCTestCase {
         return vector
     }
 
-    nonisolated private static func picture() -> CGImage? {
-        let width = 400, height = 300
-        let rgb = Data((0..<(width * height * 3)).map { UInt8($0 % 251) })
+    nonisolated private static func pictureAtEmbeddingSize() -> CGImage? {
+        guard let (height, width) = FileImageSizing.targetSize(
+            height: 300, width: 400, budget: ScreenImageEmbeddings.budget
+        ) else { return nil }
+        let rgb = Data(repeating: 127, count: width * height * 3)
         guard let provider = CGDataProvider(data: rgb as CFData) else { return nil }
         return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: width * 3,
                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
