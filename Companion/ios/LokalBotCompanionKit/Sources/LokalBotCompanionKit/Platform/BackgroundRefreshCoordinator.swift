@@ -39,13 +39,7 @@ public struct BackgroundRefreshCoordinator: Sendable {
     public func run() async -> Outcome {
         guard !Task.isCancelled else { return .expired }
         let store = storeProvider()
-        let status = try? await store.status()
-        guard !Task.isCancelled else { return .expired }
-        guard status?.paired == true else {
-            cancelScheduled()
-            return .skippedUnpaired
-        }
-        scheduleNext()
+        let schedule = scheduleNext
         let discover = discoverAddresses
         let cancelNext = cancelScheduled
         let synced = onSynced
@@ -54,6 +48,24 @@ public struct BackgroundRefreshCoordinator: Sendable {
 
         let work = Task.detached(priority: .utility) { () -> Outcome in
             do {
+                try Task.checkCancellation()
+                let status: SyncStatus
+                do {
+                    status = try await store.status()
+                } catch CompanionStoreError.revoked {
+                    throw CompanionStoreError.revoked
+                } catch CompanionStoreError.notPaired {
+                    cancelNext()
+                    return .skippedUnpaired
+                } catch {
+                    schedule()
+                    return Task.isCancelled || error is CancellationError ? .expired : .failed
+                }
+                guard status.paired else {
+                    cancelNext()
+                    return .skippedUnpaired
+                }
+                schedule()
                 try Task.checkCancellation()
                 let mac = try? await store.pairedMac()
                 try Task.checkCancellation()

@@ -34,16 +34,19 @@ private func isOnMainThread() -> Bool {
 
 private actor RefreshStubStore: CompanionStore {
     let paired: Bool
+    let statusError: CompanionStoreError?
     let syncHandler: @Sendable ([String]) async throws -> SyncReport
     private(set) var syncCalls = 0
 
     init(
         paired: Bool,
+        statusError: CompanionStoreError? = nil,
         syncHandler: @escaping @Sendable ([String]) async throws -> SyncReport = { _ in
             SyncReport(received: 0, deleted: 0, opsApplied: 0, cursor: 1, address: "192.168.1.20:17890", finishedAt: Date())
         }
     ) {
         self.paired = paired
+        self.statusError = statusError
         self.syncHandler = syncHandler
     }
 
@@ -89,7 +92,8 @@ private actor RefreshStubStore: CompanionStore {
     }
     func unpair() async throws {}
     func status() async throws -> SyncStatus {
-        SyncStatus(paired: paired, lastSyncAt: nil, lastAddress: nil, cursor: 0, pendingOps: 0, macName: paired ? "Test Mac" : nil)
+        if let statusError { throw statusError }
+        return SyncStatus(paired: paired, lastSyncAt: nil, lastAddress: nil, cursor: 0, pendingOps: 0, macName: paired ? "Test Mac" : nil)
     }
     func loadSampleLibrary() async throws {}
     func isSample() async -> Bool { false }
@@ -115,6 +119,21 @@ struct BackgroundRefreshTests {
         #expect(scheduled.count == 0)
         #expect(cancelled.count == 1)
         #expect(synced.count == 0)
+        #expect(await store.syncCalls == 0)
+    }
+
+    @Test func unavailableStatusSchedulesAnotherAttemptWithoutUnpairing() async {
+        let store = RefreshStubStore(paired: true, statusError: .failed("Busy"))
+        let scheduled = Counter()
+        let cancelled = Counter()
+        let coordinator = BackgroundRefreshCoordinator(
+            storeProvider: { store },
+            scheduleNext: { scheduled.increment() },
+            cancelScheduled: { cancelled.increment() }
+        )
+        #expect(await coordinator.run() == .failed)
+        #expect(scheduled.count == 1)
+        #expect(cancelled.count == 0)
         #expect(await store.syncCalls == 0)
     }
 

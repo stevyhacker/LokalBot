@@ -25,6 +25,27 @@ fn quiet(host: &Host, phone: &Phone) {
     phone.client.set_tuning(quiet_tuning());
 }
 
+#[test]
+fn cancellation_during_receive_discards_a_late_answer_but_preserves_revocation() {
+    use crate::messages::Message;
+    use crate::wire::Inbox;
+
+    let token = CancelToken::new();
+    let answer = Message::AskDone {
+        request_id: "q".into(),
+        result: json!({}),
+    };
+    token.cancel();
+    assert!(matches!(
+        Inbox::received(answer, Some(&token)),
+        Err(SyncError::Io(_))
+    ));
+    assert_eq!(
+        Inbox::received(Message::Revoked, Some(&token)).unwrap(),
+        Message::Revoked
+    );
+}
+
 struct CollectDeltas(Arc<Mutex<Vec<String>>>);
 
 impl AskListener for CollectDeltas {

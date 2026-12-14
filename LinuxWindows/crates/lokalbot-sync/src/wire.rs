@@ -190,9 +190,23 @@ pub(crate) struct RawConn {
 
 impl RawConn {
     pub fn new(stream: TcpStream, tuning: &Tuning) -> Result<Self> {
+        Self::new_cancellable(stream, tuning, None)
+    }
+
+    pub fn new_cancellable(
+        stream: TcpStream,
+        tuning: &Tuning,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Self> {
+        cancel::check(cancel)?;
         stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(tuning.tick()))?;
+        let interval = if cancel.is_some() {
+            tuning.tick().min(Duration::from_millis(200))
+        } else {
+            tuning.tick()
+        };
+        stream.set_read_timeout(Some(interval))?;
         stream.set_write_timeout(Some(tuning.idle_timeout))?;
         Ok(Self {
             stream,
@@ -215,6 +229,7 @@ impl RawConn {
         loop {
             cancel::check(cancel)?;
             if let Some(packet) = self.packets.read_until(&mut self.stream, Some(deadline))? {
+                cancel::check(cancel)?;
                 return Ok(packet);
             }
             if Instant::now() >= deadline {
@@ -398,6 +413,13 @@ impl Inbox {
         self.recv_cancellable(channel, tuning, deadline, None)
     }
 
+    pub(crate) fn received(message: Message, cancel: Option<&CancelToken>) -> Result<Message> {
+        if !matches!(message, Message::Revoked) {
+            cancel::check(cancel)?;
+        }
+        Ok(message)
+    }
+
     pub fn recv_cancellable(
         &mut self,
         channel: &Channel,
@@ -408,7 +430,7 @@ impl Inbox {
         loop {
             cancel::check(cancel)?;
             if let Some(message) = self.poll(channel)? {
-                return Ok(message);
+                return Self::received(message, cancel);
             }
             if self.idle() >= tuning.idle_timeout {
                 return Err(SyncError::io("The connection went quiet and was closed."));

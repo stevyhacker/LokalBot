@@ -662,7 +662,7 @@ impl SyncClient {
         cancel: Option<&CancelToken>,
     ) -> Result<(Arc<Channel>, Inbox)> {
         let _guard = cancel::guard_stream(cancel, &stream)?;
-        let mut conn = RawConn::new(stream, tuning)?;
+        let mut conn = RawConn::new_cancellable(stream, tuning, cancel)?;
         conn.send_packet(&[PREFACE_SESSION])?;
         let mut handshake = session_handshake(&self.private_key, Some(mac_key))?;
         conn.write_handshake(&mut handshake)?;
@@ -880,6 +880,7 @@ fn connections<'a>(
     let mut seen: HashSet<SocketAddr> = HashSet::new();
     addresses
         .iter()
+        .take_while(move |_| !cancel::cancelled(cancel))
         .flat_map(move |address| net::resolve(address, port))
         .filter(move |socket| net::is_allowed_peer(socket.ip()) && seen.insert(*socket))
         .filter_map(move |socket| {
