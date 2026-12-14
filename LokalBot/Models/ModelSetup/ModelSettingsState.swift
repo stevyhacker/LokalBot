@@ -354,6 +354,7 @@ struct DefaultModelUpgradeOffer: Equatable {
     struct DiskAvailability: Equatable, Sendable {
         var hasLegacyAutocompleteModel = false
         var hasDefaultThinkModel = false
+        var hasCompactThinkModel = false
         var hasDefaultAutocompleteModel = false
         var qwenASRUpgradeMissingBytes: [TranscriptionModelChoice: Int64] = [:]
     }
@@ -369,6 +370,7 @@ struct DefaultModelUpgradeOffer: Equatable {
 
     let items: [Item]
     let patch: ModelSelectionPatch
+    let losesShadowImageSupport: Bool
 
     var totalDownloadBytes: Int64 {
         items.reduce(Int64(0)) { $0 + max(0, $1.downloadBytes) }
@@ -400,6 +402,7 @@ struct DefaultModelUpgradeOffer: Equatable {
         let dismissed = dismissedTokens(from: settings.dismissedDefaultModelUpgradeKey)
         var items: [Item] = []
         var patch = ModelSelectionPatch()
+        var losesShadowImageSupport = false
 
         if settings.transcriptionModel == .qwenASR17B || settings.transcriptionModel == .qwenASR06B {
             let isAccuracy = settings.transcriptionModel == .qwenASR17B
@@ -415,15 +418,26 @@ struct DefaultModelUpgradeOffer: Equatable {
             }
         }
 
-        if settings.summarizerBackend == .builtIn,
-           settings.builtInModelID == ModelCatalog.previousDefaultSummarizationID,
-           let nextThink = ModelCatalog.entry(id: ModelCatalog.defaultSummarizationID) {
-            let token = "think:\(nextThink.id)"
-            if !dismissed.contains(token) {
-                let bytes = availability.hasDefaultThinkModel ? 0 : (nextThink.sizeBytes ?? 0)
-                items.append(Item(role: .think, token: token, targetName: nextThink.displayName, downloadBytes: bytes))
-                patch.backend = .builtIn
-                patch.assistantModelID = nextThink.id
+        if settings.summarizerBackend == .builtIn {
+            let thinkTarget: (id: String, installed: Bool)? = switch settings.builtInModelID {
+            case ModelCatalog.previousDefaultSummarizationID:
+                (ModelCatalog.defaultSummarizationID, availability.hasDefaultThinkModel)
+            case ModelCatalog.previousCompactFallbackID:
+                (ModelCatalog.compactFallbackID, availability.hasCompactThinkModel)
+            default:
+                nil
+            }
+            if let thinkTarget,
+               let nextThink = ModelCatalog.entry(id: thinkTarget.id) {
+                let token = "think:\(nextThink.id)"
+                if !dismissed.contains(token) {
+                    let bytes = thinkTarget.installed ? 0 : (nextThink.sizeBytes ?? 0)
+                    items.append(Item(role: .think, token: token, targetName: nextThink.displayName, downloadBytes: bytes))
+                    patch.backend = .builtIn
+                    patch.assistantModelID = nextThink.id
+                    losesShadowImageSupport = nextThink.visionProjector == nil
+                        && ModelCatalog.entry(id: settings.builtInModelID)?.visionProjector != nil
+                }
             }
         }
 
@@ -442,6 +456,6 @@ struct DefaultModelUpgradeOffer: Equatable {
         }
 
         guard !items.isEmpty else { return nil }
-        return Self(items: items, patch: patch)
+        return Self(items: items, patch: patch, losesShadowImageSupport: losesShadowImageSupport)
     }
 }

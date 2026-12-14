@@ -6,6 +6,7 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
         var qwenASRUpgradeMissingBytes: [TranscriptionModelChoice: Int64] = [:]
         var hasLegacyAutocompleteModel = false
         var hasDefaultThinkModel = false
+        var hasCompactThinkModel = false
         var hasDefaultAutocompleteModel = false
         var thinkReady = false
         var autocompleteReady = false
@@ -25,6 +26,8 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
                 .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
             let hasDefaultThink = ModelCatalog.entry(id: ModelCatalog.defaultSummarizationID)
                 .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
+            let hasCompactThink = ModelCatalog.entry(id: ModelCatalog.compactFallbackID)
+                .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
             let hasDefaultAutocomplete = ModelCatalog.entry(id: ModelCatalog.qualityCotypingID)
                 .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
             return Self(
@@ -36,6 +39,7 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
                 qwenASRUpgradeMissingBytes: qwenUpgradeBytes,
                 hasLegacyAutocompleteModel: hasLegacyAutocomplete,
                 hasDefaultThinkModel: hasDefaultThink,
+                hasCompactThinkModel: hasCompactThink,
                 hasDefaultAutocompleteModel: hasDefaultAutocomplete,
                 thinkReady: ModelCatalog.entry(id: settings.builtInModelID, custom: settings.customBuiltInModels)
                     .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil,

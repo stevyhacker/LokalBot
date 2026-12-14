@@ -45,6 +45,11 @@ ITEMS = [
         "45% Blind21 decision overlap, 60.6% fewer rejections, 1.78x faster, 6/6 tools. Apache-2.0.",
     ),
     (
+        "stevyhacker/Qwen3.5-2B-LokalBot-GGUF",
+        "Lightweight Think model (v4, 1.29 GB Q4_K_M). Fine-tune of Qwen/Qwen3.5-2B: 107/120 memory retention, "
+        "39.5% Private28 recall, 69.9% fewer Blind21 rejections, 2.26x faster, 6/6 tools. Apache-2.0.",
+    ),
+    (
         "ggml-org/embeddinggemma-2-GGUF",
         "Default semantic search (0.31 GB Q8_0) on llama-server. 39 ms p50 hybrid query and 0.280 R@1 "
         "across 232 QMSum meetings (43/48 top-1 on multilingual EN/SR probe). Apache-2.0.",
@@ -67,6 +72,7 @@ VERIFICATION = {
     ),
     "FluidInference/nemotron-3-diarization-coreml": ("Nemotron3Diarizer_offline.mlmodelc",),
     "stevyhacker/Qwen3.5-4B-LokalBot-GGUF": ("Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",),
+    "stevyhacker/Qwen3.5-2B-LokalBot-GGUF": ("Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf",),
     "ggml-org/embeddinggemma-2-GGUF": ("Q8_0",),
     "stevyhacker/Gemma-4-E2B-LokalBot-GGUF": ("Gemma-4-E2B-LokalBot-v4-i1-Q5_K_M-pleQ4K.gguf",),
 }

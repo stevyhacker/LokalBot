@@ -614,6 +614,11 @@ struct DefaultModelUpgradeBanner: View {
                     .font(.scaled(.callout))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if offer.losesShadowImageSupport {
+                    Text(verbatim: localized("This model is text-only. Shadow Mode will no longer accept image attachments."))
+                        .font(.scaled(.callout).weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Text(verbatim: offer.targetSummary(localized))
                     .font(.scaled(.caption))
                     .foregroundStyle(.secondary)

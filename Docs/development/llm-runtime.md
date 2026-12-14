@@ -11,7 +11,7 @@ Part of the [development guide](../../DEVELOPMENT.md).
 | Model | Role | Size | Best for |
 | --- | --- | --- | --- |
 | Qwen3.5 4B (LokalBot v4) | Think | 2.74 GB | default fine-tuned notes, memory, and Ask (16 GB+) |
-| Qwen3.5 0.8B | Think | 0.53 GB | compact fallback for 8 GB machines |
+| Qwen3.5 2B (LokalBot v4) | Think | 1.29 GB | lightweight fine-tuned notes, memory, and Ask (8 GB machines) |
 | Gemma 4 12B | Think | 7.12 GB | mid-size dense option (24 GB+) |
 | Qwen4 35B-A3B | Think | 32.90 GB (3 shards, ~23 GB in RAM) | high-performance MoE option with lazy PLE (32 GB+) |
 | Inkling 2 Mini | Think | 17.63 GB | strong reasoning notes, Serbian included (32 GB+) |

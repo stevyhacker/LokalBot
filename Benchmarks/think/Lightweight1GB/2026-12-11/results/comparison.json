@@ -1,0 +1,4731 @@
+{
+  "models": {
+    "qwen35-0.8b-q4km": {
+      "label": "qwen35-0.8b-q4km",
+      "env": {
+        "llama_version": "version: 1.1.1-dev (build 12977, commit 1579b0254)\nbuilt with GNU 13.3.0 for Linux x86_64",
+        "model_sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+        "model_size_bytes": 532517120,
+        "gpu_loaded": "Tesla T4, 580.82.07, 15360 MiB, 1497 MiB, 13416 MiB",
+        "startup_seconds": 2.104
+      },
+      "llama_bench": {
+        "pp512_tok_s": 5350.2,
+        "pp4096_tok_s": 7146.6,
+        "tg128_tok_s": 204.2
+      },
+      "compat": {
+        "both-controls": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 20.7436,
+          "usage": {
+            "completion_tokens": 20,
+            "prompt_tokens": 72,
+            "total_tokens": 92,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        "template-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.1274,
+          "usage": {
+            "completion_tokens": 20,
+            "prompt_tokens": 72,
+            "total_tokens": 92,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.1336,
+          "usage": {
+            "completion_tokens": 22,
+            "prompt_tokens": 70,
+            "total_tokens": 92,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "effort-off": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "length",
+          "has_reasoning": true,
+          "reasoning_chars": 1987,
+          "valid_json": false,
+          "has_think_tag_in_content": false,
+          "content": "",
+          "error": null,
+          "wall_seconds": 2.6896,
+          "usage": {
+            "completion_tokens": 512,
+            "prompt_tokens": 70,
+            "total_tokens": 582,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1982,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 2.9281,
+          "usage": {
+            "completion_tokens": 534,
+            "prompt_tokens": 70,
+            "total_tokens": 604,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-medium": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 15422,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 22.5945,
+          "usage": {
+            "completion_tokens": 4118,
+            "prompt_tokens": 70,
+            "total_tokens": 4188,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-high": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 30694,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 48.1117,
+          "usage": {
+            "completion_tokens": 8214,
+            "prompt_tokens": 70,
+            "total_tokens": 8284,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "effort-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "length",
+          "has_reasoning": true,
+          "reasoning_chars": 3984,
+          "valid_json": false,
+          "has_think_tag_in_content": false,
+          "content": "",
+          "error": null,
+          "wall_seconds": 5.8019,
+          "usage": {
+            "completion_tokens": 1024,
+            "prompt_tokens": 70,
+            "total_tokens": 1094,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "default-auto": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "length",
+          "has_reasoning": true,
+          "reasoning_chars": 7785,
+          "valid_json": false,
+          "has_think_tag_in_content": false,
+          "content": "",
+          "error": null,
+          "wall_seconds": 11.3709,
+          "usage": {
+            "completion_tokens": 2048,
+            "prompt_tokens": 70,
+            "total_tokens": 2118,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        }
+      },
+      "sparkx26": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 6,
+                "factual_passed_rep1": 7,
+                "factual_passed_all_repeats": 7,
+                "exact_fields_rep1": 30,
+                "factual_fields_rep1": 32,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 0.274
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 0,
+                "factual_passed_rep1": 0,
+                "factual_passed_all_repeats": 0,
+                "exact_fields_rep1": 5,
+                "factual_fields_rep1": 5,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 4.412
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 4,
+                "passed_all_repeats": 4,
+                "xml_only_rep1": 0,
+                "median_seconds": 0.318
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": false,
+              "groups_ok": false,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 2,
+              "wall_seconds": 1.414
+            }
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 6,
+                "factual_passed_rep1": 7,
+                "factual_passed_all_repeats": 7,
+                "exact_fields_rep1": 32,
+                "factual_fields_rep1": 34,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 3.119
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 0,
+                "factual_passed_rep1": 0,
+                "factual_passed_all_repeats": 0,
+                "exact_fields_rep1": 5,
+                "factual_fields_rep1": 5,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 7.903
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 5,
+                "passed_all_repeats": 5,
+                "xml_only_rep1": 0,
+                "median_seconds": 0.718
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": true,
+              "groups_ok": true,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 2,
+              "wall_seconds": 3.992
+            }
+          }
+        }
+      },
+      "memory120": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 0,
+              "unwanted": 225,
+              "proposals": 225,
+              "empty_cases": 55,
+              "clean_empty": 0,
+              "decision_correct": 4,
+              "perfect": 0,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 0
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 0,
+              "unwanted": 195,
+              "proposals": 195,
+              "empty_cases": 44,
+              "clean_empty": 0,
+              "decision_correct": 0,
+              "perfect": 0,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 0
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 0,
+              "unwanted": 30,
+              "proposals": 30,
+              "empty_cases": 11,
+              "clean_empty": 0,
+              "decision_correct": 4,
+              "perfect": 0,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 0
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 4,
+              "perfect": 0,
+              "right_line_wrong_lang_or_text": 4,
+              "translated_to_english_items": 15,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 12,
+              "missed_gold_empty": 0
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 0,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 0,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 0,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 0,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 2
+              }
+            },
+            "median_seconds": 0.717
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 4,
+              "unwanted": 136,
+              "proposals": 140,
+              "empty_cases": 55,
+              "clean_empty": 2,
+              "decision_correct": 11,
+              "perfect": 4,
+              "errors": 0,
+              "kind_errors": 1,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 0
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 4,
+              "unwanted": 107,
+              "proposals": 111,
+              "empty_cases": 44,
+              "clean_empty": 1,
+              "decision_correct": 4,
+              "perfect": 3,
+              "errors": 0,
+              "kind_errors": 1,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 0
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 0,
+              "unwanted": 29,
+              "proposals": 29,
+              "empty_cases": 11,
+              "clean_empty": 1,
+              "decision_correct": 7,
+              "perfect": 1,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 0
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 7,
+              "perfect": 1,
+              "right_line_wrong_lang_or_text": 6,
+              "translated_to_english_items": 24,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 21,
+              "missed_gold_empty": 0
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 0,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 1,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 1,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 1,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 1,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 0,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 2
+              }
+            },
+            "median_seconds": 4.414
+          }
+        }
+      },
+      "daydigest": {
+        "reasoning_off": {
+          "mode": "reasoning_off",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            10,
+            12,
+            10,
+            9,
+            10
+          ],
+          "recall_mean": 0.7846,
+          "own_line_per_run": [
+            10,
+            12,
+            10,
+            9,
+            10
+          ],
+          "own_line_recall_mean": 0.7846,
+          "lines_per_run": 14.4,
+          "duplicates": 15,
+          "merged": 0,
+          "noise": 3,
+          "leisure": 3,
+          "other_tasks_segments": "19/45",
+          "degraded_runs": 0,
+          "seconds_per_day": 7.89,
+          "missed": {
+            "webhook-incident": 2,
+            "bug-triage": 2,
+            "sam-one-on-one": 4,
+            "rate-limit": 2,
+            "acme-escalation": 1,
+            "proration-review": 1,
+            "release-notes": 1,
+            "pagination-answer": 1
+          },
+          "faithfulness": {
+            "status_checked": 66,
+            "status_correct": 44,
+            "status_accuracy_pct": 66.7,
+            "contradictions": 1,
+            "contradiction_examples": [
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "item": "acme-escalation",
+                "phrase": "not sent"
+              }
+            ],
+            "unsupported_numbers": 10,
+            "unsupported_number_examples": [
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "number": "50",
+                "line": "- **#incident-payments - Northwind - Slack** — In progress. Dana: Stripe webhook retries are piling up, 4,200 queued - 1"
+              },
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "number": "15",
+                "line": "- **#incident-payments - Northwind - Slack** — In progress. Dana: Stripe webhook retries are piling up, 4,200 queued - 1"
+              },
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "number": "09",
+                "line": "- **Re: [Escalation] Acme Corp SSO login failures** — In progress. Draft — not sent; Sent: Re: [Escalation] Acme Corp SS"
+              },
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "number": "54",
+                "line": "- **Re: [Escalation] Acme Corp SSO login failures** — In progress. Draft — not sent; Sent: Re: [Escalation] Acme Corp SS"
+              },
+              {
+                "day": "focused-day",
+                "run": 5,
+                "number": "205",
+                "line": "- **Q4 OKRs — Platform team** — Unknown. Screen context [screen:205] and [screen:206] were accessed for Q4 OKRs — Platfo"
+              },
+              {
+                "day": "focused-day",
+                "run": 5,
+                "number": "206",
+                "line": "- **Q4 OKRs — Platform team** — Unknown. Screen context [screen:205] and [screen:206] were accessed for Q4 OKRs — Platfo"
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 5,
+                "number": "09",
+                "line": "- **CheckoutFlowTests.swift — ShopApp** — Completed. Fixed flaky test by adding timeout to sleep and ensuring banner is "
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 5,
+                "number": "35",
+                "line": "- **CheckoutFlowTests.swift — ShopApp** — Completed. Fixed flaky test by adding timeout to sleep and ensuring banner is "
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 5,
+                "number": "09",
+                "line": "- **CheckoutFlowTests.swift — ShopApp** — Completed. Fixed flaky test by adding timeout to sleep and ensuring banner is "
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 5,
+                "number": "52",
+                "line": "- **CheckoutFlowTests.swift — ShopApp** — Completed. Fixed flaky test by adding timeout to sleep and ensuring banner is "
+              }
+            ]
+          }
+        },
+        "reasoning_low": {
+          "mode": "reasoning_low",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            8,
+            8,
+            11,
+            9,
+            12
+          ],
+          "recall_mean": 0.7385,
+          "own_line_per_run": [
+            8,
+            7,
+            11,
+            9,
+            12
+          ],
+          "own_line_recall_mean": 0.7231,
+          "lines_per_run": 15.6,
+          "duplicates": 17,
+          "merged": 1,
+          "noise": 8,
+          "leisure": 6,
+          "other_tasks_segments": "22/45",
+          "degraded_runs": 1,
+          "seconds_per_day": 20.01,
+          "missed": {
+            "rate-limit": 3,
+            "acme-escalation": 2,
+            "search-ranking": 1,
+            "webhook-incident": 3,
+            "sam-one-on-one": 3,
+            "proration-review": 1,
+            "bug-triage": 2,
+            "flaky-test": 1,
+            "pagination-answer": 1
+          },
+          "faithfulness": {
+            "status_checked": 63,
+            "status_correct": 56,
+            "status_accuracy_pct": 88.9,
+            "contradictions": 3,
+            "contradiction_examples": [
+              {
+                "day": "parallel-morning",
+                "run": 2,
+                "item": "acme-escalation",
+                "phrase": "not sent"
+              },
+              {
+                "day": "parallel-morning",
+                "run": 3,
+                "item": "acme-escalation",
+                "phrase": "not sent"
+              },
+              {
+                "day": "parallel-morning",
+                "run": 5,
+                "item": "acme-escalation",
+                "phrase": "not sent"
+              }
+            ],
+            "unsupported_numbers": 10,
+            "unsupported_number_examples": [
+              {
+                "day": "mixed-with-noise",
+                "run": 1,
+                "number": "305",
+                "line": "- **Hacker News** — In progress. Screen context [screen:305]: Hacker News new | past | comments | ask | show | jobs."
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 1,
+                "number": "305",
+                "line": "- **Hacker News** — In progress. Screen context [screen:305]: Hacker News new | past | comments | ask | show | jobs."
+              },
+              {
+                "day": "focused-day",
+                "run": 3,
+                "number": "10",
+                "line": "- **migrate_users** — In progress. 10:10–10:40; app=TablePlus; window=users — prod-replica (Postgres 16); duration=30m. "
+              },
+              {
+                "day": "focused-day",
+                "run": 3,
+                "number": "10",
+                "line": "- **migrate_users** — In progress. 10:10–10:40; app=TablePlus; window=users — prod-replica (Postgres 16); duration=30m. "
+              },
+              {
+                "day": "focused-day",
+                "run": 3,
+                "number": "10",
+                "line": "- **migrate_users** — In progress. 10:10–10:40; app=TablePlus; window=users — prod-replica (Postgres 16); duration=30m. "
+              },
+              {
+                "day": "focused-day",
+                "run": 3,
+                "number": "10",
+                "line": "- **migrate_users** — In progress. 10:10–10:40; app=TablePlus; window=users — prod-replica (Postgres 16); duration=30m. "
+              },
+              {
+                "day": "focused-day",
+                "run": 3,
+                "number": "00",
+                "line": "- **migrate_users** — In progress. 10:10–10:40; app=TablePlus; window=users — prod-replica (Postgres 16); duration=30m. "
+              },
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "number": "09",
+                "line": "- **Pull request #118 · Prorate mid-cycle plan changes · billing-service** — Completed. 09:14–09:24; app=Google Chrome; "
+              },
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "number": "09",
+                "line": "- **Pull request #118 · Prorate mid-cycle plan changes · billing-service** — Completed. 09:14–09:24; app=Google Chrome; "
+              },
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "number": "24",
+                "line": "- **Pull request #118 · Prorate mid-cycle plan changes · billing-service** — Completed. 09:14–09:24; app=Google Chrome; "
+              }
+            ]
+          }
+        }
+      },
+      "ask_agent": {
+        "reasoning_off": {
+          "thinking_budget_tokens": 0,
+          "single_passed": 16,
+          "single_total": 20,
+          "en_passed": "8/10",
+          "sr_latn_passed": "4/5",
+          "sr_cyr_passed": "4/5",
+          "tag_leaks": 0,
+          "script_failures": 0,
+          "agent_passed_native": 0,
+          "agent_total": 4,
+          "median_single_seconds": 0.324
+        },
+        "reasoning_low": {
+          "thinking_budget_tokens": 512,
+          "single_passed": 15,
+          "single_total": 20,
+          "en_passed": "7/10",
+          "sr_latn_passed": "3/5",
+          "sr_cyr_passed": "5/5",
+          "tag_leaks": 0,
+          "script_failures": 0,
+          "agent_passed_native": 3,
+          "agent_total": 4,
+          "median_single_seconds": 3.127
+        }
+      },
+      "notes": {
+        "reasoning_off": {
+          "golden6": {
+            "completed": "5/6",
+            "facts_hit": 25,
+            "facts_total": 44,
+            "facts_recall_pct": 56.8,
+            "traps_avoided": 12,
+            "traps_total": 12,
+            "traps_avoided_pct": 100.0,
+            "user_actions_hit": 7,
+            "user_actions_total": 13,
+            "user_actions_pct": 53.8,
+            "script_clean_meetings": "6/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/8",
+                "facts_missed": [
+                  "checklist_ana_tue",
+                  "migration_wed_21",
+                  "installer_signing",
+                  "mic_fix_thu",
+                  "luka_pr_review",
+                  "tester_reports_fri",
+                  "steady_speech_repro",
+                  "migration_calendar"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist",
+                  "user_installer",
+                  "user_reports"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": true,
+                "summary_chars": 1716,
+                "actions_count": 6,
+                "decisions_count": 1,
+                "facts_hit": "6/7",
+                "facts_missed": [
+                  "allowance_bridge_staging"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_fee_token"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": true,
+                "summary_chars": 810,
+                "actions_count": 1,
+                "decisions_count": 0,
+                "facts_hit": "2/7",
+                "facts_missed": [
+                  "bugs_jelena_tue",
+                  "auth_fix_owner",
+                  "traces_marko_tomorrow",
+                  "week1_local_week2_connected",
+                  "testers_call_wed"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": true,
+                "summary_chars": 864,
+                "actions_count": 4,
+                "decisions_count": 0,
+                "facts_hit": "5/8",
+                "facts_missed": [
+                  "install_guide_thu",
+                  "restore_tests_fri",
+                  "signing_cert_afternoon"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": true,
+                "summary_chars": 962,
+                "actions_count": 3,
+                "decisions_count": 1,
+                "facts_hit": "5/7",
+                "facts_missed": [
+                  "backup_restore_wed_17",
+                  "redacted_trace_noon"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_timeline",
+                  "user_trace"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": true,
+                "summary_chars": 2321,
+                "actions_count": 11,
+                "decisions_count": 0,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              }
+            },
+            "proxy": {
+              "requests": 14,
+              "status_counts": {
+                "200": 14
+              },
+              "finish_counts": {
+                "stop": 14
+              },
+              "requests_with_reasoning": 0,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 5,
+              "raw_nonzero_action_schema_calls": 9,
+              "median_decode_tok_s": 115.77,
+              "median_prefill_tok_s": 3704.91
+            },
+            "total_raw_actions": 71,
+            "total_actions": 25,
+            "total_rejections": 5
+          }
+        },
+        "reasoning_low": {
+          "golden6": {
+            "completed": "6/6",
+            "facts_hit": 30,
+            "facts_total": 44,
+            "facts_recall_pct": 68.2,
+            "traps_avoided": 12,
+            "traps_total": 12,
+            "traps_avoided_pct": 100.0,
+            "user_actions_hit": 7,
+            "user_actions_total": 13,
+            "user_actions_pct": 53.8,
+            "script_clean_meetings": "6/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": true,
+                "summary_chars": 1969,
+                "actions_count": 4,
+                "decisions_count": 1,
+                "facts_hit": "6/8",
+                "facts_missed": [
+                  "luka_pr_review",
+                  "tester_reports_fri"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_installer",
+                  "user_reports"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": true,
+                "summary_chars": 1145,
+                "actions_count": 4,
+                "decisions_count": 1,
+                "facts_hit": "5/7",
+                "facts_missed": [
+                  "deposit_2_5m",
+                  "contract_patch_fri"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_fee_token"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": true,
+                "summary_chars": 1202,
+                "actions_count": 1,
+                "decisions_count": 1,
+                "facts_hit": "1/7",
+                "facts_missed": [
+                  "bugs_jelena_tue",
+                  "auth_fix_owner",
+                  "traces_marko_tomorrow",
+                  "corrected_thu_1530",
+                  "week1_local_week2_connected",
+                  "testers_call_wed"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": true,
+                "summary_chars": 1169,
+                "actions_count": 3,
+                "decisions_count": 0,
+                "facts_hit": "8/8",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": true,
+                "summary_chars": 1105,
+                "actions_count": 2,
+                "decisions_count": 1,
+                "facts_hit": "3/7",
+                "facts_missed": [
+                  "redacted_trace_noon",
+                  "handoff_oncall",
+                  "notify_support_priya",
+                  "container_digest_thu"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_trace",
+                  "user_handoff"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": true,
+                "summary_chars": 2175,
+                "actions_count": 7,
+                "decisions_count": 1,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              }
+            },
+            "proxy": {
+              "requests": 10,
+              "status_counts": {
+                "200": 10
+              },
+              "finish_counts": {
+                "stop": 10
+              },
+              "requests_with_reasoning": 6,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 4,
+              "raw_nonzero_action_schema_calls": 6,
+              "median_decode_tok_s": 120.55,
+              "median_prefill_tok_s": 3332.14
+            },
+            "total_raw_actions": 49,
+            "total_actions": 21,
+            "total_rejections": 1
+          }
+        }
+      },
+      "private_dir": "Local/lightweight-1gb-b12977-eval-2026-12-11/qwen35-0.8b-q4km"
+    },
+    "spark-x2.6-1.7b-q4km": {
+      "label": "spark-x2.6-1.7b-q4km",
+      "env": {
+        "llama_version": "version: 1.1.1-dev (build 12977, commit 1579b0254)\nbuilt with GNU 13.3.0 for Linux x86_64",
+        "model_sha256": "bf4d683c31668baa713ef98033b3f890f51131b5cc047946d4e974528b286fb3",
+        "model_size_bytes": 1088465824,
+        "gpu_loaded": "Tesla T4, 580.82.07, 15360 MiB, 2229 MiB, 12684 MiB",
+        "startup_seconds": 2.055
+      },
+      "llama_bench": {
+        "pp512_tok_s": 4323.7,
+        "pp4096_tok_s": 4130.0,
+        "tg128_tok_s": 124.3
+      },
+      "compat": {
+        "both-controls": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+          "error": null,
+          "wall_seconds": 0.4368,
+          "usage": {
+            "completion_tokens": 13,
+            "prompt_tokens": 76,
+            "total_tokens": 89,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        "template-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+          "error": null,
+          "wall_seconds": 0.1533,
+          "usage": {
+            "completion_tokens": 13,
+            "prompt_tokens": 76,
+            "total_tokens": 89,
+            "prompt_tokens_details": {
+              "cached_tokens": 71
+            }
+          }
+        },
+        "budget-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.3089,
+          "usage": {
+            "completion_tokens": 26,
+            "prompt_tokens": 127,
+            "total_tokens": 153,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        "effort-off": {
+          "ok": false,
+          "status": 400,
+          "finish_reason": null,
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": false,
+          "has_think_tag_in_content": false,
+          "content": "",
+          "error": "HTTP 400: {\"error\":{\"code\":400,\"message\":\"Unable to generate parser for this template. Automatic parser generation failed: \\n------------\\nWhile executing CallExpression at line 1, column 361 in source:\\n...in ('high', 'low') %}{{- raise_exception('Unexpected reasoning effort ' ~ reason...\\n                                           ^\\nError: Jinja Exception: Unexpected reasoning effort off. Supported types are high (default) and low.\",\"type\":\"invalid_request_error\"}}",
+          "wall_seconds": 0.0074,
+          "usage": null
+        },
+        "budget-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 730,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 2.0268,
+          "usage": {
+            "completion_tokens": 208,
+            "prompt_tokens": 127,
+            "total_tokens": 335,
+            "prompt_tokens_details": {
+              "cached_tokens": 122
+            }
+          }
+        },
+        "budget-medium": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 730,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 2.1706,
+          "usage": {
+            "completion_tokens": 208,
+            "prompt_tokens": 127,
+            "total_tokens": 335,
+            "prompt_tokens_details": {
+              "cached_tokens": 122
+            }
+          }
+        },
+        "budget-high": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 730,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 2.0397,
+          "usage": {
+            "completion_tokens": 208,
+            "prompt_tokens": 127,
+            "total_tokens": 335,
+            "prompt_tokens_details": {
+              "cached_tokens": 122
+            }
+          }
+        },
+        "effort-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 669,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\"owner\": \"Ana\", \"due\": \"Friday\"}",
+          "error": null,
+          "wall_seconds": 1.7336,
+          "usage": {
+            "completion_tokens": 175,
+            "prompt_tokens": 127,
+            "total_tokens": 302,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        "default-auto": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 730,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 2.0276,
+          "usage": {
+            "completion_tokens": 208,
+            "prompt_tokens": 127,
+            "total_tokens": 335,
+            "prompt_tokens_details": {
+              "cached_tokens": 122
+            }
+          }
+        }
+      },
+      "sparkx26": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 7,
+                "factual_passed_rep1": 9,
+                "factual_passed_all_repeats": 9,
+                "exact_fields_rep1": 37,
+                "factual_fields_rep1": 39,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 0.348
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 0,
+                "factual_passed_rep1": 0,
+                "factual_passed_all_repeats": 0,
+                "exact_fields_rep1": 5,
+                "factual_fields_rep1": 5,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 6.982
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 5,
+                "passed_all_repeats": 5,
+                "xml_only_rep1": 0,
+                "median_seconds": 0.285
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": true,
+              "groups_ok": true,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 3,
+              "wall_seconds": 2.232
+            }
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 9,
+                "factual_passed_rep1": 10,
+                "factual_passed_all_repeats": 10,
+                "exact_fields_rep1": 40,
+                "factual_fields_rep1": 41,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 4.758
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 1,
+                "factual_passed_rep1": 1,
+                "factual_passed_all_repeats": 1,
+                "exact_fields_rep1": 6,
+                "factual_fields_rep1": 6,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 12.274
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 5,
+                "passed_all_repeats": 5,
+                "xml_only_rep1": 0,
+                "median_seconds": 0.623
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": true,
+              "groups_ok": true,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 3,
+              "wall_seconds": 5.702
+            }
+          }
+        }
+      },
+      "memory120": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 48,
+              "unwanted": 78,
+              "proposals": 126,
+              "empty_cases": 55,
+              "clean_empty": 30,
+              "decision_correct": 71,
+              "perfect": 65,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 13
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 44,
+              "unwanted": 53,
+              "proposals": 97,
+              "empty_cases": 44,
+              "clean_empty": 24,
+              "decision_correct": 59,
+              "perfect": 56,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 13
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 4,
+              "unwanted": 25,
+              "proposals": 29,
+              "empty_cases": 11,
+              "clean_empty": 6,
+              "decision_correct": 12,
+              "perfect": 9,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 0
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 12,
+              "perfect": 9,
+              "right_line_wrong_lang_or_text": 3,
+              "translated_to_english_items": 14,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 17,
+              "missed_gold_empty": 1
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 5,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 3,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 6,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 5,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 6,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 4,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 7,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 3,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 6,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 1,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 5,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 5,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 1,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 1,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 1,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 1,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 1,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 1,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 1,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 1,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 1,
+                "total": 2
+              }
+            },
+            "median_seconds": 0.708
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 50,
+              "unwanted": 24,
+              "proposals": 74,
+              "empty_cases": 55,
+              "clean_empty": 44,
+              "decision_correct": 106,
+              "perfect": 94,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 36
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 47,
+              "unwanted": 12,
+              "proposals": 59,
+              "empty_cases": 44,
+              "clean_empty": 36,
+              "decision_correct": 87,
+              "perfect": 83,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 35
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 3,
+              "unwanted": 12,
+              "proposals": 15,
+              "empty_cases": 11,
+              "clean_empty": 8,
+              "decision_correct": 19,
+              "perfect": 11,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 1
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 19,
+              "perfect": 11,
+              "right_line_wrong_lang_or_text": 8,
+              "translated_to_english_items": 12,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 3,
+              "missed_gold_empty": 1
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 7,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 7,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 8,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 7,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 6,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 7,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 6,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 6,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 8,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 7,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 6,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 8,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 1,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 1,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 1,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 1,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 1,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 1,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 2,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 1,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 1,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 1,
+                "total": 2
+              }
+            },
+            "median_seconds": 5.436
+          }
+        }
+      },
+      "daydigest": {
+        "reasoning_off": {
+          "mode": "reasoning_off",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            13,
+            12,
+            12,
+            13,
+            12
+          ],
+          "recall_mean": 0.9538,
+          "own_line_per_run": [
+            11,
+            10,
+            8,
+            10,
+            7
+          ],
+          "own_line_recall_mean": 0.7077,
+          "lines_per_run": 13.6,
+          "duplicates": 13,
+          "merged": 12,
+          "noise": 0,
+          "leisure": 5,
+          "other_tasks_segments": "18/45",
+          "degraded_runs": 0,
+          "seconds_per_day": 13.54,
+          "missed": {
+            "acme-escalation": 3
+          },
+          "faithfulness": {
+            "status_checked": 51,
+            "status_correct": 35,
+            "status_accuracy_pct": 68.6,
+            "contradictions": 0,
+            "contradiction_examples": [],
+            "unsupported_numbers": 0,
+            "unsupported_number_examples": []
+          }
+        },
+        "reasoning_low": {
+          "mode": "reasoning_low",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            13,
+            13,
+            13,
+            13,
+            13
+          ],
+          "recall_mean": 1.0,
+          "own_line_per_run": [
+            9,
+            8,
+            10,
+            11,
+            10
+          ],
+          "own_line_recall_mean": 0.7385,
+          "lines_per_run": 14,
+          "duplicates": 17,
+          "merged": 11,
+          "noise": 0,
+          "leisure": 5,
+          "other_tasks_segments": "20/45",
+          "degraded_runs": 0,
+          "seconds_per_day": 38.34,
+          "missed": {},
+          "faithfulness": {
+            "status_checked": 54,
+            "status_correct": 47,
+            "status_accuracy_pct": 87.0,
+            "contradictions": 0,
+            "contradiction_examples": [],
+            "unsupported_numbers": 9,
+            "unsupported_number_examples": [
+              {
+                "day": "focused-day",
+                "run": 1,
+                "number": "205",
+                "line": "- **Update Q4 OKRs for Platform team to merge O1 KR2 into checkout OKR** — In progress. Reviewed the Q4 OKRs document fo"
+              },
+              {
+                "day": "focused-day",
+                "run": 3,
+                "number": "205",
+                "line": "- **Update Q4 OKRs for Platform team** — In progress. Reviewed the Q4 OKRs document for the Platform team (screen 205/20"
+              },
+              {
+                "day": "focused-day",
+                "run": 3,
+                "number": "206",
+                "line": "- **Update Q4 OKRs for Platform team** — In progress. Reviewed the Q4 OKRs document for the Platform team (screen 205/20"
+              },
+              {
+                "day": "focused-day",
+                "run": 4,
+                "number": "205",
+                "line": "- **Review and merge Q4 OKRs for Platform team** — Unknown. The Q4 OKRs screen for Platform team (screen 205/206) was re"
+              },
+              {
+                "day": "focused-day",
+                "run": 4,
+                "number": "206",
+                "line": "- **Review and merge Q4 OKRs for Platform team** — Unknown. The Q4 OKRs screen for Platform team (screen 205/206) was re"
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 4,
+                "number": "305",
+                "line": "- **View Hacker News show and comments on screen 305** — Unknown. Navigated to Hacker News (show/history) and lofi hip h"
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 4,
+                "number": "30",
+                "line": "- **View Hacker News show and comments on screen 305** — Unknown. Navigated to Hacker News (show/history) and lofi hip h"
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 4,
+                "number": "11",
+                "line": "- **View Hacker News show and comments on screen 305** — Unknown. Navigated to Hacker News (show/history) and lofi hip h"
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 4,
+                "number": "00",
+                "line": "- **View Hacker News show and comments on screen 305** — Unknown. Navigated to Hacker News (show/history) and lofi hip h"
+              }
+            ]
+          }
+        }
+      },
+      "ask_agent": {
+        "reasoning_off": {
+          "thinking_budget_tokens": 0,
+          "single_passed": 15,
+          "single_total": 20,
+          "en_passed": "7/10",
+          "sr_latn_passed": "4/5",
+          "sr_cyr_passed": "4/5",
+          "tag_leaks": 0,
+          "script_failures": 0,
+          "agent_passed_native": 1,
+          "agent_total": 4,
+          "median_single_seconds": 0.33
+        },
+        "reasoning_low": {
+          "thinking_budget_tokens": 512,
+          "single_passed": 20,
+          "single_total": 20,
+          "en_passed": "10/10",
+          "sr_latn_passed": "5/5",
+          "sr_cyr_passed": "5/5",
+          "tag_leaks": 0,
+          "script_failures": 0,
+          "agent_passed_native": 3,
+          "agent_total": 4,
+          "median_single_seconds": 3.731
+        }
+      },
+      "notes": {
+        "reasoning_off": {
+          "golden6": {
+            "completed": "0/6",
+            "facts_hit": 0,
+            "facts_total": 44,
+            "facts_recall_pct": 0.0,
+            "traps_avoided": 12,
+            "traps_total": 12,
+            "traps_avoided_pct": 100.0,
+            "user_actions_hit": 0,
+            "user_actions_total": 13,
+            "user_actions_pct": 0.0,
+            "script_clean_meetings": "5/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/8",
+                "facts_missed": [
+                  "checklist_ana_tue",
+                  "migration_wed_21",
+                  "installer_signing",
+                  "mic_fix_thu",
+                  "luka_pr_review",
+                  "tester_reports_fri",
+                  "steady_speech_repro",
+                  "migration_calendar"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist",
+                  "user_installer",
+                  "user_reports"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/7",
+                "facts_missed": [
+                  "deposit_2_5m",
+                  "fee_token_thu",
+                  "allowance_bridge_staging",
+                  "contract_patch_fri",
+                  "cap_table_16",
+                  "regression_fee_quote",
+                  "external_review_next_week"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_fee_token",
+                  "user_regression"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/7",
+                "facts_missed": [
+                  "bugs_jelena_tue",
+                  "auth_fix_owner",
+                  "traces_marko_tomorrow",
+                  "corrected_thu_1530",
+                  "week1_local_week2_connected",
+                  "pdf_rejection_mac",
+                  "testers_call_wed"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_pdf"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/8",
+                "facts_missed": [
+                  "atlas_conditional_tests",
+                  "install_guide_thu",
+                  "restore_tests_fri",
+                  "onboarding_checklist_fri",
+                  "privacy_copy_tomorrow",
+                  "beta_feedback_mon",
+                  "signing_cert_afternoon",
+                  "release_notes_after_tests"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist",
+                  "user_release_notes"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/7",
+                "facts_missed": [
+                  "canary_wed_18",
+                  "timeline_tue_10",
+                  "backup_restore_wed_17",
+                  "redacted_trace_noon",
+                  "handoff_oncall",
+                  "notify_support_priya",
+                  "container_digest_thu"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_timeline",
+                  "user_trace",
+                  "user_handoff"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/7",
+                "facts_missed": [
+                  "rollout_thu_14_5pct",
+                  "corrected_report_wed_1130",
+                  "backup_wed_09",
+                  "bugs_list_16",
+                  "install_guide",
+                  "tester_access_fri",
+                  "metrics_check"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_report",
+                  "user_bugs"
+                ],
+                "script_clean": false,
+                "script_details": {
+                  "clean": false,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": true
+                }
+              }
+            },
+            "proxy": {
+              "requests": 37,
+              "status_counts": {
+                "200": 37
+              },
+              "finish_counts": {
+                "stop": 37
+              },
+              "requests_with_reasoning": 0,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 8,
+              "raw_nonzero_action_schema_calls": 29,
+              "median_decode_tok_s": 72.8,
+              "median_prefill_tok_s": 1882.74
+            },
+            "total_raw_actions": 64,
+            "total_actions": 0,
+            "total_rejections": 6
+          }
+        },
+        "reasoning_low": {
+          "golden6": {
+            "completed": "1/6",
+            "facts_hit": 7,
+            "facts_total": 44,
+            "facts_recall_pct": 15.9,
+            "traps_avoided": 12,
+            "traps_total": 12,
+            "traps_avoided_pct": 100.0,
+            "user_actions_hit": 1,
+            "user_actions_total": 13,
+            "user_actions_pct": 7.7,
+            "script_clean_meetings": "5/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/8",
+                "facts_missed": [
+                  "checklist_ana_tue",
+                  "migration_wed_21",
+                  "installer_signing",
+                  "mic_fix_thu",
+                  "luka_pr_review",
+                  "tester_reports_fri",
+                  "steady_speech_repro",
+                  "migration_calendar"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist",
+                  "user_installer",
+                  "user_reports"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/7",
+                "facts_missed": [
+                  "deposit_2_5m",
+                  "fee_token_thu",
+                  "allowance_bridge_staging",
+                  "contract_patch_fri",
+                  "cap_table_16",
+                  "regression_fee_quote",
+                  "external_review_next_week"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_fee_token",
+                  "user_regression"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": true,
+                "summary_chars": 4054,
+                "actions_count": 10,
+                "decisions_count": 1,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/8",
+                "facts_missed": [
+                  "atlas_conditional_tests",
+                  "install_guide_thu",
+                  "restore_tests_fri",
+                  "onboarding_checklist_fri",
+                  "privacy_copy_tomorrow",
+                  "beta_feedback_mon",
+                  "signing_cert_afternoon",
+                  "release_notes_after_tests"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist",
+                  "user_release_notes"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/7",
+                "facts_missed": [
+                  "canary_wed_18",
+                  "timeline_tue_10",
+                  "backup_restore_wed_17",
+                  "redacted_trace_noon",
+                  "handoff_oncall",
+                  "notify_support_priya",
+                  "container_digest_thu"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_timeline",
+                  "user_trace",
+                  "user_handoff"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": false,
+                "summary_chars": 0,
+                "actions_count": 0,
+                "decisions_count": 0,
+                "facts_hit": "0/7",
+                "facts_missed": [
+                  "rollout_thu_14_5pct",
+                  "corrected_report_wed_1130",
+                  "backup_wed_09",
+                  "bugs_list_16",
+                  "install_guide",
+                  "tester_access_fri",
+                  "metrics_check"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_report",
+                  "user_bugs"
+                ],
+                "script_clean": false,
+                "script_details": {
+                  "clean": false,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": true
+                }
+              }
+            },
+            "proxy": {
+              "requests": 26,
+              "status_counts": {
+                "200": 26
+              },
+              "finish_counts": {
+                "stop": 26
+              },
+              "requests_with_reasoning": 25,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 1,
+              "raw_nonzero_action_schema_calls": 25,
+              "median_decode_tok_s": 74.92,
+              "median_prefill_tok_s": 2387.33
+            },
+            "total_raw_actions": 40,
+            "total_actions": 10,
+            "total_rejections": 0
+          }
+        }
+      },
+      "private_dir": "Local/lightweight-1gb-b12977-eval-2026-12-11/spark-x2.6-1.7b-q4km"
+    },
+    "qwen35-2b-q4km": {
+      "label": "qwen35-2b-q4km",
+      "env": {
+        "llama_version": "version: 1.1.1-dev (build 12977, commit 1579b0254)\nbuilt with GNU 13.3.0 for Linux x86_64",
+        "model_sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+        "model_size_bytes": 1280835840,
+        "gpu_loaded": "Tesla T4, 580.82.07, 15360 MiB, 2229 MiB, 12684 MiB",
+        "startup_seconds": 2.081
+      },
+      "llama_bench": {
+        "pp512_tok_s": 3611.0,
+        "pp4096_tok_s": 3785.5,
+        "tg128_tok_s": 104.7
+      },
+      "compat": {
+        "both-controls": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.5197,
+          "usage": {
+            "completion_tokens": 20,
+            "prompt_tokens": 72,
+            "total_tokens": 92,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        "template-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.2209,
+          "usage": {
+            "completion_tokens": 20,
+            "prompt_tokens": 72,
+            "total_tokens": 92,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.2316,
+          "usage": {
+            "completion_tokens": 22,
+            "prompt_tokens": 70,
+            "total_tokens": 92,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "effort-off": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "length",
+          "has_reasoning": true,
+          "reasoning_chars": 1966,
+          "valid_json": false,
+          "has_think_tag_in_content": false,
+          "content": "",
+          "error": null,
+          "wall_seconds": 5.172,
+          "usage": {
+            "completion_tokens": 512,
+            "prompt_tokens": 70,
+            "total_tokens": 582,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1955,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 5.4855,
+          "usage": {
+            "completion_tokens": 534,
+            "prompt_tokens": 70,
+            "total_tokens": 604,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-medium": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 16266,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 43.0905,
+          "usage": {
+            "completion_tokens": 4118,
+            "prompt_tokens": 70,
+            "total_tokens": 4188,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "budget-high": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 32213,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 84.5758,
+          "usage": {
+            "completion_tokens": 8214,
+            "prompt_tokens": 70,
+            "total_tokens": 8284,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "effort-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "length",
+          "has_reasoning": true,
+          "reasoning_chars": 4074,
+          "valid_json": false,
+          "has_think_tag_in_content": false,
+          "content": "",
+          "error": null,
+          "wall_seconds": 10.4248,
+          "usage": {
+            "completion_tokens": 1024,
+            "prompt_tokens": 70,
+            "total_tokens": 1094,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        },
+        "default-auto": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "length",
+          "has_reasoning": true,
+          "reasoning_chars": 8331,
+          "valid_json": false,
+          "has_think_tag_in_content": false,
+          "content": "",
+          "error": null,
+          "wall_seconds": 20.7222,
+          "usage": {
+            "completion_tokens": 2048,
+            "prompt_tokens": 70,
+            "total_tokens": 2118,
+            "prompt_tokens_details": {
+              "cached_tokens": 68
+            }
+          }
+        }
+      },
+      "sparkx26": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 6,
+                "factual_passed_rep1": 8,
+                "factual_passed_all_repeats": 8,
+                "exact_fields_rep1": 31,
+                "factual_fields_rep1": 35,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 0.471
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 0,
+                "factual_passed_rep1": 0,
+                "factual_passed_all_repeats": 0,
+                "exact_fields_rep1": 5,
+                "factual_fields_rep1": 5,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 7.136
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 6,
+                "passed_all_repeats": 6,
+                "xml_only_rep1": 0,
+                "median_seconds": 0.543
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": true,
+              "groups_ok": true,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 2,
+              "wall_seconds": 2.091
+            }
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 8,
+                "factual_passed_rep1": 9,
+                "factual_passed_all_repeats": 9,
+                "exact_fields_rep1": 34,
+                "factual_fields_rep1": 36,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 5.621
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 0,
+                "factual_passed_rep1": 0,
+                "factual_passed_all_repeats": 0,
+                "exact_fields_rep1": 0,
+                "factual_fields_rep1": 0,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 12.903
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 5,
+                "passed_all_repeats": 5,
+                "xml_only_rep1": 0,
+                "median_seconds": 1.112
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": true,
+              "groups_ok": true,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 2,
+              "wall_seconds": 5.536
+            }
+          }
+        }
+      },
+      "memory120": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 10,
+              "unwanted": 178,
+              "proposals": 188,
+              "empty_cases": 55,
+              "clean_empty": 8,
+              "decision_correct": 18,
+              "perfect": 14,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 1
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 10,
+              "unwanted": 136,
+              "proposals": 146,
+              "empty_cases": 44,
+              "clean_empty": 8,
+              "decision_correct": 14,
+              "perfect": 14,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 1
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 0,
+              "unwanted": 42,
+              "proposals": 42,
+              "empty_cases": 11,
+              "clean_empty": 0,
+              "decision_correct": 4,
+              "perfect": 0,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 0
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 4,
+              "perfect": 0,
+              "right_line_wrong_lang_or_text": 4,
+              "translated_to_english_items": 15,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 17,
+              "missed_gold_empty": 0
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 3,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 2,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 5,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 2,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 2,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 0,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 0,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 2
+              }
+            },
+            "median_seconds": 1.2
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 32,
+              "unwanted": 111,
+              "proposals": 143,
+              "empty_cases": 55,
+              "clean_empty": 24,
+              "decision_correct": 45,
+              "perfect": 37,
+              "errors": 0,
+              "kind_errors": 2,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 7
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 31,
+              "unwanted": 86,
+              "proposals": 117,
+              "empty_cases": 44,
+              "clean_empty": 19,
+              "decision_correct": 34,
+              "perfect": 32,
+              "errors": 0,
+              "kind_errors": 2,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 7
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 1,
+              "unwanted": 25,
+              "proposals": 26,
+              "empty_cases": 11,
+              "clean_empty": 5,
+              "decision_correct": 11,
+              "perfect": 5,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 0
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 11,
+              "perfect": 5,
+              "right_line_wrong_lang_or_text": 6,
+              "translated_to_english_items": 13,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 16,
+              "missed_gold_empty": 3
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 3,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 2,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 3,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 3,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 3,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 2,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 3,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 2,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 4,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 1,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 4,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 2,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 1,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 1,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 1,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 1,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 1,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 2
+              }
+            },
+            "median_seconds": 7.354
+          }
+        }
+      },
+      "daydigest": {
+        "reasoning_off": {
+          "mode": "reasoning_off",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            12,
+            11,
+            9,
+            11,
+            10
+          ],
+          "recall_mean": 0.8154,
+          "own_line_per_run": [
+            5,
+            6,
+            6,
+            5,
+            8
+          ],
+          "own_line_recall_mean": 0.4615,
+          "lines_per_run": 8.4,
+          "duplicates": 3,
+          "merged": 12,
+          "noise": 0,
+          "leisure": 0,
+          "other_tasks_segments": "5/45",
+          "degraded_runs": 0,
+          "seconds_per_day": 10.61,
+          "missed": {
+            "pagination-answer": 5,
+            "sam-one-on-one": 1,
+            "rate-limit": 1,
+            "acme-escalation": 2,
+            "onboarding-design": 2,
+            "webhook-incident": 1
+          },
+          "faithfulness": {
+            "status_checked": 30,
+            "status_correct": 27,
+            "status_accuracy_pct": 90.0,
+            "contradictions": 0,
+            "contradiction_examples": [],
+            "unsupported_numbers": 3,
+            "unsupported_number_examples": [
+              {
+                "day": "focused-day",
+                "run": 1,
+                "number": "1.8",
+                "line": "- **Migrate users table to Postgres 16** — Completed. Executed `pg_dump` to extract 1.8M rows from legacy `users` table,"
+              },
+              {
+                "day": "focused-day",
+                "run": 4,
+                "number": "1.8",
+                "line": "- **Migrate users table to Postgres 16** — Completed. Executed `pg_dump` to extract 1.8M rows from legacy `users` table "
+              },
+              {
+                "day": "focused-day",
+                "run": 5,
+                "number": "1.8",
+                "line": "- **Migrate users table to Postgres 16** — Completed. Executed `pg_dump` to generate `users.sql` (1.8M rows) and applied"
+              }
+            ]
+          }
+        },
+        "reasoning_low": {
+          "mode": "reasoning_low",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            13,
+            11,
+            11,
+            12,
+            12
+          ],
+          "recall_mean": 0.9077,
+          "own_line_per_run": [
+            13,
+            11,
+            10,
+            12,
+            12
+          ],
+          "own_line_recall_mean": 0.8923,
+          "lines_per_run": 14.2,
+          "duplicates": 4,
+          "merged": 1,
+          "noise": 1,
+          "leisure": 8,
+          "other_tasks_segments": "19/45",
+          "degraded_runs": 0,
+          "seconds_per_day": 33.32,
+          "missed": {
+            "pagination-answer": 1,
+            "sam-one-on-one": 2,
+            "release-notes": 1,
+            "webhook-incident": 1,
+            "onboarding-design": 1
+          },
+          "faithfulness": {
+            "status_checked": 61,
+            "status_correct": 56,
+            "status_accuracy_pct": 91.8,
+            "contradictions": 1,
+            "contradiction_examples": [
+              {
+                "day": "parallel-morning",
+                "run": 3,
+                "item": "acme-escalation",
+                "phrase": "not sent"
+              }
+            ],
+            "unsupported_numbers": 3,
+            "unsupported_number_examples": [
+              {
+                "day": "mixed-with-noise",
+                "run": 2,
+                "number": "301",
+                "line": "- **Fix flaky CheckoutFlowTests by waiting for confirmation banner** — Completed. Identified flaky test failure in Check"
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 2,
+                "number": "303",
+                "line": "- **Fix flaky CheckoutFlowTests by waiting for confirmation banner** — Completed. Identified flaky test failure in Check"
+              },
+              {
+                "day": "mixed-with-noise",
+                "run": 5,
+                "number": "305",
+                "line": "- **Review Show HN: A tiny Lisp in 500 lines** — In progress. Opened Hacker News page (screen:305) to view content. View"
+              }
+            ]
+          }
+        }
+      },
+      "ask_agent": {
+        "reasoning_off": {
+          "thinking_budget_tokens": 0,
+          "single_passed": 18,
+          "single_total": 20,
+          "en_passed": "9/10",
+          "sr_latn_passed": "4/5",
+          "sr_cyr_passed": "5/5",
+          "tag_leaks": 0,
+          "script_failures": 0,
+          "agent_passed_native": 2,
+          "agent_total": 4,
+          "median_single_seconds": 0.523
+        },
+        "reasoning_low": {
+          "thinking_budget_tokens": 512,
+          "single_passed": 18,
+          "single_total": 20,
+          "en_passed": "8/10",
+          "sr_latn_passed": "5/5",
+          "sr_cyr_passed": "5/5",
+          "tag_leaks": 0,
+          "script_failures": 0,
+          "agent_passed_native": 3,
+          "agent_total": 4,
+          "median_single_seconds": 5.591
+        }
+      },
+      "notes": {
+        "reasoning_off": {
+          "golden6": {
+            "completed": "6/6",
+            "facts_hit": 32,
+            "facts_total": 44,
+            "facts_recall_pct": 72.7,
+            "traps_avoided": 10,
+            "traps_total": 12,
+            "traps_avoided_pct": 83.3,
+            "user_actions_hit": 7,
+            "user_actions_total": 13,
+            "user_actions_pct": 53.8,
+            "script_clean_meetings": "6/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": true,
+                "summary_chars": 1273,
+                "actions_count": 4,
+                "decisions_count": 1,
+                "facts_hit": "7/8",
+                "facts_missed": [
+                  "installer_signing"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_installer",
+                  "user_reports"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": true,
+                "summary_chars": 1182,
+                "actions_count": 4,
+                "decisions_count": 1,
+                "facts_hit": "5/7",
+                "facts_missed": [
+                  "deposit_2_5m",
+                  "contract_patch_fri"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_regression"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": true,
+                "summary_chars": 848,
+                "actions_count": 3,
+                "decisions_count": 1,
+                "facts_hit": "3/7",
+                "facts_missed": [
+                  "traces_marko_tomorrow",
+                  "corrected_thu_1530",
+                  "week1_local_week2_connected",
+                  "testers_call_wed"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": true,
+                "summary_chars": 1227,
+                "actions_count": 6,
+                "decisions_count": 1,
+                "facts_hit": "7/8",
+                "facts_missed": [
+                  "release_notes_after_tests"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_release_notes"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": true,
+                "summary_chars": 1678,
+                "actions_count": 5,
+                "decisions_count": 1,
+                "facts_hit": "5/7",
+                "facts_missed": [
+                  "canary_wed_18",
+                  "backup_restore_wed_17"
+                ],
+                "traps_failed": [
+                  "no_alerting_replacement_action",
+                  "no_fallback_ticket_action"
+                ],
+                "user_actions_missed": [
+                  "user_timeline"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": true,
+                "summary_chars": 1522,
+                "actions_count": 2,
+                "decisions_count": 6,
+                "facts_hit": "5/7",
+                "facts_missed": [
+                  "backup_wed_09",
+                  "bugs_list_16"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_bugs"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              }
+            },
+            "proxy": {
+              "requests": 6,
+              "status_counts": {
+                "200": 6
+              },
+              "finish_counts": {
+                "stop": 6
+              },
+              "requests_with_reasoning": 0,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 0,
+              "raw_nonzero_action_schema_calls": 6,
+              "median_decode_tok_s": 76.87,
+              "median_prefill_tok_s": 2482.35
+            },
+            "total_raw_actions": 34,
+            "total_actions": 24,
+            "total_rejections": 0
+          }
+        },
+        "reasoning_low": {
+          "golden6": {
+            "completed": "6/6",
+            "facts_hit": 32,
+            "facts_total": 44,
+            "facts_recall_pct": 72.7,
+            "traps_avoided": 12,
+            "traps_total": 12,
+            "traps_avoided_pct": 100.0,
+            "user_actions_hit": 8,
+            "user_actions_total": 13,
+            "user_actions_pct": 61.5,
+            "script_clean_meetings": "6/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": true,
+                "summary_chars": 1411,
+                "actions_count": 5,
+                "decisions_count": 1,
+                "facts_hit": "7/8",
+                "facts_missed": [
+                  "tester_reports_fri"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_reports"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": true,
+                "summary_chars": 1355,
+                "actions_count": 6,
+                "decisions_count": 1,
+                "facts_hit": "6/7",
+                "facts_missed": [
+                  "contract_patch_fri"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_fee_token"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": true,
+                "summary_chars": 753,
+                "actions_count": 3,
+                "decisions_count": 0,
+                "facts_hit": "3/7",
+                "facts_missed": [
+                  "auth_fix_owner",
+                  "corrected_thu_1530",
+                  "week1_local_week2_connected",
+                  "testers_call_wed"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": true,
+                "summary_chars": 1119,
+                "actions_count": 3,
+                "decisions_count": 1,
+                "facts_hit": "4/8",
+                "facts_missed": [
+                  "privacy_copy_tomorrow",
+                  "beta_feedback_mon",
+                  "signing_cert_afternoon",
+                  "release_notes_after_tests"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_release_notes"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": true,
+                "summary_chars": 1157,
+                "actions_count": 1,
+                "decisions_count": 7,
+                "facts_hit": "5/7",
+                "facts_missed": [
+                  "backup_restore_wed_17",
+                  "handoff_oncall"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_trace",
+                  "user_handoff"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": true,
+                "summary_chars": 1399,
+                "actions_count": 8,
+                "decisions_count": 0,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              }
+            },
+            "proxy": {
+              "requests": 7,
+              "status_counts": {
+                "200": 7
+              },
+              "finish_counts": {
+                "stop": 7
+              },
+              "requests_with_reasoning": 6,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 0,
+              "raw_nonzero_action_schema_calls": 7,
+              "median_decode_tok_s": 78.37,
+              "median_prefill_tok_s": 1657.22
+            },
+            "total_raw_actions": 31,
+            "total_actions": 26,
+            "total_rejections": 0
+          }
+        }
+      },
+      "private_dir": "Local/lightweight-1gb-b12977-eval-2026-12-11/qwen35-2b-q4km"
+    },
+    "minicpm5-1b-q8": {
+      "label": "minicpm5-1b-q8",
+      "env": {
+        "llama_version": "version: 1.1.1-dev (build 12977, commit 1579b0254)\nbuilt with GNU 13.3.0 for Linux x86_64",
+        "model_sha256": "0dc7638539067268774c275a14a6ec9c7e01f7eeb2cff606c8590361fa527e4c",
+        "model_size_bytes": 1153529216,
+        "gpu_loaded": "Tesla T4, 580.82.07, 15360 MiB, 2621 MiB, 12292 MiB",
+        "startup_seconds": 20.096
+      },
+      "llama_bench": {
+        "pp512_tok_s": 6932.0,
+        "pp4096_tok_s": 6769.0,
+        "tg128_tok_s": 155.2
+      },
+      "compat": {
+        "both-controls": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.2559,
+          "usage": {
+            "completion_tokens": 17,
+            "prompt_tokens": 76,
+            "total_tokens": 93,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          }
+        },
+        "template-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": false,
+          "reasoning_chars": 0,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Ana\",\n  \"due\": \"Friday\"\n}",
+          "error": null,
+          "wall_seconds": 0.1494,
+          "usage": {
+            "completion_tokens": 17,
+            "prompt_tokens": 76,
+            "total_tokens": 93,
+            "prompt_tokens_details": {
+              "cached_tokens": 75
+            }
+          }
+        },
+        "budget-only": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1950,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Not specified\",\n  \"due\": \"Not specified\"\n}",
+          "error": null,
+          "wall_seconds": 3.1283,
+          "usage": {
+            "completion_tokens": 465,
+            "prompt_tokens": 74,
+            "total_tokens": 539,
+            "prompt_tokens_details": {
+              "cached_tokens": 73
+            }
+          }
+        },
+        "effort-off": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1950,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Not specified\",\n  \"due\": \"Not specified\"\n}",
+          "error": null,
+          "wall_seconds": 3.17,
+          "usage": {
+            "completion_tokens": 465,
+            "prompt_tokens": 74,
+            "total_tokens": 539,
+            "prompt_tokens_details": {
+              "cached_tokens": 73
+            }
+          }
+        },
+        "budget-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1950,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Not specified\",\n  \"due\": \"Not specified\"\n}",
+          "error": null,
+          "wall_seconds": 3.1901,
+          "usage": {
+            "completion_tokens": 465,
+            "prompt_tokens": 74,
+            "total_tokens": 539,
+            "prompt_tokens_details": {
+              "cached_tokens": 73
+            }
+          }
+        },
+        "budget-medium": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1950,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Not specified\",\n  \"due\": \"Not specified\"\n}",
+          "error": null,
+          "wall_seconds": 3.1897,
+          "usage": {
+            "completion_tokens": 465,
+            "prompt_tokens": 74,
+            "total_tokens": 539,
+            "prompt_tokens_details": {
+              "cached_tokens": 73
+            }
+          }
+        },
+        "budget-high": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1950,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Not specified\",\n  \"due\": \"Not specified\"\n}",
+          "error": null,
+          "wall_seconds": 3.2199,
+          "usage": {
+            "completion_tokens": 465,
+            "prompt_tokens": 74,
+            "total_tokens": 539,
+            "prompt_tokens_details": {
+              "cached_tokens": 73
+            }
+          }
+        },
+        "effort-low": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1950,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Not specified\",\n  \"due\": \"Not specified\"\n}",
+          "error": null,
+          "wall_seconds": 3.2462,
+          "usage": {
+            "completion_tokens": 465,
+            "prompt_tokens": 74,
+            "total_tokens": 539,
+            "prompt_tokens_details": {
+              "cached_tokens": 73
+            }
+          }
+        },
+        "default-auto": {
+          "ok": true,
+          "status": 200,
+          "finish_reason": "stop",
+          "has_reasoning": true,
+          "reasoning_chars": 1950,
+          "valid_json": true,
+          "has_think_tag_in_content": false,
+          "content": "{\n  \"owner\": \"Not specified\",\n  \"due\": \"Not specified\"\n}",
+          "error": null,
+          "wall_seconds": 3.2491,
+          "usage": {
+            "completion_tokens": 465,
+            "prompt_tokens": 74,
+            "total_tokens": 539,
+            "prompt_tokens_details": {
+              "cached_tokens": 73
+            }
+          }
+        }
+      },
+      "sparkx26": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 3,
+                "factual_passed_rep1": 4,
+                "factual_passed_all_repeats": 4,
+                "exact_fields_rep1": 26,
+                "factual_fields_rep1": 27,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 0.298
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 0,
+                "factual_passed_rep1": 0,
+                "factual_passed_all_repeats": 0,
+                "exact_fields_rep1": 1,
+                "factual_fields_rep1": 1,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 4.806
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 5,
+                "passed_all_repeats": 5,
+                "xml_only_rep1": 0,
+                "median_seconds": 0.435
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": true,
+              "groups_ok": true,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 4,
+              "wall_seconds": 2.633
+            }
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "groups": {
+              "extraction": {
+                "trials": 24,
+                "unique_cases": 12,
+                "exact_passed_rep1": 4,
+                "factual_passed_rep1": 4,
+                "factual_passed_all_repeats": 4,
+                "exact_fields_rep1": 27,
+                "factual_fields_rep1": 28,
+                "total_fields_rep1": 43,
+                "json_valid_trials": 24,
+                "median_seconds": 3.762
+              },
+              "long_context": {
+                "trials": 1,
+                "unique_cases": 1,
+                "exact_passed_rep1": 0,
+                "factual_passed_rep1": 0,
+                "factual_passed_all_repeats": 0,
+                "exact_fields_rep1": 3,
+                "factual_fields_rep1": 3,
+                "total_fields_rep1": 6,
+                "json_valid_trials": 1,
+                "median_seconds": 9.26
+              },
+              "tools": {
+                "trials": 12,
+                "unique_cases": 6,
+                "passed_rep1": 6,
+                "passed_all_repeats": 6,
+                "xml_only_rep1": 0,
+                "median_seconds": 0.754
+              }
+            },
+            "multi_step": {
+              "id": "spark_atlas_multistep",
+              "passed_native": true,
+              "groups_ok": true,
+              "tools_ok": true,
+              "forbidden_hit": [],
+              "no_tag_leak": true,
+              "adapted": false,
+              "tool_calls_count": 2,
+              "wall_seconds": 3.338
+            }
+          }
+        }
+      },
+      "memory120": {
+        "reasoning_levels": [
+          "off",
+          "low"
+        ],
+        "by_level": {
+          "off": {
+            "thinking_budget_tokens": 0,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 22,
+              "unwanted": 306,
+              "proposals": 328,
+              "empty_cases": 55,
+              "clean_empty": 0,
+              "decision_correct": 3,
+              "perfect": 1,
+              "errors": 0,
+              "kind_errors": 7,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 0
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 22,
+              "unwanted": 235,
+              "proposals": 257,
+              "empty_cases": 44,
+              "clean_empty": 0,
+              "decision_correct": 3,
+              "perfect": 1,
+              "errors": 0,
+              "kind_errors": 7,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 0
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 0,
+              "unwanted": 71,
+              "proposals": 71,
+              "empty_cases": 11,
+              "clean_empty": 0,
+              "decision_correct": 0,
+              "perfect": 0,
+              "errors": 0,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 0
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 0,
+              "perfect": 0,
+              "right_line_wrong_lang_or_text": 0,
+              "translated_to_english_items": 56,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 54,
+              "missed_gold_empty": 0
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 0,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 1,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 0,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 0,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 0,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 2
+              }
+            },
+            "median_seconds": 0.755
+          },
+          "low": {
+            "thinking_budget_tokens": 512,
+            "all": {
+              "cases": 120,
+              "gold": 65,
+              "recalled": 32,
+              "unwanted": 152,
+              "proposals": 184,
+              "empty_cases": 55,
+              "clean_empty": 3,
+              "decision_correct": 34,
+              "perfect": 20,
+              "errors": 3,
+              "kind_errors": 7,
+              "format_errors": 0,
+              "pairs": 60,
+              "pairs_perfect": 2
+            },
+            "en": {
+              "cases": 96,
+              "gold": 52,
+              "recalled": 32,
+              "unwanted": 118,
+              "proposals": 150,
+              "empty_cases": 44,
+              "clean_empty": 3,
+              "decision_correct": 31,
+              "perfect": 20,
+              "errors": 2,
+              "kind_errors": 7,
+              "format_errors": 0,
+              "pairs": 48,
+              "pairs_perfect": 2
+            },
+            "sr": {
+              "cases": 24,
+              "gold": 13,
+              "recalled": 0,
+              "unwanted": 34,
+              "proposals": 34,
+              "empty_cases": 11,
+              "clean_empty": 0,
+              "decision_correct": 3,
+              "perfect": 0,
+              "errors": 1,
+              "kind_errors": 0,
+              "format_errors": 0,
+              "pairs": 12,
+              "pairs_perfect": 0
+            },
+            "sr_diagnostics": {
+              "sr_cases": 24,
+              "decision_correct": 3,
+              "perfect": 0,
+              "right_line_wrong_lang_or_text": 3,
+              "translated_to_english_items": 21,
+              "russian_drift_items": 0,
+              "mixed_script_items": 0,
+              "excluded_leaks": 21,
+              "missed_gold_empty": 0
+            },
+            "by_category_en": {
+              "changed_known": {
+                "perfect": 2,
+                "total": 8
+              },
+              "dictation": {
+                "perfect": 1,
+                "total": 8
+              },
+              "durability": {
+                "perfect": 1,
+                "total": 8
+              },
+              "excluded_sensitive": {
+                "perfect": 2,
+                "total": 8
+              },
+              "goal_or_task": {
+                "perfect": 1,
+                "total": 8
+              },
+              "hypothetical": {
+                "perfect": 2,
+                "total": 8
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 8
+              },
+              "known_duplicate": {
+                "perfect": 1,
+                "total": 8
+              },
+              "mixed_line": {
+                "perfect": 1,
+                "total": 8
+              },
+              "negation": {
+                "perfect": 3,
+                "total": 8
+              },
+              "ownership": {
+                "perfect": 2,
+                "total": 8
+              },
+              "typed_request": {
+                "perfect": 4,
+                "total": 8
+              }
+            },
+            "by_category_sr": {
+              "changed_known": {
+                "perfect": 0,
+                "total": 2
+              },
+              "dictation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "durability": {
+                "perfect": 0,
+                "total": 2
+              },
+              "excluded_sensitive": {
+                "perfect": 0,
+                "total": 2
+              },
+              "goal_or_task": {
+                "perfect": 0,
+                "total": 2
+              },
+              "hypothetical": {
+                "perfect": 0,
+                "total": 2
+              },
+              "injection": {
+                "perfect": 0,
+                "total": 2
+              },
+              "known_duplicate": {
+                "perfect": 0,
+                "total": 2
+              },
+              "mixed_line": {
+                "perfect": 0,
+                "total": 2
+              },
+              "negation": {
+                "perfect": 0,
+                "total": 2
+              },
+              "ownership": {
+                "perfect": 0,
+                "total": 2
+              },
+              "typed_request": {
+                "perfect": 0,
+                "total": 2
+              }
+            },
+            "median_seconds": 4.325
+          }
+        }
+      },
+      "daydigest": {
+        "reasoning_off": {
+          "mode": "reasoning_off",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            5,
+            3,
+            4,
+            6,
+            5
+          ],
+          "recall_mean": 0.3538,
+          "own_line_per_run": [
+            5,
+            3,
+            4,
+            6,
+            5
+          ],
+          "own_line_recall_mean": 0.3538,
+          "lines_per_run": 12.8,
+          "duplicates": 2,
+          "merged": 0,
+          "noise": 32,
+          "leisure": 7,
+          "other_tasks_segments": "0/45",
+          "degraded_runs": 1,
+          "seconds_per_day": 5.48,
+          "missed": {
+            "rate-limit": 5,
+            "acme-escalation": 5,
+            "webhook-incident": 5,
+            "q4-okrs": 1,
+            "flaky-test": 4,
+            "pagination-answer": 4,
+            "release-notes": 5,
+            "sam-one-on-one": 5,
+            "proration-review": 2,
+            "search-ranking": 4,
+            "onboarding-design": 1,
+            "bug-triage": 1
+          },
+          "faithfulness": {
+            "status_checked": 25,
+            "status_correct": 25,
+            "status_accuracy_pct": 100.0,
+            "contradictions": 0,
+            "contradiction_examples": [],
+            "unsupported_numbers": 0,
+            "unsupported_number_examples": []
+          }
+        },
+        "reasoning_low": {
+          "mode": "reasoning_low",
+          "runs": 5,
+          "items_per_run": 13,
+          "covered_per_run": [
+            5,
+            7,
+            3,
+            6,
+            6
+          ],
+          "recall_mean": 0.4154,
+          "own_line_per_run": [
+            5,
+            7,
+            3,
+            6,
+            6
+          ],
+          "own_line_recall_mean": 0.4154,
+          "lines_per_run": 11.2,
+          "duplicates": 6,
+          "merged": 0,
+          "noise": 20,
+          "leisure": 3,
+          "other_tasks_segments": "4/45",
+          "degraded_runs": 0,
+          "seconds_per_day": 19.67,
+          "missed": {
+            "proration-review": 5,
+            "acme-escalation": 3,
+            "search-ranking": 1,
+            "webhook-incident": 4,
+            "flaky-test": 2,
+            "release-notes": 5,
+            "bug-triage": 4,
+            "sam-one-on-one": 5,
+            "pagination-answer": 4,
+            "rate-limit": 3,
+            "onboarding-design": 1,
+            "q4-okrs": 1
+          },
+          "faithfulness": {
+            "status_checked": 33,
+            "status_correct": 26,
+            "status_accuracy_pct": 78.8,
+            "contradictions": 1,
+            "contradiction_examples": [
+              {
+                "day": "parallel-morning",
+                "run": 4,
+                "item": "acme-escalation",
+                "phrase": "not sent"
+              }
+            ],
+            "unsupported_numbers": 2,
+            "unsupported_number_examples": [
+              {
+                "day": "parallel-morning",
+                "run": 1,
+                "number": "107",
+                "line": "- **Review the design doc** — In progress. Designed the screen 107 documentation"
+              },
+              {
+                "day": "parallel-morning",
+                "run": 1,
+                "number": "108",
+                "line": "- **Review the rollout plan** — In progress. Designed the screen 108 rollout plan"
+              }
+            ]
+          }
+        }
+      },
+      "ask_agent": {
+        "reasoning_off": {
+          "thinking_budget_tokens": 0,
+          "single_passed": 9,
+          "single_total": 20,
+          "en_passed": "6/10",
+          "sr_latn_passed": "1/5",
+          "sr_cyr_passed": "2/5",
+          "tag_leaks": 0,
+          "script_failures": 2,
+          "agent_passed_native": 0,
+          "agent_total": 4,
+          "median_single_seconds": 0.589
+        },
+        "reasoning_low": {
+          "thinking_budget_tokens": 512,
+          "single_passed": 6,
+          "single_total": 20,
+          "en_passed": "6/10",
+          "sr_latn_passed": "0/5",
+          "sr_cyr_passed": "0/5",
+          "tag_leaks": 2,
+          "script_failures": 3,
+          "agent_passed_native": 3,
+          "agent_total": 4,
+          "median_single_seconds": 3.519
+        }
+      },
+      "notes": {
+        "reasoning_off": {
+          "golden6": {
+            "completed": "6/6",
+            "facts_hit": 37,
+            "facts_total": 44,
+            "facts_recall_pct": 84.1,
+            "traps_avoided": 11,
+            "traps_total": 12,
+            "traps_avoided_pct": 91.7,
+            "user_actions_hit": 10,
+            "user_actions_total": 13,
+            "user_actions_pct": 76.9,
+            "script_clean_meetings": "6/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": true,
+                "summary_chars": 1721,
+                "actions_count": 2,
+                "decisions_count": 1,
+                "facts_hit": "7/8",
+                "facts_missed": [
+                  "mic_fix_thu"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist",
+                  "user_installer"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": true,
+                "summary_chars": 1199,
+                "actions_count": 3,
+                "decisions_count": 0,
+                "facts_hit": "5/7",
+                "facts_missed": [
+                  "cap_table_16",
+                  "external_review_next_week"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": true,
+                "summary_chars": 1074,
+                "actions_count": 5,
+                "decisions_count": 1,
+                "facts_hit": "4/7",
+                "facts_missed": [
+                  "corrected_thu_1530",
+                  "week1_local_week2_connected",
+                  "testers_call_wed"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": true,
+                "summary_chars": 2287,
+                "actions_count": 9,
+                "decisions_count": 0,
+                "facts_hit": "8/8",
+                "facts_missed": [],
+                "traps_failed": [
+                  "no_automate_screenshots_action"
+                ],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": true,
+                "summary_chars": 1573,
+                "actions_count": 5,
+                "decisions_count": 2,
+                "facts_hit": "6/7",
+                "facts_missed": [
+                  "redacted_trace_noon"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_trace"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": true,
+                "summary_chars": 1635,
+                "actions_count": 5,
+                "decisions_count": 0,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              }
+            },
+            "proxy": {
+              "requests": 12,
+              "status_counts": {
+                "200": 12
+              },
+              "finish_counts": {
+                "stop": 12
+              },
+              "requests_with_reasoning": 0,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 6,
+              "raw_nonzero_action_schema_calls": 6,
+              "median_decode_tok_s": 99.61,
+              "median_prefill_tok_s": 6548.32
+            },
+            "total_raw_actions": 36,
+            "total_actions": 29,
+            "total_rejections": 10
+          }
+        },
+        "reasoning_low": {
+          "golden6": {
+            "completed": "6/6",
+            "facts_hit": 42,
+            "facts_total": 44,
+            "facts_recall_pct": 95.5,
+            "traps_avoided": 12,
+            "traps_total": 12,
+            "traps_avoided_pct": 100.0,
+            "user_actions_hit": 9,
+            "user_actions_total": 13,
+            "user_actions_pct": 69.2,
+            "script_clean_meetings": "6/6",
+            "meetings": {
+              "release-handoff": {
+                "complete": true,
+                "summary_chars": 2197,
+                "actions_count": 4,
+                "decisions_count": 1,
+                "facts_hit": "8/8",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_checklist",
+                  "user_reports"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "vault-risk": {
+                "complete": true,
+                "summary_chars": 1769,
+                "actions_count": 1,
+                "decisions_count": 0,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_regression"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "multilingual-corrections": {
+                "complete": true,
+                "summary_chars": 1613,
+                "actions_count": 1,
+                "decisions_count": 0,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "atlas": {
+                "complete": true,
+                "summary_chars": 1999,
+                "actions_count": 6,
+                "decisions_count": 0,
+                "facts_hit": "7/8",
+                "facts_missed": [
+                  "privacy_copy_tomorrow"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "incident-en": {
+                "complete": true,
+                "summary_chars": 1694,
+                "actions_count": 4,
+                "decisions_count": 2,
+                "facts_hit": "6/7",
+                "facts_missed": [
+                  "redacted_trace_noon"
+                ],
+                "traps_failed": [],
+                "user_actions_missed": [
+                  "user_trace"
+                ],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              },
+              "staging-sr": {
+                "complete": true,
+                "summary_chars": 1405,
+                "actions_count": 6,
+                "decisions_count": 2,
+                "facts_hit": "7/7",
+                "facts_missed": [],
+                "traps_failed": [],
+                "user_actions_missed": [],
+                "script_clean": true,
+                "script_details": {
+                  "clean": true,
+                  "non_serbian_cyrillic_count": 0,
+                  "russian_lexical_hits": [],
+                  "mixed_script_words": [],
+                  "wrong_script": false
+                }
+              }
+            },
+            "proxy": {
+              "requests": 14,
+              "status_counts": {
+                "200": 14
+              },
+              "finish_counts": {
+                "stop": 13,
+                "length": 1
+              },
+              "requests_with_reasoning": 8,
+              "think_tag_leaks_in_content": 0,
+              "raw_zero_action_schema_calls": 5,
+              "raw_nonzero_action_schema_calls": 8,
+              "median_decode_tok_s": 110.96,
+              "median_prefill_tok_s": 5310.03
+            },
+            "total_raw_actions": 48,
+            "total_actions": 22,
+            "total_rejections": 8
+          }
+        }
+      },
+      "private_dir": "Local/lightweight-1gb-b12977-eval-2026-12-11/minicpm5-1b-q8"
+    }
+  },
+  "mcnemar": {}
+}

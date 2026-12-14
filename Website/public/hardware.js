@@ -88,18 +88,18 @@
     ],
     llm: [
       {
-        id: 'qwen3.5-0.8b',
-        name: 'Qwen3.5 0.8B',
-        format: 'GGUF Q4_K_M',
+        id: 'qwen3.5-2b',
+        name: 'Qwen3.5 2B (LokalBot v4)',
+        format: 'GGUF Q4_K_M (32K ctx)',
         platforms: ['mac', 'windows', 'linux'],
-        diskGb: { mac: 0.53, windows: 0.53, linux: 0.53 },
-        activeGb: { mac: 1.80, windows: 1.80, linux: 1.80 },
-        fullKvGb: 3.53,
+        diskGb: { mac: 1.29, windows: 1.29, linux: 1.29 },
+        activeGb: { mac: 2.23, windows: 2.23, linux: 2.23 },
+        fullKvGb: 4.29,
         minRamGb: 8,
         tier: 'lightweight',
-        metric: '0.53 GB weights · short meetings',
-        benchHash: 'summaries-mac-extraction',
-        note: 'Compact built-in fallback for 8 GB Macs and lightweight laptops.'
+        metric: '107/120 memory · Blind21 median 14.41 s vs 32.55 s for stock 2B (2.26× faster) · 6/6 tools',
+        benchUrl: 'https://github.com/stevyhacker/LokalBot/blob/master/Benchmarks/think/Qwen3.5-2B-LokalBot-v4/2026-12-11/REPORT.md',
+        note: 'Apache-2.0 fine-tuned Lightweight Think model for 8 GB Macs and laptops. 107/120 memory retention, 69.9% fewer Blind21 validator rejections, 6/6 native tools.'
       },
       {
         id: 'qwen3.5-4b',
@@ -292,7 +292,7 @@
     picks.diar = os === 'mac' ? 'nemotron-3' : 'pyannote-titanet';
 
     if (effectiveProfile === 'lightweight') {
-      picks.llm = 'qwen3.5-0.8b';
+      picks.llm = 'qwen3.5-2b';
     } else if (effectiveProfile === 'quality') {
       if (ramGb >= 48 && (os === 'mac' || vramGb >= 24)) {
         picks.llm = 'qwen4-35b-a3b';
@@ -302,7 +302,7 @@
         picks.llm = 'qwen3.5-4b';
       }
     } else {
-      picks.llm = ramGb <= 8 ? 'qwen3.5-0.8b' : 'qwen3.5-4b';
+      picks.llm = ramGb <= 8 ? 'qwen3.5-2b' : 'qwen3.5-4b';
     }
 
     if (effectiveProfile === 'lightweight' || ramGb <= 8) {
@@ -924,7 +924,7 @@
                <span class="hw-model-note">${escapeHtml(r.model.note)}</span>`
             : `<strong class="hw-model-static">${escapeHtml(r.model.name)}</strong> <span class="hw-model-fmt">${escapeHtml(r.model.format)}</span>
                <span class="hw-model-note">${escapeHtml(r.model.note)}</span>`;
-          const benchUrl = r.model.benchHash ? `/benchmarks#${r.model.benchHash}` : '/benchmarks';
+          const benchUrl = r.model.benchUrl ?? (r.model.benchHash ? `/benchmarks#${r.model.benchHash}` : '/benchmarks');
           return `
             <tr>
               <td>
@@ -934,7 +934,7 @@
               <td>${modelCell}</td>
               <td class="hw-num">${r.diskGb.toFixed(2)} GB</td>
               <td class="hw-num">${r.activeGb.toFixed(2)} GB</td>
-              <td><a class="hw-bench-link" href="${benchUrl}">${escapeHtml(r.model.metric)}</a></td>
+              <td><a class="hw-bench-link" href="${escapeHtml(benchUrl)}">${escapeHtml(r.model.metric)}</a></td>
             </tr>`;
         }).join('');
       }

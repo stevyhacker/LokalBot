@@ -142,6 +142,23 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).contains(entry))
     }
 
+    func testLightweightPresetUsesQwen35TwoBLokalBotV4() throws {
+        XCTAssertEqual(ModelCatalog.compactFallbackID, "qwen3.5-2b-lokalbot-v4")
+        XCTAssertEqual(ModelCatalog.previousCompactFallbackID, "qwen3.5-0.8b")
+        XCTAssertEqual(ModelStackPreset.lightweight.mainModelID, ModelCatalog.compactFallbackID)
+        let entry = try XCTUnwrap(ModelCatalog.entry(id: ModelCatalog.compactFallbackID))
+        XCTAssertEqual(entry.displayName, "Qwen3.5 2B (LokalBot v4)")
+        XCTAssertEqual(entry.fileName, "Qwen3.5-2B-LokalBot-v4-Q4_K_M.gguf")
+        XCTAssertEqual(entry.sizeBytes, 1_285_208_032)
+        XCTAssertEqual(entry.sha256, "034cc622fa591ed3244a32443c0f7800e938c3d3c46b82a49e968d3e188157e2")
+        XCTAssertTrue(entry.url.contains("/resolve/4efd3b4d7fa1ac2cfea6b5e5bcbfec7d5ae87959/"))
+        XCTAssertFalse(entry.isLegacy)
+        XCTAssertTrue(ModelCatalog.mainLLMEntries(custom: []).contains(entry))
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).contains(entry))
+        let legacy = try XCTUnwrap(ModelCatalog.entry(id: ModelCatalog.previousCompactFallbackID))
+        XCTAssertTrue(legacy.isLegacy)
+    }
+
     func testQwenASRModelsAreRunnableChoices() {
         XCTAssertTrue(TranscriptionModelChoice.allCases.contains(.qwenASR17BLokalBotV3))
         XCTAssertTrue(TranscriptionModelChoice.allCases.contains(.qwenASR17B))
@@ -183,7 +200,7 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(ModelStackPreset.recommended.modelSummary,
                        "Transcribe: Qwen3-ASR 1.7B (LokalBot v3), Think: Qwen3.5 4B (LokalBot v4), Autocomplete: Gemma 4 E2B (LokalBot v4)")
         XCTAssertEqual(ModelStackPreset.lightweight.modelSummary,
-                       "Transcribe: Qwen3-ASR 0.6B (LokalBot v1), Think: Qwen3.5 0.8B, Autocomplete: LFM2.5 1.2B Instruct")
+                       "Transcribe: Qwen3-ASR 0.6B (LokalBot v1), Think: Qwen3.5 2B (LokalBot v4), Autocomplete: LFM2.5 1.2B Instruct")
     }
 
     func testGraniteSpeechModelIsRunnableChoice() {
@@ -299,6 +316,7 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertFalse(ids.contains("ministral-3-3b-instruct-2512"),
                        "Main LLM experiments are not for cotyping")
         XCTAssertFalse(ids.contains("qwen3.5-2b"), "legacy models stay hidden until downloaded or selected")
+        XCTAssertFalse(ids.contains("qwen3.5-2b-lokalbot-v4"))
         XCTAssertFalse(ids.contains("qwen3.5-0.8b"))
         XCTAssertFalse(ids.contains("qwen3.5-4b"))
         XCTAssertFalse(ids.contains("lfm2.5-8b-a1b"))
@@ -307,7 +325,7 @@ final class ModelCatalogTests: XCTestCase {
     func testSuggestedListsPreserveCuratedOrderAndRevealDownloadedLegacyByRole() {
         XCTAssertEqual(ModelCatalog.mainLLMEntries(custom: []).map(\.id), [
             "qwen3.5-4b-lokalbot-v4",
-            "qwen3.5-0.8b",
+            "qwen3.5-2b-lokalbot-v4",
             "gemma4-12b",
             "qwen4-35b-a3b",
             "inkling-2-mini",
@@ -332,6 +350,8 @@ final class ModelCatalogTests: XCTestCase {
             .map(\.id).contains("qwen3.5-4b"))
         XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["qwen3.5-0.8b"])
             .map(\.id).contains("qwen3.5-0.8b"))
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["qwen3.5-2b-lokalbot-v4"])
+            .map(\.id).contains("qwen3.5-2b-lokalbot-v4"))
         XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: [], downloadedIDs: ["lfm2.5-8b-a1b"])
             .map(\.id).contains("lfm2.5-8b-a1b"))
 

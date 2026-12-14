@@ -1267,7 +1267,11 @@ impl ReasoningSupport {
             | "gemma4-12b"
             | "lfm2.5-1.2b-instruct"
             | "granite-4.1-3b" => Self::new(&adjustable, Some(Off)),
-            id if id.starts_with("qwen3.5-4b-lokalbot-v") => Self::new(&adjustable, Some(Off)),
+            id if id.starts_with("qwen3.5-4b-lokalbot-v")
+                || id.starts_with("qwen3.5-2b-lokalbot-v") =>
+            {
+                Self::new(&adjustable, Some(Off))
+            }
             _ => Self::new(&adjustable, None),
         }
     }
@@ -2887,6 +2891,7 @@ mod tests {
             "qwen3.5-0.8b",
             "granite-4.1-3b",
             "qwen3.5-4b-lokalbot-v4",
+            "qwen3.5-2b-lokalbot-v4",
         ] {
             let woken = llama_body(model, ReasoningLevel::Low, &request);
             assert_eq!(woken["thinking_budget_tokens"], 512, "{model}");
@@ -3851,14 +3856,24 @@ mod tests {
 
     #[test]
     fn tuned_lokalbot_qwen_defaults_thinking_off() {
+        for id in ["qwen3.5-4b-lokalbot-v4", "qwen3.5-2b-lokalbot-v4"] {
+            let tuned = catalog::entry(id).unwrap();
+            let support = ReasoningSupport::built_in(tuned);
+            assert_eq!(support.default_level, Some(ReasoningLevel::Off), "{id}");
+            assert_eq!(
+                ReasoningSupport::known(Dialect::LlamaServer, "http://127.0.0.1:8080/v1", id)
+                    .default_level,
+                Some(ReasoningLevel::Off),
+                "{id}"
+            );
+        }
         let v4 = catalog::entry("qwen3.5-4b-lokalbot-v4").unwrap();
         let support = ReasoningSupport::built_in(v4);
-        assert_eq!(support.default_level, Some(ReasoningLevel::Off));
         assert_eq!(
             ReasoningSupport::known(
                 Dialect::LlamaServer,
                 "http://127.0.0.1:8080/v1",
-                "qwen3.5-4b-lokalbot-v4"
+                "qwen3.5-2b-lokalbot-v5"
             )
             .default_level,
             Some(ReasoningLevel::Off)

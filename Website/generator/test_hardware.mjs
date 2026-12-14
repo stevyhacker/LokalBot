@@ -13,7 +13,8 @@ test('hardware calculator covers Mac, Windows, and Linux tiers with v0.14.0 fine
   assert.equal(mac8.budgetGb, 4);
   assert.ok(['comfortable', 'lru'].includes(mac8.status), `expected comfortable/lru on 8 GB Mac, got ${mac8.status}`);
   assert.equal(mac8.rows.find((r) => r.roleKey === 'stt').model.name, 'Qwen3-ASR 0.6B (LokalBot v1)');
-  assert.equal(mac8.rows.find((r) => r.roleKey === 'llm').model.id, 'qwen3.5-0.8b');
+  assert.equal(mac8.rows.find((r) => r.roleKey === 'llm').model.id, 'qwen3.5-2b');
+  assert.equal(mac8.rows.find((r) => r.roleKey === 'llm').model.name, 'Qwen3.5 2B (LokalBot v4)');
   assert.equal(mac8.rows.find((r) => r.roleKey === 'auto').model.id, 'lfm2.5-1.2b');
 
   const mac16 = hw.evaluateStack({ os: 'mac', ramGb: 16, profile: 'auto' });
@@ -76,6 +77,15 @@ test('URL state serialization, Markdown export, and PNG stack card spec round-tr
   assert.equal(card.footer, 'lokalbot.com/hardware');
   assert.equal(card.rows.length, res.rows.length);
   assert.ok(card.shareUrl.startsWith('https://www.lokalbot.com/hardware?'));
+});
+
+test('the lightweight recommendation links to the measured 2B comparison', () => {
+  const result = hw.evaluateStack({ os: 'mac', ramGb: 8, profile: 'auto' });
+  const model = result.rows.find((row) => row.roleKey === 'llm').model;
+  const report = 'Benchmarks/think/Qwen3.5-2B-LokalBot-v4/2026-12-11/REPORT.md';
+  assert.equal(model.benchUrl, `https://github.com/stevyhacker/LokalBot/blob/master/${report}`);
+  assert.match(model.metric, /Blind21 median.*stock 2B/);
+  assert.match(fs.readFileSync(path.join(ROOT, report), 'utf8'), /14\.41 s .*2\.26x/);
 });
 
 test('every benchHash in hardware.js matches a real suite in benchmarks.json', () => {

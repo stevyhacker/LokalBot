@@ -666,6 +666,7 @@ fn the_level_file_says_whether_the_model_thinks_by_default() {
     };
     assert!(default_off("gemma4-e4b"));
     assert!(default_off("qwen3.5-0.8b"));
+    assert!(default_off("qwen3.5-2b-lokalbot-v4"));
     assert!(!default_off("qwen3.5-4b"));
     assert!(!default_off("lfm2.5-8b-a1b"));
 }
