@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "lokalbot",
   "title": "LokalBot",
-  "description": "Search your local LokalBot meetings, ask about them, and draft replies from what was said.",
+  "description": "Search your local LokalBot meetings and indexed files, ask about them, and draft replies from what was said.",
   "icon": "icon.png",
   "author": "stevan_bogosavljevic",
   "categories": [
@@ -58,6 +58,20 @@
       "title": "Recent Meetings",
       "description": "Browse your 20 most recent captured meetings with dates, durations, and capture flags.",
       "mode": "view"
+    },
+    {
+      "name": "search-files",
+      "title": "Search Files",
+      "description": "Search indexed documents, PDFs, screenshots, and images in folders you chose under Files.",
+      "mode": "view",
+      "arguments": [
+        {
+          "name": "query",
+          "placeholder": "Search files…",
+          "type": "text",
+          "required": true
+        }
+      ]
     }
   ],
   "preferences": [

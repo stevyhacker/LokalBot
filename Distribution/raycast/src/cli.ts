@@ -160,3 +160,45 @@ export function describeAskError(outcome: AskOutcome): {
       return { title: "LokalBot could not answer", message: outcome.text };
   }
 }
+
+export function cliErrorText(error: unknown): string {
+  if (error && typeof error === "object" && "stderr" in error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    if (typeof stderr === "string" && stderr.trim()) {
+      return stderr.trim();
+    }
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function describeFilesError(error: unknown): {
+  title: string;
+  message: string;
+  openApp?: boolean;
+} {
+  const text = cliErrorText(error);
+  if (text.includes("[files_access_disabled]")) {
+    return {
+      title: "Turn on Files access",
+      message:
+        "In LokalBot, open Settings → External Agents, turn on “Allow external agents to read your LokalBot data”, and tick Files.",
+      openApp: true,
+    };
+  }
+  if (text.includes("[files_unavailable]")) {
+    return {
+      title: "No indexed folders yet",
+      message:
+        "In LokalBot, open Settings → Files, turn on Files, and choose folders to index.",
+      openApp: true,
+    };
+  }
+  if (/Unexpected argument 'search-files'/.test(text)) {
+    return {
+      title: "Update LokalBot",
+      message:
+        "Update LokalBot to the latest version to search indexed files from Raycast.",
+    };
+  }
+  return { title: "Search failed", message: text };
+}
