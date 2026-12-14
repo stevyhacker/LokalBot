@@ -298,6 +298,12 @@ test("app.js release asset regexes match shipped release artifact names and keep
   assert.ok(source.includes('document.documentElement.classList.add("js")'));
   assert.ok(source.includes("window.location.origin + window.location.pathname"));
   assert.ok(source.includes("requestIdleCallback"));
+  assert.ok(source.includes("data-windows-copy"));
+  assert.ok(source.includes("data-windows-cmd"));
+
+  const indexHtml = fs.readFileSync(path.join(repoRoot, "Website", "public", "index.html"), "utf8");
+  assert.ok(indexHtml.includes('data-windows-copy="winget install LokalBot"'));
+  assert.ok(indexHtml.includes('data-windows-cmd="winget install LokalBot"'));
 
   const css = fs.readFileSync(path.join(repoRoot, "Website", "public", "styles.css"), "utf8");
   assert.ok(css.includes("html.js .reveal { opacity: 0;"));

@@ -202,6 +202,7 @@ test('local share page renders OS-aware install tabs and MCP bridge commands', (
   assert.ok(winPage.includes('<div data-os-panel="win32">'));
   assert.ok(winPage.includes('<div data-os-panel="darwin" hidden>'));
   assert.ok(winPage.includes('<div data-os-panel="linux" hidden>'));
+  assert.ok(winPage.includes('winget install LokalBot'));
   assert.ok(winPage.includes('scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket'));
   assert.ok(winPage.includes('scoop install lokalbot/lokalbot'));
 
