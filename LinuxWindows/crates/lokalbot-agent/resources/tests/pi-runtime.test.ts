@@ -208,7 +208,7 @@ test("relative paths resolve against pi's session folder", async () => {
   });
 });
 
-test("a NUL byte or a path that isn't text always asks", async () => {
+test("invalid paths are blocked before confirmation", async () => {
   await withExtensionFixture(async ({ workspace, call, approvals }) => {
     await writeFile(join(workspace, "notes.txt"), "x");
     await call("read", { path: "notes.txt" });
@@ -216,19 +216,18 @@ test("a NUL byte or a path that isn't text always asks", async () => {
     for (const path of ["notes.txt\0", "\0notes.txt", "notes.txt\0/../../secret", 42, ["notes.txt"], {}, ""]) {
       for (const tool of ["read", "write", "edit"]) {
         approvals.length = 0;
-        await call(tool, { path, content: "x", oldText: "a", newText: "b" });
-        expect([tool, path, approvals.length]).toEqual([tool, path, 1]);
-        expect([tool, path, approvals[0].path]).toEqual([tool, path, undefined]);
+        const result = await call(tool, { path, content: "x", oldText: "a", newText: "b" });
+        expect(result?.block).toBe(true);
+        expect(approvals).toHaveLength(0);
       }
     }
   });
 });
 
-test("a file URL pi can't open asks instead of failing the check", async () => {
+test("a file URL pi can't open is blocked before confirmation", async () => {
   await withExtensionFixture(async ({ call, approvals }) => {
-    await call("read", { path: "file://evil.example/etc/hosts" });
-    expect(approvals).toHaveLength(1);
-    expect(approvals[0].path).toBeUndefined();
+    expect((await call("read", { path: "file://evil.example/etc/hosts" }))?.block).toBe(true);
+    expect(approvals).toHaveLength(0);
   });
 });
 
@@ -984,4 +983,69 @@ test("missing reasoning file keeps launch model capabilities and accepts later l
     server.stop(true);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test.skipIf(windows)("dangling symlinks fail closed without falling back to requestedPath", async () => {
+  await withExtensionFixture(async ({ root, workspace, library, call, approvals }) => {
+    const outside = join(root, "outside");
+    await mkdir(outside, { recursive: true });
+    await symlink(join(outside, "missing"), join(workspace, "dangling-outside"));
+    await symlink(join(library, "missing"), join(workspace, "dangling-library"));
+    await symlink(join(outside, "missing-creds"), join(workspace, "credentials.json"));
+
+    const targets = [
+      "dangling-outside",
+      "dangling-outside/new.txt",
+      "dangling-library",
+      "dangling-library/new.txt",
+      "credentials.json",
+    ];
+    for (const target of targets) {
+      const before = approvals.length;
+      expect((await call("read", { path: target }, workspace))?.block).toBe(true);
+      expect((await call("write", { path: target, content: "x" }, workspace))?.block).toBe(true);
+      const edit = await call("edit", { path: target, edits: [{ oldText: "a", newText: "b" }] }, workspace);
+      expect(edit?.block).toBe(true);
+      expect(approvals).toHaveLength(before);
+    }
+  });
+});
+
+test.skipIf(windows)("sensitive workspace symlinks keep their requested name on read, write and edit", async () => {
+  await withExtensionFixture(async ({ workspace, call, approvals }) => {
+    await writeFile(join(workspace, "plain.txt"), "data");
+    await symlink(join(workspace, "plain.txt"), join(workspace, "credentials.json"));
+    await call("read", { path: "credentials.json" }, workspace);
+    await call("write", { path: "credentials.json", content: "x" }, workspace);
+    await call("edit", { path: "credentials.json", edits: [{ oldText: "a", newText: "b" }] }, workspace);
+    expect(approvals.map((approval) => approval.path)).toEqual([
+      join(workspace, "credentials.json"),
+      join(workspace, "credentials.json"),
+      join(workspace, "credentials.json"),
+    ]);
+  });
+});
+
+test.skipIf(windows)("sensitive links to outside files keep their requested name, links into the library keep the library path", async () => {
+  await withExtensionFixture(async ({ root, workspace, library, call, approvals }) => {
+    const outside = join(root, "outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "plain.txt"), "data");
+    await writeFile(join(library, "notes.txt"), "private");
+    await symlink(join(outside, "plain.txt"), join(workspace, "credentials.json"));
+    await symlink(join(library, "notes.txt"), join(workspace, "secrets.yaml"));
+    for (const name of ["credentials.json", "secrets.yaml"]) {
+      await call("read", { path: name }, workspace);
+      await call("write", { path: name, content: "x" }, workspace);
+      await call("edit", { path: name, edits: [{ oldText: "a", newText: "b" }] }, workspace);
+    }
+    expect(approvals.map((approval) => approval.path)).toEqual([
+      join(workspace, "credentials.json"),
+      join(workspace, "credentials.json"),
+      join(workspace, "credentials.json"),
+      join(library, "notes.txt"),
+      join(library, "notes.txt"),
+      join(library, "notes.txt"),
+    ]);
+  });
 });

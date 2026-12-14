@@ -22,6 +22,10 @@ struct AgentApprovalRequest: Equatable, Identifiable {
     var arguments: String?
 
     var canApprove: Bool {
+        if ["read", "write", "edit"].contains(tool.lowercased()) {
+            guard let path, !path.isEmpty,
+                  AgentApprovalPolicy.canonicalFileURL(URL(fileURLWithPath: path)) != nil else { return false }
+        }
         if let arguments {
             return !isTruncated && arguments.utf16.count <= 64 * 1_024
         }

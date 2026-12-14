@@ -4,6 +4,17 @@ ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 BIN="${LOKALBOT_APP:-/Applications/LokalBot.app}/Contents/MacOS/LokalBot"
 BUN="${LOKALBOT_TEST_BUN:-$(command -v bun || true)}"
 [[ -x "$BIN" ]] || { echo "no app binary at $BIN"; exit 2; }
+has_test_hooks() {
+  local file
+  for file in "$BIN" "$BIN.debug.dylib"; do
+    [[ -f "$file" ]] && grep -aq -- "$1" "$file" && return 0
+  done
+  return 1
+}
+if ! has_test_hooks '--set-boundaries'; then
+  echo "$BIN was built without LOKALBOT_TEST_HOOKS; set LOKALBOT_APP to a Debug build" >&2
+  exit 2
+fi
 [[ -x "$BUN" ]] || { echo "Bun is required (LOKALBOT_TEST_BUN)"; exit 2; }
 REAL_ASR=0; [[ "${1:-}" == "--real-asr" ]] && REAL_ASR=1
 MAX_WER="${LOKALBOT_DAY_MAX_WER:-0.10}"

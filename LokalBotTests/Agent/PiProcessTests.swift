@@ -55,13 +55,13 @@ final class PiProcessTests: XCTestCase {
     }
 
     func testStderrTailIsCaptured() async throws {
-        let process = PiProcess(plan: plan("/bin/sh", ["-c", "echo boom >&2"]))
-        try await process.start()
-        for await _ in await process.lines {}
-        try await Task.sleep(for: .milliseconds(200))
-        let tail = await process.stderrTail
-        XCTAssertTrue(tail.contains("boom"), "\(tail)")
-        await process.stop()
+        for iteration in 1...25 {
+            let process = PiProcess(plan: plan("/bin/sh", ["-c", "exec 1>&-; echo boom >&2"]))
+            try await process.start()
+            for await _ in await process.lines {}
+            let tail = await process.stderrTail
+            XCTAssertEqual(tail, ["boom"], "iteration \(iteration)")
+        }
     }
 
     func testStopIsIdempotent() async throws {

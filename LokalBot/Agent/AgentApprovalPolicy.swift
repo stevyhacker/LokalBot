@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum ApprovalScope: Equatable {
@@ -17,7 +18,9 @@ struct AgentApprovalPolicy: Equatable {
     var mode: AgentApprovalMode = .askBeforeChanges
     var protectedWriteRoots: [URL] = []
     private(set) var sessionAllowedTools: Set<String> = []
+#if LOKALBOT_TEST_HOOKS
     private(set) var automationApprovesWorkspaceFileChanges = false
+#endif
     var modelRunsOnThisMac = false
     var allowsLibraryLookups = false
 
@@ -31,8 +34,11 @@ struct AgentApprovalPolicy: Equatable {
         selectedWorkspace: URL
     ) -> Verdict {
         let normalizedTool = tool.lowercased()
-        if Self.isFileChange(tool: normalizedTool) || normalizedTool == "read",
-           Self.isProtected(path, roots: protectedWriteRoots) { return .ask }
+        if Self.isFileChange(tool: normalizedTool) || normalizedTool == "read" {
+            if Self.isProtected(path, roots: protectedWriteRoots) { return .ask }
+            guard let path, !path.isEmpty,
+                  Self.canonicalFileURL(URL(fileURLWithPath: path)) != nil else { return .ask }
+        }
 
         if Self.requestMatchesSelectedWorkspace(
             requestWorkspace: requestWorkspace,
@@ -49,7 +55,8 @@ struct AgentApprovalPolicy: Equatable {
                 if normalizedTool == "read",
                    !Self.isSensitiveWorkspacePath(path, relativeTo: selectedWorkspace) { return .allow }
                 if Self.isFileChange(tool: normalizedTool),
-                   Self.isInsideWorkspace(path: path, selectedWorkspace: selectedWorkspace) {
+                   Self.isInsideWorkspace(path: path, selectedWorkspace: selectedWorkspace),
+                   !Self.isSensitiveWorkspacePath(path, relativeTo: selectedWorkspace) {
                     return .allow
                 }
             case .fullAccess:
@@ -63,7 +70,9 @@ struct AgentApprovalPolicy: Equatable {
             requestWorkspace: requestWorkspace,
             selectedWorkspace: selectedWorkspace,
             protectedWriteRoots: protectedWriteRoots) else { return .ask }
+#if LOKALBOT_TEST_HOOKS
         if automationApprovesWorkspaceFileChanges { return .allow }
+#endif
         if sessionAllowedTools.contains(normalizedTool) { return .allow }
         return .ask
     }
@@ -83,9 +92,11 @@ struct AgentApprovalPolicy: Equatable {
         sessionAllowedTools.insert(tool.lowercased())
     }
 
+#if LOKALBOT_TEST_HOOKS
     mutating func approveWorkspaceFileChangesForAutomation() {
         automationApprovesWorkspaceFileChanges = true
     }
+#endif
 
     static func canPersistApproval(
         tool: String,
@@ -96,8 +107,9 @@ struct AgentApprovalPolicy: Equatable {
     ) -> Bool {
         guard isFileChange(tool: tool),
               !isProtected(path, roots: protectedWriteRoots),
-              let path,
-              let requestWorkspace,
+              !isSensitiveWorkspacePath(path, relativeTo: selectedWorkspace),
+              let path, !path.isEmpty,
+              let requestWorkspace, !requestWorkspace.isEmpty,
               let requestedRoot = canonicalFileURL(URL(fileURLWithPath: requestWorkspace)),
               let selectedRoot = canonicalFileURL(selectedWorkspace),
               requestedRoot.path == selectedRoot.path,
@@ -114,7 +126,7 @@ struct AgentApprovalPolicy: Equatable {
         requestWorkspace: String?,
         selectedWorkspace: URL
     ) -> Bool {
-        guard let requestWorkspace,
+        guard let requestWorkspace, !requestWorkspace.isEmpty,
               let requestedRoot = canonicalFileURL(URL(fileURLWithPath: requestWorkspace)),
               let selectedRoot = canonicalFileURL(selectedWorkspace) else { return false }
         return requestedRoot.path == selectedRoot.path
@@ -178,13 +190,17 @@ struct AgentApprovalPolicy: Equatable {
 
     static func isSensitiveWorkspacePath(_ path: String?, relativeTo workspace: URL? = nil) -> Bool {
         guard let path, !path.isEmpty else { return false }
-        let requestedURL: URL
-        if path.hasPrefix("/") || workspace == nil {
-            requestedURL = URL(fileURLWithPath: path).standardizedFileURL
+        let rawPath: String
+        if path.hasPrefix("/") {
+            rawPath = path
+        } else if let workspace {
+            let base = workspace.path.hasSuffix("/") ? String(workspace.path.dropLast()) : workspace.path
+            rawPath = "\(base)/\(path)"
         } else {
-            requestedURL = URL(fileURLWithPath: path, relativeTo: workspace).standardizedFileURL
+            rawPath = path
         }
-        let candidates = [requestedURL, canonicalFileURL(requestedURL)].compactMap { $0 }
+        let rawURL = URL(fileURLWithPath: rawPath)
+        let candidates = [rawURL, rawURL.standardizedFileURL, canonicalFileURL(rawURL)].compactMap { $0 }
         return candidates.contains { url in
             let lowered = url.pathComponents.map { $0.lowercased() }
             if lowered.contains(where: sensitiveReadDirectories.contains) { return true }
@@ -200,7 +216,7 @@ struct AgentApprovalPolicy: Equatable {
     }
 
     private static func isInsideWorkspace(path: String?, selectedWorkspace: URL) -> Bool {
-        guard let path,
+        guard let path, !path.isEmpty,
               let selectedRoot = canonicalFileURL(selectedWorkspace),
               let requestedFile = canonicalFileURL(URL(fileURLWithPath: path)) else {
             return false
@@ -210,7 +226,8 @@ struct AgentApprovalPolicy: Equatable {
 
     private static func isProtected(_ path: String?, roots: [URL]) -> Bool {
         guard !roots.isEmpty else { return false }
-        guard let path, let file = canonicalFileURL(URL(fileURLWithPath: path)) else { return true }
+        guard let path, !path.isEmpty,
+              let file = canonicalFileURL(URL(fileURLWithPath: path)) else { return true }
         return roots.contains { root in
             guard let root = canonicalFileURL(root) else { return true }
             return file.pathComponents.starts(with: root.pathComponents)
@@ -218,24 +235,51 @@ struct AgentApprovalPolicy: Equatable {
     }
 
     static func canonicalFileURL(_ url: URL) -> URL? {
-        var ancestor = url.standardizedFileURL
-        var suffix: [String] = []
-        while !FileManager.default.fileExists(atPath: ancestor.path) {
-            let parent = ancestor.deletingLastPathComponent()
-            guard parent.path != ancestor.path else { return nil }
-            suffix.insert(ancestor.lastPathComponent, at: 0)
-            ancestor = parent
+        guard url.isFileURL else { return nil }
+        let rawPath = url.path
+        guard rawPath.hasPrefix("/"), !rawPath.contains("\0") else { return nil }
+        var current = "/"
+        var missing = false
+        for component in url.pathComponents.dropFirst() {
+            if component == "." || component == "/" { continue }
+            if component == ".." {
+                if missing { return nil }
+                guard let resolved = realpathString(current == "/" ? "/.." : "\(current)/..") else {
+                    return nil
+                }
+                current = resolved
+                continue
+            }
+            let candidate = current == "/" ? "/\(component)" : "\(current)/\(component)"
+            if missing {
+                current = candidate
+                continue
+            }
+            var info = stat()
+            if lstat(candidate, &info) == 0 {
+                guard let resolved = realpathString(candidate) else { return nil }
+                current = resolved
+            } else if errno == ENOENT {
+                missing = true
+                current = candidate
+            } else {
+                return nil
+            }
         }
-        var resolved = ancestor.resolvingSymlinksInPath()
-        for component in suffix {
-            resolved.appendPathComponent(component)
-        }
-        return resolved.standardizedFileURL
+        return URL(fileURLWithPath: current)
+    }
+
+    private static func realpathString(_ path: String) -> String? {
+        guard let pointer = realpath(path, nil) else { return nil }
+        defer { free(pointer) }
+        return String(cString: pointer)
     }
 
     mutating func resetSession() {
         sessionAllowedTools.removeAll()
+#if LOKALBOT_TEST_HOOKS
         automationApprovesWorkspaceFileChanges = false
+#endif
     }
 }
 

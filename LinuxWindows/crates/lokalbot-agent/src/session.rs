@@ -1093,6 +1093,7 @@ impl AgentSession {
         }
     }
 
+    #[cfg(any(test, debug_assertions))]
     pub fn approve_workspace_file_changes_for_automation(&mut self) {
         self.policy.approve_workspace_file_changes_for_automation();
     }
@@ -1308,7 +1309,7 @@ impl AgentSession {
         }
         let approval = parse_approval_payload(&request);
         if !approval.can_approve() {
-            let subject = if approval.arguments.is_none() {
+            let subject = if crate::transcript::is_shell_tool(&approval.tool) {
                 "The shell command".to_string()
             } else {
                 format!("The {} request", approval.tool)

@@ -69,4 +69,29 @@ final class HeadlessCommandParseTests: XCTestCase {
                        .recordCapture(seconds: 45, scenario: "meet-join"))
         XCTAssertNil(HeadlessCommand.parse(["LokalBot", "--record-capture", "soon"]))
     }
+
+    func testGatedHeadlessCommandsParseOnlyWhenTestHooksAreCompiledIn() {
+        XCTAssertTrue(HeadlessCommand.testHooksEnabled)
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--chat", "hi"]), .chat(question: "hi"))
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--agent", "hi"]), .agent(prompt: "hi"))
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--search", "redis"]), .search(query: "redis"))
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--record", "5"]), .record(seconds: 5))
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--shot-test"]), .shotTest)
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--digest"]), .digest(dayKey: nil))
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--dream"]), .dream(dayKey: nil))
+        XCTAssertEqual(HeadlessCommand.parse(["LokalBot", "--agent-sessions"]), .agentSessions(dayKey: nil))
+    }
+
+    func testLibraryInstanceLockRefusesSecondAcquireUntilReleased() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("headless-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var first: LibraryInstanceLock? = LibraryInstanceLock.acquire(root: root, timeout: 0)
+        XCTAssertNotNil(first)
+        XCTAssertNil(LibraryInstanceLock.acquire(root: root, timeout: 0))
+        first = nil
+        XCTAssertNotNil(LibraryInstanceLock.acquire(root: root, timeout: 0))
+    }
 }

@@ -640,9 +640,11 @@ final class AgentSessionController: ObservableObject {
         set { policy.allowsLibraryLookups = newValue }
     }
 
+#if LOKALBOT_TEST_HOOKS
     func approveWorkspaceFileChangesForAutomation() {
         policy.approveWorkspaceFileChangesForAutomation()
     }
+#endif
 
     func respondToApproval(id: String, approved: Bool, scope: ApprovalScope) async {
         guard let client else { return }
@@ -738,7 +740,8 @@ final class AgentSessionController: ObservableObject {
         }
         let approval = Self.parseApprovalPayload(request)
         guard approval.canApprove else {
-            let subject = approval.arguments == nil ? "The shell command" : "The \(approval.tool) request"
+            let subject = ["bash", "shell"].contains(approval.tool.lowercased())
+                ? "The shell command" : "The \(approval.tool) request"
             folder.appendNotice("\(subject) could not be reviewed in full and was declined. Nothing ran.", isError: true)
             try? await client.sendResponse(.uiConfirmResponse(requestID: request.id, confirmed: false))
             return
