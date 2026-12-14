@@ -12,7 +12,7 @@ use lokalbot_infer_proto::{BackendCapabilities, ChatMessage, KvQuant};
 
 use crate::hardware::HardwareProfile;
 
-pub trait GgmlExecutor: Send + Sync {
+pub trait GgmlExecutor: Send {
     fn open_model(
         &mut self,
         handle: ModelHandle,
