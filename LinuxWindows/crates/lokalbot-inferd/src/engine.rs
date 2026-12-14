@@ -28,7 +28,7 @@ const USER_PREFIX_BLOCK_TOKENS: usize = 32;
 
 #[derive(Clone, Copy)]
 enum CheckpointState {
-    Sequence(SlotId),
+    Sequence { slot: SlotId, shares_live_kv: bool },
     Snapshot(AnchorId),
 }
 
@@ -644,6 +644,11 @@ fn admit_job<B: ModelBackend>(
                 }
             }
         }
+        let retained_live_tokens = if hit_explicit_anchor {
+            0
+        } else {
+            cached_tokens as usize
+        };
         if !job.request.skip_kv_reuse
             && cached_tokens == 0
             && prefill_end > 0
@@ -659,9 +664,9 @@ fn admit_job<B: ModelBackend>(
                         .map(|cp| (cp.state, cp.tokens.len()))
                 })
             && match checkpoint {
-                CheckpointState::Sequence(from) => state
+                CheckpointState::Sequence { slot, .. } => state
                     .backend
-                    .copy_slot_kv(handle, from, slot_id)
+                    .copy_slot_kv(handle, slot, slot_id)
                     .unwrap_or(false),
                 CheckpointState::Snapshot(id) => state
                     .backend
@@ -669,8 +674,8 @@ fn admit_job<B: ModelBackend>(
                     .is_ok_and(|n| n as usize == cp_len),
             }
         {
-            if let CheckpointState::Sequence(id) = checkpoint {
-                shared_sequence = Some(id);
+            if let CheckpointState::Sequence { slot, .. } = checkpoint {
+                shared_sequence = Some(slot);
             }
             cached_tokens = cp_len as u32;
             state
@@ -687,13 +692,20 @@ fn admit_job<B: ModelBackend>(
                 .saturating_sub(job.request.max_answer_tokens)
                 as usize;
             for cp in checkpoints.iter_mut() {
-                if let CheckpointState::Sequence(seq) = cp.state
-                    && shared_sequence != Some(seq)
+                if let CheckpointState::Sequence {
+                    slot,
+                    shares_live_kv,
+                } = &mut cp.state
                 {
+                    *shares_live_kv = shared_sequence == Some(*slot)
+                        || (*shares_live_kv && cp.tokens.len() <= retained_live_tokens);
+                    if *shares_live_kv {
+                        continue;
+                    }
                     if cp.tokens.len() <= available {
                         available -= cp.tokens.len();
                     } else {
-                        state.backend.clear_slot_kv(handle, seq, 0)?;
+                        state.backend.clear_slot_kv(handle, *slot, 0)?;
                         cp.tokens.clear();
                     }
                 }
@@ -964,7 +976,10 @@ fn run_prefill_step<B: ModelBackend>(
                             .copy_slot_kv(slot.handle, slot.slot_id, seq)
                             .unwrap_or(false)
                     {
-                        Some(CheckpointState::Sequence(seq))
+                        Some(CheckpointState::Sequence {
+                            slot: seq,
+                            shares_live_kv: true,
+                        })
                     } else {
                         let key = AnchorKey {
                             model_hash: slot.resident_model_id.clone(),

@@ -813,6 +813,17 @@ mod tests {
                 assert!(run(make_req(id, &format!("{long}edit {id}"))).cached_tokens >= 3_799);
             }
             assert_eq!(run(make_req(11, base_prompt)).cached_tokens, 0);
+
+            let draft = "memo ".repeat(3_800);
+            let mut single = make_req(12, &draft);
+            single.max_answer_tokens = 1;
+            assert_eq!(run(single).cached_tokens, 0);
+            assert_eq!(
+                run(make_req(13, &format!("{draft}first edit"))).cached_tokens,
+                3_800
+            );
+            assert!(run(make_req(14, &format!("{draft}retyped edit"))).cached_tokens >= 3_799);
+            assert_eq!(run(make_req(15, &long)).cached_tokens, 0);
         }
     }
 

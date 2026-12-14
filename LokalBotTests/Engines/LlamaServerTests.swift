@@ -4,8 +4,8 @@ import XCTest
 final class LlamaServerTests: XCTestCase {
 
     func testBundledUnifiedAutocompletePrewarmsAndStreamsWithTheLocalModel() async throws {
-        guard let path = ProcessInfo.processInfo.environment["LOKALBOT_TEST_AUTOCOMPLETE_GGUF"] else {
-            throw XCTSkip("Set LOKALBOT_TEST_AUTOCOMPLETE_GGUF to a local autocomplete model for the bundled runtime replay.")
+        guard let path = ProcessInfo.processInfo.environment["LOKALBOT_COTYPING_TEST_MODEL"] else {
+            throw XCTSkip("Set LOKALBOT_COTYPING_TEST_MODEL to a local autocomplete model for the bundled runtime replay.")
         }
         let model = URL(fileURLWithPath: path)
         let port = try XCTUnwrap((52_000...58_000).first { LlamaServer.listeningPIDs(onPort: $0).isEmpty })
@@ -23,7 +23,7 @@ final class LlamaServerTests: XCTestCase {
         let request = CompletionRequest(
             prompt: "Hi Mira,\nThank you for sending me the notes from our meeting. I will send the checklist on",
             maxTokens: 8, temperature: 0, topP: 1, topK: 20, minP: 0, repeatPenalty: 1, seed: 7,
-            stop: ["\n"], requiredPrefix: " Thu")
+            stop: ["\n", "."], requiredPrefix: " Thu")
         try await engine.prewarmAutocomplete(request)
         let launchedUnified = await server.usesUnifiedRuntime
         XCTAssertTrue(launchedUnified)

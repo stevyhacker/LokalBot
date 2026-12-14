@@ -309,6 +309,15 @@ struct CotypingSSEEvent: Equatable {
     var isTerminal: Bool
     var probability: Float?
     var boundaryProbability: Float?
+
+    func checkedDelta(confidence: inout CotypingConfidenceDecision?) throws -> String? {
+        guard let delta else { return nil }
+        if confidence?.needsEvaluation == true, let probability,
+           confidence?.accept(piece: delta, probability: probability, boundaryProbability: boundaryProbability) == false {
+            throw CotypingConfidenceError.lowConfidence
+        }
+        return delta.isEmpty ? nil : delta
+    }
 }
 
 func cotypingParseSSEEvent(_ line: String, localProbabilities: Bool = false) -> CotypingSSEEvent? {
@@ -1332,12 +1341,7 @@ struct OpenAICompatibleEngine: TextEngine {
             for try await line in bytes.lines {
                 guard let event = cotypingParseSSEEvent(line, localProbabilities: confidence != nil) else { continue }
                 receivedEvent = true
-                if let delta = event.delta, !delta.isEmpty {
-                    if confidence?.needsEvaluation == true, let probability = event.probability,
-                       confidence?.accept(piece: delta, probability: probability,
-                                          boundaryProbability: event.boundaryProbability) == false {
-                        throw CotypingConfidenceError.lowConfidence
-                    }
+                if let delta = try event.checkedDelta(confidence: &confidence) {
                     accumulated += delta
                     tokenLikeChunks += 1
                     if confidence == nil { onPartial(accumulated) }

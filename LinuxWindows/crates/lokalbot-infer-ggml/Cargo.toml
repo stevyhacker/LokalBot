@@ -15,3 +15,6 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libloading = "0.8.9"
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+libc = "0.2"

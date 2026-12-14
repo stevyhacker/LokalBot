@@ -129,10 +129,16 @@ enum UnifiedInferMode {
         if let existing = environment["DYLD_LIBRARY_PATH"], !existing.isEmpty {
             dyldPath += ":" + existing
         }
+        var additions = ["DYLD_LIBRARY_PATH": dyldPath]
+        #if arch(arm64)
+        if role == .cotyping {
+            additions["LLAMA_KV_ROWS_DISABLE"] = "1"
+        }
+        #endif
         return UnifiedInferLaunchPlan(
             executableURL: inferd,
             arguments: arguments,
-            environmentAdditions: ["DYLD_LIBRARY_PATH": dyldPath],
+            environmentAdditions: additions,
             markerURL: markerURL,
             socketURL: socketURL,
             tokenFileURL: authenticationTokenFileURL

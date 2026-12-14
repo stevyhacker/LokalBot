@@ -164,6 +164,13 @@ final class UnifiedInferClientTests: XCTestCase {
             bundleHelpersURL: nil,
             supportDirectory: dir))
         XCTAssertTrue(autoPlan.arguments.contains("autocomplete"))
+        #if arch(arm64)
+        XCTAssertEqual(autoPlan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"], "1")
+        #else
+        XCTAssertNil(autoPlan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"])
+        #endif
+        XCTAssertEqual(autoPlan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)
+        XCTAssertNil(plan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"])
 
         let embPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
             role: .embedder,
@@ -177,6 +184,7 @@ final class UnifiedInferClientTests: XCTestCase {
             bundleHelpersURL: nil,
             supportDirectory: dir))
         XCTAssertTrue(embPlan.arguments.contains("embedder"))
+        XCTAssertNil(embPlan.environmentAdditions["LLAMA_KV_ROWS_DISABLE"])
 
         let qwen4Shard = dir.appendingPathComponent("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf")
         try Data("#!/bin/sh\n".utf8).write(to: qwen4Shard)

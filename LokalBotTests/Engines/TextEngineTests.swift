@@ -1135,6 +1135,20 @@ final class TextEngineTests: XCTestCase {
         XCTAssertEqual(stop?.isTerminal, true)
     }
 
+    func testUnifiedAutocompleteCountsBothTokensOfASplitUTF8Character() throws {
+        var confidence: CotypingConfidenceDecision? = .init(
+            minimum: CotypingFirstWordConfidence.minimumProbability,
+            boundaryMode: .selectedToken, selectiveOneWordHybrid: true)
+        let start = #"data: {"content":"","completion_probabilities":[{"bytes":[195],"prob":0.2}]}"#
+        let end = #"data: {"content":"é","completion_probabilities":[{"bytes":[169],"prob":0.2}]}"#
+        let first = try XCTUnwrap(cotypingParseSSEEvent(start, localProbabilities: true))
+        let second = try XCTUnwrap(cotypingParseSSEEvent(end, localProbabilities: true))
+        XCTAssertNil(try first.checkedDelta(confidence: &confidence))
+        XCTAssertThrowsError(try second.checkedDelta(confidence: &confidence)) { error in
+            XCTAssertEqual(error as? CotypingConfidenceError, .lowConfidence)
+        }
+    }
+
     func testOnlyLocalAutocompleteConstrainsTheWordAtTheCaret() {
         var request = CompletionRequest(prompt: "Thanks for the", maxTokens: 8, temperature: 0, topP: 1,
                                         topK: 20, minP: 0, repeatPenalty: 1, seed: 7, stop: [], requiredPrefix: " š😀")
