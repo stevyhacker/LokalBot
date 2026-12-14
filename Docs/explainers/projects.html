@@ -32,9 +32,10 @@ h2 { font-size: 22px; letter-spacing: -.025em; margin: 0 0 12px; }
 .step::before { content: "0" counter(step); position: absolute; left: 0; top: 2px; font-size: 14px; }
 .step h3, .privacy h3 { font-size: 15.5px; font-weight: 680; margin-bottom: 3px; }
 .step p { font-size: 14.6px; }
-.privacy { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.privacy { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; grid-template-columns: .96fr 1.04fr; gap: 26px; }
 .privacy h3 { color: var(--mint); margin-bottom: 7px; }
-.privacy p { font-size: 13.6px; line-height: 1.47; }
+.privacy p { font-size: 13.6px; line-height: 1.43; }
+.privacy p + p { margin-top: 8px; }
 footer { border-top: 1px solid var(--line); padding-top: 12px; margin-top: auto; color: var(--muted); font-size: 12px; }
 footer a { color: var(--mint); text-decoration: none; }
 </style>
@@ -46,7 +47,7 @@ footer a { color: var(--mint); text-decoration: none; }
     <div class="mono">Guide &nbsp; / &nbsp; Projects</div>
   </header>
   <h1>Catch up on a project</h1>
-  <p class="lead">Before your next check-in, see what the team decided, what you worked on between meetings and which questions are still open.</p>
+  <p class="lead">See decisions, recent work and open questions before your next check-in.</p>
   <figure>
     <figcaption><span>Atlas checkout</span><span>Example project</span></figcaption>
     <svg viewBox="0 0 645 213" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A checkout meeting, a coding session and a Day Digest feed an Atlas status note. Guest checkout is ready for testing. The launch date is still open.">
@@ -84,21 +85,23 @@ footer a { color: var(--mint); text-decoration: none; }
     </div>
     <div class="step">
       <h3>Link a missing session</h3>
-      <p>In <b>Timeline</b>, select a session and choose <b>Assign to project</b> or its current project name. Pick the project for this session. When available, use <b>Always link</b> to match a recurring window title or coding-agent project. A manual assignment takes priority.</p>
+      <p>In <b>Timeline</b>, use <b>Assign to project</b> or the session’s project name. <b>Always link</b> can match a recurring window title or coding project. Manual choices take priority.</p>
     </div>
     <div class="step">
       <h3>Check the note against its sources</h3>
-      <p>In <b>Projects</b>, look under <b>Where it stands</b>. When the project has sources, choose <b>Write note</b> or <b>Update</b>. Follow a citation to its meeting or Timeline day to check the details.</p>
+      <p>In <b>Projects</b> under <b>Where it stands</b>, choose <b>Write note</b> or <b>Update</b> when sources are available. Follow linked citations to a meeting or Timeline day. <b>Overnight review</b> can appear without a link.</p>
     </div>
   </div>
   <div class="privacy">
     <div>
       <h3>How LokalBot uses your data</h3>
-      <p>LokalBot matches work locally and saves your edits, rules and notes. Your Think model can use overnight reviews, saved moments and redacted screen text to write a note. A local model keeps these on your computer. An approved remote model can receive excerpts. Captured screen text and overnight reviews never sync to paired devices.</p>
+      <p>LokalBot matches work locally and saves edits, rules and notes. Your Think model can use saved moments, redacted screen text and overnight reviews. A local model processes them on your computer. An approved remote model can receive excerpts.</p>
+      <p>Raw screen text and overnight reviews don’t sync. <b>Shared Day Digests can quote text from your screen.</b> LokalBot removes screen citations or replaces them with times.</p>
     </div>
     <div>
       <h3>What your phone or tablet sees</h3>
-      <p>Sharing is off by default. In <b>Settings &gt; Phones &amp; tablets</b>, turn on <b>Share with my phones and tablets</b>. Meetings, transcripts, Day Digests, Timeline, people and projects are preselected. Window titles are off. For <b>Recent Work</b>, keep <b>Share projects</b> and either Timeline or Day Digests on. Turn off anything you don’t want to share before choosing <b>Add a device</b>.</p>
+      <p>Sharing is off by default. <b>Paired devices can sync as soon as you turn it on.</b> Keep them offline until you’ve chosen what to share.</p>
+      <p>In <b>Settings &gt; Phones &amp; tablets</b>, turn on <b>Share with my phones and tablets</b>. Meetings, transcripts, Day Digests, Timeline, people and projects are preselected. Window titles are off. For <b>Recent Work</b>, keep <b>Share projects</b> and either Timeline or Day Digests on. Turn off anything you don’t want to share, then reconnect or choose <b>Add a device</b>.</p>
     </div>
   </div>
   <footer><span>Mac · Windows and Linux in alpha · iPhone, iPad and Android</span><a href="https://www.lokalbot.com/privacy">LokalBot privacy</a></footer>

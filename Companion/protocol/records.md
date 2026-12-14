@@ -136,8 +136,10 @@ unknown voices use -1.
 ```
 
 - `digest` is absent until the Day Digest exists, and `digest.generatedAt` is
-  optional when the journal's modification time is unavailable. Screen citations in its
-  Markdown are rewritten on the Mac to plain text ("screen moment at 14:32").
+  optional when the journal's modification time is unavailable. The desktop
+  replaces screen citations in the Markdown with a time ("screen moment at
+  14:32") or removes them when no time is available. The digest prose can
+  still quote or summarize text from the screen.
 - Session `kind` is `work`, `meeting` (with `meetingId`) or `agent` (a coding
   agent session). `windowTitles` is present only when that data class is on.
 - `byProject` and `byApp` are sorted by seconds, descending; a session or app
@@ -183,8 +185,9 @@ permitted points. The desktop omits the field if no text qualifies.
 `recentWork` is optional and omitted when empty. Entries come from Timeline
 (`kind`: `"agent"` or `"session"`, only when Timeline is shared; session titles
 fall back to app names when window titles are off) and Day Digests (`kind`:
-`"digest"`, only when Day Digests are shared). Screen OCR and overnight Dream
-memory are never included.
+`"digest"`, only when Day Digests are shared). The desktop excludes raw screen
+records and overnight Dream memory. Digest entries can contain the same
+screen-derived wording as the shared Day Digest.
 
 ## Ops (phone → Mac)
 
