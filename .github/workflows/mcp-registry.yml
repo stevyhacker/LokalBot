@@ -39,6 +39,7 @@ on:
       - ".github/workflows/mcp-registry.yml"
       - "Distribution/mcp-registry/**"
       - "Scripts/release/build-mcpb.sh"
+      - "Scripts/release/mcpb/**"
 
 concurrency:
   # Publishing runs one at a time; pull request checks replace older ones.
@@ -96,16 +97,16 @@ jobs:
           [ "$digest" = "sha256:$sha" ] || { echo "::error::fileSha256 $sha is not the release's ${digest:-missing bundle}"; exit 1; }
           echo "$url has SHA-256 $sha"
 
-  bundle:
-    name: Attach LokalBot.mcpb
+  build-bundle:
+    name: Build LokalBot.mcpb
     if: github.event_name != 'pull_request' && github.repository == 'stevyhacker/LokalBot'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # attach LokalBot.mcpb when the release lacks it
+      contents: read
     outputs:
       publish: ${{ steps.gate.outputs.publish }}
-      sha256: ${{ steps.asset.outputs.sha256 }}
+      built: ${{ steps.existing.outputs.needed }}
     steps:
       - name: Check the tag and the switch
         id: gate
@@ -117,8 +118,6 @@ jobs:
             echo "::error::$TAG is not a stable release tag"
             exit 1
           fi
-          # Listing needs no setup, so an unset variable means yes. The bundle
-          # below is attached either way.
           if [ "$MCP_REGISTRY_PUBLISH" = "false" ]; then
             echo "::notice::The MCP_REGISTRY_PUBLISH repository variable is false, so $TAG was not listed in the MCP Registry."
             echo "publish=false" >> "$GITHUB_OUTPUT"
@@ -126,14 +125,61 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check whether the release already has LokalBot.mcpb
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq '.assets[] | select(.name == "LokalBot.mcpb") | .digest')
+          if [ -z "$digest" ]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.existing.outputs.needed == 'true'
         with:
           ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
           sparse-checkout: |
             project.yml
             Scripts/release/build-mcpb.sh
+            Scripts/release/mcpb/package.json
+            Scripts/release/mcpb/package-lock.json
           sparse-checkout-cone-mode: false
+
+      - name: Build the bundle
+        if: steps.existing.outputs.needed == 'true'
+        run: ./Scripts/release/build-mcpb.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.existing.outputs.needed == 'true'
+        with:
+          name: mcpb-bundle-${{ inputs.tag }}
+          path: dist/LokalBot.mcpb
+          retention-days: 1
+          if-no-files-found: error
+
+  bundle:
+    name: Attach LokalBot.mcpb
+    needs: build-bundle
+    if: github.event_name != 'pull_request' && github.repository == 'stevyhacker/LokalBot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      publish: ${{ needs.build-bundle.outputs.publish }}
+      sha256: ${{ steps.asset.outputs.sha256 }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: needs.build-bundle.outputs.built == 'true'
+        with:
+          name: mcpb-bundle-${{ inputs.tag }}
+          path: ${{ runner.temp }}/built-mcpb
 
       - name: Find or attach the bundle
         id: asset
@@ -147,8 +193,7 @@ jobs:
               --jq '.assets[] | select(.name == "LokalBot.mcpb") | .digest'
           }
           if [ -z "$(digest)" ]; then
-            ./Scripts/release/build-mcpb.sh
-            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/LokalBot.mcpb
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$RUNNER_TEMP/built-mcpb/LokalBot.mcpb"
             echo "Attached a LokalBot.mcpb built from $TAG"
           fi
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern LokalBot.mcpb --dir "$RUNNER_TEMP"

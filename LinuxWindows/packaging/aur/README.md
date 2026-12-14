@@ -7,7 +7,7 @@ Omarchy users can run `yay -S lokalbot-bin`. It repackages the release's
 with the files and dependencies of the release's own Arch package
 (`scripts/package-linux-distros.sh`):
 
-- `/usr/bin/lokalbot` and `/usr/bin/lokalbot-cli`;
+- `/usr/bin/lokalbot`, `/usr/bin/lokalbot-cli` and `/usr/bin/lokalbot-inferd`;
 - `/usr/share/applications/com.lokalbot.LokalBot.desktop` and the hicolor icons;
 - `/usr/share/ibus/component/com.lokalbot.LokalBot.xml`, which lists LokalBot as an
   input source on GNOME (the archive has it from the first release after 0.12.0);

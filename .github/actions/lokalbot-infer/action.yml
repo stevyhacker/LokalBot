@@ -7,8 +7,29 @@ runs:
       shell: bash
       run: |
         if ! command -v rustup >/dev/null; then
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          case "$(uname -s):$(uname -m)" in
+            Darwin:arm64)
+              triple=aarch64-apple-darwin
+              sha256=63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f
+              ;;
+            Darwin:x86_64)
+              triple=x86_64-apple-darwin
+              sha256=bc107f1fb0228de7fa32413c89c1b305cea9cd256e94b01150cd054128145429
+              ;;
+            *)
+              echo "Unsupported runner for rustup bootstrap: $(uname -s):$(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+          installer="$RUNNER_TEMP/rustup-init"
+          trap 'rm -f "$installer"' EXIT
+          curl --proto '=https' --tlsv1.2 -fsSL \
+            "https://static.rust-lang.org/rustup/archive/1.29.3/$triple/rustup-init" \
+            -o "$installer"
+          printf '%s  %s\n' "$sha256" "$installer" | shasum -a 256 --check
+          chmod +x "$installer"
+          "$installer" -y --no-modify-path --default-toolchain none
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
         fi
 
     - name: Cache Rust build
@@ -19,7 +40,7 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/git/db
           LinuxWindows/target
-        key: lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
+        key: lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
         restore-keys: |
           lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-
 

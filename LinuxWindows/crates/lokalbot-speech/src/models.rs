@@ -228,8 +228,8 @@ static MODELS: [SpeechModel; 13] = [
         languages: PARAKEET_V3_LANGUAGES,
         source: ModelSource::Sherpa(DownloadInfo {
             url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-            sha256: "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
-            size: 487_211_443,
+            sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+            size: 488_251_891,
             archive_root: Some("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"),
         }),
         files: &[
@@ -597,7 +597,10 @@ fn marker_sha256(model: &SpeechModel) -> String {
 
 fn earlier_archives(model: &SpeechModel) -> &'static [&'static str] {
     match model.id {
-        "parakeet-v3" => &["5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf"],
+        "parakeet-v3" => &[
+            "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+            "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf",
+        ],
         "parakeet-v2" => &["157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad"],
         _ => &[],
     }
@@ -815,6 +818,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let paths = LibraryPaths::new(root.path());
         for (id, earlier) in [
+            (
+                "parakeet-v3",
+                "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
+            ),
             (
                 "parakeet-v3",
                 "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf",

@@ -68,6 +68,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Build and package
         working-directory: LinuxWindows
@@ -96,6 +98,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           sparse-checkout: |
             LinuxWindows/Cargo.toml
             LinuxWindows/packaging/windows
@@ -125,7 +128,7 @@ jobs:
           $stage = Join-Path $dist "LokalBot-$version-windows-x86_64"
           $out = Join-Path $env:RUNNER_TEMP 'unsigned-binaries'
           New-Item -ItemType Directory -Force $out | Out-Null
-          foreach ($exe in 'lokalbot.exe', 'lokalbot-cli.exe') {
+          foreach ($exe in 'lokalbot.exe', 'lokalbot-cli.exe', 'lokalbot-inferd.exe') {
             $src = Join-Path $stage $exe
             if (-not (Test-Path $src)) { throw "Missing $exe in $($zip.Name)" }
             Copy-Item $src (Join-Path $out $exe)
@@ -163,7 +166,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $allowTestCert = $env:SIGNING_POLICY_SLUG -eq 'test-signing'
           $signedDir = Join-Path $env:RUNNER_TEMP 'signed-binaries'
-          foreach ($exe in 'lokalbot.exe', 'lokalbot-cli.exe') {
+          foreach ($exe in 'lokalbot.exe', 'lokalbot-cli.exe', 'lokalbot-inferd.exe') {
             $signed = Join-Path $signedDir $exe
             if (-not (Test-Path $signed)) { throw "SignPath output missing $exe" }
             $sig = Get-AuthenticodeSignature $signed

@@ -2,6 +2,7 @@
 import importlib.util
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -54,6 +55,44 @@ class UIRelevanceTests(unittest.TestCase):
         warning = relevance.size_warning([f"f{i}" for i in range(61)])
         self.assertTrue(warning.startswith("::warning::"))
         self.assertIn("61 files", warning)
+
+    def test_every_mac_infer_crate_and_workspace_manifest_triggers_ui_suite(self):
+        expected = [
+            "LinuxWindows/Cargo.toml",
+            "LinuxWindows/Cargo.lock",
+            "LinuxWindows/rust-toolchain.toml",
+            "LinuxWindows/crates/lokalbot-infer-proto/src/lib.rs",
+            "LinuxWindows/crates/lokalbot-infer-core/src/lib.rs",
+            "LinuxWindows/crates/lokalbot-infer-ggml/src/lib.rs",
+            "LinuxWindows/crates/lokalbot-infer-ipc/src/lib.rs",
+            "LinuxWindows/crates/lokalbot-infer-ffi/src/lib.rs",
+            "LinuxWindows/crates/lokalbot-inferd/src/main.rs",
+            ".github/actions/lokalbot-infer/action.yml",
+        ]
+        for path in expected:
+            with self.subTest(path=path):
+                self.assertTrue(relevance.relevant([path]))
+        self.assertFalse(relevance.relevant(["LinuxWindows/crates/lokalbot-app/src/main.rs"]))
+
+    def test_infer_crate_patterns_follow_build_script(self):
+        build_script = (SOURCE / "Scripts/build/build-infer-xcframework.sh").read_text(encoding="utf-8")
+        match = re.search(r"for\s+crate\s+in\s+([^;\n]+);\s*do", build_script)
+        self.assertIsNotNone(match)
+        crates = match.group(1).split()
+        for crate in crates:
+            self.assertIn(f"LinuxWindows/crates/{crate}/**", relevance.UI_PATTERNS)
+            self.assertTrue(relevance.relevant([f"LinuxWindows/crates/{crate}/Cargo.toml"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "build.sh"
+            sample.write_text("for crate in lokalbot-infer-proto lokalbot-infer-future; do\n  echo $crate\ndone\n", encoding="utf-8")
+            self.assertEqual(
+                relevance.infer_crate_patterns(sample),
+                ["LinuxWindows/crates/lokalbot-infer-proto/**", "LinuxWindows/crates/lokalbot-infer-future/**"],
+            )
+            broken = Path(tmp) / "broken.sh"
+            broken.write_text("#!/bin/bash\necho nope\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                relevance.infer_crate_patterns(broken)
 
 
 if __name__ == "__main__":

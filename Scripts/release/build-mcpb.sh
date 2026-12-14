@@ -8,8 +8,11 @@ VERSION=$(sed -n 's/^ *CFBundleShortVersionString: *"\(.*\)"/\1/p' project.yml |
   exit 1
 }
 
-STAGE=$(mktemp -d /tmp/lokalbot-mcpb.XXXXXX)
-trap 'rm -rf "$STAGE"' EXIT
+WORK=$(mktemp -d /tmp/lokalbot-mcpb.XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+STAGE="$WORK/stage"
+TOOL_DIR="$WORK/tool"
+mkdir -p "$STAGE" "$TOOL_DIR"
 
 cat > "$STAGE/manifest.json" <<MANIFEST
 {
@@ -42,8 +45,10 @@ exec "$CLI" mcp
 RUNSH
 chmod +x "$STAGE/run.sh"
 
-MCPB_PACKAGE="@anthropic-ai/mcpb@2.1.2"
-npx -y "$MCPB_PACKAGE" validate "$STAGE/manifest.json"
+cp Scripts/release/mcpb/package.json Scripts/release/mcpb/package-lock.json "$TOOL_DIR/"
+(cd "$TOOL_DIR" && npm ci --ignore-scripts --no-audit --no-fund --silent)
+MCPB="$TOOL_DIR/node_modules/.bin/mcpb"
+"$MCPB" validate "$STAGE/manifest.json"
 mkdir -p dist
-npx -y "$MCPB_PACKAGE" pack "$STAGE" dist/LokalBot.mcpb
+"$MCPB" pack "$STAGE" dist/LokalBot.mcpb
 echo "built dist/LokalBot.mcpb (version $VERSION)"

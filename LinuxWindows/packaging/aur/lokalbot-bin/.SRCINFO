@@ -1,6 +1,6 @@
 pkgbase = lokalbot-bin
 	pkgdesc = Personal context engine: meeting notes, screen recall and dictation with on-device AI (alpha)
-	pkgver = 0.11.0
+	pkgver = 0.15.2
 	pkgrel = 1
 	url = https://www.lokalbot.com
 	arch = x86_64
@@ -24,11 +24,11 @@ pkgbase = lokalbot-bin
 	optdepends = ydotool: dictation on other Wayland desktops
 	optdepends = grim: screen context on Hyprland and Sway
 	optdepends = tesseract: read screen text in scripts other than Latin
-	provides = lokalbot=0.11.0
+	provides = lokalbot=0.15.2
 	conflicts = lokalbot
 	options = !strip
 	options = !debug
-	source_x86_64 = https://github.com/stevyhacker/LokalBot/releases/download/v0.11.0/LokalBot-0.11.0-linux-x86_64.tar.gz
-	sha256sums_x86_64 = 1010199e8597ebe53bec3023b477a722ecfca803de8ab4920dff13b7e5ada09b
+	source_x86_64 = https://github.com/stevyhacker/LokalBot/releases/download/v0.15.2/LokalBot-0.15.2-linux-x86_64.tar.gz
+	sha256sums_x86_64 = 3da38f9d799f1a3e1b95faa5c7eab00b6d0c223d2ca340b61deeac8cfa3db821
 
 pkgname = lokalbot-bin
