@@ -145,8 +145,8 @@ GUIDES = [
     {
         "slug": "local-ai-meeting-notes-windows",
         "published": "2026-10-26",
-        "updated": "2026-11-26",
-        "updated_label": "November 26, 2026",
+        "updated": "2026-12-14",
+        "updated_label": "December 14, 2026",
         "title": "Local AI Meeting Notes on Windows: Bot-Free & Open Source",
         "description": "Record, transcribe, and summarize Teams, Zoom, and Meet calls on Windows 10/11 without a bot or cloud: per-user install, Vulkan/CUDA, and local models.",
         "eyebrow": "Windows",
@@ -173,8 +173,8 @@ GUIDES = [
         </ul>
 
         <h2>Install without admin rights</h2>
-        <p>Run <code>LokalBot-&lt;version&gt;-windows-x86_64-setup.exe</code> from the <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">latest release</a>. It installs for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, without administrator rights, and adds a Start menu shortcut and an Installed apps entry. Uninstalling keeps your library. A portable zip is in the same release.</p>
-        <p>The app isn't code-signed yet, so SmartScreen asks before the first launch: choose <strong>More info > Run anyway</strong>. Updates are signed: LokalBot checks for a new version once a day, verifies the download's signature, and installs it only when you choose <strong>Install and Relaunch</strong>. A winget package is in review.</p>
+        <p>Run <code>winget install LokalBot</code>, or download and run <code>LokalBot-&lt;version&gt;-windows-x86_64-setup.exe</code> from the <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">latest release</a>. Both install for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, without administrator rights, and add a Start menu shortcut, an Installed apps entry, and <code>lokalbot-cli</code> on <code>PATH</code> (an optional installer task, on by default). Uninstalling keeps your library. Scoop (<code>scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket</code>, then <code>scoop install lokalbot/lokalbot</code>) and a portable zip are also available.</p>
+        <p>The app isn't code-signed yet, so SmartScreen asks before the first launch: choose <strong>More info > Run anyway</strong>. Updates are signed: LokalBot checks for a new version once a day, verifies the download's signature, and installs it only when you choose <strong>Install and Relaunch</strong>, updating the Installed apps entry so <code>winget upgrade LokalBot</code> stays in sync too.</p>
 
         <h2>Models and hardware</h2>
         <p>LokalBot needs Windows 10 or 11 on x64. On first launch it downloads the models you choose: about 4 GB for the default transcription, notes, and search models. llama.cpp runs on any Vulkan GPU, including AMD Radeon and Intel graphics, or on the CPU. On an NVIDIA GPU you can choose <strong>CUDA (experimental)</strong> in Settings > Models > llama.cpp; in testing on an NVIDIA L4, CUDA read a long prompt into Qwen3.5 4B 32% faster than Vulkan. See the <a href="system-requirements">system requirements</a>.</p>
@@ -412,8 +412,8 @@ GUIDES = [
     },
     {
         "slug": "system-requirements",
-        "updated": "2026-11-21",
-        "updated_label": "November 21, 2026",
+        "updated": "2026-12-14",
+        "updated_label": "December 14, 2026",
         "title": "LokalBot System Requirements: Mac, Windows and Linux (alpha)",
         "description": "Check LokalBot's requirements on Mac, Windows and Linux (alpha): OS versions, hardware, memory, disk, permissions, and model downloads.",
         "eyebrow": "Compatibility",
@@ -458,7 +458,7 @@ GUIDES = [
         <h2>Windows (alpha)</h2>
         <ul>
           <li><strong>Operating system:</strong> Windows 10 or 11 on an x64 PC.</li>
-          <li><strong>Install:</strong> download <a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-asset="windows">the Windows installer</a> from the latest release and run it. It installs LokalBot for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, with a Start menu shortcut and no administrator rights. It isn't code-signed yet, so SmartScreen asks first: choose <strong>More info > Run anyway</strong>. The release also has a portable zip.</li>
+          <li><strong>Install:</strong> run <code>winget install LokalBot</code>, or download <a href="https://github.com/stevyhacker/lokalbot/releases/latest" data-asset="windows">the Windows installer</a> from the latest release and run it. Both install LokalBot for your user into <code>%LOCALAPPDATA%\\Programs\\LokalBot</code>, with a Start menu shortcut, <code>lokalbot-cli</code> on <code>PATH</code> (an optional installer task, on by default), and no administrator rights. It isn't code-signed yet, so SmartScreen asks first: choose <strong>More info > Run anyway</strong>. Scoop and a portable zip are also available.</li>
           <li><strong>System audio:</strong> WASAPI process loopback records just the meeting app on build 20348 or later, which includes Windows 11. On older builds, or when the app can't be separated, WASAPI loopback records everything the computer plays.</li>
           <li><strong>Disk:</strong> about 4 GB for the default transcription, summary, and search models, plus your recordings.</li>
           <li><strong>GPU:</strong> optional. The built-in llama.cpp runs on a Vulkan GPU or on the CPU.</li>
@@ -550,8 +550,8 @@ GUIDES = [
         "slug": "granola-otter-alternatives-linux-windows",
         "kind": "question",
         "published": "2026-10-26",
-        "updated": "2026-11-26",
-        "updated_label": "November 26, 2026",
+        "updated": "2026-12-14",
+        "updated_label": "December 14, 2026",
         "title": "Granola for Linux? No App Yet: 5 Bot-Free Alternatives (2026)",
         "description": "Granola has no Linux app and Otter is browser-only. 5 meeting note takers for Linux and Windows, compared on local transcription and free limits.",
         "eyebrow": "Linux and Windows",
@@ -565,7 +565,7 @@ GUIDES = [
           <table class="guide-table">
             <thead><tr><th scope="col">App</th><th scope="col">Linux</th><th scope="col">Windows</th><th scope="col">Transcription</th><th scope="col">License &amp; free limit</th></tr></thead>
             <tbody>
-              <tr><th scope="row"><a href="#lokalbot">LokalBot</a></th><td>Native Rust + GPUI (.deb, .rpm, Arch, archive; alpha)</td><td>Native Rust + GPUI (per-user installer, portable zip; alpha)</td><td>On your computer by default (Qwen3-ASR + Qwen3.5 4B v4)</td><td>GPLv3 · free, unlimited</td></tr>
+              <tr><th scope="row"><a href="#lokalbot">LokalBot</a></th><td>Native Rust + GPUI (.deb, .rpm, Arch, archive; alpha)</td><td>Native Rust + GPUI (winget, per-user installer, Scoop, portable zip; alpha)</td><td>On your computer by default (Qwen3-ASR + Qwen3.5 4B v4)</td><td>GPLv3 · free, unlimited</td></tr>
               <tr><th scope="row"><a href="#openwhispr">OpenWhispr</a></th><td>Native app (AppImage, .deb, .rpm, archive)</td><td>Native app</td><td>On-device optional; setup recommends OpenWhispr Cloud</td><td>MIT client · hosted MCP paid</td></tr>
               <tr><th scope="row"><a href="#meetily">Meetily</a></th><td>Build from source</td><td>Native app</td><td>On your device (Whisper or Parakeet)</td><td>MIT Community · Pro $10/mo</td></tr>
               <tr><th scope="row"><a href="#anarlog">Anarlog (Hyprnote)</a></th><td>Native app (beta)</td><td>Native app (beta)</td><td>Cloud or self-hosted server on Linux/Windows (local on Mac)</td><td>MIT community · paid hosted</td></tr>
@@ -583,7 +583,7 @@ GUIDES = [
           <p>LokalBot captures your microphone and the meeting app's audio locally through PipeWire/PulseAudio on Linux and WASAPI process loopback on Windows 11, with no bot joining Zoom, Teams, or Meet. Unlike Granola's 30-day free history limit on Windows or missing Linux app, LokalBot stores unlimited meetings in a local SQLite database and ships Apache-2.0 fine-tuned local models (Qwen3-ASR 0.6B/1.7B, Qwen3.5 4B LokalBot v4, Gemma 4 E2B LokalBot v4, EmbeddingGemma 2) over Vulkan, experimental CUDA, or CPU. It also includes dictation, Obsidian Markdown export, E2EE iOS/Android companion sync over LAN or Tailscale, and a free read-only local MCP server.</p>
           <dl class="tool-facts">
             <dt>Linux packages</dt><dd><code>.deb</code> (apt repo at pkg.lokalbot.com), <code>.rpm</code> (dnf repo), Arch <code>.pkg.tar.zst</code>, and <code>.tar.gz</code></dd>
-            <dt>Windows install</dt><dd>Per-user <code>setup.exe</code> (no admin rights) or portable <code>.zip</code>; not code-signed yet</dd>
+            <dt>Windows install</dt><dd><code>winget install LokalBot</code>, per-user <code>setup.exe</code> (no admin rights), Scoop, or portable <code>.zip</code>; not code-signed yet</dd>
             <dt>Tradeoffs</dt><dd>Alpha status; Gmail briefs, Granite Speech, and Nemotron diarization remain Mac only for now. See <a href="local-ai-meeting-notes-linux">Linux guide</a> and <a href="local-ai-meeting-notes-windows">Windows guide</a>.</dd>
           </dl>
         </section>
@@ -1105,14 +1105,14 @@ REFERENCES = [
         "eyebrow": "Fact sheet",
         "h1": "About LokalBot",
         "description": "What LokalBot is, what it runs, and what it does not do: a free, open-source app for bot-free meeting notes, local transcription, and search on Mac, with Windows and Linux in alpha.",
-        "updated": "2026-11-26",
+        "updated": "2026-12-14",
     },
     {
         "slug": "benchmarks",
         "eyebrow": "Leaderboard",
         "h1": "Local Desktop AI Leaderboard",
         "description": "Independent, reproducible benchmarks across seven local desktop AI roles: speech-to-text vs. cloud APIs, speaker diarization, memory recall vs. restraint, 56 ms autocomplete, hybrid QMSum retrieval, structured extraction, OCR, and TTS.",
-        "updated": "2026-11-26",
+        "updated": "2026-12-14",
     },
     {
         "slug": "hardware",

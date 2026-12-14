@@ -618,8 +618,190 @@ pub fn sample_luminance(rect: &Rect, field: Option<Rect>) -> Option<f32> {
     }
 }
 
+#[cfg(any(windows, test))]
+fn safearray_1d_count(
+    dims: u32,
+    elem_size: u32,
+    expected_elem_size: usize,
+    lower: i32,
+    upper: i32,
+) -> Option<usize> {
+    if dims != 1 || expected_elem_size == 0 || elem_size as usize != expected_elem_size {
+        return None;
+    }
+    if upper < lower {
+        return Some(0);
+    }
+    let span = i64::from(upper) - i64::from(lower) + 1;
+    let count = usize::try_from(span).ok()?;
+    let byte_len = count.checked_mul(expected_elem_size)?;
+    if byte_len > isize::MAX as usize {
+        return None;
+    }
+    Some(count)
+}
+
+#[cfg(any(windows, test))]
+unsafe fn copy_unaligned_elements<T: Copy>(data: *const u8, count: usize) -> Vec<T> {
+    if data.is_null() || count == 0 {
+        return Vec::new();
+    }
+    let elem_size = std::mem::size_of::<T>();
+    let mut values = Vec::with_capacity(count);
+    for i in 0..count {
+        let value = unsafe { data.add(i * elem_size).cast::<T>().read_unaligned() };
+        values.push(value);
+    }
+    values
+}
+
+#[cfg(any(windows, test))]
+struct HookDispatchState {
+    handler: KeyHandler,
+    active: Arc<std::sync::atomic::AtomicBool>,
+    thread_id: u32,
+    installed: bool,
+    keys: AcceptKeys,
+    taken: [bool; 4],
+}
+
+#[cfg(any(windows, test))]
+struct HookDispatchOutcome {
+    take: bool,
+    wake_thread: Option<u32>,
+}
+
+#[cfg(any(windows, test))]
+fn key_slot(key: InterceptedKey) -> usize {
+    match key {
+        InterceptedKey::Tab => 0,
+        InterceptedKey::Escape => 1,
+        InterceptedKey::RightArrow => 2,
+        InterceptedKey::Backtick => 3,
+    }
+}
+
+#[cfg(any(windows, test))]
+fn dispatch_keyboard_hook_event<T>(
+    cell: &std::cell::RefCell<Option<T>>,
+    extract: impl Fn(&mut T) -> &mut HookDispatchState,
+    key: InterceptedKey,
+    pressed: bool,
+    released: bool,
+    modifiers_down: impl FnOnce() -> bool,
+) -> HookDispatchOutcome {
+    use std::sync::atomic::Ordering;
+
+    enum FirstPass {
+        Done(HookDispatchOutcome),
+        CheckModifiers,
+    }
+
+    let first = {
+        let Ok(mut guard) = cell.try_borrow_mut() else {
+            return HookDispatchOutcome {
+                take: false,
+                wake_thread: None,
+            };
+        };
+        let Some(outer) = guard.as_mut() else {
+            return HookDispatchOutcome {
+                take: false,
+                wake_thread: None,
+            };
+        };
+        let state = extract(outer);
+        if !state.installed {
+            FirstPass::Done(HookDispatchOutcome {
+                take: false,
+                wake_thread: None,
+            })
+        } else {
+            let active = state.active.load(Ordering::SeqCst);
+            let slot = key_slot(key);
+            if state.taken[slot] {
+                if released {
+                    state.taken[slot] = false;
+                    let wake = (!active && state.taken == [false; 4]).then_some(state.thread_id);
+                    FirstPass::Done(HookDispatchOutcome {
+                        take: true,
+                        wake_thread: wake,
+                    })
+                } else if pressed && (!active || !state.keys.takes(key)) {
+                    FirstPass::Done(HookDispatchOutcome {
+                        take: true,
+                        wake_thread: None,
+                    })
+                } else if active && pressed && state.keys.takes(key) {
+                    FirstPass::CheckModifiers
+                } else {
+                    FirstPass::Done(HookDispatchOutcome {
+                        take: false,
+                        wake_thread: None,
+                    })
+                }
+            } else if active && pressed && state.keys.takes(key) {
+                FirstPass::CheckModifiers
+            } else {
+                FirstPass::Done(HookDispatchOutcome {
+                    take: false,
+                    wake_thread: None,
+                })
+            }
+        }
+    };
+
+    match first {
+        FirstPass::Done(outcome) => outcome,
+        FirstPass::CheckModifiers => {
+            if modifiers_down() {
+                return HookDispatchOutcome {
+                    take: false,
+                    wake_thread: None,
+                };
+            }
+            let handler = {
+                let Ok(mut guard) = cell.try_borrow_mut() else {
+                    return HookDispatchOutcome {
+                        take: false,
+                        wake_thread: None,
+                    };
+                };
+                let Some(outer) = guard.as_mut() else {
+                    return HookDispatchOutcome {
+                        take: false,
+                        wake_thread: None,
+                    };
+                };
+                let state = extract(outer);
+                if !state.installed
+                    || !state.active.load(Ordering::SeqCst)
+                    || !state.keys.takes(key)
+                {
+                    return HookDispatchOutcome {
+                        take: false,
+                        wake_thread: None,
+                    };
+                }
+                state.taken[key_slot(key)] = true;
+                Arc::clone(&state.handler)
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handler(key);
+            }));
+            HookDispatchOutcome {
+                take: true,
+                wake_thread: None,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
     use super::*;
 
     #[test]
@@ -650,5 +832,115 @@ mod tests {
             ..Settings::default()
         });
         assert_eq!(off.taken(), [InterceptedKey::Tab, InterceptedKey::Escape]);
+    }
+
+    #[test]
+    fn safearray_helpers_check_dims_elemsize_bounds_and_unaligned_reads() {
+        assert_eq!(safearray_1d_count(0, 8, 8, 0, 3), None);
+        assert_eq!(safearray_1d_count(2, 8, 8, 0, 3), None);
+        assert_eq!(safearray_1d_count(1, 4, 8, 0, 3), None);
+        assert_eq!(safearray_1d_count(1, 8, 0, 0, 3), None);
+        assert_eq!(safearray_1d_count(1, 8, 8, 5, 2), Some(0));
+        assert_eq!(safearray_1d_count(1, 8, 8, 0, 3), Some(4));
+        assert_eq!(safearray_1d_count(1, 4, 4, -2, 2), Some(5));
+        assert_eq!(
+            safearray_1d_count(1, 4, 4, i32::MIN, 0),
+            Some((i64::from(i32::MAX) + 2) as usize)
+        );
+
+        let mut buf = vec![0x55u8];
+        for v in [1.5f64, 2.25, 3.75, 4.5] {
+            buf.extend_from_slice(&v.to_ne_bytes());
+        }
+        let unaligned_ptr = unsafe { buf.as_ptr().add(1) };
+        assert_ne!(unaligned_ptr as usize % align_of::<f64>(), 0);
+        let vals: Vec<f64> = unsafe { copy_unaligned_elements(unaligned_ptr, 4) };
+        assert_eq!(vals, vec![1.5, 2.25, 3.75, 4.5]);
+        let empty: Vec<f64> = unsafe { copy_unaligned_elements(std::ptr::null(), 4) };
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn keyboard_hook_dispatch_survives_reentry_active_borrow_and_handler_panic() {
+        thread_local! {
+            static CELL: RefCell<Option<HookDispatchState>> = const { RefCell::new(None) };
+        }
+
+        let active = Arc::new(AtomicBool::new(true));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_in_handler = Arc::clone(&calls);
+        let handler: KeyHandler = Arc::new(move |key| {
+            let n = calls_in_handler.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                let nested = CELL.with(|cell| {
+                    dispatch_keyboard_hook_event(
+                        cell,
+                        |s| s,
+                        InterceptedKey::Escape,
+                        true,
+                        false,
+                        || false,
+                    )
+                });
+                assert!(nested.take);
+            } else {
+                assert_eq!(key, InterceptedKey::Escape);
+            }
+        });
+        CELL.with(|cell| {
+            *cell.borrow_mut() = Some(HookDispatchState {
+                handler,
+                active: Arc::clone(&active),
+                thread_id: 77,
+                installed: true,
+                keys: AcceptKeys::default(),
+                taken: [false; 4],
+            });
+        });
+
+        let outcome = CELL.with(|cell| {
+            dispatch_keyboard_hook_event(cell, |s| s, InterceptedKey::Tab, true, false, || false)
+        });
+        assert!(outcome.take);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        CELL.with(|cell| {
+            let _held = cell.borrow_mut();
+            let during_borrow = dispatch_keyboard_hook_event(
+                cell,
+                |s| s,
+                InterceptedKey::Tab,
+                true,
+                false,
+                || false,
+            );
+            assert!(!during_borrow.take);
+            assert_eq!(during_borrow.wake_thread, None);
+        });
+
+        active.store(false, Ordering::SeqCst);
+        let rel_tab = CELL.with(|cell| {
+            dispatch_keyboard_hook_event(cell, |s| s, InterceptedKey::Tab, false, true, || false)
+        });
+        assert!(rel_tab.take);
+        assert_eq!(rel_tab.wake_thread, None);
+        let rel_esc = CELL.with(|cell| {
+            dispatch_keyboard_hook_event(cell, |s| s, InterceptedKey::Escape, false, true, || false)
+        });
+        assert!(rel_esc.take);
+        assert_eq!(rel_esc.wake_thread, Some(77));
+
+        active.store(true, Ordering::SeqCst);
+        CELL.with(|cell| {
+            cell.borrow_mut().as_mut().unwrap().handler = Arc::new(|_| panic!("boom"));
+        });
+        let panicked = CELL.with(|cell| {
+            dispatch_keyboard_hook_event(cell, |s| s, InterceptedKey::Tab, true, false, || false)
+        });
+        assert!(panicked.take);
+
+        CELL.with(|cell| {
+            *cell.borrow_mut() = None;
+        });
     }
 }

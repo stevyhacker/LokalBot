@@ -766,6 +766,33 @@
           a.textContent = pkg.text;
           el.appendChild(a);
         });
+      } else if (desktop === "windows" && el.hasAttribute("data-windows-copy")) {
+        var winCmd = el.getAttribute("data-windows-copy");
+        el.textContent = "";
+        el.appendChild(document.createTextNode("Or with winget: "));
+        var wrap = document.createElement("span");
+        wrap.className = "home-install__cmd";
+        var code = document.createElement("code");
+        code.textContent = winCmd;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "home-install__copy";
+        btn.setAttribute("data-copy-text", winCmd);
+        btn.setAttribute("aria-label", "Copy the winget command");
+        var icon = document.createElement("i");
+        icon.className = "ph ph-copy";
+        icon.setAttribute("aria-hidden", "true");
+        btn.appendChild(icon);
+        wrap.appendChild(code);
+        wrap.appendChild(btn);
+        el.appendChild(wrap);
+      } else if (desktop === "windows" && el.hasAttribute("data-windows-cmd")) {
+        var inlineCmd = el.getAttribute("data-windows-cmd");
+        el.textContent = "";
+        el.appendChild(document.createTextNode("setup.exe installer · or with winget: "));
+        var inlineCode = document.createElement("code");
+        inlineCode.textContent = inlineCmd;
+        el.appendChild(inlineCode);
       } else {
         var text = el.getAttribute("data-req-" + desktop);
         if (text) el.textContent = text;

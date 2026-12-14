@@ -18,8 +18,8 @@ use windows::Win32::System::Com::{
     SAFEARRAY,
 };
 use windows::Win32::System::Ole::{
-    SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound,
-    SafeArrayUnaccessData,
+    SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetDim, SafeArrayGetElemsize,
+    SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData,
 };
 use windows::Win32::System::Variant::{VARIANT, VT_BSTR, VT_I4, VT_R4, VT_R8, VariantClear};
 use windows::Win32::UI::Accessibility::{
@@ -1315,14 +1315,21 @@ unsafe fn read_array<T: Copy>(array: *mut SAFEARRAY) -> Vec<T> {
         return Vec::new();
     }
     unsafe {
-        let lower = SafeArrayGetLBound(array, 1).unwrap_or(0);
-        let upper = SafeArrayGetUBound(array, 1).unwrap_or(-1);
-        let count = (upper - lower + 1).max(0) as usize;
+        let dims = SafeArrayGetDim(array);
+        let elem_size = SafeArrayGetElemsize(array);
         let mut values = Vec::new();
-        let mut data: *mut c_void = std::ptr::null_mut();
-        if count > 0 && SafeArrayAccessData(array, &mut data).is_ok() && !data.is_null() {
-            values.extend_from_slice(std::slice::from_raw_parts(data as *const T, count));
-            let _ = SafeArrayUnaccessData(array);
+        if let (Ok(lower), Ok(upper)) = (SafeArrayGetLBound(array, 1), SafeArrayGetUBound(array, 1))
+            && let Some(count) =
+                super::safearray_1d_count(dims, elem_size, size_of::<T>(), lower, upper)
+            && count > 0
+        {
+            let mut data: *mut c_void = std::ptr::null_mut();
+            if SafeArrayAccessData(array, &mut data).is_ok() {
+                if !data.is_null() {
+                    values = super::copy_unaligned_elements::<T>(data.cast::<u8>(), count);
+                }
+                let _ = SafeArrayUnaccessData(array);
+            }
         }
         let _ = SafeArrayDestroy(array);
         values

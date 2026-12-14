@@ -575,6 +575,20 @@ Where: `LokalBot/Services/ModelSetup/FoundationModelAvailability.swift` (`Founda
 
 Where: `LokalBot/Engines/AppleIntelligenceEngine.swift` (`AppleIntelligenceEngine`), `LokalBot/Engines/TextEngine.swift` (`TextEngine.generate(system:prompt:context:schema:)`).
 
+### `libllama` FFI layouts are guarded by compile-time assertions and runtime ABI checks instead of `bindgen`
+
+`lokalbot-infer-ggml` loads `libllama` dynamically through `libloading` and passes `LlamaModelParams`, `LlamaContextParams` and `LlamaBatch` by value. Running `bindgen` at Cargo build time does not fit this build because `Vendor/llama-cpp` is gitignored and only fetched on macOS, Linux and Windows download prebuilt `llama.cpp` archives that do not ship `llama.h`, and workspace builds run with `--locked` without requiring `libclang` on every runner. Instead, `ffi.rs` enforces 64-bit compile-time size, alignment and per-field offset assertions matching pinned `llama.cpp` `v1.1.1` (`b12977`), and `LibLlamaLibrary::load` rejects any library whose `llama_version()` is missing or outside `1.1.1` / `1.1.1-dev` (matching `-DLLAMA_BUILD_IS_DEV=OFF` source builds on macOS and default `LLAMA_BUILD_IS_DEV=ON` prebuilt `b12977` archives on Linux and Windows) or whose `llama_model_default_params()` and `llama_context_default_params()` sentinel fields drift.
+
+`LiveLlamaModel` implements `Send` without `Sync` because `llama_context` cannot be shared concurrently across threads; `ModelBackend` and `GgmlExecutor` require `Send` only and `UnifiedEngine` serializes backend access inside its mutex. `set_abort_flag` keeps the previous `Arc<AtomicBool>` alive until after `llama_set_abort_callback` installs the replacement pointer, `free_live_model` clears the abort callback before `llama_free`, and `LibLlamaExecutor::encode_media` returns an error until real multimodal encoding is implemented.
+
+Where: `LinuxWindows/crates/lokalbot-infer-ggml/src/ffi.rs` (`LibLlamaLibrary::load`, `validate_default_params_abi`, `replace_abort_flag`, `LiveLlamaModel`), `LinuxWindows/crates/lokalbot-infer-ggml/src/backend.rs` (`GgmlExecutor`), `LinuxWindows/crates/lokalbot-infer-core/src/backend.rs` (`ModelBackend`).
+
+### `lokalbot-infer-ffi` invokes event callbacks without holding its connection mutex and catches panics at the C boundary
+
+`LbInferClient` keeps one reusable IPC connection in a `Mutex<Option<IpcClient>>`, checks it out before calling `submit_stream`, and opens a fresh Unix socket connection if a concurrent caller or a re-entrant Swift callback invokes `lb_infer_submit` while a stream is in flight. Every exported `extern "C"` entry point catches unwinds so a Rust panic never crosses into Swift, and `c_bytes_utf8` validates `len <= isize::MAX` before forming a slice.
+
+Where: `LinuxWindows/crates/lokalbot-infer-ffi/src/lib.rs` (`LbInferClient`, `lb_infer_submit`, `c_bytes_utf8`, `ffi_catch`).
+
 ## Consequences
 
 - Anything new that sends text, audio or a sample to a server (a provider, a metadata lookup, a background job) goes through exact-origin approval, the per-origin gate and the privacy summary's host list; subscription plans keep their own approval entries and never fall back.
