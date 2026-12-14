@@ -1093,7 +1093,7 @@ final class AgentSessionControllerTests: XCTestCase {
         }
     }
 
-    func testReadEditModeAutoApprovesAddressedFileCallsButStillShowsAmbiguousEditAndShell() async throws {
+    func testReadEditModeDeclinesAnUnaddressedEditAndAsksForOutsideWritesAndShell() async throws {
         let controller = makeController()
         await controller.start()
         await controller.setApprovalMode(.approveReadsAndEdits)
@@ -1117,12 +1117,13 @@ final class AgentSessionControllerTests: XCTestCase {
                 $0.contains("\"id\":\"\(id)\"") && $0.contains(#""confirmed":true"#)
             }, id)
         }
-        for id in ["outside", "edit", "bash"] {
-            XCTAssertTrue(controller.items.contains {
-                if case .approval(let request) = $0 { return request.id == id }
-                return false
-            }, id)
-        }
+        XCTAssertEqual(Set(controller.pendingApprovals.map(\.id)), ["outside", "bash"])
+        XCTAssertTrue(transport.sentLines.contains {
+            $0.contains(#""id":"edit""#) && $0.contains(#""confirmed":false"#)
+        })
+        XCTAssertFalse(transport.sentLines.contains {
+            $0.contains(#""id":"edit""#) && $0.contains(#""confirmed":true"#)
+        })
     }
 
     func testModeChangeResolvesAlreadyPendingRequestsItNowAllows() async throws {
@@ -1219,11 +1220,11 @@ final class AgentSessionControllerTests: XCTestCase {
             path: root + "/inside.txt", content: "mismatch"))
         try await pump()
 
+        XCTAssertEqual(Set(controller.pendingApprovals.map(\.id)), ["outside", "mismatch"])
+        XCTAssertTrue(transport.sentLines.contains {
+            $0.contains(#""id":"missing""#) && $0.contains(#""confirmed":false"#)
+        })
         for id in ["outside", "missing", "mismatch"] {
-            XCTAssertTrue(controller.items.contains {
-                if case .approval(let request) = $0 { return request.id == id }
-                return false
-            })
             XCTAssertFalse(transport.sentLines.contains {
                 $0.contains("\"id\":\"\(id)\"") && $0.contains(#""confirmed":true"#)
             })
