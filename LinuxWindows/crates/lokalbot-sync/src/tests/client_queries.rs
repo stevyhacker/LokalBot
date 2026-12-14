@@ -625,3 +625,46 @@ fn client_open_cleans_up_removed_review_desk_state() {
         .unwrap();
     assert_eq!(legacy_records, 0);
 }
+
+#[test]
+fn shared_schema_edge_cases_fixture_imports_and_matches_action_row_shape() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../Companion/protocol/fixtures/schema-edge-cases.json"
+    ))
+    .unwrap();
+    let records = &fixture["records"];
+    let phone = Phone::new();
+    let imported = phone.client.import_records(records.to_string()).unwrap();
+    assert_eq!(imported, 8);
+    assert!(phone.client.manifest().unwrap().is_some());
+    let day: Value =
+        serde_json::from_str(&phone.client.day("2026-10-31".into()).unwrap().unwrap()).unwrap();
+    assert!(day["digest"].get("generatedAt").is_none());
+    assert!(phone.client.meetings(None, None, 0).unwrap().is_empty());
+    assert!(
+        phone
+            .client
+            .meeting("3f6c2a10-8a4e-4d2b-9b1e-0a1b2c3d4e99".into())
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        phone
+            .client
+            .person("person:no-history".into())
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(phone.client.projects().unwrap().len(), 2);
+
+    let action_rows = fixture["actionRows"].as_array().unwrap();
+    assert_eq!(action_rows.len(), 2);
+    assert_eq!(action_rows[0]["syncNote"]["status"], "unmatched");
+    assert_eq!(action_rows[0]["syncNote"]["requestedStatus"], "done");
+    assert!(action_rows[0]["syncNote"]["at"].is_string());
+    assert!(action_rows[0]["syncNote"]["message"].is_string());
+    assert_eq!(action_rows[1]["syncNote"]["status"], "rejected");
+    assert_eq!(action_rows[1]["syncNote"]["requestedStatus"], "open");
+    assert!(action_rows[1]["syncNote"]["at"].is_string());
+    assert!(action_rows[1]["syncNote"].get("message").is_none());
+}

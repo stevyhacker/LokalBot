@@ -4,6 +4,9 @@ The Mac turns its library into records: small JSON documents that hold only
 allowlisted fields. Phones store them and never see the Mac's files.
 [`fixtures/sample-library.json`](fixtures/sample-library.json) is a complete
 example library; every client and test uses it.
+[`fixtures/schema-edge-cases.json`](fixtures/schema-edge-cases.json) covers
+omitted optional fields, `syncNote` metadata and Ask payloads, and is decoded
+by the Mac, Rust, iOS and Android test suites.
 
 Conventions:
 
@@ -132,7 +135,8 @@ unknown voices use -1.
 }
 ```
 
-- `digest` is absent until the Day Digest exists. Screen citations in its
+- `digest` is absent until the Day Digest exists, and `digest.generatedAt` is
+  optional when the journal's modification time is unavailable. Screen citations in its
   Markdown are rewritten on the Mac to plain text ("screen moment at 14:32").
 - Session `kind` is `work`, `meeting` (with `meetingId`) or `agent` (a coding
   agent session). `windowTitles` is present only when that data class is on.

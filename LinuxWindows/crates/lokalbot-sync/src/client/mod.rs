@@ -881,7 +881,7 @@ fn connections<'a>(
     addresses
         .iter()
         .flat_map(move |address| net::resolve(address, port))
-        .filter(move |socket| seen.insert(*socket))
+        .filter(move |socket| net::is_allowed_peer(socket.ip()) && seen.insert(*socket))
         .filter_map(move |socket| {
             if cancel::cancelled(cancel) {
                 return None;

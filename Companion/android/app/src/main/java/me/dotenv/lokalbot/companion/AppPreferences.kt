@@ -37,6 +37,10 @@ class AppPreferences(private val context: Context) {
         return id
     }
 
+    suspend fun resetDeviceId() {
+        context.settings.edit { it.remove(DEVICE_ID) }
+    }
+
     suspend fun deviceName(): String? = context.settings.data.first()[DEVICE_NAME]
 
     suspend fun setDeviceName(name: String) {

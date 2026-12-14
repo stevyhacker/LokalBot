@@ -57,7 +57,85 @@ pub(crate) fn local_addresses() -> Vec<String> {
     found.iter().map(ToString::to_string).collect()
 }
 
+pub(crate) fn is_allowed_pairing_address(address: &str) -> bool {
+    let Some(host) = extract_pairing_host(address) else {
+        return false;
+    };
+    let bare = host.strip_suffix('.').unwrap_or(host);
+    if bare.is_empty() || bare.ends_with('.') {
+        return false;
+    }
+    if let Ok(ip) = bare.parse::<IpAddr>() {
+        return is_allowed_peer(ip);
+    }
+    is_allowed_local_hostname(bare)
+}
+
+fn extract_pairing_host(address: &str) -> Option<&str> {
+    let address = address.trim();
+    if address.is_empty() {
+        return None;
+    }
+    if let Some(rest) = address.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        if host.parse::<Ipv6Addr>().is_err() {
+            return None;
+        }
+        if !after.is_empty() {
+            let port = after.strip_prefix(':')?;
+            port.parse::<u16>().ok()?;
+        }
+        return Some(host);
+    }
+    if address.parse::<IpAddr>().is_ok() {
+        return Some(address);
+    }
+    if let Some((host, port)) = address.rsplit_once(':') {
+        if host.contains(':') || host.is_empty() {
+            return None;
+        }
+        port.parse::<u16>().ok()?;
+        return Some(host);
+    }
+    Some(address)
+}
+
+fn is_valid_dns_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+fn is_allowed_local_hostname(host: &str) -> bool {
+    if host.len() > 253 {
+        return false;
+    }
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" {
+        return true;
+    }
+    let prefix = lower
+        .strip_suffix(".local")
+        .or_else(|| lower.strip_suffix(".ts.net"))
+        .or_else(|| lower.strip_suffix(".home.arpa"));
+    let Some(prefix) = prefix else {
+        return false;
+    };
+    !prefix.is_empty() && prefix.split('.').all(is_valid_dns_label)
+}
+
 pub(crate) fn resolve(address: &str, default_port: u16) -> Vec<SocketAddr> {
+    resolve_unfiltered(address, default_port)
+        .into_iter()
+        .filter(|socket| is_allowed_peer(socket.ip()))
+        .collect()
+}
+
+fn resolve_unfiltered(address: &str, default_port: u16) -> Vec<SocketAddr> {
     let address = address.trim();
     if address.is_empty() {
         return Vec::new();
@@ -89,5 +167,11 @@ pub(crate) fn resolve(address: &str, default_port: u16) -> Vec<SocketAddr> {
 }
 
 pub(crate) fn connect(socket: SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    if !is_allowed_peer(socket.ip()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing to connect to a non-local address",
+        ));
+    }
     TcpStream::connect_timeout(&socket, timeout)
 }

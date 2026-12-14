@@ -15,9 +15,14 @@ class PairingLinkTest {
     private val now = Instant.parse("2026-10-31T10:00:00Z")
     private val macKey = ByteArray(32) { it.toByte() }
 
-    private fun link(version: Int = 1, exp: Long = now.epochSecond + 300): String {
+    private fun link(
+        version: Int = 1,
+        exp: Long = now.epochSecond + 300,
+        addrs: List<String> = listOf("192.168.1.20", "100.101.102.103", "macbook.tail1234.ts.net"),
+    ): String {
         val key = Base64.getUrlEncoder().withoutPadding().encodeToString(macKey)
-        val json = """{"v":$version,"macName":"Stevan's MacBook Pro","macKey":"$key","addrs":["192.168.1.20","100.101.102.103","macbook.tail1234.ts.net"],"port":17890,"pid":"AAECAwQFBgcICQoLDA0ODw","psk":"$key","exp":$exp,"future":true}"""
+        val addrsJson = addrs.joinToString(",") { "\"$it\"" }
+        val json = """{"v":$version,"macName":"Stevan's MacBook Pro","macKey":"$key","addrs":[$addrsJson],"port":17890,"pid":"AAECAwQFBgcICQoLDA0ODw","psk":"$key","exp":$exp,"future":true}"""
         return "lokalbot://pair?d=" + Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
     }
 
@@ -41,6 +46,40 @@ class PairingLinkTest {
         assertThat(PairingLink.parse("lokalbot://pair?d=%%%", now)).isEqualTo(PairingLinkResult.NotALink)
         assertThat(PairingLink.parse(link(exp = now.epochSecond - 121), now)).isEqualTo(PairingLinkResult.Expired)
         assertThat(PairingLink.parse(link(version = 2), now)).isEqualTo(PairingLinkResult.Unsupported)
+    }
+
+    @Test
+    fun `rejects public and non-local addresses in pairing payloads`() {
+        for (addrs in listOf(
+            listOf("8.8.8.8"),
+            listOf("192.168.1.20", "8.8.8.8"),
+            listOf("1.1.1.1:17890"),
+            listOf("2001:4860:4860::8888"),
+            listOf("[::ffff:8.8.8.8]:17890"),
+            listOf("134744072"),
+            listOf("0x08080808"),
+            listOf("127.1"),
+            listOf("attacker.example.com"),
+            listOf("evil.ts.net.attacker.com"),
+            listOf("ts.net"),
+            listOf(".local"),
+            listOf(""),
+        )) {
+            assertThat(PairingLink.parse(link(addrs = addrs), now)).isEqualTo(PairingLinkResult.DisallowedAddress)
+        }
+        for (addrs in listOf(
+            listOf("127.0.0.1"),
+            listOf("192.168.1.20:17890"),
+            listOf("100.101.102.103"),
+            listOf("fd7a:115c:a1e0::1"),
+            listOf("[fd7a:115c:a1e0::1]:17890"),
+            listOf("::ffff:192.168.1.20"),
+            listOf("macbook.local"),
+            listOf("macbook.tail1234.ts.net:17890"),
+            listOf("localhost:17890"),
+        )) {
+            assertThat(PairingLink.parse(link(addrs = addrs), now)).isInstanceOf(PairingLinkResult.Valid::class.java)
+        }
     }
 
     @Test

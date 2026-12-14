@@ -107,8 +107,7 @@ public final class CompanionSession {
             macUnreachable = true
             status = (try? await store.status()) ?? status
         } catch CompanionStoreError.revoked {
-            notice = CompanionStoreError.revoked.errorDescription
-            await refresh()
+            await handleRevoked()
         } catch is CancellationError {
         } catch {
             lastSyncError = error.localizedDescription
@@ -119,6 +118,11 @@ public final class CompanionSession {
         await answerQueuedQuestions(addresses: addresses)
     }
 
+    public func handleRevoked() async {
+        notice = CompanionStoreError.revoked.errorDescription
+        await refresh()
+    }
+
     private func answerQueuedQuestions(addresses: [String]) async {
         guard !answeringQueued else { return }
         answeringQueued = true
@@ -127,8 +131,15 @@ public final class CompanionSession {
         for request in queued where !askingIDs.contains(request.requestId) {
             askingIDs.insert(request.requestId)
             defer { askingIDs.remove(request.requestId) }
-            guard let result = try? await store.ask(request, extraAddresses: addresses, onDelta: { _ in }) else { break }
-            onQueuedAnswer(request, result)
+            do {
+                let result = try await store.ask(request, extraAddresses: addresses, onDelta: { _ in })
+                onQueuedAnswer(request, result)
+            } catch CompanionStoreError.revoked {
+                await handleRevoked()
+                return
+            } catch {
+                break
+            }
         }
         revision += 1
     }
@@ -153,8 +164,7 @@ public final class CompanionSession {
             }
             uploaded = report.uploaded
         } catch CompanionStoreError.revoked {
-            notice = CompanionStoreError.revoked.errorDescription
-            await refresh()
+            await handleRevoked()
             return
         } catch {
         }

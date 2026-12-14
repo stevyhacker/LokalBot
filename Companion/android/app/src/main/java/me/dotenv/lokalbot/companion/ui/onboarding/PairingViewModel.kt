@@ -21,12 +21,13 @@ sealed interface PairingStep {
     data class Paired(val macName: String) : PairingStep
 }
 
-enum class LinkProblem { NotALink, Expired, Unsupported }
+enum class LinkProblem { NotALink, Expired, Unsupported, DisallowedAddress }
 
 class PairingViewModel(
     private val pair: suspend (link: String, payload: PairingPayload, deviceName: String) -> PairOutcome,
     initialDeviceName: suspend () -> String,
     private val now: () -> Instant = Instant::now,
+    private val parseLink: (String, Instant) -> PairingLinkResult = PairingLink::parse,
 ) : ViewModel() {
     private val _step = MutableStateFlow<PairingStep>(PairingStep.Scan)
     val step: StateFlow<PairingStep> = _step.asStateFlow()
@@ -49,7 +50,7 @@ class PairingViewModel(
 
     fun submit(text: String): Boolean {
         if (_step.value != PairingStep.Scan) return false
-        return when (val result = PairingLink.parse(text, now())) {
+        return when (val result = parseLink(text, now())) {
             is PairingLinkResult.Valid -> {
                 _problem.value = null
                 _step.value = PairingStep.Confirm(result.payload, result.link)
@@ -58,6 +59,7 @@ class PairingViewModel(
             PairingLinkResult.NotALink -> { _problem.value = LinkProblem.NotALink; false }
             PairingLinkResult.Expired -> { _problem.value = LinkProblem.Expired; false }
             PairingLinkResult.Unsupported -> { _problem.value = LinkProblem.Unsupported; false }
+            PairingLinkResult.DisallowedAddress -> { _problem.value = LinkProblem.DisallowedAddress; false }
         }
     }
 

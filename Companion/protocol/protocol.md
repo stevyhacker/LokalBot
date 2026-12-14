@@ -16,14 +16,17 @@ Goals, in order:
 
 - One TCP listener on the Mac, port **17890** by default (configurable).
   It runs only while sharing is on.
-- **Address filter.** Before any handshake, the host drops peers whose IP
-  address is outside these ranges:
+- **Address filter.** Before any handshake or outbound dial, both the host and
+  the client drop peers whose IP address is outside these ranges:
   - loopback (`127.0.0.0/8`, `::1`), used by tests;
   - private LAN: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`;
   - link-local: `169.254.0.0/16`, `fe80::/10`;
   - IPv6 ULA: `fc00::/7`, which covers Tailscale's `fd7a:115c:a1e0::/48`;
   - Tailscale and CGNAT: `100.64.0.0/10`.
-  IPv4-mapped IPv6 addresses are unwrapped before the check.
+  IPv4-mapped IPv6 addresses are unwrapped before the check. Pairing payload
+  parsing rejects any payload whose `addrs` list contains an IP outside these
+  ranges or a hostname outside `localhost`, `.local`, `.ts.net`, and
+  `.home.arpa`.
 - **Bonjour.** On the LAN the Mac advertises `_lokalbot._tcp` with a neutral
   instance name `LokalBot-XXXX` (4 hex digits from the Mac's key hash) and a
   TXT record `k=<first 16 hex chars of SHA-256(mac static public key)>`.
