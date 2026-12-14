@@ -564,8 +564,10 @@ struct ChatAgent {
             "\($0.role == .user ? "User" : "Assistant"): \($0.text)"
         }
         transcript.append("User: \(latest)")
+        let prefixID = UUID()
 
         for step in 0..<maxSteps {
+            let prefix = LocalPromptPrefix(id: prefixID, blocks: transcript)
             let observedEvidence = evidence
             let directive = step == 0
                 ? "Decide how to respond to the user's last message. If you need data from a tool, reply with a single tool-call JSON object; otherwise reply with your final answer."
@@ -574,7 +576,7 @@ struct ChatAgent {
                 system: system,
                 prompt: clock + directive + " Begin a final prose answer with FINAL_ANSWER: on its own line. Never use this prefix for a tool call.",
                 context: transcript,
-                options: TextGenerationOptions(maxTokens: Self.answerTokens)) { partial in
+                options: TextGenerationOptions(maxTokens: Self.answerTokens, localPrefix: prefix)) { partial in
                     if let answer = ChatPrompt.streamingAnswer(partial) {
                         onEvent(.answerPartial(ChatCitationParser.verified(answer, evidence: observedEvidence, streaming: true)))
                     }
@@ -590,7 +592,7 @@ struct ChatAgent {
                     schema: ChatPrompt.toolCallSchema(runner.specs),
                     options: TextGenerationOptions(
                         maxTokens: 512,
-                        temperature: 0.1))
+                        temperature: 0.1, localPrefix: prefix))
                 try Task.checkCancellation()
                 if case .call(let call) = ChatPrompt.parse(retried, tools: toolNames) {
                     action = .call(call)
@@ -617,7 +619,8 @@ struct ChatAgent {
             system: system,
             prompt: clock + "Give your final answer now in plain language using the observations above. Begin with FINAL_ANSWER: on its own line. Do not call any more tools. If the observations do not cover everything the user asked, say which part you could not check.",
             context: transcript,
-            options: TextGenerationOptions(maxTokens: Self.answerTokens)) { partial in
+            options: TextGenerationOptions(maxTokens: Self.answerTokens,
+                localPrefix: LocalPromptPrefix(id: prefixID, blocks: transcript))) { partial in
                 if let answer = ChatPrompt.streamingAnswer(partial) {
                     onEvent(.answerPartial(ChatCitationParser.verified(answer, evidence: finalEvidence, streaming: true)))
                 }

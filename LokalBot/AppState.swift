@@ -341,6 +341,7 @@ final class AppState: ObservableObject {
         return !old.cotypingEnabled
             || old.cotypingBuiltInModelID != new.cotypingBuiltInModelID
             || old.cotypingInProcessRuntime != new.cotypingInProcessRuntime
+            || old.unifiedInferenceEnabled != new.unifiedInferenceEnabled
             || old.customBuiltInModels != new.customBuiltInModels
             || old.cotypingBackend != new.cotypingBackend
     }
@@ -1202,7 +1203,8 @@ final class AppState: ObservableObject {
                             priority: .interactive,
                             purpose: "cotyping")
                     },
-                    stopRuntime: { await LlamaServer.cotyping.stop() }),
+                    stopRuntime: { await LlamaServer.cotyping.stop() },
+                    healsCaretBoundary: true),
                 server: cotypingServer,
                 makeLocal: { modelPath in
                     LocalLlamaCotypingEngine(runtime: .forAutocomplete(), modelPath: modelPath)

@@ -259,7 +259,9 @@ struct AutocompleteSettingsSections: View {
                               isOn: $app.settings.cotypingPauseInLowPowerMode)
                 .settingTarget("settings.cotypingPauseInLowPowerMode", selected: app.focusedSettingID)
             SettingsSwitchRow("Use fast in-process runtime", isOn: $app.settings.cotypingInProcessRuntime)
-                .disabled(app.settings.cotypingBackend != .onDevice)
+                .disabled(app.settings.cotypingBackend != .onDevice
+                          || (UnifiedInferMode.bundledRuntimeAvailable
+                              && UnifiedInferMode.isUnifiedEnabled(settingEnabled: app.settings.unifiedInferenceEnabled)))
                 .settingTarget("settings.cotypingInProcessRuntime", selected: app.focusedSettingID)
             SettingsSwitchRow("Use enhanced accessibility in Chrome-based browsers",
                               isOn: $app.settings.cotypingChromiumEnhancedAccessibility)

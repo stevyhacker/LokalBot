@@ -168,6 +168,11 @@ impl InferFlags {
     pub const STREAM_THINKING: u32 = 1 << 0;
     pub const RETURN_FIRST_WORD_CONFIDENCE: u32 = 1 << 1;
     pub const ENABLE_SPECULATIVE: u32 = 1 << 2;
+    pub const USER_PREFIX_BYTES: u32 = 1 << 3;
+
+    pub fn user_prefix_bytes(self) -> bool {
+        (self.0 & Self::USER_PREFIX_BYTES) != 0
+    }
 
     pub fn stream_thinking(self) -> bool {
         (self.0 & Self::STREAM_THINKING) != 0

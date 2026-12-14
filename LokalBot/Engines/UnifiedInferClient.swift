@@ -57,6 +57,14 @@ enum UnifiedInferMode {
         return nil
     }
 
+    static let bundledRuntimeAvailable: Bool = {
+        guard findInferdBinary() != nil,
+              let directory = Bundle.main.resourceURL?.appendingPathComponent("llama-cpp") else { return false }
+        return ["llama-server", "libllama.dylib"].allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+    }()
+
     static func cliRoleName(for role: LlamaServerRole?) -> String? {
         switch role {
         case .main:
@@ -121,10 +129,16 @@ enum UnifiedInferMode {
         if let existing = environment["DYLD_LIBRARY_PATH"], !existing.isEmpty {
             dyldPath += ":" + existing
         }
+        var additions = ["DYLD_LIBRARY_PATH": dyldPath]
+        #if arch(arm64)
+        if role == .cotyping {
+            additions["LLAMA_KV_ROWS_DISABLE"] = "1"
+        }
+        #endif
         return UnifiedInferLaunchPlan(
             executableURL: inferd,
             arguments: arguments,
-            environmentAdditions: ["DYLD_LIBRARY_PATH": dyldPath],
+            environmentAdditions: additions,
             markerURL: markerURL,
             socketURL: socketURL,
             tokenFileURL: authenticationTokenFileURL

@@ -4843,6 +4843,7 @@ name = "lokalbot-infer-ggml"
 version = "0.15.2"
 dependencies = [
  "anyhow",
+ "libc",
  "libloading",
  "lokalbot-infer-core",
  "lokalbot-infer-proto",

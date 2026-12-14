@@ -59,6 +59,58 @@ final class CotypingEngineSelectorTests: XCTestCase {
         XCTAssertEqual(http.generateCalls, 0)
     }
 
+    func testUnifiedTakesPrecedenceAndPrewarmsOnlyTheOnDeviceModel() async throws {
+        let env = try GGUFFixture()
+        defer { env.tearDown() }
+        var settings = env.settings
+        settings.unifiedInferenceEnabled = true
+        var clock = Date(timeIntervalSinceReferenceDate: 1_000)
+        var legacy = false
+        let http = RecordingHTTPEngine()
+        let selector = CotypingEngineSelector(
+            http: http, makeLocal: { _ in
+                XCTFail("The local server already owns the model")
+                return RecordingLocalEngine()
+            },
+            settings: { settings }, storage: env.storage, now: { clock }, unifiedAvailable: true,
+            legacyRuntimeActive: { legacy },
+            verifyModel: { _, _ in self.modelURL })
+        let request = makeMinimalRequestExpectingNoServer()
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 0)
+        await selector.prewarm()
+        await selector.prewarm(for: request)
+        XCTAssertEqual(http.prewarmCalls, 2)
+        XCTAssertEqual(selector.debounceProfile, .unified)
+        let result = try await selector.generate(request)
+        XCTAssertEqual(result.text, RecordingHTTPEngine.sentinel)
+        clock.addTimeInterval(25)
+        _ = try await selector.generateStreaming(request) { _ in }
+        clock.addTimeInterval(6)
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 2)
+        clock.addTimeInterval(25)
+        await selector.warmAfterPause()
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
+        legacy = true
+        XCTAssertEqual(selector.debounceProfile, .modelServer)
+        clock.addTimeInterval(31)
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
+        legacy = false
+        XCTAssertEqual(selector.debounceProfile, .unified)
+        settings.cotypingBackend = .server
+        await selector.prewarm(for: request)
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
+        XCTAssertEqual(selector.debounceProfile, .modelServer)
+        settings.cotypingBackend = .onDevice
+        await selector.unload()
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
+    }
+
     func testUsesLocalWhenFlagOnAppleSiliconAndModelResolves() {
         var s = AppSettings(); s.cotypingInProcessRuntime = true
         XCTAssertTrue(CotypingEngineSelector.shouldUseLocal(
@@ -232,6 +284,7 @@ final class CotypingEngineSelectorTests: XCTestCase {
         var currentSettings: AppSettings {
             var settings = AppSettings()
             settings.cotypingInProcessRuntime = true
+            settings.unifiedInferenceEnabled = false
             settings.customBuiltInModels = [first, second]
             settings.cotypingBuiltInModelID = selectedID
             return settings
@@ -482,6 +535,7 @@ final class CotypingEngineSelectorTests: XCTestCase {
                 fileName: fileName, url: "", sizeGB: 0, blurb: "", disablesThinking: false)
             var s = AppSettings()
             s.cotypingInProcessRuntime = true
+            s.unifiedInferenceEnabled = false
             s.customBuiltInModels = [custom]
             s.cotypingBuiltInModelID = custom.id
             settings = s
@@ -571,6 +625,8 @@ private final class RecordingServerEngine: CotypingCompleting {
 @MainActor
 private final class RecordingHTTPEngine: CotypingCompleting {
     static let sentinel = "HTTP-FALLBACK"
+    private(set) var prewarmCalls = 0
+    func prewarm() async throws { prewarmCalls += 1 }
     private(set) var generateCalls = 0
     private(set) var unloadCalls = 0
     var onGenerate: (() -> Void)?

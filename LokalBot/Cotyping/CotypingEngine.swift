@@ -116,6 +116,10 @@ extension CotypingCompleting {
     func unload() async {}
 }
 
+enum CotypingConfidenceError: Error {
+    case lowConfidence
+}
+
 @MainActor
 final class CotypingEngine: CotypingCompleting {
     private let makeEngine: () async throws -> TextEngine
@@ -135,6 +139,14 @@ final class CotypingEngine: CotypingCompleting {
         self.restoresWordSpace = restoresWordSpace
     }
 
+    func prewarm() async throws {
+        try await (makeEngine() as? LeasedTextEngine)?.prewarmAutocomplete(nil)
+    }
+
+    func prewarm(for request: CotypingRequest) async throws {
+        try await (makeEngine() as? LeasedTextEngine)?.prewarmAutocomplete(completionRequest(for: request).0)
+    }
+
     func unload() async {
         await stopRuntime()
     }
@@ -152,10 +164,17 @@ final class CotypingEngine: CotypingCompleting {
         let engine = try await makeEngine()
         let (completion, requiredPrefix) = completionRequest(for: request)
         let restoresWordSpace = self.restoresWordSpace
-        let raw = try await engine.completeStreaming(completion) { cumulative in
-            guard cumulative.count > requiredPrefix.count || requiredPrefix.isEmpty else { return }
-            let reply = restoresWordSpace ? Self.restoringWordSpace(cumulative, for: request) : cumulative
-            onPartial(Self.normalize(reply, requiredPrefix: requiredPrefix, for: request))
+        let raw: String
+        do {
+            raw = try await engine.completeStreaming(completion) { cumulative in
+                guard cumulative.count > requiredPrefix.count || requiredPrefix.isEmpty else { return }
+                let reply = restoresWordSpace ? Self.restoringWordSpace(cumulative, for: request) : cumulative
+                onPartial(Self.normalize(reply, requiredPrefix: requiredPrefix, for: request))
+            }
+        } catch CotypingConfidenceError.lowConfidence {
+            let result = CotypingNormalizationResult(text: "", suppression: .lowConfidence)
+            onPartial(result)
+            return result
         }
         let reply = restoresWordSpace ? Self.restoringWordSpace(raw, for: request) : raw
         return Self.normalize(reply, requiredPrefix: requiredPrefix, for: request)
@@ -174,7 +193,8 @@ final class CotypingEngine: CotypingCompleting {
             prompt: prompt, maxTokens: request.maxTokens + healingTokens, temperature: request.temperature,
             topP: request.topP, topK: request.topK, minP: request.minP,
             repeatPenalty: request.repeatPenalty, seed: request.seed,
-            stop: request.isMultiLine ? [] : ["\n"])
+            stop: request.isMultiLine ? [] : ["\n"], requiredPrefix: requiredPrefix,
+            checkFirstWord: healsCaretBoundary && request.wordPrefixAtCaret.isEmpty)
         return (completion, requiredPrefix)
     }
 

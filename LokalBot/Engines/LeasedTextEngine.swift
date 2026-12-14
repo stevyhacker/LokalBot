@@ -56,6 +56,20 @@ struct LeasedTextEngine: TextEngine {
         }
     }
 
+    func prewarmAutocomplete(_ request: CompletionRequest?) async throws {
+        guard role == .cotypingServer else { return }
+        try await withLease {
+            guard let engine = base as? OpenAICompatibleEngine, let server = engine.localServer else { return }
+            if var request {
+                guard await server.usesUnifiedRuntime else { return }
+                request.maxTokens = 0
+                _ = try await base.complete(request)
+            } else {
+                await server.warmAutocomplete()
+            }
+        }
+    }
+
     func complete(_ request: CompletionRequest) async throws -> String {
         try await broker.withLease(role, model: modelURL, priority: priority, purpose: purpose) {
             try await base.complete(request)

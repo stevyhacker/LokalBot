@@ -71,7 +71,9 @@ impl RunningDaemon {
             owner_pid: config.owner_pid,
             abi_version: ABI_VERSION,
             backend_id: handler.backend_id(),
-            socket_path: config.socket_path,
+            socket_path: ipc
+                .as_ref()
+                .map_or(config.socket_path, |handle| handle.socket_path().to_owned()),
             http_port: http.as_ref().map(|h| h.addr().port()),
             authentication_token: token.clone(),
         };
@@ -130,6 +132,47 @@ mod tests {
     use lokalbot_infer_core::MemoryPlatform;
     use lokalbot_infer_ggml::{GgmlBackend, HardwareProfile, InMemoryGgmlExecutor};
     use lokalbot_infer_ipc::read_marker;
+
+    #[cfg(unix)]
+    #[test]
+    fn long_unix_paths_use_a_private_socket_and_keep_the_original_lock() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let config = DaemonConfig {
+            socket_path: dir.path().join("long-path-".repeat(12)).join("infer.sock"),
+            marker_path: dir.path().join("pid.json"),
+            http_port: None,
+            owner_pid: std::process::id(),
+            authentication_token: None,
+        };
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        let mut daemon =
+            RunningDaemon::start(config.clone(), engine.shutdown_flag(), Arc::clone(&engine))
+                .unwrap();
+        let socket = read_marker(&config.marker_path).unwrap().socket_path;
+        assert_ne!(socket, config.socket_path);
+        let parent = socket.parent().unwrap();
+        assert_eq!(
+            parent.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            socket.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(RunningDaemon::start(config, engine.shutdown_flag(), Arc::clone(&engine)).is_err());
+        let client = lokalbot_infer_ipc::IpcClient::connect_unix(&socket, daemon.token()).unwrap();
+        assert_eq!(client.backend_id(), "lokalbot-infer-ggml");
+        drop(client);
+        daemon.stop();
+        assert!(!parent.exists());
+    }
 
     #[test]
     fn daemon_serves_unix_ipc_prefix_anchors_and_loopback_http_together() {
@@ -612,6 +655,77 @@ mod tests {
     }
 
     #[test]
+    fn chat_restores_and_advances_only_matching_user_prefixes_on_hybrid_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut executor = InMemoryGgmlExecutor::default();
+        executor.reject_partial_truncate = true;
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), executor);
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        let mut daemon = RunningDaemon::start(
+            DaemonConfig {
+                socket_path: dir.path().join("infer.sock"),
+                marker_path: dir.path().join("marker.json"),
+                http_port: Some(0),
+                owner_pid: std::process::id(),
+                authentication_token: None,
+            },
+            engine.shutdown_flag(),
+            Arc::clone(&engine),
+        )
+        .unwrap();
+        let request = |key: &str, rows: &str, suffix: &str, bytes: usize, reuse: bool| {
+            let body = serde_json::json!({
+                "model": "qwen3.5",
+                "messages": [
+                    {"role":"system","content":"Use only the supplied evidence"},
+                    {"role":"user","content":format!("{rows}\n\n{suffix}")}
+                ],
+                "max_tokens": 4,
+                "x_lokalbot_prefix_key": key,
+                "x_lokalbot_user_prefix_bytes": bytes,
+                "cache_prompt": reuse
+            })
+            .to_string();
+            let mut stream =
+                TcpStream::connect(("127.0.0.1", daemon.http_port().unwrap())).unwrap();
+            write!(stream, "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}", daemon.token(), body.len()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            let json: serde_json::Value =
+                serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            json["usage"]["prompt_tokens_details"]["cached_tokens"]
+                .as_u64()
+                .unwrap()
+        };
+        let submit =
+            |key: &str, rows: &str, suffix: &str| request(key, rows, suffix, rows.len(), true);
+        let rows = "Željka will deliver the release notes on Friday. ".repeat(48);
+        let extended = format!("{rows}Observation: {}", "checks passed ".repeat(64));
+        assert_eq!(submit("ask", &rows, "Choose the next tool"), 0);
+        let reused = submit("ask", &extended, "Continue");
+        assert_eq!(reused, 384);
+        assert_eq!(submit("ask", &extended, "Give the final answer"), 512);
+        assert_eq!(request("ask", &extended, "Bad cut", 1, true), 0);
+        assert_eq!(request("ask", &extended, "Too long", usize::MAX, true), 0);
+        assert_eq!(
+            request("ask", &extended, "Opt out", extended.len(), false),
+            0
+        );
+        assert_eq!(submit("ask", &extended, "Try again"), 512);
+        assert_eq!(
+            request("ask", &extended, "Shorter boundary", rows.len(), true),
+            0
+        );
+        assert_eq!(submit("ask", &extended, "Grow again"), reused);
+        assert_eq!(submit("notes", &extended, "Extract actions"), 0);
+        assert_eq!(submit("notes", &format!("Edited {extended}"), "Retry"), 0);
+        assert_eq!(engine.with_backend_ref(|backend| backend.anchor_count()), 2);
+        daemon.stop();
+    }
+
+    #[test]
     fn unkeyed_autocomplete_reuses_slot_kv_and_hybrid_checkpoints() {
         use lokalbot_infer_ipc::IpcHandler as _;
         use lokalbot_infer_proto::{
@@ -676,6 +790,40 @@ mod tests {
                 "Hi team following up on our Tuesday architecture review we decided to launch";
             let s4 = run(make_req(4, retyped));
             assert!(s4.cached_tokens >= 10);
+            assert_eq!(engine.with_backend_ref(|backend| backend.anchor_count()), 0);
+            assert_eq!(
+                engine.with_backend_ref(|backend| backend.executor().prefill_chunks_executed),
+                usize::from(reject_partial)
+            );
+            let unrelated = "Unrelated text for a new suggestion";
+            let mut warm = make_req(5, unrelated);
+            warm.prefill_only = true;
+            warm.max_answer_tokens = 0;
+            let prefill = run(warm);
+            assert_eq!(prefill.cached_tokens, 0);
+            assert_eq!(prefill.generated_tokens, 0);
+            assert_eq!(
+                run(make_req(6, unrelated)).cached_tokens,
+                prefill.prompt_tokens - 1
+            );
+
+            let long = "context ".repeat(3_800);
+            assert_eq!(run(make_req(7, &long)).cached_tokens, 0);
+            for id in 8..=10 {
+                assert!(run(make_req(id, &format!("{long}edit {id}"))).cached_tokens >= 3_799);
+            }
+            assert_eq!(run(make_req(11, base_prompt)).cached_tokens, 0);
+
+            let draft = "memo ".repeat(3_800);
+            let mut single = make_req(12, &draft);
+            single.max_answer_tokens = 1;
+            assert_eq!(run(single).cached_tokens, 0);
+            assert_eq!(
+                run(make_req(13, &format!("{draft}first edit"))).cached_tokens,
+                3_800
+            );
+            assert!(run(make_req(14, &format!("{draft}retyped edit"))).cached_tokens >= 3_799);
+            assert_eq!(run(make_req(15, &long)).cached_tokens, 0);
         }
     }
 
@@ -1088,6 +1236,76 @@ mod tests {
     }
 
     #[test]
+    fn health_and_models_respond_while_inference_holds_the_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Arc::new(
+            UnifiedEngine::new(
+                GgmlBackend::new(
+                    HardwareProfile::metal("Apple M4", 8_192),
+                    InMemoryGgmlExecutor::default(),
+                ),
+                MemoryPlatform::CpuOnly,
+                8 * 1_073_741_824,
+            )
+            .unwrap(),
+        );
+        engine
+            .preload_model(&lokalbot_infer_core::ModelLoadSpec {
+                model_id: "busy-think".into(),
+                model_path: PathBuf::from("/nonexistent/think.gguf"),
+                projector_path: None,
+                role: lokalbot_infer_proto::Role::Think,
+                context_tokens: 32_768,
+                kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
+                spec_mode: lokalbot_infer_proto::SpecMode::Disabled,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        let daemon = RunningDaemon::start(
+            DaemonConfig {
+                socket_path: dir.path().join("busy.sock"),
+                marker_path: dir.path().join("busy.json"),
+                http_port: Some(0),
+                owner_pid: std::process::id(),
+                authentication_token: None,
+            },
+            engine.shutdown_flag(),
+            Arc::clone(&engine),
+        )
+        .unwrap();
+        use lokalbot_infer_ipc::IpcHandler as _;
+        assert!(!engine.warm_autocomplete().unwrap());
+        engine.with_backend_ref(|_| {
+            for (path, expected) in [
+                ("/health", "lokalbot-infer-ggml"),
+                ("/v1/models", "busy-think"),
+                ("/props", r#""n_ctx":32768"#),
+            ] {
+                let mut stream =
+                    TcpStream::connect(("127.0.0.1", daemon.http_port().unwrap())).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+                    .unwrap();
+                write!(
+                    stream,
+                    "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n",
+                    daemon.token()
+                )
+                .unwrap();
+                let mut reply = String::new();
+                stream
+                    .read_to_string(&mut reply)
+                    .unwrap_or_else(|error| panic!("{path}: {error}"));
+                assert!(reply.starts_with("HTTP/1.1 200"));
+                assert!(reply.contains(expected));
+                if path == "/v1/models" {
+                    assert!(reply.contains(r#""max_model_len":32768"#));
+                }
+            }
+        });
+    }
+
+    #[test]
     fn http_completion_tokenize_and_props_serve_autocomplete_contract() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("lokalbot-inferd-auto.sock");
@@ -1161,6 +1379,25 @@ mod tests {
         assert!(prefill.starts_with("HTTP/1.1 200"));
         assert!(prefill.contains(r#""stop":true"#));
 
+        use lokalbot_infer_ipc::IpcHandler as _;
+        let before = engine.with_backend_ref(|b| {
+            assert!(!engine.warm_autocomplete().unwrap());
+            b.executor().decode_steps_executed
+        });
+        let unauthorized = send(
+            "POST /v1/autocomplete/warm HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert!(unauthorized.starts_with("HTTP/1.1 401"));
+        let warm = send(&format!(
+            "POST /v1/autocomplete/warm HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\n\r\n",
+            daemon.token()
+        ));
+        assert!(warm.contains(r#""warmed":true"#), "{warm}");
+        assert_eq!(
+            engine.with_backend_ref(|b| b.executor().decode_steps_executed),
+            before + 1
+        );
+
         let cmpl_body = r#"{"prompt":"hello world","n_predict":4,"n_probs":4,"cache_prompt":true,"stream":true}"#;
         let cmpl = send(&format!(
             "POST /completion HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{cmpl_body}",
@@ -1170,6 +1407,7 @@ mod tests {
         assert!(cmpl.starts_with("HTTP/1.1 200 OK"));
         assert!(cmpl.contains("completion_probabilities"));
         assert!(cmpl.contains(r#""top_logprobs""#));
+        assert!(cmpl.contains(r#""cache_n":1"#), "{cmpl}");
         assert!(cmpl.contains(r#""stop":true"#));
 
         daemon.stop();

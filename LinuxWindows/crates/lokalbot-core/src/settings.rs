@@ -311,7 +311,7 @@ impl Default for Settings {
             agent_reasoning_level: None,
             semantic_search_enabled: true,
             llama_backend: "auto".into(),
-            unified_inference_enabled: false,
+            unified_inference_enabled: true,
 
             dictation_enabled: false,
             dictation_intent: DictationIntent::Transcribe,
@@ -1351,22 +1351,22 @@ mod tests {
         assert_eq!(back, Settings::default());
         assert!(json.contains("\"autoRecordMode\":\"Ask via notification\""));
         assert!(json.contains("\"builtInModelID\":\"qwen3.5-4b-lokalbot-v4\""));
-        assert!(json.contains("\"unifiedInferenceEnabled\":false"));
+        assert!(json.contains("\"unifiedInferenceEnabled\":true"));
     }
 
     #[test]
-    fn unified_inference_defaults_off_and_round_trips_with_the_mac_key() {
+    fn unified_inference_defaults_on_and_preserves_opt_out_with_the_mac_key() {
         let older: Settings = serde_json::from_str("{}").unwrap();
-        assert!(!older.unified_inference_enabled);
-
-        let enabled = Settings {
-            unified_inference_enabled: true,
-            ..Settings::default()
-        };
-        let json = serde_json::to_value(&enabled).unwrap();
-        assert_eq!(json["unifiedInferenceEnabled"], true);
-        let back: Settings = serde_json::from_value(json).unwrap();
-        assert!(back.unified_inference_enabled);
+        assert!(older.unified_inference_enabled);
+        for saved in [false, true] {
+            let json = serde_json::json!({"unifiedInferenceEnabled": saved});
+            let settings: Settings = serde_json::from_value(json).unwrap();
+            assert_eq!(settings.unified_inference_enabled, saved);
+            assert_eq!(
+                serde_json::to_value(&settings).unwrap()["unifiedInferenceEnabled"],
+                saved
+            );
+        }
     }
 
     #[test]

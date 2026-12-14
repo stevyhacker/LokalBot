@@ -68,6 +68,10 @@ impl PrefixAnchorStore {
                 evicted.push(previous.id);
             }
         }
+        if approx_bytes > self.max_bytes {
+            evicted.push(id);
+            return evicted;
+        }
         while self.used_bytes.saturating_add(approx_bytes) > self.max_bytes
             && !self.entries.is_empty()
         {
@@ -131,6 +135,23 @@ impl PrefixAnchorStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_snapshot_is_discarded_without_displacing_other_tasks() {
+        let mut store = PrefixAnchorStore::new(100);
+        let key = |name: &str| AnchorKey {
+            model_hash: "model".into(),
+            prefix_key: name.into(),
+        };
+        let (id, _) = store.insert(key("ask"), 8, 60);
+        let (large, evicted) = store.insert(key("notes"), 64, 140);
+        assert_eq!(evicted, vec![large]);
+        assert_eq!(store.lookup(&key("ask")).unwrap().id, id);
+        assert!(store.lookup(&key("notes")).is_none());
+        assert_eq!(store.used_bytes(), 60);
+        assert_eq!(store.insert_with_id(id, key("ask"), 64, 120), vec![id]);
+        assert_eq!(store.used_bytes(), 0);
+    }
 
     #[test]
     fn evicts_least_recently_used_prefix_anchor_when_budget_exceeded() {

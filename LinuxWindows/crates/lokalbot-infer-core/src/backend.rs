@@ -86,6 +86,8 @@ pub enum DecodeRows {
 pub struct DecodeSlotStep {
     pub slot: SlotId,
     pub position: u32,
+    #[serde(default)]
+    pub prompt_prefix: Vec<i32>,
     pub rows: DecodeRows,
     #[serde(default)]
     pub sampling: SamplingParams,
@@ -181,6 +183,10 @@ pub trait ModelBackend: Send {
     fn supports_partial_kv_rollback(&self, handle: ModelHandle) -> bool {
         let _ = handle;
         true
+    }
+
+    fn copy_slot_kv(&mut self, _handle: ModelHandle, _from: SlotId, _to: SlotId) -> Result<bool> {
+        Ok(false)
     }
 
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()>;

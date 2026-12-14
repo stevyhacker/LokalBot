@@ -24,6 +24,8 @@ pub enum SlotKind {
     Autocomplete = 2,
 }
 
+pub const AUTOCOMPLETE_HISTORY: [SlotId; 2] = [SlotId(3), SlotId(4)];
+
 impl SlotKind {
     pub fn slot_id(self) -> SlotId {
         SlotId(self as u16)

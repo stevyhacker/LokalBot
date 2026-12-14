@@ -82,7 +82,8 @@ final class ThinkExecution {
                 reasoningLevel: settings.thinkReasoningLevel,
                 reasoningSupport: support,
                 displayNameOverride: "Built-in — \(entry.displayName)",
-                visionSupported: projectorURL != nil)
+                visionSupported: projectorURL != nil,
+                localServer: server)
             guard let role = server.role.flatMap(InferenceRole.init(serverRole:)) else {
                 try await server.ensureRunning(modelAt: modelURL, projectorAt: projectorURL)
                 return engine

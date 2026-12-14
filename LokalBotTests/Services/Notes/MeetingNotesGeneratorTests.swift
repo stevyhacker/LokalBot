@@ -594,6 +594,8 @@ final class MeetingNotesGeneratorTests: XCTestCase {
 
         XCTAssertEqual(calls.map { $0.options.maxTokens }, [4_096, 8_192])
         XCTAssertEqual(calls.map { $0.options.keepsTruncatedReply }, [true, true])
+        let prefix = try XCTUnwrap(calls.first?.options.localPrefix)
+        XCTAssertEqual(calls.last?.options.localPrefix, prefix)
         XCTAssertEqual(result.claims.count, 1)
         XCTAssertTrue(result.body.contains("Will ship the update on Friday."))
     }
@@ -756,6 +758,10 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         XCTAssertEqual(calls.count, 2)
         XCTAssertTrue(calls[1].prompt.contains("Previously accepted records:"))
         XCTAssertTrue(calls[1].prompt.contains("A first release takeaway."))
+        let prefix = try XCTUnwrap(calls[0].options.localPrefix)
+        XCTAssertEqual(prefix.userBytes, calls[0].prompt.utf8.count)
+        XCTAssertTrue(calls[1].prompt.hasPrefix(calls[0].prompt))
+        XCTAssertEqual(calls[1].options.localPrefix, prefix)
         XCTAssertTrue(calls[1].prompt.contains("s1|"), "a source can contain another distinct fact")
         XCTAssertEqual(result.claims.count, 2)
         XCTAssertEqual(result.outcomes.userActionItems.count, 1)
@@ -863,6 +869,9 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         let calls = await script.recorded()
         XCTAssertEqual(calls.map { $0.options.maxTokens }, [4_096, 2_048, 4_096])
         XCTAssertEqual(calls.map { $0.options.reasoning }, [.modelDefault, .off, .off])
+        let repair = try XCTUnwrap(calls[1].options.localPrefix)
+        XCTAssertNotEqual(repair.id, calls[0].options.localPrefix?.id)
+        XCTAssertEqual(calls[2].options.localPrefix?.id, repair.id)
         XCTAssertEqual(result.claims.count, 2)
         XCTAssertEqual(result.outcomes.userActionItems.count, 1)
     }

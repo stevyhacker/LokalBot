@@ -3,6 +3,33 @@ import XCTest
 @testable import LokalBot
 
 final class TextEngineTests: XCTestCase {
+    func testOnlyUnifiedLocalTextRequestsIncludeTheUTF8UserPrefix() throws {
+        let prefix = LocalPromptPrefix(id: UUID(), blocks: ["Željka", "東京"])
+        let loopback = "http://127.0.0.1:18781/v1"
+        func body(_ url: String, _ dialect: ChatCompletionDialect, unified: Bool,
+                  images: [ImageAttachment] = []) throws -> [String: Any] {
+            let engine = OpenAICompatibleEngine(baseURL: try XCTUnwrap(URL(string: url)),
+                                                model: "synthetic", chatDialect: dialect)
+            let request = try engine.makeChatRequest(
+                system: "Instructions", prompt: "東京\n\nContinue", context: ["Željka"], schema: nil,
+                options: .init(images: images, localPrefix: prefix), unifiedRuntime: unified)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+        let request = try body(loopback, .llamaServer, unified: true)
+        XCTAssertEqual(request["x_lokalbot_prefix_key"] as? String, prefix.id.uuidString)
+        XCTAssertEqual(request["x_lokalbot_user_prefix_bytes"] as? Int, "Željka\n\n東京".utf8.count)
+        XCTAssertNil(request["x_lokalbot_prefix_bytes"])
+        for other in try [
+            body(loopback, .llamaServer, unified: false),
+            body(loopback, .generic, unified: true),
+            body("https://inference.example/v1", .llamaServer, unified: true),
+            body(loopback, .llamaServer, unified: true, images: [.init(data: Data([1]))]),
+        ] {
+            XCTAssertNil(other["x_lokalbot_prefix_key"])
+            XCTAssertNil(other["x_lokalbot_user_prefix_bytes"])
+        }
+    }
+
     func testStructuredRequestBodyHasAStableKeyOrder() throws {
         let engine = OpenAICompatibleEngine(baseURL: URL(string: "http://127.0.0.1:18781/v1")!, model: "synthetic")
         let schema: [String: Any] = ["type": "object", "properties": [
@@ -1092,6 +1119,47 @@ final class TextEngineTests: XCTestCase {
         XCTAssertEqual(body["stop"] as? [String], ["\n"])
         XCTAssertEqual(body["stream"] as? Bool, true)
         XCTAssertNil(body["provider"])
+    }
+
+    func testUnifiedAutocompleteProbabilitiesKeepTheFirstWordGate() throws {
+        let line = #"data: {"content":" soon","stop":false,"completion_probabilities":[{"prob":0.05,"top_probs":[{"bytes":[32,97],"prob":0.4},{"bytes":[98],"prob":0.3},{"bytes":[],"prob":0.1}]}]}"#
+        XCTAssertNil(cotypingParseSSEEvent(line))
+        let event = try XCTUnwrap(cotypingParseSSEEvent(line, localProbabilities: true))
+        XCTAssertEqual(event.delta, " soon")
+        XCTAssertEqual(event.boundaryProbability, 0.5)
+        var gate = CotypingConfidenceDecision(minimum: CotypingFirstWordConfidence.minimumProbability,
+                                              boundaryMode: .selectedToken, selectiveOneWordHybrid: true)
+        XCTAssertFalse(gate.accept(piece: try XCTUnwrap(event.delta), probability: try XCTUnwrap(event.probability),
+                                   boundaryProbability: event.boundaryProbability))
+        let stop = cotypingParseSSEEvent(#"data: {"content":"","stop":true}"#, localProbabilities: true)
+        XCTAssertEqual(stop?.isTerminal, true)
+    }
+
+    func testUnifiedAutocompleteCountsBothTokensOfASplitUTF8Character() throws {
+        var confidence: CotypingConfidenceDecision? = .init(
+            minimum: CotypingFirstWordConfidence.minimumProbability,
+            boundaryMode: .selectedToken, selectiveOneWordHybrid: true)
+        let start = #"data: {"content":"","completion_probabilities":[{"bytes":[195],"prob":0.2}]}"#
+        let end = #"data: {"content":"é","completion_probabilities":[{"bytes":[169],"prob":0.2}]}"#
+        let first = try XCTUnwrap(cotypingParseSSEEvent(start, localProbabilities: true))
+        let second = try XCTUnwrap(cotypingParseSSEEvent(end, localProbabilities: true))
+        XCTAssertNil(try first.checkedDelta(confidence: &confidence))
+        XCTAssertThrowsError(try second.checkedDelta(confidence: &confidence)) { error in
+            XCTAssertEqual(error as? CotypingConfidenceError, .lowConfidence)
+        }
+    }
+
+    func testOnlyLocalAutocompleteConstrainsTheWordAtTheCaret() {
+        var request = CompletionRequest(prompt: "Thanks for the", maxTokens: 8, temperature: 0, topP: 1,
+                                        topK: 20, minP: 0, repeatPenalty: 1, seed: 7, stop: [], requiredPrefix: " š😀")
+        let local = OpenAICompatibleEngine(baseURL: LlamaServer.cotyping.baseURL, model: "m",
+                                           localServer: .cotyping)
+        let remote = OpenAICompatibleEngine(baseURL: URL(string: "https://api.example.com/v1")!, model: "m")
+        XCTAssertEqual(local.completionBody(request, stream: true)["grammar"] as? String,
+                       #"root ::= "\u0020\u0161\U0001F600" [^\x00]*"#)
+        XCTAssertNil(remote.completionBody(request, stream: true)["grammar"])
+        request.maxTokens = 0
+        XCTAssertNil(local.completionBody(request, stream: false)["grammar"])
     }
 
     func testOpenRouterRawCompletionCarriesTheProviderDataPolicy() throws {

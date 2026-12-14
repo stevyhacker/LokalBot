@@ -14,6 +14,27 @@ impl ComputeKind {
     }
 }
 
+pub(crate) fn performance_core_count() -> Option<usize> {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let mut count = 0i32;
+        let mut size = std::mem::size_of_val(&count);
+        let result = unsafe {
+            libc::sysctlbyname(
+                c"hw.perflevel0.physicalcpu".as_ptr(),
+                (&raw mut count).cast(),
+                &raw mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if result == 0 && size == std::mem::size_of_val(&count) && count > 0 {
+            return Some(count as usize);
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HardwareProfile {
     pub compute: ComputeKind,

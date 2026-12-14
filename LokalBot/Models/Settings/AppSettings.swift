@@ -157,7 +157,7 @@ struct AppSettings: Codable, Equatable {
     var requireCalendarForBrowser: Bool = false
 
     var menuBarOnly: Bool = true
-    var unifiedInferenceEnabled: Bool = false
+    var unifiedInferenceEnabled: Bool = true
     var appTheme: AppTheme = .system
     var appLanguage: AppLanguage = .system
     var textSize: AppTextSize = .standard

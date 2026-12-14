@@ -176,6 +176,14 @@ fn handle_http_connection<H: IpcHandler>(
                 }),
             );
         }
+        ("POST", "/v1/autocomplete/warm") => match handler.warm_autocomplete() {
+            Ok(warmed) => {
+                let _ = write_json_response(&mut stream, 200, &json!({"warmed": warmed}));
+            }
+            Err(_) => {
+                let _ = write_json_response(&mut stream, 500, &json!({"warmed": false}));
+            }
+        },
         ("POST", "/tokenize") => {
             let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
                 let _ = write_json_response(&mut stream, 400, &json!({"error": "invalid JSON"}));
@@ -636,12 +644,20 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
         .get("x_lokalbot_prefix_key")
         .and_then(Value::as_str)
         .map(String::from);
-    let shared_prefix_bytes = payload
-        .get("x_lokalbot_prefix_bytes")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        .min(u64::from(u32::MAX)) as u32;
     let mut flags = InferFlags::STREAM_THINKING;
+    let shared_prefix_bytes = if let Some(bytes) = payload.get("x_lokalbot_user_prefix_bytes") {
+        flags |= InferFlags::USER_PREFIX_BYTES;
+        bytes
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+    } else {
+        payload
+            .get("x_lokalbot_prefix_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(u64::from(u32::MAX)) as u32
+    };
     if payload
         .get("x_lokalbot_speculative")
         .and_then(Value::as_bool)
@@ -666,6 +682,7 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
         thinking_mode,
         sampling,
         flags: InferFlags(flags),
+        skip_kv_reuse: payload.get("cache_prompt").and_then(Value::as_bool) == Some(false),
         ..Default::default()
     }
 }
@@ -977,11 +994,21 @@ fn completion_payload_to_request(request_id: u64, payload: &Value) -> InferReque
         conversation_id: None,
         shared_prefix_key,
         shared_prefix_bytes,
-        grammar: GrammarSpec::default(),
+        grammar: payload
+            .get("grammar")
+            .and_then(Value::as_str)
+            .and_then(parse_gbnf_prefix_grammar)
+            .map(|prefix| GrammarSpec {
+                kind: GrammarKind::TokenHealPrefix,
+                payload: Some(prefix),
+            })
+            .unwrap_or_default(),
         max_answer_tokens,
         thinking_mode: ThinkingMode::HardOff,
         sampling,
         flags: InferFlags::default(),
+        prefill_only: max_answer_tokens == 0,
+        skip_kv_reuse: payload.get("cache_prompt").and_then(Value::as_bool) == Some(false),
         ..Default::default()
     }
 }
@@ -1786,6 +1813,23 @@ mod tests {
         assert!(hdr_resp.starts_with("HTTP/1.1 431"));
 
         handle.stop();
+    }
+
+    #[test]
+    fn openai_completions_preserve_autocomplete_prefill_and_cache_controls() {
+        let warm = completion_payload_to_request(1, &json!({"prompt":"abc", "max_tokens":0}));
+        assert!(warm.prefill_only && !warm.skip_kv_reuse);
+        let fresh =
+            completion_payload_to_request(2, &json!({"prompt":"abc", "cache_prompt":false}));
+        assert!(!fresh.prefill_only && fresh.skip_kv_reuse);
+        let healed = completion_payload_to_request(
+            3,
+            &json!({
+                "prompt": "abc", "grammar": r#"root ::= "\u0020\u0161\U0001F600" [^\x00]*"#
+            }),
+        );
+        assert_eq!(healed.grammar.kind, GrammarKind::TokenHealPrefix);
+        assert_eq!(healed.grammar.payload.as_deref(), Some(" š😀"));
     }
 
     #[test]

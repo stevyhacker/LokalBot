@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct ModelStackOverviewView: View {
@@ -10,6 +11,7 @@ struct ModelStackOverviewView: View {
     @ObservedObject private var speech: ModelSpeechDownloadController
     @State private var resolvedReasoning: ResolvedReasoningSupport?
     @State private var modelFilesOnDisk = 0
+    @State private var legacyTextRoles: [String] = []
     @SceneStorage("settings.models.advancedOpen") private var advancedOpen = false
     let present: (ModelsSettingsSheet) -> Void
     let open: (ModelsSettingsPage) -> Void
@@ -454,13 +456,15 @@ struct ModelStackOverviewView: View {
     private var unifiedInferenceRow: some View {
         let legacyForced = UnifiedInferMode.isLegacyForced()
         let envUnified = UnifiedInferMode.isEnvUnifiedForced()
-        let binaryAvailable = UnifiedInferMode.findInferdBinary() != nil
+        let binaryAvailable = UnifiedInferMode.bundledRuntimeAvailable
         let activeUnified = !legacyForced && binaryAvailable
             && UnifiedInferMode.isUnifiedEnabled(settingEnabled: app.settings.unifiedInferenceEnabled)
         let statusLine: String = if legacyForced {
             localized("Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY).")
         } else if !binaryAvailable {
             localized("Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build).")
+        } else if activeUnified, !legacyTextRoles.isEmpty {
+            legacyTextRoles.joined(separator: ", ") + " · " + localized("Active runtime: legacy llama-server.")
         } else if activeUnified, envUnified {
             localized("Active runtime: unified lokalbot-inferd (enabled by environment).")
         } else if activeUnified {
@@ -482,6 +486,13 @@ struct ModelStackOverviewView: View {
                     app.settingsStore.flush()
                     Task { await LlamaServer.restartAllLocalInferenceServers() }
                 }
+        }
+        .onReceive(ModelResidency.shared.$residents.map { $0.compactMap(\.processIdentifier) }.removeDuplicates()) { _ in
+            var labels: [String] = []
+            if LlamaServer.shared.usesLegacyTextRuntime { labels.append(localized("Think")) }
+            if LlamaServer.embedder.usesLegacyTextRuntime { labels.append(localized("Search")) }
+            if LlamaServer.cotyping.usesLegacyTextRuntime { labels.append(localized("Autocomplete")) }
+            legacyTextRoles = labels
         }
         .settingTarget("settings.unifiedInferenceEnabled", selected: app.focusedSettingID)
     }

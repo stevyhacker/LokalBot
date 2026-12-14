@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -7,29 +7,45 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use lokalbot_infer_core::{
-    AnchorId, AnchorKey, ArenaAction, DecodeRows, DecodeSlotStep, ElasticAllocation,
-    ElasticMemoryArena, GrammarCache, GrammarFactory, GrammarMatcher, MemoryBudget, MemoryPlatform,
-    ModelBackend, ModelHandle, ModelLoadSpec, NgramDrafter, PREFILL_CHUNK_TOKENS,
-    PrefixAnchorStore, PriorityScheduler, SlotId, SlotKind, SpecDraftController, ThinkingAction,
-    ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase, TokenBitmaskRef, Utf8StreamDecoder,
-    WorkPhase,
+    AUTOCOMPLETE_HISTORY, AnchorId, AnchorKey, ArenaAction, DecodeRows, DecodeSlotStep,
+    ElasticAllocation, ElasticMemoryArena, GrammarCache, GrammarFactory, GrammarMatcher,
+    MemoryBudget, MemoryPlatform, ModelBackend, ModelHandle, ModelLoadSpec, NgramDrafter,
+    PREFILL_CHUNK_TOKENS, PrefixAnchorStore, PriorityScheduler, SlotId, SlotKind,
+    SpecDraftController, ThinkingAction, ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase,
+    TokenBitmaskRef, Utf8StreamDecoder, WorkPhase,
 };
 use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan};
 use lokalbot_infer_proto::{
     InferEvent, InferEventKind, InferRequest, InferStats, Priority, ResidencySnapshot, Role,
-    SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
+    SamplingParams, SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
 };
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 
 const AUTO_CHECKPOINT_MIN_TOKENS: usize = 4;
 const AUTO_CHECKPOINT_MAX_TOKENS: usize = 4_096;
-const AUTO_CHECKPOINT_RING_LEN: usize = 2;
+const AUTOCOMPLETE_TAIL_TOKENS: u32 = 8;
+const USER_PREFIX_BLOCK_TOKENS: usize = 32;
+
+#[derive(Clone, Copy)]
+enum CheckpointState {
+    Sequence { slot: SlotId, shares_live_kv: bool },
+    Snapshot(AnchorId),
+}
 
 struct SlotPromptCheckpoint {
     ring_slot: usize,
     tokens: Vec<i32>,
-    anchor_id: AnchorId,
+    state: CheckpointState,
 }
+
+#[derive(Clone, Copy)]
+struct LoadedModel {
+    handle: ModelHandle,
+    role: Role,
+    context_tokens: Option<u32>,
+}
+
+type LoadedModels = Arc<RwLock<BTreeMap<String, LoadedModel>>>;
 
 struct EngineState<B: ModelBackend> {
     backend: B,
@@ -39,7 +55,7 @@ struct EngineState<B: ModelBackend> {
     anchors: PrefixAnchorStore,
     grammars: GrammarCache,
     grammar_factories: HashMap<ModelHandle, Arc<GrammarFactory>>,
-    loaded: HashMap<String, ModelHandle>,
+    loaded: LoadedModels,
     slot_live_tokens: HashMap<(ModelHandle, SlotId), Vec<i32>>,
     slot_checkpoints: HashMap<(ModelHandle, SlotId), Vec<SlotPromptCheckpoint>>,
     slot_checkpoint_cursor: HashMap<(ModelHandle, SlotId), usize>,
@@ -121,6 +137,8 @@ struct ActiveSlot {
 }
 
 pub struct UnifiedEngine<B: ModelBackend + 'static> {
+    backend_id: &'static str,
+    loaded: LoadedModels,
     state: Arc<Mutex<EngineState<B>>>,
     worker: Arc<SharedWorker>,
     next_job_id: AtomicU64,
@@ -163,6 +181,8 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
         let anchor_budget = (arena.budget_bytes() / 8).max(64 * 1_048_576);
         let scheduler = PriorityScheduler::default();
         let yield_signal = scheduler.yield_signal();
+        let backend_id = backend.id();
+        let loaded = LoadedModels::default();
         let state = Arc::new(Mutex::new(EngineState {
             backend,
             hardware,
@@ -171,7 +191,7 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             anchors: PrefixAnchorStore::new(anchor_budget),
             grammars: GrammarCache::new(64),
             grammar_factories: HashMap::new(),
-            loaded: HashMap::new(),
+            loaded: Arc::clone(&loaded),
             slot_live_tokens: HashMap::new(),
             slot_checkpoints: HashMap::new(),
             slot_checkpoint_cursor: HashMap::new(),
@@ -196,6 +216,8 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             .spawn(move || worker_loop(worker_state, worker_shared))
             .map_err(|err| anyhow!("failed to spawn inference scheduler worker: {err}"))?;
         Ok(Self {
+            backend_id,
+            loaded,
             state,
             worker,
             next_job_id: AtomicU64::new(1),
@@ -245,9 +267,9 @@ fn preload_model_locked<B: ModelBackend>(
     state: &mut EngineState<B>,
     spec: &ModelLoadSpec,
 ) -> Result<ModelHandle> {
-    if let Some(handle) = state.loaded.get(&spec.model_id).copied() {
+    if let Some(model) = state.loaded.read().get(&spec.model_id) {
         state.arena.touch(&spec.model_id);
-        return Ok(handle);
+        return Ok(model.handle);
     }
     let base_bytes = std::fs::metadata(&spec.model_path)
         .map_or(512 * 1_048_576, |m| m.len().max(64 * 1_048_576));
@@ -261,15 +283,18 @@ fn preload_model_locked<B: ModelBackend>(
                 new_cache_bytes,
                 ..
             } => {
-                if let Some(&handle) = state.loaded.get(id)
-                    && let Ok(actual_bytes) =
-                        state.backend.resize_elastic_cache(handle, *new_cache_bytes)
+                let model = state.loaded.read().get(id).copied();
+                if let Some(model) = model
+                    && let Ok(actual_bytes) = state
+                        .backend
+                        .resize_elastic_cache(model.handle, *new_cache_bytes)
                 {
                     state.arena.set_elastic_cache_bytes(id, actual_bytes);
                 }
             }
             ArenaAction::Evict { id, .. } => {
-                if let Some(handle) = state.loaded.remove(id) {
+                let removed = state.loaded.write().remove(id);
+                if let Some(LoadedModel { handle, .. }) = removed {
                     state.slot_live_tokens.retain(|(h, _), _| *h != handle);
                     state.slot_checkpoints.retain(|(h, _), _| *h != handle);
                     state
@@ -285,7 +310,7 @@ fn preload_model_locked<B: ModelBackend>(
             }
         }
     }
-    if !state.loaded.is_empty()
+    if !state.loaded.read().is_empty()
         && state.arena.used_bytes().saturating_add(incoming_total) > state.arena.budget_bytes()
     {
         return Err(anyhow!(
@@ -306,7 +331,12 @@ fn preload_model_locked<B: ModelBackend>(
     };
     let handle = state.backend.load_model(spec, &budget)?;
     let supports_resize = state.backend.capabilities().supports_elastic_cache_resize;
-    state.loaded.insert(spec.model_id.clone(), handle);
+    let model = LoadedModel {
+        handle,
+        role: spec.role,
+        context_tokens: state.backend.model_context_tokens(handle),
+    };
+    state.loaded.write().insert(spec.model_id.clone(), model);
     state.arena.register(ElasticAllocation {
         id: spec.model_id.clone(),
         role: spec.role,
@@ -328,18 +358,20 @@ fn ensure_model_loaded_locked<B: ModelBackend>(
     state: &mut EngineState<B>,
     request: &InferRequest,
 ) -> Result<(ModelHandle, String)> {
-    if let Some(handle) = state.loaded.get(&request.model_id).copied() {
-        state.arena.touch(&request.model_id);
-        return Ok((handle, request.model_id.clone()));
-    }
-    if request.model_path == request.model_id
-        && !PathBuf::from(&request.model_path).is_file()
-        && state.loaded.len() == 1
-        && let Some((loaded_id, &single)) = state.loaded.iter().next()
     {
-        let id = loaded_id.clone();
-        state.arena.touch(&id);
-        return Ok((single, id));
+        let loaded = state.loaded.read();
+        if let Some(model) = loaded.get(&request.model_id) {
+            state.arena.touch(&request.model_id);
+            return Ok((model.handle, request.model_id.clone()));
+        }
+        if request.model_path == request.model_id
+            && loaded.len() == 1
+            && !PathBuf::from(&request.model_path).is_file()
+            && let Some((id, model)) = loaded.first_key_value()
+        {
+            state.arena.touch(id);
+            return Ok((model.handle, id.clone()));
+        }
     }
     let plan = build_launch_plan(request.role, &request.model_id, &state.hardware, false);
     let context_tokens = match request.role {
@@ -413,6 +445,27 @@ fn cleanup_inbox_job(worker: &SharedWorker, job_id: u64, request_id: u64) {
 
 fn common_prefix_len(a: &[i32], b: &[i32]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
+}
+
+fn user_prefix_end<B: ModelBackend>(
+    backend: &mut B,
+    handle: ModelHandle,
+    request: &InferRequest,
+    rendered: &str,
+    tokens: &[i32],
+) -> Option<usize> {
+    let user = request.messages.last().filter(|m| m.role == "user")?;
+    let bytes = request.shared_prefix_bytes as usize;
+    if bytes == 0 || !user.content.is_char_boundary(bytes) {
+        return None;
+    }
+    let end = rendered.rfind(&user.content)? + bytes;
+    let prefix = backend
+        .tokenize(handle, &rendered[..end], true, true)
+        .ok()?;
+    let stable = common_prefix_len(&prefix, tokens).min(prefix.len().saturating_sub(1));
+    let end = stable - stable % USER_PREFIX_BLOCK_TOKENS;
+    (end > 0).then_some(end)
 }
 
 fn grammar_factory_locked<B: ModelBackend>(
@@ -540,7 +593,7 @@ fn admit_job<B: ModelBackend>(
             spec.payload.as_ref().map_or(0, String::len)
         });
 
-    let prefill_end = if job.request.prefill_only {
+    let prefill_end = if job.request.prefill_only && job.request.role != Role::Autocomplete {
         tokens.len()
     } else {
         tokens.len().saturating_sub(1)
@@ -548,8 +601,25 @@ fn admit_job<B: ModelBackend>(
     let slot_key = (handle, slot_id);
     let kv_setup = (|| -> Result<(u32, Option<usize>)> {
         let mut cached_tokens = 0u32;
-        let mut hit_explicit_anchor = false;
+        let mut shared_sequence = None;
+        let user_prefix = job.request.flags.user_prefix_bytes();
+        let user_end = if user_prefix
+            && !job.request.skip_kv_reuse
+            && job.request.shared_prefix_key.is_some()
+            && !state.backend.supports_partial_kv_rollback(handle)
+        {
+            user_prefix_end(
+                &mut state.backend,
+                handle,
+                &job.request,
+                &full_prompt,
+                &tokens[..prefill_end],
+            )
+        } else {
+            None
+        };
         if !job.request.skip_kv_reuse
+            && (!user_prefix || user_end.is_some())
             && let Some(prefix_key) = &job.request.shared_prefix_key
         {
             let key = AnchorKey {
@@ -557,26 +627,27 @@ fn admit_job<B: ModelBackend>(
                 prefix_key: format!("explicit:{prefix_key}"),
             };
             if let Some(anchor) = state.anchors.lookup(&key).cloned() {
-                let tokens_match = state.anchor_tokens.get(&anchor.id).is_none_or(|saved| {
-                    saved.len() <= prefill_end && tokens[..saved.len()] == saved[..]
+                let tokens_match = state.anchor_tokens.get(&anchor.id).is_some_and(|saved| {
+                    saved.len() == anchor.token_count as usize
+                        && saved.len() <= user_end.unwrap_or(prefill_end)
+                        && tokens.starts_with(saved)
                 });
                 if tokens_match {
-                    let restored = state
+                    state.slot_live_tokens.remove(&slot_key);
+                    if let Ok(restored) = state
                         .backend
-                        .restore_prefix_anchor(handle, slot_id, anchor.id)?;
-                    cached_tokens = restored.min(prefill_end as u32);
-                    if restored > cached_tokens {
+                        .restore_prefix_anchor(handle, slot_id, anchor.id)
+                        && restored == anchor.token_count
+                    {
+                        cached_tokens = restored;
                         state
-                            .backend
-                            .clear_slot_kv(handle, slot_id, cached_tokens)?;
+                            .slot_live_tokens
+                            .insert(slot_key, tokens[..restored as usize].to_vec());
                     }
-                    state
-                        .slot_live_tokens
-                        .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
-                    hit_explicit_anchor = true;
                 }
             }
         }
+        let hit_explicit_anchor = cached_tokens > 0;
         if !job.request.skip_kv_reuse && cached_tokens == 0 && prefill_end > 0 {
             let live_lcp = state
                 .slot_live_tokens
@@ -598,10 +669,15 @@ fn admit_job<B: ModelBackend>(
                 }
             }
         }
+        let retained_live_tokens = if hit_explicit_anchor {
+            0
+        } else {
+            cached_tokens as usize
+        };
         if !job.request.skip_kv_reuse
             && cached_tokens == 0
             && prefill_end > 0
-            && let Some((anchor_id, cp_len)) =
+            && let Some((checkpoint, cp_len)) =
                 state.slot_checkpoints.get(&slot_key).and_then(|list| {
                     list.iter()
                         .filter(|cp| {
@@ -610,13 +686,23 @@ fn admit_job<B: ModelBackend>(
                                 && tokens[..cp.tokens.len()] == cp.tokens[..]
                         })
                         .max_by_key(|cp| cp.tokens.len())
-                        .map(|cp| (cp.anchor_id, cp.tokens.len()))
+                        .map(|cp| (cp.state, cp.tokens.len()))
                 })
-            && let Ok(restored) = state
-                .backend
-                .restore_prefix_anchor(handle, slot_id, anchor_id)
+            && match checkpoint {
+                CheckpointState::Sequence { slot, .. } => state
+                    .backend
+                    .copy_slot_kv(handle, slot, slot_id)
+                    .unwrap_or(false),
+                CheckpointState::Snapshot(id) => state
+                    .backend
+                    .restore_prefix_anchor(handle, slot_id, id)
+                    .is_ok_and(|n| n as usize == cp_len),
+            }
         {
-            cached_tokens = restored.min(cp_len as u32);
+            if let CheckpointState::Sequence { slot, .. } = checkpoint {
+                shared_sequence = Some(slot);
+            }
+            cached_tokens = cp_len as u32;
             state
                 .slot_live_tokens
                 .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
@@ -625,7 +711,36 @@ fn admit_job<B: ModelBackend>(
             state.backend.clear_slot_kv(handle, slot_id, 0)?;
             state.slot_live_tokens.entry(slot_key).or_default().clear();
         }
-        let prefix_anchor_end = if !hit_explicit_anchor
+        if let Some(checkpoints) = state.slot_checkpoints.get_mut(&slot_key) {
+            let mut available = model_context_tokens
+                .saturating_sub(prompt_tokens)
+                .saturating_sub(job.request.max_answer_tokens)
+                as usize;
+            for cp in checkpoints.iter_mut() {
+                if let CheckpointState::Sequence {
+                    slot,
+                    shares_live_kv,
+                } = &mut cp.state
+                {
+                    *shares_live_kv = shared_sequence == Some(*slot)
+                        || (*shares_live_kv && cp.tokens.len() <= retained_live_tokens);
+                    if *shares_live_kv {
+                        continue;
+                    }
+                    if cp.tokens.len() <= available {
+                        available -= cp.tokens.len();
+                    } else {
+                        state.backend.clear_slot_kv(handle, *slot, 0)?;
+                        cp.tokens.clear();
+                    }
+                }
+            }
+            checkpoints.retain(|cp| !cp.tokens.is_empty());
+        }
+        let prefix_anchor_end = if user_prefix {
+            user_end.filter(|&end| end > cached_tokens as usize)
+        } else if !hit_explicit_anchor
+            && !job.request.skip_kv_reuse
             && job.request.shared_prefix_key.is_some()
             && job.request.shared_prefix_bytes > 0
             && prefill_end > 0
@@ -663,6 +778,18 @@ fn admit_job<B: ModelBackend>(
     *refs = refs.saturating_add(1);
     state.arena.set_pinned(&resident_model_id, true);
 
+    let mut prefill_end = prefill_end;
+    if job.request.role == Role::Autocomplete
+        && !job.request.prefill_only
+        && job.request.shared_prefix_key.is_none()
+    {
+        let remaining = prefill_end.saturating_sub(cached_tokens as usize);
+        if state.backend.supports_partial_kv_rollback(handle) {
+            prefill_end -= remaining % PREFILL_CHUNK_TOKENS as usize;
+        } else if cached_tokens > 0 && remaining < AUTOCOMPLETE_TAIL_TOKENS as usize {
+            prefill_end = cached_tokens as usize;
+        }
+    }
     let stage = if job.request.prefill_only || (cached_tokens as usize) < prefill_end {
         SlotStage::Prefill {
             cursor: cached_tokens as usize,
@@ -824,29 +951,32 @@ fn run_prefill_step<B: ModelBackend>(
                 prefix_key: format!("explicit:{prefix_key}"),
             };
             let anchor_tokens = slot.pos.min(anchor_end as u32);
-            let (anchor_id, saved_bytes) = state.backend.save_prefix_anchor(
+            if let Ok((anchor_id, saved_bytes)) = state.backend.save_prefix_anchor(
                 slot.handle,
                 slot.slot_id,
                 anchor_tokens,
                 key.clone(),
-            )?;
-            let evicted =
+            ) {
                 state
-                    .anchors
-                    .insert_with_id(anchor_id, key, anchor_tokens, saved_bytes.max(1));
-            for evicted_id in evicted {
-                state.anchor_tokens.remove(&evicted_id);
-                let _ = state.backend.evict_prefix_anchor(evicted_id);
+                    .anchor_tokens
+                    .insert(anchor_id, slot.tokens[..anchor_tokens as usize].to_vec());
+                let evicted =
+                    state
+                        .anchors
+                        .insert_with_id(anchor_id, key, anchor_tokens, saved_bytes.max(1));
+                for evicted_id in evicted {
+                    state.anchor_tokens.remove(&evicted_id);
+                    let _ = state.backend.evict_prefix_anchor(evicted_id);
+                }
             }
-            state
-                .anchor_tokens
-                .insert(anchor_id, slot.tokens[..anchor_tokens as usize].to_vec());
         }
         *prefix_anchor_end = None;
     }
 
     if *cursor >= *prefill_end || processed == 0 {
         if *cursor >= *prefill_end
+            && !slot.request.flags.user_prefix_bytes()
+            && !slot.request.skip_kv_reuse
             && (AUTO_CHECKPOINT_MIN_TOKENS..=AUTO_CHECKPOINT_MAX_TOKENS).contains(prefill_end)
         {
             let mut state = state_lock.lock();
@@ -860,35 +990,43 @@ fn run_prefill_step<B: ModelBackend>(
                 if !already_saved {
                     let ring_slot = {
                         let c = state.slot_checkpoint_cursor.entry(slot_key).or_insert(0);
-                        let chosen = *c % AUTO_CHECKPOINT_RING_LEN;
+                        let chosen = *c % AUTOCOMPLETE_HISTORY.len();
                         *c = c.wrapping_add(1);
                         chosen
                     };
-                    let auto_key = AnchorKey {
-                        model_hash: slot.resident_model_id.clone(),
-                        prefix_key: format!(
-                            "auto:{}:{}:{}",
-                            slot.handle.0, slot.slot_id.0, ring_slot
-                        ),
+                    let seq = AUTOCOMPLETE_HISTORY[ring_slot];
+                    let saved = if slot.request.role == Role::Autocomplete
+                        && state
+                            .backend
+                            .copy_slot_kv(slot.handle, slot.slot_id, seq)
+                            .unwrap_or(false)
+                    {
+                        Some(CheckpointState::Sequence {
+                            slot: seq,
+                            shares_live_kv: true,
+                        })
+                    } else {
+                        let key = AnchorKey {
+                            model_hash: slot.resident_model_id.clone(),
+                            prefix_key: format!(
+                                "auto:{}:{}:{}",
+                                slot.handle.0, slot.slot_id.0, ring_slot
+                            ),
+                        };
+                        state
+                            .backend
+                            .save_prefix_anchor(slot.handle, slot.slot_id, *prefill_end as u32, key)
+                            .ok()
+                            .map(|(id, _)| CheckpointState::Snapshot(id))
                     };
-                    if let Ok((anchor_id, _)) = state.backend.save_prefix_anchor(
-                        slot.handle,
-                        slot.slot_id,
-                        *prefill_end as u32,
-                        auto_key,
-                    ) {
-                        let list = state.slot_checkpoints.entry(slot_key).or_default();
-                        if let Some(existing) = list.iter_mut().find(|cp| cp.ring_slot == ring_slot)
-                        {
-                            existing.tokens = target_tokens.to_vec();
-                            existing.anchor_id = anchor_id;
-                        } else {
-                            list.push(SlotPromptCheckpoint {
-                                ring_slot,
-                                tokens: target_tokens.to_vec(),
-                                anchor_id,
-                            });
-                        }
+                    let list = state.slot_checkpoints.entry(slot_key).or_default();
+                    list.retain(|cp| cp.ring_slot != ring_slot);
+                    if let Some(saved) = saved {
+                        list.push(SlotPromptCheckpoint {
+                            ring_slot,
+                            tokens: target_tokens.to_vec(),
+                            state: saved,
+                        });
                     }
                 }
             }
@@ -1160,7 +1298,16 @@ fn run_decode_batch_step<B: ModelBackend>(
         } else {
             None
         };
-        let proposals = if batch_indices.len() == 1
+        let prompt_prefix = if *step_idx == 0 && slot.request.role == Role::Autocomplete {
+            slot.tokens
+                .get(slot.pos as usize..slot.tokens.len().saturating_sub(1))
+                .unwrap_or_default()
+                .to_vec()
+        } else {
+            Vec::new()
+        };
+        let proposals = if prompt_prefix.is_empty()
+            && batch_indices.len() == 1
             && slot.fsm.phase() == ThinkingPhase::Answer
             && grammar_mask.is_none()
             && slot.request.n_probs == 0
@@ -1175,6 +1322,7 @@ fn run_decode_batch_step<B: ModelBackend>(
         steps.push(DecodeSlotStep {
             slot: slot.slot_id,
             position: slot.pos,
+            prompt_prefix,
             rows: DecodeRows::Exact {
                 pending_token: *pending_token,
                 acceptable_proposals: proposals,
@@ -1218,7 +1366,7 @@ fn run_decode_batch_step<B: ModelBackend>(
         }
     };
 
-    for (&idx, outcome) in valid_indices.iter().zip(outcomes) {
+    for ((&idx, step), outcome) in valid_indices.iter().zip(steps).zip(outcomes) {
         let slot = &mut active[idx];
         let max_steps = slot.request.max_answer_tokens.max(1);
         let model_default_thinking_cap = slot.model_context_tokens.saturating_sub(
@@ -1245,13 +1393,20 @@ fn run_decode_batch_step<B: ModelBackend>(
             continue;
         };
 
-        state
+        if !step.prompt_prefix.is_empty() {
+            *ttft_ms = slot.started.elapsed().as_secs_f64() * 1_000.0;
+            *prompt_ms = *ttft_ms;
+            *decode_started = Instant::now();
+        }
+        let live = state
             .slot_live_tokens
             .entry((target_handle, slot.slot_id))
-            .or_default()
-            .extend_from_slice(&outcome.committed_tokens);
+            .or_default();
+        live.extend_from_slice(&step.prompt_prefix);
+        live.extend_from_slice(&outcome.committed_tokens);
         slot.pos = slot
             .pos
+            .saturating_add(step.prompt_prefix.len() as u32)
             .saturating_add(outcome.committed_tokens.len() as u32);
         *draft_proposed =
             draft_proposed.saturating_add(outcome.verdict.proposed_tokens.len() as u32);
@@ -1759,29 +1914,74 @@ fn worker_loop<B: ModelBackend>(state_lock: Arc<Mutex<EngineState<B>>>, worker: 
 
 impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine<B> {
     fn backend_id(&self) -> String {
-        self.state.lock().backend.id().to_string()
+        self.backend_id.to_owned()
     }
 
     fn loaded_models(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.state.lock().loaded.keys().cloned().collect();
-        ids.sort();
-        ids
+        self.loaded.read().keys().cloned().collect()
     }
 
     fn context_tokens(&self, model: Option<&str>) -> Option<u32> {
-        let state = self.state.lock();
-        let handle = model
-            .and_then(|id| state.loaded.get(id).copied())
-            .or_else(|| state.loaded.values().next().copied())?;
-        state.backend.model_context_tokens(handle)
+        let loaded = self.loaded.read();
+        model
+            .and_then(|id| loaded.get(id))
+            .or_else(|| loaded.values().next())?
+            .context_tokens
+    }
+
+    fn warm_autocomplete(&self) -> Result<bool> {
+        let Some(mut state) = self.state.try_lock() else {
+            return Ok(false);
+        };
+        if !state.active_model_refs.is_empty() {
+            return Ok(false);
+        }
+        let model = self
+            .loaded
+            .read()
+            .values()
+            .find(|m| m.role == Role::Autocomplete)
+            .copied();
+        let Some(LoadedModel { handle, .. }) = model else {
+            return Ok(false);
+        };
+        let scratch = SlotKind::Processing.slot_id();
+        if state.slot_live_tokens.contains_key(&(handle, scratch)) {
+            return Ok(false);
+        }
+        let tokens = state.backend.tokenize(handle, ".", true, false)?;
+        let Some(token) = tokens.first() else {
+            return Ok(false);
+        };
+        let step = DecodeSlotStep {
+            slot: scratch,
+            position: 0,
+            prompt_prefix: Vec::new(),
+            rows: DecodeRows::Exact {
+                pending_token: *token,
+                acceptable_proposals: Vec::new(),
+            },
+            sampling: SamplingParams {
+                temperature: 0.0,
+                ..Default::default()
+            },
+            n_probs: 0,
+            compute_confidence: false,
+        };
+        let result = state.backend.verify_and_sample(handle, &[step], &[None]);
+        state.backend.clear_slot_kv(handle, scratch, 0)?;
+        Ok(result?.len() == 1)
     }
 
     fn tokenize(&self, model: Option<&str>, content: &str, add_special: bool) -> Result<Vec<i32>> {
         let mut state = self.state.lock();
+        let loaded = self.loaded.read();
         let handle = model
-            .and_then(|id| state.loaded.get(id).copied())
-            .or_else(|| state.loaded.values().next().copied())
+            .and_then(|id| loaded.get(id))
+            .or_else(|| loaded.values().next())
+            .map(|entry| entry.handle)
             .ok_or_else(|| anyhow!("no model loaded for tokenization"))?;
+        drop(loaded);
         state.backend.tokenize(handle, content, add_special, true)
     }
 
