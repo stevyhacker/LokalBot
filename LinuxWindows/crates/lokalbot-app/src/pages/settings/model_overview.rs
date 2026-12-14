@@ -1437,9 +1437,12 @@ impl SettingsPage {
                 ),
             );
         }
-        let unused = models::unused_models(&settings, &status.installed);
-        if !unused.is_empty() {
-            let total: u64 = unused.iter().map(|id| model_bytes(id, &settings)).sum();
+        let total: u64 = ids
+            .iter()
+            .filter(|id| !downloads.contains_key(*id))
+            .map(|id| model_bytes(id, &settings))
+            .sum();
+        if total > 0 {
             list = list.row(
                 "settings.unusedModelsHelp",
                 settings_row::content_row(

@@ -161,15 +161,6 @@ pub fn autocomplete_needs(settings: &Settings) -> Vec<String> {
     ]
 }
 
-pub fn unused_models(settings: &Settings, installed: &[String]) -> Vec<String> {
-    let in_use = models_in_use(settings);
-    installed
-        .iter()
-        .filter(|id| !in_use.contains(id) && id.as_str() != lokalbot_speech::models::KOKORO_MODEL)
-        .cloned()
-        .collect()
-}
-
 pub(super) fn model_purpose(id: &str) -> &'static str {
     if id == RUNTIME_ID {
         return lokalbot_i18n::tr("Runs Think, Autocomplete and search models");
