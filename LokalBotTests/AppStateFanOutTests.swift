@@ -183,9 +183,13 @@ final class AppStateFanOutTests: XCTestCase {
         }
 
         await fulfillment(of: [started], timeout: 2)
+        app.beginRecordingImport(named: "queued.m4a") { _ in
+            XCTFail("A queued import started during termination")
+        }
         let finished = await app.prepareForTermination()
         XCTAssertTrue(finished)
         await fulfillment(of: [cancelled], timeout: 2)
+        XCTAssertTrue(app.importingRecordings.isEmpty)
         XCTAssertEqual(app.instantiatedTerminationServiceNamesForTesting, [])
     }
 

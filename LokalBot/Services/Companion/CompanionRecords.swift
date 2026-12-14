@@ -236,7 +236,7 @@ struct CompanionSetStatusOp: Codable, Equatable, Sendable {
 }
 
 struct CompanionOpResult: Equatable, Sendable {
-    enum Status: String, Sendable { case applied, unmatched, rejected }
+    enum Status: String, Sendable { case applied, unmatched, rejected, deferred }
     var status: Status
     var message: String?
 }

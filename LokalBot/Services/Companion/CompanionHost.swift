@@ -370,7 +370,7 @@ final class CompanionHost: ObservableObject {
         func applyOp(_ json: String) -> CompanionOpResult {
             let applied = runOnMain(timeout: timeouts.opApply) { $0.applyOp(json) }
             guard let (result, publisher) = applied else {
-                return CompanionOpResult(status: .rejected, message: "Sharing is turned off on your Mac.")
+                return CompanionOpResult(status: .deferred)
             }
             if let publisher, let meetingID = (try? JSONDecoder().decode(
                 CompanionSetStatusOp.self, from: Data(json.utf8))).flatMap({ UUID(uuidString: $0.meetingId) }) {

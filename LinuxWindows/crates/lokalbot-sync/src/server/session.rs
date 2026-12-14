@@ -504,6 +504,11 @@ impl Worker<'_> {
                 message: Some("This computer does not know this kind of change.".into()),
             }
         };
+        if outcome.status == "deferred" {
+            return Err(SyncError::io(
+                "The computer is busy. Retry on the next sync.",
+            ));
+        }
         self.flush()?;
         let status = match outcome.status.as_str() {
             "applied" | "unmatched" | "rejected" => outcome.status,

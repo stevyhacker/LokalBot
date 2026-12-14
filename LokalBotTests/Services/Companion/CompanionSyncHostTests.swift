@@ -141,11 +141,41 @@ final class CompanionSyncHostTests: XCTestCase {
         await fulfillment(of: [finished], timeout: 2)
         XCTAssertLessThan(Date().timeIntervalSince(startedAt), 5)
         XCTAssertEqual(outcomeBox.withLock { $0 }?.status, .deferred)
+        XCTAssertEqual(events.applyOp("{}").status, .deferred)
+    }
+
+    @MainActor
+    func testBusyMainQueueLeavesPhoneEditPending() async throws {
+        let captured = OSAllocatedUnfairLock<CompanionServerEvents?>(initialState: nil)
+        let factory = Self.stubFactory(server: StubCompanionServer(onStart: {}, onStop: {})) { events in
+            captured.withLock { $0 = events }
+        }
+        let host = makeStubHost(factory: factory, bridgeTimeouts: .init(opApply: 0.01))
+        defer { host.stop() }
+        var sharing = CompanionSharing()
+        sharing.enabled = true
+        host.apply(sharing)
+        let deadline = Date().addingTimeInterval(2)
+        while !host.isListening, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(host.isListening)
+        let events = try XCTUnwrap(captured.withLock { $0 })
+        let result = OSAllocatedUnfairLock<CompanionOpResult?>(initialState: nil)
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let response = events.applyOp("{}")
+            result.withLock { $0 = response }
+            done.signal()
+        }
+        XCTAssertEqual(done.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(result.withLock { $0 }?.status, .deferred)
     }
 
     @MainActor
     private func makeStubHost(
         factory: CompanionServerFactory,
+        bridgeTimeouts: CompanionHost.BridgeTimeouts = .standard,
         importRecording: @escaping @MainActor (URL, MeetingImportService.DeviceOrigin) async throws -> Meeting = { _, _ in
             throw CancellationError()
         }
@@ -174,7 +204,8 @@ final class CompanionSyncHostTests: XCTestCase {
             keyLoader: { _ in
                 CompanionStaticKey(privateKey: Data(repeating: 1, count: 32),
                                    publicKey: Data(repeating: 2, count: 32))
-            })
+            },
+            bridgeTimeouts: bridgeTimeouts)
     }
 
     private static func stubFactory(

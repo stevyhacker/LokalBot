@@ -196,6 +196,7 @@ final class AppState: ObservableObject {
     @Published private(set) var meetings: [Meeting] = []
     @Published private(set) var importingRecordings: [String] = []
     private var recordingImportTask: Task<Void, Never>?
+    private var pendingRecordingImports: [@MainActor () async -> Void] = []
     @Published var lastError: String?
     @Published var textRecognitionStalled = false
     @Published var micRecoveryNeeded = false
@@ -2069,7 +2070,8 @@ final class AppState: ObservableObject {
             completionHintTask?.cancel()
             completionHintTask = nil
             recordingImportTask?.cancel()
-            recordingImportTask = nil
+            pendingRecordingImports.removeAll()
+            importingRecordings.removeAll()
             speakerVoiceLearning?.cancel()
             speakerVoiceLearning = nil
             searchIndexEnqueueTask?.cancel()
@@ -2258,20 +2260,33 @@ final class AppState: ObservableObject {
         return result.meeting
     }
 
+    private func enqueueRecordingImport(names: [String], work: @escaping @MainActor () async -> Void) {
+        guard terminationCleanupTask == nil else { return }
+        importingRecordings += names
+        pendingRecordingImports.append(work)
+        guard recordingImportTask == nil else { return }
+        recordingImportTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, !self.pendingRecordingImports.isEmpty {
+                let next = self.pendingRecordingImports.removeFirst()
+                await next()
+            }
+            self.recordingImportTask = nil
+        }
+    }
+
     func importRecordings(_ urls: [URL]) {
         let files = urls.filter(\.isFileURL)
         guard !files.isEmpty else { return }
         navSection = .meetings
-        importingRecordings += files.map(\.lastPathComponent)
-        let previous = recordingImportTask
-        recordingImportTask = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, !Task.isCancelled else { return }
+        enqueueRecordingImport(names: files.map(\.lastPathComponent)) { [weak self] in
+            guard let self else { return }
             var failures: [String] = []
             for url in files {
                 guard !Task.isCancelled else { break }
                 do {
                     let meeting = try await MeetingImportService.importRecording(from: url, storage: self.storage)
+                    guard !Task.isCancelled else { return }
                     self.meetings.append(meeting)
                     self.meetings.sort { $0.startedAt > $1.startedAt }
                     self.selectedMeetingIDs = [meeting.id]
@@ -2290,11 +2305,8 @@ final class AppState: ObservableObject {
     }
 
     func beginRecordingImport(named name: String, _ work: @escaping @MainActor (AppState) async -> Void) {
-        importingRecordings.append(name)
-        let previous = recordingImportTask
-        recordingImportTask = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, !Task.isCancelled else { return }
+        enqueueRecordingImport(names: [name]) { [weak self] in
+            guard let self else { return }
             await work(self)
             if let index = self.importingRecordings.firstIndex(of: name) {
                 self.importingRecordings.remove(at: index)
@@ -2353,14 +2365,12 @@ final class AppState: ObservableObject {
             return
         }
         navSection = .meetings
-        importingRecordings.append(recording.title)
-        let previous = recordingImportTask
-        recordingImportTask = Task { @MainActor [weak self] in
-            await previous?.value
-            guard let self, !Task.isCancelled else { return }
+        enqueueRecordingImport(names: [recording.title]) { [weak self] in
+            guard let self else { return }
             do {
                 let meeting = try await MeetingImportService.importRecording(
                     from: url, storage: self.storage, sample: recording)
+                guard !Task.isCancelled else { return }
                 self.meetings.append(meeting)
                 self.meetings.sort { $0.startedAt > $1.startedAt }
                 self.selectedMeetingIDs = [meeting.id]
