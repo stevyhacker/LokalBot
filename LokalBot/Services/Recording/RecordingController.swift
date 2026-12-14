@@ -227,6 +227,7 @@ final class RecordingController: ObservableObject {
         var stopNotice: String?
     }
     private var pendingFinalizations: [UUID: PendingFinalization] = [:]
+    private var activeMeetingLeases: [UUID: StorageManager.ActiveMeetingLease] = [:]
     private(set) var isTerminating = false
     static let silentSystemAudioMessage =
         "System audio capture is silent; LokalBot is keeping the microphone "
@@ -371,7 +372,10 @@ final class RecordingController: ObservableObject {
     }
 
     func forgetFinalization(meetingIDs: Set<UUID>) {
-        for id in meetingIDs { pendingFinalizations.removeValue(forKey: id) }
+        for id in meetingIDs {
+            pendingFinalizations.removeValue(forKey: id)
+            activeMeetingLeases.removeValue(forKey: id)?.release()
+        }
     }
 
     static func shouldSuppressCalendarRepeat(
@@ -456,6 +460,7 @@ final class RecordingController: ObservableObject {
                     appName: detectedApp?.name)
                 var meeting = try storage.createMeetingFolder(title: title,
                                                               appName: detectedApp?.name ?? "Manual")
+                activeMeetingLeases[meeting.id] = storage.acquireActiveMeetingLease(for: meeting)
                 created = meeting
                 if let calendarEvent {
                     meeting.calendarProvider = calendarEvent.provider
@@ -718,6 +723,7 @@ final class RecordingController: ObservableObject {
                 try storage.saveMeta(meeting)
                 pending.metadataSaved = true
                 pendingFinalizations[meeting.id] = pending
+                activeMeetingLeases.removeValue(forKey: meeting.id)?.release()
             } catch {
                 onError("Capture stopped and audio was retained, but meeting details could not be saved: \(error.localizedDescription). Resolve the storage error, then retry quitting to save them.")
                 return false
@@ -973,6 +979,7 @@ final class RecordingController: ObservableObject {
                 }
             }
             if !hasRecovery && !hasAudioBytes {
+                activeMeetingLeases.removeValue(forKey: meeting.id)?.release()
                 try? storage.deleteMeeting(meeting)
             } else {
                 meeting.endedAt = Date()

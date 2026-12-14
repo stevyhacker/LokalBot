@@ -30,6 +30,8 @@ struct PinnedModelSnapshot: Sendable, Decodable {
         return Self(repository: entry.repository, revision: entry.revision, files: entry.files, remotePrefix: entry.remotePrefix)
     }
 
+    static let downloadSession: URLSession = DownloadURLSession.shared
+
     typealias Downloader = @Sendable (URL) async throws -> URL
 
     func prepare(in directory: URL,
@@ -56,7 +58,7 @@ struct PinnedModelSnapshot: Sendable, Decodable {
                 } else {
                     let priorBytes = completed
                     temporary = try await ModelDownloadRouting.download(
-                        from: source, session: .shared,
+                        from: source, session: Self.downloadSession,
                         expectedSHA256: file.digest.count == 64 ? file.digest : nil,
                         expectedBytes: file.bytes) { update in
                         let fraction = (Double(priorBytes) + update.fractionCompleted * Double(file.bytes)) / Double(max(1, total))

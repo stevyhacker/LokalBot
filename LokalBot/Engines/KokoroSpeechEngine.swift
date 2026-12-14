@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 enum KokoroVoice: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -146,27 +147,72 @@ actor KokoroSpeechEngine {
         return dir
     }
 
+    nonisolated static let downloadSession: URLSession = DownloadURLSession.shared
+
     private func installModel(in dir: URL) async throws {
-        if Self.hasRequiredFiles(in: dir) { return }
+        try await Self.installModel(
+            from: Self.archiveURL,
+            into: dir,
+            modelsRoot: Self.modelsRoot,
+            expectedBytes: Self.archiveBytes,
+            expectedSHA256: Self.archiveSHA256,
+            session: Self.downloadSession)
+    }
 
-        try FileManager.default.createDirectory(at: Self.modelsRoot, withIntermediateDirectories: true)
-        let (tmp, _) = try await URLSession.shared.download(from: Self.archiveURL)
-        let archive = Self.modelsRoot.appendingPathComponent("\(Self.modelFolderName).tar.bz2")
-        try? FileManager.default.removeItem(at: archive)
-        try FileManager.default.moveItem(at: tmp, to: archive)
-        defer { DownloadIntegrity.removeFileAndMarker(at: archive) }
+    nonisolated static func installModel(
+        from archiveURL: URL,
+        into dir: URL,
+        modelsRoot: URL,
+        expectedBytes: Int64,
+        expectedSHA256: String,
+        session: URLSession = DownloadURLSession.shared
+    ) async throws {
+        if hasRequiredFiles(in: dir) { return }
 
-        do {
-            try await DownloadIntegrity.verifyDownloaded(
-                at: archive, expectedBytes: Self.archiveBytes,
-                expectedSHA256: Self.archiveSHA256)
-        } catch {
-            DownloadIntegrity.removeFileAndMarker(at: archive)
-            throw error
+        try FileManager.default.createDirectory(at: modelsRoot, withIntermediateDirectories: true)
+        let stage = modelsRoot.appendingPathComponent(".install-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: stage) }
+
+        let (tmp, response) = try await session.download(
+            from: archiveURL, delegate: DownloadURLSession.redirectGuard)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            throw SpeechError.modelUnavailable
         }
 
-        try ArchiveExtractor.extractBzip2Tar(archive, into: Self.modelsRoot)
-        guard Self.hasRequiredFiles(in: dir) else { throw SpeechError.modelUnavailable }
+        let archive = stage.appendingPathComponent("\(modelFolderName).tar.bz2")
+        try FileManager.default.moveItem(at: tmp, to: archive)
+        try await DownloadIntegrity.verifyDownloaded(
+            at: archive, expectedBytes: expectedBytes, expectedSHA256: expectedSHA256)
+
+        try ArchiveExtractor.extractBzip2Tar(archive, into: stage)
+        let extracted = stage.appendingPathComponent(modelFolderName, isDirectory: true)
+        guard hasRequiredFiles(in: extracted) else { throw SpeechError.modelUnavailable }
+        try Task.checkCancellation()
+
+        let publicationLock = open(dir.appendingPathExtension("install-lock").path,
+                                   O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard publicationLock >= 0 else { throw SpeechError.modelUnavailable }
+        defer { Darwin.close(publicationLock) }
+        guard flock(publicationLock, LOCK_EX) == 0 else { throw SpeechError.modelUnavailable }
+        defer { _ = flock(publicationLock, LOCK_UN) }
+
+        if hasRequiredFiles(in: dir) { return }
+        let backup = stage.appendingPathComponent("previous", isDirectory: true)
+        if FileManager.default.fileExists(atPath: dir.path) {
+            try FileManager.default.moveItem(at: dir, to: backup)
+        }
+        do {
+            try FileManager.default.moveItem(at: extracted, to: dir)
+        } catch {
+            if FileManager.default.fileExists(atPath: backup.path) {
+                try? FileManager.default.moveItem(at: backup, to: dir)
+            }
+            throw error
+        }
+        guard hasRequiredFiles(in: dir) else { throw SpeechError.modelUnavailable }
     }
 
     nonisolated static var isModelDownloaded: Bool {

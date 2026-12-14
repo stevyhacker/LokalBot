@@ -230,4 +230,21 @@ final class AudioRecoveryJournalTests: XCTestCase {
 
         XCTAssertNil(AudioRecoveryJournal.committedDuration(previewURL: preview))
     }
+
+    func testRecoverSkipsActivelyOpenJournalAndRecoversAfterClose() throws {
+        let (folder, format) = try fixture()
+        let preview = folder.appendingPathComponent(AudioPreviewTee.micFileName)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer(format, value: 0.4))
+
+        XCTAssertTrue(AudioRecoveryJournal.isActive(previewURL: preview))
+        XCTAssertNil(try AudioRecoveryJournal.recover(previewURL: preview))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AudioRecoveryJournal.recoveredURL(for: preview).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AudioRecoveryJournal.receiptURL(for: preview).path))
+
+        journal.close()
+        XCTAssertFalse(AudioRecoveryJournal.isActive(previewURL: preview))
+        let recovered = try XCTUnwrap(AudioRecoveryJournal.recover(previewURL: preview))
+        XCTAssertEqual(try samples(recovered).count, 32_000)
+    }
 }

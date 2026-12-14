@@ -107,7 +107,38 @@ pub(crate) struct Listening {
     rehearsal: bool,
 }
 
+#[derive(Default)]
+struct LivePreview {
+    text: Option<String>,
+    sensitive: bool,
+}
+
+impl LivePreview {
+    fn start(&mut self, pressed: &PressedFocus) {
+        if let Some(Frontmost::App(front)) = &pressed.front {
+            if StartedIn::of(front).password_manager {
+                self.sensitive = true;
+                return;
+            }
+            self.text = Some(String::new());
+            self.check(&pressed.read);
+        }
+    }
+
+    fn check(&mut self, read: &FocusRead) -> bool {
+        if let FocusRead::Snapshot(field) = read {
+            self.sensitive |= field.secure || StartedIn::of(&field.front).password_manager;
+            if field.accessible && !self.sensitive {
+                return self.text.is_some();
+            }
+        }
+        self.text = None;
+        false
+    }
+}
+
 struct Press {
+    preview: Arc<Mutex<LivePreview>>,
     focus: Receiver<PressedFocus>,
     screen: Option<Receiver<Option<CapturedScreen>>>,
     cancel_screen: Arc<AtomicBool>,
@@ -133,17 +164,20 @@ impl Press {
         let wants_screen = settings.dictation_intent == DictationIntent::Compose
             && settings.dictation_use_screen_context;
         let (focus_tx, focus) = bounded(1);
+        let preview = Arc::new(Mutex::new(LivePreview::default()));
         let (screen_tx, screen_rx) = bounded(1);
         let cancel_screen = Arc::new(AtomicBool::new(false));
         {
             let shared = shared.clone();
             let settings = settings.clone();
             let cancel = cancel_screen.clone();
+            let preview = preview.clone();
             std::thread::spawn(move || {
                 let pressed = PressedFocus {
                     front: focus::frontmost(focus::DELIVERY_DEADLINE),
                     read: focus::read_focus(focus::DELIVERY_DEADLINE),
                 };
+                preview.lock().start(&pressed);
                 let target = context_target(&pressed);
                 let _ = focus_tx.send(pressed);
                 let captured = wants_screen.then_some(target).flatten().and_then(|target| {
@@ -153,6 +187,7 @@ impl Press {
             });
         }
         Self {
+            preview,
             focus,
             screen: wants_screen.then_some(screen_rx),
             cancel_screen,
@@ -207,6 +242,38 @@ impl Binding {
     }
 }
 
+fn outcome_after_failure(binding: &Binding) -> Option<Outcome> {
+    (*binding != Binding::Issue(DeliveryCheck::SecureField)).then_some(Outcome::NotInserted)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Clipboard unavailable for a protected field")]
+struct SecureClipboardFailure;
+
+fn outcome_for_delivery(binding: &Binding, delivered: &Result<Delivered>) -> Option<Outcome> {
+    if *binding == Binding::Issue(DeliveryCheck::SecureField) {
+        return None;
+    }
+    match delivered {
+        Ok(Delivered::Cancelled | Delivered::Withheld(DeliveryCheck::SecureField)) => None,
+        Ok(Delivered::Inserted) => Some(Outcome::Inserted),
+        Ok(Delivered::Shown) => Some(Outcome::Shown),
+        Ok(Delivered::Copied(_) | Delivered::Withheld(_)) => Some(Outcome::Copied),
+        Err(err) if err.is::<SecureClipboardFailure>() => None,
+        Err(_) => outcome_after_failure(binding),
+    }
+}
+
+fn should_suppress_ui_text(
+    binding: &Binding,
+    delivered: &Delivered,
+    password_manager: bool,
+) -> bool {
+    password_manager
+        || *binding == Binding::Issue(DeliveryCheck::SecureField)
+        || matches!(delivered, Delivered::Withheld(DeliveryCheck::SecureField))
+}
+
 fn idle_microphone_status(silent_for: Option<Duration>, elapsed: Duration) -> Option<&'static str> {
     const PATIENCE: Duration = Duration::from_secs(2);
     match silent_for {
@@ -237,6 +304,7 @@ pub(crate) struct Job {
     samples: Vec<f32>,
     settings: Settings,
     pressed: PressedFocus,
+    sensitive: bool,
     screen: Option<Receiver<Option<CapturedScreen>>>,
     cancel_screen: Arc<AtomicBool>,
     rehearsal: bool,
@@ -393,7 +461,7 @@ impl Dictation {
             });
         }
         let ticker_stop = Arc::new(AtomicBool::new(false));
-        let preview_text = Arc::new(Mutex::new(String::new()));
+        let preview_text = press.preview.clone();
         *self.state.lock() = State::Listening(Box::new(Listening {
             capture,
             media,
@@ -428,7 +496,7 @@ impl Dictation {
                             None => DictationUpdate::Listening {
                                 level: listening.capture.level(),
                                 elapsed_seconds: listening.started.elapsed().as_secs_f64(),
-                                preview: text.lock().clone(),
+                                preview: text.lock().text.clone().unwrap_or_default(),
                                 microphone_live: live,
                                 capture_status: idle_microphone_status(
                                     listening.capture.silent_for(),
@@ -553,11 +621,13 @@ impl Dictation {
             if runner.shared.settings().dictation_retain_audio {
                 keep_audio(&runner.shared, &samples);
             }
+            let sensitive = press.preview.lock().sensitive;
             runner.run(
                 Job {
                     samples,
                     settings,
                     pressed,
+                    sensitive,
                     screen: press.screen,
                     cancel_screen: press.cancel_screen,
                     rehearsal,
@@ -763,7 +833,7 @@ fn run_preview(
     sessions: &AtomicU64,
     session: u64,
     stop: &AtomicBool,
-    text: &Mutex<String>,
+    preview_state: &Mutex<LivePreview>,
 ) {
     let stopped = || stop.load(Ordering::Relaxed) || sessions.load(Ordering::SeqCst) != session;
     let wait = |duration: Duration| {
@@ -783,10 +853,20 @@ fn run_preview(
     loop {
         let settings = shared.settings();
         if !settings.dictation_show_overlay || !settings.dictation_live_preview {
+            if let Some(text) = &mut preview_state.lock().text {
+                text.clear();
+            }
             if !wait(PREVIEW_POLL) {
                 return;
             }
             continue;
+        }
+        if preview_state.lock().text.is_none() {
+            return;
+        }
+        let focus = focus::read_focus(focus::DELIVERY_DEADLINE);
+        if !preview_state.lock().check(&focus) || stopped() {
+            return;
         }
         let window = {
             let guard = state.lock();
@@ -825,16 +905,21 @@ fn run_preview(
         if stopped() {
             return;
         }
+        let focus = focus::read_focus(focus::DELIVERY_DEADLINE);
+        if !preview_state.lock().check(&focus) || stopped() {
+            return;
+        }
         match heard {
             Ok(heard) => {
                 previewed = range.end;
                 let heard = heard.trim();
                 if !heard.is_empty() {
-                    let mut text = text.lock();
+                    let mut state = preview_state.lock();
+                    let Some(text) = &mut state.text else { return };
                     *text = if range.start == 0.0 {
                         heard.to_string()
                     } else {
-                        preview::stitch(&text, heard)
+                        preview::stitch(text, heard)
                     };
                 }
             }
@@ -884,14 +969,23 @@ fn process(
     if spoken.trim().is_empty() {
         return Err(anyhow!("No speech detected."));
     }
+    let binding = if job.sensitive {
+        Binding::Issue(DeliveryCheck::SecureField)
+    } else {
+        Binding::of(&job.pressed.read)
+    };
+    let sensitive_target =
+        binding == Binding::Issue(DeliveryCheck::SecureField) || started_in.password_manager;
     let compose = settings.dictation_intent == DictationIntent::Compose;
     if !compose || !requests_context(&spoken) {
         job.cancel_screen.store(true, Ordering::Relaxed);
     }
     if compose {
-        shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
-            text: spoken.clone(),
-        }));
+        if !sensitive_target {
+            shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
+                text: spoken.clone(),
+            }));
+        }
         shared.emit(EngineEvent::Dictation(DictationUpdate::Composing));
     }
     let mut providers = LiveProviders::new(
@@ -924,7 +1018,9 @@ fn process(
             if !is_current() {
                 return Err(DictationError::Cancelled.into());
             }
-            recent.keep(shared, &spoken, Outcome::NotInserted, &started_in);
+            if let Some(outcome) = outcome_after_failure(&binding) {
+                recent.keep(shared, &spoken, outcome, &started_in);
+            }
             return Err(anyhow!(
                 "{}: {err:#}",
                 lokalbot_i18n::tr("Could not compose dictation")
@@ -940,17 +1036,12 @@ fn process(
     } else {
         settings.dictation_output_mode
     };
-    let binding = Binding::of(&job.pressed.read);
     let delivered = deliver(&text, mode, &binding, is_current);
-    match &delivered {
-        Ok(Delivered::Cancelled) => return Err(DictationError::Cancelled.into()),
-        Ok(Delivered::Withheld(DeliveryCheck::SecureField)) => {}
-        Ok(Delivered::Inserted) => recent.keep(shared, &text, Outcome::Inserted, &started_in),
-        Ok(Delivered::Shown) => recent.keep(shared, &text, Outcome::Shown, &started_in),
-        Ok(Delivered::Copied(_) | Delivered::Withheld(_)) => {
-            recent.keep(shared, &text, Outcome::Copied, &started_in)
-        }
-        Err(_) => recent.keep(shared, &text, Outcome::NotInserted, &started_in),
+    if matches!(&delivered, Ok(Delivered::Cancelled)) {
+        return Err(DictationError::Cancelled.into());
+    }
+    if let Some(outcome) = outcome_for_delivery(&binding, &delivered) {
+        recent.keep(shared, &text, outcome, &started_in);
     }
     let delivered = delivered?;
     let inserted = delivered == Delivered::Inserted;
@@ -960,6 +1051,7 @@ fn process(
     let read_back = inserted
         .then(|| ReadBack::of(&binding, &job.pressed, &text, shared))
         .flatten();
+    let suppress_text = should_suppress_ui_text(&binding, &delivered, started_in.password_manager);
     let notice = match delivered {
         Delivered::Inserted | Delivered::Shown | Delivered::Cancelled => None,
         Delivered::Copied(notice) => Some(notice),
@@ -978,9 +1070,13 @@ fn process(
     Ok((
         DictationUpdate::Finished {
             inserted,
-            text,
+            text: if suppress_text { String::new() } else { text },
             notice,
-            spoken: spoken.trim().to_string(),
+            spoken: if suppress_text {
+                String::new()
+            } else {
+                spoken.trim().to_string()
+            },
             engine,
             context,
         },
@@ -1036,13 +1132,22 @@ fn deliver_with(
             Ok(Delivered::Copied(copied))
         }
         DictationOutputMode::Paste => {
+            let withhold = |check| {
+                copy(text).map_err(|err| {
+                    if check == DeliveryCheck::SecureField {
+                        err.context(SecureClipboardFailure)
+                    } else {
+                        err
+                    }
+                })?;
+                Ok(Delivered::Withheld(check))
+            };
             let check = binding.check(read);
             if !is_current() {
                 return Ok(Delivered::Cancelled);
             }
             if check != DeliveryCheck::Deliverable {
-                copy(text)?;
-                return Ok(Delivered::Withheld(check));
+                return withhold(check);
             }
             let mut queued = DeliveryCheck::Deliverable;
             let outcome = paste(text, &mut || {
@@ -1055,13 +1160,13 @@ fn deliver_with(
             if !is_current() {
                 return Ok(Delivered::Cancelled);
             }
+            if queued == DeliveryCheck::SecureField {
+                return withhold(queued);
+            }
             match outcome {
                 Ok(PasteOutcome::Pasted) => Ok(Delivered::Inserted),
                 Ok(PasteOutcome::LeftOnClipboard) => Ok(Delivered::Copied(copied)),
-                Ok(PasteOutcome::Skipped) => {
-                    copy(text)?;
-                    Ok(Delivered::Withheld(queued))
-                }
+                Ok(PasteOutcome::Skipped) => withhold(queued),
                 Err(err) => {
                     copy(text)?;
                     Ok(Delivered::Copied(format!("{copied} ({err})")))
@@ -1287,6 +1392,7 @@ mod tests {
             samples: Vec::new(),
             settings: Settings::default(),
             pressed: PressedFocus::nothing_known(),
+            sensitive: false,
             screen: None,
             cancel_screen: Arc::new(AtomicBool::new(false)),
             rehearsal: false,
@@ -1343,6 +1449,7 @@ mod tests {
             started: Instant::now(),
             ticker_stop: Arc::new(AtomicBool::new(false)),
             press: Press {
+                preview: Arc::default(),
                 focus,
                 screen: None,
                 cancel_screen: Arc::new(AtomicBool::new(false)),
@@ -1591,6 +1698,139 @@ mod tests {
         );
         assert!(fakes.pasted.borrow().is_empty());
         assert_eq!(*fakes.copied.borrow(), ["text"]);
+    }
+
+    #[test]
+    fn live_preview_requires_readable_focus_and_stays_blank_after_a_sensitive_transition() {
+        let mut preview = LivePreview::default();
+        let mut pressed = PressedFocus::nothing_known();
+        preview.start(&pressed);
+        assert!(preview.text.is_none());
+        let mut field = snapshot(Some("a"));
+        pressed.front = Some(Frontmost::App(field.front.clone()));
+        pressed.read = FocusRead::Snapshot(field.clone());
+        preview.start(&pressed);
+        assert!(preview.check(&pressed.read));
+        preview.text = Some("previous words".into());
+        field.secure = true;
+        assert!(!preview.check(&FocusRead::Snapshot(field.clone())));
+        assert!(preview.text.is_none());
+        assert!(!preview.check(&pressed.read));
+        assert!(preview.sensitive);
+
+        for password_manager in [false, true] {
+            let mut preview = LivePreview::default();
+            if password_manager {
+                field.secure = false;
+                field.front.app_id = "keepassxc".into();
+                field.front.app_name = "KeePassXC".into();
+            }
+            pressed.front = Some(Frontmost::App(field.front.clone()));
+            pressed.read = FocusRead::Snapshot(field.clone());
+            preview.start(&pressed);
+            assert!(preview.text.is_none());
+            assert!(preview.sensitive);
+        }
+    }
+
+    #[test]
+    fn a_failed_copy_after_a_secure_focus_change_never_enters_history() {
+        let binding = at_field("a");
+        for queued in [false, true] {
+            let first = Cell::new(queued);
+            let result = deliver_with(
+                "sensitive",
+                DictationOutputMode::Paste,
+                &binding,
+                &|| true,
+                &|| {
+                    let mut field = snapshot(Some("a"));
+                    field.secure = !first.replace(false);
+                    FocusRead::Snapshot(field)
+                },
+                &|_, valid| {
+                    assert!(!valid());
+                    Ok(PasteOutcome::Skipped)
+                },
+                &|_| Err(anyhow!("clipboard failed")),
+            );
+            assert!(result.is_err());
+            assert_eq!(outcome_for_delivery(&binding, &result), None);
+        }
+    }
+
+    #[test]
+    fn a_failed_dictation_meant_for_a_password_field_is_not_kept() {
+        let mut secure = snapshot(None);
+        secure.secure = true;
+        let binding = Binding::of(&FocusRead::Snapshot(secure));
+        assert_eq!(outcome_after_failure(&binding), None);
+        assert_eq!(
+            outcome_after_failure(&Binding::of(&still(None))),
+            Some(Outcome::NotInserted)
+        );
+        assert_eq!(
+            outcome_after_failure(&Binding::Unknown),
+            Some(Outcome::NotInserted)
+        );
+        assert_eq!(
+            outcome_after_failure(&Binding::Issue(DeliveryCheck::FieldUnreadable)),
+            Some(Outcome::NotInserted)
+        );
+        assert!(should_suppress_ui_text(
+            &binding,
+            &Delivered::Copied("notice".into()),
+            false
+        ));
+        assert!(should_suppress_ui_text(
+            &Binding::of(&still(None)),
+            &Delivered::Withheld(DeliveryCheck::SecureField),
+            false
+        ));
+        assert!(should_suppress_ui_text(
+            &Binding::of(&still(None)),
+            &Delivered::Inserted,
+            true
+        ));
+        assert!(!should_suppress_ui_text(
+            &Binding::of(&still(None)),
+            &Delivered::Inserted,
+            false
+        ));
+        assert_eq!(
+            outcome_for_delivery(&binding, &Ok(Delivered::Copied("copied".into()))),
+            None
+        );
+        assert_eq!(outcome_for_delivery(&binding, &Ok(Delivered::Shown)), None);
+        assert_eq!(
+            outcome_for_delivery(
+                &binding,
+                &Ok(Delivered::Withheld(DeliveryCheck::SecureField))
+            ),
+            None
+        );
+        assert_eq!(
+            outcome_for_delivery(&binding, &Err(anyhow!("clipboard failed"))),
+            None
+        );
+        assert_eq!(
+            outcome_for_delivery(
+                &Binding::of(&still(None)),
+                &Ok(Delivered::Copied("copied".into()))
+            ),
+            Some(Outcome::Copied)
+        );
+        assert_eq!(
+            outcome_for_delivery(&Binding::of(&still(None)), &Ok(Delivered::Shown)),
+            Some(Outcome::Shown)
+        );
+        assert_eq!(
+            outcome_for_delivery(
+                &Binding::of(&still(None)),
+                &Ok(Delivered::Withheld(DeliveryCheck::SecureField))
+            ),
+            None
+        );
     }
 
     #[test]

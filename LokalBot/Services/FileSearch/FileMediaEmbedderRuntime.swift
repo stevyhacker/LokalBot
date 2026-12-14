@@ -20,6 +20,8 @@ enum FileSearchModels {
         return missing
     }
 
+    static let downloadSession: URLSession = DownloadURLSession.shared
+
     private static let preparation = EmbeddingModelPreparationCoordinator()
 
     static func preparedProjector(
@@ -48,7 +50,7 @@ enum FileSearchModels {
         try UITestRuntime.refuseDownloadInUnitTests(of: "the image and audio projector")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stashed = try await ModelDownloadRouting.download(
-            from: projectorURL, session: .shared,
+            from: projectorURL, session: downloadSession,
             expectedSHA256: projectorSHA256, expectedBytes: projectorBytes) { progress($0.fractionCompleted) }
         do {
             guard ModelFileValidator.looksLikeGGUF(stashed) else {

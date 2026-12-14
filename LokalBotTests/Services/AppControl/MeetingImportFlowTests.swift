@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import LokalBot
 
@@ -71,6 +72,37 @@ final class MeetingImportFlowTests: XCTestCase {
         XCTAssertEqual(response.result?["imported"], false)
         XCTAssertTrue(app.settingsApprovals.pending.isEmpty)
         XCTAssertTrue(importedMeetings().isEmpty)
+    }
+
+    func testDryRunAndImportAreReadOnlyForUnfinishedRecordings() async throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32_000))
+        buffer.frameLength = 32_000
+        buffer.floatChannelData![0].initialize(repeating: 0.3, count: 32_000)
+
+        let unfinished = try app.storage.createMeetingFolder(title: "Ongoing call", appName: "Meet")
+        let folder = unfinished.folderURL(in: app.storage)
+        let preview = MeetingAudioFiles.recoveryURL(for: .mic, in: folder)
+        let journal = try AudioRecoveryJournal(previewURL: preview, format: format)
+        try journal.append(buffer)
+        journal.close()
+
+        let metaURL = folder.appendingPathComponent("meta.json")
+        let metaBefore = try Data(contentsOf: metaURL)
+
+        let dryRun = await importRequest(dryRun: true)
+        XCTAssertNil(dryRun.error)
+        XCTAssertEqual(dryRun.result?["dryRun"], true)
+        XCTAssertEqual(try Data(contentsOf: metaURL), metaBefore)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AudioRecoveryJournal.recoveredURL(for: preview).path))
+
+        let request = await importRequest()
+        let id = try XCTUnwrap(UUID(uuidString: request.error?.details?["id"]?.stringValue ?? ""))
+        try app.approveSettingsRequest(id)
+        try await waitForImport()
+
+        XCTAssertEqual(try Data(contentsOf: metaURL), metaBefore)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: AudioRecoveryJournal.recoveredURL(for: preview).path))
     }
 
     func testImportWaitsForApprovalThenSkipsWhatItAlreadyHas() async throws {

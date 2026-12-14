@@ -263,6 +263,8 @@ actor GraniteSpeechEngine: TranscriptionEngine {
         return .init(model: model, projector: projector)
     }
 
+    nonisolated static let downloadSession: URLSession = DownloadURLSession.shared
+
     private nonisolated static func downloadIfNeeded(
         source: URL,
         destination: URL,
@@ -281,7 +283,7 @@ actor GraniteSpeechEngine: TranscriptionEngine {
         report(.init(fractionCompleted: 0, status: status), to: progress)
 
         let stashed = try await ModelDownloadRouting.download(
-            from: source, session: .shared,
+            from: source, session: downloadSession,
             expectedSHA256: expectedSHA256, expectedBytes: expectedBytes) { update in
             report(.init(fractionCompleted: update.fractionCompleted, status: status), to: progress)
         }

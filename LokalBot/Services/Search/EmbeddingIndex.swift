@@ -1357,6 +1357,8 @@ final class EmbeddingIndex {
         }
     }
 
+    nonisolated static let downloadSession: URLSession = DownloadURLSession.shared
+
     private nonisolated static func prepareModel(storageRoot: URL) async throws -> URL {
         let folder = storageRoot.appendingPathComponent("models", isDirectory: true)
         let path = folder.appendingPathComponent(modelFile)
@@ -1369,7 +1371,7 @@ final class EmbeddingIndex {
         DownloadIntegrity.removeFileAndMarker(at: path)
         try UITestRuntime.refuseDownloadInUnitTests(of: "the embedding model")
         let stashed = try await ModelDownloadRouting.download(
-            from: URL(string: modelURL)!, session: .shared,
+            from: URL(string: modelURL)!, session: Self.downloadSession,
             expectedSHA256: modelSHA256, expectedBytes: modelBytes) { _ in }
         do {
             guard ModelFileValidator.looksLikeGGUF(stashed) else {

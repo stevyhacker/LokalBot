@@ -1,6 +1,55 @@
+import Darwin
 import Foundation
 
 final class StorageManager {
+
+    final class ActiveMeetingLease: @unchecked Sendable {
+        private let meetingID: UUID
+        private let folderPath: String
+        private let lock = NSLock()
+        private var lockFD: Int32
+        private var released = false
+
+        fileprivate init(meetingID: UUID, folder: URL) {
+            self.meetingID = meetingID
+            self.folderPath = StorageManager.canonicalPath(folder)
+            self.lockFD = Self.acquireDirectoryLock(at: self.folderPath)
+            StorageManager.registerActive(meetingID: meetingID, folderPath: self.folderPath)
+        }
+
+        func release() {
+            lock.lock()
+            guard !released else {
+                lock.unlock()
+                return
+            }
+            released = true
+            let fd = lockFD
+            lockFD = -1
+            lock.unlock()
+            StorageManager.unregisterActive(meetingID: meetingID, folderPath: folderPath)
+            if fd >= 0 {
+                _ = flock(fd, LOCK_UN)
+                Darwin.close(fd)
+            }
+        }
+
+        deinit {
+            release()
+        }
+
+        private static func acquireDirectoryLock(at path: String) -> Int32 {
+            let fd = open(path, O_RDONLY | O_CLOEXEC)
+            guard fd >= 0 else { return -1 }
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            Darwin.close(fd)
+            return -1
+        }
+    }
+
+    private static let activeLock = NSLock()
+    private static var activeMeetingIDCounts: [UUID: Int] = [:]
+    private static var activeFolderCounts: [String: Int] = [:]
 
     let rootURL: URL
 
@@ -48,7 +97,63 @@ final class StorageManager {
         try encoder.encode(meeting).write(to: url, options: .atomic)
     }
 
-    func loadMeetings(includeMergedSources: Bool = false) -> [Meeting] {
+    func acquireActiveMeetingLease(for meeting: Meeting) -> ActiveMeetingLease {
+        ActiveMeetingLease(meetingID: meeting.id, folder: meeting.folderURL(in: self))
+    }
+
+    private static func canonicalPath(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    private static func registerActive(meetingID: UUID, folderPath: String) {
+        activeLock.lock()
+        activeMeetingIDCounts[meetingID, default: 0] += 1
+        activeFolderCounts[folderPath, default: 0] += 1
+        activeLock.unlock()
+    }
+
+    private static func unregisterActive(meetingID: UUID, folderPath: String) {
+        activeLock.lock()
+        if let count = activeMeetingIDCounts[meetingID] {
+            if count <= 1 {
+                activeMeetingIDCounts.removeValue(forKey: meetingID)
+            } else {
+                activeMeetingIDCounts[meetingID] = count - 1
+            }
+        }
+        if let count = activeFolderCounts[folderPath] {
+            if count <= 1 {
+                activeFolderCounts.removeValue(forKey: folderPath)
+            } else {
+                activeFolderCounts[folderPath] = count - 1
+            }
+        }
+        activeLock.unlock()
+    }
+
+    static func isActiveMeeting(id: UUID, folder: URL, excluding: Set<UUID> = []) -> Bool {
+        if excluding.contains(id) { return true }
+        let canonical = canonicalPath(folder)
+        activeLock.lock()
+        let inProcess = activeMeetingIDCounts[id] != nil || activeFolderCounts[canonical] != nil
+        activeLock.unlock()
+        if inProcess { return true }
+        if MeetingAudioFiles.Track.allCases.contains(where: {
+            AudioRecoveryJournal.isActive(previewURL: MeetingAudioFiles.recoveryURL(for: $0, in: folder))
+        }) {
+            return true
+        }
+        let fd = open(canonical, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+            _ = flock(fd, LOCK_UN)
+            return false
+        }
+        return errno == EWOULDBLOCK || errno == EAGAIN
+    }
+
+    func loadMeetings(includeMergedSources: Bool = false, excluding activeMeetingIDs: Set<UUID> = []) -> [Meeting] {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let meetingsRoot = rootURL.appendingPathComponent("meetings")
@@ -58,35 +163,37 @@ final class StorageManager {
         for case let url as URL in enumerator where url.lastPathComponent == "meta.json" {
             if let data = try? Data(contentsOf: url),
                var meeting = try? decoder.decode(Meeting.self, from: data) {
-                if meeting.endedAt == nil {
-                    let folder = url.deletingLastPathComponent()
-                    for track in MeetingAudioFiles.Track.allCases {
-                        _ = try? AudioRecoveryJournal.recover(
-                            previewURL: MeetingAudioFiles.recoveryURL(for: track, in: folder))
-                    }
-                    let audioURLs = MeetingAudioFiles.Track.allCases.flatMap { track in
-                        [MeetingAudioFiles.primaryURL(for: track, in: folder),
-                         MeetingAudioFiles.recoveryURL(for: track, in: folder)]
-                    }
-                    let mtime = audioURLs.compactMap { audioURL in
-                        (try? FileManager.default.attributesOfItem(atPath: audioURL.path))?[.modificationDate]
-                            as? Date
-                    }.max()
-                    let duration = MeetingAudioFiles.longestDuration(in: folder) ?? 0
-                    meeting.endedAt = max(mtime ?? meeting.startedAt,
-                                          meeting.startedAt.addingTimeInterval(duration))
-                    try? saveMeta(meeting)
-                }
                 let folder = url.deletingLastPathComponent()
-                let hasSystemTrack = MeetingAudioFiles.transcribableURL(for: .system, in: folder) != nil
-                if meeting.hasSystemTrack != hasSystemTrack {
-                    meeting.hasSystemTrack = hasSystemTrack
-                    try? saveMeta(meeting)
-                }
-                if meeting.recordedDuration == nil,
-                   let recordedDuration = MeetingAudioFiles.longestDuration(in: folder) {
-                    meeting.recordedDuration = recordedDuration
-                    try? saveMeta(meeting)
+                let isActive = Self.isActiveMeeting(id: meeting.id, folder: folder, excluding: activeMeetingIDs)
+                if !isActive {
+                    if meeting.endedAt == nil {
+                        for track in MeetingAudioFiles.Track.allCases {
+                            _ = try? AudioRecoveryJournal.recover(
+                                previewURL: MeetingAudioFiles.recoveryURL(for: track, in: folder))
+                        }
+                        let audioURLs = MeetingAudioFiles.Track.allCases.flatMap { track in
+                            [MeetingAudioFiles.primaryURL(for: track, in: folder),
+                             MeetingAudioFiles.recoveryURL(for: track, in: folder)]
+                        }
+                        let mtime = audioURLs.compactMap { audioURL in
+                            (try? FileManager.default.attributesOfItem(atPath: audioURL.path))?[.modificationDate]
+                                as? Date
+                        }.max()
+                        let duration = MeetingAudioFiles.longestDuration(in: folder) ?? 0
+                        meeting.endedAt = max(mtime ?? meeting.startedAt,
+                                              meeting.startedAt.addingTimeInterval(duration))
+                        try? saveMeta(meeting)
+                    }
+                    let hasSystemTrack = MeetingAudioFiles.transcribableURL(for: .system, in: folder) != nil
+                    if meeting.hasSystemTrack != hasSystemTrack {
+                        meeting.hasSystemTrack = hasSystemTrack
+                        try? saveMeta(meeting)
+                    }
+                    if meeting.recordedDuration == nil,
+                       let recordedDuration = MeetingAudioFiles.longestDuration(in: folder) {
+                        meeting.recordedDuration = recordedDuration
+                        try? saveMeta(meeting)
+                    }
                 }
                 result.append(meeting)
             }
@@ -94,6 +201,10 @@ final class StorageManager {
         let resolved = Meeting.resolvingMergeRelationships(in: result)
         for index in result.indices {
             guard result[index].mergedIntoMeetingID != resolved[index].mergedIntoMeetingID else { continue }
+            guard !Self.isActiveMeeting(
+                id: result[index].id,
+                folder: result[index].folderURL(in: self),
+                excluding: activeMeetingIDs) else { continue }
             do {
                 if result[index].isMergedSource, !resolved[index].isMergedSource {
                     result[index] = try restoreMergedSource(result[index])

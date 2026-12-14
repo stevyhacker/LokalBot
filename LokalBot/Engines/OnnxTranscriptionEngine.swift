@@ -116,6 +116,8 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
         return dir
     }
 
+    nonisolated static let downloadSession: URLSession = DownloadURLSession.shared
+
     private func installModel(in dir: URL) async throws {
         if Self.isModelInstalled(in: dir, model: model) { return }
 
@@ -123,7 +125,8 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
         let stage = Self.modelsRoot.appendingPathComponent(".install-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stage) }
-        let (tmp, response) = try await URLSession.shared.download(from: model.archiveURL)
+        let (tmp, response) = try await Self.downloadSession.download(
+            from: model.archiveURL, delegate: DownloadURLSession.redirectGuard)
         defer { try? FileManager.default.removeItem(at: tmp) }
         guard let response = response as? HTTPURLResponse,
               (200..<300).contains(response.statusCode) else { throw EngineError.modelUnavailable }

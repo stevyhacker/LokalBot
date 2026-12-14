@@ -329,3 +329,403 @@ private actor SHA256VerificationGate {
         releaseWaiter = nil
     }
 }
+
+final class DownloadRedirectGuardTests: XCTestCase {
+    override func tearDown() {
+        RedirectGuardURLProtocolStub.reset()
+        super.tearDown()
+    }
+
+    func testAllDownloadPathsUseTheGuardedSessionFactory() {
+        let sessions: [(String, URLSession)] = [
+            ("DownloadURLSession.shared", DownloadURLSession.shared),
+            ("ModelDownloadManager", ModelDownloadManager.makeSession()),
+            ("EmbeddingIndex", EmbeddingIndex.downloadSession),
+            ("FileSearchModels", FileSearchModels.downloadSession),
+            ("NemotronDiarizationModels", NemotronDiarizationModels.downloadSession),
+            ("HuggingFaceAPIClient", HuggingFaceAPIClient.defaultSession()),
+            ("PinnedModelSnapshot", PinnedModelSnapshot.downloadSession),
+            ("QwenLlamaASR", QwenLlamaASR.downloadSession),
+            ("GraniteSpeechEngine", GraniteSpeechEngine.downloadSession),
+            ("KokoroSpeechEngine", KokoroSpeechEngine.downloadSession),
+            ("OnnxTranscriptionEngine", OnnxTranscriptionEngine.downloadSession),
+            ("ModelScopeListings", ModelScopeListings.defaultSession),
+        ]
+        for (name, session) in sessions {
+            XCTAssertTrue(
+                session.delegate is DownloadURLSession.HTTPSRedirectGuard,
+                "\(name) must use DownloadURLSession's redirect guard")
+            XCTAssertFalse(
+                session.configuration.httpShouldSetCookies,
+                "\(name) must disable cookies")
+        }
+    }
+
+    func testAllowsRedirectRefusesLoopbackPrivatePlaintextAndCredentials() {
+        let disallowed = [
+            "http://127.0.0.1/model.gguf",
+            "https://127.0.0.1/model.gguf",
+            "https://127.0.0.1./model.gguf",
+            "https://127.1/model.gguf",
+            "https://0x7f000001/model.gguf",
+            "https://2130706433/model.gguf",
+            "https://0177.0.0.1/model.gguf",
+            "https://0127.0.0.1/model.gguf",
+            "https://10.1/model.gguf",
+            "https://0x0a000001/model.gguf",
+            "https://localhost/model.gguf",
+            "https://localhost./model.gguf",
+            "https://sub.localhost/model.gguf",
+            "https://[::1]/model.gguf",
+            "https://[0::1]/model.gguf",
+            "https://[::0]/model.gguf",
+            "https://[::ffff:127.0.0.1]/model.gguf",
+            "https://[0:0:0:0:0:ffff:127.0.0.1]/model.gguf",
+            "https://[0::ffff:7f00:1]/model.gguf",
+            "https://[::127.0.0.1]/model.gguf",
+            "https://[fe80::1%25en0]/model.gguf",
+            "https://0.0.0.0/model.gguf",
+            "https://[::]/model.gguf",
+            "https://10.0.0.1/model.gguf",
+            "https://172.16.0.1/model.gguf",
+            "https://192.168.1.5/model.gguf",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.0.1/model.gguf",
+            "https://printer.local/model.gguf",
+            "https://box.ts.net/model.gguf",
+            "https://router.home.arpa/model.gguf",
+            "http://cdn.huggingface.co/model.gguf",
+            "https://user:pass@cdn.huggingface.co/model.gguf",
+        ]
+        for raw in disallowed {
+            XCTAssertFalse(DownloadURLSession.allowsRedirect(to: URL(string: raw)), raw)
+        }
+        XCTAssertTrue(DownloadURLSession.allowsRedirect(to: URL(string: "https://cdn-lfs.hf.co/model.gguf")))
+        XCTAssertTrue(DownloadURLSession.allowsRedirect(to: URL(string: "https://1.1.1.1/model.gguf")))
+    }
+
+    func testGuardedDownloadSessionRefusesRedirectsToLoopbackAndLANButFollowsPublicHTTPS() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RedirectGuardURLProtocolStub.self]
+        let session = DownloadURLSession.make(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        RedirectGuardURLProtocolStub.configure { request in
+            switch request.url?.absoluteString {
+            case "https://models.example/to-http-loopback":
+                return (302, ["Location": "http://127.0.0.1:18080/secret"], Data())
+            case "https://models.example/to-https-loopback":
+                return (302, ["Location": "https://127.0.0.1:18080/secret"], Data())
+            case "https://models.example/to-lan":
+                return (302, ["Location": "https://192.168.1.5/secret"], Data())
+            case "https://models.example/to-public":
+                return (302, ["Location": "https://cdn.example/payload"], Data())
+            case "https://cdn.example/payload":
+                return (200, ["Content-Length": "2"], Data("ok".utf8))
+            default:
+                return (200, [:], Data("leaked".utf8))
+            }
+        }
+
+        for blocked in [
+            "https://models.example/to-http-loopback",
+            "https://models.example/to-https-loopback",
+            "https://models.example/to-lan",
+        ] {
+            let (_, response) = try await session.data(from: URL(string: blocked)!)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 302, blocked)
+        }
+        let hosts = RedirectGuardURLProtocolStub.requestedHosts()
+        XCTAssertFalse(hosts.contains("127.0.0.1"))
+        XCTAssertFalse(hosts.contains("192.168.1.5"))
+
+        let (data, publicResponse) = try await session.data(
+            from: URL(string: "https://models.example/to-public")!)
+        XCTAssertEqual((publicResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(data, Data("ok".utf8))
+    }
+
+    func testParallelRangeDownloaderWholeFallbackRefusesLoopbackRedirectAndRemovesTempFileOnNon2xx() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RedirectGuardURLProtocolStub.self]
+        let session = DownloadURLSession.make(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        RedirectGuardURLProtocolStub.configure { request in
+            if request.httpMethod == "HEAD" {
+                return (405, [:], Data())
+            }
+            if request.url?.path == "/redirect" {
+                return (302, ["Location": "http://127.0.0.1:18080/secret"], Data())
+            }
+            if request.url?.path == "/error" {
+                return (500, ["Content-Length": "65536"], Data(repeating: 0x41, count: 65_536))
+            }
+            return (200, [:], Data("leaked".utf8))
+        }
+
+        do {
+            _ = try await ParallelRangeDownloader.download(
+                from: URL(string: "https://models.example/redirect")!,
+                session: session,
+                progress: { _ in })
+            XCTFail("loopback redirect must fail")
+        } catch ParallelRangeDownloader.DownloadError.httpStatus(let status) {
+            XCTAssertEqual(status, 302)
+        }
+        XCTAssertFalse(RedirectGuardURLProtocolStub.requestedHosts().contains("127.0.0.1"))
+
+        let tempRoot = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let before = Set(
+            (try? FileManager.default.contentsOfDirectory(atPath: tempRoot.path))?
+                .filter { $0.hasPrefix("CFNetworkDownload_") } ?? [])
+
+        do {
+            _ = try await ParallelRangeDownloader.download(
+                from: URL(string: "https://models.example/error")!,
+                session: session,
+                progress: { _ in })
+            XCTFail("500 response must fail")
+        } catch ParallelRangeDownloader.DownloadError.httpStatus(let status) {
+            XCTAssertEqual(status, 500)
+        }
+
+        let after = Set(
+            (try? FileManager.default.contentsOfDirectory(atPath: tempRoot.path))?
+                .filter { $0.hasPrefix("CFNetworkDownload_") } ?? [])
+        XCTAssertTrue(after.subtracting(before).isEmpty, "non-2xx download leaked temp file: \(after.subtracting(before))")
+    }
+
+    func testHuggingFaceClientAndModelScopeListingsRefuseLoopbackRedirect() async {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RedirectGuardURLProtocolStub.self]
+        let session = DownloadURLSession.make(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        RedirectGuardURLProtocolStub.configure { _ in
+            (302, ["Location": "https://127.0.0.1:18080/secret"], Data())
+        }
+
+        let client = HuggingFaceAPIClient(session: session)
+        do {
+            _ = try await client.files(modelID: "owner/repo")
+            XCTFail("loopback redirect must fail")
+        } catch HuggingFaceAPIClient.APIError.http(let status) {
+            XCTAssertEqual(status, 302)
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+
+        let listing = await ModelScopeListings().files(in: "owner/repo", session: session)
+        XCTAssertNil(listing)
+        XCTAssertFalse(RedirectGuardURLProtocolStub.requestedHosts().contains("127.0.0.1"))
+    }
+
+    func testKokoroInstallRejectsNon2xxRedirectAndStagesAtomically() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kokoro-install-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let modelsRoot = root.appendingPathComponent("sherpa-models", isDirectory: true)
+        let dir = modelsRoot.appendingPathComponent("kokoro-multi-lang-v1_0", isDirectory: true)
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RedirectGuardURLProtocolStub.self]
+        let session = DownloadURLSession.make(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        RedirectGuardURLProtocolStub.configure { request in
+            switch request.url?.path {
+            case "/error.tar.bz2":
+                return (503, [:], Data("unavailable".utf8))
+            case "/redirect.tar.bz2":
+                return (302, ["Location": "http://127.0.0.1:18080/secret.tar.bz2"], Data())
+            default:
+                return (404, [:], Data())
+            }
+        }
+
+        do {
+            try await KokoroSpeechEngine.installModel(
+                from: URL(string: "https://models.example/error.tar.bz2")!,
+                into: dir,
+                modelsRoot: modelsRoot,
+                expectedBytes: 11,
+                expectedSHA256: String(repeating: "a", count: 64),
+                session: session)
+            XCTFail("non-2xx must fail")
+        } catch KokoroSpeechEngine.SpeechError.modelUnavailable {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: modelsRoot.path), [])
+
+        do {
+            try await KokoroSpeechEngine.installModel(
+                from: URL(string: "https://models.example/redirect.tar.bz2")!,
+                into: dir,
+                modelsRoot: modelsRoot,
+                expectedBytes: 11,
+                expectedSHA256: String(repeating: "a", count: 64),
+                session: session)
+            XCTFail("loopback redirect must fail")
+        } catch KokoroSpeechEngine.SpeechError.modelUnavailable {}
+        XCTAssertFalse(RedirectGuardURLProtocolStub.requestedHosts().contains("127.0.0.1"))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: modelsRoot.path), [])
+
+        let incompleteArchive = try makeBzip2Archive(
+            in: root,
+            folderName: "kokoro-multi-lang-v1_0",
+            files: ["model.onnx": Data("partial".utf8)])
+        let incompleteData = try Data(contentsOf: incompleteArchive)
+        let incompleteDigest = try SHA256Verifier.hexDigest(of: incompleteArchive)
+
+        let completeArchive = try makeBzip2Archive(
+            in: root,
+            folderName: "kokoro-multi-lang-v1_0",
+            files: [
+                "model.onnx": Data("model".utf8),
+                "voices.bin": Data("voices".utf8),
+                "tokens.txt": Data("tokens".utf8),
+                "espeak-ng-data/phontab": Data("espeak".utf8),
+                "lexicon-us-en.txt": Data("en".utf8),
+                "lexicon-zh.txt": Data("zh".utf8),
+            ])
+        let completeData = try Data(contentsOf: completeArchive)
+        let completeDigest = try SHA256Verifier.hexDigest(of: completeArchive)
+
+        RedirectGuardURLProtocolStub.configure { request in
+            switch request.url?.path {
+            case "/incomplete.tar.bz2":
+                return (200, ["Content-Length": "\(incompleteData.count)"], incompleteData)
+            case "/complete.tar.bz2":
+                return (200, ["Content-Length": "\(completeData.count)"], completeData)
+            default:
+                return (404, [:], Data())
+            }
+        }
+
+        do {
+            try await KokoroSpeechEngine.installModel(
+                from: URL(string: "https://models.example/incomplete.tar.bz2")!,
+                into: dir,
+                modelsRoot: modelsRoot,
+                expectedBytes: Int64(incompleteData.count),
+                expectedSHA256: incompleteDigest,
+                session: session)
+            XCTFail("incomplete archive must fail before publishing")
+        } catch KokoroSpeechEngine.SpeechError.modelUnavailable {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        let afterIncomplete = try FileManager.default.contentsOfDirectory(atPath: modelsRoot.path)
+        XCTAssertTrue(afterIncomplete.allSatisfy { !$0.hasPrefix(".install-") && !$0.hasSuffix(".tar.bz2") })
+
+        try await KokoroSpeechEngine.installModel(
+            from: URL(string: "https://models.example/complete.tar.bz2")!,
+            into: dir,
+            modelsRoot: modelsRoot,
+            expectedBytes: Int64(completeData.count),
+            expectedSHA256: completeDigest,
+            session: session)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("model.onnx").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("espeak-ng-data/phontab").path))
+        let afterComplete = try FileManager.default.contentsOfDirectory(atPath: modelsRoot.path)
+        XCTAssertFalse(afterComplete.contains { $0.hasPrefix(".install-") || $0.hasSuffix(".tar.bz2") })
+    }
+
+    func testNemotronPrepareRefusesDownloadInUnitTests() async throws {
+        guard UITestRuntime.isUnitTesting else {
+            throw XCTSkip("requires hosted unit-test environment")
+        }
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nemotron-refuse-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        do {
+            _ = try await NemotronDiarizationModels.prepare(appSupport: root)
+            XCTFail("unit tests must never download diarization models")
+        } catch is UITestRuntime.RefusedUnitTestDownload {}
+        XCTAssertEqual(UITestRuntime.takeRefusedUnitTestDownloads(), ["the speaker diarization model"])
+    }
+
+    private func makeBzip2Archive(in root: URL, folderName: String, files: [String: Data]) throws -> URL {
+        let staging = root.appendingPathComponent("src-\(UUID().uuidString)", isDirectory: true)
+        let folder = staging.appendingPathComponent(folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (relative, data) in files {
+            let destination = folder.appendingPathComponent(relative)
+            try FileManager.default.createDirectory(
+                at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: destination)
+        }
+        let archive = root.appendingPathComponent("archive-\(UUID().uuidString).tar.bz2")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        process.arguments = ["-cjf", archive.path, "-C", staging.path, folderName]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return archive
+    }
+}
+
+private final class RedirectGuardURLProtocolStub: URLProtocol {
+    typealias Handler = @Sendable (URLRequest) -> (status: Int, headers: [String: String], body: Data)
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var handler: Handler = { _ in (404, [:], Data()) }
+    nonisolated(unsafe) private static var hosts: [String] = []
+
+    static func configure(_ handler: @escaping Handler) {
+        lock.lock()
+        self.handler = handler
+        hosts = []
+        lock.unlock()
+    }
+
+    static func requestedHosts() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return hosts
+    }
+
+    static func reset() {
+        lock.lock()
+        handler = { _ in (404, [:], Data()) }
+        hosts = []
+        lock.unlock()
+    }
+
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let currentHandler: Handler = Self.lock.withLock {
+            if let host = request.url?.host?.lowercased() {
+                Self.hosts.append(host)
+            }
+            return Self.handler
+        }
+        let (status, headers, body) = currentHandler(request)
+        guard let url = request.url,
+              let response = HTTPURLResponse(
+                  url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        if (300..<400).contains(status),
+           let location = headers["Location"],
+           let target = URL(string: location, relativeTo: url)?.absoluteURL {
+            var redirected = URLRequest(url: target)
+            redirected.httpMethod = request.httpMethod
+            client?.urlProtocol(self, wasRedirectedTo: redirected, redirectResponse: response)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty {
+            client?.urlProtocol(self, didLoad: body)
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}

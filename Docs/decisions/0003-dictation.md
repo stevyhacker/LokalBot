@@ -107,9 +107,11 @@ Where: `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`Binding::Unknown
 
 ### A password field is never a destination, and its text is never kept
 
-A captured target is `None` for a secure field, and a blocked focus snapshot always wins over the app-only paste fallback, so a target captured before AX exposed a field never becomes permission to paste into a same-app password field later. Reading back what was inserted requires the bound field and never inspects a secure one: an app-only target (no field identity) once let the read-back inspect whatever field had focus, including a secure one (review finding on 719b3dc). Text meant for a password field is never kept.
+On Windows and Linux, live previews wait for a readable, nonsensitive target. The worker rechecks focus before collecting samples and after transcription. Losing that confirmation clears preview text for the session. A secure verdict also suppresses history when a clipboard fallback fails.
 
-Where: `LinuxWindows/crates/lokalbot-platform/src/focus.rs` (`DeliveryTarget::captured`), `LokalBot/Dictation/DictationModels.swift` (`DictationDeliveryTarget.check`), `LokalBotTests/Dictation/DictationFeedbackTests.swift` (`testReadBackRequiresTheBoundFieldAndNeverASecureOne`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
+A captured target is `None` for a secure field, and a blocked focus snapshot always wins over the app-only paste fallback, so a target captured before AX exposed a field never becomes permission to paste into a same-app password field later. Reading back what was inserted requires the bound field and never inspects a secure one: an app-only target (no field identity) once let the read-back inspect whatever field had focus, including a secure one (review finding on 719b3dc). Text meant for a password field is never kept in dictation history, including when composition or delivery fails after transcription.
+
+Where: `LinuxWindows/crates/lokalbot-platform/src/focus.rs` (`DeliveryTarget::captured`), `LokalBot/Dictation/DictationModels.swift` (`DictationDeliveryTarget.check`), `LokalBot/Dictation/DictationHistory.swift` (`DictationHistory.outcomeAfterFailure`), `LokalBot/Dictation/DictationCoordinator.swift`, `LokalBotTests/Dictation/DictationFeedbackTests.swift` (`testReadBackRequiresTheBoundFieldAndNeverASecureOne`), `LokalBotTests/Dictation/DictationHistoryTests.swift` (`testAFailedDictationMeantForAPasswordFieldIsNotKept`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`, `outcome_after_failure`).
 
 ## Pasting
 

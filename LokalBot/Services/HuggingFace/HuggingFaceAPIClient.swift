@@ -33,10 +33,7 @@ struct HuggingFaceAPIClient {
     }
 
     static func defaultSession() -> URLSession {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 20
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: configuration)
+        DownloadURLSession.ephemeral(requestTimeout: 20)
     }
 
     func searchModels(query: String, limit: Int = 20) async throws -> [HFModelSummary] {
@@ -86,7 +83,7 @@ struct HuggingFaceAPIClient {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await session.data(for: request, delegate: DownloadURLSession.redirectGuard)
         } catch {
             throw APIError.transport(error)
         }
