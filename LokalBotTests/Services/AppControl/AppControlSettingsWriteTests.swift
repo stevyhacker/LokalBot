@@ -104,6 +104,17 @@ final class AppControlSettingsWriteTests: XCTestCase {
         XCTAssertTrue(app.settings.trackingEnabled)
     }
 
+    func testStartConfirmationDryRunRequiresWholeSeconds() async {
+        let fractional = await set(["startConfirmationSeconds": .number(4.4)], dryRun: true)
+        XCTAssertEqual(fractional.error?.code, "invalid_value")
+        XCTAssertTrue(fractional.error?.message.contains("whole number") == true)
+
+        let whole = await set(["startConfirmationSeconds": .number(4)], dryRun: true)
+        XCTAssertNil(whole.error)
+        XCTAssertEqual(whole.result?["dryRun"], true)
+        XCTAssertEqual(app.settings.startConfirmationSeconds, 12)
+    }
+
     func testResetRestoresDefaults() async {
         var settings = app.settings
         settings.dayDigestHour = 21

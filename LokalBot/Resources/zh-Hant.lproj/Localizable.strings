@@ -1230,6 +1230,8 @@
 "View all" = "檢視全部";
 "visible text" = "可見文字";
 "Voice" = "語音";
+"Audio confirmation before starting" = "開始前確認音訊";
+"Shorter times can mistake notification sounds for meetings." = "等待時間較短時，通知提示音可能被誤判為會議。";
 "Wait before stopping" = "停止前的等待時間";
 "Waiting for models" = "正在等待模型";
 "wants to change LokalBot settings." = "想要變更 LokalBot 設定。";

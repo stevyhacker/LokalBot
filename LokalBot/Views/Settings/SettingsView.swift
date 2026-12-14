@@ -587,6 +587,17 @@ struct SettingsView: View {
                     .settingTarget("settings.detectOtherBrowserCalls", selected: app.focusedSettingID)
                     AdditionalCallAppsEditor()
                         .settingTarget("settings.additionalCallApps", selected: app.focusedSettingID)
+                    LabeledContent {
+                        Stepper(value: $app.settings.startConfirmationSeconds,
+                                in: AppSettings.startConfirmationRange) {
+                            Text(Duration.seconds(app.settings.startConfirmationSeconds).formatted(.units(allowed: [.seconds])))
+                                .settingsSecondary()
+                        }
+                    } label: {
+                        SettingsLabel("Audio confirmation before starting",
+                                      help: "Shorter times can mistake notification sounds for meetings.")
+                    }
+                    .settingTarget("settings.startConfirmationSeconds", selected: app.focusedSettingID)
                     LabeledContent("Wait before stopping") {
                         Stepper(value: $app.settings.stopDebounceSeconds,
                                 in: AppSettings.minimumStopDebounceSeconds...AppSettings.maximumStopDebounceSeconds,

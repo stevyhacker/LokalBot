@@ -61,6 +61,8 @@ final class SettingChangeTests: XCTestCase {
         XCTAssertEqual(try spec("approvedRemoteInferenceOrigins").classify(from: ["https://a", "https://b"], to: ["https://A"]), .narrowing)
         XCTAssertEqual(try spec("dailyMemoryExportFolder").classify(from: "", to: "/Users/me/Notes"), .widening)
         XCTAssertEqual(try spec("dailyMemoryExportFolder").classify(from: "/x", to: ""), .narrowing)
+        XCTAssertEqual(try spec("startConfirmationSeconds").classify(from: 12, to: 4), .widening)
+        XCTAssertEqual(try spec("startConfirmationSeconds").classify(from: 4, to: 12), .narrowing)
         XCTAssertEqual(try spec("retentionDays").classify(from: 14, to: 7), .widening)
         XCTAssertEqual(try spec("retentionDays").classify(from: 14, to: 30), .widening)
         XCTAssertEqual(try spec("openRouterDataPolicy").classify(from: "privateOnly", to: "accountPolicy"), .widening)
@@ -80,6 +82,7 @@ final class SettingChangeTests: XCTestCase {
                 continue
             case ("requireCalendarForBrowser", _), ("liveRadarPanelHiddenFromCapture", _): narrowed = true
             case ("autoRecordMode", _): narrowed = "Never auto-record"
+            case ("startConfirmationSeconds", _): narrowed = 30
             case ("screenContextCaptureMode", _): narrowed = "Activity only"
             case ("openRouterDataPolicy", _): narrowed = "privateOnly"
             case ("modelDownloadSource", _): narrowed = "huggingFace"

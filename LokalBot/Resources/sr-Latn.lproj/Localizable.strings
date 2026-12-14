@@ -1230,6 +1230,8 @@
 "View all" = "Prikaži sve";
 "visible text" = "vidljivi tekst";
 "Voice" = "Glas";
+"Audio confirmation before starting" = "Potvrda zvuka pre početka";
+"Shorter times can mistake notification sounds for meetings." = "Kraće vreme može dovesti do toga da se zvuci obaveštenja greškom prepoznaju kao sastanci.";
 "Wait before stopping" = "Čekanje pre zaustavljanja";
 "Waiting for models" = "Čekanje na modele";
 "wants to change LokalBot settings." = "želi da promeni podešavanja LokalBota.";

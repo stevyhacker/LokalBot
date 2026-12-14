@@ -69,6 +69,7 @@ fn run(
         let event = shared.calendar.active_event(&settings, now);
         let (events, current) = {
             let mut detector = detector.lock();
+            detector.set_start_confirmation_seconds(settings.start_confirmation_seconds);
             detector.set_stop_debounce(Duration::from_secs_f64(
                 settings.stop_debounce_seconds.clamp(5.0, 120.0),
             ));

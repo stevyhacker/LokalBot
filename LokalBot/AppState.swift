@@ -214,6 +214,10 @@ final class AppState: ObservableObject {
                 AppAppearance.apply(textSize: settings.textSize)
             }
             modelRoles.settingsDidChange(from: oldValue, to: settings)
+            if settings.startConfirmationSeconds != oldValue.startConfirmationSeconds {
+                detector.startConfirmationSeconds = AppSettings.normalizedStartConfirmationSeconds(
+                    settings.startConfirmationSeconds)
+            }
             if settings.stopDebounceSeconds != oldValue.stopDebounceSeconds {
                 detector.stopDebounce = settings.stopDebounceSeconds
             }
@@ -1603,6 +1607,8 @@ final class AppState: ObservableObject {
             self.recording.considerDetectedSource(context)
             if self.settings.autoRecordMode != .manual { self.recording.joinDetectorSession(context) }
         }
+        detector.startConfirmationSeconds = AppSettings.normalizedStartConfirmationSeconds(
+            settings.startConfirmationSeconds)
         detector.stopDebounce = settings.stopDebounceSeconds
         detector.calendar = calendar
         detector.calendarEnabled = settings.calendarDetectionEnabled

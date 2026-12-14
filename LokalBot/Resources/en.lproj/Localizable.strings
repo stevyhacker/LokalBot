@@ -1252,6 +1252,8 @@
 "View all" = "View all";
 "visible text" = "visible text";
 "Voice" = "Voice";
+"Audio confirmation before starting" = "Audio confirmation before starting";
+"Shorter times can mistake notification sounds for meetings." = "Shorter times can mistake notification sounds for meetings.";
 "Wait before stopping" = "Wait before stopping";
 "Waiting for models" = "Waiting for models";
 "wants to change LokalBot settings." = "wants to change LokalBot settings.";

@@ -632,6 +632,19 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.dailyMemoryExportFormat, .markdown)
     }
 
+    func testStartConfirmationDefaultsForExistingSettingsAndPersistsChanges() throws {
+        let decoder = JSONDecoder()
+        var settings = try decoder.decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(settings.startConfirmationSeconds, 12)
+
+        settings.startConfirmationSeconds = 4
+        let saved = try JSONEncoder().encode(settings)
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: saved).startConfirmationSeconds, 4)
+
+        let outOfRange = Data(#"{"startConfirmationSeconds":0}"#.utf8)
+        XCTAssertEqual(try decoder.decode(AppSettings.self, from: outOfRange).startConfirmationSeconds, 3)
+    }
+
     func testStopDebounceDefaultsToBackToBackFriendlyValue() {
         XCTAssertEqual(AppSettings().stopDebounceSeconds, AppSettings.defaultStopDebounceSeconds)
     }

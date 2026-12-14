@@ -462,6 +462,22 @@ mod tests {
     }
 
     #[test]
+    fn start_confirmation_accepts_only_whole_seconds() {
+        let setting = spec("startConfirmationSeconds").unwrap();
+        assert_eq!(setting.schema_property()["type"], "integer");
+        assert_eq!(setting.parse("4").unwrap(), json!(4));
+        assert!(setting.parse("4.4").is_err());
+        assert!(setting.stored_from_presented(&json!(4.4)).is_err());
+
+        let decoded: Settings =
+            serde_json::from_value(json!({"startConfirmationSeconds": 4})).unwrap();
+        assert_eq!(
+            serde_json::to_value(decoded).unwrap()["startConfirmationSeconds"],
+            json!(4)
+        );
+    }
+
+    #[test]
     fn defaults_fit_their_kinds() {
         let defaults = serde_json::to_value(Settings::default()).unwrap();
         for spec in all() {

@@ -1230,6 +1230,8 @@
 "View all" = "View everything";
 "visible text" = "text wey show";
 "Voice" = "Voice";
+"Audio confirmation before starting" = "Confirm audio before recording start";
+"Shorter times can mistake notification sounds for meetings." = "If di time short, di app fit mistake notification sound for meeting.";
 "Wait before stopping" = "Wait before e stop";
 "Waiting for models" = "Dey wait for models";
 "wants to change LokalBot settings." = "wan change LokalBot settings.";

@@ -1230,6 +1230,8 @@
 "View all" = "সব দেখুন";
 "visible text" = "দৃশ্যমান পাঠ্য";
 "Voice" = "কণ্ঠ";
+"Audio confirmation before starting" = "শুরু করার আগে অডিও নিশ্চিতকরণ";
+"Shorter times can mistake notification sounds for meetings." = "সময় কমালে বিজ্ঞপ্তির শব্দকে ভুল করে মিটিং হিসেবে শনাক্ত করা হতে পারে।";
 "Wait before stopping" = "থামানোর আগে অপেক্ষা করুন";
 "Waiting for models" = "মডেলের জন্য অপেক্ষা করছে";
 "wants to change LokalBot settings." = "LokalBot-এর সেটিংস বদলাতে চায়।";

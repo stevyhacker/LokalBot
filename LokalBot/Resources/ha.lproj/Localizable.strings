@@ -1230,6 +1230,8 @@
 "View all" = "Duba duka";
 "visible text" = "rubutun da ake gani";
 "Voice" = "Murya";
+"Audio confirmation before starting" = "Tabbatar da sauti kafin farawa";
+"Shorter times can mistake notification sounds for meetings." = "Idan lokacin ya yi gajarta, ana iya ɗaukar sautin sanarwa a matsayin taro bisa kuskure.";
 "Wait before stopping" = "Jira kafin tsayawa";
 "Waiting for models" = "Ana jiran samfura";
 "wants to change LokalBot settings." = "yana son canja saitunan LokalBot.";

@@ -1230,6 +1230,8 @@
 "View all" = "Xem tất cả";
 "visible text" = "văn bản hiển thị";
 "Voice" = "Giọng nói";
+"Audio confirmation before starting" = "Xác nhận âm thanh trước khi bắt đầu";
+"Shorter times can mistake notification sounds for meetings." = "Nếu thời gian quá ngắn, âm thanh thông báo có thể bị nhận nhầm là cuộc họp.";
 "Wait before stopping" = "Đợi trước khi dừng";
 "Waiting for models" = "Đang đợi mô hình";
 "wants to change LokalBot settings." = "muốn thay đổi cài đặt LokalBot.";
