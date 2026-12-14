@@ -4584,7 +4584,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-agent"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4609,7 +4609,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-ai"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4653,7 +4653,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-app"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4692,7 +4692,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-audio"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "cpal",
@@ -4712,7 +4712,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-cli"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4732,7 +4732,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-core"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4758,7 +4758,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-engine"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4800,7 +4800,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-i18n"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "chrono",
  "pure-rust-locales",
@@ -4810,7 +4810,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-infer-core"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "hex",
@@ -4826,7 +4826,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-infer-ffi"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "lokalbot-infer-core",
  "lokalbot-infer-ggml",
@@ -4840,7 +4840,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-infer-ggml"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "libc",
@@ -4854,7 +4854,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-infer-ipc"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "lokalbot-infer-proto",
@@ -4869,7 +4869,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-infer-proto"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4878,7 +4878,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-inferd"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4898,7 +4898,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-platform"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4948,7 +4948,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-speech"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "log",
@@ -4966,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-sync"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4989,7 +4989,7 @@ dependencies = [
 
 [[package]]
 name = "lokalbot-update"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
