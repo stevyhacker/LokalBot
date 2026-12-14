@@ -370,6 +370,7 @@ struct DefaultModelUpgradeOffer: Equatable {
 
     let items: [Item]
     let patch: ModelSelectionPatch
+    let losesShadowImageSupport: Bool
 
     var totalDownloadBytes: Int64 {
         items.reduce(Int64(0)) { $0 + max(0, $1.downloadBytes) }
@@ -401,6 +402,7 @@ struct DefaultModelUpgradeOffer: Equatable {
         let dismissed = dismissedTokens(from: settings.dismissedDefaultModelUpgradeKey)
         var items: [Item] = []
         var patch = ModelSelectionPatch()
+        var losesShadowImageSupport = false
 
         if settings.transcriptionModel == .qwenASR17B || settings.transcriptionModel == .qwenASR06B {
             let isAccuracy = settings.transcriptionModel == .qwenASR17B
@@ -433,6 +435,8 @@ struct DefaultModelUpgradeOffer: Equatable {
                     items.append(Item(role: .think, token: token, targetName: nextThink.displayName, downloadBytes: bytes))
                     patch.backend = .builtIn
                     patch.assistantModelID = nextThink.id
+                    losesShadowImageSupport = nextThink.visionProjector == nil
+                        && ModelCatalog.entry(id: settings.builtInModelID)?.visionProjector != nil
                 }
             }
         }
@@ -452,6 +456,6 @@ struct DefaultModelUpgradeOffer: Equatable {
         }
 
         guard !items.isEmpty else { return nil }
-        return Self(items: items, patch: patch)
+        return Self(items: items, patch: patch, losesShadowImageSupport: losesShadowImageSupport)
     }
 }

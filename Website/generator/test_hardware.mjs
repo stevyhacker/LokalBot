@@ -79,6 +79,15 @@ test('URL state serialization, Markdown export, and PNG stack card spec round-tr
   assert.ok(card.shareUrl.startsWith('https://www.lokalbot.com/hardware?'));
 });
 
+test('the lightweight recommendation links to the measured 2B comparison', () => {
+  const result = hw.evaluateStack({ os: 'mac', ramGb: 8, profile: 'auto' });
+  const model = result.rows.find((row) => row.roleKey === 'llm').model;
+  const report = 'Benchmarks/think/Qwen3.5-2B-LokalBot-v4/2026-12-11/REPORT.md';
+  assert.equal(model.benchUrl, `https://github.com/stevyhacker/LokalBot/blob/master/${report}`);
+  assert.match(model.metric, /Blind21 median.*stock 2B/);
+  assert.match(fs.readFileSync(path.join(ROOT, report), 'utf8'), /14\.41 s .*2\.26x/);
+});
+
 test('every benchHash in hardware.js matches a real suite in benchmarks.json', () => {
   const bdata = JSON.parse(
     fs.readFileSync(path.join(ROOT, 'Website', 'public', 'benchmarks.json'), 'utf8')

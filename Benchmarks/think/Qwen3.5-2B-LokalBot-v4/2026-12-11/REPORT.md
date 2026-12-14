@@ -1,9 +1,9 @@
 # Qwen3.5-2B-LokalBot-v4 Fine-Tune Benchmark Report (`llama.cpp b12977`)
 
-Date: 2026-12-11  
-Base model: `Qwen/Qwen3.5-2B` (Apache-2.0, 24 layers, `hidden_size=2048`)  
-Dataset: `distill_v4b.jsonl` (`4,117` Swift-verified rows, 100% Apache-2.0 / ODC-By open-weight data, zero private meetings)  
-Hardware: Hugging Face Jobs `NVIDIA RTX PRO 6000 Blackwell Server Edition` (`97,887 MiB` VRAM, CUDA 12.8)  
+Date: 2026-12-11\
+Base model: `Qwen/Qwen3.5-2B` (Apache-2.0, 24 layers, `hidden_size=2048`)\
+Dataset: `distill_v4b.jsonl` (`4,117` Swift-verified rows, 100% Apache-2.0 / ODC-By open-weight data, zero private meetings)\
+Hardware: Hugging Face Jobs `NVIDIA RTX PRO 6000 Blackwell Server Edition` (`97,887 MiB` VRAM, CUDA 12.8)\
 Runtime: Pinned `ggml-org/llama.cpp` `v1.1.1 / b12977`, headless Rust `notes_replay`, and `Benchmarks/think/ModelEval/`
 
 ## Verdict

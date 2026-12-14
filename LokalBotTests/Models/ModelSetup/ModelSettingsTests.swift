@@ -404,6 +404,7 @@ final class ModelSettingsTests: XCTestCase {
         legacy.cotypingEnabled = false
         let thinkOnly = try XCTUnwrap(DefaultModelUpgradeOffer.current(settings: legacy, availability: .init()))
         XCTAssertEqual(thinkOnly.items.map(\.role), [.think])
+        XCTAssertTrue(thinkOnly.losesShadowImageSupport)
         XCTAssertEqual(thinkOnly.patch.assistantModelID, ModelCatalog.defaultSummarizationID)
         XCTAssertNil(thinkOnly.patch.autocompleteModelID)
         XCTAssertNil(thinkOnly.patch.transcription)
@@ -438,6 +439,7 @@ final class ModelSettingsTests: XCTestCase {
             settings: compactLegacy,
             availability: .init(qwenASRUpgradeMissingBytes: [.qwenASR06BLokalBotV1: QwenLlamaASR.compactLokalBotV1.model.bytes])))
         XCTAssertEqual(compactOffer.items.map(\.role), [.transcribe])
+        XCTAssertFalse(compactOffer.losesShadowImageSupport)
         XCTAssertEqual(compactOffer.patch.transcription, .qwenASR06BLokalBotV1)
         XCTAssertEqual(compactOffer.totalDownloadBytes, QwenLlamaASR.compactLokalBotV1.model.bytes)
 
@@ -456,12 +458,14 @@ final class ModelSettingsTests: XCTestCase {
         let compactThinkOffer = try XCTUnwrap(DefaultModelUpgradeOffer.current(
             settings: compactThinkLegacy, availability: .init()))
         XCTAssertEqual(compactThinkOffer.items.map(\.role), [.think])
+        XCTAssertTrue(compactThinkOffer.losesShadowImageSupport)
         XCTAssertEqual(compactThinkOffer.patch.assistantModelID, ModelCatalog.compactFallbackID)
         XCTAssertEqual(compactThinkOffer.totalDownloadBytes, ModelCatalog.entry(id: ModelCatalog.compactFallbackID)?.sizeBytes)
 
         let compactThinkDownloaded = try XCTUnwrap(DefaultModelUpgradeOffer.current(
             settings: compactThinkLegacy, availability: .init(hasCompactThinkModel: true)))
         XCTAssertEqual(compactThinkDownloaded.totalDownloadBytes, 0)
+        XCTAssertTrue(compactThinkDownloaded.losesShadowImageSupport)
 
         var custom = AppSettings()
         custom.builtInModelID = ModelCatalog.recommendedSummarizationID

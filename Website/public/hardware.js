@@ -97,8 +97,8 @@
         fullKvGb: 4.29,
         minRamGb: 8,
         tier: 'lightweight',
-        metric: '107/120 memory · 2.26x faster · 6/6 tools',
-        benchHash: 'summaries-lokalbot-v4',
+        metric: '107/120 memory · Blind21 median 14.41 s vs 32.55 s for stock 2B (2.26× faster) · 6/6 tools',
+        benchUrl: 'https://github.com/stevyhacker/LokalBot/blob/master/Benchmarks/think/Qwen3.5-2B-LokalBot-v4/2026-12-11/REPORT.md',
         note: 'Apache-2.0 fine-tuned Lightweight Think model for 8 GB Macs and laptops. 107/120 memory retention, 69.9% fewer Blind21 validator rejections, 6/6 native tools.'
       },
       {
@@ -924,7 +924,7 @@
                <span class="hw-model-note">${escapeHtml(r.model.note)}</span>`
             : `<strong class="hw-model-static">${escapeHtml(r.model.name)}</strong> <span class="hw-model-fmt">${escapeHtml(r.model.format)}</span>
                <span class="hw-model-note">${escapeHtml(r.model.note)}</span>`;
-          const benchUrl = r.model.benchHash ? `/benchmarks#${r.model.benchHash}` : '/benchmarks';
+          const benchUrl = r.model.benchUrl ?? (r.model.benchHash ? `/benchmarks#${r.model.benchHash}` : '/benchmarks');
           return `
             <tr>
               <td>
@@ -934,7 +934,7 @@
               <td>${modelCell}</td>
               <td class="hw-num">${r.diskGb.toFixed(2)} GB</td>
               <td class="hw-num">${r.activeGb.toFixed(2)} GB</td>
-              <td><a class="hw-bench-link" href="${benchUrl}">${escapeHtml(r.model.metric)}</a></td>
+              <td><a class="hw-bench-link" href="${escapeHtml(benchUrl)}">${escapeHtml(r.model.metric)}</a></td>
             </tr>`;
         }).join('');
       }

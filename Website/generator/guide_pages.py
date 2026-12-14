@@ -1119,6 +1119,6 @@ REFERENCES = [
         "eyebrow": "Calculator",
         "h1": "Local AI Hardware & RAM Calculator",
         "description": "Interactive client-side estimator for Apple Silicon Macs, Windows, and Linux: check disk downloads, resident RAM, GPU VRAM offload, and LokalBot's 50% memory residency cap.",
-        "updated": "2026-11-26",
+        "updated": "2026-12-14",
     },
 ]

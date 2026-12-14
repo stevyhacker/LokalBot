@@ -1,7 +1,7 @@
 # Lightweight (~1 GB) Local Preset Think Model Screen (`llama.cpp b12977`)
 
-Date: 2026-12-11  
-Hardware: Google Colab `NVIDIA Tesla T4` (`15,360 MiB` VRAM, driver `580.82.07`), all four models run sequentially in one session (`Active assignments: 0` verified on exit).  
+Date: 2026-12-11\
+Hardware: Google Colab `NVIDIA Tesla T4` (`15,360 MiB` VRAM, driver `580.82.07`), all four models run sequentially in one session (`Active assignments: 0` verified on exit).\
 Runtime: Official `ggml-org/llama.cpp` `v1.1.1 / b12977` CUDA 12.8 (`--parallel 2 -c 65536 -ngl 99 -fa on --jinja --reasoning auto`), headless Rust `notes_replay`, and the reusable `Benchmarks/think/ModelEval/` harness.
 
 ## Recommendation
@@ -80,5 +80,5 @@ Runtime: Official `ggml-org/llama.cpp` `v1.1.1 / b12977` CUDA 12.8 (`--parallel 
 - Eval spec with pinned 40-char HF commit SHAs and 64-char LFS SHA-256 digests: [eval_spec.json](eval_spec.json)
 - Aggregated comparison bundle: [results/comparison.json](results/comparison.json)
 - Visual comparison dashboard: [chart.html](chart.html)
-- Per-model raw public & `Golden6` outputs: `results/{qwen35-0.8b-q4km,spark-x2.6-1.7b-q4km,qwen35-2b-q4km,minicpm5-1b-q8}/`
+- The comparison bundle contains aggregate scores. The per-model raw public and `Golden6` outputs are excluded from this repository.
 - Local temporary tarballs (gitignored): `Local/lightweight-1gb-b12977-eval-2026-12-11/`
