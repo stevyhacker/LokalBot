@@ -955,11 +955,17 @@ final class AgentSessionControllerTests: XCTestCase {
         transport.inject(#"{"type":"response","id":"p1","command":"prompt","success":true}"#)
         await send.value
 
+        let streamed = expectation(description: "Both text deltas reach the transcript")
+        let observation = controller.$items.first { items in
+            if case .assistant(_, "Hi there", true) = items.last { return true }
+            return false
+        }.sink { _ in streamed.fulfill() }
+        defer { observation.cancel() }
         transport.inject(#"{"type":"agent_start"}"#)
         transport.inject(#"{"type":"message_start","message":{"role":"assistant"}}"#)
         transport.inject(#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hi "}}"#)
         transport.inject(#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"there"}}"#)
-        try await pump()
+        await fulfillment(of: [streamed], timeout: 3)
         XCTAssertEqual(controller.state, .running)
         guard case .assistant(_, let text, let streaming) = controller.items.last else {
             return XCTFail("\(controller.items)")
@@ -967,9 +973,12 @@ final class AgentSessionControllerTests: XCTestCase {
         XCTAssertEqual(text, "Hi there")
         XCTAssertTrue(streaming)
 
+        let settled = expectation(description: "The completed turn becomes ready")
+        let completion = controller.$state.first { $0 == .ready }.sink { _ in settled.fulfill() }
+        defer { completion.cancel() }
         transport.inject(#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Hi there!"}]}}"#)
         transport.inject(#"{"type":"agent_settled"}"#)
-        try await pump()
+        await fulfillment(of: [settled], timeout: 3)
         XCTAssertEqual(controller.state, .ready)
         guard case .assistant(_, let final, let stillStreaming) = controller.items.last else {
             return XCTFail("expected final assistant item, got \(controller.items)")

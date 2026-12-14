@@ -247,6 +247,12 @@ pi's RPC framing (`docs/rpc.md`, "Framing") makes LF (0x0A) the only record deli
 
 Where: `LokalBot/Agent/PiJSONLFrameSplitter.swift` (`PiJSONLFrameSplitter`), `LinuxWindows/crates/lokalbot-agent/src/frame.rs`, `LokalBotTests/Agent/PiJSONLFrameSplitterTests.swift` (`PiJSONLFrameSplitterTests`).
 
+### The final pi error is available when the session ends
+
+The Mac drains stderr in order before finishing the RPC line stream. Otherwise a short-lived process can exit before its final error reaches the session. As on Windows and Linux, the reader stops accepting new stderr data 500 ms after exit so an inherited pipe cannot hold the session open indefinitely.
+
+Where: `LokalBot/Agent/PiProcess.swift`, `LokalBotTests/Agent/PiProcessTests.swift`.
+
 ### Nothing started for pi outlives LokalBot
 
 On Linux, Bun leads a new session (`setsid`) and gets `SIGTERM` when LokalBot dies through `PR_SET_PDEATHSIG`, which fires when the forking thread exits, so every pi is forked from one spawner thread that lives as long as LokalBot. pi's own `SIGTERM` handler kills the tool commands it started in their own process groups; stopping sends `SIGTERM` to the group, waits, then `SIGKILL`s the group and every descendant found in `/proc`, and a record in `<library>/agent/processes` lets the next run stop a pi that ignored its signal. On Windows, Bun starts suspended in its own job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and then resumes; every tool command inherits the job, so stopping, or LokalBot exiting and closing the handle, ends the whole tree. On quit every agent is asked to stop at once and whatever is left is killed.

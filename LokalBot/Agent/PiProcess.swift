@@ -162,6 +162,8 @@ actor PiProcess {
     private var stdoutChunksContinuation: AsyncStream<Data>.Continuation?
     private var stdoutTask: Task<Void, Never>?
     private var stdoutReachedEOF = false
+    private var stderrChunksContinuation: AsyncStream<Data>.Continuation?
+    private var stderrTask: Task<Void, Never>?
     private var overflowStopScheduled = false
     private var started = false
     private var exited = false
@@ -212,10 +214,23 @@ actor PiProcess {
                 }
             }
         }
-        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        let (errors, errorsContinuation) = AsyncStream<Data>.makeStream(
+            bufferingPolicy: .bufferingNewest(64))
+        stderrChunksContinuation = errorsContinuation
+        stderrTask = Task.detached { [weak self] in
+            for await data in errors {
+                await self?.consumeStderr(String(decoding: data, as: UTF8.self))
+            }
+            await self?.handleStderrEOF()
+        }
+        stderrPipe.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
-            Task { [weak self] in await self?.consumeStderr(text) }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                errorsContinuation.finish()
+            } else {
+                errorsContinuation.yield(data)
+            }
         }
         process.terminationHandler = { [weak self] _ in
             Task { [weak self] in await self?.handleExit() }
@@ -230,6 +245,9 @@ actor PiProcess {
             try process.run()
         } catch {
             stdinWriter = nil
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            chunksContinuation.finish()
+            errorsContinuation.finish()
             writer.close()
             throw error
         }
@@ -258,6 +276,7 @@ actor PiProcess {
         }
         handleExit()
         await stdoutTask?.value
+        await stderrTask?.value
     }
 
     private func consumeStdout(_ data: Data) {
@@ -278,6 +297,12 @@ actor PiProcess {
            case .dropped = result {
             failForBufferOverflow("RPC frame buffer overflow at EOF")
         }
+        finishLinesIfReady()
+    }
+
+    private func handleStderrEOF() {
+        stderrPipe.fileHandleForReading.readabilityHandler = nil
+        stderrChunksContinuation = nil
         finishLinesIfReady()
     }
 
@@ -303,15 +328,20 @@ actor PiProcess {
         exited = true
         stdinWriter?.close()
         stdinWriter = nil
+        if let stderrChunksContinuation {
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                stderrChunksContinuation.finish()
+            }
+        }
         finishLinesIfReady()
     }
 
     private func finishLinesIfReady() {
-        guard exited, stdoutReachedEOF, linesContinuation != nil else { return }
+        guard exited, stdoutReachedEOF, stderrChunksContinuation == nil, linesContinuation != nil else { return }
         linesContinuation?.finish()
         linesContinuation = nil
         stdoutChunksContinuation?.finish()
         stdoutChunksContinuation = nil
-        stderrPipe.fileHandleForReading.readabilityHandler = nil
     }
 }
