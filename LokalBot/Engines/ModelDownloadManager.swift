@@ -524,10 +524,33 @@ final class ModelDownloadManager: ObservableObject {
     }
 
     func delete(_ entry: ModelCatalog.Entry, storage: StorageManager) {
-        verificationTasks.removeValue(forKey: entry.id)?.task.cancel()
+        cancel(id: entry.id)
+        errors[entry.id] = nil
         let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
-        for file in entry.files {
-            DownloadIntegrity.removeFileAndMarker(at: folder.appendingPathComponent(file.fileName))
+        let stashDirectory = folder.appendingPathComponent(".partial", isDirectory: true)
+        var filesToRemove = entry.files
+        if let projector = entry.visionProjector,
+           ModelCatalog.shouldRemoveVisionProjector(for: entry, storage: storage) {
+            cancel(id: projector.id)
+            errors[projector.id] = nil
+            filesToRemove.append(contentsOf: projector.catalogEntry.files)
+        }
+        var removedPaths: Set<String> = []
+        for file in filesToRemove {
+            let target = folder.appendingPathComponent(file.fileName)
+            removedPaths.insert(target.path)
+            removedPaths.insert(target.standardizedFileURL.path)
+            DownloadIntegrity.removeFileAndMarker(at: target)
+            if let rawURL = URL(string: file.url), let networkURL = Self.networkURL(from: rawURL) {
+                for source in ModelDownloadSource.allCases {
+                    for candidate in ModelDownloadRouting.candidates(for: networkURL, source: source) {
+                        ParallelRangeDownloader.removeStashedDownload(for: candidate.url, in: stashDirectory)
+                    }
+                }
+            }
+        }
+        if !removedPaths.isEmpty {
+            Task { await LlamaServer.stopServersUsing(paths: removedPaths) }
         }
         objectWillChange.send()
     }

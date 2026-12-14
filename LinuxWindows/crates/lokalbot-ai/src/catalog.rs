@@ -788,9 +788,21 @@ pub fn verify_downloaded(paths: &LibraryPaths, entry: &ModelEntry) -> anyhow::Re
     Ok(true)
 }
 
+pub fn has_any_local_files(paths: &LibraryPaths, entry: &ModelEntry) -> bool {
+    entry
+        .download_specs(paths)
+        .iter()
+        .any(|spec| spec.dest.exists() || download::with_suffix(&spec.dest, ".part").exists())
+}
+
 pub fn delete_model(paths: &LibraryPaths, entry: &ModelEntry) -> std::io::Result<()> {
     for spec in entry.download_specs(paths) {
-        for file in [spec.dest.clone(), download::sidecar_path(&spec.dest)] {
+        for file in [
+            spec.dest.clone(),
+            download::sidecar_path(&spec.dest),
+            download::with_suffix(&spec.dest, ".part"),
+            download::with_suffix(&spec.dest, ".part.json"),
+        ] {
             match std::fs::remove_file(&file) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
                 _ => {}
@@ -1514,5 +1526,34 @@ mod tests {
         assert!(!is_downloaded(&paths, &entry));
         delete_model(&paths, &entry).unwrap();
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn delete_model_removes_partial_shards_and_resume_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let entry = entry(RECOMMENDED_SUMMARIZATION_ID).unwrap();
+        let specs = entry.download_specs(&paths);
+        assert!(specs.len() >= 3);
+        std::fs::create_dir_all(paths.models_dir()).unwrap();
+
+        let first = &specs[0].dest;
+        let second_part = download::with_suffix(&specs[1].dest, ".part");
+        let second_manifest = download::with_suffix(&specs[1].dest, ".part.json");
+        std::fs::write(first, b"GGUFxxxx").unwrap();
+        download::write_sidecar(first, &"a".repeat(64)).unwrap();
+        std::fs::write(&second_part, b"partial").unwrap();
+        std::fs::write(&second_manifest, b"{}").unwrap();
+
+        assert!(!is_downloaded(&paths, entry));
+        assert!(has_any_local_files(&paths, entry));
+
+        delete_model(&paths, entry).unwrap();
+
+        assert!(!first.exists());
+        assert!(!download::sidecar_path(first).exists());
+        assert!(!second_part.exists());
+        assert!(!second_manifest.exists());
+        assert!(!has_any_local_files(&paths, entry));
     }
 }

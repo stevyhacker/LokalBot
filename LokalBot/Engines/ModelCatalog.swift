@@ -470,6 +470,24 @@ struct ModelCatalog {
         return folder.appendingPathComponent(entry.fileName)
     }
 
+    static func hasAnyLocalFiles(for entry: Entry, storage: StorageManager) -> Bool {
+        let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
+        let fileManager = FileManager.default
+        return entry.files.contains { file in
+            fileManager.fileExists(atPath: folder.appendingPathComponent(file.fileName).path)
+        }
+    }
+
+    static func shouldRemoveVisionProjector(for entry: Entry, storage: StorageManager) -> Bool {
+        guard let projector = entry.visionProjector else { return false }
+        let sharedWithOtherDownloaded = entries.contains { other in
+            other.id != entry.id
+                && other.visionProjector?.fileName == projector.fileName
+                && hasAnyLocalFiles(for: other, storage: storage)
+        }
+        return !sharedWithOtherDownloaded
+    }
+
     static func localVisionProjectorURL(for entry: Entry, storage: StorageManager) -> URL? {
         guard let projector = entry.visionProjector else { return nil }
         return localURL(for: projector.catalogEntry, storage: storage)

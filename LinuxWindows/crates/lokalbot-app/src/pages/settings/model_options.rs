@@ -864,26 +864,42 @@ impl SettingsPage {
         );
 
         let sample_data = self.data.clone();
+        let remove_data = self.data.clone();
         let action: AnyElement = if installed {
-            Button::new("settings-speech-sample")
-                .outline()
-                .small()
-                .label(if playing {
-                    lokalbot_i18n::tr("Stop sample")
-                } else {
-                    lokalbot_i18n::tr("Play sample")
-                })
-                .on_click(move |_, _, cx| {
-                    let command = if playing {
-                        SpeechCommand::Stop
-                    } else {
-                        SpeechCommand::Read {
-                            key: SAMPLE_KEY.into(),
-                            text: "Here is a sample of LokalBot's voice. Your summaries can be read aloud on this PC.".to_string(),
-                        }
-                    };
-                    crate::bridge::send(Command::Speech(command), cx);
-                })
+            h_flex()
+                .gap(px(8.))
+                .items_center()
+                .child(
+                    Button::new("settings-speech-sample")
+                        .outline()
+                        .small()
+                        .label(if playing {
+                            lokalbot_i18n::tr("Stop sample")
+                        } else {
+                            lokalbot_i18n::tr("Play sample")
+                        })
+                        .on_click(move |_, _, cx| {
+                            let command = if playing {
+                                SpeechCommand::Stop
+                            } else {
+                                SpeechCommand::Read {
+                                    key: SAMPLE_KEY.into(),
+                                    text: "Here is a sample of LokalBot's voice. Your summaries can be read aloud on this PC.".to_string(),
+                                }
+                            };
+                            crate::bridge::send(Command::Speech(command), cx);
+                        }),
+                )
+                .child(
+                    Button::new("settings-speech-remove")
+                        .outline()
+                        .small()
+                        .label(lokalbot_i18n::tr("Remove download"))
+                        .on_click(move |_, window, cx| {
+                            stop_sample(cx);
+                            confirm_remove_voice(remove_data.clone(), window, cx);
+                        }),
+                )
                 .into_any_element()
         } else if downloading {
             let fraction = download.as_ref().map(|d| d.fraction()).unwrap_or(0.);

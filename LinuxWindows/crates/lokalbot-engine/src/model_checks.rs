@@ -207,6 +207,25 @@ impl ModelChecks {
         }
     }
 
+    pub fn invalidate_model(&self, model_id: &str) {
+        let settings = self.inner.shared.settings();
+        let affected = affected_roles_for_model(&settings, model_id);
+        if affected.is_empty() {
+            return;
+        }
+        let changed = {
+            let mut status = self.inner.status.lock();
+            let before = status.results.len();
+            status
+                .results
+                .retain(|result| !affected.contains(&result.role));
+            status.results.len() != before
+        };
+        if changed {
+            self.inner.update(|_| {});
+        }
+    }
+
     pub fn check_connection(&self, backend: SummarizerBackend) {
         let inner = self.inner.clone();
         let token = inner.connection_generation.fetch_add(1, Ordering::Relaxed) + 1;
@@ -377,6 +396,31 @@ impl Inner {
     }
 }
 
+fn affected_roles_for_model(settings: &Settings, model_id: &str) -> Vec<ModelRole> {
+    let mut affected = Vec::new();
+    if !lokalbot_speech::models::is_remote(&settings.transcription_model)
+        && (settings.transcription_model == model_id
+            || lokalbot_speech::models::supporting_ids(settings.multi_speaker_diarization)
+                .iter()
+                .any(|id| id == model_id)
+            || (model_id == RUNTIME_ID
+                && lokalbot_speech::models::requires_llama_runtime(&settings.transcription_model)))
+    {
+        affected.push(ModelRole::Transcribe);
+    }
+    if settings.summarizer_backend == SummarizerBackend::BuiltIn
+        && (settings.built_in_model_id == model_id || model_id == RUNTIME_ID)
+    {
+        affected.push(ModelRole::Think);
+    }
+    if settings.cotyping_backend == lokalbot_core::settings::CotypingBackend::OnDevice
+        && (settings.cotyping_built_in_model_id == model_id || model_id == RUNTIME_ID)
+    {
+        affected.push(ModelRole::Autocomplete);
+    }
+    affected
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -500,5 +544,48 @@ mod tests {
         assert!(has_words("会议"));
         assert!(!has_words(" 12, 3. "));
         assert!(!has_words(""));
+    }
+
+    #[test]
+    fn deleting_a_model_invalidates_only_roles_using_it() {
+        let settings = Settings {
+            summarizer_backend: SummarizerBackend::BuiltIn,
+            built_in_model_id: lokalbot_ai::catalog::DEFAULT_THINK_ID.into(),
+            cotyping_backend: lokalbot_core::settings::CotypingBackend::OnDevice,
+            cotyping_built_in_model_id: lokalbot_ai::catalog::QUALITY_AUTOCOMPLETE_ID.into(),
+            transcription_model: lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL.into(),
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            affected_roles_for_model(&settings, lokalbot_ai::catalog::DEFAULT_THINK_ID),
+            vec![ModelRole::Think]
+        );
+        assert_eq!(
+            affected_roles_for_model(&settings, lokalbot_ai::catalog::QUALITY_AUTOCOMPLETE_ID),
+            vec![ModelRole::Autocomplete]
+        );
+        assert_eq!(
+            affected_roles_for_model(
+                &settings,
+                lokalbot_speech::models::DEFAULT_TRANSCRIPTION_MODEL
+            ),
+            vec![ModelRole::Transcribe]
+        );
+        assert!(
+            affected_roles_for_model(
+                &settings,
+                lokalbot_ai::catalog::RECOMMENDED_SUMMARIZATION_ID
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            affected_roles_for_model(&settings, RUNTIME_ID),
+            vec![
+                ModelRole::Transcribe,
+                ModelRole::Think,
+                ModelRole::Autocomplete
+            ]
+        );
     }
 }

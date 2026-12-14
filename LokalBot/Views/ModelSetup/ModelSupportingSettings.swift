@@ -11,6 +11,7 @@ struct ModelSpeechSettingsSheet: View {
     @State private var playing = false
     @State private var sampleError: String?
     @State private var generation = UUID()
+    @State private var removal: ModelDownloadRemoval?
 
     init(app: AppState) {
         self.app = app
@@ -39,6 +40,12 @@ struct ModelSpeechSettingsSheet: View {
                             if playing { stopSample() } else { playSample() }
                         }
                         .accessibilityIdentifier("models.speech.sample")
+                        Spacer()
+                        Button("Remove download", role: .destructive) {
+                            stopSample()
+                            removal = .speech
+                        }
+                        .accessibilityIdentifier("models.speech.removeDownload")
                     } else if download.isPreparing {
                         ProgressView().controlSize(.small)
                         Text(download.status ?? "Preparing voice…").foregroundStyle(.secondary)
@@ -63,6 +70,7 @@ struct ModelSpeechSettingsSheet: View {
         .frame(width: 580)
         .onAppear { download.refresh() }
         .onDisappear { stopSample() }
+        .modelRemovalAlert(app: app, removal: $removal)
     }
 
     private func playSample() {
