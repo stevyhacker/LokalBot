@@ -25,7 +25,7 @@ Claude Code、Codex 和任何 MCP 客户端也能搜索它。
 brew install --cask stevyhacker/tap/lokalbot
 
 # Windows（10/11 x64，alpha）
-scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket && scoop install lokalbot/lokalbot
+winget install LokalBot
 
 # Debian / Ubuntu（x86_64，alpha）
 curl -fsSL https://pkg.lokalbot.com/lokalbot.gpg | sudo tee /usr/share/keyrings/lokalbot-archive-keyring.gpg > /dev/null && printf 'Types: deb\nURIs: https://pkg.lokalbot.com/apt\nSuites: stable\nComponents: main\nArchitectures: amd64\nSigned-By: /usr/share/keyrings/lokalbot-archive-keyring.gpg\n' | sudo tee /etc/apt/sources.list.d/lokalbot.sources > /dev/null && sudo apt update && sudo apt install lokalbot
@@ -45,7 +45,7 @@ npx lokalbot
 [![在 App Store 下载 LokalBot iOS 和 iPadOS 配套应用](https://img.shields.io/badge/%E2%80%82iOS%20%E4%B8%8E%20iPadOS%20%E7%89%88%E2%80%82-App%20Store-0969da?style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/app/id6836773709)
 [![在 Google Play 获取 LokalBot 安卓配套应用](https://img.shields.io/badge/%E2%80%82Android%20%E7%89%88%E2%80%82-Google%20Play-0969da?style=for-the-badge&logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion)
 
-<sub>macOS：<code>.dmg</code> 或 Homebrew · Windows 10/11 x64：<code>setup.exe</code>、Scoop 或免安装 zip（alpha）· Linux x86_64：<code>apt</code>/<code>dnf</code>、<code>.deb</code>、<code>.rpm</code>、Arch 或 <code>.tar.gz</code>（alpha）· iOS/iPadOS 18+ 与 Android 10+ 配套应用。<a href="#get-started">安装详情</a></sub>
+<sub>macOS：<code>.dmg</code> 或 Homebrew · Windows 10/11 x64：winget、<code>setup.exe</code>、Scoop 或免安装 zip（alpha）· Linux x86_64：<code>apt</code>/<code>dnf</code>、<code>.deb</code>、<code>.rpm</code>、Arch 或 <code>.tar.gz</code>（alpha）· iOS/iPadOS 18+ 与 Android 10+ 配套应用。<a href="#get-started">安装详情</a></sub>
 
 **免费开源（GPLv3）· 无需账号 · 没有统计分析和遥测 · 经过 Apple 公证的 Mac 应用 · 模型下载完成后，内置 AI 可离线使用**
 
@@ -383,7 +383,7 @@ LokalBot 支持 macOS 15 或更新版本的 Apple Silicon Mac；Windows 和 Linu
 | | macOS | Windows（alpha） | Linux（alpha） |
 | --- | --- | --- | --- |
 | 系统要求 | Apple Silicon（M1 或更新），macOS 15 及以上 | Windows 10 或 11，x64 | x86_64，glibc 2.39 或更新（Ubuntu 24.04、Debian 13、Fedora 40 或更新），PulseAudio 或 PipeWire，以及 Vulkan 或 OpenGL 驱动 |
-| 安装 | [`LokalBot-<version>-macos-arm64.dmg`](https://github.com/stevyhacker/lokalbot/releases/latest)：把 LokalBot 拖进“应用程序”文件夹；或者运行 `brew install --cask stevyhacker/tap/lokalbot`。 | [`LokalBot-<version>-windows-x86_64-setup.exe`](https://github.com/stevyhacker/lokalbot/releases/latest)：运行它即可为当前用户安装 LokalBot，会添加开始菜单快捷方式并把 `lokalbot-cli` 加入 `PATH`，不需要管理员权限（IT 整机静默部署可传 `/ALLUSERS /VERYSILENT`）。也可以通过 [Scoop](https://github.com/stevyhacker/scoop-bucket) 安装：`scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket && scoop install lokalbot/lokalbot`。目前尚未完成正式代码签名，SmartScreen 会先提示，选择**更多信息 > 仍要运行**。同一版本中也有免安装的 zip。 | [`LokalBot-<version>-linux-x86_64.tar.gz`](https://github.com/stevyhacker/lokalbot/releases/latest)：解压后运行 `./install.sh`，它会把 LokalBot 添加到应用程序菜单。也可以直接通过 `pkg.lokalbot.com` 的 `apt` / `dnf` 软件源安装，或下载同一版本中的 `.deb`（Debian、Ubuntu）、`.rpm`（Fedora、openSUSE）和 Arch 软件包。`.deb` 和 Fedora 上的 `.rpm` 会自动添加 LokalBot 软件源，之后运行 `sudo apt upgrade` 或 `sudo dnf upgrade` 即可获得新版本；用 Arch 软件包安装时，有新版本会提示你，但不会自动安装。 |
+| 安装 | [`LokalBot-<version>-macos-arm64.dmg`](https://github.com/stevyhacker/lokalbot/releases/latest)：把 LokalBot 拖进“应用程序”文件夹；或者运行 `brew install --cask stevyhacker/tap/lokalbot`。 | 运行 `winget install LokalBot`，或下载并运行 [`LokalBot-<version>-windows-x86_64-setup.exe`](https://github.com/stevyhacker/lokalbot/releases/latest) 为当前用户安装 LokalBot，会添加开始菜单快捷方式并把 `lokalbot-cli` 加入 `PATH`，不需要管理员权限（IT 整机静默部署可传 `/ALLUSERS /VERYSILENT`）。也可以通过 [Scoop](https://github.com/stevyhacker/scoop-bucket) 安装：`scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket && scoop install lokalbot/lokalbot`。目前尚未完成正式代码签名，SmartScreen 会先提示，选择**更多信息 > 仍要运行**。同一版本中也有免安装的 zip。 | [`LokalBot-<version>-linux-x86_64.tar.gz`](https://github.com/stevyhacker/lokalbot/releases/latest)：解压后运行 `./install.sh`，它会把 LokalBot 添加到应用程序菜单。也可以直接通过 `pkg.lokalbot.com` 的 `apt` / `dnf` 软件源安装，或下载同一版本中的 `.deb`（Debian、Ubuntu）、`.rpm`（Fedora、openSUSE）和 Arch 软件包。`.deb` 和 Fedora 上的 `.rpm` 会自动添加 LokalBot 软件源，之后运行 `sudo apt upgrade` 或 `sudo dnf upgrade` 即可获得新版本；用 Arch 软件包安装时，有新版本会提示你，但不会自动安装。 |
 | 资料库位置 | `~/Library/Application Support/me.dotenv.LokalBot` | `%LOCALAPPDATA%\LokalBot` | `~/.local/share/LokalBot` |
 
 在一个平台上录制的资料库可以在其他平台上打开。并非所有 Mac 功能都已移植到 Windows 和 Linux，详见[各平台功能对照（英文）](LinuxWindows/README.md#what-works-where)。

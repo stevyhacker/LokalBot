@@ -1,10 +1,11 @@
 # LokalBot on winget
 
 [winget](https://learn.microsoft.com/windows/package-manager/) manifests for the
-per-user Windows installer, as package `stevyhacker.LokalBot`. Once
-[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) has it,
-`winget install LokalBot` works, and winget front ends such as UniGetUI and
-winstall list it.
+per-user Windows installer, published in
+[microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) as
+`stevyhacker.LokalBot` (moniker `lokalbot`, initial PR `#457268`).
+`winget install LokalBot` and `winget upgrade LokalBot` install and update it,
+and winget front ends such as UniGetUI and winstall list it.
 
 `manifests/` mirrors winget-pkgs' layout, so a version folder can be copied into
 a fork unchanged:
@@ -74,11 +75,7 @@ here only change when the installer does (its scope, `AppId` or switches).
      `manifests/s/stevyhacker/LokalBot/0.13.2` to the same path in it, commit
      on a new branch, push, and open the pull request against
      `microsoft/winget-pkgs` `master`, completing its checklist.
-5. **Wait for the merge.** winget-pkgs' bots validate the pull request and
-   install LokalBot in a sandbox, then a moderator merges it; that usually
-   takes a day or two. Answer any `Needs-Author-Feedback` label there. After
-   the merge, `winget install LokalBot` and `winget upgrade LokalBot` work,
-   and every later stable release is submitted by the release job.
-
-Leave `winget install LokalBot` out of the README and the website until step 5
-is done.
+5. **Wait for the merge.** Done (`microsoft/winget-pkgs#457268`). `winget install LokalBot`
+   and `winget upgrade LokalBot` now resolve `stevyhacker.LokalBot`, and later
+   stable releases are submitted by the release job (or manually via
+   `gh workflow run winget.yml -f tag=v<version>`).
