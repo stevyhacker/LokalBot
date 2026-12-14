@@ -4643,6 +4643,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "ureq 3.5.2",
+ "url",
  "uuid",
  "whatlang",
  "windows 0.62.2",

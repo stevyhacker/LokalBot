@@ -440,30 +440,12 @@ pub fn resolve_redirect_url(current: &str, location: &str) -> Result<String> {
     if location.is_empty() {
         bail!("Download redirect had an empty Location header.");
     }
-    if location.contains("://") {
-        return Ok(location.to_string());
-    }
-    let base: ureq::http::Uri = current
-        .parse()
+    let base = url::Url::parse(current)
         .map_err(|_| anyhow!("Download redirect had an invalid base URL."))?;
-    let scheme = base
-        .scheme_str()
-        .ok_or_else(|| anyhow!("Download redirect had no scheme."))?;
-    let authority = base
-        .authority()
-        .ok_or_else(|| anyhow!("Download redirect had no host."))?;
-    if location.starts_with("//") {
-        return Ok(format!("{scheme}:{location}"));
-    }
-    if location.starts_with('/') {
-        return Ok(format!("{scheme}://{authority}{location}"));
-    }
-    let base_path = base.path();
-    let prefix = match base_path.rfind('/') {
-        Some(index) => &base_path[..=index],
-        None => "/",
-    };
-    Ok(format!("{scheme}://{authority}{prefix}{location}"))
+    let next = base
+        .join(location)
+        .map_err(|_| anyhow!("Download redirect had an invalid Location header."))?;
+    Ok(next.into())
 }
 
 pub fn send_following_safe_redirects<F>(
@@ -1675,6 +1657,28 @@ mod tests {
         assert!(!crate::error::is_cancelled(&err), "{err:#}");
         assert!(installed(&dest, old_bytes.len() as u64, &old_sha));
         assert_eq!(fs::read(&dest).unwrap(), old_bytes);
+    }
+
+    #[test]
+    fn relative_redirects_resolve_against_the_complete_request_url() {
+        let base = "https://example.org/v1/models/model.gguf?expired";
+        for (location, expected) in [
+            (
+                "?signed=123",
+                "https://example.org/v1/models/model.gguf?signed=123",
+            ),
+            (
+                "../files/model.gguf",
+                "https://example.org/v1/files/model.gguf",
+            ),
+            ("//cdn.example.org/data", "https://cdn.example.org/data"),
+            (
+                "?next=https://other.org",
+                "https://example.org/v1/models/model.gguf?next=https://other.org",
+            ),
+        ] {
+            assert_eq!(resolve_redirect_url(base, location).unwrap(), expected);
+        }
     }
 
     #[test]
