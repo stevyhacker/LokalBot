@@ -121,6 +121,46 @@ final class ScreenImageSearchTests: XCTestCase {
         XCTAssertEqual(retried, .finished(embedded: 1))
     }
 
+    func testStopCancelsInFlightAsyncEmbeddingAndLeavesCapturesPending() async throws {
+        let first = try insert(path: "/shots/first.heic.enc", minutesAgo: 1)
+        let second = try insert(path: "/shots/second.heic.enc", minutesAgo: 2)
+        let recorder = SessionRecorder()
+        let embedStarted = expectation(description: "embed started")
+        let images = ScreenImageEmbeddings(
+            databaseURL: url,
+            startSession: {
+                recorder.starts += 1
+                return .init(
+                    embed: { _ in
+                        embedStarted.fulfill()
+                        try await Task.sleep(for: .seconds(30))
+                        return try recorder.embed()
+                    },
+                    end: { await MainActor.run { recorder.ends += 1 } })
+            },
+            makeLoader: {
+                { path in
+                    recorder.record(path)
+                    return Self.picture()
+                }
+            })
+        images.isEnabled = { true }
+        images.isInUse = { true }
+
+        let started = Date()
+        let passTask = Task { @MainActor in await images.runPass() }
+        await fulfillment(of: [embedStarted], timeout: 2)
+        images.stop()
+        let outcome = await passTask.value
+
+        XCTAssertEqual(outcome, .paused)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+        XCTAssertEqual(recorder.loaded, ["/shots/first.heic.enc"])
+        XCTAssertEqual(recorder.ends, 1)
+        XCTAssertNil(try vectorBytes(for: first))
+        XCTAssertNil(try vectorBytes(for: second))
+    }
+
     func testVectorsFromAnotherModelAreDropped() throws {
         let id = try insert(path: "/shots/a.heic.enc", minutesAgo: 1)
         _ = makeImages(recorder: SessionRecorder())

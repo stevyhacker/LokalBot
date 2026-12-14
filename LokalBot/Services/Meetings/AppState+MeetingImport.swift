@@ -93,6 +93,7 @@ extension AppState {
         navSection = .meetings
         beginRecordingImport(named: label) { app in
             let summary = await app.runExternalImport(source, urls: urls)
+            guard !Task.isCancelled else { return }
             if let first = summary.imported.first { app.selectedMeetingIDs = [first] }
             if let message = summary.message { app.lastError = message }
         }
@@ -105,12 +106,14 @@ extension AppState {
         }.value
         defer { result.cleanup() }
         var summary = ExternalImportSummary(source: source, problems: result.scan.problems)
+        guard !Task.isCancelled else { return summary }
         let library = storage.loadMeetings(includeMergedSources: true)
         var keys = ExternalMeetingWriter.importedKeys(in: library)
         var ids = Set(library.map(\.id))
         var written: [ExternalMeetingWriter.Result] = []
         let ordered = result.scan.meetings.sorted { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
         for external in ordered {
+            guard !Task.isCancelled else { return summary }
             guard !ExternalMeetingWriter.isAlreadyImported(external, keys: keys, ids: ids) else {
                 summary.alreadyImported += 1
                 continue
@@ -124,6 +127,7 @@ extension AppState {
                 summary.failures.append("\(ExternalMeetingWriter.title(for: external)): \(error.localizedDescription)")
             }
         }
+        guard !Task.isCancelled else { return summary }
         appendImportedMeetings(written.map(\.meeting))
         for outcome in written {
             summary.imported.append(outcome.meeting.id)

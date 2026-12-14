@@ -309,6 +309,29 @@ fn a_status_change_from_the_phone_reaches_the_mac() {
 }
 
 #[test]
+fn a_deferred_op_stays_pending_until_the_next_sync() {
+    let host = Host::new();
+    host.delegate.on_op(|_, _| OpOutcome {
+        status: "deferred".into(),
+        message: None,
+    });
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    phone
+        .client
+        .set_action_status(DESIGN_REVIEW.into(), DECK.into(), "done".into())
+        .unwrap();
+    assert!(phone.client.sync(vec![]).is_err());
+    assert_eq!(phone.client.status().unwrap().pending_ops, 1);
+    assert_eq!(phone.action(DESIGN_REVIEW, DECK)["pending"], true);
+
+    apply_status_ops(&host);
+    assert_eq!(phone.client.sync(vec![]).unwrap().ops_applied, 1);
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+    assert_eq!(phone.action(DESIGN_REVIEW, DECK)["pending"], false);
+}
+
+#[test]
 fn an_unmatched_op_reverts_and_keeps_a_note() {
     let host = Host::new();
     host.delegate.on_op(|_, _| OpOutcome {

@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import LaunchAtLogin
 
@@ -15,7 +16,7 @@ func lokalbotLaunchesMenuBarOnly() -> Bool {
     let hasSavedSettings = UserDefaults.standard.data(forKey: AppSettings.key) != nil
     let onboarded = UserDefaults.standard.bool(forKey: AppState.onboardingShownKey)
         || (hasSavedSettings && AppPermission.coreCases.allSatisfy { $0.isGranted })
-    return AppSettings.load().menuBarOnly && onboarded
+    return DockPolicy.cachedOrLoadedMenuBarOnly() && onboarded
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -111,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor [weak self, weak sender] in
             let proceed = await TerminationDeadline.run(
                 within: TerminationDeadline.cleanupLimit,
-                saved: { Self.appState?.recording.prepareForTermination() ?? true },
+                saved: { Self.appState?.prepareRecordingForTermination() ?? true },
                 onTimeout: { lokalbotLog("quit: shutdown exceeded its time limit, quitting anyway") },
                 cleanup: { await Self.runTerminationCleanup() })
             guard proceed else {
@@ -584,6 +585,53 @@ final class MeetingFindWindow: NSWindow {
 @MainActor
 enum DockPolicy {
     static var evictRestoredWindows = false
+    private static let cachedMenuBarOnly = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    private static let menuBarOnlyLoader = OSAllocatedUnfairLock<@Sendable () -> Bool>(
+        initialState: { AppSettings.load().menuBarOnly })
+
+    nonisolated static func updateMenuBarOnly(_ value: Bool) {
+        cachedMenuBarOnly.withLock { $0 = value }
+    }
+
+    nonisolated static func invalidateSettingsCache() {
+        cachedMenuBarOnly.withLock { $0 = nil }
+    }
+
+    nonisolated static func cachedOrLoadedMenuBarOnly() -> Bool {
+        if let cached = cachedMenuBarOnly.withLock({ $0 }) {
+            return cached
+        }
+        let load = menuBarOnlyLoader.withLock { $0 }
+        let loaded = load()
+        cachedMenuBarOnly.withLock { $0 = loaded }
+        return loaded
+    }
+
+    static func resolvedMenuBarOnly() -> Bool {
+        if let app = AppDelegate.appState {
+            let value = app.settings.menuBarOnly
+            updateMenuBarOnly(value)
+            return value
+        }
+        return cachedOrLoadedMenuBarOnly()
+    }
+
+    nonisolated static func withMenuBarOnlyLoaderForTesting<T>(
+        _ loader: @escaping @Sendable () -> Bool,
+        perform: () throws -> T
+    ) rethrows -> T {
+        let previous = menuBarOnlyLoader.withLock { current -> (@Sendable () -> Bool) in
+            let saved = current
+            current = loader
+            return saved
+        }
+        invalidateSettingsCache()
+        defer {
+            menuBarOnlyLoader.withLock { $0 = previous }
+            invalidateSettingsCache()
+        }
+        return try perform()
+    }
 
     static func beginLaunchSuppression() {
         evictRestoredWindows = true
@@ -594,7 +642,7 @@ enum DockPolicy {
 
     static func sync() {
         guard !AppState.isUITesting else { return }
-        let menuBarOnly = AppSettings.load().menuBarOnly
+        let menuBarOnly = resolvedMenuBarOnly()
 
         if menuBarOnly {
             for window in NSApp.windows where isContentWindow(window) {
