@@ -1,0 +1,10 @@
+{
+  "version": "0.15.2",
+  "keyDerivation": "sha256('lokalbot-upgrade-fixture-<account>')",
+  "accounts": [
+    "screenshot-key",
+    "chat-key"
+  ],
+  "generatedAt": "2026-12-14T14:59:03.587524+00:00",
+  "note": "Synthetic library and test-only keys. Safe to commit."
+}

@@ -197,7 +197,7 @@ struct CompanionFixtureLibrary {
                       meetingTitle: designReview.title, meetingDate: designReview.startedAt),
                 .init(text: reviewNoteSecret, meetingID: nil, meetingTitle: nil, meetingDate: nil),
             ],
-            openQuestions: [], meetingIDs: [designReview.id], evidenceFingerprint: "fixture",
+            openQuestions: ["What about \(reviewNoteSecret)?"], meetingIDs: [designReview.id], evidenceFingerprint: "fixture",
             generatedAt: day, engineName: "Fixture", location: "this Mac"),
         ]).write(to: projects.appendingPathComponent(ProjectStatusSummary.fileName))
 

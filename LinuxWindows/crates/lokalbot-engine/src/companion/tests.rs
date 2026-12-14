@@ -353,7 +353,7 @@ fn fixture() -> Fixture {
                     source_title: None,
                 },
             ],
-            open_questions: Vec::new(),
+            open_questions: vec![format!("What about {REVIEW_NOTE_SECRET}?")],
             meeting_ids: vec![lokalbot_core::ids::uuid_upper(&design.id)],
             source_day_keys: Vec::new(),
             evidence_sources: Vec::new(),
@@ -868,9 +868,7 @@ fn people_and_projects_carry_names_work_and_meetings() {
     let project = body(&records, RecordKind::Project, PROJECT_ID);
     assert_eq!(project["name"], "Onboarding");
     let stands = project["whereItStands"].as_str().unwrap();
-    assert!(stands.contains("Onboarding is on track."));
-    assert!(stands.contains("Three steps agreed."));
-    assert!(!stands.contains(REVIEW_NOTE_SECRET));
+    assert_eq!(stands, "- Three steps agreed.");
     assert!(
         project["meetingIds"]
             .as_array()
@@ -889,6 +887,26 @@ fn people_and_projects_carry_names_work_and_meetings() {
         PROJECT_ID,
     );
     assert!(restricted.get("recentWork").is_none());
+}
+
+#[test]
+fn legacy_project_summary_without_citations_keeps_its_prose_off_devices() {
+    let summary: ProjectSummary = serde_json::from_value(json!({
+        "projectID": "tracked:7A1D0C55-2B8F-4F3A-A6C4-5E6F7A8B9C01",
+        "overview": "Private overnight review",
+        "points": [],
+        "openQuestions": ["Private review question?"],
+        "meetingIDs": [],
+        "evidenceFingerprint": "legacy",
+        "generatedAt": "2026-12-10T12:00:00Z",
+        "engineName": "Fixture",
+        "location": "this computer"
+    }))
+    .unwrap();
+    assert_eq!(
+        builder::where_it_stands_for(&summary, sharing().data_classes),
+        None
+    );
 }
 
 #[test]
