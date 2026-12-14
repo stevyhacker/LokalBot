@@ -35,6 +35,21 @@ final class AgentWorkspaceTests: XCTestCase {
         XCTAssertFalse(request("").canApprove)
     }
 
+    func testFileApprovalRequiresAResolvableTarget() throws {
+        let dangling = root.appendingPathComponent("dangling")
+        try FileManager.default.createSymbolicLink(at: dangling, withDestinationURL: root.appendingPathComponent("missing"))
+        for tool in ["read", "write", "edit"] {
+            func request(_ path: String?) -> AgentApprovalRequest {
+                .init(id: "file", tool: tool, workspace: root.path, path: path, command: nil,
+                      content: nil, edits: [], summary: nil, isTruncated: false)
+            }
+            XCTAssertFalse(request(nil).canApprove)
+            XCTAssertFalse(request("").canApprove)
+            XCTAssertFalse(request(dangling.path).canApprove)
+            XCTAssertTrue(request(root.appendingPathComponent("new.txt").path).canApprove)
+        }
+    }
+
     func testToolArgumentsApprovalRequiresTheCompleteArguments() {
         func request(_ arguments: String, truncated: Bool = false) -> AgentApprovalRequest {
             .init(id: "tool", tool: "mcp__stub__touch", workspace: root.path, path: nil, command: nil,

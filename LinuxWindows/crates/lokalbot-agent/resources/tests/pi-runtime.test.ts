@@ -208,7 +208,7 @@ test("relative paths resolve against pi's session folder", async () => {
   });
 });
 
-test("a NUL byte or a path that isn't text always asks", async () => {
+test("invalid paths are blocked before confirmation", async () => {
   await withExtensionFixture(async ({ workspace, call, approvals }) => {
     await writeFile(join(workspace, "notes.txt"), "x");
     await call("read", { path: "notes.txt" });
@@ -216,19 +216,18 @@ test("a NUL byte or a path that isn't text always asks", async () => {
     for (const path of ["notes.txt\0", "\0notes.txt", "notes.txt\0/../../secret", 42, ["notes.txt"], {}, ""]) {
       for (const tool of ["read", "write", "edit"]) {
         approvals.length = 0;
-        await call(tool, { path, content: "x", oldText: "a", newText: "b" });
-        expect([tool, path, approvals.length]).toEqual([tool, path, 1]);
-        expect([tool, path, approvals[0].path]).toEqual([tool, path, undefined]);
+        const result = await call(tool, { path, content: "x", oldText: "a", newText: "b" });
+        expect(result?.block).toBe(true);
+        expect(approvals).toHaveLength(0);
       }
     }
   });
 });
 
-test("a file URL pi can't open asks instead of failing the check", async () => {
+test("a file URL pi can't open is blocked before confirmation", async () => {
   await withExtensionFixture(async ({ call, approvals }) => {
-    await call("read", { path: "file://evil.example/etc/hosts" });
-    expect(approvals).toHaveLength(1);
-    expect(approvals[0].path).toBeUndefined();
+    expect((await call("read", { path: "file://evil.example/etc/hosts" }))?.block).toBe(true);
+    expect(approvals).toHaveLength(0);
   });
 });
 
@@ -1003,17 +1002,11 @@ test.skipIf(windows)("dangling symlinks fail closed without falling back to requ
     ];
     for (const target of targets) {
       const before = approvals.length;
-      await call("read", { path: target }, workspace);
-      expect(approvals).toHaveLength(before + 1);
-      expect(approvals[before].path).toBeUndefined();
-
-      await call("write", { path: target, content: "x" }, workspace);
-      expect(approvals).toHaveLength(before + 2);
-      expect(approvals[before + 1].path).toBeUndefined();
-
-      await call("edit", { path: target, edits: [{ oldText: "a", newText: "b" }] }, workspace);
-      expect(approvals).toHaveLength(before + 3);
-      expect(approvals[before + 2].path).toBeUndefined();
+      expect((await call("read", { path: target }, workspace))?.block).toBe(true);
+      expect((await call("write", { path: target, content: "x" }, workspace))?.block).toBe(true);
+      const edit = await call("edit", { path: target, edits: [{ oldText: "a", newText: "b" }] }, workspace);
+      expect(edit?.block).toBe(true);
+      expect(approvals).toHaveLength(before);
     }
   });
 });

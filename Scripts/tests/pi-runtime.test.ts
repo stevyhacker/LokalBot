@@ -233,8 +233,8 @@ test("file URLs are checked as the file pi opens", async () => {
     expect(approvals.map(approval => approval.path)).toEqual([
       join(library, "transcript.txt"), join(library, "transcript.txt"),
     ]);
-    await call("read", { path: "file://remote.example/etc/hosts" });
-    expect(approvals).toHaveLength(3);
+    expect((await call("read", { path: "file://remote.example/etc/hosts" }))?.block).toBe(true);
+    expect(approvals).toHaveLength(2);
   });
 });
 
@@ -1115,17 +1115,11 @@ test("dangling symlinks fail closed without falling back to requestedPath", asyn
     ];
     for (const target of targets) {
       const before = approvals.length;
-      await call("read", { path: target }, workspace);
-      expect(approvals).toHaveLength(before + 1);
-      expect(approvals[before].path).toBeUndefined();
-
-      await call("write", { path: target, content: "x" }, workspace);
-      expect(approvals).toHaveLength(before + 2);
-      expect(approvals[before + 1].path).toBeUndefined();
-
-      await call("edit", { path: target, edits: [{ oldText: "a", newText: "b" }] }, workspace);
-      expect(approvals).toHaveLength(before + 3);
-      expect(approvals[before + 2].path).toBeUndefined();
+      expect((await call("read", { path: target }, workspace))?.block).toBe(true);
+      expect((await call("write", { path: target, content: "x" }, workspace))?.block).toBe(true);
+      const edit = await call("edit", { path: target, edits: [{ oldText: "a", newText: "b" }] }, workspace);
+      expect(edit?.block).toBe(true);
+      expect(approvals).toHaveLength(before);
     }
   });
 });

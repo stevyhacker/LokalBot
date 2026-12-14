@@ -147,10 +147,11 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
     const toolCwd = ctx.cwd || process.cwd();
     if (!requiresApproval(event.toolName, event.input, protectedRoots, toolCwd)) return undefined;
 
-    const approved = await ctx.ui.confirm(
-      "lokalbot_tool_approval",
-      JSON.stringify(approvalPayload(event.toolName, event.input, toolCwd, protectedRoots)),
-    );
+    const payload = approvalPayload(event.toolName, event.input, toolCwd, protectedRoots);
+    if (["read", "write", "edit"].includes(event.toolName) && !payload.path) {
+      return { block: true, reason: "The file location could not be verified. Nothing ran." };
+    }
+    const approved = await ctx.ui.confirm("lokalbot_tool_approval", JSON.stringify(payload));
     if (!approved) {
       return {
         block: true,

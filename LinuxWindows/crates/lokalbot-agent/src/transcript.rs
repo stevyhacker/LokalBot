@@ -38,6 +38,17 @@ pub fn is_shell_tool(tool: &str) -> bool {
 
 impl ApprovalRequest {
     pub fn can_approve(&self) -> bool {
+        if matches!(
+            self.tool.to_ascii_lowercase().as_str(),
+            "read" | "write" | "edit"
+        ) && self
+            .path
+            .as_deref()
+            .and_then(|path| crate::policy::canonical_path(std::path::Path::new(path)))
+            .is_none()
+        {
+            return false;
+        }
         if let Some(arguments) = &self.arguments {
             return !self.is_truncated
                 && arguments.encode_utf16().count() <= MAX_APPROVAL_TEXT_UTF16;
@@ -833,6 +844,20 @@ mod tests {
             &"i".repeat(TranscriptFolder::MAX_APPROVAL_ID_CHARACTERS + 1),
             "oversized id"
         )));
+    }
+
+    #[test]
+    fn file_approval_requires_a_resolvable_target() {
+        let root = tempfile::tempdir().unwrap();
+        for tool in ["read", "write", "edit"] {
+            let mut request = approval("file", "");
+            request.tool = tool.into();
+            assert!(!request.can_approve());
+            request.path = Some(String::new());
+            assert!(!request.can_approve());
+            request.path = Some(root.path().join("new.txt").to_string_lossy().into_owned());
+            assert!(request.can_approve());
+        }
     }
 
     #[test]
