@@ -230,6 +230,30 @@ final class ChatAgentTests: XCTestCase {
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: schema))
     }
 
+    func testPrefixGrowsAcrossToolRoundsAndIsScopedToOneAnswer() async throws {
+        let engine = ScriptedEngine([
+            #"{"tool": "search_meetings", "arguments": {"query": "redis""#,
+            #"{"call": {"tool": "search_meetings", "arguments": {"query": "redis"}}}"#,
+            "We picked Redis.", "We picked Redis.",
+        ])
+        let runner = FakeRunner(
+            specs: [ChatToolSpec(name: "search_meetings", summary: "search", arguments: [])],
+            overview: "", results: ["search_meetings": ChatToolResult(text: "Željka chose Redis.", summary: "1")])
+        var agent = ChatAgent(engine: engine, runner: runner)
+        agent.maxSteps = 1
+        for _ in 0..<2 {
+            _ = try await agent.respond(history: [], latest: "What did Željka pick?") { _ in }
+        }
+        let prefixes = try engine.prefixes.map { try XCTUnwrap($0) }
+        XCTAssertEqual(prefixes.map(\.userBytes), engine.prompts.map { $0.context.joined(separator: "\n\n").utf8.count })
+        XCTAssertEqual(prefixes.count, 4)
+        guard prefixes.count == 4 else { return }
+        XCTAssertEqual(prefixes[0], prefixes[1])
+        XCTAssertEqual(prefixes[1].id, prefixes[2].id)
+        XCTAssertGreaterThan(prefixes[2].userBytes, prefixes[1].userBytes)
+        XCTAssertNotEqual(prefixes[2].id, prefixes[3].id)
+    }
+
     func testMalformedToolAttemptRetriesWithConstrainedDecode() async throws {
         let engine = ScriptedEngine([
             #"{"tool": "search_meetings", "arguments": {"query": "redis""#,
@@ -999,12 +1023,24 @@ private final class StreamingAnswerEngine: TextEngine {
 
 private final class ScriptedEngine: TextEngine {
     private var outputs: [String]
+    private(set) var prefixes: [LocalPromptPrefix?] = []
     private(set) var prompts: [(system: String, prompt: String, context: [String])] = []
     private(set) var schemas: [[String: Any]?] = []
 
     init(_ outputs: [String]) { self.outputs = outputs }
 
     var displayName: String { "Scripted" }
+
+    func generate(system: String, prompt: String, context: [String], options: TextGenerationOptions) async throws -> String {
+        prefixes.append(options.localPrefix)
+        return try await generate(system: system, prompt: prompt, context: context)
+    }
+
+    func generate(system: String, prompt: String, context: [String],
+                  schema: [String: Any], options: TextGenerationOptions) async throws -> String {
+        prefixes.append(options.localPrefix)
+        return try await generate(system: system, prompt: prompt, context: context, schema: schema)
+    }
 
     func generate(system: String, prompt: String, context: [String]) async throws -> String {
         prompts.append((system, prompt, context))

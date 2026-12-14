@@ -24,6 +24,7 @@ use parking_lot::{Condvar, Mutex};
 const AUTO_CHECKPOINT_MIN_TOKENS: usize = 4;
 const AUTO_CHECKPOINT_MAX_TOKENS: usize = 4_096;
 const AUTO_CHECKPOINT_RING_LEN: usize = 2;
+const USER_PREFIX_BLOCK_TOKENS: usize = 32;
 
 struct SlotPromptCheckpoint {
     ring_slot: usize,
@@ -415,6 +416,27 @@ fn common_prefix_len(a: &[i32], b: &[i32]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
 }
 
+fn user_prefix_end<B: ModelBackend>(
+    backend: &mut B,
+    handle: ModelHandle,
+    request: &InferRequest,
+    rendered: &str,
+    tokens: &[i32],
+) -> Option<usize> {
+    let user = request.messages.last().filter(|m| m.role == "user")?;
+    let bytes = request.shared_prefix_bytes as usize;
+    if bytes == 0 || !user.content.is_char_boundary(bytes) {
+        return None;
+    }
+    let end = rendered.rfind(&user.content)? + bytes;
+    let prefix = backend
+        .tokenize(handle, &rendered[..end], true, true)
+        .ok()?;
+    let stable = common_prefix_len(&prefix, tokens).min(prefix.len().saturating_sub(1));
+    let end = stable - stable % USER_PREFIX_BLOCK_TOKENS;
+    (end > 0).then_some(end)
+}
+
 fn grammar_factory_locked<B: ModelBackend>(
     state: &mut EngineState<B>,
     handle: ModelHandle,
@@ -548,8 +570,24 @@ fn admit_job<B: ModelBackend>(
     let slot_key = (handle, slot_id);
     let kv_setup = (|| -> Result<(u32, Option<usize>)> {
         let mut cached_tokens = 0u32;
-        let mut hit_explicit_anchor = false;
+        let user_prefix = job.request.flags.user_prefix_bytes();
+        let user_end = if user_prefix
+            && !job.request.skip_kv_reuse
+            && job.request.shared_prefix_key.is_some()
+            && !state.backend.supports_partial_kv_rollback(handle)
+        {
+            user_prefix_end(
+                &mut state.backend,
+                handle,
+                &job.request,
+                &full_prompt,
+                &tokens[..prefill_end],
+            )
+        } else {
+            None
+        };
         if !job.request.skip_kv_reuse
+            && (!user_prefix || user_end.is_some())
             && let Some(prefix_key) = &job.request.shared_prefix_key
         {
             let key = AnchorKey {
@@ -557,26 +595,27 @@ fn admit_job<B: ModelBackend>(
                 prefix_key: format!("explicit:{prefix_key}"),
             };
             if let Some(anchor) = state.anchors.lookup(&key).cloned() {
-                let tokens_match = state.anchor_tokens.get(&anchor.id).is_none_or(|saved| {
-                    saved.len() <= prefill_end && tokens[..saved.len()] == saved[..]
+                let tokens_match = state.anchor_tokens.get(&anchor.id).is_some_and(|saved| {
+                    saved.len() == anchor.token_count as usize
+                        && saved.len() <= user_end.unwrap_or(prefill_end)
+                        && tokens.starts_with(saved)
                 });
                 if tokens_match {
-                    let restored = state
+                    state.slot_live_tokens.remove(&slot_key);
+                    if let Ok(restored) = state
                         .backend
-                        .restore_prefix_anchor(handle, slot_id, anchor.id)?;
-                    cached_tokens = restored.min(prefill_end as u32);
-                    if restored > cached_tokens {
+                        .restore_prefix_anchor(handle, slot_id, anchor.id)
+                        && restored == anchor.token_count
+                    {
+                        cached_tokens = restored;
                         state
-                            .backend
-                            .clear_slot_kv(handle, slot_id, cached_tokens)?;
+                            .slot_live_tokens
+                            .insert(slot_key, tokens[..restored as usize].to_vec());
                     }
-                    state
-                        .slot_live_tokens
-                        .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
-                    hit_explicit_anchor = true;
                 }
             }
         }
+        let hit_explicit_anchor = cached_tokens > 0;
         if !job.request.skip_kv_reuse && cached_tokens == 0 && prefill_end > 0 {
             let live_lcp = state
                 .slot_live_tokens
@@ -625,7 +664,10 @@ fn admit_job<B: ModelBackend>(
             state.backend.clear_slot_kv(handle, slot_id, 0)?;
             state.slot_live_tokens.entry(slot_key).or_default().clear();
         }
-        let prefix_anchor_end = if !hit_explicit_anchor
+        let prefix_anchor_end = if user_prefix {
+            user_end.filter(|&end| end > cached_tokens as usize)
+        } else if !hit_explicit_anchor
+            && !job.request.skip_kv_reuse
             && job.request.shared_prefix_key.is_some()
             && job.request.shared_prefix_bytes > 0
             && prefill_end > 0
@@ -824,29 +866,32 @@ fn run_prefill_step<B: ModelBackend>(
                 prefix_key: format!("explicit:{prefix_key}"),
             };
             let anchor_tokens = slot.pos.min(anchor_end as u32);
-            let (anchor_id, saved_bytes) = state.backend.save_prefix_anchor(
+            if let Ok((anchor_id, saved_bytes)) = state.backend.save_prefix_anchor(
                 slot.handle,
                 slot.slot_id,
                 anchor_tokens,
                 key.clone(),
-            )?;
-            let evicted =
+            ) {
                 state
-                    .anchors
-                    .insert_with_id(anchor_id, key, anchor_tokens, saved_bytes.max(1));
-            for evicted_id in evicted {
-                state.anchor_tokens.remove(&evicted_id);
-                let _ = state.backend.evict_prefix_anchor(evicted_id);
+                    .anchor_tokens
+                    .insert(anchor_id, slot.tokens[..anchor_tokens as usize].to_vec());
+                let evicted =
+                    state
+                        .anchors
+                        .insert_with_id(anchor_id, key, anchor_tokens, saved_bytes.max(1));
+                for evicted_id in evicted {
+                    state.anchor_tokens.remove(&evicted_id);
+                    let _ = state.backend.evict_prefix_anchor(evicted_id);
+                }
             }
-            state
-                .anchor_tokens
-                .insert(anchor_id, slot.tokens[..anchor_tokens as usize].to_vec());
         }
         *prefix_anchor_end = None;
     }
 
     if *cursor >= *prefill_end || processed == 0 {
         if *cursor >= *prefill_end
+            && !slot.request.flags.user_prefix_bytes()
+            && !slot.request.skip_kv_reuse
             && (AUTO_CHECKPOINT_MIN_TOKENS..=AUTO_CHECKPOINT_MAX_TOKENS).contains(prefill_end)
         {
             let mut state = state_lock.lock();

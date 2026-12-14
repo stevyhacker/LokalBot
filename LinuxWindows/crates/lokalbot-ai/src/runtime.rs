@@ -1745,6 +1745,7 @@ pub struct Lease {
     model_id: String,
     model_path: PathBuf,
     backend: LlamaBackend,
+    pub(crate) unified: bool,
     held_open: bool,
 }
 
@@ -2017,6 +2018,7 @@ impl ServerInner {
                         model_id: running.model_id.clone(),
                         model_path: running.model_path.clone(),
                         backend: running.backend,
+                        unified: running.unified,
                         held_open,
                     });
                 }
@@ -2057,6 +2059,7 @@ impl ServerInner {
                                 model_id: running.model_id.clone(),
                                 model_path: running.model_path.clone(),
                                 backend: running.backend,
+                                unified: running.unified,
                                 held_open,
                             };
                             state.phase = Phase::Running(Box::new(running));

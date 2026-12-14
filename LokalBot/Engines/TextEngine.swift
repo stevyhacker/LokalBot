@@ -47,21 +47,33 @@ struct ImageAttachment: Equatable, Sendable {
     }
 }
 
+struct LocalPromptPrefix: Equatable, Sendable {
+    let id: UUID
+    let userBytes: Int
+
+    init(id: UUID, blocks: [String]) {
+        self.id = id
+        userBytes = blocks.reduce(0) { $0 + $1.utf8.count } + max(0, blocks.count - 1) * 2
+    }
+}
+
 struct TextGenerationOptions: Equatable, Sendable {
     var maxTokens: Int?
     var reasoning: TaskReasoning
     var temperature: Double?
     var keepsTruncatedReply: Bool
     var images: [ImageAttachment]
+    var localPrefix: LocalPromptPrefix?
 
     init(maxTokens: Int? = nil, reasoning: TaskReasoning = .modelDefault,
          temperature: Double? = nil, keepsTruncatedReply: Bool = false,
-         images: [ImageAttachment] = []) {
+         images: [ImageAttachment] = [], localPrefix: LocalPromptPrefix? = nil) {
         self.maxTokens = maxTokens
         self.reasoning = reasoning
         self.temperature = temperature
         self.keepsTruncatedReply = keepsTruncatedReply
         self.images = images
+        self.localPrefix = localPrefix
     }
 }
 
@@ -610,6 +622,7 @@ struct OpenAICompatibleEngine: TextEngine {
     var reasoningSupport: ReasoningSupport?
     var displayNameOverride: String?
     var visionSupported: Bool?
+    var localServer: LlamaServer?
 
     var displayName: String { displayNameOverride ?? "OpenAI-compatible — \(model)" }
     var checkpointIdentity: String { "\(displayName)|\(baseURL.scheme ?? "")|\(baseURL.host ?? "")|\(baseURL.port ?? 0)|\(baseURL.path)|\(chatDialect)" }
@@ -732,7 +745,8 @@ struct OpenAICompatibleEngine: TextEngine {
         var request = try makeChatRequest(system: system, prompt: prompt, context: context,
                                           schema: schema, options: options,
                                           openRouterReasoning: openRouterReasoning,
-                                          reasoningFallback: reasoningFallback)
+                                          reasoningFallback: reasoningFallback,
+                                          unifiedRuntime: await localServer?.usesUnifiedRuntime == true)
         if let key = await resolvedAPIKey(), !key.isEmpty {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
@@ -785,7 +799,8 @@ struct OpenAICompatibleEngine: TextEngine {
         let initialReasoning = reasoningCompatibility(options: options)
         var request = try makeChatRequest(system: system, prompt: prompt, context: context,
                                           schema: nil, options: options,
-                                          openRouterReasoning: initialReasoning)
+                                          openRouterReasoning: initialReasoning,
+                                          unifiedRuntime: await localServer?.usesUnifiedRuntime == true)
         if let key = await resolvedAPIKey(), !key.isEmpty {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
@@ -940,7 +955,8 @@ struct OpenAICompatibleEngine: TextEngine {
                          schema: [String: Any]?,
                          options: TextGenerationOptions?,
                          openRouterReasoning: OpenRouterReasoningCompatibility? = nil,
-                         reasoningFallback: Bool = false) throws -> URLRequest {
+                         reasoningFallback: Bool = false,
+                         unifiedRuntime: Bool = false) throws -> URLRequest {
         let level = requestLevel(for: options)
         let openRouterReasoning = openRouterReasoning ?? reasoningCompatibility(options: options)
         if chatDialect == .openAI || chatDialect == .openRouter,
@@ -978,6 +994,11 @@ struct OpenAICompatibleEngine: TextEngine {
                 ["role": "user", "content": userContent],
             ],
         ]
+        if unifiedRuntime, chatDialect == .llamaServer, InferenceEndpointPolicy.isLoopback(baseURL),
+           images.isEmpty, let prefix = options?.localPrefix, prefix.userBytes > 0, prefix.userBytes <= user.utf8.count {
+            body["x_lokalbot_prefix_key"] = prefix.id.uuidString
+            body["x_lokalbot_user_prefix_bytes"] = prefix.userBytes
+        }
         if let schema {
             body["response_format"] = [
                 "type": "json_schema",

@@ -3,6 +3,33 @@ import XCTest
 @testable import LokalBot
 
 final class TextEngineTests: XCTestCase {
+    func testOnlyUnifiedLocalTextRequestsIncludeTheUTF8UserPrefix() throws {
+        let prefix = LocalPromptPrefix(id: UUID(), blocks: ["Željka", "東京"])
+        let loopback = "http://127.0.0.1:18781/v1"
+        func body(_ url: String, _ dialect: ChatCompletionDialect, unified: Bool,
+                  images: [ImageAttachment] = []) throws -> [String: Any] {
+            let engine = OpenAICompatibleEngine(baseURL: try XCTUnwrap(URL(string: url)),
+                                                model: "synthetic", chatDialect: dialect)
+            let request = try engine.makeChatRequest(
+                system: "Instructions", prompt: "東京\n\nContinue", context: ["Željka"], schema: nil,
+                options: .init(images: images, localPrefix: prefix), unifiedRuntime: unified)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+        let request = try body(loopback, .llamaServer, unified: true)
+        XCTAssertEqual(request["x_lokalbot_prefix_key"] as? String, prefix.id.uuidString)
+        XCTAssertEqual(request["x_lokalbot_user_prefix_bytes"] as? Int, "Željka\n\n東京".utf8.count)
+        XCTAssertNil(request["x_lokalbot_prefix_bytes"])
+        for other in try [
+            body(loopback, .llamaServer, unified: false),
+            body(loopback, .generic, unified: true),
+            body("https://inference.example/v1", .llamaServer, unified: true),
+            body(loopback, .llamaServer, unified: true, images: [.init(data: Data([1]))]),
+        ] {
+            XCTAssertNil(other["x_lokalbot_prefix_key"])
+            XCTAssertNil(other["x_lokalbot_user_prefix_bytes"])
+        }
+    }
+
     func testStructuredRequestBodyHasAStableKeyOrder() throws {
         let engine = OpenAICompatibleEngine(baseURL: URL(string: "http://127.0.0.1:18781/v1")!, model: "synthetic")
         let schema: [String: Any] = ["type": "object", "properties": [

@@ -21,7 +21,7 @@ use crate::ask::{
 };
 use crate::embeddings::semantic_meeting_hits;
 use crate::json::extract_json_object;
-use crate::think::{ChatRequest, EmbeddingClient, ThinkClient};
+use crate::think::{ChatRequest, EmbeddingClient, LocalPromptPrefix, ThinkClient};
 
 pub const MAX_STEPS: usize = 6;
 pub const MIN_TOOL_LOOP_CONTEXT: u32 = 16_384;
@@ -1643,17 +1643,25 @@ pub fn answer_with_tools(
     let mut evidence = crate::ask::attached_screen_sources(library, scope);
     let mut activity: Vec<ChatActivity> = Vec::new();
 
+    let prefix_id = Uuid::new_v4();
+    let turn_request = |transcript: &[String], instruction: &str| {
+        let prefix = transcript.join("\n\n");
+        let mut request = ChatRequest::new(
+            system.clone(),
+            format!("{prefix}\n\n{clock}\n\n{instruction}"),
+        );
+        request.local_prefix = Some(LocalPromptPrefix::new(prefix_id, &[], &prefix));
+        request
+    };
+
     let turn = |instruction: &str,
                 transcript: &[String],
                 evidence: &Sources,
                 on_event: &mut dyn FnMut(AskEvent)|
      -> Result<(String, bool)> {
-        let request = ChatRequest::new(
-            system.clone(),
-            format!("{}\n\n{clock}\n\n{instruction}", transcript.join("\n\n")),
-        )
-        .max_tokens(ANSWER_TOKENS)
-        .keep_truncated();
+        let request = turn_request(transcript, instruction)
+            .max_tokens(ANSWER_TOKENS)
+            .keep_truncated();
         let mut raw = String::new();
         let mut shown = String::new();
         let completion = think.stream_full(&request, Some(cancel), &mut |delta| {
@@ -1687,12 +1695,9 @@ pub fn answer_with_tools(
         }
         let mut action = parse(&output, &names);
         if matches!(action, Action::Answer(_)) && looks_like_tool_attempt(&output) {
-            let retry = ChatRequest::new(
-                system.clone(),
-                format!(
-                    "{}\n\n{clock}\n\nYour previous reply was not a valid tool call. Reply with exactly one JSON object of the form {{\"call\": {{\"tool\": \"…\", \"arguments\": {{ … }}}}}} for the tool you meant to call.",
-                    transcript.join("\n\n")
-                ),
+            let retry = turn_request(
+                &transcript,
+                "Your previous reply was not a valid tool call. Reply with exactly one JSON object of the form {\"call\": {\"tool\": \"…\", \"arguments\": { … }}} for the tool you meant to call.",
             )
             .json_schema(tool_call_schema(&specs))
             .max_tokens(512)

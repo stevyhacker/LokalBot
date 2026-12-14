@@ -23,6 +23,16 @@ Quantizing both K and V caches to `q8_0` requires flash attention enabled (`--fl
 
 Where: `LokalBot/Engines/LlamaServer.swift` (`MainLLMRuntimePolicy`), `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`Role::extra_args`, `MAIN_MAX_CONCURRENT_REQUESTS`), `LokalBotTests/Agent/AgentLLMEndpointTests.swift` (`testMainLLMRunsWithAutomaticReasoningAndA32KContext`).
 
+### Ask and meeting notes reuse the stable part of a local prompt
+
+Hybrid models can lose the whole prompt cache when a tool result or a notes continuation replaces the end of the previous request. When the built-in text server is running `lokalbot-inferd`, macOS, Windows and Linux send a random key and the UTF-8 byte count of the stable part of the user message. Ask keeps one key while answering a question and extends the prefix through each observation. Notes keeps one key per extraction part across pages and retries, with separate keys for repair phases. Each companion uses its desktop host's implementation. The prompt, remote requests, runtime default and sync protocol are unchanged.
+
+The daemon locates the user text in the model's rendered template and compares the tokenized prefix with the full prompt. A new suffix can change the token at the join, so the daemon excludes that last token and rounds down to a full 32-token block. Small edits within a block can then reuse the same snapshot. In a Mac Qwen3.5 4B replay, splitting exactly one token before the join changed the wording of two notes in one first draft. Block alignment preserved all four drafts and retries in that sample. Different batch sizes can still affect generation.
+
+The daemon restores a snapshot only for the same model and key when every saved token still matches. A longer matching history replaces the previous snapshot. Models that can truncate a live cache keep using that path. An unusable hint or a failed snapshot leaves ordinary prompt processing available.
+
+Snapshots stay in the daemon's byte-limited, least-recently-used cache until replacement, eviction or model unload. The key contains no meeting, conversation or device identifier and is never written to the notes recovery ledger.
+
 ### Large MoE models enable n-gram speculation and automatic MoE expert caching when memory is tight
 
 On Main, catalog large MoE models (`qwen4-35b-a3b`, `qwen3.6-35b-a3b`, and `inkling-2-mini`) pass `--spec-type ngram-mod`. In the 2026-12-09 L4 benchmark, `ngram-mod` raised `Qwen4-35B-A3B` median decode speed by 31.3% (28.94 to 38.00 tok/s) with identical quality (`Memory120` 118/120, `SparkX26` identical), and up to 4.25x on verbatim JSON quoting. Small hybrid Gated DeltaNet models (`Qwen3.5-4B`, `2B`, `0.8B`) deliberately skip `--spec-type ngram-mod`: on paraphrased `Private28` notes, `Qwen3.5-4B` only accepted 12.4% of drafted tokens (1,658/13,333), and recurrent GDN state rollbacks negated the speedup.

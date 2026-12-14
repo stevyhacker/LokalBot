@@ -216,6 +216,7 @@ actor LlamaServer {
     private let sessionAuthenticationToken: String
     private var launchAuthenticationTokenURL: URL?
     private var loadedUnifiedMode: Bool?
+    var usesUnifiedRuntime: Bool { loadedUnifiedMode == true }
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
     private let startup = AsyncSingleFlight()

@@ -636,12 +636,20 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
         .get("x_lokalbot_prefix_key")
         .and_then(Value::as_str)
         .map(String::from);
-    let shared_prefix_bytes = payload
-        .get("x_lokalbot_prefix_bytes")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        .min(u64::from(u32::MAX)) as u32;
     let mut flags = InferFlags::STREAM_THINKING;
+    let shared_prefix_bytes = if let Some(bytes) = payload.get("x_lokalbot_user_prefix_bytes") {
+        flags |= InferFlags::USER_PREFIX_BYTES;
+        bytes
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+    } else {
+        payload
+            .get("x_lokalbot_prefix_bytes")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(u64::from(u32::MAX)) as u32
+    };
     if payload
         .get("x_lokalbot_speculative")
         .and_then(Value::as_bool)
@@ -666,6 +674,7 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
         thinking_mode,
         sampling,
         flags: InferFlags(flags),
+        skip_kv_reuse: payload.get("cache_prompt").and_then(Value::as_bool) == Some(false),
         ..Default::default()
     }
 }

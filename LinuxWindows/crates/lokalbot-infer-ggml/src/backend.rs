@@ -798,9 +798,8 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
             ));
         }
         let token_count = stored.token_count;
-        let state_bytes = stored.state_bytes.clone();
         self.executor
-            .restore_slot_state(handle, slot, &state_bytes)?;
+            .restore_slot_state(handle, slot, &stored.state_bytes)?;
         self.slot_positions.insert((handle, slot), token_count);
         Ok(token_count)
     }

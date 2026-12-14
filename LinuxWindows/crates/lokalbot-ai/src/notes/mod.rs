@@ -21,7 +21,7 @@ use lokalbot_core::model::{ActionItem, Meeting, MeetingOutcomes, Transcript};
 use lokalbot_core::settings::{NoteTemplate, Settings};
 
 use crate::error::AiError;
-use crate::think::{ChatRequest, TaskReasoning, ThinkClient};
+use crate::think::{ChatRequest, LocalPromptPrefix, TaskReasoning, ThinkClient};
 use crate::{json as model_json, language, prompts, sanitize};
 
 use std::time::Instant;
@@ -957,6 +957,7 @@ fn request(
         context_tokens,
         truncation_retry,
         reasoning,
+        None,
     )
 }
 
@@ -974,6 +975,7 @@ fn request_with_budget(
     context_tokens: u32,
     truncation_retry: bool,
     reasoning: TaskReasoning,
+    local_prefix: Option<LocalPromptPrefix>,
 ) -> Result<(String, bool)> {
     let joined = std::iter::once(system.to_string())
         .chain(context.iter().cloned())
@@ -989,6 +991,7 @@ fn request_with_budget(
         .max_tokens(tokens)
         .temperature(0.0)
         .json_schema(schema.clone());
+    request.local_prefix = local_prefix;
     if truncation_retry || reasoning == TaskReasoning::Off {
         request = request.reasoning(TaskReasoning::Off);
     }
@@ -1127,6 +1130,7 @@ fn request_with_budget(
             context_tokens,
             true,
             TaskReasoning::Off,
+            local_prefix,
         ) {
             Ok((text, true))
                 if record_count(&completion.text) >= record_count(&text)
@@ -1591,6 +1595,7 @@ fn extract_part(
         &evidence::sections(job.template),
     );
     let rows = job.evidence.prompt(job.units);
+    let prefix = LocalPromptPrefix::new(uuid::Uuid::new_v4(), job.context, &rows);
     let word_count: usize = job
         .units
         .iter()
@@ -1645,6 +1650,7 @@ fn extract_part(
             job.context_tokens,
             false,
             TaskReasoning::ModelDefault,
+            Some(prefix),
         )?;
         drop(held);
         let mut validated = job.evidence.validate(
@@ -1761,6 +1767,7 @@ fn repair_part(
     ];
     let repair_system = prompts::meeting_notes_repair_system(job.language.as_deref());
     for phase in 0..2 {
+        let prefix_id = uuid::Uuid::new_v4();
         let mut answered_ownership: HashSet<String> = HashSet::new();
         let mut repaired_ownership = false;
         let mut previous_tokens = 0u32;
@@ -1793,6 +1800,7 @@ fn repair_part(
             let ownership_repair = repairable.first().is_some_and(|r| r.action_id.is_some());
             let mut prompt =
                 repair_prompt(job, &repairable, &repair_units, note_limit, action_limit);
+            let prefix = LocalPromptPrefix::new(prefix_id, &[], &prompt);
             if attempt > 0 && !ownership_repair {
                 let ledger: Vec<Record> = recovery
                     .records
@@ -1834,6 +1842,7 @@ fn repair_part(
                 job.context_tokens,
                 false,
                 TaskReasoning::Off,
+                Some(prefix),
             )?;
             drop(held);
             let fixed =

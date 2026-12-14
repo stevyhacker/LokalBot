@@ -1865,6 +1865,9 @@ impl GgmlExecutor for LibLlamaExecutor {
             let mut buf = vec![0u8; size];
             let written =
                 (self.library.fn_state_seq_get_data)(live.ctx, buf.as_mut_ptr(), buf.len(), seq_id);
+            if written == 0 || written > size {
+                return Err(anyhow!("llama_state_seq_get_data failed for slot {seq_id}"));
+            }
             buf.truncate(written);
             Ok(buf)
         }
@@ -1884,7 +1887,7 @@ impl GgmlExecutor for LibLlamaExecutor {
         unsafe {
             let read =
                 (self.library.fn_state_seq_set_data)(live.ctx, state.as_ptr(), state.len(), seq_id);
-            if read == 0 && !state.is_empty() {
+            if read == 0 || read != state.len() {
                 return Err(anyhow!("llama_state_seq_set_data failed for slot {seq_id}"));
             }
         }

@@ -612,6 +612,77 @@ mod tests {
     }
 
     #[test]
+    fn chat_restores_and_advances_only_matching_user_prefixes_on_hybrid_models() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut executor = InMemoryGgmlExecutor::default();
+        executor.reject_partial_truncate = true;
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), executor);
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        let mut daemon = RunningDaemon::start(
+            DaemonConfig {
+                socket_path: dir.path().join("infer.sock"),
+                marker_path: dir.path().join("marker.json"),
+                http_port: Some(0),
+                owner_pid: std::process::id(),
+                authentication_token: None,
+            },
+            engine.shutdown_flag(),
+            Arc::clone(&engine),
+        )
+        .unwrap();
+        let request = |key: &str, rows: &str, suffix: &str, bytes: usize, reuse: bool| {
+            let body = serde_json::json!({
+                "model": "qwen3.5",
+                "messages": [
+                    {"role":"system","content":"Use only the supplied evidence"},
+                    {"role":"user","content":format!("{rows}\n\n{suffix}")}
+                ],
+                "max_tokens": 4,
+                "x_lokalbot_prefix_key": key,
+                "x_lokalbot_user_prefix_bytes": bytes,
+                "cache_prompt": reuse
+            })
+            .to_string();
+            let mut stream =
+                TcpStream::connect(("127.0.0.1", daemon.http_port().unwrap())).unwrap();
+            write!(stream, "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{body}", daemon.token(), body.len()).unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            let json: serde_json::Value =
+                serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+            json["usage"]["prompt_tokens_details"]["cached_tokens"]
+                .as_u64()
+                .unwrap()
+        };
+        let submit =
+            |key: &str, rows: &str, suffix: &str| request(key, rows, suffix, rows.len(), true);
+        let rows = "Željka will deliver the release notes on Friday. ".repeat(48);
+        let extended = format!("{rows}Observation: {}", "checks passed ".repeat(64));
+        assert_eq!(submit("ask", &rows, "Choose the next tool"), 0);
+        let reused = submit("ask", &extended, "Continue");
+        assert_eq!(reused, 384);
+        assert_eq!(submit("ask", &extended, "Give the final answer"), 512);
+        assert_eq!(request("ask", &extended, "Bad cut", 1, true), 0);
+        assert_eq!(request("ask", &extended, "Too long", usize::MAX, true), 0);
+        assert_eq!(
+            request("ask", &extended, "Opt out", extended.len(), false),
+            0
+        );
+        assert_eq!(submit("ask", &extended, "Try again"), 512);
+        assert_eq!(
+            request("ask", &extended, "Shorter boundary", rows.len(), true),
+            0
+        );
+        assert_eq!(submit("ask", &extended, "Grow again"), reused);
+        assert_eq!(submit("notes", &extended, "Extract actions"), 0);
+        assert_eq!(submit("notes", &format!("Edited {extended}"), "Retry"), 0);
+        assert_eq!(engine.with_backend_ref(|backend| backend.anchor_count()), 2);
+        daemon.stop();
+    }
+
+    #[test]
     fn unkeyed_autocomplete_reuses_slot_kv_and_hybrid_checkpoints() {
         use lokalbot_infer_ipc::IpcHandler as _;
         use lokalbot_infer_proto::{

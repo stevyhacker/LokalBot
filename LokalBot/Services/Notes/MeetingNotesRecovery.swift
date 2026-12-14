@@ -60,6 +60,8 @@ extension MeetingNotesGenerator {
 
         var extractionRecoveryRetryUsed = false
         var extractionRecoveryRetryPending = false
+        let evidenceRows = prompt(units: job.units, roster: job.evidence.roster)
+        let prefix = LocalPromptPrefix(id: UUID(), blocks: job.context + [evidenceRows])
         for _ in 0..<3 where !recovery.scanComplete {
             try Task.checkCancellation()
             let grant = try await job.budget.holdAllowance(
@@ -67,7 +69,6 @@ extension MeetingNotesGenerator {
             let allowance = grant.tokens
             let continuing = !recovery.records.isEmpty
             let stage = continuing ? "continue-\(job.number)-\(recovery.nextPage)" : "extract-\(job.number)"
-            let evidenceRows = prompt(units: job.units, roster: job.evidence.roster)
             var retryInstruction = ""
             if extractionRecoveryRetryPending {
                 retryInstruction = "\nThe previous extraction did not pass all source-link checks. Re-read only these supplied evidence rows. "
@@ -90,7 +91,8 @@ extension MeetingNotesGenerator {
                     try await request(engine: job.engine, system: system, prompt: fitted.prompt, context: job.context,
                         schema: MeetingNotesEvidence.schema(units: job.units, speakers: Array(job.evidence.speakers.keys),
                             template: job.template, maximumNotes: maximumNotes, maximumActions: maximumActions),
-                        tokens: fitted.tokens, stage: stage, contextTokens: job.contextTokens, budget: job.budget)
+                        tokens: fitted.tokens, stage: stage, contextTokens: job.contextTokens, budget: job.budget,
+                        localPrefix: prefix)
                 }
                 await job.budget.releaseAllowance(grant)
             } catch {
@@ -177,6 +179,7 @@ extension MeetingNotesGenerator {
 
         let ownershipReasons: Set<String> = ["missing_ownership_evidence", "ambiguous_ownership_evidence", "ownership_quote_not_found"]
         for phase in 0..<2 {
+            let prefixID = UUID()
             var answeredOwnership = Set<String>()
             var repairedOwnership = false
             var previousRepairTokens = 0
@@ -195,10 +198,10 @@ extension MeetingNotesGenerator {
                     await job.budget.releaseAllowance(grant)
                     break
                 }
-                let userPrompt = try repairPrompt(repairable, units: repairUnits, roster: job.evidence.roster,
+                let base = try repairPrompt(repairable, units: repairUnits, roster: job.evidence.roster,
                     noteLimit: noteLimit, actionLimit: actionLimit)
-                    + (attempt == 0 || repairable.first?.actionID != nil ? ""
-                        : try continuation(recovery.records.filter { record in repairUnits.contains { $0.source == record.source } }))
+                let userPrompt = try base + (attempt == 0 || repairable.first?.actionID != nil ? ""
+                    : continuation(recovery.records.filter { record in repairUnits.contains { $0.source == record.source } }))
                 let system = PromptTemplates.meetingNotesRepairSystem(language: job.language)
                 let repairTokens: Int
                 let raw: (content: String, truncated: Bool)
@@ -215,7 +218,7 @@ extension MeetingNotesGenerator {
                                 template: job.template, maximumNotes: noteLimit, maximumActions: actionLimit,
                                 actionTexts: repairable.allSatisfy { $0.actionID != nil } ? repairable.compactMap(\.text) : nil),
                             tokens: repairTokens, stage: stage, contextTokens: job.contextTokens, budget: job.budget,
-                            reasoning: .off)
+                            reasoning: .off, localPrefix: LocalPromptPrefix(id: prefixID, blocks: [base]))
                     }
                     await job.budget.releaseAllowance(grant)
                 } catch {
