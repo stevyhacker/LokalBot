@@ -515,6 +515,21 @@ actor LlamaServer {
         await cotyping.stop()
     }
 
+    static func stopServersUsing(paths: Set<String>) async {
+        guard !paths.isEmpty else { return }
+        await shared.stopIfLoaded(paths: paths)
+        await embedder.stopIfLoaded(paths: paths)
+        await cotyping.stopIfLoaded(paths: paths)
+    }
+
+    func stopIfLoaded(paths: Set<String>) async {
+        let loaded = [loadedModelPath, loadedProjectorPath].compactMap { $0 }
+        guard loaded.contains(where: { path in
+            paths.contains(path) || paths.contains(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }) else { return }
+        await stop()
+    }
+
     func stop() async {
         let old = process
         let generation = residencyGeneration

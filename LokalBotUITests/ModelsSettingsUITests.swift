@@ -295,14 +295,96 @@ final class ModelsSettingsUITests: XCTestCase {
         }
     }
 
+    func testDeletingDownloadedModelFromModelPickerSheet() throws {
+        let modelsDir = fixture.root.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+        let keepFile = modelsDir.appendingPathComponent("Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        let removableFiles = [
+            "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+            "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+            "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+            "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        ].map { modelsDir.appendingPathComponent($0) }
+        try Data("GGUFxxxx".utf8).write(to: keepFile)
+        for file in removableFiles {
+            try Data("GGUFxxxx".utf8).write(to: file)
+        }
+
+        try launch(
+            approved: true,
+            summarizerBackend: "Built-in (no setup)",
+            builtInModelID: "qwen3.5-4b-lokalbot-v4")
+        let change = app.buttons["models.stack.change.think"]
+        XCTAssertTrue(change.waitForExistence(timeout: 8))
+        let downloadedRow = app.buttons["models.more.downloaded"]
+        XCTAssertTrue(downloadedRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(UITestHarness.waitUntil(timeout: 5) {
+            downloadedRow.staticTexts["2"].exists || downloadedRow.label.contains("2")
+        })
+        capture("models-delete-01-overview")
+
+        change.click()
+        let catalog = app.descendants(matching: .any)["models.picker.catalog"]
+        XCTAssertTrue(catalog.waitForExistence(timeout: 5))
+        capture("models-delete-02-picker-all")
+
+        let downloadedOnly = app.checkBoxes["Downloaded only"]
+        XCTAssertTrue(downloadedOnly.waitForExistence(timeout: 5))
+        downloadedOnly.click()
+        let qwen4Row = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@",
+                        "Qwen4 35B-A3B", "Qwen4 35B-A3B")).firstMatch
+        XCTAssertTrue(qwen4Row.waitForExistence(timeout: 5))
+        capture("models-delete-03-downloaded-only")
+
+        qwen4Row.click()
+        let removeButton = app.buttons["models.picker.removeDownload"]
+        XCTAssertTrue(removeButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(removeButton.isEnabled)
+        capture("models-delete-04-selected-qwen4")
+
+        removeButton.click()
+        XCTAssertTrue(UITestHarness.staticText(containing: "Remove downloaded model?", in: app)
+            .waitForExistence(timeout: 5))
+        capture("models-delete-05-confirm-alert")
+
+        let confirm = app.buttons.matching(
+            NSPredicate(format: "label == %@ AND identifier != %@",
+                        "Remove download", "models.picker.removeDownload")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+
+        XCTAssertTrue(UITestHarness.waitUntil(timeout: 8) {
+            removableFiles.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) }
+        }, "All model shards and unshared vision projector must be removed from disk")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keepFile.path))
+        XCTAssertTrue(UITestHarness.waitUntil(timeout: 5) { !qwen4Row.exists })
+        capture("models-delete-06-after-delete")
+
+        downloadedOnly.click()
+        XCTAssertTrue(qwen4Row.waitForExistence(timeout: 5))
+        capture("models-delete-07-not-downloaded")
+
+        app.buttons["models.picker.cancel"].click()
+        XCTAssertTrue(UITestHarness.waitUntil(timeout: 5) {
+            downloadedRow.staticTexts["1"].exists || downloadedRow.label.contains("1")
+        })
+        capture("models-delete-08-overview-after")
+    }
+
     private func launch(approved: Bool, size: String = "1180x740", appearance: String = "light", funASRDirectory: String? = nil,
-                        transcriptionModel: String? = nil, transcriptionLanguage: String = "auto") throws {
+                        transcriptionModel: String? = nil, transcriptionLanguage: String = "auto",
+                        summarizerBackend: String = "OpenAI-compatible server",
+                        builtInModelID: String? = nil) throws {
         let origins = approved ? "[\"https://openrouter.ai\"]" : "[]"
         let localModel = try funASRDirectory.map {
             "\"transcriptionModel\": \"fun-asr-nano-2512\", \"funASRNanoModelDirectory\": \(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)),"
         } ?? ""
         let transcription = try transcriptionModel.map {
             "\"transcriptionModel\": \(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)),"
+        } ?? ""
+        let builtIn = try builtInModelID.map {
+            "\"builtInModelID\": \(String(decoding: try JSONEncoder().encode($0), as: UTF8.self)),"
         } ?? ""
         let result = try UITestHarness.launch(
             storageRoot: fixture.root,
@@ -311,11 +393,12 @@ final class ModelsSettingsUITests: XCTestCase {
             {
               \(localModel)
               \(transcription)
+              \(builtIn)
               "transcriptionLanguage": "\(transcriptionLanguage)",
               "menuBarOnly": false, "trackingEnabled": false,
               "screenshotsEnabled": false, "calendarDetectionEnabled": false,
               "semanticSearchEnabled": false, "cotypingEnabled": false,
-              "summarizerBackend": "OpenAI-compatible server",
+              "summarizerBackend": "\(summarizerBackend)",
               "openAIBaseURL": "https://openrouter.ai/api/v1",
               "openAIModel": "example/test-model",
               "approvedRemoteInferenceOrigins": \(origins)

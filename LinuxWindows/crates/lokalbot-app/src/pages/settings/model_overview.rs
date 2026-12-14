@@ -15,9 +15,7 @@ use lokalbot_core::Settings;
 use lokalbot_core::settings::{GenerationBudget, SummarizerBackend};
 use lokalbot_engine::{ModelCheckStatus, ModelRole};
 
-use super::models::{
-    self, ModelsPage, Preset, RUNTIME_ID, model_bytes, model_name, models_in_use, size_label,
-};
+use super::models::{self, ModelsPage, Preset, RUNTIME_ID, model_bytes, model_name, size_label};
 use super::status::{self, ModelInfo, ModelState, Role};
 use super::{Section, SettingsPage};
 use crate::state::{AppEvent, DownloadProgress};
@@ -1263,12 +1261,13 @@ impl SettingsPage {
 
     pub(super) fn downloaded_models_page(&mut self, cx: &mut Context<Self>) -> Vec<Section> {
         let lb = cx.lb().clone();
-        let (settings, status, downloads) = {
+        let (settings, status, downloads, paths) = {
             let data = self.data.read(cx);
             (
                 data.settings.clone(),
                 data.models.clone(),
                 data.downloads.clone(),
+                data.library.paths().clone(),
             )
         };
         let page = cx.entity();
@@ -1284,7 +1283,6 @@ impl SettingsPage {
             },
             cx,
         ));
-        let in_use = models_in_use(&settings);
         let mut ids: Vec<String> = status
             .installed
             .iter()
@@ -1293,6 +1291,13 @@ impl SettingsPage {
             })
             .cloned()
             .collect();
+        for entry in lokalbot_ai::catalog::all_entries() {
+            if !ids.iter().any(|id| id == entry.id)
+                && lokalbot_ai::catalog::has_any_local_files(&paths, entry)
+            {
+                ids.push(entry.id.to_string());
+            }
+        }
         for id in downloads.keys() {
             if !ids.contains(id)
                 && id.as_str() != RUNTIME_ID
@@ -1336,11 +1341,17 @@ impl SettingsPage {
         }
         for id in &ids {
             let progress = downloads.get(id);
-            let used = in_use.contains(id);
+            let uses = models::model_uses(&settings, id);
+            let usage_label = if uses.is_empty() {
+                lokalbot_i18n::tr("Not used by your current settings").to_string()
+            } else {
+                uses.join(", ")
+            };
             let detail = format!(
-                "{} · {}",
+                "{} · {} · {}",
                 models::model_purpose(id),
-                size_label(model_bytes(id, &settings))
+                size_label(model_bytes(id, &settings)),
+                usage_label
             );
             let data = self.data.clone();
             let target = id.clone();
@@ -1381,7 +1392,7 @@ impl SettingsPage {
                     .outline()
                     .small()
                     .label(lokalbot_i18n::tr("Remove…"))
-                    .disabled(used || self.models.setup.is_switching())
+                    .disabled(self.models.setup.is_switching())
                     .on_click(move |_, window, cx| {
                         models::confirm_remove(data.clone(), target.clone(), window, cx)
                     })
@@ -1411,12 +1422,6 @@ impl SettingsPage {
                                         .child(model_name(id)),
                                 )
                                 .child(settings_row::help(detail, cx))
-                                .when(!used && progress.is_none(), |this| {
-                                    this.child(settings_row::help(
-                                        lokalbot_i18n::tr("Not used by your current settings"),
-                                        cx,
-                                    ))
-                                })
                                 .when_some(error, |this, error| {
                                     this.child(
                                         div()

@@ -84,6 +84,9 @@ pub fn models_in_use(settings: &Settings) -> Vec<String> {
     if built_in {
         ids.push(settings.built_in_model_id.clone());
     }
+    if !settings.dictation_composition_built_in_model_id.is_empty() {
+        ids.push(settings.dictation_composition_built_in_model_id.clone());
+    }
     if settings.semantic_search_enabled {
         ids.push(lokalbot_ai::catalog::EMBEDDING_MODEL_ID.to_string());
     }
@@ -92,7 +95,11 @@ pub fn models_in_use(settings: &Settings) -> Vec<String> {
     if autocomplete_on_device {
         ids.push(settings.cotyping_built_in_model_id.clone());
     }
-    if built_in || settings.semantic_search_enabled || autocomplete_on_device {
+    if built_in
+        || !settings.dictation_composition_built_in_model_id.is_empty()
+        || settings.semantic_search_enabled
+        || autocomplete_on_device
+    {
         ids.push(RUNTIME_ID.to_string());
     }
     if settings.screen_context_capture_mode != lokalbot_core::ScreenContextMode::ActivityOnly {
@@ -102,6 +109,46 @@ pub fn models_in_use(settings: &Settings) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     ids.retain(|id| seen.insert(id.clone()));
     ids
+}
+
+pub fn model_uses(settings: &Settings, id: &str) -> Vec<&'static str> {
+    let mut uses = Vec::new();
+    let transcribe_uses = (!lokalbot_speech::models::is_remote(&settings.transcription_model)
+        && settings.transcription_model == id)
+        || lokalbot_speech::models::supporting_ids(settings.multi_speaker_diarization)
+            .iter()
+            .any(|supporting| supporting == id);
+    if transcribe_uses {
+        uses.push(lokalbot_i18n::tr("Transcribe"));
+    }
+    if settings.summarizer_backend == SummarizerBackend::BuiltIn && settings.built_in_model_id == id
+    {
+        uses.push(lokalbot_i18n::tr("Think"));
+    }
+    if settings.cotyping_enabled
+        && settings.cotyping_backend == lokalbot_core::settings::CotypingBackend::OnDevice
+        && settings.cotyping_built_in_model_id == id
+    {
+        uses.push(lokalbot_i18n::tr("Autocomplete"));
+    }
+    let dictation_uses = if settings.dictation_composition_built_in_model_id.is_empty() {
+        settings.summarizer_backend == SummarizerBackend::BuiltIn
+            && settings.built_in_model_id == id
+    } else {
+        settings.dictation_composition_built_in_model_id == id
+    };
+    if dictation_uses {
+        uses.push(lokalbot_i18n::tr("Dictation composition"));
+    }
+    if settings.semantic_search_enabled && id == lokalbot_ai::catalog::EMBEDDING_MODEL_ID {
+        uses.push(lokalbot_i18n::tr("Search by meaning"));
+    }
+    if settings.screen_context_capture_mode != lokalbot_core::ScreenContextMode::ActivityOnly
+        && (id == lokalbot_ai::ocr::OCR_MODEL_ID || id == lokalbot_ai::ocr::OCR_LANGUAGES_ID)
+    {
+        uses.push(lokalbot_i18n::tr("Reads screen text"));
+    }
+    uses
 }
 
 pub fn autocomplete_needs(settings: &Settings) -> Vec<String> {
@@ -627,12 +674,28 @@ impl SettingsPage {
                     "Language & vocabulary…",
                     ChangeLink::Page(ModelsPage::TranscriptionOptions),
                 ),
+                (
+                    "Downloaded models",
+                    ChangeLink::Page(ModelsPage::Downloaded),
+                ),
             ],
-            Role::Think => &[("Browse Hugging Face…", ChangeLink::Page(ModelsPage::Browse))],
-            Role::Autocomplete => &[(
-                "Where autocomplete runs…",
-                ChangeLink::Reveal("settings.cotypingBackend"),
-            )],
+            Role::Think => &[
+                ("Browse Hugging Face…", ChangeLink::Page(ModelsPage::Browse)),
+                (
+                    "Downloaded models",
+                    ChangeLink::Page(ModelsPage::Downloaded),
+                ),
+            ],
+            Role::Autocomplete => &[
+                (
+                    "Where autocomplete runs…",
+                    ChangeLink::Reveal("settings.cotypingBackend"),
+                ),
+                (
+                    "Downloaded models",
+                    ChangeLink::Page(ModelsPage::Downloaded),
+                ),
+            ],
         };
         let server_checked = match role {
             Role::Transcribe => lokalbot_speech::models::is_remote(&settings.transcription_model),
@@ -1453,25 +1516,40 @@ pub(super) fn confirm_preset(
     });
 }
 
+pub(super) fn removal_description(settings: &Settings, id: &str) -> String {
+    let name = model_name(id);
+    let uses = model_uses(settings, id);
+    if uses.is_empty() {
+        let size = size_label(model_bytes(id, settings));
+        lokalbot_i18n::format(
+            "This deletes {name} ({size}) from this PC. Your current settings don't use it, and you can download it again later.",
+            &[("name", name), ("size", size)],
+        )
+    } else {
+        let usage = format!("{} will need this model downloaded again.", uses.join(", "));
+        lokalbot_i18n::format(
+            "Remove the downloaded files for {0}? {1} Your recordings and transcripts are kept.",
+            &[("0", name), ("1", usage)],
+        )
+    }
+}
+
 pub(super) fn confirm_remove(data: Entity<AppData>, id: String, window: &mut Window, cx: &mut App) {
-    let name = model_name(&id);
-    let size = size_label(model_bytes(&id, &data.read(cx).settings));
+    let description = removal_description(&data.read(cx).settings, &id);
     window.open_alert_dialog(cx, move |alert, _, _| {
         let data = data.clone();
         let id = id.clone();
         alert
-            .title(lokalbot_i18n::format("Remove {name}?", &[("name", name.to_string())]))
-            .description(lokalbot_i18n::format("This deletes {name} ({size}) from this PC. Your current settings don't use it, and you can download it again later.", &[("name", name.to_string()), ("size", size.to_string())]))
+            .title(lokalbot_i18n::tr("Remove downloaded model?"))
+            .description(description.clone())
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Remove"))
+            .ok_text(lokalbot_i18n::tr("Remove download"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
                 let id = id.clone();
                 data.update(cx, |data, cx| {
-                    if !models_in_use(&data.settings).contains(&id) {
-                        data.request(AppEvent::DeleteModel(id), cx);
-                    }
+                    data.request(AppEvent::DeleteModel(id), cx);
                 });
                 true
             })
@@ -1690,5 +1768,44 @@ mod tests {
             default_model_upgrade_download_bytes(&offer, &settings, &with_runtime),
             0
         );
+    }
+
+    #[test]
+    fn model_uses_and_removal_description_cover_assigned_and_unused_models() {
+        let settings = Settings {
+            summarizer_backend: SummarizerBackend::BuiltIn,
+            built_in_model_id: lokalbot_ai::catalog::DEFAULT_THINK_ID.into(),
+            dictation_composition_built_in_model_id: String::new(),
+            cotyping_enabled: true,
+            cotyping_backend: lokalbot_core::settings::CotypingBackend::OnDevice,
+            cotyping_built_in_model_id: lokalbot_ai::catalog::QUALITY_AUTOCOMPLETE_ID.into(),
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            model_uses(&settings, lokalbot_ai::catalog::DEFAULT_THINK_ID),
+            vec!["Think", "Dictation composition"]
+        );
+        assert_eq!(
+            model_uses(&settings, lokalbot_ai::catalog::QUALITY_AUTOCOMPLETE_ID),
+            vec!["Autocomplete"]
+        );
+        assert!(
+            model_uses(
+                &settings,
+                lokalbot_ai::catalog::RECOMMENDED_SUMMARIZATION_ID
+            )
+            .is_empty()
+        );
+
+        let active_msg = removal_description(&settings, lokalbot_ai::catalog::DEFAULT_THINK_ID);
+        assert!(active_msg.contains("Think, Dictation composition"));
+        assert!(active_msg.contains("will need this model downloaded again."));
+
+        let unused_msg = removal_description(
+            &settings,
+            lokalbot_ai::catalog::RECOMMENDED_SUMMARIZATION_ID,
+        );
+        assert!(unused_msg.contains("Your current settings don't use it"));
     }
 }

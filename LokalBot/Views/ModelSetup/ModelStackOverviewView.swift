@@ -304,7 +304,7 @@ struct ModelStackOverviewView: View {
     private func countModelFiles() -> Int {
         let files = (ModelCatalog.entries + app.settings.customBuiltInModels)
             .reduce(into: Set<String>()) { files, entry in
-                if ModelCatalog.localURL(for: entry, storage: app.storage) != nil { files.insert(entry.fileName) }
+                if ModelCatalog.hasAnyLocalFiles(for: entry, storage: app.storage) { files.insert(entry.fileName) }
             }
         let speechModels = roles.downloadedTranscriptionModelIDs.filter {
             guard let choice = TranscriptionModelChoice(rawValue: $0) else { return false }

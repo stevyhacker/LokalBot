@@ -356,6 +356,8 @@ impl Models {
     }
 
     pub fn delete(&self, id: &str) {
+        self.cancel(id);
+        self.shared.runtime.stop_model(id);
         let paths = self.shared.library.paths().clone();
         let result = match Self::resolve(id) {
             Some(ModelRef::Gguf(entry)) => {

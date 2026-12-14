@@ -43,6 +43,7 @@ struct ModelPickerSheet: View {
     @State private var showingImport = false
     @State private var showingGranite = false
     @State private var showingTranscriptionOptions = false
+    @State private var removal: ModelDownloadRemoval?
 
     init(app: AppState, role: ModelPickerRole, openConnections: @escaping () -> Void,
          chatGPTAccount: ChatGPTPlanAccount = .shared) {
@@ -187,6 +188,47 @@ struct ModelPickerSheet: View {
 
     private func isDownloaded(_ entry: ModelCatalog.Entry) -> Bool {
         ModelCatalog.localURL(for: entry, storage: app.storage) != nil
+    }
+
+    private func hasRemovableLocalFiles(_ entry: ModelCatalog.Entry) -> Bool {
+        ModelCatalog.hasAnyLocalFiles(for: entry, storage: app.storage)
+            && downloads.progress[entry.id] == nil
+    }
+
+    private func canRemoveTranscription(_ choice: TranscriptionModelChoice) -> Bool {
+        guard !choice.isRemote, !choice.isBuiltInSystem, choice != .funASRNano else { return false }
+        let downloaded = TranscriptionModelStore.isDownloaded(
+            choice,
+            graniteConfiguration: app.settings.graniteSpeechModel,
+            funASRNanoDirectory: funASRNanoDirectory)
+        return downloaded && !roles.transcriptionStatus(for: choice).isWorking
+    }
+
+    private var selectedRemovable: ModelDownloadRemoval? {
+        if role == .transcription {
+            guard transcriptionChoices.contains(transcription),
+                  canRemoveTranscription(transcription) else { return nil }
+            return .transcription(transcription)
+        }
+        guard let entry = selectedEntry,
+              entries.contains(where: { $0.id == entry.id }),
+              hasRemovableLocalFiles(entry) else { return nil }
+        return .text(entry)
+    }
+
+    private func handleModelRemoved(_ removed: ModelDownloadRemoval) {
+        guard selectedID == removed.id else { return }
+        if role == .transcription {
+            if !transcriptionChoices.contains(where: { $0.id == selectedID }) {
+                selectedID = transcriptionChoices.first?.id ?? app.settings.transcriptionModel.id
+            }
+        } else if !entries.contains(where: { $0.id == selectedID }) {
+            if role == .dictation, query.isEmpty {
+                selectedID = ""
+            } else {
+                selectedID = entries.first?.id ?? Self.assignedID(for: role, in: app.settings)
+            }
+        }
     }
 
     private func downloadBlocker(_ entry: ModelCatalog.Entry) -> String? {
@@ -387,6 +429,9 @@ struct ModelPickerSheet: View {
             }))
         }
         .sheet(isPresented: $showingTranscriptionOptions) { ModelTranscriptionOptionsSheet(app: app) }
+        .modelRemovalAlert(app: app, removal: $removal) { removed in
+            handleModelRemoved(removed)
+        }
     }
 
     private var catalog: some View {
@@ -423,6 +468,12 @@ struct ModelPickerSheet: View {
                             unavailableText: "Unavailable",
                             language: app.settings.appLanguage)
                         .tag(choice.id)
+                        .contextMenu {
+                            if canRemoveTranscription(choice) {
+                                Button("Remove download", role: .destructive) { removal = .transcription(choice) }
+                                    .disabled(setup.pending != nil)
+                            }
+                        }
                     }
                 } else {
                     ForEach(entries) { entry in
@@ -436,6 +487,12 @@ struct ModelPickerSheet: View {
                             blocked: downloadBlocker(entry) != nil,
                             language: app.settings.appLanguage)
                         .tag(entry.id)
+                        .contextMenu {
+                            if hasRemovableLocalFiles(entry) {
+                                Button("Remove download", role: .destructive) { removal = .text(entry) }
+                                    .disabled(setup.pending != nil)
+                            }
+                        }
                     }
                 }
             }
@@ -551,20 +608,28 @@ struct ModelPickerSheet: View {
                     }
                 }
             }
-            Button { showingAdvanced.toggle() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: showingAdvanced ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold)).frame(width: 10)
-                        .accessibilityHidden(true)
-                    Text("Advanced")
+            HStack(spacing: 12) {
+                Button { showingAdvanced.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showingAdvanced ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9, weight: .semibold)).frame(width: 10)
+                            .accessibilityHidden(true)
+                        Text("Advanced")
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .font(.scaled(.callout))
+                .accessibilityLabel("Advanced")
+                .accessibilityValue(showingAdvanced ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("models.picker.advanced")
+                Spacer(minLength: 8)
+                if let removable = selectedRemovable {
+                    Button("Remove download", role: .destructive) { removal = removable }
+                        .disabled(setup.pending != nil)
+                        .accessibilityIdentifier("models.picker.removeDownload")
+                }
             }
-            .buttonStyle(.plain)
-            .font(.scaled(.callout))
-            .accessibilityLabel("Advanced")
-            .accessibilityValue(showingAdvanced ? "Expanded" : "Collapsed")
-            .accessibilityIdentifier("models.picker.advanced")
             if showingAdvanced { advancedOptions }
         }
         .padding(.horizontal, 24).padding(.vertical, 14)

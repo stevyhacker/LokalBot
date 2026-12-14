@@ -114,6 +114,16 @@ enum ParallelRangeDownloader {
         stashDirectory.appendingPathComponent("LokalBot-resume-\(stashName(for: url)).partial")
     }
 
+    static func stashManifestURL(for url: URL, in stashDirectory: URL) -> URL {
+        stashDirectory.appendingPathComponent("LokalBot-resume-\(stashName(for: url)).json")
+    }
+
+    static func removeStashedDownload(for url: URL, in stashDirectory: URL,
+                                      fileManager: FileManager = .default) {
+        try? fileManager.removeItem(at: stashPartialURL(for: url, in: stashDirectory))
+        try? fileManager.removeItem(at: stashManifestURL(for: url, in: stashDirectory))
+    }
+
     static func stashedByteCount(for url: URL, stashDirectory: URL) -> Int64 {
         let values = try? stashPartialURL(for: url, in: stashDirectory)
             .resourceValues(forKeys: [.totalFileAllocatedSizeKey])

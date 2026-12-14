@@ -2,6 +2,7 @@ use crate::i18n::h_flex;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
     IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _,
@@ -321,20 +322,27 @@ impl SettingsPage {
 
     fn added_models_section(&mut self, cx: &mut Context<Self>) -> Option<Section> {
         let lb = cx.lb().clone();
-        let (settings, installed) = {
+        let (settings, installed, paths) = {
             let data = self.data.read(cx);
-            (data.settings.clone(), data.models.installed.clone())
+            (
+                data.settings.clone(),
+                data.models.installed.clone(),
+                data.library.paths().clone(),
+            )
         };
         let added = lokalbot_ai::catalog::custom_entries();
         if added.is_empty() {
             return None;
         }
+        let switching = self.models.setup.is_switching();
         let mut column = v_flex().gap(px(10.));
         for (index, entry) in added.into_iter().enumerate() {
-            let downloaded = installed.iter().any(|id| id == entry.id);
+            let downloaded = installed.iter().any(|id| id == entry.id)
+                || lokalbot_ai::catalog::has_any_local_files(&paths, entry);
             let blocker =
                 lokalbot_ai::catalog::custom_removal_blocker(entry.id, &settings, downloaded);
             let page = cx.entity();
+            let delete_data = self.data.clone();
             let id = entry.id;
             column = column.child(
                 h_flex()
@@ -360,6 +368,23 @@ impl SettingsPage {
                                 cx,
                             )),
                     )
+                    .when(downloaded, |this| {
+                        this.child(
+                            Button::new(("settings-browse-delete", index))
+                                .outline()
+                                .small()
+                                .label(lokalbot_i18n::tr("Remove download"))
+                                .disabled(switching)
+                                .on_click(move |_, window, cx| {
+                                    super::models::confirm_remove(
+                                        delete_data.clone(),
+                                        id.to_string(),
+                                        window,
+                                        cx,
+                                    )
+                                }),
+                        )
+                    })
                     .child(
                         Button::new(("settings-browse-remove", index))
                             .outline()

@@ -1906,6 +1906,34 @@ impl LlamaServer {
         self.inner.changed.notify_all();
     }
 
+    pub fn stop_if_loaded(&self, model_id: &str) {
+        let phase = {
+            let mut state = self.inner.state.lock();
+            let projector_match =
+                model_id == catalog::PROJECTOR_ID && self.inner.role == Role::MediaEmbedder;
+            if state
+                .desired
+                .as_ref()
+                .is_some_and(|(id, _, _)| id == model_id)
+                || projector_match
+            {
+                state.desired = None;
+            }
+            let running_matches = matches!(
+                &state.phase,
+                Phase::Running(running) if running.model_id == model_id || projector_match
+            );
+            if !running_matches {
+                return;
+            }
+            std::mem::replace(&mut state.phase, Phase::Stopped)
+        };
+        if let Phase::Running(running) = phase {
+            self.inner.stop_running(*running);
+        }
+        self.inner.changed.notify_all();
+    }
+
     pub fn stop_if_idle(&self) -> bool {
         let running = {
             let mut state = self.inner.state.lock();
@@ -2982,6 +3010,12 @@ impl RuntimeManager {
     pub fn shutdown(&self) {
         for server in &self.shared.servers {
             server.stop();
+        }
+    }
+
+    pub fn stop_model(&self, model_id: &str) {
+        for server in &self.shared.servers {
+            server.stop_if_loaded(model_id);
         }
     }
 

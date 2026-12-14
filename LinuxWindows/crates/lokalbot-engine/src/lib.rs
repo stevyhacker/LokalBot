@@ -593,7 +593,10 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
             Command::StopAnswer => ask.stop(),
             Command::DownloadModel(id) => models.download(&id),
             Command::CancelDownload(id) => models.cancel(&id),
-            Command::DeleteModel(id) => models.delete(&id),
+            Command::DeleteModel(id) => {
+                models.delete(&id);
+                model_checks.invalidate_model(&id);
+            }
             Command::PrepareModels => models.prepare_for_settings(),
             Command::SetDayMemoryPaused(paused) => day_memory.set_paused(paused),
             Command::WriteProjectNote(project_id) => project_notes.write(project_id),
