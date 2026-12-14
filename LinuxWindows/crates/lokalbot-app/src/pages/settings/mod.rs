@@ -263,6 +263,8 @@ pub struct SettingsPage {
     pending_jobs: usize,
     storage_measured_at: Option<std::time::Instant>,
     last_settings: Settings,
+    last_settings_revision: u64,
+    last_settings_ui_revision: u64,
     history: status::PageHistory,
     subpage: Option<subpage::Subpage>,
     library_size: Option<u64>,
@@ -465,10 +467,8 @@ impl SettingsPage {
                     }
                     ShortcutEvent::Recording(recording) => {
                         let recording = *recording;
-                        this.data.update(cx, |data, cx| {
-                            data.shortcut_recording = recording;
-                            cx.notify();
-                        });
+                        this.data
+                            .update(cx, |data, cx| data.set_shortcut_recording(recording, cx));
                         crate::desktop::sync_shortcuts_later(cx);
                     }
                 },
@@ -483,10 +483,8 @@ impl SettingsPage {
                     }
                     ShortcutEvent::Recording(recording) => {
                         let recording = *recording;
-                        this.data.update(cx, |data, cx| {
-                            data.shortcut_recording = recording;
-                            cx.notify();
-                        });
+                        this.data
+                            .update(cx, |data, cx| data.set_shortcut_recording(recording, cx));
                         crate::desktop::sync_shortcuts_later(cx);
                     }
                 },
@@ -501,10 +499,8 @@ impl SettingsPage {
                     }
                     ShortcutEvent::Recording(recording) => {
                         let recording = *recording;
-                        this.data.update(cx, |data, cx| {
-                            data.shortcut_recording = recording;
-                            cx.notify();
-                        });
+                        this.data
+                            .update(cx, |data, cx| data.set_shortcut_recording(recording, cx));
                         crate::desktop::sync_shortcuts_later(cx);
                     }
                 },
@@ -637,7 +633,14 @@ impl SettingsPage {
                 cx.notify();
             }));
         }
-        let opened_on = data.read(cx).settings_category;
+        let (opened_on, last_settings_revision, last_settings_ui_revision) = {
+            let state = data.read(cx);
+            (
+                state.settings_category,
+                state.settings_revision,
+                state.settings_ui_revision,
+            )
+        };
         let mut page = Self {
             data,
             search,
@@ -695,6 +698,8 @@ impl SettingsPage {
             library_measured_at: None,
             free_measured_at: None,
             last_settings: settings,
+            last_settings_revision,
+            last_settings_ui_revision,
             _subscriptions: subscriptions,
         };
         page.reload_access(cx);
@@ -716,17 +721,35 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.models.setup.poll(&data, cx);
+        let setup_changed = self.models.setup.poll(&data, cx);
         let focus = data.update(cx, |data, _| data.settings_focus.take());
+        let revealed = focus.is_some();
         if let Some(id) = focus {
             self.reveal(&id, window, cx);
         }
-        let settings = data.read(cx).settings.clone();
-        if settings == self.last_settings {
-            cx.notify();
+        let (settings_revision, settings_ui_revision) = {
+            let state = data.read(cx);
+            (state.settings_revision, state.settings_ui_revision)
+        };
+        if settings_revision == self.last_settings_revision {
+            let ui_changed = settings_ui_revision != self.last_settings_ui_revision;
+            self.last_settings_ui_revision = settings_ui_revision;
+            if setup_changed || revealed || ui_changed {
+                cx.notify();
+            }
             return;
         }
-        let old = std::mem::replace(&mut self.last_settings, settings.clone());
+        self.last_settings_revision = settings_revision;
+        let ui_changed = settings_ui_revision != self.last_settings_ui_revision;
+        self.last_settings_ui_revision = settings_ui_revision;
+        let settings = data.read(cx).settings.clone();
+        if settings == self.last_settings {
+            if setup_changed || revealed || ui_changed {
+                cx.notify();
+            }
+            return;
+        }
+        let old = &self.last_settings;
         if old.quick_recall_shortcut != settings.quick_recall_shortcut {
             self.quick_recall_shortcut.update(cx, |field, cx| {
                 field.set_value(&settings.quick_recall_shortcut, cx)
@@ -789,19 +812,21 @@ impl SettingsPage {
             window,
             cx,
         );
-        if !old.cotyping_enabled && settings.cotyping_enabled {
-            self.practice_text = Default::default();
-            self.practice_sync(cx);
-        }
+        let reset_practice = !old.cotyping_enabled && settings.cotyping_enabled;
         sync_slider(
             &self.interval_slider,
             settings.screenshot_interval_minutes.clamp(1.0, 15.0) as f32,
             window,
             cx,
         );
-        self.models.sync(&old, &settings, window, cx);
-        self.calendar.sync(&old, &settings, window, cx);
-        self.devices.sync(&old, &settings, window, cx);
+        self.models.sync(old, &settings, window, cx);
+        self.calendar.sync(old, &settings, window, cx);
+        self.devices.sync(old, &settings, window, cx);
+        self.last_settings = settings;
+        if reset_practice {
+            self.practice_text = Default::default();
+            self.practice_sync(cx);
+        }
         cx.notify();
     }
 

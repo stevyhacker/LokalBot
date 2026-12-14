@@ -46,7 +46,7 @@ impl DigestScheduler {
         let models = scheduler.models.clone();
         let running = scheduler.running.clone();
         let stop = scheduler.stop.clone();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("lokalbot-digest".into())
             .spawn(move || {
                 let last_failure: Mutex<Option<Instant>> = Mutex::new(None);
@@ -136,8 +136,10 @@ impl DigestScheduler {
                         *last_failure.lock() = Some(Instant::now());
                     }
                 }
-            })
-            .expect("spawning the digest thread");
+            });
+        if let Err(err) = spawned {
+            log::error!("could not start the digest thread: {err}");
+        }
         scheduler
     }
 
@@ -157,12 +159,19 @@ impl DigestScheduler {
             return;
         }
         let shared = self.shared.clone();
+        let err_shared = self.shared.clone();
         let running = self.running.clone();
-        std::thread::spawn(move || {
-            if let Err(err) = generate(&shared, &running, day, false) {
-                shared.error(format!("The digest could not be written: {err:#}"));
-            }
-        });
+        if let Err(err) = std::thread::Builder::new()
+            .name("lokalbot-digest-run".into())
+            .spawn(move || {
+                if let Err(err) = generate(&shared, &running, day, false) {
+                    shared.error(format!("The digest could not be written: {err:#}"));
+                }
+            })
+        {
+            log::error!("could not start the digest worker thread: {err}");
+            err_shared.error(format!("The digest could not be written: {err}"));
+        }
     }
 
     pub fn stop(&self) {

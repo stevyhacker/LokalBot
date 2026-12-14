@@ -859,7 +859,7 @@ pub(crate) fn pairing_prompt_changed(
         return;
     };
     data.update(cx, |data, cx| {
-        data.pairing_prompt = Some(request.id);
+        data.set_pairing_prompt(Some(request.id), cx);
         data.open_settings(SettingsCategory::Devices, cx);
     });
     crate::windows::settings::with_window(cx, move |window, cx| {
@@ -878,7 +878,7 @@ fn open_pairing_prompt(
             let data = data.clone();
             let id = request.id;
             move |allow: bool, cx: &mut App| {
-                data.update(cx, |data, _| data.pairing_prompt = None);
+                data.update(cx, |data, cx| data.set_pairing_prompt(None, cx));
                 send(CompanionCommand::AnswerPairing { id, allow }, cx);
             }
         };

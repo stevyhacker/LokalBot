@@ -3,6 +3,7 @@ use std::time::Duration;
 use gpui_kit::{App, AppContext as _, Global};
 
 use crate::bridge::EngineHandle;
+use crate::state::AppHandle;
 
 const FORCED_QUIT_WAIT: Duration = Duration::from_secs(10);
 
@@ -43,6 +44,9 @@ fn prepare(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
 
 pub fn finish_recording_on_exit(cx: &mut App) {
     cx.on_app_quit(|cx| {
+        if let Some(data) = cx.try_global::<AppHandle>() {
+            data.0.read(cx).flush_settings();
+        }
         if let Some(engine) = cx.try_global::<EngineHandle>()
             && !engine.0.prepare_for_quit_within(FORCED_QUIT_WAIT)
         {

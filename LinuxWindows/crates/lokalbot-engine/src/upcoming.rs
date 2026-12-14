@@ -36,10 +36,12 @@ struct Briefs {
 impl Preparation {
     pub fn start(shared: Arc<Shared>, models: Models) -> Self {
         let (jobs, received) = unbounded();
-        std::thread::Builder::new()
+        if let Err(err) = std::thread::Builder::new()
             .name("lokalbot-meeting-preparation".into())
             .spawn(move || run(shared, models, received))
-            .expect("spawning the preparation thread");
+        {
+            log::error!("could not start the meeting preparation thread: {err}");
+        }
         Self { jobs }
     }
 

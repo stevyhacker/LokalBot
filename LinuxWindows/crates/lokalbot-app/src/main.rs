@@ -249,7 +249,7 @@ fn main() {
             assets::load_fonts(cx);
             cx.set_app_identity("com.lokalbot.LokalBot", "LokalBot");
 
-            let data = cx.new(|_| AppData::new(library, settings));
+            let data = cx.new(|cx| AppData::new(library, settings, cx));
             data.update(cx, |data, cx| {
                 data.refresh_audio_inputs(cx);
                 data.refresh_access(cx);

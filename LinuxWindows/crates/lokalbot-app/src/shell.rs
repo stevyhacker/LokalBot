@@ -29,16 +29,33 @@ pub struct Workspace {
     projects: Entity<ProjectsPage>,
     ask: Entity<AskPage>,
     agent: Entity<AgentPage>,
+    recording_elapsed_secs: Option<u64>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let data = AppData::global(cx);
-        let subscriptions = vec![cx.observe(&data, |_, data, cx| {
-            data.update(cx, |data, cx| data.refresh_open_action_count(cx));
-            cx.notify();
-        })];
+        let meters = data.read(cx).recording_meters.clone();
+        let subscriptions = vec![
+            cx.observe(&data, |this, data, cx| {
+                if !data.read(cx).recording.is_active() {
+                    this.recording_elapsed_secs = None;
+                }
+                data.update(cx, |data, cx| data.refresh_open_action_count(cx));
+                cx.notify();
+            }),
+            cx.observe(&meters, |this, meters, cx| {
+                if !this.data.read(cx).recording.is_active() {
+                    return;
+                }
+                let secs = meters.read(cx).elapsed_secs;
+                if this.recording_elapsed_secs != Some(secs) {
+                    this.recording_elapsed_secs = Some(secs);
+                    cx.notify();
+                }
+            }),
+        ];
         data.update(cx, |data, cx| data.refresh_open_action_count(cx));
         crate::agent_handoff::refresh_in_background();
         Self {
@@ -50,6 +67,7 @@ impl Workspace {
             projects: cx.new(|cx| ProjectsPage::new(window, cx)),
             ask: cx.new(|cx| AskPage::new(window, cx)),
             agent: cx.new(|cx| AgentPage::new(window, cx)),
+            recording_elapsed_secs: None,
             data,
             _subscriptions: subscriptions,
         }

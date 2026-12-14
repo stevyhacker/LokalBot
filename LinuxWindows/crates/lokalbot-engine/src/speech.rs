@@ -46,12 +46,36 @@ impl Drop for Urgent<'_> {
 }
 
 fn server_client(settings: &Settings) -> Result<Client> {
+    let local_transcription =
+        crate::secrets::tolerates_unreadable_store(&settings.remote_transcription_base_url);
+    let remote_key = match crate::secrets::remote_transcription_api_key() {
+        Ok(key) => key.unwrap_or_default(),
+        Err(err) if local_transcription => {
+            log::warn!("remote transcription: {err:#}");
+            String::new()
+        }
+        Err(err) => return Err(err),
+    };
+    let mut fallback_error = None;
     let key = request_key(
         &settings.remote_transcription_base_url,
         &settings.openai_base_url,
-        &crate::secrets::remote_transcription_api_key().unwrap_or_default(),
-        || crate::secrets::openai_api_key().unwrap_or_default(),
+        &remote_key,
+        || match crate::secrets::openai_api_key() {
+            Ok(key) => key.unwrap_or_default(),
+            Err(err) if local_transcription => {
+                log::warn!("remote transcription: {err:#}");
+                String::new()
+            }
+            Err(err) => {
+                fallback_error = Some(err);
+                String::new()
+            }
+        },
     );
+    if let Some(err) = fallback_error {
+        return Err(err);
+    }
     Ok(Client::new(
         &RemoteTranscription::from_settings(settings),
         key,

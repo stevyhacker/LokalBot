@@ -14,7 +14,7 @@ use super::model_overview::{Place, place};
 use super::status::Role;
 use super::subpage::Subpage;
 use super::{Section, SettingsPage};
-use crate::state::{AppEvent, DictationHud, SettingsCategory};
+use crate::state::{AppEvent, DictationPhase, SettingsCategory};
 use crate::theme::{LbThemeExt as _, ty};
 use crate::ui::{Ico, settings_row};
 use lokalbot_i18n::{directional, fill};
@@ -118,13 +118,13 @@ pub fn writer(settings: &Settings) -> Writer {
     }
 }
 
-fn is_working(state: &DictationHud) -> bool {
+fn is_working(state: DictationPhase) -> bool {
     !matches!(
         state,
-        DictationHud::Idle
-            | DictationHud::Notice(_)
-            | DictationHud::Undelivered { .. }
-            | DictationHud::Failed(_)
+        DictationPhase::Idle
+            | DictationPhase::Notice
+            | DictationPhase::Undelivered
+            | DictationPhase::Failed
     )
 }
 
@@ -177,17 +177,17 @@ impl SettingsPage {
     }
 
     fn dictation_main_sections(&mut self, cx: &mut Context<Self>) -> Vec<Section> {
-        let (settings, microphones, recent, hud, installed) = {
+        let (settings, microphones, recent, phase, installed) = {
             let data = self.data.read(cx);
             (
                 data.settings.clone(),
                 data.audio_inputs.clone(),
                 data.recent_dictations.len(),
-                data.dictation.clone(),
+                data.dictation_phase,
                 data.models.installed.clone(),
             )
         };
-        let working = is_working(&hud);
+        let working = is_working(phase);
         let lb = cx.lb().clone();
 
         let mut options: Vec<(SharedString, SharedString)> =
@@ -697,13 +697,13 @@ impl SettingsPage {
     }
 
     pub(super) fn dictation_try(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let (settings, last, details, hud, inactive) = {
+        let (settings, last, details, phase, inactive) = {
             let data = self.data.read(cx);
             (
                 data.settings.clone(),
                 data.last_dictation.clone(),
                 data.last_dictation_details.clone(),
-                data.dictation.clone(),
+                data.dictation_phase,
                 data.dictation_shortcut_inactive,
             )
         };
@@ -828,13 +828,13 @@ impl SettingsPage {
                         .primary()
                         .small()
                         .icon(Icon::new(Ico::Mic))
-                        .label(lokalbot_i18n::tr(match hud {
-                            DictationHud::Starting
-                            | DictationHud::Transcribing
-                            | DictationHud::Preparing(_)
-                            | DictationHud::PreparationFailed(_)
-                            | DictationHud::Composing => "Cancel",
-                            DictationHud::Listening { .. } => "Stop & finish",
+                        .label(lokalbot_i18n::tr(match phase {
+                            DictationPhase::Starting
+                            | DictationPhase::Transcribing
+                            | DictationPhase::Preparing
+                            | DictationPhase::PreparationFailed
+                            | DictationPhase::Composing => "Cancel",
+                            DictationPhase::Listening => "Stop & finish",
                             _ => "Try here",
                         }))
                         .on_click(move |_, _, cx| {

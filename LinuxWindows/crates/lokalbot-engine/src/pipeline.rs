@@ -130,21 +130,30 @@ impl Pipeline {
             Err(err) => log::warn!("could not read parked jobs: {err:#}"),
         }
         let worker = inner.clone();
-        std::thread::Builder::new()
+        let pipeline_started = match std::thread::Builder::new()
             .name("lokalbot-pipeline".into())
             .spawn(move || worker.run())
-            .expect("spawning the pipeline thread");
+        {
+            Ok(_) => true,
+            Err(err) => {
+                log::error!("could not start the pipeline thread: {err}");
+                shared.error("Meeting processing could not start.");
+                false
+            }
+        };
         crate::speech::start_idle_release(shared.speech.clone(), shared.clone());
         let pipeline = Self { inner };
         let settings = shared.settings();
-        if settings.auto_transcribe {
+        if pipeline_started && settings.auto_transcribe {
             let repair = pipeline.clone();
-            std::thread::Builder::new()
+            if let Err(err) = std::thread::Builder::new()
                 .name("lokalbot-transcript-repair".into())
                 .spawn(move || {
                     repair.enqueue_missing_transcriptions(settings.auto_summarize);
                 })
-                .expect("spawning the transcript repair");
+            {
+                log::error!("could not start the transcript repair thread: {err}");
+            }
         }
         pipeline
     }

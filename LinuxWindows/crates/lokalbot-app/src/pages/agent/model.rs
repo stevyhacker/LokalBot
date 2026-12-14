@@ -203,7 +203,13 @@ impl AgentModel {
             layout: layout.clone(),
             manifest: self.installer.manifest().clone(),
             runtime,
-            api_key: Arc::new(lokalbot_engine::secrets::openai_api_key),
+            api_key: Arc::new(|| match lokalbot_engine::secrets::openai_api_key() {
+                Ok(key) => key,
+                Err(err) => {
+                    log::warn!("agent: {err:#}");
+                    None
+                }
+            }),
             chatgpt_account: lokalbot_ai::plans::chatgpt::shared(),
             helpers_dir: PiLauncher::bundled_helpers_dir(),
             shell: None,

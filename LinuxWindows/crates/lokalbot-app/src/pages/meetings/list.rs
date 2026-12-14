@@ -460,16 +460,15 @@ impl MeetingsPage {
                 let next_is_meeting =
                     matches!(self.entries.get(ix + 1), Some(Entry::Meeting { .. }));
                 let stage = self.data.read(cx).processing.get(&meeting.id).cloned();
-                let live_level = match &self.data.read(cx).recording {
-                    crate::state::RecordingState::Recording {
-                        started,
-                        mic_level,
-                        system_level,
-                        ..
-                    } if live => Some((
-                        mic_level.max(*system_level),
-                        started.elapsed().as_secs_f64(),
-                    )),
+                let data_ref = self.data.read(cx);
+                let live_level = match &data_ref.recording {
+                    crate::state::RecordingState::Recording { started, .. } if live => {
+                        let meters = data_ref.recording_meters.read(cx);
+                        Some((
+                            meters.mic_level.max(meters.system_level),
+                            started.elapsed().as_secs_f64(),
+                        ))
+                    }
                     _ => None,
                 };
                 let id = meeting.id;

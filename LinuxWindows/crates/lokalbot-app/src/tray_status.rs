@@ -11,7 +11,7 @@ use lokalbot_platform::tray::{
     TrayMenuState, TrayRecording, TraySoonMeeting, TraySource, TrayUpdate,
 };
 
-use crate::state::{AppData, DictationHud, RecordingState};
+use crate::state::{AppData, DictationHud, RecordingMeters, RecordingState};
 
 const SOON_WINDOW_SECONDS: i64 = 15 * 60;
 const JUST_STOPPED_SECONDS: i64 = 2 * 60;
@@ -19,13 +19,15 @@ const RECENT_MEETING_LIMIT: usize = 2;
 
 pub fn menu_state(
     data: &AppData,
+    meters: &RecordingMeters,
+    dictation_hud: &DictationHud,
     now: DateTime<Utc>,
     update: Option<TrayUpdate>,
     approvals: usize,
 ) -> TrayMenuState {
     let settings = &data.settings;
     let live = data.recording.meeting();
-    let dictation = dictation(&data.dictation);
+    let dictation = dictation(dictation_hud);
     let attention = attention(
         data.toast
             .as_ref()
@@ -54,7 +56,7 @@ pub fn menu_state(
     });
     let stopped = just_stopped(&data.meetings, now);
     let (block, more_attention) = block(Inputs {
-        recording: recording(data),
+        recording: recording(data, meters),
         dictation,
         attention,
         soon,
@@ -68,7 +70,7 @@ pub fn menu_state(
         more_attention,
         recording: data.recording.is_active(),
         dictation,
-        dictation_timer: match &data.dictation {
+        dictation_timer: match dictation_hud {
             DictationHud::Listening { elapsed, .. } => Some(lokalbot_core::time::timer(*elapsed)),
             _ => None,
         },
@@ -115,13 +117,11 @@ fn dictation(hud: &DictationHud) -> TrayDictation {
     }
 }
 
-fn recording(data: &AppData) -> Option<TrayRecording> {
+fn recording(data: &AppData, meters: &RecordingMeters) -> Option<TrayRecording> {
     let RecordingState::Recording {
         meeting,
         started,
         has_system_audio,
-        mic_level,
-        system_level,
     } = &data.recording
     else {
         return None;
@@ -136,8 +136,8 @@ fn recording(data: &AppData) -> Option<TrayRecording> {
     let (mic, system) = match &data.recording_statuses {
         Some((mic, system)) => (mic.to_string(), system.to_string()),
         None => (
-            from_level(*mic_level).to_string(),
-            from_level(*system_level).to_string(),
+            from_level(meters.mic_level).to_string(),
+            from_level(meters.system_level).to_string(),
         ),
     };
     Some(TrayRecording {

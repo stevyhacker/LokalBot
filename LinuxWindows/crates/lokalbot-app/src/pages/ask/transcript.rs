@@ -112,8 +112,9 @@ const STREAM_ID: Uuid = Uuid::from_u128(0x5a5a_0000_0000_4000_8000_0000_0000_000
 impl AskPage {
     fn turns(&self, cx: &App) -> Vec<Turn> {
         let data = self.data.read(cx);
-        let stream = data
-            .ask_stream
+        let stream_state = data.ask_stream.read(cx);
+        let stream = stream_state
+            .stream
             .as_ref()
             .filter(|s| Some(s.conversation_id) == self.selected);
         let messages = self

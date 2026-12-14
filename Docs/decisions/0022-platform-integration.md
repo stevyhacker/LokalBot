@@ -225,9 +225,21 @@ Where: `LinuxWindows/crates/lokalbot-platform/src/power.rs` (`battery_state`).
 
 ### Helper processes cannot outlive LokalBot
 
-On Linux `PR_SET_PDEATHSIG` fires when the thread that forked the child exits, so every helper is spawned from one thread that lives as long as the process. On Windows helpers join a job object that kills them when the last handle to it, LokalBot's, closes.
+On Linux `PR_SET_PDEATHSIG` fires when the thread that forked the child exits, so every helper is spawned from one persistent thread that lives as long as the process. The Linux spawner holds an optional channel under a mutex instead of a `OnceLock` so a transient thread-spawn failure or unexpected worker exit recovers on the next spawn rather than permanently bricking helper launches. On Windows helpers join a job object that kills them when the last handle to it, LokalBot's, closes.
 
-Where: `LinuxWindows/crates/lokalbot-ai/src/process.rs` (file).
+Where: `LinuxWindows/crates/lokalbot-ai/src/process.rs` (`linux::Spawner`).
+
+### Linux termination handling uses `sigaction` and a self-pipe
+
+`on_termination` installs a `sigaction` handler with `SA_RESETHAND | SA_RESTART` for `SIGTERM`, `SIGHUP`, and `SIGINT` that writes one byte to a close-on-exec, non-blocking write end of a self-pipe while preserving `errno`. The dedicated `lokalbot-termination` thread blocks in `read` with `EINTR` retry instead of polling an atomic flag every 200 ms, and `SA_RESETHAND` lets a second signal terminate immediately without calling `libc::signal` inside the handler.
+
+Where: `LinuxWindows/crates/lokalbot-platform/src/session.rs` (`on_termination`).
+
+### Credential-store reads do not hold a global lock across IPC
+
+`lokalbot-engine/src/secrets.rs` caches sealing keys with per-account single-flight coordination (`SealingKeyCache`): the cache mutex is held only to inspect the cache or register an in-flight lookup, never across blocking keyring or D-Bus calls, so cached keys and unrelated accounts do not stall when one lookup blocks. API key lookups treat `NoEntry` as `Ok(None)` and return other credential-store errors instead of swallowing them, and intermediate secret strings and cached keys are zeroized with volatile writes on drop.
+
+Where: `LinuxWindows/crates/lokalbot-engine/src/secrets.rs` (`SealingKeyCache`, `read_api_key_from`, `SecretString`, `SecretKey`).
 
 ### A child's two output pipes are read on their own threads
 

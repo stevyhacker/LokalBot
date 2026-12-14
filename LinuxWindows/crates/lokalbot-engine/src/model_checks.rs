@@ -114,11 +114,14 @@ pub(crate) fn identity(role: ModelRole, settings: &Settings, api_key: &str) -> V
 fn connection_identity(settings: &Settings, backend: SummarizerBackend) -> Vec<String> {
     let mut config = settings.clone();
     config.summarizer_backend = backend;
-    identity(
-        ModelRole::Think,
-        &config,
-        &crate::secrets::openai_api_key().unwrap_or_default(),
-    )
+    let key = match crate::secrets::openai_api_key() {
+        Ok(key) => key.unwrap_or_default(),
+        Err(err) => {
+            log::warn!("model checks: {err:#}");
+            String::new()
+        }
+    };
+    identity(ModelRole::Think, &config, &key)
 }
 
 fn has_words(text: &str) -> bool {
@@ -243,7 +246,13 @@ impl ModelChecks {
 
 fn openai_key_for(settings: &Settings) -> String {
     if settings.summarizer_backend == SummarizerBackend::OpenAICompatible {
-        crate::secrets::openai_api_key().unwrap_or_default()
+        match crate::secrets::openai_api_key() {
+            Ok(key) => key.unwrap_or_default(),
+            Err(err) => {
+                log::warn!("model checks: {err:#}");
+                String::new()
+            }
+        }
     } else {
         String::new()
     }

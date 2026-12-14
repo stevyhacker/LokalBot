@@ -105,10 +105,19 @@ struct Frame {
 impl TodayPage {
     pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
         let data = AppData::global(cx);
-        let subscriptions = vec![cx.observe(&data, |this, _, cx| {
-            this.on_data_changed(cx);
-            cx.notify();
-        })];
+        let meters = data.read(cx).recording_meters.clone();
+        let subscriptions = vec![
+            cx.observe(&data, |this, _, cx| {
+                this.on_data_changed(cx);
+                cx.notify();
+            }),
+            cx.observe(&meters, |this, _, cx| {
+                let data = this.data.read(cx);
+                if data.recording.is_active() && data.section == crate::state::Section::Today {
+                    cx.notify();
+                }
+            }),
+        ];
         let seeded_demo_library = lokalbot_core::github_star::is_seeded_demo_library(
             data.read(cx).library.paths().root(),
         );
