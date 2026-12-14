@@ -37,6 +37,8 @@ Where: `LokalBot/Engines/PinnedSpeechModels.swift` (`PinnedModelSnapshot.validat
 
 Upstream replaced both Parakeet archives on 2026-11-07 with a new export of the same weights under the same names. The archives this app downloaded, checked against its pin and ran until then stay accepted, because the previous model files (still in the Hugging Face mirror's history) gave the same text as the new export on the archives' own clips and on the sample meetings; nobody with one installed downloads half a gigabyte again. New downloads get the archive pinned in the catalog.
 
+On 2026-12-14 the Parakeet v3 archive changed again. The new export retains the expected encoder, decoder, joiner and tokens. All three graphs passed ONNX validation and Sherpa 1.13.8 decoded the four bundled clips with timestamps. Existing installations retain both previously verified archive hashes.
+
 Where: `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`earlier_archives`).
 
 ### Parakeet decodes a span again when its search stops early
