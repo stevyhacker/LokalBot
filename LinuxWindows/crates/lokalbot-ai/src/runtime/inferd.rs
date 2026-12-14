@@ -17,20 +17,55 @@ use crate::process;
 pub const UNIFIED_ENV_VAR: &str = "LOKALBOT_INFER_UNIFIED";
 pub const INFERD_BIN_ENV_VAR: &str = "LOKALBOT_INFERD_PATH";
 
-pub fn unified_enabled_from_values(legacy: Option<&str>, unified: Option<&str>) -> bool {
-    if RuntimeMode::from_value(legacy).is_legacy() {
-        return false;
-    }
+fn is_truthy(value: Option<&str>) -> bool {
     matches!(
-        unified.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
+        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
         Some("1" | "true" | "yes" | "on")
     )
 }
 
-pub fn unified_enabled() -> bool {
+pub fn is_legacy_forced_from_value(legacy: Option<&str>) -> bool {
+    RuntimeMode::from_value(legacy).is_legacy()
+}
+
+pub fn is_legacy_forced() -> bool {
+    let legacy = std::env::var(LEGACY_ENV_VAR).ok();
+    is_legacy_forced_from_value(legacy.as_deref())
+}
+
+pub fn is_env_unified_forced_from_values(legacy: Option<&str>, unified: Option<&str>) -> bool {
+    !is_legacy_forced_from_value(legacy) && is_truthy(unified)
+}
+
+pub fn is_env_unified_forced() -> bool {
     let legacy = std::env::var(LEGACY_ENV_VAR).ok();
     let unified = std::env::var(UNIFIED_ENV_VAR).ok();
-    unified_enabled_from_values(legacy.as_deref(), unified.as_deref())
+    is_env_unified_forced_from_values(legacy.as_deref(), unified.as_deref())
+}
+
+pub fn unified_enabled_from_values_with_setting(
+    legacy: Option<&str>,
+    unified: Option<&str>,
+    setting_enabled: bool,
+) -> bool {
+    if is_legacy_forced_from_value(legacy) {
+        return false;
+    }
+    is_truthy(unified) || setting_enabled
+}
+
+pub fn unified_enabled_from_values(legacy: Option<&str>, unified: Option<&str>) -> bool {
+    unified_enabled_from_values_with_setting(legacy, unified, false)
+}
+
+pub fn unified_enabled_with_setting(setting_enabled: bool) -> bool {
+    let legacy = std::env::var(LEGACY_ENV_VAR).ok();
+    let unified = std::env::var(UNIFIED_ENV_VAR).ok();
+    unified_enabled_from_values_with_setting(legacy.as_deref(), unified.as_deref(), setting_enabled)
+}
+
+pub fn unified_enabled() -> bool {
+    unified_enabled_with_setting(false)
 }
 
 pub fn default_marker_path(paths: &LibraryPaths) -> PathBuf {
@@ -236,7 +271,7 @@ pub fn build_main_launch_plan(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn role_server_launch_plan(
+pub fn role_server_launch_plan_with_setting(
     role: super::Role,
     paths: &LibraryPaths,
     llama_server_binary: &Path,
@@ -246,8 +281,9 @@ pub fn role_server_launch_plan(
     context_tokens: u32,
     token: &str,
     total_vram_mib: Option<u64>,
+    setting_enabled: bool,
 ) -> Option<UnifiedProcessLaunchPlan> {
-    if !unified_enabled() {
+    if !unified_enabled_with_setting(setting_enabled) {
         return None;
     }
     let inferd_binary = find_inferd_binary(paths)?;
@@ -262,6 +298,32 @@ pub fn role_server_launch_plan(
         token,
         &inferd_binary,
         total_vram_mib,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn role_server_launch_plan(
+    role: super::Role,
+    paths: &LibraryPaths,
+    llama_server_binary: &Path,
+    model_id: &str,
+    model_path: &Path,
+    port: u16,
+    context_tokens: u32,
+    token: &str,
+    total_vram_mib: Option<u64>,
+) -> Option<UnifiedProcessLaunchPlan> {
+    role_server_launch_plan_with_setting(
+        role,
+        paths,
+        llama_server_binary,
+        model_id,
+        model_path,
+        port,
+        context_tokens,
+        token,
+        total_vram_mib,
+        false,
     )
 }
 
@@ -599,6 +661,28 @@ mod tests {
         assert!(!unified_enabled_from_values(Some("1"), Some("1")));
         assert!(!unified_enabled_from_values(Some("true"), Some("true")));
         assert!(!unified_enabled_from_values(Some("yes"), Some("on")));
+        assert!(!unified_enabled_from_values_with_setting(None, None, false));
+        assert!(unified_enabled_from_values_with_setting(None, None, true));
+        assert!(unified_enabled_from_values_with_setting(
+            None,
+            Some("1"),
+            false
+        ));
+        assert!(!unified_enabled_from_values_with_setting(
+            Some("1"),
+            None,
+            true
+        ));
+        assert!(!unified_enabled_from_values_with_setting(
+            Some("true"),
+            Some("1"),
+            true
+        ));
+        assert!(is_legacy_forced_from_value(Some("1")));
+        assert!(!is_legacy_forced_from_value(Some("0")));
+        assert!(is_env_unified_forced_from_values(None, Some("1")));
+        assert!(!is_env_unified_forced_from_values(Some("1"), Some("1")));
+        assert!(!is_env_unified_forced_from_values(None, None));
     }
 
     #[test]

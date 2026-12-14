@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Ana rubuta halin da ake ciki daga taruka %lld da aikin layin lokaci…";
 "Writing where it stands from Timeline work and the overnight review…" = "Ana rubuta halin da ake ciki daga aikin layin lokaci da bitar dare…";
 "Writing where it stands from Timeline work…" = "Ana rubuta halin da ake ciki daga aikin layin lokaci…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Injin da ke aiki: tsohon llama-server (an tilasta ta LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Injin da ke aiki: tsohon llama-server (ba a haɗa lokalbot-inferd a wannan ginin ba).";
+"Active runtime: legacy llama-server." = "Injin da ke aiki: tsohon llama-server.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Injin da ke aiki: haɗaɗɗen lokalbot-inferd (an kunna ta muhalli).";
+"Active runtime: unified lokalbot-inferd." = "Injin da ke aiki: haɗaɗɗen lokalbot-inferd.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "Yana gudanar da ginannun samfuran Think, embedding da cike kalma ta atomatik akan lokalbot-inferd don saurin sake amfani da prompt, chunked prefill da tsarin LLGuidance JSON. Samfuran multimodal da murya suna ci gaba da kasancewa akan llama-server. Canjawa yana sake kunna sabobin samfura na gida.";
+"Use unified inference engine (experimental)" = "Yi amfani da injin inference guda ɗaya (na gwaji)";

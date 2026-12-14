@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "正在根據 %lld 場會議與時間軸工作撰寫進展…";
 "Writing where it stands from Timeline work and the overnight review…" = "正在根據時間軸工作與夜間回顧撰寫進展…";
 "Writing where it stands from Timeline work…" = "正在根據時間軸工作撰寫進展…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "作用中執行環境：舊版 llama-server（由 LOKALBOT_INFER_LEGACY 強制指定）。";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "作用中執行環境：舊版 llama-server（此建置未內含 lokalbot-inferd）。";
+"Active runtime: legacy llama-server." = "作用中執行環境：舊版 llama-server。";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "作用中執行環境：統一 lokalbot-inferd（由環境變數啟用）。";
+"Active runtime: unified lokalbot-inferd." = "作用中執行環境：統一 lokalbot-inferd。";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "在 lokalbot-inferd 上執行內建思考、向量嵌入與自動補全模型，以獲得更快的提示重複使用、分段預填充及 LLGuidance JSON 結構約束。多模態與語音模型仍維持使用 llama-server。切換後將重新啟動本機模型服務。";
+"Use unified inference engine (experimental)" = "使用統一推理引擎（實驗性）";

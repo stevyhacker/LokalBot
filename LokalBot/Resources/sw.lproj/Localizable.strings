@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Inaandika hali ya sasa kutoka mikutano %lld na kazi ya Mfuatano wa Matukio…";
 "Writing where it stands from Timeline work and the overnight review…" = "Inaandika hali ya sasa kutoka kazi ya Mfuatano wa Matukio na tathmini ya usiku…";
 "Writing where it stands from Timeline work…" = "Inaandika hali ya sasa kutoka kazi ya Mfuatano wa Matukio…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Mazingira yanayotumika: llama-server ya zamani (imelazimishwa na LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Mazingira yanayotumika: llama-server ya zamani (lokalbot-inferd haijajumuishwa kwenye toleo hili).";
+"Active runtime: legacy llama-server." = "Mazingira yanayotumika: llama-server ya zamani.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Mazingira yanayotumika: lokalbot-inferd ya pamoja (imewashwa na mazingira).";
+"Active runtime: unified lokalbot-inferd." = "Mazingira yanayotumika: lokalbot-inferd ya pamoja.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "Huendesha mifumo iliyojengewa ndani ya Think, embeddings na ukamilishaji otomatiki kwenye lokalbot-inferd kwa matumizi tena ya haraka ya prompt, prefill ya vipande na miundo ya LLGuidance JSON. Mifumo ya picha na sauti hubaki kwenye llama-server. Kubadilisha huanzisha upya seva za mifumo za ndani.";
+"Use unified inference engine (experimental)" = "Tumia injini ya pamoja ya ubashiri (ya majaribio)";

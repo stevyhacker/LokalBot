@@ -34,6 +34,8 @@
   "About {0} to download": "ڈاؤن لوڈ کرنے کے لیے تقریباً {0}",
   "Accessible text + pixels": "قابل رسائی متن + پکسلز",
   "Accessible text only": "صرف قابل رسائی متن",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "فعال رن ٹائم: پرانا llama-server (جاری درخواستیں مکمل ہونے پر متحدہ lokalbot-inferd پر منتقل ہو جائے گا)۔",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "فعال رن ٹائم: متحدہ lokalbot-inferd (جاری درخواستیں مکمل ہونے پر پرانے llama-server پر منتقل ہو جائے گا)۔",
   "Add a server URL for autocomplete under Where autocomplete runs.": "«خودکار تکمیل کہاں چلتی ہے» میں خودکار تکمیل کے لیے سرور URL شامل کریں۔",
   "Add a space after accepting a word": "لفظ قبول کرنے کے بعد اسپیس شامل کریں",
   "Add one rule at a time.": "ایک وقت میں ایک اصول شامل کریں۔",

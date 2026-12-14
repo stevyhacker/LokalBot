@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Scrittura dello stato da %lld riunioni e lavoro della Timeline…";
 "Writing where it stands from Timeline work and the overnight review…" = "Scrittura dello stato dal lavoro della Timeline e dalla revisione notturna…";
 "Writing where it stands from Timeline work…" = "Scrittura dello stato dal lavoro della Timeline…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Runtime attivo: llama-server classico (forzato da LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Runtime attivo: llama-server classico (lokalbot-inferd non è incluso in questa build).";
+"Active runtime: legacy llama-server." = "Runtime attivo: llama-server classico.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Runtime attivo: lokalbot-inferd unificato (abilitato dall'ambiente).";
+"Active runtime: unified lokalbot-inferd." = "Runtime attivo: lokalbot-inferd unificato.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "Esegue i modelli integrati Think, embedding e completamento automatico su lokalbot-inferd per un riutilizzo più rapido dei prompt, prefill a blocchi e schemi JSON LLGuidance. I modelli multimodali e vocali restano su llama-server. La modifica riavvia i server dei modelli locali.";
+"Use unified inference engine (experimental)" = "Usa motore di inferenza unificato (sperimentale)";

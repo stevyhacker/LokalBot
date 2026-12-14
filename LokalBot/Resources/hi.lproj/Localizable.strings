@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "%lld मीटिंग और टाइमलाइन के काम से मौजूदा स्थिति लिखी जा रही है…";
 "Writing where it stands from Timeline work and the overnight review…" = "टाइमलाइन के काम और रात की समीक्षा से मौजूदा स्थिति लिखी जा रही है…";
 "Writing where it stands from Timeline work…" = "टाइमलाइन के काम से मौजूदा स्थिति लिखी जा रही है…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "सक्रिय रनटाइम: लीगेसी llama-server (LOKALBOT_INFER_LEGACY द्वारा बाध्य)।";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "सक्रिय रनटाइम: लीगेसी llama-server (इस बिल्ड में lokalbot-inferd बंडल नहीं है)।";
+"Active runtime: legacy llama-server." = "सक्रिय रनटाइम: लीगेसी llama-server।";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "सक्रिय रनटाइम: एकीकृत lokalbot-inferd (एनवायरनमेंट द्वारा सक्षम)।";
+"Active runtime: unified lokalbot-inferd." = "सक्रिय रनटाइम: एकीकृत lokalbot-inferd।";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "तेज़ प्रॉम्प्ट पुन: उपयोग, चंक्ड प्रीफ़िल और LLGuidance JSON स्कीमा के लिए बिल्ट-इन Think, एम्बेडिंग और ऑटोकंप्लीट मॉडल को lokalbot-inferd पर चलाता है। मल्टीमॉडल और स्पीच मॉडल llama-server पर ही रहते हैं। बदलने पर स्थानीय मॉडल सर्वर पुनरारंभ होते हैं।";
+"Use unified inference engine (experimental)" = "एकीकृत इन्फ़रेंस इंजन उपयोग करें (प्रायोगिक)";

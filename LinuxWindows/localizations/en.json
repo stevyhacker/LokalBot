@@ -34,6 +34,8 @@
   "About {0} to download": "About {0} to download",
   "Accessible text + pixels": "Accessible text + pixels",
   "Accessible text only": "Accessible text only",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Add a server URL for autocomplete under Where autocomplete runs.",
   "Add a space after accepting a word": "Add a space after accepting a word",
   "Add one rule at a time.": "Add one rule at a time.",

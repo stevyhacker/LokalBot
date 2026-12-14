@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Модель описывает текущее состояние по встречам (%lld) и Хронологии…";
 "Writing where it stands from Timeline work and the overnight review…" = "Модель описывает текущее состояние по Хронологии и ночному обзору…";
 "Writing where it stands from Timeline work…" = "Модель описывает текущее состояние по Хронологии…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Активная среда: классический llama-server (задано через LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Активная среда: классический llama-server (lokalbot-inferd не входит в эту сборку).";
+"Active runtime: legacy llama-server." = "Активная среда: классический llama-server.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Активная среда: единый lokalbot-inferd (включён переменной окружения).";
+"Active runtime: unified lokalbot-inferd." = "Активная среда: единый lokalbot-inferd.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "Запускает встроенные модели Think, эмбеддингов и автодополнения на lokalbot-inferd для более быстрого повторного использования промптов, порционного prefill и JSON-схем LLGuidance. Мультимодальные и речевые модели остаются на llama-server. Переключение перезапускает локальные серверы моделей.";
+"Use unified inference engine (experimental)" = "Использовать единый движок инференса (экспериментально)";

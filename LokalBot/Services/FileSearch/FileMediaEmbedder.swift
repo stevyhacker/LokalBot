@@ -1,5 +1,6 @@
 import DigUpKit
 import Foundation
+import os
 
 final class FileMediaEmbedder: Embedder, @unchecked Sendable {
     static let vectorVersion = 1
@@ -17,13 +18,21 @@ final class FileMediaEmbedder: Embedder, @unchecked Sendable {
         let token: String
     }
 
+    private struct RequestState {
+        var closed = false
+        var active: [UUID: (task: URLSessionDataTask, semaphore: DispatchSemaphore)] = [:]
+    }
+
     let info = FileMediaEmbedder.workerInfo
     private let endpoint: Endpoint
     private let session: URLSession
+    private let timeout: TimeInterval
+    private let state = OSAllocatedUnfairLock(initialState: RequestState())
 
-    init(endpoint: Endpoint, session: URLSession = .shared) {
+    init(endpoint: Endpoint, session: URLSession = .shared, timeout: TimeInterval = FileMediaEmbedder.requestTimeout) {
         self.endpoint = endpoint
         self.session = session
+        self.timeout = timeout
     }
 
     func embedTexts(_ texts: [String]) throws -> [[Float]] {
@@ -55,10 +64,28 @@ final class FileMediaEmbedder: Embedder, @unchecked Sendable {
         }
     }
 
-    func close() {}
+    func close() {
+        let entries = state.withLock { current -> [(task: URLSessionDataTask, semaphore: DispatchSemaphore)] in
+            current.closed = true
+            let all = Array(current.active.values)
+            current.active.removeAll()
+            return all
+        }
+        for entry in entries {
+            entry.task.cancel()
+            entry.semaphore.signal()
+        }
+    }
 
     func embedImage(png: Data) throws -> [Float] {
         guard let vector = try post(Self.requestBody(inputs: [Self.imagePart(png: png)])).first else {
+            throw WorkerError.died("the media embedder returned no vector")
+        }
+        return vector
+    }
+
+    func embedImage(png: Data) async throws -> [Float] {
+        guard let vector = try await postAsync(Self.requestBody(inputs: [Self.imagePart(png: png)])).first else {
             throw WorkerError.died("the media embedder returned no vector")
         }
         return vector
@@ -101,6 +128,15 @@ final class FileMediaEmbedder: Embedder, @unchecked Sendable {
 
     private func post(_ body: [String: Any]) throws -> [[Float]] {
         let (data, http) = try send("v1/embeddings", body)
+        return try Self.parseEmbeddingsResponse(data: data, http: http)
+    }
+
+    private func postAsync(_ body: [String: Any]) async throws -> [[Float]] {
+        let (data, http) = try await sendAsync("v1/embeddings", body)
+        return try Self.parseEmbeddingsResponse(data: data, http: http)
+    }
+
+    private static func parseEmbeddingsResponse(data: Data, http: HTTPURLResponse) throws -> [[Float]] {
         switch http.statusCode {
         case 200:
             return try Self.vectors(fromResponse: data)
@@ -117,27 +153,73 @@ final class FileMediaEmbedder: Embedder, @unchecked Sendable {
         String(decoding: data.prefix(300), as: UTF8.self).contains("too large to process")
     }
 
-    private func send(_ path: String, _ body: [String: Any]) throws -> (Data, HTTPURLResponse) {
+    private func makeRequest(_ path: String, _ body: [String: Any]) throws -> URLRequest {
         var request = URLRequest(url: endpoint.baseURL.appendingPathComponent(path))
         request.httpMethod = "POST"
-        request.timeoutInterval = Self.requestTimeout
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(endpoint.token)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
 
+    private func sendAsync(_ path: String, _ body: [String: Any]) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
+        if state.withLock({ $0.closed }) { throw CancellationError() }
+        let request = try makeRequest(path, body)
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw WorkerError.died(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw WorkerError.died("no response")
+        }
+        return (data, http)
+    }
+
+    private func send(_ path: String, _ body: [String: Any]) throws -> (Data, HTTPURLResponse) {
+        let request = try makeRequest(path, body)
         let semaphore = DispatchSemaphore(value: 0)
-        var result: Result<(Data, HTTPURLResponse), Error> = .failure(WorkerError.died("no response"))
-        let task = session.dataTask(with: request) { data, response, error in
+        let token = UUID()
+        let resultBox = OSAllocatedUnfairLock<Result<(Data, HTTPURLResponse), Error>>(
+            initialState: .failure(WorkerError.died("no response")))
+        let task = session.dataTask(with: request) { [weak self] data, response, error in
             if let error {
-                result = .failure(WorkerError.died(error.localizedDescription))
+                resultBox.withLock { $0 = .failure(WorkerError.died(error.localizedDescription)) }
             } else if let data, let http = response as? HTTPURLResponse {
-                result = .success((data, http))
+                resultBox.withLock { $0 = .success((data, http)) }
             }
+            _ = self?.state.withLock { $0.active.removeValue(forKey: token) }
             semaphore.signal()
         }
+        let closed = state.withLock { current -> Bool in
+            if current.closed { return true }
+            current.active[token] = (task, semaphore)
+            return false
+        }
+        guard !closed else {
+            throw WorkerError.died("media embedder closed")
+        }
         task.resume()
-        semaphore.wait()
-        return try result.get()
+        let waited = semaphore.wait(timeout: .now() + timeout + 5)
+        let removed = state.withLock { $0.active.removeValue(forKey: token) }
+        if waited == .timedOut {
+            task.cancel()
+            throw WorkerError.died("media embedder request timed out")
+        }
+        if removed == nil, state.withLock({ $0.closed }) {
+            task.cancel()
+            throw WorkerError.died("media embedder closed")
+        }
+        return try resultBox.withLock { $0 }.get()
     }
 
     static func requestBody(inputs: [Any]) -> [String: Any] {

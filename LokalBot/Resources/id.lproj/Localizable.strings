@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Menulis status terkini dari %lld rapat dan pekerjaan Linimasa…";
 "Writing where it stands from Timeline work and the overnight review…" = "Menulis status terkini dari pekerjaan Linimasa dan tinjauan malam…";
 "Writing where it stands from Timeline work…" = "Menulis status terkini dari pekerjaan Linimasa…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Runtime aktif: llama-server lama (dipaksa oleh LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Runtime aktif: llama-server lama (lokalbot-inferd tidak dibundel dalam build ini).";
+"Active runtime: legacy llama-server." = "Runtime aktif: llama-server lama.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Runtime aktif: lokalbot-inferd terpadu (diaktifkan melalui lingkungan).";
+"Active runtime: unified lokalbot-inferd." = "Runtime aktif: lokalbot-inferd terpadu.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "Menjalankan model Think, embedding, dan pelengkapan otomatis bawaan di lokalbot-inferd untuk penggunaan ulang prompt lebih cepat, prefill bertahap, dan skema JSON LLGuidance. Model multimodal dan suara tetap di llama-server. Mengubah pengaturan ini memulai ulang server model lokal.";
+"Use unified inference engine (experimental)" = "Gunakan mesin inferensi terpadu (eksperimental)";

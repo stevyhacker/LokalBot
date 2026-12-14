@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Dey write where e don reach from %lld meetings and Timeline work…";
 "Writing where it stands from Timeline work and the overnight review…" = "Dey write where e don reach from Timeline work and overnight review…";
 "Writing where it stands from Timeline work…" = "Dey write where e don reach from Timeline work…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Active runtime: old llama-server (LOKALBOT_INFER_LEGACY force am).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Active runtime: old llama-server (lokalbot-inferd no dey inside dis build).";
+"Active runtime: legacy llama-server." = "Active runtime: old llama-server.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Active runtime: unified lokalbot-inferd (environment turn am on).";
+"Active runtime: unified lokalbot-inferd." = "Active runtime: unified lokalbot-inferd.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "E dey run built-in Think, embedding, and autocomplete models on top lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models still dey stay on llama-server. If you change am, local model servers go restart.";
+"Use unified inference engine (experimental)" = "Use unified inference engine (na test version)";

@@ -8,6 +8,7 @@ final class SettingsStore: ObservableObject {
     @Published var current: AppSettings {
         didSet {
             guard current != oldValue else { return }
+            DockPolicy.updateMenuBarOnly(current.menuBarOnly)
             SpeakerAttribution.microphoneIsUser = current.microphoneIsUser
             ModelDownloadRouting.source = current.modelDownloadSource
             RemoteTranscriptionConsent.current = .init(settings: current)
@@ -24,6 +25,7 @@ final class SettingsStore: ObservableObject {
 
     init(initialSettings: AppSettings? = nil) {
         current = initialSettings ?? AppSettings.load()
+        DockPolicy.updateMenuBarOnly(current.menuBarOnly)
         SpeakerAttribution.microphoneIsUser = current.microphoneIsUser
         ModelDownloadRouting.source = current.modelDownloadSource
         RemoteTranscriptionConsent.current = .init(settings: current)

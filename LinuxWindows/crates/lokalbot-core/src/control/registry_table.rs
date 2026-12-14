@@ -976,6 +976,15 @@ pub(super) fn table() -> Vec<SettingSpec> {
             "Catalog id of the on-device Think model.",
         ),
         e(
+            "unifiedInferenceEnabled",
+            Models,
+            "Use unified inference engine (experimental)",
+            Bool,
+            Preference,
+            "lokalbot-inferd unified inference daemon llama-server llguidance experimental",
+            "Run built-in Think, embedding, and autocomplete models on lokalbot-inferd instead of legacy llama-server. Multimodal and speech models stay on llama-server.",
+        ),
+        e(
             "customBuiltInModels",
             Models,
             "Imported Think models",

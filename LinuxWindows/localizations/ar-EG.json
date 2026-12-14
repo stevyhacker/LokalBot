@@ -34,6 +34,8 @@
   "About {0} to download": "حوالي {0} للتحميل",
   "Accessible text + pixels": "نص يمكن الوصول إليه + وحدات البكسل",
   "Accessible text only": "النص الذي يمكن الوصول إليه فقط",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "بيئة التشغيل النشطة: llama-server القديم (هيحوّل لـ lokalbot-inferd الموحد لما الطلبات الشغالة تخلص).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "بيئة التشغيل النشطة: lokalbot-inferd الموحد (هيحوّل لـ llama-server القديم لما الطلبات الشغالة تخلص).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "ضيف عنوان URL لخادم الإكمال التلقائي في «مكان تشغيل الإكمال التلقائي».",
   "Add a space after accepting a word": "ضيف مسافة بعد قبول الكلمة",
   "Add one rule at a time.": "أضف قاعدة واحدة في كل مرة.",

@@ -34,6 +34,8 @@
   "About {0} to download": "Acerca de {0} para descargar",
   "Accessible text + pixels": "Texto accesible + píxeles",
   "Accessible text only": "Sólo texto accesible",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Motor activo: llama-server clásico (cambiará a lokalbot-inferd unificado cuando terminen las solicitudes activas).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Motor activo: lokalbot-inferd unificado (cambiará a llama-server clásico cuando terminen las solicitudes activas).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Añade una URL de servidor para Autocompletar en «Dónde se ejecuta Autocompletar».",
   "Add a space after accepting a word": "Añadir un espacio tras aceptar una palabra",
   "Add one rule at a time.": "Agregue una regla a la vez.",

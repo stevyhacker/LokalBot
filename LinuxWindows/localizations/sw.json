@@ -34,6 +34,8 @@
   "About {0} to download": "Kuhusu {0} kupakua",
   "Accessible text + pixels": "Maandishi + pikseli zinazoweza kufikiwa",
   "Accessible text only": "Maandishi yanayoweza kufikiwa pekee",
+  "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).": "Mazingira yanayotumika: llama-server ya zamani (itahamia lokalbot-inferd ya pamoja maombi yanayoendelea yakimalizika).",
+  "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).": "Mazingira yanayotumika: lokalbot-inferd ya pamoja (itahamia llama-server ya zamani maombi yanayoendelea yakimalizika).",
   "Add a server URL for autocomplete under Where autocomplete runs.": "Ongeza URL ya seva ya ukamilishaji otomatiki chini ya Mahali ukamilishaji otomatiki unapoendeshwa.",
   "Add a space after accepting a word": "Ongeza nafasi baada ya kukubali neno",
   "Add one rule at a time.": "Ongeza sheria moja kwa wakati mmoja.",

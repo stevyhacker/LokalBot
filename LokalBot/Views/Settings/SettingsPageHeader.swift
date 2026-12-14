@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import Observation
 import SwiftUI
 
 extension SettingsStatus.Input {
@@ -38,37 +40,87 @@ extension SettingsStatus.Input {
     }
 }
 
-struct SettingsStatusObserver: View {
-    @ObservedObject var app: AppState
-    @ObservedObject var permissions: PermissionManager
-    @ObservedObject var modelRoles: ModelRoles
-    @ObservedObject var access: AgentReadAccess
-    @ObservedObject var settingsControl: SettingsControlAccessManager
-    @ObservedObject var email: EmailController
-    @ObservedObject var companion: CompanionHost
-    @ObservedObject var calendar: EventKitCalendarEventProvider
-    @ObservedObject var checks: ModelCheckController
-    @Binding var status: SettingsStatus
-    @State private var estimator = DownloadTimeEstimator()
-    @State private var minutesLeft: Int?
+@MainActor
+@Observable
+final class SettingsStatusModel {
+    private(set) var status = SettingsStatus(.init())
 
-    var body: some View {
-        let current = SettingsStatus(.init(app: app, permissions: permissions, downloadMinutesLeft: minutesLeft))
-        Color.clear
-            .accessibilityHidden(true)
-            .onChange(of: current, initial: true) { _, latest in
-                if status != latest { status = latest }
+    @ObservationIgnored private weak var app: AppState?
+    @ObservationIgnored private weak var permissions: PermissionManager?
+    @ObservationIgnored private var observers: Set<AnyCancellable> = []
+    @ObservationIgnored private var estimator = DownloadTimeEstimator()
+    @ObservationIgnored private var minutesLeft: Int?
+    @ObservationIgnored private var lastDownloadArrived: Int64?
+    @ObservationIgnored private var refreshScheduled = false
+    @ObservationIgnored private var connectedAppID: ObjectIdentifier?
+
+    func bind(app: AppState, permissions: PermissionManager) {
+        let appID = ObjectIdentifier(app)
+        if connectedAppID == appID, self.permissions === permissions, !observers.isEmpty {
+            refresh()
+            return
+        }
+        connectedAppID = appID
+        self.app = app
+        self.permissions = permissions
+        observers.removeAll()
+        subscribe(app.objectWillChange)
+        subscribe(permissions.objectWillChange)
+        subscribe(app.modelRoles.objectWillChange)
+        subscribe(app.agentReadAccess.objectWillChange)
+        subscribe(app.settingsControl.objectWillChange)
+        subscribe(app.email.objectWillChange)
+        subscribe(app.companion.objectWillChange)
+        subscribe(app.calendar.objectWillChange)
+        subscribe(app.modelChecks.objectWillChange)
+        refresh()
+    }
+
+    func unbind() {
+        observers.removeAll()
+        connectedAppID = nil
+        app = nil
+        permissions = nil
+        refreshScheduled = false
+        estimator.reset()
+        minutesLeft = nil
+        lastDownloadArrived = nil
+    }
+
+    func refresh(now: Date = Date()) {
+        refreshScheduled = false
+        guard let app, let permissions else { return }
+        let initial = SettingsStatus(.init(app: app, permissions: permissions, downloadMinutesLeft: minutesLeft))
+        let arrived = initial.runningDownload?.arrived
+        let resolved: SettingsStatus
+        if arrived != lastDownloadArrived {
+            lastDownloadArrived = arrived
+            if let running = initial.runningDownload {
+                estimator.record(downloadedBytes: running.arrived, at: now)
+                minutesLeft = estimator.minutesLeft(totalBytes: running.total)
+            } else {
+                estimator.reset()
+                minutesLeft = nil
             }
-            .onChange(of: current.runningDownload?.arrived) { _, _ in
-                guard let running = current.runningDownload else {
-                    estimator.reset()
-                    minutesLeft = nil
-                    return
-                }
-                estimator.record(downloadedBytes: running.arrived, at: Date())
-                let left = estimator.minutesLeft(totalBytes: running.total)
-                if left != minutesLeft { minutesLeft = left }
-            }
+            resolved = SettingsStatus(.init(app: app, permissions: permissions, downloadMinutesLeft: minutesLeft))
+        } else {
+            resolved = initial
+        }
+        if status != resolved { status = resolved }
+    }
+
+    private func subscribe<P: Publisher>(_ publisher: P) where P.Failure == Never {
+        publisher.sink { [weak self] _ in
+            self?.scheduleRefresh()
+        }.store(in: &observers)
+    }
+
+    private func scheduleRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
     }
 }
 

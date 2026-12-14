@@ -4,11 +4,22 @@ import CryptoKit
 struct ModelCheckIdentity: Equatable {
     let parts: [String]
 
-    init(role: ModelRole, settings: AppSettings, apiKey: String = "") {
+    init(
+        role: ModelRole,
+        settings: AppSettings,
+        apiKey: String = "",
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
         func entryIdentity(_ id: String) -> String {
             guard let entry = ModelCatalog.entry(id: id, custom: settings.customBuiltInModels) else { return id }
             return [id, entry.fileName, entry.url, entry.expectedSHA256 ?? ""].joined(separator: "\n")
         }
+        let localRuntime = UnifiedInferMode.isUnifiedEnabled(
+            environment: environment,
+            settingEnabled: settings.unifiedInferenceEnabled
+        )
+            ? "unified"
+            : "legacy"
         switch role {
         case .transcribe:
             let encoder = JSONEncoder()
@@ -24,7 +35,7 @@ struct ModelCheckIdentity: Equatable {
                      settings.transcriptionPrompt] + remote
         case .think:
             switch settings.summarizerBackend {
-            case .builtIn: parts = [settings.summarizerBackend.rawValue, entryIdentity(settings.builtInModelID)]
+            case .builtIn: parts = [settings.summarizerBackend.rawValue, entryIdentity(settings.builtInModelID), localRuntime]
             case .appleIntelligence: parts = [settings.summarizerBackend.rawValue]
             case .ollama:
                 parts = [settings.summarizerBackend.rawValue, settings.ollamaBaseURL, settings.ollamaModel,
@@ -48,7 +59,7 @@ struct ModelCheckIdentity: Equatable {
             }
         case .autocomplete:
             parts = [entryIdentity(settings.cotypingBuiltInModelID), String(settings.cotypingInProcessRuntime),
-                     String(settings.cotypingMaxWords), settings.cotypingRouteFingerprint]
+                     String(settings.cotypingMaxWords), settings.cotypingRouteFingerprint, localRuntime]
         }
     }
 }

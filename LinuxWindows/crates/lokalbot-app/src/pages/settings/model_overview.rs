@@ -27,9 +27,10 @@ use lokalbot_i18n::{directional, fill};
 
 type RowAction = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
-pub const ADVANCED_SETTINGS: [&str; 5] = [
+pub const ADVANCED_SETTINGS: [&str; 6] = [
     "settings.thinkReasoningLevel",
     "settings.generationBudgetPreset",
+    "settings.unifiedInferenceEnabled",
     "settings.modelDownloadSource",
     "settings.llamaBackend",
     "settings.modelStorage",
@@ -983,6 +984,10 @@ impl SettingsPage {
                 .into_any_element(),
             )
             .row(
+                "settings.unifiedInferenceEnabled",
+                self.unified_inference_row(settings, cx),
+            )
+            .row(
                 "settings.modelDownloadSource",
                 super::model_options::download_source_row(
                     settings.model_download_source,
@@ -1023,6 +1028,58 @@ impl SettingsPage {
                 ),
             );
         vec![section]
+    }
+
+    fn unified_inference_row(&self, settings: &Settings, cx: &mut Context<Self>) -> AnyElement {
+        let paths = self.data.read(cx).library.paths().clone();
+        let legacy_forced = lokalbot_ai::runtime::inferd::is_legacy_forced();
+        let env_unified = lokalbot_ai::runtime::inferd::is_env_unified_forced();
+        let binary_available = lokalbot_ai::runtime::inferd::find_inferd_binary(&paths).is_some();
+        let selected_unified = !legacy_forced
+            && binary_available
+            && (env_unified || settings.unified_inference_enabled);
+        let pending_switch = cx
+            .try_global::<crate::bridge::EngineHandle>()
+            .is_some_and(|engine| {
+                engine.0.runtime().statuses().iter().any(|status| {
+                    status.running
+                        && lokalbot_ai::runtime::inferd::cli_role_name(status.role).is_some()
+                        && status.unified != selected_unified
+                })
+            });
+        let status_line = unified_inference_status_text(
+            legacy_forced,
+            env_unified,
+            binary_available,
+            settings.unified_inference_enabled,
+            pending_switch,
+        );
+        let detail = format!(
+            "{} {}",
+            lokalbot_i18n::tr(
+                "Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers.",
+            ),
+            status_line,
+        );
+        let data = self.data.clone();
+        settings_row::row(
+            "settings.unifiedInferenceEnabled",
+            lokalbot_i18n::tr("Use unified inference engine (experimental)"),
+            Some(detail.into()),
+            settings_row::switch(
+                "settings-unified-inference-enabled",
+                settings.unified_inference_enabled,
+                move |on, _, cx| {
+                    data.update(cx, |data, cx| {
+                        data.update_settings(|s| s.unified_inference_enabled = on, cx)
+                    })
+                },
+            )
+            .disabled(legacy_forced || !binary_available),
+            self.is_focused("settings.unifiedInferenceEnabled"),
+            cx,
+        )
+        .into_any_element()
     }
 
     fn llama_row(
@@ -1542,6 +1599,37 @@ impl SettingsPage {
     }
 }
 
+fn unified_inference_status_text(
+    legacy_forced: bool,
+    env_unified: bool,
+    binary_available: bool,
+    setting_enabled: bool,
+    pending_switch: bool,
+) -> &'static str {
+    let selected_unified = !legacy_forced && binary_available && (env_unified || setting_enabled);
+    if legacy_forced {
+        lokalbot_i18n::tr("Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY).")
+    } else if !binary_available {
+        lokalbot_i18n::tr(
+            "Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build).",
+        )
+    } else if pending_switch && selected_unified {
+        lokalbot_i18n::tr(
+            "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish).",
+        )
+    } else if pending_switch {
+        lokalbot_i18n::tr(
+            "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish).",
+        )
+    } else if selected_unified && env_unified {
+        lokalbot_i18n::tr("Active runtime: unified lokalbot-inferd (enabled by environment).")
+    } else if selected_unified {
+        lokalbot_i18n::tr("Active runtime: unified lokalbot-inferd.")
+    } else {
+        lokalbot_i18n::tr("Active runtime: legacy llama-server.")
+    }
+}
+
 pub(super) fn drill_row(
     id: &'static str,
     title: impl Into<SharedString>,
@@ -1822,6 +1910,39 @@ mod tests {
         assert_eq!(
             online_summary(&settings),
             "ai.example.com, audio.example.org"
+        );
+    }
+
+    #[test]
+    fn unified_inference_status_reflects_env_binary_and_setting() {
+        assert!(ADVANCED_SETTINGS.contains(&"settings.unifiedInferenceEnabled"));
+        assert_eq!(
+            unified_inference_status_text(true, true, true, true, false),
+            "Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)."
+        );
+        assert_eq!(
+            unified_inference_status_text(false, false, false, true, false),
+            "Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)."
+        );
+        assert_eq!(
+            unified_inference_status_text(false, false, true, true, true),
+            "Active runtime: legacy llama-server (switching to unified lokalbot-inferd when active requests finish)."
+        );
+        assert_eq!(
+            unified_inference_status_text(false, false, true, false, true),
+            "Active runtime: unified lokalbot-inferd (switching to legacy llama-server when active requests finish)."
+        );
+        assert_eq!(
+            unified_inference_status_text(false, true, true, false, false),
+            "Active runtime: unified lokalbot-inferd (enabled by environment)."
+        );
+        assert_eq!(
+            unified_inference_status_text(false, false, true, true, false),
+            "Active runtime: unified lokalbot-inferd."
+        );
+        assert_eq!(
+            unified_inference_status_text(false, false, true, false, false),
+            "Active runtime: legacy llama-server."
         );
     }
 }

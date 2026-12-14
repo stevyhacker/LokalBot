@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "بنكتب وصل لفين من الاجتماعات (%lld) وشغل الخط الزمني…";
 "Writing where it stands from Timeline work and the overnight review…" = "بنكتب وصل لفين من شغل الخط الزمني والمراجعة الليلية…";
 "Writing where it stands from Timeline work…" = "بنكتب وصل لفين من شغل الخط الزمني…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "بيئة التشغيل النشطة: llama-server القديم (مفروض من LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "بيئة التشغيل النشطة: llama-server القديم (lokalbot-inferd مش مدمج في النسخة دي).";
+"Active runtime: legacy llama-server." = "بيئة التشغيل النشطة: llama-server القديم.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "بيئة التشغيل النشطة: lokalbot-inferd الموحد (متفعّل من متغيرات البيئة).";
+"Active runtime: unified lokalbot-inferd." = "بيئة التشغيل النشطة: lokalbot-inferd الموحد.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "بيشغّل نماذج التفكير والتضمين والإكمال التلقائي المدمجة على lokalbot-inferd عشان إعادة استخدام أسرع للمطالبات وملء مسبق مجزأ ومخططات JSON بـ LLGuidance. النماذج متعددة الوسائط والكلام بتفضل على llama-server. التبديل بيعيد تشغيل خوادم النماذج المحلية.";
+"Use unified inference engine (experimental)" = "استخدام محرك الاستدلال الموحد (تجريبي)";

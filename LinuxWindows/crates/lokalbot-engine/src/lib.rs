@@ -616,6 +616,9 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                 shared
                     .runtime
                     .set_backend_preference(&settings.llama_backend);
+                shared
+                    .runtime
+                    .set_unified_inference_enabled(settings.unified_inference_enabled);
                 lokalbot_core::SpeakerAttribution::set_microphone_is_user(
                     settings.microphone_is_user,
                 );

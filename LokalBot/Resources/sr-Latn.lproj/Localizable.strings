@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "Pisanje trenutnog stanja na osnovu sastanaka (%lld) i rada u Vremenskoj liniji…";
 "Writing where it stands from Timeline work and the overnight review…" = "Pisanje trenutnog stanja na osnovu rada u Vremenskoj liniji i noćne analize…";
 "Writing where it stands from Timeline work…" = "Pisanje trenutnog stanja na osnovu rada u Vremenskoj liniji…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "Aktivno okruženje: klasični llama-server (nametnuto preko LOKALBOT_INFER_LEGACY).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "Aktivno okruženje: klasični llama-server (lokalbot-inferd nije uključen u ovu verziju).";
+"Active runtime: legacy llama-server." = "Aktivno okruženje: klasični llama-server.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "Aktivno okruženje: objedinjeni lokalbot-inferd (uključeno preko okruženja).";
+"Active runtime: unified lokalbot-inferd." = "Aktivno okruženje: objedinjeni lokalbot-inferd.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "Pokreće ugrađene modele za Razmišljanje, vektore i automatsko dovršavanje na lokalbot-inferd radi brže ponovne upotrebe promptova, obrade u delovima i LLGuidance JSON šema. Multimodalni i govorni modeli ostaju na llama-server. Promena ponovo pokreće lokalne servere modela.";
+"Use unified inference engine (experimental)" = "Koristi objedinjeni mehanizam zaključivanja (eksperimentalno)";

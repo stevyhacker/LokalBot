@@ -2736,3 +2736,10 @@
 "Writing where it stands from %lld meetings and Timeline work…" = "%lld సమావేశాలు మరియు కాలరేఖ పని నుంచి ప్రస్తుత స్థితిని రాస్తోంది…";
 "Writing where it stands from Timeline work and the overnight review…" = "కాలరేఖ పని మరియు రాత్రి సమీక్ష నుంచి ప్రస్తుత స్థితిని రాస్తోంది…";
 "Writing where it stands from Timeline work…" = "కాలరేఖ పని నుంచి ప్రస్తుత స్థితిని రాస్తోంది…";
+"Active runtime: legacy llama-server (forced by LOKALBOT_INFER_LEGACY)." = "సక్రియ రన్‌టైమ్: పాత llama-server (LOKALBOT_INFER_LEGACY ద్వారా నిర్బంధించబడింది).";
+"Active runtime: legacy llama-server (lokalbot-inferd is not bundled in this build)." = "సక్రియ రన్‌టైమ్: పాత llama-server (ఈ బిల్డ్‌లో lokalbot-inferd చేర్చబడలేదు).";
+"Active runtime: legacy llama-server." = "సక్రియ రన్‌టైమ్: పాత llama-server.";
+"Active runtime: unified lokalbot-inferd (enabled by environment)." = "సక్రియ రన్‌టైమ్: ఏకీకృత lokalbot-inferd (ఎన్విరాన్‌మెంట్ ద్వారా ప్రారంభించబడింది).";
+"Active runtime: unified lokalbot-inferd." = "సక్రియ రన్‌టైమ్: ఏకీకృత lokalbot-inferd.";
+"Runs built-in Think, embedding, and autocomplete models on lokalbot-inferd for faster prompt reuse, chunked prefill, and LLGuidance JSON schemas. Multimodal and speech models stay on llama-server. Switching restarts local model servers." = "వేగవంతమైన ప్రాంప్ట్ పునర్వినియోగం, చంక్డ్ ప్రీఫిల్ మరియు LLGuidance JSON స్కీమాల కోసం అంతర్నిర్మిత Think, ఎంబెడింగ్ మరియు ఆటోకంప్లీట్ మోడళ్లను lokalbot-inferd పై నడుపుతుంది. మల్టీమోడల్ మరియు స్పీచ్ మోడళ్లు llama-server పైనే ఉంటాయి. మార్చితే స్థానిక మోడల్ సర్వర్లు మళ్లీ ప్రారంభమవుతాయి.";
+"Use unified inference engine (experimental)" = "ఏకీకృత ఇన్ఫరెన్స్ ఇంజిన్‌ను ఉపయోగించండి (ప్రయోగాత్మక)";
