@@ -7,12 +7,12 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
 use lokalbot_infer_core::{
-    AnchorId, AnchorKey, ArenaAction, DecodeRows, DecodeSlotStep, ElasticAllocation,
-    ElasticMemoryArena, GrammarCache, GrammarFactory, GrammarMatcher, MemoryBudget, MemoryPlatform,
-    ModelBackend, ModelHandle, ModelLoadSpec, NgramDrafter, PREFILL_CHUNK_TOKENS,
-    PrefixAnchorStore, PriorityScheduler, SlotId, SlotKind, SpecDraftController, ThinkingAction,
-    ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase, TokenBitmaskRef, Utf8StreamDecoder,
-    WorkPhase,
+    AUTOCOMPLETE_HISTORY, AnchorId, AnchorKey, ArenaAction, DecodeRows, DecodeSlotStep,
+    ElasticAllocation, ElasticMemoryArena, GrammarCache, GrammarFactory, GrammarMatcher,
+    MemoryBudget, MemoryPlatform, ModelBackend, ModelHandle, ModelLoadSpec, NgramDrafter,
+    PREFILL_CHUNK_TOKENS, PrefixAnchorStore, PriorityScheduler, SlotId, SlotKind,
+    SpecDraftController, ThinkingAction, ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase,
+    TokenBitmaskRef, Utf8StreamDecoder, WorkPhase,
 };
 use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan};
 use lokalbot_infer_proto::{
@@ -23,13 +23,19 @@ use parking_lot::{Condvar, Mutex};
 
 const AUTO_CHECKPOINT_MIN_TOKENS: usize = 4;
 const AUTO_CHECKPOINT_MAX_TOKENS: usize = 4_096;
-const AUTO_CHECKPOINT_RING_LEN: usize = 2;
+const AUTOCOMPLETE_TAIL_TOKENS: u32 = 8;
 const USER_PREFIX_BLOCK_TOKENS: usize = 32;
+
+#[derive(Clone, Copy)]
+enum CheckpointState {
+    Sequence(SlotId),
+    Snapshot(AnchorId),
+}
 
 struct SlotPromptCheckpoint {
     ring_slot: usize,
     tokens: Vec<i32>,
-    anchor_id: AnchorId,
+    state: CheckpointState,
 }
 
 struct EngineState<B: ModelBackend> {
@@ -562,7 +568,7 @@ fn admit_job<B: ModelBackend>(
             spec.payload.as_ref().map_or(0, String::len)
         });
 
-    let prefill_end = if job.request.prefill_only {
+    let prefill_end = if job.request.prefill_only && job.request.role != Role::Autocomplete {
         tokens.len()
     } else {
         tokens.len().saturating_sub(1)
@@ -570,6 +576,7 @@ fn admit_job<B: ModelBackend>(
     let slot_key = (handle, slot_id);
     let kv_setup = (|| -> Result<(u32, Option<usize>)> {
         let mut cached_tokens = 0u32;
+        let mut shared_sequence = None;
         let user_prefix = job.request.flags.user_prefix_bytes();
         let user_end = if user_prefix
             && !job.request.skip_kv_reuse
@@ -640,7 +647,7 @@ fn admit_job<B: ModelBackend>(
         if !job.request.skip_kv_reuse
             && cached_tokens == 0
             && prefill_end > 0
-            && let Some((anchor_id, cp_len)) =
+            && let Some((checkpoint, cp_len)) =
                 state.slot_checkpoints.get(&slot_key).and_then(|list| {
                     list.iter()
                         .filter(|cp| {
@@ -649,13 +656,23 @@ fn admit_job<B: ModelBackend>(
                                 && tokens[..cp.tokens.len()] == cp.tokens[..]
                         })
                         .max_by_key(|cp| cp.tokens.len())
-                        .map(|cp| (cp.anchor_id, cp.tokens.len()))
+                        .map(|cp| (cp.state, cp.tokens.len()))
                 })
-            && let Ok(restored) = state
-                .backend
-                .restore_prefix_anchor(handle, slot_id, anchor_id)
+            && match checkpoint {
+                CheckpointState::Sequence(from) => state
+                    .backend
+                    .copy_slot_kv(handle, from, slot_id)
+                    .unwrap_or(false),
+                CheckpointState::Snapshot(id) => state
+                    .backend
+                    .restore_prefix_anchor(handle, slot_id, id)
+                    .is_ok_and(|n| n as usize == cp_len),
+            }
         {
-            cached_tokens = restored.min(cp_len as u32);
+            if let CheckpointState::Sequence(id) = checkpoint {
+                shared_sequence = Some(id);
+            }
+            cached_tokens = cp_len as u32;
             state
                 .slot_live_tokens
                 .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
@@ -663,6 +680,25 @@ fn admit_job<B: ModelBackend>(
         if cached_tokens == 0 {
             state.backend.clear_slot_kv(handle, slot_id, 0)?;
             state.slot_live_tokens.entry(slot_key).or_default().clear();
+        }
+        if let Some(checkpoints) = state.slot_checkpoints.get_mut(&slot_key) {
+            let mut available = model_context_tokens
+                .saturating_sub(prompt_tokens)
+                .saturating_sub(job.request.max_answer_tokens)
+                as usize;
+            for cp in checkpoints.iter_mut() {
+                if let CheckpointState::Sequence(seq) = cp.state
+                    && shared_sequence != Some(seq)
+                {
+                    if cp.tokens.len() <= available {
+                        available -= cp.tokens.len();
+                    } else {
+                        state.backend.clear_slot_kv(handle, seq, 0)?;
+                        cp.tokens.clear();
+                    }
+                }
+            }
+            checkpoints.retain(|cp| !cp.tokens.is_empty());
         }
         let prefix_anchor_end = if user_prefix {
             user_end.filter(|&end| end > cached_tokens as usize)
@@ -705,6 +741,18 @@ fn admit_job<B: ModelBackend>(
     *refs = refs.saturating_add(1);
     state.arena.set_pinned(&resident_model_id, true);
 
+    let mut prefill_end = prefill_end;
+    if job.request.role == Role::Autocomplete
+        && !job.request.prefill_only
+        && job.request.shared_prefix_key.is_none()
+    {
+        let remaining = prefill_end.saturating_sub(cached_tokens as usize);
+        if state.backend.supports_partial_kv_rollback(handle) {
+            prefill_end -= remaining % PREFILL_CHUNK_TOKENS as usize;
+        } else if cached_tokens > 0 && remaining < AUTOCOMPLETE_TAIL_TOKENS as usize {
+            prefill_end = cached_tokens as usize;
+        }
+    }
     let stage = if job.request.prefill_only || (cached_tokens as usize) < prefill_end {
         SlotStage::Prefill {
             cursor: cached_tokens as usize,
@@ -905,35 +953,40 @@ fn run_prefill_step<B: ModelBackend>(
                 if !already_saved {
                     let ring_slot = {
                         let c = state.slot_checkpoint_cursor.entry(slot_key).or_insert(0);
-                        let chosen = *c % AUTO_CHECKPOINT_RING_LEN;
+                        let chosen = *c % AUTOCOMPLETE_HISTORY.len();
                         *c = c.wrapping_add(1);
                         chosen
                     };
-                    let auto_key = AnchorKey {
-                        model_hash: slot.resident_model_id.clone(),
-                        prefix_key: format!(
-                            "auto:{}:{}:{}",
-                            slot.handle.0, slot.slot_id.0, ring_slot
-                        ),
+                    let seq = AUTOCOMPLETE_HISTORY[ring_slot];
+                    let saved = if slot.request.role == Role::Autocomplete
+                        && state
+                            .backend
+                            .copy_slot_kv(slot.handle, slot.slot_id, seq)
+                            .unwrap_or(false)
+                    {
+                        Some(CheckpointState::Sequence(seq))
+                    } else {
+                        let key = AnchorKey {
+                            model_hash: slot.resident_model_id.clone(),
+                            prefix_key: format!(
+                                "auto:{}:{}:{}",
+                                slot.handle.0, slot.slot_id.0, ring_slot
+                            ),
+                        };
+                        state
+                            .backend
+                            .save_prefix_anchor(slot.handle, slot.slot_id, *prefill_end as u32, key)
+                            .ok()
+                            .map(|(id, _)| CheckpointState::Snapshot(id))
                     };
-                    if let Ok((anchor_id, _)) = state.backend.save_prefix_anchor(
-                        slot.handle,
-                        slot.slot_id,
-                        *prefill_end as u32,
-                        auto_key,
-                    ) {
-                        let list = state.slot_checkpoints.entry(slot_key).or_default();
-                        if let Some(existing) = list.iter_mut().find(|cp| cp.ring_slot == ring_slot)
-                        {
-                            existing.tokens = target_tokens.to_vec();
-                            existing.anchor_id = anchor_id;
-                        } else {
-                            list.push(SlotPromptCheckpoint {
-                                ring_slot,
-                                tokens: target_tokens.to_vec(),
-                                anchor_id,
-                            });
-                        }
+                    let list = state.slot_checkpoints.entry(slot_key).or_default();
+                    list.retain(|cp| cp.ring_slot != ring_slot);
+                    if let Some(saved) = saved {
+                        list.push(SlotPromptCheckpoint {
+                            ring_slot,
+                            tokens: target_tokens.to_vec(),
+                            state: saved,
+                        });
                     }
                 }
             }
@@ -1205,7 +1258,16 @@ fn run_decode_batch_step<B: ModelBackend>(
         } else {
             None
         };
-        let proposals = if batch_indices.len() == 1
+        let prompt_prefix = if *step_idx == 0 && slot.request.role == Role::Autocomplete {
+            slot.tokens
+                .get(slot.pos as usize..slot.tokens.len().saturating_sub(1))
+                .unwrap_or_default()
+                .to_vec()
+        } else {
+            Vec::new()
+        };
+        let proposals = if prompt_prefix.is_empty()
+            && batch_indices.len() == 1
             && slot.fsm.phase() == ThinkingPhase::Answer
             && grammar_mask.is_none()
             && slot.request.n_probs == 0
@@ -1220,6 +1282,7 @@ fn run_decode_batch_step<B: ModelBackend>(
         steps.push(DecodeSlotStep {
             slot: slot.slot_id,
             position: slot.pos,
+            prompt_prefix,
             rows: DecodeRows::Exact {
                 pending_token: *pending_token,
                 acceptable_proposals: proposals,
@@ -1263,7 +1326,7 @@ fn run_decode_batch_step<B: ModelBackend>(
         }
     };
 
-    for (&idx, outcome) in valid_indices.iter().zip(outcomes) {
+    for ((&idx, step), outcome) in valid_indices.iter().zip(steps).zip(outcomes) {
         let slot = &mut active[idx];
         let max_steps = slot.request.max_answer_tokens.max(1);
         let model_default_thinking_cap = slot.model_context_tokens.saturating_sub(
@@ -1290,13 +1353,20 @@ fn run_decode_batch_step<B: ModelBackend>(
             continue;
         };
 
-        state
+        if !step.prompt_prefix.is_empty() {
+            *ttft_ms = slot.started.elapsed().as_secs_f64() * 1_000.0;
+            *prompt_ms = *ttft_ms;
+            *decode_started = Instant::now();
+        }
+        let live = state
             .slot_live_tokens
             .entry((target_handle, slot.slot_id))
-            .or_default()
-            .extend_from_slice(&outcome.committed_tokens);
+            .or_default();
+        live.extend_from_slice(&step.prompt_prefix);
+        live.extend_from_slice(&outcome.committed_tokens);
         slot.pos = slot
             .pos
+            .saturating_add(step.prompt_prefix.len() as u32)
             .saturating_add(outcome.committed_tokens.len() as u32);
         *draft_proposed =
             draft_proposed.saturating_add(outcome.verdict.proposed_tokens.len() as u32);

@@ -986,11 +986,21 @@ fn completion_payload_to_request(request_id: u64, payload: &Value) -> InferReque
         conversation_id: None,
         shared_prefix_key,
         shared_prefix_bytes,
-        grammar: GrammarSpec::default(),
+        grammar: payload
+            .get("grammar")
+            .and_then(Value::as_str)
+            .and_then(parse_gbnf_prefix_grammar)
+            .map(|prefix| GrammarSpec {
+                kind: GrammarKind::TokenHealPrefix,
+                payload: Some(prefix),
+            })
+            .unwrap_or_default(),
         max_answer_tokens,
         thinking_mode: ThinkingMode::HardOff,
         sampling,
         flags: InferFlags::default(),
+        prefill_only: max_answer_tokens == 0,
+        skip_kv_reuse: payload.get("cache_prompt").and_then(Value::as_bool) == Some(false),
         ..Default::default()
     }
 }
@@ -1795,6 +1805,23 @@ mod tests {
         assert!(hdr_resp.starts_with("HTTP/1.1 431"));
 
         handle.stop();
+    }
+
+    #[test]
+    fn openai_completions_preserve_autocomplete_prefill_and_cache_controls() {
+        let warm = completion_payload_to_request(1, &json!({"prompt":"abc", "max_tokens":0}));
+        assert!(warm.prefill_only && !warm.skip_kv_reuse);
+        let fresh =
+            completion_payload_to_request(2, &json!({"prompt":"abc", "cache_prompt":false}));
+        assert!(!fresh.prefill_only && fresh.skip_kv_reuse);
+        let healed = completion_payload_to_request(
+            3,
+            &json!({
+                "prompt": "abc", "grammar": r#"root ::= "\u0020\u0161\U0001F600" [^\x00]*"#
+            }),
+        );
+        assert_eq!(healed.grammar.kind, GrammarKind::TokenHealPrefix);
+        assert_eq!(healed.grammar.payload.as_deref(), Some(" š😀"));
     }
 
     #[test]

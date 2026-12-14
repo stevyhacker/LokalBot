@@ -165,8 +165,8 @@ actor LlamaServer {
          unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
          binaryProvider: (@Sendable () throws -> URL)? = nil,
          processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
-        self.init(port: role.port, role: role, contextTokens: contextTokens,
-                  extraArgs: extraArgs, environment: environment,
+        self.init(port: role.port, contextTokens: contextTokens,
+                  extraArgs: extraArgs, role: role, environment: environment,
                   runtimeAllowanceBytes: runtimeAllowanceBytes,
                   physicalMemoryBytes: physicalMemoryBytes,
                   unifiedSettingLoader: unifiedSettingLoader,
@@ -175,26 +175,13 @@ actor LlamaServer {
     }
 
     init(port: Int, contextTokens: Int, extraArgs: [String],
+         role: LlamaServerRole? = nil,
+         environment: [String: String] = [:],
          runtimeAllowanceBytes: Int64 = 512 * 1_048_576,
          physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
          unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
          binaryProvider: (@Sendable () throws -> URL)? = nil,
          processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
-        self.init(port: port, role: nil, contextTokens: contextTokens,
-                  extraArgs: extraArgs, environment: [:],
-                  runtimeAllowanceBytes: runtimeAllowanceBytes,
-                  physicalMemoryBytes: physicalMemoryBytes,
-                  unifiedSettingLoader: unifiedSettingLoader,
-                  binaryProvider: binaryProvider,
-                  processPathResolver: processPathResolver)
-    }
-
-    private init(port: Int, role: LlamaServerRole?, contextTokens: Int, extraArgs: [String],
-                 environment: [String: String], runtimeAllowanceBytes: Int64,
-                 physicalMemoryBytes: UInt64,
-                 unifiedSettingLoader: @escaping @Sendable () -> Bool,
-                 binaryProvider: (@Sendable () throws -> URL)?,
-                 processPathResolver: @escaping @Sendable (pid_t) -> String?) {
         self.port = port
         self.role = role
         self.contextTokens = contextTokens
@@ -216,7 +203,9 @@ actor LlamaServer {
     private let sessionAuthenticationToken: String
     private var launchAuthenticationTokenURL: URL?
     private var loadedUnifiedMode: Bool?
+    private var failedUnifiedModelPath: String?
     var usesUnifiedRuntime: Bool { loadedUnifiedMode == true }
+    var usesLegacyTextRuntime: Bool { loadedUnifiedMode == false && loadedProjectorPath == nil }
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
     private let startup = AsyncSingleFlight()
@@ -295,7 +284,12 @@ actor LlamaServer {
            await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
             return
         }
-        try await start(modelAt: url, projectorAt: projectorURL)
+        if loadedUnifiedMode == true, loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path {
+            failedUnifiedModelPath = url.path
+        }
+        let preferUnified = failedUnifiedModelPath != url.path
+        failedUnifiedModelPath = nil
+        try await start(modelAt: url, projectorAt: projectorURL, preferUnified: preferUnified)
     }
 
     private func effectiveExtraArgs(modelAt url: URL, projectorAt projectorURL: URL?) -> [String] {
@@ -350,7 +344,7 @@ actor LlamaServer {
         return usage.identity
     }
 
-    private func start(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
+    private func start(modelAt url: URL, projectorAt projectorURL: URL?, preferUnified: Bool) async throws {
         await stop()
         do {
             try Self.ensurePrivateRuntimeDirectory()
@@ -379,12 +373,13 @@ actor LlamaServer {
             id: residencyID,
             bytes: estimatedResidentBytes(modelAt: url, projectorAt: projectorURL),
             currentReservedBytes: { Int64(clamping: ModelRuntimeRegistry.shared.totalEstimatedBytes) })
+        var attemptedUnified = false
         do {
             try Task.checkCancellation()
             let authenticationToken = sessionAuthenticationToken
             let authenticationTokenURL = try writeAuthenticationTokenFile(authenticationToken)
-            let unifiedSetting = unifiedSettingLoader()
-            let unifiedPlan = UnifiedInferMode.launchPlan(
+            let launchEnvironment = ProcessInfo.processInfo.environment.merging(environment) { _, added in added }
+            let unifiedPlan = preferUnified ? UnifiedInferMode.launchPlan(
                 role: role,
                 llamaServerBinary: binary,
                 modelURL: url,
@@ -394,16 +389,14 @@ actor LlamaServer {
                 contextTokens: contextTokens,
                 authenticationTokenFileURL: authenticationTokenURL,
                 physicalMemoryBytes: physicalMemoryBytes,
-                settingEnabled: unifiedSetting)
+                environment: launchEnvironment,
+                settingEnabled: unifiedSettingLoader()) : nil
             let launchedBinary = unifiedPlan?.executableURL ?? binary
             let process = Process()
             process.executableURL = launchedBinary
             if let unifiedPlan {
                 process.arguments = unifiedPlan.arguments
-                var merged = ProcessInfo.processInfo.environment
-                merged.merge(environment) { _, added in added }
-                merged.merge(unifiedPlan.environmentAdditions) { _, added in added }
-                process.environment = merged
+                process.environment = launchEnvironment.merging(unifiedPlan.environmentAdditions) { _, added in added }
                 lokalbotLog("lokalbot-inferd unified mode enabled port=\(port) model=\(url.lastPathComponent)")
             } else {
                 process.arguments = Self.serverArguments(
@@ -413,8 +406,7 @@ actor LlamaServer {
                     apiKeyFileURL: authenticationTokenURL,
                     extraArgs: launchExtraArgs)
                 if !environment.isEmpty {
-                    process.environment = ProcessInfo.processInfo.environment
-                        .merging(environment) { _, added in added }
+                    process.environment = launchEnvironment
                 }
             }
             process.standardOutput = FileHandle.nullDevice
@@ -433,6 +425,7 @@ actor LlamaServer {
                         reason: reason)
                 }
             }
+            attemptedUnified = unifiedPlan != nil
             try process.run()
             self.process = process
             outputTail = output
@@ -471,7 +464,9 @@ actor LlamaServer {
         } catch {
             await ModelResidency.shared.cancelLoad(loadReservation)
             await stop()
-            throw error
+            guard attemptedUnified, !Task.isCancelled, !(error is CancellationError) else { throw error }
+            lokalbotLog("lokalbot-inferd startup failed port=\(port), retrying with local llama-server")
+            try await start(modelAt: url, projectorAt: projectorURL, preferUnified: false)
         }
     }
 
@@ -557,6 +552,9 @@ actor LlamaServer {
         reason: String
     ) async {
         guard process?.processIdentifier == processIdentifier else { return }
+        if loadedUnifiedMode == true, outputTail?.isReady == true {
+            failedUnifiedModelPath = loadedModelPath
+        }
         let uptime = processStartedAt.map { Date().timeIntervalSince($0) }
         let model = loadedModelPath.map {
             URL(fileURLWithPath: $0).lastPathComponent

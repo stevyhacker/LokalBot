@@ -57,6 +57,14 @@ enum UnifiedInferMode {
         return nil
     }
 
+    static let bundledRuntimeAvailable: Bool = {
+        guard findInferdBinary() != nil,
+              let directory = Bundle.main.resourceURL?.appendingPathComponent("llama-cpp") else { return false }
+        return ["llama-server", "libllama.dylib"].allSatisfy {
+            FileManager.default.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }
+    }()
+
     static func cliRoleName(for role: LlamaServerRole?) -> String? {
         switch role {
         case .main:

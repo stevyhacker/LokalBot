@@ -59,6 +59,32 @@ final class CotypingEngineSelectorTests: XCTestCase {
         XCTAssertEqual(http.generateCalls, 0)
     }
 
+    func testUnifiedTakesPrecedenceAndPrewarmsOnlyTheOnDeviceModel() async throws {
+        let env = try GGUFFixture()
+        defer { env.tearDown() }
+        var settings = env.settings
+        settings.unifiedInferenceEnabled = true
+        let http = RecordingHTTPEngine()
+        let selector = CotypingEngineSelector(
+            http: http, makeLocal: { _ in
+                XCTFail("The local server already owns the model")
+                return RecordingLocalEngine()
+            },
+            settings: { settings }, storage: env.storage, unifiedAvailable: true,
+            verifyModel: { _, _ in self.modelURL })
+        let request = makeMinimalRequestExpectingNoServer()
+        await selector.prewarm()
+        await selector.prewarm(for: request)
+        XCTAssertEqual(http.prewarmCalls, 2)
+        XCTAssertEqual(selector.debounceProfile, .unified)
+        let result = try await selector.generate(request)
+        XCTAssertEqual(result.text, RecordingHTTPEngine.sentinel)
+        settings.cotypingBackend = .server
+        await selector.prewarm(for: request)
+        XCTAssertEqual(http.prewarmCalls, 2)
+        XCTAssertEqual(selector.debounceProfile, .modelServer)
+    }
+
     func testUsesLocalWhenFlagOnAppleSiliconAndModelResolves() {
         var s = AppSettings(); s.cotypingInProcessRuntime = true
         XCTAssertTrue(CotypingEngineSelector.shouldUseLocal(
@@ -232,6 +258,7 @@ final class CotypingEngineSelectorTests: XCTestCase {
         var currentSettings: AppSettings {
             var settings = AppSettings()
             settings.cotypingInProcessRuntime = true
+            settings.unifiedInferenceEnabled = false
             settings.customBuiltInModels = [first, second]
             settings.cotypingBuiltInModelID = selectedID
             return settings
@@ -482,6 +509,7 @@ final class CotypingEngineSelectorTests: XCTestCase {
                 fileName: fileName, url: "", sizeGB: 0, blurb: "", disablesThinking: false)
             var s = AppSettings()
             s.cotypingInProcessRuntime = true
+            s.unifiedInferenceEnabled = false
             s.customBuiltInModels = [custom]
             s.cotypingBuiltInModelID = custom.id
             settings = s
@@ -571,6 +599,8 @@ private final class RecordingServerEngine: CotypingCompleting {
 @MainActor
 private final class RecordingHTTPEngine: CotypingCompleting {
     static let sentinel = "HTTP-FALLBACK"
+    private(set) var prewarmCalls = 0
+    func prewarm() async throws { prewarmCalls += 1 }
     private(set) var generateCalls = 0
     private(set) var unloadCalls = 0
     var onGenerate: (() -> Void)?

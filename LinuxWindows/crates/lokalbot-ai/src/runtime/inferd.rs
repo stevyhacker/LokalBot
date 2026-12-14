@@ -55,7 +55,7 @@ pub fn unified_enabled_from_values_with_setting(
 }
 
 pub fn unified_enabled_from_values(legacy: Option<&str>, unified: Option<&str>) -> bool {
-    unified_enabled_from_values_with_setting(legacy, unified, false)
+    unified_enabled_from_values_with_setting(legacy, unified, true)
 }
 
 pub fn unified_enabled_with_setting(setting_enabled: bool) -> bool {
@@ -65,7 +65,7 @@ pub fn unified_enabled_with_setting(setting_enabled: bool) -> bool {
 }
 
 pub fn unified_enabled() -> bool {
-    unified_enabled_with_setting(false)
+    unified_enabled_with_setting(true)
 }
 
 pub fn default_marker_path(paths: &LibraryPaths) -> PathBuf {
@@ -323,7 +323,7 @@ pub fn role_server_launch_plan(
         context_tokens,
         token_file,
         total_vram_mib,
-        false,
+        true,
     )
 }
 
@@ -651,10 +651,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_flag_always_overrides_unified_opt_in() {
-        assert!(!unified_enabled_from_values(None, None));
-        assert!(!unified_enabled_from_values(None, Some("0")));
-        assert!(!unified_enabled_from_values(None, Some("false")));
+    fn legacy_flag_always_overrides_unified_default() {
+        assert!(unified_enabled_from_values(None, None));
+        assert!(unified_enabled_from_values(None, Some("0")));
+        assert!(unified_enabled_from_values(None, Some("false")));
         assert!(unified_enabled_from_values(None, Some("1")));
         assert!(unified_enabled_from_values(None, Some("true")));
         assert!(unified_enabled_from_values(Some("0"), Some("on")));

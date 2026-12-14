@@ -60,6 +60,10 @@ pub trait GgmlExecutor: Send {
     fn supports_dynamic_elastic_resize(&self) -> bool {
         false
     }
+    fn copy_slot_kv(&mut self, _handle: ModelHandle, _from: SlotId, _to: SlotId) -> Result<bool> {
+        Ok(false)
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()>;
     fn truncate_slot_kv(
         &mut self,
@@ -263,6 +267,16 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
 
     fn supports_dynamic_elastic_resize(&self) -> bool {
         true
+    }
+
+    fn copy_slot_kv(&mut self, handle: ModelHandle, from: SlotId, to: SlotId) -> Result<bool> {
+        let count = self
+            .decode_counts
+            .get(&(handle, from))
+            .copied()
+            .unwrap_or_default();
+        self.decode_counts.insert((handle, to), count);
+        Ok(true)
     }
 
     fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
@@ -653,6 +667,18 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         self.models.contains_key(&handle) && self.executor.supports_partial_kv_rollback(handle)
     }
 
+    fn copy_slot_kv(&mut self, handle: ModelHandle, from: SlotId, to: SlotId) -> Result<bool> {
+        self.ensure_handle(handle)?;
+        let Some(position) = self.slot_positions.get(&(handle, from)).copied() else {
+            return Ok(false);
+        };
+        if self.executor.copy_slot_kv(handle, from, to)? {
+            self.slot_positions.insert((handle, to), position);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
         self.ensure_handle(handle)?;
         self.executor.clear_slot_kv(handle, slot, from_pos)?;
@@ -727,6 +753,7 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
         for (step, outcome) in batch.iter().zip(outcomes.iter()) {
             let next_pos = step
                 .position
+                .saturating_add(step.prompt_prefix.len() as u32)
                 .saturating_add(outcome.committed_tokens.len() as u32);
             self.slot_positions.insert((handle, step.slot), next_pos);
         }
@@ -925,6 +952,7 @@ mod tests {
                     DecodeSlotStep {
                         slot: SlotId(0),
                         position: 100,
+                        prompt_prefix: Vec::new(),
                         rows: DecodeRows::Exact {
                             pending_token: 10,
                             acceptable_proposals: vec![11, 12],
@@ -936,6 +964,7 @@ mod tests {
                     DecodeSlotStep {
                         slot: SlotId(1),
                         position: 50,
+                        prompt_prefix: Vec::new(),
                         rows: DecodeRows::FrontPrefetch {
                             pending_token: 20,
                             lookahead_guesses: vec![21, 22, 23],

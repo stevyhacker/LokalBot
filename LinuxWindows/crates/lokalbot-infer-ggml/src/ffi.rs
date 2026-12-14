@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use anyhow::{Context as _, Result, anyhow};
 use libloading::Library;
 use lokalbot_infer_core::{
-    AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
-    ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
+    AUTOCOMPLETE_HISTORY, AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput,
+    MemoryBudget, ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef,
+    VerifyOutcome,
 };
 use lokalbot_infer_proto::{ChatMessage, KvQuant, Role, SamplingParams};
 use serde::{Deserialize, Serialize};
@@ -217,6 +218,7 @@ type FnTokenToPiece = unsafe extern "C" fn(*const c_void, i32, *mut c_char, i32,
 type FnDecode = unsafe extern "C" fn(*mut c_void, LlamaBatch) -> i32;
 type FnGetLogitsIth = unsafe extern "C" fn(*mut c_void, i32) -> *mut f32;
 type FnGetMemory = unsafe extern "C" fn(*const c_void) -> *mut c_void;
+type FnMemorySeqCp = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32);
 type FnMemorySeqRm = unsafe extern "C" fn(*mut c_void, i32, i32, i32) -> bool;
 type FnSetAbortCallback = unsafe extern "C" fn(
     *mut c_void,
@@ -272,6 +274,7 @@ const REQUIRED_CORE_SYMBOLS: &[&[u8]] = &[
     b"llama_get_logits_ith\0",
     b"llama_get_memory\0",
     b"llama_memory_seq_rm\0",
+    b"llama_memory_seq_cp\0",
     b"llama_set_abort_callback\0",
     b"llama_state_seq_get_size\0",
     b"llama_state_seq_get_data\0",
@@ -297,6 +300,7 @@ pub struct LibLlamaLibrary {
     fn_token_to_piece: FnTokenToPiece,
     fn_get_memory: FnGetMemory,
     fn_memory_seq_rm: FnMemorySeqRm,
+    fn_memory_seq_cp: FnMemorySeqCp,
     fn_set_abort_callback: FnSetAbortCallback,
     fn_state_seq_get_size: FnStateSeqGetSize,
     fn_state_seq_get_data: FnStateSeqGetData,
@@ -406,6 +410,7 @@ impl LibLlamaLibrary {
             fn_token_to_piece,
             fn_get_memory,
             fn_memory_seq_rm,
+            fn_memory_seq_cp,
             fn_set_abort_callback,
             fn_state_seq_get_size,
             fn_state_seq_get_data,
@@ -419,6 +424,7 @@ impl LibLlamaLibrary {
                 *library.get::<FnTokenToPiece>(b"llama_token_to_piece\0")?,
                 *library.get::<FnGetMemory>(b"llama_get_memory\0")?,
                 *library.get::<FnMemorySeqRm>(b"llama_memory_seq_rm\0")?,
+                *library.get::<FnMemorySeqCp>(b"llama_memory_seq_cp\0")?,
                 *library.get::<FnSetAbortCallback>(b"llama_set_abort_callback\0")?,
                 *library.get::<FnStateSeqGetSize>(b"llama_state_seq_get_size\0")?,
                 *library.get::<FnStateSeqGetData>(b"llama_state_seq_get_data\0")?,
@@ -438,6 +444,7 @@ impl LibLlamaLibrary {
             fn_token_to_piece,
             fn_get_memory,
             fn_memory_seq_rm,
+            fn_memory_seq_cp,
             fn_set_abort_callback,
             fn_state_seq_get_size,
             fn_state_seq_get_data,
@@ -1129,10 +1136,12 @@ impl GgmlExecutor for LibLlamaExecutor {
             } else {
                 1
             }
+        } else if spec.role == Role::Autocomplete {
+            3 + AUTOCOMPLETE_HISTORY.len() as u32
         } else {
             3
         };
-        cparams.kv_unified = spec.role == Role::Think;
+        cparams.kv_unified = matches!(spec.role, Role::Think | Role::Autocomplete);
         cparams.swa_full = spec.role == Role::Autocomplete;
         cparams.embeddings = is_embedder;
         let (type_k, type_v) = Self::kv_ggml_types(spec.kv_quant);
@@ -1539,6 +1548,24 @@ impl GgmlExecutor for LibLlamaExecutor {
             .is_some_and(|live| live.supports_partial_kv_rollback)
     }
 
+    fn copy_slot_kv(&mut self, handle: ModelHandle, from: SlotId, to: SlotId) -> Result<bool> {
+        let live = self
+            .models
+            .get(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        if from == to || u32::from(from.0.max(to.0)) >= live.n_seq_max {
+            return Ok(false);
+        }
+        unsafe {
+            let mem = (self.library.fn_get_memory)(live.ctx);
+            if mem.is_null() || !(self.library.fn_memory_seq_rm)(mem, i32::from(to.0), -1, -1) {
+                return Ok(false);
+            }
+            (self.library.fn_memory_seq_cp)(mem, i32::from(from.0), i32::from(to.0), -1, -1);
+        }
+        Ok(true)
+    }
+
     fn clear_slot_kv(&mut self, handle: ModelHandle, slot: SlotId, from_pos: u32) -> Result<()> {
         let live = self
             .models
@@ -1638,10 +1665,21 @@ impl GgmlExecutor for LibLlamaExecutor {
             } => (*pending_token, acceptable_proposals.as_slice()),
             DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[]),
         };
-        let use_spec =
-            can_speculate && grammar_mask.is_none() && step.n_probs == 0 && !proposals.is_empty();
+        let use_spec = can_speculate
+            && grammar_mask.is_none()
+            && step.n_probs == 0
+            && step.prompt_prefix.is_empty()
+            && !proposals.is_empty();
         if !use_spec {
-            self.decode_tokens(ctx, step.slot, &[pending_token], step.position, true, false)?;
+            let mut tail;
+            let tokens = if step.prompt_prefix.is_empty() {
+                std::slice::from_ref(&pending_token)
+            } else {
+                tail = step.prompt_prefix.clone();
+                tail.push(pending_token);
+                &tail[..]
+            };
+            self.decode_tokens(ctx, step.slot, tokens, step.position, true, false)?;
             let logits_ptr = unsafe { (self.library.fn_get_logits_ith)(ctx, -1) };
             if logits_ptr.is_null() {
                 return Err(anyhow!("llama_get_logits_ith returned null"));
@@ -1775,7 +1813,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                         ..
                     } if !acceptable_proposals.is_empty()
                 );
-                can_speculate && mask.is_none() && has_proposals
+                !step.prompt_prefix.is_empty() || (can_speculate && mask.is_none() && has_proposals)
             });
         if needs_per_step {
             let mut outcomes = Vec::with_capacity(steps.len());

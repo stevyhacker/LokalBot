@@ -3,6 +3,45 @@ import XCTest
 
 final class LlamaServerTests: XCTestCase {
 
+    func testBundledUnifiedAutocompletePrewarmsAndStreamsWithTheLocalModel() async throws {
+        guard let path = ProcessInfo.processInfo.environment["LOKALBOT_TEST_AUTOCOMPLETE_GGUF"] else {
+            throw XCTSkip("Set LOKALBOT_TEST_AUTOCOMPLETE_GGUF to a local autocomplete model for the bundled runtime replay.")
+        }
+        let model = URL(fileURLWithPath: path)
+        let port = try XCTUnwrap((52_000...58_000).first { LlamaServer.listeningPIDs(onPort: $0).isEmpty })
+        let server = LlamaServer(port: port, contextTokens: 4_096, extraArgs: ["--parallel", "1"],
+                                 role: .cotyping, unifiedSettingLoader: { AppSettings().unifiedInferenceEnabled })
+        defer { Task { await server.stop() } }
+        let broker = InferenceBroker(hooks: [.cotypingServer: .init(
+            ensure: { try await server.ensureRunning(modelAt: $0) },
+            stop: { await server.stop() })])
+        let engine = LeasedTextEngine(
+            base: OpenAICompatibleEngine(baseURL: server.baseURL, model: model.lastPathComponent,
+                                         apiKeyProvider: { await server.authenticationToken() },
+                                         chatDialect: .llamaServer, localServer: server),
+            broker: broker, role: .cotypingServer, modelURL: model, priority: .interactive, purpose: "cotyping")
+        let request = CompletionRequest(
+            prompt: "Hi Mira,\nThank you for sending me the notes from our meeting. I will send the checklist on",
+            maxTokens: 8, temperature: 0, topP: 1, topK: 20, minP: 0, repeatPenalty: 1, seed: 7,
+            stop: ["\n"], requiredPrefix: " Thu")
+        try await engine.prewarmAutocomplete(request)
+        let launchedUnified = await server.usesUnifiedRuntime
+        XCTAssertTrue(launchedUnified)
+        let text = try await engine.completeStreaming(request) { _ in }
+        XCTAssertTrue(text.hasPrefix(" Thu"), text)
+        let repeated = try await engine.complete(request)
+        XCTAssertEqual(text, repeated)
+        var boundary = request
+        boundary.requiredPrefix = " "
+        boundary.prompt = "Monday, Tuesday, Wednesday,"
+        boundary.checkFirstWord = true
+        let nextWord = try await engine.completeStreaming(boundary) { _ in }
+        XCTAssertTrue(nextWord.lowercased().hasPrefix(" thursday"), nextWord)
+        let stillUnified = await server.usesUnifiedRuntime
+        XCTAssertTrue(stillUnified)
+        await server.stop()
+    }
+
     func testOutputTailSaysWhyAStartFailed() {
         let tail = LlamaServerOutputTail()
         tail.append(Data("0.00.077.101 I llama_model_loader: loaded meta data\n0.00.077.284 E gguf_init_from_reader: failed ".utf8))
@@ -471,5 +510,31 @@ final class LlamaServerTests: XCTestCase {
             XCTAssertEqual(entry["token"] as? String, firstToken)
         }
         XCTAssertEqual(Set(keyFiles).count, 2)
+
+        let failedHelper = tempDir.appendingPathComponent("lokalbot-inferd")
+        let attempts = tempDir.appendingPathComponent("attempts")
+        try Data("#!/bin/sh\necho attempt >> \"$(dirname \"$0\")/attempts\"\nexit 1\n".utf8).write(to: failedHelper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: failedHelper.path)
+        try Data().write(to: tempDir.appendingPathComponent("libllama.dylib"))
+        let fallback = LlamaServer(
+            port: port, contextTokens: 512, extraArgs: [], role: .cotyping,
+            environment: ["LOKALBOT_INFERD_PATH": failedHelper.path, "LOKALBOT_INFER_LEGACY": "0"],
+            unifiedSettingLoader: { AppSettings().unifiedInferenceEnabled },
+            binaryProvider: { scriptURL },
+            processPathResolver: { _ in scriptURL.path })
+        defer { Task { await fallback.stop() } }
+        let originalToken = await fallback.authenticationToken()
+        for _ in 0..<3 {
+            try await fallback.ensureRunning(modelAt: modelURL)
+        }
+        let activeUnified = await fallback.usesUnifiedRuntime
+        let fallbackToken = await fallback.authenticationToken()
+        XCTAssertFalse(activeUnified)
+        let legacy = await fallback.usesLegacyTextRuntime
+        XCTAssertTrue(legacy)
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\n")
+        XCTAssertEqual(originalToken, fallbackToken)
+        XCTAssertEqual(try tokenFiles(), [])
+        await fallback.stop()
     }
 }

@@ -1121,6 +1121,33 @@ final class TextEngineTests: XCTestCase {
         XCTAssertNil(body["provider"])
     }
 
+    func testUnifiedAutocompleteProbabilitiesKeepTheFirstWordGate() throws {
+        let line = #"data: {"content":" soon","stop":false,"completion_probabilities":[{"prob":0.05,"top_probs":[{"bytes":[32,97],"prob":0.4},{"bytes":[98],"prob":0.3},{"bytes":[],"prob":0.1}]}]}"#
+        XCTAssertNil(cotypingParseSSEEvent(line))
+        let event = try XCTUnwrap(cotypingParseSSEEvent(line, localProbabilities: true))
+        XCTAssertEqual(event.delta, " soon")
+        XCTAssertEqual(event.boundaryProbability, 0.5)
+        var gate = CotypingConfidenceDecision(minimum: CotypingFirstWordConfidence.minimumProbability,
+                                              boundaryMode: .selectedToken, selectiveOneWordHybrid: true)
+        XCTAssertFalse(gate.accept(piece: try XCTUnwrap(event.delta), probability: try XCTUnwrap(event.probability),
+                                   boundaryProbability: event.boundaryProbability))
+        let stop = cotypingParseSSEEvent(#"data: {"content":"","stop":true}"#, localProbabilities: true)
+        XCTAssertEqual(stop?.isTerminal, true)
+    }
+
+    func testOnlyLocalAutocompleteConstrainsTheWordAtTheCaret() {
+        var request = CompletionRequest(prompt: "Thanks for the", maxTokens: 8, temperature: 0, topP: 1,
+                                        topK: 20, minP: 0, repeatPenalty: 1, seed: 7, stop: [], requiredPrefix: " š😀")
+        let local = OpenAICompatibleEngine(baseURL: LlamaServer.cotyping.baseURL, model: "m",
+                                           localServer: .cotyping)
+        let remote = OpenAICompatibleEngine(baseURL: URL(string: "https://api.example.com/v1")!, model: "m")
+        XCTAssertEqual(local.completionBody(request, stream: true)["grammar"] as? String,
+                       #"root ::= "\u0020\u0161\U0001F600" [^\x00]*"#)
+        XCTAssertNil(remote.completionBody(request, stream: true)["grammar"])
+        request.maxTokens = 0
+        XCTAssertNil(local.completionBody(request, stream: false)["grammar"])
+    }
+
     func testOpenRouterRawCompletionCarriesTheProviderDataPolicy() throws {
         let request = CompletionRequest(prompt: "Thanks for the ", maxTokens: 8, temperature: 0.1, topP: 0.7,
                                         topK: 20, minP: 0.08, repeatPenalty: 1.05, seed: 7, stop: ["\n"])

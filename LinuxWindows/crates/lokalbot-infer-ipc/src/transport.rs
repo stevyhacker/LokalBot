@@ -52,6 +52,8 @@ pub struct IpcServerHandle {
     shutdown: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
     _lock_file: Option<std::fs::File>,
+    #[cfg(unix)]
+    socket_directory: Option<tempfile::TempDir>,
     stopped: bool,
 }
 
@@ -74,6 +76,8 @@ impl IpcServerHandle {
             let _ = join.join();
         }
         let _ = std::fs::remove_file(&self.socket_path);
+        #[cfg(unix)]
+        self.socket_directory.take();
         self._lock_file.take();
     }
 }
@@ -126,6 +130,18 @@ impl UnixIpcServer {
             }
             Err(std::fs::TryLockError::Error(err)) => return Err(err.into()),
         }
+        let mut socket_directory = None;
+        let socket_path = if std::os::unix::net::SocketAddr::from_pathname(&socket_path).is_err() {
+            let dir = tempfile::Builder::new()
+                .prefix("lokalbot-infer-")
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir_in("/tmp")?;
+            let path = dir.path().join("ipc.sock");
+            socket_directory = Some(dir);
+            path
+        } else {
+            socket_path
+        };
         if socket_path.exists() {
             if std::os::unix::net::UnixStream::connect(&socket_path).is_ok() {
                 return Err(anyhow!(
@@ -167,6 +183,7 @@ impl UnixIpcServer {
             shutdown,
             join: Some(join),
             _lock_file: Some(lock_file),
+            socket_directory,
             stopped: false,
         })
     }

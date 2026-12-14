@@ -13,6 +13,7 @@ final class CotypingEngineSelector: CotypingCompleting {
     private let storage: StorageManager
     private let now: () -> Date
     private let verifyModel: ModelVerifier
+    private let unifiedAvailable: Bool
     private var local: CotypingCompleting?
     private var localModelPath: String?
     private var localIdentity: LocalRouteIdentity?
@@ -31,7 +32,9 @@ final class CotypingEngineSelector: CotypingCompleting {
     }
 
     var debounceProfile: CotypingDebouncePolicy.RuntimeProfile {
-        guard !Self.usesServer(settings()) else { return .modelServer }
+        let current = settings()
+        guard !Self.usesServer(current) else { return .modelServer }
+        if prefersUnified(current) { return .unified }
         return local != nil && retryLocalAt == nil ? .inProcess : .modelServer
     }
 
@@ -42,6 +45,7 @@ final class CotypingEngineSelector: CotypingCompleting {
         settings: @escaping () -> AppSettings,
         storage: StorageManager,
         now: @escaping () -> Date = { Date() },
+        unifiedAvailable: Bool = UnifiedInferMode.bundledRuntimeAvailable,
         verifyModel: @escaping ModelVerifier = { entry, storage in
             await ModelDownloadManager.shared.verifiedExistingURL(entry, storage: storage)
         }
@@ -53,6 +57,7 @@ final class CotypingEngineSelector: CotypingCompleting {
         self.storage = storage
         self.now = now
         self.verifyModel = verifyModel
+        self.unifiedAvailable = unifiedAvailable
     }
 
     static var isAppleSilicon: Bool {
@@ -69,6 +74,14 @@ final class CotypingEngineSelector: CotypingCompleting {
 
     nonisolated static func usesServer(_ settings: AppSettings) -> Bool {
         settings.cotypingBackend != .onDevice
+    }
+
+    private func prefersUnified(_ settings: AppSettings) -> Bool {
+        unifiedAvailable && UnifiedInferMode.isUnifiedEnabled(settingEnabled: settings.unifiedInferenceEnabled)
+    }
+
+    private func wantsInProcess(_ settings: AppSettings) -> Bool {
+        Self.isAppleSilicon && settings.cotypingInProcessRuntime && !prefersUnified(settings)
     }
 
     private func serverIfSelected() async throws -> CotypingCompleting? {
@@ -123,8 +136,7 @@ final class CotypingEngineSelector: CotypingCompleting {
             throw CancellationError()
         }
         let currentSettings = settings()
-        guard currentSettings.cotypingInProcessRuntime,
-              Self.isAppleSilicon,
+        guard wantsInProcess(currentSettings), !Self.usesServer(currentSettings),
               localRouteIdentity(for: currentSettings) == identity else {
             throw CancellationError()
         }
@@ -136,7 +148,8 @@ final class CotypingEngineSelector: CotypingCompleting {
               lifecycleGeneration == generation else {
             throw CancellationError()
         }
-        guard !settings().cotypingInProcessRuntime || !Self.isAppleSilicon else {
+        let current = settings()
+        guard !wantsInProcess(current), !Self.usesServer(current) else {
             throw CancellationError()
         }
     }
@@ -151,7 +164,7 @@ final class CotypingEngineSelector: CotypingCompleting {
     private func localIfEligible() async throws -> CotypingCompleting? {
         guard unloadOperationsInFlight == 0 else { throw CancellationError() }
         let s = settings()
-        guard s.cotypingInProcessRuntime, Self.isAppleSilicon else {
+        guard wantsInProcess(s) else {
             let invalidation = invalidateLifecycle()
             await dropLocalEngine()
             try requireCurrentDisabledRoute(generation: invalidation)
@@ -237,14 +250,24 @@ final class CotypingEngineSelector: CotypingCompleting {
             _ = try? await serverIfSelected()
             return
         }
-        guard let engine = try? await localIfEligible() else { return }
-        try? await engine.prewarm()
+        try? await warmEngine()?.prewarm()
     }
 
     func prewarm(for request: CotypingRequest) async {
-        guard !Self.usesServer(settings()) else { return }
-        guard let engine = try? await localIfEligible() else { return }
-        try? await engine.prewarm(for: request)
+        try? await warmEngine()?.prewarm(for: request)
+    }
+
+    private func warmEngine() async throws -> CotypingCompleting? {
+        let current = settings()
+        guard !Self.usesServer(current) else { return nil }
+        if let local = try await localIfEligible() { return local }
+        let generation = lifecycleGeneration
+        guard prefersUnified(current), let identity = localRouteIdentity(for: current),
+              await resolvedModelURL(identity) != nil else { return nil }
+        try requireCurrentDisabledRoute(generation: generation)
+        let latest = settings()
+        guard prefersUnified(latest), localRouteIdentity(for: latest) == identity else { return nil }
+        return http
     }
 
     func warmAfterPause() async {

@@ -24,9 +24,9 @@ pub use grammar::{
 };
 pub use prefix::{PrefixAnchor, PrefixAnchorStore};
 pub use scheduler::{
-    DecodeDebtFairness, INTERACTIVE_PIN_MIN_TOKENS, INTERACTIVE_PIN_TTL_SECS, PREFILL_CHUNK_TOKENS,
-    PriorityScheduler, QueuedRequest, SequenceCheckpoint, SequenceState, SlotKind, SlotState,
-    TentativeAdvance, WorkPhase,
+    AUTOCOMPLETE_HISTORY, DecodeDebtFairness, INTERACTIVE_PIN_MIN_TOKENS, INTERACTIVE_PIN_TTL_SECS,
+    PREFILL_CHUNK_TOKENS, PriorityScheduler, QueuedRequest, SequenceCheckpoint, SequenceState,
+    SlotKind, SlotState, TentativeAdvance, WorkPhase,
 };
 pub use switch::{LEGACY_ENV_VAR, RuntimeMode};
 pub use thinking::{ThinkingAction, ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase};

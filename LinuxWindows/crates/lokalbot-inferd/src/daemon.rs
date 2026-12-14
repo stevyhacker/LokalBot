@@ -71,7 +71,9 @@ impl RunningDaemon {
             owner_pid: config.owner_pid,
             abi_version: ABI_VERSION,
             backend_id: handler.backend_id(),
-            socket_path: config.socket_path,
+            socket_path: ipc
+                .as_ref()
+                .map_or(config.socket_path, |handle| handle.socket_path().to_owned()),
             http_port: http.as_ref().map(|h| h.addr().port()),
             authentication_token: token.clone(),
         };
@@ -130,6 +132,47 @@ mod tests {
     use lokalbot_infer_core::MemoryPlatform;
     use lokalbot_infer_ggml::{GgmlBackend, HardwareProfile, InMemoryGgmlExecutor};
     use lokalbot_infer_ipc::read_marker;
+
+    #[cfg(unix)]
+    #[test]
+    fn long_unix_paths_use_a_private_socket_and_keep_the_original_lock() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let config = DaemonConfig {
+            socket_path: dir.path().join("long-path-".repeat(12)).join("infer.sock"),
+            marker_path: dir.path().join("pid.json"),
+            http_port: None,
+            owner_pid: std::process::id(),
+            authentication_token: None,
+        };
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        let mut daemon =
+            RunningDaemon::start(config.clone(), engine.shutdown_flag(), Arc::clone(&engine))
+                .unwrap();
+        let socket = read_marker(&config.marker_path).unwrap().socket_path;
+        assert_ne!(socket, config.socket_path);
+        let parent = socket.parent().unwrap();
+        assert_eq!(
+            parent.metadata().unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            socket.metadata().unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(RunningDaemon::start(config, engine.shutdown_flag(), Arc::clone(&engine)).is_err());
+        let client = lokalbot_infer_ipc::IpcClient::connect_unix(&socket, daemon.token()).unwrap();
+        assert_eq!(client.backend_id(), "lokalbot-infer-ggml");
+        drop(client);
+        daemon.stop();
+        assert!(!parent.exists());
+    }
 
     #[test]
     fn daemon_serves_unix_ipc_prefix_anchors_and_loopback_http_together() {
@@ -747,6 +790,29 @@ mod tests {
                 "Hi team following up on our Tuesday architecture review we decided to launch";
             let s4 = run(make_req(4, retyped));
             assert!(s4.cached_tokens >= 10);
+            assert_eq!(engine.with_backend_ref(|backend| backend.anchor_count()), 0);
+            assert_eq!(
+                engine.with_backend_ref(|backend| backend.executor().prefill_chunks_executed),
+                usize::from(reject_partial)
+            );
+            let unrelated = "Unrelated text for a new suggestion";
+            let mut warm = make_req(5, unrelated);
+            warm.prefill_only = true;
+            warm.max_answer_tokens = 0;
+            let prefill = run(warm);
+            assert_eq!(prefill.cached_tokens, 0);
+            assert_eq!(prefill.generated_tokens, 0);
+            assert_eq!(
+                run(make_req(6, unrelated)).cached_tokens,
+                prefill.prompt_tokens - 1
+            );
+
+            let long = "context ".repeat(3_800);
+            assert_eq!(run(make_req(7, &long)).cached_tokens, 0);
+            for id in 8..=10 {
+                assert!(run(make_req(id, &format!("{long}edit {id}"))).cached_tokens >= 3_799);
+            }
+            assert_eq!(run(make_req(11, base_prompt)).cached_tokens, 0);
         }
     }
 

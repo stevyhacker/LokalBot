@@ -23,18 +23,18 @@ final class UnifiedInferClientTests: XCTestCase {
         ], settingEnabled: true))
     }
 
-    func testAppSettingsPersistsUnifiedInferenceToggleAndDefaultsOff() throws {
-        XCTAssertFalse(AppSettings().unifiedInferenceEnabled)
+    func testAppSettingsPersistsUnifiedInferenceToggleAndDefaultsOn() throws {
+        XCTAssertTrue(AppSettings().unifiedInferenceEnabled)
         var settings = AppSettings()
-        settings.unifiedInferenceEnabled = true
+        settings.unifiedInferenceEnabled = false
         let encoded = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(AppSettings.self, from: encoded)
-        XCTAssertTrue(decoded.unifiedInferenceEnabled)
+        XCTAssertFalse(decoded.unifiedInferenceEnabled)
         let legacyDecoded = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
-        XCTAssertFalse(legacyDecoded.unifiedInferenceEnabled)
+        XCTAssertTrue(legacyDecoded.unifiedInferenceEnabled)
     }
 
-    func testLaunchPlanRequiresUnifiedOptInMainRoleAndExecutables() throws {
+    func testLaunchPlanHonorsPreferenceRoleAndExecutables() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("unified-plan-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

@@ -430,9 +430,9 @@ mod tests {
 
     #[test]
     fn toggling_unified_inference_invalidates_local_think_and_autocomplete_checks() {
-        let legacy = Settings::default();
-        let unified = Settings {
-            unified_inference_enabled: true,
+        let unified = Settings::default();
+        let legacy = Settings {
+            unified_inference_enabled: false,
             ..Default::default()
         };
         let check = |role, settings: &Settings, legacy_env, unified_env| {

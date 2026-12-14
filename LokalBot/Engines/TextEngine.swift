@@ -282,6 +282,8 @@ struct CompletionRequest: Sendable {
     var repeatPenalty: Double
     var seed: Int
     var stop: [String]
+    var requiredPrefix: String = ""
+    var checkFirstWord = false
 }
 
 private let completionSession = InferenceURLSession.make(requestTimeout: 12, resourceTimeout: 15)
@@ -305,17 +307,31 @@ func cotypingCompletionSend(_ request: URLRequest, base: URL) async throws -> (D
 struct CotypingSSEEvent: Equatable {
     var delta: String?
     var isTerminal: Bool
+    var probability: Float?
+    var boundaryProbability: Float?
 }
 
-func cotypingParseSSEEvent(_ line: String) -> CotypingSSEEvent? {
+func cotypingParseSSEEvent(_ line: String, localProbabilities: Bool = false) -> CotypingSSEEvent? {
     let trimmed = line.trimmingCharacters(in: .whitespaces)
     guard trimmed.hasPrefix("data:") else { return nil }
     let payload = trimmed.dropFirst("data:".count).trimmingCharacters(in: .whitespaces)
     guard !payload.isEmpty else { return nil }
     if payload == "[DONE]" { return CotypingSSEEvent(delta: nil, isTerminal: true) }
     guard let data = payload.data(using: .utf8),
-          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let choice = (json["choices"] as? [[String: Any]])?.first else { return nil }
+          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    if localProbabilities, let content = json["content"] as? String {
+        let step = (json["completion_probabilities"] as? [[String: Any]])?.first
+        let candidates = step?["top_probs"] as? [[String: Any]]
+        let boundary = candidates?.reduce(Float.zero) { total, token in
+            guard let bytes = token["bytes"] as? [UInt8],
+                  bytes.isEmpty || CotypingFirstWordConfidence.tokenStartsBoundary(bytes) else { return total }
+            return total + ((token["prob"] as? NSNumber)?.floatValue ?? 0)
+        }
+        return CotypingSSEEvent(delta: content, isTerminal: json["stop"] as? Bool == true,
+                                probability: (step?["prob"] as? NSNumber)?.floatValue,
+                                boundaryProbability: boundary)
+    }
+    guard let choice = (json["choices"] as? [[String: Any]])?.first else { return nil }
     let finishReason = choice["finish_reason"] as? String
     return CotypingSSEEvent(delta: choice["text"] as? String,
                             isTerminal: finishReason != nil)
@@ -1239,6 +1255,12 @@ struct OpenAICompatibleEngine: TextEngine {
             body["min_p"] = request.minP
             body["repeat_penalty"] = request.repeatPenalty
         }
+        if localServer?.role == .cotyping, !request.requiredPrefix.isEmpty, request.maxTokens > 0 {
+            let prefix = request.requiredPrefix.unicodeScalars.map {
+                String(format: $0.value <= 0xffff ? "\\u%04X" : "\\U%08X", $0.value)
+            }.joined()
+            body["grammar"] = "root ::= \"\(prefix)\" [^\\x00]*"
+        }
         if !request.stop.isEmpty { body["stop"] = request.stop }
         if chatDialect == .openRouter {
             body["provider"] = ["data_collection": openRouterDataPolicy.providerDataCollectionValue]
@@ -1277,13 +1299,24 @@ struct OpenAICompatibleEngine: TextEngine {
     func completeStreaming(_ request: CompletionRequest,
                            onPartial: @escaping @Sendable (String) -> Void) async throws -> String {
         guard !model.isEmpty else { throw TextEngineError.noModel }
-        var urlRequest = URLRequest(url: baseURL.appendingPathComponent("completions"))
+        var endpoint = baseURL.appendingPathComponent("completions")
+        var body = completionBody(request, stream: true)
+        var confidence: CotypingConfidenceDecision?
+        if request.checkFirstWord, let localServer, localServer.role == .cotyping,
+           baseURL == localServer.baseURL, await localServer.usesUnifiedRuntime {
+            endpoint = baseURL.deletingLastPathComponent().appendingPathComponent("completion")
+            body["n_probs"] = 20
+            confidence = CotypingConfidenceDecision(
+                minimum: CotypingFirstWordConfidence.minimumProbability,
+                boundaryMode: .selectedToken, selectiveOneWordHybrid: true)
+        }
+        var urlRequest = URLRequest(url: endpoint)
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let key = await resolvedAPIKey(), !key.isEmpty {
             urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
-        urlRequest.httpBody = try JSONSerialization.data(withJSONObject: completionBody(request, stream: true))
+        urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         var accumulated = ""
         var tokenLikeChunks = 0
@@ -1297,12 +1330,17 @@ struct OpenAICompatibleEngine: TextEngine {
                 throw TextEngineError.fromHTTPResponse(httpResponse, data: Data())
             }
             for try await line in bytes.lines {
-                guard let event = cotypingParseSSEEvent(line) else { continue }
+                guard let event = cotypingParseSSEEvent(line, localProbabilities: confidence != nil) else { continue }
                 receivedEvent = true
                 if let delta = event.delta, !delta.isEmpty {
+                    if confidence?.needsEvaluation == true, let probability = event.probability,
+                       confidence?.accept(piece: delta, probability: probability,
+                                          boundaryProbability: event.boundaryProbability) == false {
+                        throw CotypingConfidenceError.lowConfidence
+                    }
                     accumulated += delta
                     tokenLikeChunks += 1
-                    onPartial(accumulated)
+                    if confidence == nil { onPartial(accumulated) }
                     if CotypingDecodeStopPolicy.verdict(
                         accumulated: accumulated,
                         tokensGenerated: tokenLikeChunks
@@ -1332,6 +1370,10 @@ struct OpenAICompatibleEngine: TextEngine {
             onPartial(full)
             return full
         }
+        if confidence?.usesFallback == true {
+            accumulated = LocalLlamaCotypingEngine.oneWordFallback(.init(text: accumulated, suppression: nil)).text
+        }
+        if confidence != nil { onPartial(accumulated) }
         return accumulated
     }
 }
