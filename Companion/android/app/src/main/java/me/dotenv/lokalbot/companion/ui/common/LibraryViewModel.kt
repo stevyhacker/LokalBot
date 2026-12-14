@@ -11,7 +11,14 @@ import me.dotenv.lokalbot.companion.data.CompanionRepository
 
 abstract class LibraryViewModel(protected val repository: CompanionRepository) : ViewModel() {
 
+    protected val sharingStarted: SharingStarted
+        get() = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     protected fun <T> library(initial: T, load: suspend () -> T): StateFlow<T> =
-        repository.revision.mapLatest { load() }.stateIn(viewModelScope, SharingStarted.Eagerly, initial)
+        repository.revision.mapLatest { load() }.stateIn(viewModelScope, sharingStarted, initial)
+
+    companion object {
+        const val STOP_TIMEOUT_MILLIS = 5_000L
+    }
 }

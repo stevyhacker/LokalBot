@@ -1,6 +1,7 @@
 use std::fs::{self, File};
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -11,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::SyncClient;
 use super::store::{RECORDING_ACTIVE, RECORDING_FAILED, RECORDING_WAITING, RecordingRow};
+use crate::cancel::{self, CancelToken};
 use crate::error::{Result, SyncError};
 use crate::messages::Message;
 use crate::records::now_iso;
@@ -187,6 +189,27 @@ impl SyncClient {
         extra_addresses: Vec<String>,
         listener: Box<dyn UploadListener>,
     ) -> Result<UploadReport> {
+        self.upload_recordings_with(&extra_addresses, &*listener, None)
+    }
+
+    pub fn upload_recordings_cancellable(
+        &self,
+        extra_addresses: Vec<String>,
+        listener: Box<dyn UploadListener>,
+        cancel: Arc<CancelToken>,
+    ) -> Result<UploadReport> {
+        self.upload_recordings_with(&extra_addresses, &*listener, Some(&*cancel))
+    }
+}
+
+impl SyncClient {
+    fn upload_recordings_with(
+        &self,
+        extra_addresses: &[String],
+        listener: &dyn UploadListener,
+        cancel: Option<&CancelToken>,
+    ) -> Result<UploadReport> {
+        cancel::check(cancel)?;
         let Some(_upload) = self.upload_lock.try_lock() else {
             return self.upload_report(0);
         };
@@ -199,18 +222,17 @@ impl SyncClient {
         }
         let pairing = pairing.ok_or_else(SyncError::not_paired)?;
         let tuning = self.tuning();
-        let (channel, mut inbox, _) = self.connect(&pairing, &extra_addresses, &tuning)?;
-        let result = self.run_uploads(&channel, &mut inbox, &tuning, &waiting, &*listener);
+        let (channel, mut inbox, _) = self.connect(&pairing, extra_addresses, &tuning, cancel)?;
+        let _guard = cancel::guard_channel(cancel, &channel)?;
+        let result = self.run_uploads(&channel, &mut inbox, &tuning, &waiting, listener, cancel);
         if result.is_ok() {
             let _ = channel.send(&Message::Bye);
         }
         channel.close();
-        let uploaded = self.finish(result)?;
+        let uploaded = cancel::settle(cancel, self.finish(result))?;
         self.upload_report(uploaded)
     }
-}
 
-impl SyncClient {
     fn info(&self, row: RecordingRow) -> RecordingInfo {
         RecordingInfo {
             file_path: recording_path(&self.recordings_dir, &row.id)
@@ -249,10 +271,11 @@ impl SyncClient {
         tuning: &Tuning,
         waiting: &[RecordingRow],
         listener: &dyn UploadListener,
+        cancel: Option<&CancelToken>,
     ) -> Result<u32> {
         let result = self
-            .hello(channel, inbox, tuning, 0, "upload")
-            .and_then(|_| self.upload_each(channel, inbox, tuning, waiting, listener));
+            .hello(channel, inbox, tuning, 0, "upload", cancel)
+            .and_then(|_| self.upload_each(channel, inbox, tuning, waiting, listener, cancel));
         if matches!(&result, Err(SyncError::Protocol(m)) if m.starts_with("unsupported_purpose")) {
             let message = "Update LokalBot on your computer to send it recordings.";
             let store = self.store.lock();
@@ -271,6 +294,7 @@ impl SyncClient {
         tuning: &Tuning,
         waiting: &[RecordingRow],
         listener: &dyn UploadListener,
+        cancel: Option<&CancelToken>,
     ) -> Result<u32> {
         let mut uploaded = 0;
         for row in waiting {
@@ -278,7 +302,7 @@ impl SyncClient {
             let Some(row) = row.filter(|row| row.state == RECORDING_WAITING) else {
                 continue;
             };
-            let trip = self.upload_one(channel, inbox, tuning, &row, listener)?;
+            let trip = self.upload_one(channel, inbox, tuning, &row, listener, cancel)?;
             let store = self.store.lock();
             match trip {
                 Trip::Uploaded => {
@@ -308,6 +332,7 @@ impl SyncClient {
         tuning: &Tuning,
         row: &RecordingRow,
         listener: &dyn UploadListener,
+        cancel: Option<&CancelToken>,
     ) -> Result<Trip> {
         let path = recording_path(&self.recordings_dir, &row.id);
         let Ok(mut file) = File::open(&path) else {
@@ -323,7 +348,7 @@ impl SyncClient {
             sha256: file_sha256(&path)?,
             recording: description(row),
         })?;
-        let mut sent = match await_reply(channel, inbox, tuning, &row.id, None)? {
+        let mut sent = match await_reply(channel, inbox, tuning, &row.id, None, cancel)? {
             Reply::Position(offset) => offset,
             Reply::Done(trip) => return Ok(trip),
         };
@@ -337,7 +362,7 @@ impl SyncClient {
                     upload_id: row.id.clone(),
                 })?;
                 let deadline = Instant::now() + tuning.upload_finish_timeout;
-                match await_reply(channel, inbox, tuning, &row.id, Some(deadline))? {
+                match await_reply(channel, inbox, tuning, &row.id, Some(deadline), cancel)? {
                     Reply::Position(offset) => sent = offset,
                     Reply::Done(trip) => return Ok(trip),
                 }
@@ -353,7 +378,7 @@ impl SyncClient {
                 offset: sent,
                 data: STANDARD.encode(&buffer[..read]),
             })?;
-            match await_reply(channel, inbox, tuning, &row.id, None)? {
+            match await_reply(channel, inbox, tuning, &row.id, None, cancel)? {
                 Reply::Position(offset) => sent = offset,
                 Reply::Done(trip) => return Ok(trip),
             }
@@ -376,9 +401,10 @@ fn await_reply(
     tuning: &Tuning,
     id: &str,
     deadline: Option<Instant>,
+    cancel: Option<&CancelToken>,
 ) -> Result<Reply> {
     loop {
-        match inbox.recv(channel, tuning, deadline)? {
+        match inbox.recv_cancellable(channel, tuning, deadline, cancel)? {
             Message::UploadReady { upload_id, offset }
             | Message::UploadAck { upload_id, offset }
                 if upload_id == id =>

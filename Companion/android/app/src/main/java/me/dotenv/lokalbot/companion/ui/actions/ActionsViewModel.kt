@@ -4,7 +4,6 @@ import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -51,7 +50,7 @@ class ActionsViewModel(repository: CompanionRepository) : LibraryViewModel(repos
             val rows = repository.actions(filters.toRepositoryFilter()).filter { ActionOrdering.matches(it, filters.toRepositoryFilter()) }
             ActionsState(today, filters, ActionOrdering.grouped(rows, today), rows.size, loaded = true)
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, ActionsState(repository.today()))
+        .stateIn(viewModelScope, sharingStarted, ActionsState(repository.today()))
 
     fun setOwner(owner: OwnerFilter) = filters.update { it.copy(owner = if (it.owner == owner) OwnerFilter.Everyone else owner) }
 

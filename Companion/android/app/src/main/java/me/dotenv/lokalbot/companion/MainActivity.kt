@@ -25,18 +25,23 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.dotenv.lokalbot.companion.recording.RecordingService
 import me.dotenv.lokalbot.companion.ui.CompanionRoot
 import me.dotenv.lokalbot.companion.ui.LockScreen
 import me.dotenv.lokalbot.companion.ui.RootActions
+import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 
 class MainActivity : FragmentActivity() {
     private val container get() = (application as CompanionApp).container
 
     private var appLockEnabled by mutableStateOf(false)
+    private var appLockAvailable by mutableStateOf(false)
+    private var versionName by mutableStateOf("")
     private var lockKnown by mutableStateOf(false)
     private var locked by mutableStateOf(false)
     private var pairingLink by mutableStateOf<String?>(null)
@@ -50,6 +55,11 @@ class MainActivity : FragmentActivity() {
             awayTooLong(savedInstanceState.getLong(KEY_STOPPED_AT, NEVER))
         pairingLink = savedInstanceState?.getString(KEY_LINK) ?: pairingLinkFrom(intent)
         if (savedInstanceState == null) showRecorderIfAsked(intent)
+
+        lifecycleScope.launch {
+            versionName = withContext(Dispatchers.IO) { readVersionName() }
+            appLockAvailable = withContext(Dispatchers.IO) { canAuthenticate() }
+        }
 
         lifecycleScope.launch {
             appLockIs(container.preferences.appLockEnabled.first())
@@ -71,13 +81,13 @@ class MainActivity : FragmentActivity() {
                         container,
                         RootActions(
                             appLockEnabled = appLockEnabled,
-                            appLockAvailable = canAuthenticate(),
+                            appLockAvailable = appLockAvailable,
                             onAppLockChange = { enable ->
                                 authenticate { setAppLock(enable) }
                             },
                             pairingLink = pairingLink,
                             onPairingLinkConsumed = { pairingLink = null },
-                            versionName = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty(),
+                            versionName = versionName,
                         ),
                     )
                 }
@@ -96,6 +106,9 @@ class MainActivity : FragmentActivity() {
         val since = stoppedAt
         if (appLockEnabled && since != null && awayTooLong(since)) locked = true
         stoppedAt = null
+        lifecycleScope.launch {
+            appLockAvailable = withContext(Dispatchers.IO) { canAuthenticate() }
+        }
     }
 
     override fun onStop() {
@@ -136,6 +149,10 @@ class MainActivity : FragmentActivity() {
         } else {
             BIOMETRIC_WEAK or DEVICE_CREDENTIAL
         }
+
+    private fun readVersionName(): String =
+        runCatchingNonCancellation { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
+            .getOrDefault("")
 
     private fun canAuthenticate(): Boolean =
         BiometricManager.from(this).canAuthenticate(authenticators()) == BiometricManager.BIOMETRIC_SUCCESS

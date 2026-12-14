@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,13 +48,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.data.MacRoute
@@ -65,6 +67,7 @@ import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
 import me.dotenv.lokalbot.companion.ui.common.LibraryViewModel
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
+import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.RowDivider
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
@@ -78,7 +81,7 @@ data class SettingsActions(
     val onAppLockChange: (Boolean) -> Unit = {},
     val onPair: () -> Unit = {},
     val onRemoveLibrary: () -> Unit = {},
-    val storageBytes: Long = 0,
+    val loadStorageBytes: suspend () -> Long = { 0L },
     val versionName: String = "",
 )
 
@@ -90,7 +93,7 @@ class SettingsViewModel(repository: CompanionRepository) : LibraryViewModel(repo
 
     val unsentRecordings: StateFlow<Int> = repository.recordings
         .map { rows -> rows.count { it.state != RecordingState.Uploaded } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+        .stateIn(viewModelScope, sharingStarted, 0)
     val isSample: Boolean get() = repository.isSample
     fun now() = repository.now()
 
@@ -110,6 +113,10 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
     val sync by viewModel.syncState.collectAsStateWithLifecycle()
     val syncing by viewModel.syncing.collectAsStateWithLifecycle()
     val unsentRecordings by viewModel.unsentRecordings.collectAsStateWithLifecycle()
+    val revision by repository.revision.collectAsStateWithLifecycle()
+    val storageBytes by produceState(initialValue = 0L, key1 = repository.id, key2 = revision, key3 = actions.loadStorageBytes) {
+        value = actions.loadStorageBytes()
+    }
     val formats = LocalFormats.current
     val palette = LokalBotTheme.palette
     val context = LocalContext.current
@@ -181,7 +188,7 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
                     }
 
                     WorkspaceSection(stringResource(R.string.settings_this_device)) {
-                        SettingLine(stringResource(R.string.settings_storage), Formatter.formatShortFileSize(context, actions.storageBytes))
+                        SettingLine(stringResource(R.string.settings_storage), Formatter.formatShortFileSize(context, storageBytes))
                         RowDivider()
                         Row(
                             Modifier
@@ -254,8 +261,12 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
         )
     }
     if (licenseOpen) {
-        val text = androidx.compose.runtime.remember {
-            runCatching { context.assets.open("licenses/Inter-LICENSE.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
+        val text by produceState(initialValue = "") {
+            value = withContext(Dispatchers.IO) {
+                runCatchingNonCancellation {
+                    context.assets.open("licenses/Inter-LICENSE.txt").bufferedReader().use { it.readText() }
+                }.getOrDefault("")
+            }
         }
         AlertDialog(
             onDismissRequest = { licenseOpen = false },

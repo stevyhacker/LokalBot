@@ -1,5 +1,6 @@
 uniffi::setup_scaffolding!();
 
+mod cancel;
 mod client;
 mod error;
 mod keys;
@@ -13,6 +14,7 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
+pub use cancel::CancelToken;
 pub use client::{
     ActionFilter, AskListener, ClientConfig, PairedMac, RecordingInfo, SearchHit, SyncClient,
     SyncReport, SyncStatus, UploadListener, UploadReport,

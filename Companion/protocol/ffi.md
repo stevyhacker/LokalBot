@@ -88,6 +88,7 @@ constructor SyncClient.new(config: ClientConfig) -> SyncClient
 pair(payload: string) -> PairedMac     // blocks until the person answers on the Mac; PairedMac { mac_name, mac_key_b64, addresses, port, paired_at }
 paired_mac() -> PairedMac?
 sync(extra_addresses: [string]) -> SyncReport   // connect, send queued ops, catch up, close. SyncReport { received, deleted, ops_applied, cursor, address, finished_at }
+sync_cancellable(extra_addresses: [string], cancel: CancelToken) -> SyncReport
 unpair()                                // erase the store, recordings and pairing (local only); see Recordings
 status() -> SyncStatus                  // { paired, last_sync_at?, last_address?, cursor, pending_ops, mac_name? }
 
@@ -104,13 +105,16 @@ set_recording_title(id, title)
 retry_recording(id)                                   // failed -> waiting
 recordings() -> [RecordingInfo]                       // newest first
 upload_recordings(extra_addresses: [string], listener: UploadListener) -> UploadReport   // { uploaded, waiting, failed }
+upload_recordings_cancellable(extra_addresses: [string], listener: UploadListener, cancel: CancelToken) -> UploadReport
 
 // questions
 ask(request_json: string, extra_addresses: [string], listener: AskListener) -> string   // blocks; returns the result JSON; saves it to ask history
+ask_cancellable(request_json: string, extra_addresses: [string], listener: AskListener, cancel: CancelToken) -> string
 queue_question(request_json: string)    // keep for the next time the Mac is reachable; the same requestId replaces it
 queued_questions() -> [string]          // request JSON, oldest first
 ask_history(limit: u32) -> [string]     // [{ request, result }] newest first
 
+object CancelToken { new() -> CancelToken; cancel(); is_cancelled() -> bool }
 callback interface AskListener { on_delta(text: string) }
 callback interface UploadListener { on_progress(recording_id: string, sent_bytes: u64, total_bytes: u64) }
 ```

@@ -1,4 +1,5 @@
 mod address;
+mod cancel;
 mod client_queries;
 mod host_store;
 mod keys;

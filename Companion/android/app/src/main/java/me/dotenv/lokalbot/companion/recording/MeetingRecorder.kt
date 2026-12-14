@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.dotenv.lokalbot.companion.data.RecordingSink
+import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
 
 sealed interface RecorderState {
     data object Idle : RecorderState
@@ -86,18 +87,18 @@ class MeetingRecorder(
         lock.withLock {
             if (_state.value is RecorderState.Recording) return@withLock
             val repository = library()
-            val recording = runCatching { repository?.beginRecording() }.getOrNull()
+            val recording = runCatchingNonCancellation { repository?.beginRecording() }.getOrNull()
             if (repository == null || recording == null) {
                 fail(RecorderProblem.CouldNotStart)
                 return@withLock
             }
             val capture = newCapture()
-            val started = runCatching {
+            val started = runCatchingNonCancellation {
                 capture.start(recording.filePath, onError = { stop(RecorderProblem.Interrupted) })
             }
             if (started.isFailure) {
                 capture.stop()
-                runCatching { repository.discardRecording(recording.id) }
+                runCatchingNonCancellation { repository.discardRecording(recording.id) }
                 fail(RecorderProblem.CouldNotStart)
                 return@withLock
             }
@@ -114,8 +115,8 @@ class MeetingRecorder(
             current.capture.stop()
             session = null
             titleSave?.cancel()
-            runCatching { current.repository.setRecordingTitle(recording.id, recording.title) }
-            val kept = runCatching { current.repository.finishRecording(recording.id, seconds) }.getOrDefault(true)
+            runCatchingNonCancellation { current.repository.setRecordingTitle(recording.id, recording.title) }
+            val kept = runCatchingNonCancellation { current.repository.finishRecording(recording.id, seconds) }.getOrDefault(true)
             when {
                 !kept -> fail(RecorderProblem.NothingRecorded)
                 problem != null -> fail(problem)
@@ -131,7 +132,7 @@ class MeetingRecorder(
             current.capture.stop()
             session = null
             titleSave?.cancel()
-            runCatching { current.repository.discardRecording(recording.id) }
+            runCatchingNonCancellation { current.repository.discardRecording(recording.id) }
             _state.value = RecorderState.Idle
         }
     }
@@ -146,7 +147,7 @@ class MeetingRecorder(
     }
 
     suspend fun recoverIfIdle(repository: RecordingSink): Int = lock.withLock {
-        if (isActive) 0 else runCatching { repository.recoverRecordings() }.getOrDefault(0)
+        if (isActive) 0 else runCatchingNonCancellation { repository.recoverRecordings() }.getOrDefault(0)
     }
 
     fun setTitle(title: String) {
@@ -156,7 +157,7 @@ class MeetingRecorder(
         titleSave?.cancel()
         titleSave = scope.launch {
             delay(titleSaveDelayMillis)
-            runCatching { repository.setRecordingTitle(recording.id, title) }
+            runCatchingNonCancellation { repository.setRecordingTitle(recording.id, title) }
         }
     }
 

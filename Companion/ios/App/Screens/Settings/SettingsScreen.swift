@@ -62,7 +62,12 @@ struct SettingsScreen: View {
         }
         .sheet(isPresented: $showingPairing) { PairingScreen() }
         .task(id: session.revision) {
-            storageBytes = CompanionStorage.usedBytes()
+            let bytes = await Task.detached(priority: .utility) {
+                CompanionStorage.usedBytes()
+            }.value
+            if !Task.isCancelled {
+                storageBytes = bytes
+            }
         }
     }
 

@@ -32,10 +32,13 @@ public final class MacDiscovery: @unchecked Sendable {
     }
 
     public func discover(browseSeconds: Double = 1.5) async -> Outcome {
+        guard !Task.isCancelled else { return .found([]) }
         let browse = await browse(seconds: browseSeconds)
+        guard !Task.isCancelled else { return .found([]) }
         if browse.denied { return .localNetworkDenied }
         var instances: [Instance] = []
         for result in browse.results {
+            guard !Task.isCancelled else { break }
             guard case .service(let name, _, _, _) = result.endpoint,
                   let address = await resolve(result.endpoint) else { continue }
             var fingerprint: String?
@@ -46,16 +49,26 @@ public final class MacDiscovery: @unchecked Sendable {
     }
 
     private func browse(seconds: Double) async -> (results: [NWBrowser.Result], denied: Bool) {
-        await withCheckedContinuation { continuation in
-            let run = BrowseRun(queue: queue, continuation: continuation)
-            run.start(seconds: seconds)
+        guard !Task.isCancelled else { return ([], false) }
+        let run = BrowseRun(queue: queue)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                run.start(seconds: seconds, continuation: continuation)
+            }
+        } onCancel: {
+            run.cancel()
         }
     }
 
     private func resolve(_ endpoint: NWEndpoint) async -> String? {
-        await withCheckedContinuation { continuation in
-            let run = ResolveRun(endpoint: endpoint, queue: queue, continuation: continuation)
-            run.start(timeout: 2)
+        guard !Task.isCancelled else { return nil }
+        let run = ResolveRun(endpoint: endpoint, queue: queue)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                run.start(timeout: 2, continuation: continuation)
+            }
+        } onCancel: {
+            run.cancel()
         }
     }
 
@@ -81,23 +94,37 @@ private final class BrowseRun: @unchecked Sendable {
     private let browser = NWBrowser(for: .bonjourWithTXTRecord(type: MacDiscovery.serviceType, domain: nil), using: .tcp)
     private var continuation: CheckedContinuation<(results: [NWBrowser.Result], denied: Bool), Never>?
     private var results: [NWBrowser.Result] = []
+    private var cancelled = false
 
-    init(queue: DispatchQueue, continuation: CheckedContinuation<(results: [NWBrowser.Result], denied: Bool), Never>) {
+    init(queue: DispatchQueue) {
         self.queue = queue
-        self.continuation = continuation
     }
 
-    func start(seconds: Double) {
-        browser.browseResultsChangedHandler = { [self] results, _ in self.results = Array(results) }
-        browser.stateUpdateHandler = { [self] state in
-            switch state {
-            case .waiting(.dns(-65570)), .failed(.dns(-65570)): finish(denied: true)
-            case .failed: finish(denied: false)
-            default: break
+    func start(seconds: Double, continuation: CheckedContinuation<(results: [NWBrowser.Result], denied: Bool), Never>) {
+        queue.async { [self] in
+            if cancelled {
+                continuation.resume(returning: ([], false))
+                return
             }
+            self.continuation = continuation
+            browser.browseResultsChangedHandler = { [self] results, _ in self.results = Array(results) }
+            browser.stateUpdateHandler = { [self] state in
+                switch state {
+                case .waiting(.dns(-65570)), .failed(.dns(-65570)): finish(denied: true)
+                case .failed: finish(denied: false)
+                default: break
+                }
+            }
+            browser.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + seconds) { [self] in finish(denied: false) }
         }
-        browser.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + seconds) { [self] in finish(denied: false) }
+    }
+
+    func cancel() {
+        queue.async { [self] in
+            cancelled = true
+            finish(denied: false)
+        }
     }
 
     private func finish(denied: Bool) {
@@ -114,29 +141,43 @@ private final class ResolveRun: @unchecked Sendable {
     private let queue: DispatchQueue
     private let connection: NWConnection
     private var continuation: CheckedContinuation<String?, Never>?
+    private var cancelled = false
 
-    init(endpoint: NWEndpoint, queue: DispatchQueue, continuation: CheckedContinuation<String?, Never>) {
+    init(endpoint: NWEndpoint, queue: DispatchQueue) {
         let parameters = NWParameters.tcp
         self.connection = NWConnection(to: endpoint, using: parameters)
         self.queue = queue
-        self.continuation = continuation
     }
 
-    func start(timeout: Double) {
-        connection.stateUpdateHandler = { [self] state in
-            switch state {
-            case .ready:
-                if case .hostPort(let host, let port)? = connection.currentPath?.remoteEndpoint {
-                    finish(MacDiscovery.format(host, port))
-                } else {
-                    finish(nil)
-                }
-            case .waiting, .failed, .cancelled: finish(nil)
-            default: break
+    func start(timeout: Double, continuation: CheckedContinuation<String?, Never>) {
+        queue.async { [self] in
+            if cancelled {
+                continuation.resume(returning: nil)
+                return
             }
+            self.continuation = continuation
+            connection.stateUpdateHandler = { [self] state in
+                switch state {
+                case .ready:
+                    if case .hostPort(let host, let port)? = connection.currentPath?.remoteEndpoint {
+                        finish(MacDiscovery.format(host, port))
+                    } else {
+                        finish(nil)
+                    }
+                case .waiting, .failed, .cancelled: finish(nil)
+                default: break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) { [self] in finish(nil) }
         }
-        connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + timeout) { [self] in finish(nil) }
+    }
+
+    func cancel() {
+        queue.async { [self] in
+            cancelled = true
+            finish(nil)
+        }
     }
 
     private func finish(_ address: String?) {

@@ -71,6 +71,7 @@ import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 fun ActionsScreen(repository: CompanionRepository) {
     val navigator = LocalAppNavigator.current
     ListDetailLayout(
+        scopeKey = "actions-${repository.id}",
         openRequest = navigator.actionLink?.key,
         onOpenRequestHandled = { navigator.actionLink = null },
         list = { pane -> ActionList(repository, pane) },

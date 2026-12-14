@@ -4,7 +4,6 @@ import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -44,7 +43,7 @@ class MeetingsViewModel(repository: CompanionRepository) : LibraryViewModel(repo
 
     val state: StateFlow<MeetingsState> = combine(repository.revision, _query, listed, ::Request)
         .mapLatest(::load)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, MeetingsState(repository.today()))
+        .stateIn(viewModelScope, sharingStarted, MeetingsState(repository.today()))
 
     val recordings: StateFlow<List<RecordingRowState>> = combine(
         repository.recordings,
@@ -53,10 +52,10 @@ class MeetingsViewModel(repository: CompanionRepository) : LibraryViewModel(repo
     ) { recordings, progress, turnedOff ->
         val unpaired = repository.isSample
         recordings.map { RecordingRowState(it, recordingStatus(it, progress, turnedOff, unpaired = unpaired)) }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.stateIn(viewModelScope, sharingStarted, emptyList())
 
     val computerName: StateFlow<String?> = repository.syncState.map { it.status.macName }.distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, repository.syncState.value.status.macName)
+        .stateIn(viewModelScope, sharingStarted, repository.syncState.value.status.macName)
 
     fun setQuery(value: String) {
         _query.value = value
