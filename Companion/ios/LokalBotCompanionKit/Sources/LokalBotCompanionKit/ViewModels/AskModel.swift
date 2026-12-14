@@ -157,6 +157,9 @@ public final class AskModel {
             }
         } catch CompanionStoreError.interrupted {
             update(id) { $0.state = .waiting; $0.interrupted = true }
+        } catch CompanionStoreError.revoked {
+            update(id) { $0.state = .failed(CompanionStoreError.revoked.errorDescription ?? "") }
+            await session.handleRevoked()
         } catch CompanionStoreError.unreachable, CompanionStoreError.notPaired {
             update(id) { $0.state = $0.interrupted ? .waiting : .macUnreachable }
         } catch {

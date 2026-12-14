@@ -1025,6 +1025,61 @@ fn the_protocols_sample_library_round_trips_through_these_types() {
 }
 
 #[test]
+fn the_shared_schema_edge_cases_fixture_round_trips() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../Companion/protocol/fixtures/schema-edge-cases.json"
+    ))
+    .unwrap();
+    let records = fixture["records"].as_array().unwrap();
+    assert_eq!(records.len(), 8);
+    for record in records {
+        let body = &record["body"];
+        match record["kind"].as_str().unwrap() {
+            "manifest" => round_trips::<ManifestBody>(body),
+            "meeting" => round_trips::<MeetingBody>(body),
+            "transcript" => round_trips::<TranscriptBody>(body),
+            "day" => round_trips::<DayBody>(body),
+            "person" => round_trips::<PersonBody>(body),
+            "project" => round_trips::<ProjectBody>(body),
+            other => panic!("unknown kind {other}"),
+        }
+    }
+    let day_without_generated_at: DayBody = serde_json::from_value(
+        records
+            .iter()
+            .find(|r| r["kind"] == "day" && r["key"] == "2026-10-31")
+            .unwrap()["body"]
+            .clone(),
+    )
+    .unwrap();
+    assert!(
+        day_without_generated_at
+            .digest
+            .as_ref()
+            .unwrap()
+            .generated_at
+            .is_none()
+    );
+
+    let ask_requests: Vec<AskRequest> =
+        serde_json::from_value(fixture["askRequests"].clone()).unwrap();
+    assert_eq!(ask_requests.len(), 2);
+    assert!(ask_requests[0].scope.is_none());
+    assert_eq!(
+        ask_requests[1].scope.as_ref().unwrap().day.as_deref(),
+        Some("2026-10-30")
+    );
+
+    for result in fixture["askResults"].as_array().unwrap() {
+        round_trips::<AskResult>(result);
+    }
+
+    let ops: Vec<SetStatusOp> = serde_json::from_value(fixture["setStatusOps"].clone()).unwrap();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0].kind, SET_STATUS);
+}
+
+#[test]
 fn built_records_are_accepted_by_the_sync_host() {
     let fixture = fixture();
     let dir = tempfile::tempdir().unwrap();

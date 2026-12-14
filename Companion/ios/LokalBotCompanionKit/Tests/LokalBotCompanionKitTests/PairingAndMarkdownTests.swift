@@ -54,6 +54,45 @@ struct PairingPayloadTests {
         #expect(throws: PairingPayload.ParseError.unsupportedVersion(2)) { try PairingPayload.parse(try Self.link(future)) }
     }
 
+    @Test func rejectsPublicAndDisallowedAddressesInPairingPayloads() throws {
+        for bad in [
+            ["8.8.8.8"],
+            ["192.168.1.20", "8.8.8.8"],
+            ["1.1.1.1:17890"],
+            ["2001:4860:4860::8888"],
+            ["[::ffff:8.8.8.8]:17890"],
+            ["134744072"],
+            ["0x08080808"],
+            ["127.1"],
+            ["attacker.example.com"],
+            ["evil.ts.net.attacker.com"],
+            ["ts.net"],
+            [".local"],
+            [""],
+        ] {
+            var tampered = Self.valid
+            tampered["addrs"] = bad
+            #expect(throws: PairingPayload.ParseError.disallowedAddress) {
+                try PairingPayload.parse(try Self.link(tampered))
+            }
+        }
+        for good in [
+            ["127.0.0.1"],
+            ["192.168.1.20:17890"],
+            ["100.101.102.103"],
+            ["fd7a:115c:a1e0::1"],
+            ["[fd7a:115c:a1e0::1]:17890"],
+            ["::ffff:192.168.1.20"],
+            ["macbook.local"],
+            ["macbook.tail1234.ts.net:17890"],
+            ["localhost:17890"],
+        ] {
+            var ok = Self.valid
+            ok["addrs"] = good
+            #expect(try PairingPayload.parse(try Self.link(ok)).addresses == good)
+        }
+    }
+
     @Test func fingerprintIsTheFirst16HexOfSHA256() {
         #expect(KeyFingerprint.fingerprint(publicKey: Data(count: 32)) == "66687aadf862bd77")
         #expect(KeyFingerprint.fingerprint(base64Key: Base64URL.encode(Data(count: 32))) == "66687aadf862bd77")

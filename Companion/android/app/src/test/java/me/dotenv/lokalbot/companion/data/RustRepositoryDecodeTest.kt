@@ -1,10 +1,15 @@
 package me.dotenv.lokalbot.companion.data
 
 import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import me.dotenv.lokalbot.companion.data.model.ActionRow
+import me.dotenv.lokalbot.companion.data.model.AskRequest
 import me.dotenv.lokalbot.companion.data.model.Meeting
 import me.dotenv.lokalbot.companion.data.model.Person
 import me.dotenv.lokalbot.companion.data.model.Project
+import me.dotenv.lokalbot.sync.SyncException
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class RustRepositoryDecodeTest {
@@ -59,5 +64,65 @@ class RustRepositoryDecodeTest {
         assertThat(RustRepository.decodeOrNull("{}", Person.serializer())).isNull()
         assertThat(RustRepository.decodeOrNull("[]", Project.serializer())).isNull()
         assertThat(RustRepository.decodeOrNull(validMeetingJson, Meeting.serializer())?.title).isEqualTo("Design review")
+    }
+
+    @Test
+    fun `drainQueuedQuestions propagates revocation instead of swallowing it`() = runBlocking {
+        val requests = listOf(
+            AskRequest(requestId = "q1", conversationId = "c1", question = "First?"),
+            AskRequest(requestId = "q2", conversationId = "c1", question = "Second?"),
+        )
+        val inFlight = mutableSetOf<String>()
+        val asked = mutableListOf<String>()
+        var revokedSeen: SyncException? = null
+
+        val revoked = RustRepository.drainQueuedQuestions(
+            queued = requests,
+            answeredIds = emptySet(),
+            inFlightIds = inFlight,
+            askOne = { req ->
+                asked += req.requestId
+                throw SyncException.Revoked("Removed by Mac")
+            },
+            onAnswered = { _, _ -> error("should not answer after revocation") },
+            onRevokedException = { revokedSeen = it },
+        )
+
+        assertThat(revoked).isTrue()
+        assertThat(revokedSeen).isInstanceOf(SyncException.Revoked::class.java)
+        assertThat(asked).containsExactly("q1")
+        assertThat(inFlight).isEmpty()
+    }
+
+    @Test
+    fun `drainQueuedQuestions stops on unreachable without revoking and rethrows cancellation`() {
+        runBlocking {
+            val request = AskRequest(requestId = "q1", conversationId = "c1", question = "Offline?")
+            var revokedCalled = false
+            val revoked = RustRepository.drainQueuedQuestions(
+                queued = listOf(request),
+                answeredIds = emptySet(),
+                inFlightIds = mutableSetOf(),
+                askOne = { throw SyncException.Unreachable("Offline") },
+                onAnswered = { _, _ -> },
+                onRevokedException = { revokedCalled = true },
+            )
+            assertThat(revoked).isFalse()
+            assertThat(revokedCalled).isFalse()
+        }
+
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                val request = AskRequest(requestId = "q1", conversationId = "c1", question = "Cancel?")
+                RustRepository.drainQueuedQuestions(
+                    queued = listOf(request),
+                    answeredIds = emptySet(),
+                    inFlightIds = mutableSetOf(),
+                    askOne = { throw CancellationException("cancelled") },
+                    onAnswered = { _, _ -> },
+                    onRevokedException = {},
+                )
+            }
+        }
     }
 }

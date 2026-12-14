@@ -1,24 +1,28 @@
 import Foundation
 import LokalBotCompanionKit
 @preconcurrency import LokalBotSync
+import os
 import UIKit
 
 final class RustStore: CompanionStore, @unchecked Sendable {
     let deviceName: String
     private let platform: String
-    private let clientLock = NSLock()
-    private var client: SyncClient
+    private let clientSlot: ClientSlot<SyncClient>
     private let unpaired: UnpairedRecordingsVault
     private let local = DispatchQueue(label: "me.dotenv.LokalBot.companion.store", qos: .userInitiated)
     private let network = DispatchQueue(label: "me.dotenv.LokalBot.companion.network", qos: .utility)
     private let uploads = DispatchQueue(label: "me.dotenv.LokalBot.companion.uploads", qos: .utility)
     private let asking = DispatchQueue(label: "me.dotenv.LokalBot.companion.ask", qos: .userInitiated, attributes: .concurrent)
+    private static let logger = Logger(subsystem: "me.dotenv.LokalBot.companion", category: "RustStore")
 
     init(client: SyncClient, deviceName: String, platform: String = "ios", unpaired: UnpairedRecordingsVault) {
-        self.client = client
         self.deviceName = deviceName
         self.platform = platform
         self.unpaired = unpaired
+        clientSlot = ClientSlot(
+            initial: client,
+            make: { try Self.makeClient(deviceName: deviceName, platform: platform) },
+            eraseIdentity: { DeviceIdentity.reset() })
     }
 
     @MainActor
@@ -40,17 +44,25 @@ final class RustStore: CompanionStore, @unchecked Sendable {
         return try SyncClient(config: config)
     }
 
-    private func currentClient() -> SyncClient {
-        clientLock.withLock { client }
+    private func currentClient() throws -> SyncClient {
+        try clientSlot.acquire()
     }
 
     private func run<T: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable (SyncClient) throws -> T) async throws -> T {
-        let client = currentClient()
+        let client: SyncClient
+        do {
+            client = try currentClient()
+        } catch {
+            throw Self.storeError(error)
+        }
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
                     continuation.resume(returning: try work(client))
                 } catch {
+                    if case SyncError.Revoked = error {
+                        self.clientSlot.reset(ifSameAs: client)
+                    }
                     continuation.resume(throwing: Self.storeError(error))
                 }
             }
@@ -78,7 +90,33 @@ final class RustStore: CompanionStore, @unchecked Sendable {
 
     private static func decode<T: Decodable>(_ type: T.Type, _ json: String?) -> T? {
         guard let json else { return nil }
-        return try? CompanionJSON.decode(type, from: json)
+        do {
+            return try CompanionJSON.decode(type, from: json)
+        } catch {
+            logger.error("Failed to decode \(String(describing: type), privacy: .public): \(Self.decodeErrorSummary(error), privacy: .public)")
+            return nil
+        }
+    }
+
+    private static func decodeErrorSummary(_ error: Error) -> String {
+        guard let decodingError = error as? DecodingError else {
+            return String(describing: Swift.type(of: error))
+        }
+        func path(_ keys: [CodingKey]) -> String {
+            keys.isEmpty ? "<root>" : keys.map(\.stringValue).joined(separator: ".")
+        }
+        switch decodingError {
+        case .keyNotFound(let key, let context):
+            return "keyNotFound(\(path(context.codingPath + [key])))"
+        case .typeMismatch(let expected, let context):
+            return "typeMismatch(\(expected) at \(path(context.codingPath)))"
+        case .valueNotFound(let expected, let context):
+            return "valueNotFound(\(expected) at \(path(context.codingPath)))"
+        case .dataCorrupted(let context):
+            return "dataCorrupted(at \(path(context.codingPath)))"
+        @unknown default:
+            return "decodingError"
+        }
     }
 
     private static func decodeAll<T: Decodable>(_ type: T.Type, _ items: [String]) -> [T] {
@@ -270,10 +308,7 @@ final class RustStore: CompanionStore, @unchecked Sendable {
         try await run(on: network) { try $0.unpair() }
         if wasPaired {
             try? await unpaired.removeAll()
-            DeviceIdentity.reset()
-            if let rotated = try? Self.makeClient(deviceName: deviceName, platform: platform) {
-                clientLock.withLock { client = rotated }
-            }
+            clientSlot.reset()
         }
     }
 

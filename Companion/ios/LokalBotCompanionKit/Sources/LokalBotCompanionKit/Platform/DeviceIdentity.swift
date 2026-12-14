@@ -68,6 +68,43 @@ public enum DeviceIdentity {
     }
 }
 
+public final class ClientSlot<Client: AnyObject & Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Client?
+    private let make: @Sendable () throws -> Client
+    private let eraseIdentity: @Sendable () -> Void
+
+    public init(initial: Client? = nil, make: @escaping @Sendable () throws -> Client,
+                eraseIdentity: @escaping @Sendable () -> Void) {
+        current = initial
+        self.make = make
+        self.eraseIdentity = eraseIdentity
+    }
+
+    public func acquire() throws -> Client {
+        try lock.withLock {
+            if let current { return current }
+            let created = try make()
+            current = created
+            return created
+        }
+    }
+
+    public func reset(ifSameAs expected: Client? = nil) {
+        lock.withLock {
+            if let expected, current !== expected {
+                return
+            }
+            current = nil
+            eraseIdentity()
+        }
+    }
+
+    public var hasLiveClient: Bool {
+        lock.withLock { current != nil }
+    }
+}
+
 public enum CompanionStorage {
     public static func directory() throws -> URL {
         let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,

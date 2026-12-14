@@ -4,17 +4,26 @@ import com.google.common.truth.Truth.assertThat
 import java.time.ZoneOffset
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import me.dotenv.lokalbot.companion.TestLibrary
 import me.dotenv.lokalbot.companion.data.model.ActionRow
 import me.dotenv.lokalbot.companion.data.model.ActionStatus
+import me.dotenv.lokalbot.companion.data.model.AnswerLocation
 import me.dotenv.lokalbot.companion.data.model.AskRequest
+import me.dotenv.lokalbot.companion.data.model.AskResult
+import me.dotenv.lokalbot.companion.data.model.DataClasses
 import me.dotenv.lokalbot.companion.data.model.DayRecord
+import me.dotenv.lokalbot.companion.data.model.Manifest
 import me.dotenv.lokalbot.companion.data.model.Meeting
 import me.dotenv.lokalbot.companion.data.model.MeetingAction
+import me.dotenv.lokalbot.companion.data.model.Person
+import me.dotenv.lokalbot.companion.data.model.Project
 import me.dotenv.lokalbot.companion.data.model.RecordEnvelope
 import me.dotenv.lokalbot.companion.data.model.RecordJson
+import me.dotenv.lokalbot.companion.data.model.RecordKind
 import me.dotenv.lokalbot.companion.data.model.SessionKind
+import me.dotenv.lokalbot.companion.data.model.Transcript
 import org.junit.Test
 
 class SampleLibraryTest {
@@ -129,6 +138,9 @@ class SampleLibraryTest {
                 "at":"2026-11-10T09:00:00.000Z","message":"This action changed on your computer."}}""",
         )
         assertThat(refused.pending).isFalse()
+        assertThat(refused.syncNote?.status).isEqualTo("unmatched")
+        assertThat(refused.syncNote?.requestedStatus).isEqualTo(ActionStatus.Done)
+        assertThat(refused.syncNote?.at).isEqualTo("2026-11-10T09:00:00.000Z")
         assertThat(refused.syncNote?.message).isEqualTo("This action changed on your computer.")
         val row = RecordJson.decodeFromString(
             ActionRow.serializer(),
@@ -136,7 +148,74 @@ class SampleLibraryTest {
                 "action":{"id":"a1","text":"Send the deck"},"pending":false,"syncNote":{"status":"rejected","requestedStatus":"done","at":"x"}}""",
         )
         assertThat(row.syncNote).isNotNull()
+        assertThat(row.syncNote?.status).isEqualTo("rejected")
+        assertThat(row.syncNote?.requestedStatus).isEqualTo(ActionStatus.Done)
+        assertThat(row.syncNote?.at).isEqualTo("x")
         assertThat(row.syncNote?.message).isNull()
+    }
+
+    @Serializable
+    private data class SchemaEdgeCasesFixture(
+        val records: List<RecordEnvelope>,
+        val askRequests: List<AskRequest>,
+        val askResults: List<AskResult>,
+        val actionRows: List<ActionRow>,
+    )
+
+    @Test
+    fun `shared schema edge cases fixture decodes without drift`() {
+        val fixture = RecordJson.decodeFromString(SchemaEdgeCasesFixture.serializer(), TestLibrary.schemaEdgeCasesJson)
+        assertThat(fixture.records).hasSize(8)
+        for (envelope in fixture.records) {
+            when (envelope.kind) {
+                RecordKind.MANIFEST -> RecordJson.decodeFromJsonElement(Manifest.serializer(), envelope.body)
+                RecordKind.MEETING -> RecordJson.decodeFromJsonElement(Meeting.serializer(), envelope.body)
+                RecordKind.TRANSCRIPT -> RecordJson.decodeFromJsonElement(Transcript.serializer(), envelope.body)
+                RecordKind.DAY -> RecordJson.decodeFromJsonElement(DayRecord.serializer(), envelope.body)
+                RecordKind.PERSON -> RecordJson.decodeFromJsonElement(Person.serializer(), envelope.body)
+                RecordKind.PROJECT -> RecordJson.decodeFromJsonElement(Project.serializer(), envelope.body)
+                else -> error("unexpected kind ${envelope.kind}")
+            }
+        }
+
+        val dayBody = fixture.records.single { it.kind == RecordKind.DAY && it.key == "2026-10-31" }.body
+        val day = RecordJson.decodeFromJsonElement(DayRecord.serializer(), dayBody)
+        assertThat(day.digest?.generatedAt).isNull()
+        assertThat(day.digest?.userEdited).isTrue()
+        assertThat(day.digest?.sections?.highlights).containsExactly("Shipped edge-case fixtures")
+
+        assertThat(fixture.askRequests).hasSize(2)
+        assertThat(fixture.askRequests[0].scope).isNull()
+        assertThat(fixture.askRequests[1].scope?.day).isEqualTo("2026-10-30")
+
+        assertThat(fixture.askResults).hasSize(3)
+        assertThat(fixture.askResults[0].location).isEqualTo(AnswerLocation.Mac)
+        assertThat(fixture.askResults[1].location).isEqualTo(AnswerLocation.Remote)
+        assertThat(fixture.askResults[2].location).isEqualTo(AnswerLocation.Remote)
+
+        val omittedLocation = RecordJson.decodeFromString(
+            AskResult.serializer(),
+            """{"requestId":"r-none","answer":"Hi"}""",
+        )
+        assertThat(omittedLocation.location).isEqualTo(AnswerLocation.Remote)
+
+        assertThat(fixture.actionRows).hasSize(2)
+        val firstNote = fixture.actionRows[0].syncNote!!
+        assertThat(firstNote.status).isEqualTo("unmatched")
+        assertThat(firstNote.requestedStatus).isEqualTo(ActionStatus.Done)
+        assertThat(firstNote.at).isEqualTo("2026-10-31T07:12:30.000Z")
+        assertThat(firstNote.message).isEqualTo("This action changed on your computer.")
+
+        val secondNote = fixture.actionRows[1].syncNote!!
+        assertThat(secondNote.status).isEqualTo("rejected")
+        assertThat(secondNote.requestedStatus).isEqualTo(ActionStatus.Open)
+        assertThat(secondNote.at).isEqualTo("2026-10-31T07:13:00.000Z")
+        assertThat(secondNote.message).isNull()
+
+        val emptyClasses = RecordJson.decodeFromString(DataClasses.serializer(), "{}")
+        assertThat(emptyClasses).isEqualTo(DataClasses())
+        assertThat(emptyClasses.meetings).isFalse()
+        assertThat(emptyClasses.windowTitles).isFalse()
     }
 
     @Test

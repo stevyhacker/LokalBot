@@ -231,22 +231,27 @@ class RustRepository(
         return outcome
     }
 
-    private suspend fun askQueuedQuestions() = questionsLock.withLock {
-        val answered = askHistory(500).map { it.request.requestId }.toSet()
-        for (request in queuedQuestions().filter { it.requestId !in answered && it.requestId !in asking }) {
-            val addresses = discover(fingerprint())
-            if (!asking.add(request.requestId)) continue
-            val result = try {
-                runCatching {
+    private suspend fun askQueuedQuestions() {
+        val revoked = questionsLock.withLock {
+            val answered = askHistory(500).map { it.request.requestId }.toSet()
+            drainQueuedQuestions(
+                queued = queuedQuestions(),
+                answeredIds = answered,
+                inFlightIds = asking,
+                askOne = { request ->
+                    val addresses = discover(fingerprint())
                     core { client.ask(RecordJson.encodeToString(AskRequest.serializer(), request), addresses, NoDeltas) }
-                }.getOrNull()
-            } finally {
-                asking -= request.requestId
-            }
-            if (result == null) break
-            onQueuedAnswer(request, result.decode(AskResult.serializer()))
-            changed()
+                },
+                onAnswered = { request, result ->
+                    onQueuedAnswer(request, result)
+                    changed()
+                },
+                onRevokedException = { e ->
+                    _syncState.value = SyncState.Failed(statusInfo(), SyncFailure.Revoked, e.message.orEmpty())
+                },
+            )
         }
+        if (revoked) onRevoked()
     }
 
     override suspend fun beginRecording(title: String?): DeviceRecording? {
@@ -436,6 +441,15 @@ class RustRepository(
         return runCatching { client.recordings().count { it.state != "uploaded" } }.getOrDefault(0)
     }
 
+    fun unsentRecordings(): List<DeviceRecording>? {
+        runCatching { client.recoverRecordings() }
+        return runCatching {
+            client.recordings()
+                .filter { it.state != "uploaded" }
+                .map(::deviceRecording)
+        }.getOrNull()
+    }
+
     fun unpairAndClose() {
         client.unpair()
         close()
@@ -480,8 +494,42 @@ class RustRepository(
             runCatching { Base64.getUrlDecoder().decode(value) }.getOrNull()
                 ?: runCatching { Base64.getDecoder().decode(value) }.getOrNull()
 
-        internal fun <T> decodeOrNull(json: String, serializer: KSerializer<T>): T? =
-            runCatching { RecordJson.decodeFromString(serializer, json) }.getOrNull()
+        internal fun <T> decodeOrNull(json: String, serializer: KSerializer<T>): T? = try {
+            RecordJson.decodeFromString(serializer, json)
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            runCatching { Log.w(TAG, "failed to decode ${serializer.descriptor.serialName}: ${e::class.simpleName}") }
+            null
+        }
+
+        internal suspend fun drainQueuedQuestions(
+            queued: List<AskRequest>,
+            answeredIds: Set<String>,
+            inFlightIds: MutableSet<String>,
+            askOne: suspend (AskRequest) -> String,
+            onAnswered: (AskRequest, AskResult) -> Unit,
+            onRevokedException: (SyncException) -> Unit,
+        ): Boolean {
+            var revoked = false
+            for (request in queued.filter { it.requestId !in answeredIds && it.requestId !in inFlightIds }) {
+                if (!inFlightIds.add(request.requestId)) continue
+                val result = try {
+                    askOne(request)
+                } catch (e: SyncException) {
+                    runCatching { Log.w(TAG, "queued ask failed: ${e::class.simpleName}: ${e.message}") }
+                    if (failureOf(e) == SyncFailure.Revoked) {
+                        onRevokedException(e)
+                        revoked = true
+                    }
+                    break
+                } finally {
+                    inFlightIds -= request.requestId
+                }
+                val decoded = decodeOrNull(result, AskResult.serializer()) ?: continue
+                onAnswered(request, decoded)
+            }
+            return revoked
+        }
 
         internal fun <T> decodeAll(rows: List<String>, serializer: KSerializer<T>): List<T> =
             rows.mapNotNull { decodeOrNull(it, serializer) }

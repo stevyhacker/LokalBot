@@ -1,7 +1,13 @@
 package me.dotenv.lokalbot.companion.data.model
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -84,6 +90,9 @@ data class Citation(
 
 @Serializable
 data class SyncNote(
+    val status: String = "",
+    val requestedStatus: ActionStatus = ActionStatus.Open,
+    val at: String? = null,
     val message: String? = null,
 )
 
@@ -296,10 +305,21 @@ data class AskRequest(
     val scope: AskScope? = null,
 )
 
-@Serializable
+@Serializable(with = AnswerLocationSerializer::class)
 enum class AnswerLocation {
-    @SerialName("mac") Mac,
-    @SerialName("remote") Remote,
+    Mac,
+    Remote,
+}
+
+object AnswerLocationSerializer : KSerializer<AnswerLocation> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("AnswerLocation", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: AnswerLocation) {
+        encoder.encodeString(if (value == AnswerLocation.Mac) "mac" else "remote")
+    }
+
+    override fun deserialize(decoder: Decoder): AnswerLocation =
+        if (decoder.decodeString() == "mac") AnswerLocation.Mac else AnswerLocation.Remote
 }
 
 @Serializable
@@ -316,7 +336,7 @@ data class AskResult(
     val answer: String,
     val citations: List<AskCitation> = emptyList(),
     val engineLabel: String? = null,
-    val location: AnswerLocation = AnswerLocation.Mac,
+    val location: AnswerLocation = AnswerLocation.Remote,
     val answeredAt: String? = null,
 )
 
