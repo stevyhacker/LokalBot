@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catch up on a project | LokalBot</title>
+<style>
+@page { size: 210mm 297mm; margin: 0; }
+* { box-sizing: border-box; margin: 0; }
+:root { --paper: #091119; --ink: #f1f6fa; --body: #bfd0dc; --muted: #92aebf; --mint: #79f2d8; --line: #2a414f; }
+body { background: var(--paper); color: var(--ink); font: 15px/1.43 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.page { width: 210mm; height: 297mm; margin: auto; padding: 12mm 14mm 10mm; display: flex; flex-direction: column; background: radial-gradient(ellipse 80% 50% at 99% 5%, #103038, transparent), var(--paper); }
+header, footer, figcaption { display: flex; align-items: center; justify-content: space-between; }
+header { padding-bottom: 15px; border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 720; letter-spacing: -.5px; }
+.mono, figcaption, .step::before { font: 600 11px/1.35 Menlo, Consolas, monospace; text-transform: uppercase; letter-spacing: .09em; color: var(--mint); }
+h1 { font-size: 44px; font-weight: 720; line-height: 1.08; letter-spacing: -.04em; margin: 25px 0 10px; }
+p { color: var(--body); }
+b { color: var(--ink); font-weight: 650; }
+.lead { font-size: 18px; line-height: 1.4; max-width: 660px; }
+figure { margin: 24px 0 21px; padding: 18px 21px 12px; border: 1px solid #304957; background: #101e29; border-radius: 16px; }
+figcaption { padding-bottom: 10px; }
+figcaption span:last-child { color: var(--muted); font-size: 10px; }
+figure svg { display: block; width: 100%; }
+.source { font-size: 15px; font-weight: 680; fill: var(--ink); }
+.detail { font-size: 13.5px; fill: var(--body); }
+.kicker { fill: var(--mint); font: 600 10.5px Menlo, Consolas, monospace; letter-spacing: 1px; }
+h2 { font-size: 22px; letter-spacing: -.025em; margin: 0 0 12px; }
+.steps { counter-reset: step; }
+.step { counter-increment: step; position: relative; padding-left: 43px; }
+.step + .step { margin-top: 13px; }
+.step::before { content: "0" counter(step); position: absolute; left: 0; top: 2px; font-size: 14px; }
+.step h3, .privacy h3 { font-size: 15.5px; font-weight: 680; margin-bottom: 3px; }
+.step p { font-size: 14.6px; }
+.privacy { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.privacy h3 { color: var(--mint); margin-bottom: 7px; }
+.privacy p { font-size: 13.6px; line-height: 1.47; }
+footer { border-top: 1px solid var(--line); padding-top: 12px; margin-top: auto; color: var(--muted); font-size: 12px; }
+footer a { color: var(--mint); text-decoration: none; }
+</style>
+</head>
+<body>
+<section class="page">
+  <header>
+    <div class="brand"><img src="../../Website/public/assets/lokalbot-icon.svg" alt="" width="28" height="28">LokalBot</div>
+    <div class="mono">Guide &nbsp; / &nbsp; Projects</div>
+  </header>
+  <h1>Catch up on a project</h1>
+  <p class="lead">Before your next check-in, see what the team decided, what you worked on between meetings and which questions are still open.</p>
+  <figure>
+    <figcaption><span>Atlas checkout</span><span>Example project</span></figcaption>
+    <svg viewBox="0 0 645 213" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="A checkout meeting, a coding session and a Day Digest feed an Atlas status note. Guest checkout is ready for testing. The launch date is still open.">
+      <g fill="none" stroke="#5ba89f" stroke-width="1.7">
+        <path d="M274 37 H290 Q307 37 307 54 V160 Q307 176 290 176 H274 M274 106 H338 M331 99 L338 106 L331 113"/>
+        <circle cx="307" cy="106" r="3.5" fill="#79f2d8"/>
+      </g>
+      <g fill="#172e3b">
+        <circle cx="20" cy="37" r="19"/><circle cx="20" cy="106" r="19"/><circle cx="20" cy="176" r="19"/>
+      </g>
+      <g fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 36v2 M15 31v12 M20 27v20 M25 33v8 M30 35v4" stroke="#79f2d8"/>
+        <path d="M15 101l-5 5 5 5 M25 101l5 5-5 5 M22 98l-4 16" stroke="#95caff"/>
+        <g stroke="#f3c576"><rect x="12" y="166" width="16" height="20" rx="3"/><path d="M16 171h8 M16 176h8 M16 181h5"/></g>
+      </g>
+      <g class="source"><text x="52" y="32">Meeting</text><text x="52" y="101">Coding session</text><text x="52" y="171">Day Digest</text></g>
+      <g class="detail"><text x="52" y="52">Let guests check out.</text><text x="52" y="121">Added the guest checkout form.</text><text x="52" y="191">Test build ready for review.</text></g>
+      <rect x="353" y="8" width="291" height="196" rx="11" fill="#112e32" stroke="#36665f"/>
+      <text class="kicker" x="375" y="40">WHERE IT STANDS</text>
+      <g fill="#f1f6fa" font-size="18" font-weight="620">
+        <text x="375" y="73">Guests can now check out</text>
+        <text x="375" y="97">without an account.</text>
+        <text x="375" y="121">The build is ready to test.</text>
+      </g>
+      <path d="M375 140H622" stroke="#35605e"/>
+      <text x="375" y="163" class="kicker">OPEN QUESTION</text>
+      <text x="375" y="185" fill="#e1f6f1" font-size="15">When should we launch?</text>
+    </svg>
+  </figure>
+  <div class="steps">
+    <h2>Try it on your computer</h2>
+    <div class="step">
+      <h3>Track a name your team uses</h3>
+      <p>Open <b>Projects</b> and choose <b>Track a project</b> (+). Add a name and any aliases. The project shows matching meetings and up to 30 days of <b>Timeline work</b>.</p>
+    </div>
+    <div class="step">
+      <h3>Link a missing session</h3>
+      <p>In <b>Timeline</b>, select a session and choose <b>Assign to project</b> or its current project name. Pick the project for this session. When available, use <b>Always link</b> to match a recurring window title or coding-agent project. A manual assignment takes priority.</p>
+    </div>
+    <div class="step">
+      <h3>Check the note against its sources</h3>
+      <p>Back in <b>Projects</b>, look under <b>Where it stands</b>. Choose <b>Write note</b> or <b>Update</b> when needed. Follow a citation to the meeting or Timeline day to check the details before you share an update.</p>
+    </div>
+  </div>
+  <div class="privacy">
+    <div>
+      <h3>How LokalBot uses your data</h3>
+      <p>LokalBot matches work locally and saves your edits, rules and project notes. Notes use your Think model and can draw on overnight reviews, saved moments and redacted screen text. A local model keeps this on your computer. An approved remote model can receive those excerpts.</p>
+    </div>
+    <div>
+      <h3>What your phone or tablet sees</h3>
+      <p>Sharing is off by default. In <b>Settings &gt; Phones &amp; tablets</b>, enable <b>Share projects</b>. For <b>Recent Work</b>, also share Timeline, Day Digests or both. Timeline covers work and coding sessions. Window titles have a separate switch. LokalBot never syncs captured screen text or overnight reviews.</p>
+    </div>
+  </div>
+  <footer><span>Mac · Windows and Linux in alpha · iPhone, iPad and Android</span><a href="https://www.lokalbot.com/privacy">LokalBot privacy</a></footer>
+</section>
+</body>
+</html>
