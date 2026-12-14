@@ -85,7 +85,7 @@ Where: `LinuxWindows/crates/lokalbot-app/src/bridge.rs` (`EventInbox`, `apply_ba
 
 ### Windows and Linux settings writes are serialized, latest-wins, and skipped when unchanged
 
-`SettingsWriter` serializes `settings.json` persistence through a single pending slot so rapid toggles or slider drags cannot spawn racing background writes where an older snapshot overwrites a newer one. Identical serialized snapshots are skipped, failed writes remain retryable, and `quit.rs` flushes any in-flight write on exit. `SettingsPage::on_data_changed` gates form syncing on `settings_revision` and redraws on `settings_ui_revision`, avoiding full `Settings` clones and redraws when unrelated `AppData` fields change.
+`SettingsWriter` serializes `settings.json` persistence through a single pending slot so rapid toggles or slider drags cannot spawn racing background writes where an older snapshot overwrites a newer one. Identical serialized snapshots are skipped. A failed save stays pending until a newer edit replaces it or a retry succeeds. On exit, `quit.rs` waits for an in-flight save and retries a pending failure once within the same two-second budget. `SettingsPage::on_data_changed` gates form syncing on `settings_revision` and redraws on `settings_ui_revision`, avoiding full `Settings` clones and redraws when unrelated `AppData` fields change.
 
 Where: `LinuxWindows/crates/lokalbot-app/src/state.rs` (`SettingsWriter`), `LinuxWindows/crates/lokalbot-app/src/pages/settings/mod.rs` (`SettingsPage::on_data_changed`), `LinuxWindows/crates/lokalbot-app/src/quit.rs` (`finish_recording_on_exit`).
 

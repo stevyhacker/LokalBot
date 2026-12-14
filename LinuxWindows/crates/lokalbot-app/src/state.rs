@@ -452,7 +452,7 @@ impl SettingsWriter {
 
     fn enqueue_bytes(&self, bytes: Vec<u8>) -> bool {
         let mut state = self.state.lock();
-        if state.pending.as_ref() == Some(&bytes) {
+        if state.running && state.pending.as_ref() == Some(&bytes) {
             return false;
         }
         if !state.running && state.pending.is_none() && state.last_written.as_ref() == Some(&bytes)
@@ -496,6 +496,14 @@ impl SettingsWriter {
                 }
                 Err(err) => {
                     log::error!("saving settings failed: {err}");
+                    let mut state = self.state.lock();
+                    if state.pending.is_none() {
+                        state.pending = Some(next);
+                        state.running = false;
+                        guard.disarmed = true;
+                        self.idle.notify_all();
+                        return;
+                    }
                 }
             }
         }
@@ -534,9 +542,27 @@ impl SettingsWriter {
     pub(crate) fn flush(&self) {
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut state = self.state.lock();
+        let mut retried = false;
         while state.running || state.pending.is_some() {
+            if !state.running {
+                if retried {
+                    return;
+                }
+                retried = true;
+                state.running = true;
+                let writer = self.clone();
+                if let Err(err) = std::thread::Builder::new().spawn(move || {
+                    writer.drain_with(lokalbot_core::library::write_atomic);
+                }) {
+                    state.running = false;
+                    self.idle.notify_all();
+                    log::error!("starting settings retry failed: {err}");
+                    return;
+                }
+            }
             if self.idle.wait_until(&mut state, deadline).timed_out() {
-                break;
+                log::error!("timed out saving settings before exit");
+                return;
             }
         }
     }
@@ -1851,6 +1877,37 @@ mod tests {
         assert_eq!(total_writes.load(Ordering::SeqCst), 2);
         let saved: Settings = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved.retention_days, 50);
+    }
+
+    #[test]
+    fn settings_writer_retries_the_latest_failure_on_quit_without_another_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let writer = SettingsWriter::new(path.clone(), None);
+        let settings = Settings {
+            retention_days: 77,
+            ..Default::default()
+        };
+        let bytes = serde_json::to_vec_pretty(&settings).unwrap();
+        assert!(writer.enqueue_bytes(bytes.clone()));
+        writer.drain_with(|_, _| Err(std::io::Error::other("disk busy")));
+        writer.flush();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn settings_writer_drops_a_failed_change_when_the_user_reverts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let initial = Settings::default();
+        let writer = SettingsWriter::new(path.clone(), Some(&initial));
+        let bytes = serde_json::to_vec_pretty(&initial).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(writer.enqueue_bytes(b"changed".to_vec()));
+        writer.drain_with(|_, _| Err(std::io::Error::other("disk busy")));
+        writer.save_sync(&initial);
+        writer.flush();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 
     #[test]
