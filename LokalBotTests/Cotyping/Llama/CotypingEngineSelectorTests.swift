@@ -64,25 +64,51 @@ final class CotypingEngineSelectorTests: XCTestCase {
         defer { env.tearDown() }
         var settings = env.settings
         settings.unifiedInferenceEnabled = true
+        var clock = Date(timeIntervalSinceReferenceDate: 1_000)
+        var legacy = false
         let http = RecordingHTTPEngine()
         let selector = CotypingEngineSelector(
             http: http, makeLocal: { _ in
                 XCTFail("The local server already owns the model")
                 return RecordingLocalEngine()
             },
-            settings: { settings }, storage: env.storage, unifiedAvailable: true,
+            settings: { settings }, storage: env.storage, now: { clock }, unifiedAvailable: true,
+            legacyRuntimeActive: { legacy },
             verifyModel: { _, _ in self.modelURL })
         let request = makeMinimalRequestExpectingNoServer()
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 0)
         await selector.prewarm()
         await selector.prewarm(for: request)
         XCTAssertEqual(http.prewarmCalls, 2)
         XCTAssertEqual(selector.debounceProfile, .unified)
         let result = try await selector.generate(request)
         XCTAssertEqual(result.text, RecordingHTTPEngine.sentinel)
+        clock.addTimeInterval(25)
+        _ = try await selector.generateStreaming(request) { _ in }
+        clock.addTimeInterval(6)
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 2)
+        clock.addTimeInterval(25)
+        await selector.warmAfterPause()
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
+        legacy = true
+        XCTAssertEqual(selector.debounceProfile, .modelServer)
+        clock.addTimeInterval(31)
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
+        legacy = false
+        XCTAssertEqual(selector.debounceProfile, .unified)
         settings.cotypingBackend = .server
         await selector.prewarm(for: request)
-        XCTAssertEqual(http.prewarmCalls, 2)
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
         XCTAssertEqual(selector.debounceProfile, .modelServer)
+        settings.cotypingBackend = .onDevice
+        await selector.unload()
+        await selector.warmAfterPause()
+        XCTAssertEqual(http.prewarmCalls, 3)
     }
 
     func testUsesLocalWhenFlagOnAppleSiliconAndModelResolves() {

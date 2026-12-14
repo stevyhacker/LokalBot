@@ -59,10 +59,13 @@ struct LeasedTextEngine: TextEngine {
     func prewarmAutocomplete(_ request: CompletionRequest?) async throws {
         guard role == .cotypingServer else { return }
         try await withLease {
-            if var request, let engine = base as? OpenAICompatibleEngine,
-               await engine.localServer?.usesUnifiedRuntime == true {
+            guard let engine = base as? OpenAICompatibleEngine, let server = engine.localServer else { return }
+            if var request {
+                guard await server.usesUnifiedRuntime else { return }
                 request.maxTokens = 0
                 _ = try await base.complete(request)
+            } else {
+                await server.warmAutocomplete()
             }
         }
     }

@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import os
 
 enum MainLLMRuntimePolicy {
     struct LargeMoEProfile: Equatable {
@@ -202,10 +203,14 @@ actor LlamaServer {
     private var loadedAuthenticationToken: String?
     private let sessionAuthenticationToken: String
     private var launchAuthenticationTokenURL: URL?
-    private var loadedUnifiedMode: Bool?
-    private var failedUnifiedModelPath: String?
-    var usesUnifiedRuntime: Bool { loadedUnifiedMode == true }
-    var usesLegacyTextRuntime: Bool { loadedUnifiedMode == false && loadedProjectorPath == nil }
+    private enum LoadedRuntime: Sendable {
+        case unified, legacyText, projector
+    }
+
+    private nonisolated let loadedRuntime = OSAllocatedUnfairLock<LoadedRuntime?>(initialState: nil)
+    private var failedUnified: (modelPath: String, retryAt: ContinuousClock.Instant)?
+    var usesUnifiedRuntime: Bool { loadedRuntime.withLock { $0 == .unified } }
+    nonisolated var usesLegacyTextRuntime: Bool { loadedRuntime.withLock { $0 == .legacyText } }
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
     private let startup = AsyncSingleFlight()
@@ -284,12 +289,24 @@ actor LlamaServer {
            await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
             return
         }
-        if loadedUnifiedMode == true, loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path {
-            failedUnifiedModelPath = url.path
+        try Task.checkCancellation()
+        if usesUnifiedRuntime, loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path {
+            recordUnifiedFailure(modelPath: url.path)
         }
-        let preferUnified = failedUnifiedModelPath != url.path
-        failedUnifiedModelPath = nil
-        try await start(modelAt: url, projectorAt: projectorURL, preferUnified: preferUnified)
+        if let failure = failedUnified,
+           failure.modelPath != url.path || projectorURL != nil || failure.retryAt <= .now {
+            failedUnified = nil
+        }
+        do {
+            try await start(modelAt: url, projectorAt: projectorURL, preferUnified: failedUnified == nil)
+        } catch {
+            if !Task.isCancelled { failedUnified = nil }
+            throw error
+        }
+    }
+
+    private func recordUnifiedFailure(modelPath: String) {
+        failedUnified = (modelPath, .now.advanced(by: .seconds(3_600)))
     }
 
     private func effectiveExtraArgs(modelAt url: URL, projectorAt projectorURL: URL?) -> [String] {
@@ -433,7 +450,9 @@ actor LlamaServer {
             loadedModelPath = url.path
             loadedProjectorPath = projectorURL?.path
             loadedAuthenticationToken = authenticationToken
-            loadedUnifiedMode = unifiedPlan != nil
+            loadedRuntime.withLock {
+                $0 = unifiedPlan != nil ? .unified : (projectorURL == nil ? .legacyText : .projector)
+            }
             writePidMarker(LocalLlamaServerMarker(
                 pid: process.processIdentifier,
                 port: port,
@@ -466,6 +485,7 @@ actor LlamaServer {
             await stop()
             guard attemptedUnified, !Task.isCancelled, !(error is CancellationError) else { throw error }
             lokalbotLog("lokalbot-inferd startup failed port=\(port), retrying with local llama-server")
+            recordUnifiedFailure(modelPath: url.path)
             try await start(modelAt: url, projectorAt: projectorURL, preferUnified: false)
         }
     }
@@ -506,9 +526,14 @@ actor LlamaServer {
     }
 
     static func restartAllLocalInferenceServers() async {
-        await shared.stop()
-        await embedder.stop()
-        await cotyping.stop()
+        await shared.resetRuntimePreference()
+        await embedder.resetRuntimePreference()
+        await cotyping.resetRuntimePreference()
+    }
+
+    func resetRuntimePreference() async {
+        failedUnified = nil
+        await stop()
     }
 
     func stop() async {
@@ -519,7 +544,7 @@ actor LlamaServer {
         loadedModelPath = nil
         loadedProjectorPath = nil
         loadedAuthenticationToken = nil
-        loadedUnifiedMode = nil
+        loadedRuntime.withLock { $0 = nil }
         residencyGeneration = nil
         outputTail = nil
         removeAuthenticationTokenFile()
@@ -552,8 +577,12 @@ actor LlamaServer {
         reason: String
     ) async {
         guard process?.processIdentifier == processIdentifier else { return }
-        if loadedUnifiedMode == true, outputTail?.isReady == true {
-            failedUnifiedModelPath = loadedModelPath
+        if outputTail?.isReady == true, let loadedModelPath {
+            if usesUnifiedRuntime {
+                recordUnifiedFailure(modelPath: loadedModelPath)
+            } else {
+                failedUnified = nil
+            }
         }
         let uptime = processStartedAt.map { Date().timeIntervalSince($0) }
         let model = loadedModelPath.map {
@@ -570,7 +599,7 @@ actor LlamaServer {
         loadedModelPath = nil
         loadedProjectorPath = nil
         loadedAuthenticationToken = nil
-        loadedUnifiedMode = nil
+        loadedRuntime.withLock { $0 = nil }
         residencyGeneration = nil
         ownershipLock = nil
         removeAuthenticationTokenFile()
@@ -718,6 +747,18 @@ actor LlamaServer {
         try? FileManager.default.removeItem(at: url)
     }
 
+    @discardableResult
+    func warmAutocomplete() async -> Bool {
+        guard role == .cotyping, usesUnifiedRuntime, let token = loadedAuthenticationToken else { return false }
+        var request = URLRequest(url: baseURL.appendingPathComponent("autocomplete/warm"))
+        LocalLlamaServerAuthentication.apply(to: &request, token: token)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 2
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        return (try? JSONDecoder().decode([String: Bool].self, from: data))?["warmed"] == true
+    }
+
     private func healthy() async -> Bool {
         guard let token = loadedAuthenticationToken else { return false }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
@@ -738,7 +779,7 @@ actor LlamaServer {
     }
 
     private func healthyServingExpectedConfiguration(modelAt url: URL, projectorAt projectorURL: URL?) async -> Bool {
-        guard loadedUnifiedMode != nil,
+        guard loadedRuntime.withLock({ $0 != nil }),
               await healthyServing(modelAt: url),
               let marker = readPidMarker(),
               marker.ownerID == ownerID,

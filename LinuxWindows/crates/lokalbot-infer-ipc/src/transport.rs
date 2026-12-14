@@ -32,6 +32,9 @@ pub trait IpcHandler: Send + Sync + 'static {
     fn context_tokens(&self, _model: Option<&str>) -> Option<u32> {
         None
     }
+    fn warm_autocomplete(&self) -> Result<bool> {
+        Ok(false)
+    }
     fn tokenize(
         &self,
         _model: Option<&str>,

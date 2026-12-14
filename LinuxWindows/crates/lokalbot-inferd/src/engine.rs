@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
@@ -17,9 +17,9 @@ use lokalbot_infer_core::{
 use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan};
 use lokalbot_infer_proto::{
     InferEvent, InferEventKind, InferRequest, InferStats, Priority, ResidencySnapshot, Role,
-    SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
+    SamplingParams, SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
 };
-use parking_lot::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex, RwLock};
 
 const AUTO_CHECKPOINT_MIN_TOKENS: usize = 4;
 const AUTO_CHECKPOINT_MAX_TOKENS: usize = 4_096;
@@ -38,6 +38,15 @@ struct SlotPromptCheckpoint {
     state: CheckpointState,
 }
 
+#[derive(Clone, Copy)]
+struct LoadedModel {
+    handle: ModelHandle,
+    role: Role,
+    context_tokens: Option<u32>,
+}
+
+type LoadedModels = Arc<RwLock<BTreeMap<String, LoadedModel>>>;
+
 struct EngineState<B: ModelBackend> {
     backend: B,
     hardware: HardwareProfile,
@@ -46,7 +55,7 @@ struct EngineState<B: ModelBackend> {
     anchors: PrefixAnchorStore,
     grammars: GrammarCache,
     grammar_factories: HashMap<ModelHandle, Arc<GrammarFactory>>,
-    loaded: HashMap<String, ModelHandle>,
+    loaded: LoadedModels,
     slot_live_tokens: HashMap<(ModelHandle, SlotId), Vec<i32>>,
     slot_checkpoints: HashMap<(ModelHandle, SlotId), Vec<SlotPromptCheckpoint>>,
     slot_checkpoint_cursor: HashMap<(ModelHandle, SlotId), usize>,
@@ -128,6 +137,8 @@ struct ActiveSlot {
 }
 
 pub struct UnifiedEngine<B: ModelBackend + 'static> {
+    backend_id: &'static str,
+    loaded: LoadedModels,
     state: Arc<Mutex<EngineState<B>>>,
     worker: Arc<SharedWorker>,
     next_job_id: AtomicU64,
@@ -170,6 +181,8 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
         let anchor_budget = (arena.budget_bytes() / 8).max(64 * 1_048_576);
         let scheduler = PriorityScheduler::default();
         let yield_signal = scheduler.yield_signal();
+        let backend_id = backend.id();
+        let loaded = LoadedModels::default();
         let state = Arc::new(Mutex::new(EngineState {
             backend,
             hardware,
@@ -178,7 +191,7 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             anchors: PrefixAnchorStore::new(anchor_budget),
             grammars: GrammarCache::new(64),
             grammar_factories: HashMap::new(),
-            loaded: HashMap::new(),
+            loaded: Arc::clone(&loaded),
             slot_live_tokens: HashMap::new(),
             slot_checkpoints: HashMap::new(),
             slot_checkpoint_cursor: HashMap::new(),
@@ -203,6 +216,8 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             .spawn(move || worker_loop(worker_state, worker_shared))
             .map_err(|err| anyhow!("failed to spawn inference scheduler worker: {err}"))?;
         Ok(Self {
+            backend_id,
+            loaded,
             state,
             worker,
             next_job_id: AtomicU64::new(1),
@@ -252,9 +267,9 @@ fn preload_model_locked<B: ModelBackend>(
     state: &mut EngineState<B>,
     spec: &ModelLoadSpec,
 ) -> Result<ModelHandle> {
-    if let Some(handle) = state.loaded.get(&spec.model_id).copied() {
+    if let Some(model) = state.loaded.read().get(&spec.model_id) {
         state.arena.touch(&spec.model_id);
-        return Ok(handle);
+        return Ok(model.handle);
     }
     let base_bytes = std::fs::metadata(&spec.model_path)
         .map_or(512 * 1_048_576, |m| m.len().max(64 * 1_048_576));
@@ -268,15 +283,18 @@ fn preload_model_locked<B: ModelBackend>(
                 new_cache_bytes,
                 ..
             } => {
-                if let Some(&handle) = state.loaded.get(id)
-                    && let Ok(actual_bytes) =
-                        state.backend.resize_elastic_cache(handle, *new_cache_bytes)
+                let model = state.loaded.read().get(id).copied();
+                if let Some(model) = model
+                    && let Ok(actual_bytes) = state
+                        .backend
+                        .resize_elastic_cache(model.handle, *new_cache_bytes)
                 {
                     state.arena.set_elastic_cache_bytes(id, actual_bytes);
                 }
             }
             ArenaAction::Evict { id, .. } => {
-                if let Some(handle) = state.loaded.remove(id) {
+                let removed = state.loaded.write().remove(id);
+                if let Some(LoadedModel { handle, .. }) = removed {
                     state.slot_live_tokens.retain(|(h, _), _| *h != handle);
                     state.slot_checkpoints.retain(|(h, _), _| *h != handle);
                     state
@@ -292,7 +310,7 @@ fn preload_model_locked<B: ModelBackend>(
             }
         }
     }
-    if !state.loaded.is_empty()
+    if !state.loaded.read().is_empty()
         && state.arena.used_bytes().saturating_add(incoming_total) > state.arena.budget_bytes()
     {
         return Err(anyhow!(
@@ -313,7 +331,12 @@ fn preload_model_locked<B: ModelBackend>(
     };
     let handle = state.backend.load_model(spec, &budget)?;
     let supports_resize = state.backend.capabilities().supports_elastic_cache_resize;
-    state.loaded.insert(spec.model_id.clone(), handle);
+    let model = LoadedModel {
+        handle,
+        role: spec.role,
+        context_tokens: state.backend.model_context_tokens(handle),
+    };
+    state.loaded.write().insert(spec.model_id.clone(), model);
     state.arena.register(ElasticAllocation {
         id: spec.model_id.clone(),
         role: spec.role,
@@ -335,18 +358,20 @@ fn ensure_model_loaded_locked<B: ModelBackend>(
     state: &mut EngineState<B>,
     request: &InferRequest,
 ) -> Result<(ModelHandle, String)> {
-    if let Some(handle) = state.loaded.get(&request.model_id).copied() {
-        state.arena.touch(&request.model_id);
-        return Ok((handle, request.model_id.clone()));
-    }
-    if request.model_path == request.model_id
-        && !PathBuf::from(&request.model_path).is_file()
-        && state.loaded.len() == 1
-        && let Some((loaded_id, &single)) = state.loaded.iter().next()
     {
-        let id = loaded_id.clone();
-        state.arena.touch(&id);
-        return Ok((single, id));
+        let loaded = state.loaded.read();
+        if let Some(model) = loaded.get(&request.model_id) {
+            state.arena.touch(&request.model_id);
+            return Ok((model.handle, request.model_id.clone()));
+        }
+        if request.model_path == request.model_id
+            && loaded.len() == 1
+            && !PathBuf::from(&request.model_path).is_file()
+            && let Some((id, model)) = loaded.first_key_value()
+        {
+            state.arena.touch(id);
+            return Ok((model.handle, id.clone()));
+        }
     }
     let plan = build_launch_plan(request.role, &request.model_id, &state.hardware, false);
     let context_tokens = match request.role {
@@ -1889,29 +1914,74 @@ fn worker_loop<B: ModelBackend>(state_lock: Arc<Mutex<EngineState<B>>>, worker: 
 
 impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine<B> {
     fn backend_id(&self) -> String {
-        self.state.lock().backend.id().to_string()
+        self.backend_id.to_owned()
     }
 
     fn loaded_models(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.state.lock().loaded.keys().cloned().collect();
-        ids.sort();
-        ids
+        self.loaded.read().keys().cloned().collect()
     }
 
     fn context_tokens(&self, model: Option<&str>) -> Option<u32> {
-        let state = self.state.lock();
-        let handle = model
-            .and_then(|id| state.loaded.get(id).copied())
-            .or_else(|| state.loaded.values().next().copied())?;
-        state.backend.model_context_tokens(handle)
+        let loaded = self.loaded.read();
+        model
+            .and_then(|id| loaded.get(id))
+            .or_else(|| loaded.values().next())?
+            .context_tokens
+    }
+
+    fn warm_autocomplete(&self) -> Result<bool> {
+        let Some(mut state) = self.state.try_lock() else {
+            return Ok(false);
+        };
+        if !state.active_model_refs.is_empty() {
+            return Ok(false);
+        }
+        let model = self
+            .loaded
+            .read()
+            .values()
+            .find(|m| m.role == Role::Autocomplete)
+            .copied();
+        let Some(LoadedModel { handle, .. }) = model else {
+            return Ok(false);
+        };
+        let scratch = SlotKind::Processing.slot_id();
+        if state.slot_live_tokens.contains_key(&(handle, scratch)) {
+            return Ok(false);
+        }
+        let tokens = state.backend.tokenize(handle, ".", true, false)?;
+        let Some(token) = tokens.first() else {
+            return Ok(false);
+        };
+        let step = DecodeSlotStep {
+            slot: scratch,
+            position: 0,
+            prompt_prefix: Vec::new(),
+            rows: DecodeRows::Exact {
+                pending_token: *token,
+                acceptable_proposals: Vec::new(),
+            },
+            sampling: SamplingParams {
+                temperature: 0.0,
+                ..Default::default()
+            },
+            n_probs: 0,
+            compute_confidence: false,
+        };
+        let result = state.backend.verify_and_sample(handle, &[step], &[None]);
+        state.backend.clear_slot_kv(handle, scratch, 0)?;
+        Ok(result?.len() == 1)
     }
 
     fn tokenize(&self, model: Option<&str>, content: &str, add_special: bool) -> Result<Vec<i32>> {
         let mut state = self.state.lock();
+        let loaded = self.loaded.read();
         let handle = model
-            .and_then(|id| state.loaded.get(id).copied())
-            .or_else(|| state.loaded.values().next().copied())
+            .and_then(|id| loaded.get(id))
+            .or_else(|| loaded.values().next())
+            .map(|entry| entry.handle)
             .ok_or_else(|| anyhow!("no model loaded for tokenization"))?;
+        drop(loaded);
         state.backend.tokenize(handle, content, add_special, true)
     }
 

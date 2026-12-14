@@ -1236,6 +1236,76 @@ mod tests {
     }
 
     #[test]
+    fn health_and_models_respond_while_inference_holds_the_backend() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = Arc::new(
+            UnifiedEngine::new(
+                GgmlBackend::new(
+                    HardwareProfile::metal("Apple M4", 8_192),
+                    InMemoryGgmlExecutor::default(),
+                ),
+                MemoryPlatform::CpuOnly,
+                8 * 1_073_741_824,
+            )
+            .unwrap(),
+        );
+        engine
+            .preload_model(&lokalbot_infer_core::ModelLoadSpec {
+                model_id: "busy-think".into(),
+                model_path: PathBuf::from("/nonexistent/think.gguf"),
+                projector_path: None,
+                role: lokalbot_infer_proto::Role::Think,
+                context_tokens: 32_768,
+                kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
+                spec_mode: lokalbot_infer_proto::SpecMode::Disabled,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        let daemon = RunningDaemon::start(
+            DaemonConfig {
+                socket_path: dir.path().join("busy.sock"),
+                marker_path: dir.path().join("busy.json"),
+                http_port: Some(0),
+                owner_pid: std::process::id(),
+                authentication_token: None,
+            },
+            engine.shutdown_flag(),
+            Arc::clone(&engine),
+        )
+        .unwrap();
+        use lokalbot_infer_ipc::IpcHandler as _;
+        assert!(!engine.warm_autocomplete().unwrap());
+        engine.with_backend_ref(|_| {
+            for (path, expected) in [
+                ("/health", "lokalbot-infer-ggml"),
+                ("/v1/models", "busy-think"),
+                ("/props", r#""n_ctx":32768"#),
+            ] {
+                let mut stream =
+                    TcpStream::connect(("127.0.0.1", daemon.http_port().unwrap())).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+                    .unwrap();
+                write!(
+                    stream,
+                    "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n",
+                    daemon.token()
+                )
+                .unwrap();
+                let mut reply = String::new();
+                stream
+                    .read_to_string(&mut reply)
+                    .unwrap_or_else(|error| panic!("{path}: {error}"));
+                assert!(reply.starts_with("HTTP/1.1 200"));
+                assert!(reply.contains(expected));
+                if path == "/v1/models" {
+                    assert!(reply.contains(r#""max_model_len":32768"#));
+                }
+            }
+        });
+    }
+
+    #[test]
     fn http_completion_tokenize_and_props_serve_autocomplete_contract() {
         let dir = tempfile::tempdir().unwrap();
         let sock = dir.path().join("lokalbot-inferd-auto.sock");
@@ -1309,6 +1379,25 @@ mod tests {
         assert!(prefill.starts_with("HTTP/1.1 200"));
         assert!(prefill.contains(r#""stop":true"#));
 
+        use lokalbot_infer_ipc::IpcHandler as _;
+        let before = engine.with_backend_ref(|b| {
+            assert!(!engine.warm_autocomplete().unwrap());
+            b.executor().decode_steps_executed
+        });
+        let unauthorized = send(
+            "POST /v1/autocomplete/warm HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert!(unauthorized.starts_with("HTTP/1.1 401"));
+        let warm = send(&format!(
+            "POST /v1/autocomplete/warm HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\n\r\n",
+            daemon.token()
+        ));
+        assert!(warm.contains(r#""warmed":true"#), "{warm}");
+        assert_eq!(
+            engine.with_backend_ref(|b| b.executor().decode_steps_executed),
+            before + 1
+        );
+
         let cmpl_body = r#"{"prompt":"hello world","n_predict":4,"n_probs":4,"cache_prompt":true,"stream":true}"#;
         let cmpl = send(&format!(
             "POST /completion HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n\r\n{cmpl_body}",
@@ -1318,6 +1407,7 @@ mod tests {
         assert!(cmpl.starts_with("HTTP/1.1 200 OK"));
         assert!(cmpl.contains("completion_probabilities"));
         assert!(cmpl.contains(r#""top_logprobs""#));
+        assert!(cmpl.contains(r#""cache_n":1"#), "{cmpl}");
         assert!(cmpl.contains(r#""stop":true"#));
 
         daemon.stop();

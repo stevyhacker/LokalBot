@@ -176,6 +176,14 @@ fn handle_http_connection<H: IpcHandler>(
                 }),
             );
         }
+        ("POST", "/v1/autocomplete/warm") => match handler.warm_autocomplete() {
+            Ok(warmed) => {
+                let _ = write_json_response(&mut stream, 200, &json!({"warmed": warmed}));
+            }
+            Err(_) => {
+                let _ = write_json_response(&mut stream, 500, &json!({"warmed": false}));
+            }
+        },
         ("POST", "/tokenize") => {
             let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
                 let _ = write_json_response(&mut stream, 400, &json!({"error": "invalid JSON"}));

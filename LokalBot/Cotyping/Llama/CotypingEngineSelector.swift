@@ -14,12 +14,14 @@ final class CotypingEngineSelector: CotypingCompleting {
     private let now: () -> Date
     private let verifyModel: ModelVerifier
     private let unifiedAvailable: Bool
+    private let legacyRuntimeActive: () -> Bool
     private var local: CotypingCompleting?
     private var localModelPath: String?
     private var localIdentity: LocalRouteIdentity?
     private var didLogLocalFailure = false
     private var retryLocalAt: Date?
     private var releasedForServer = false
+    private var lastUnifiedActivity: (identity: LocalRouteIdentity, time: Date)?
 
     private var lifecycleGeneration: UInt64 = 0
     private var unloadOperationsInFlight = 0
@@ -34,7 +36,7 @@ final class CotypingEngineSelector: CotypingCompleting {
     var debounceProfile: CotypingDebouncePolicy.RuntimeProfile {
         let current = settings()
         guard !Self.usesServer(current) else { return .modelServer }
-        if prefersUnified(current) { return .unified }
+        if prefersUnified(current) { return legacyRuntimeActive() ? .modelServer : .unified }
         return local != nil && retryLocalAt == nil ? .inProcess : .modelServer
     }
 
@@ -46,6 +48,7 @@ final class CotypingEngineSelector: CotypingCompleting {
         storage: StorageManager,
         now: @escaping () -> Date = { Date() },
         unifiedAvailable: Bool = UnifiedInferMode.bundledRuntimeAvailable,
+        legacyRuntimeActive: @escaping () -> Bool = { LlamaServer.cotyping.usesLegacyTextRuntime },
         verifyModel: @escaping ModelVerifier = { entry, storage in
             await ModelDownloadManager.shared.verifiedExistingURL(entry, storage: storage)
         }
@@ -58,6 +61,7 @@ final class CotypingEngineSelector: CotypingCompleting {
         self.now = now
         self.verifyModel = verifyModel
         self.unifiedAvailable = unifiedAvailable
+        self.legacyRuntimeActive = legacyRuntimeActive
     }
 
     static var isAppleSilicon: Bool {
@@ -93,6 +97,7 @@ final class CotypingEngineSelector: CotypingCompleting {
         guard let server else {
             throw TextEngineError.unavailable("Autocomplete can't use a server in this build.")
         }
+        lastUnifiedActivity = nil
         if !releasedForServer || local != nil {
             let invalidation = invalidateLifecycle()
             await dropLocalEngine()
@@ -267,15 +272,25 @@ final class CotypingEngineSelector: CotypingCompleting {
         try requireCurrentDisabledRoute(generation: generation)
         let latest = settings()
         guard prefersUnified(latest), localRouteIdentity(for: latest) == identity else { return nil }
+        lastUnifiedActivity = (identity, now())
         return http
     }
 
     func warmAfterPause() async {
-        guard !Self.usesServer(settings()), retryLocalAt == nil, let local else { return }
-        await local.warmAfterPause()
+        let current = settings()
+        guard !Self.usesServer(current), unloadOperationsInFlight == 0 else { return }
+        if prefersUnified(current) {
+            guard !legacyRuntimeActive(), let activity = lastUnifiedActivity,
+                  Duration.seconds(now().timeIntervalSince(activity.time)) >= LocalLlamaCotypingEngine.warmAfterIdle,
+                  localRouteIdentity(for: current) == activity.identity else { return }
+            try? await warmEngine()?.prewarm()
+        } else if retryLocalAt == nil {
+            await local?.warmAfterPause()
+        }
     }
 
     func unload() async {
+        lastUnifiedActivity = nil
         unloadOperationsInFlight += 1
         defer { unloadOperationsInFlight -= 1 }
         invalidateLifecycle()
@@ -287,11 +302,19 @@ final class CotypingEngineSelector: CotypingCompleting {
         releasedForServer = false
     }
 
+    private func noteHTTPActivity() {
+        let current = settings()
+        if prefersUnified(current), let identity = localRouteIdentity(for: current) {
+            lastUnifiedActivity = (identity, now())
+        }
+    }
+
     func generate(_ request: CotypingRequest) async throws -> CotypingNormalizationResult {
         if let server = try await serverIfSelected() {
             return try await server.generate(request)
         }
         guard let engine = try await localIfEligible() else {
+            noteHTTPActivity()
             return try await http.generateStreaming(request) { _ in }
         }
         do {
@@ -312,6 +335,7 @@ final class CotypingEngineSelector: CotypingCompleting {
             return try await server.generateStreaming(request, onPartial: onPartial)
         }
         guard let engine = try await localIfEligible() else {
+            noteHTTPActivity()
             return try await http.generateStreaming(request, onPartial: onPartial)
         }
         do {

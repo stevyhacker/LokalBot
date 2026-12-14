@@ -1716,13 +1716,35 @@ struct ServerState {
 #[error("lokalbot-inferd failed to start")]
 struct UnifiedStartupFailure;
 
+struct UnifiedFailure {
+    backend: LlamaBackend,
+    model_path: PathBuf,
+    retry_at: Instant,
+}
+
+impl UnifiedFailure {
+    const COOLDOWN: Duration = Duration::from_secs(3_600);
+
+    fn new(backend: LlamaBackend, model_path: &Path) -> Self {
+        Self {
+            backend,
+            model_path: model_path.to_owned(),
+            retry_at: Instant::now() + Self::COOLDOWN,
+        }
+    }
+
+    fn matches(&self, backend: LlamaBackend, model_path: &Path) -> bool {
+        self.backend == backend && self.model_path == model_path
+    }
+}
+
 struct ServerInner {
     role: Role,
     port: u16,
     token: String,
     installer: Arc<Installer>,
     state: Mutex<ServerState>,
-    failed_unified: Mutex<Option<(LlamaBackend, PathBuf)>>,
+    failed_unified: Mutex<Option<UnifiedFailure>>,
     changed: Condvar,
 }
 
@@ -1959,13 +1981,30 @@ impl ServerInner {
         self.failed_unified
             .lock()
             .as_ref()
-            .is_some_and(|(failed_backend, path)| *failed_backend == backend && path == model_path)
+            .is_some_and(|failure| failure.matches(backend, model_path))
+    }
+
+    fn prefer_unified_on_launch(
+        &self,
+        backend: LlamaBackend,
+        model_path: &Path,
+        now: Instant,
+    ) -> bool {
+        let mut failed = self.failed_unified.lock();
+        if failed
+            .as_ref()
+            .is_some_and(|failure| failure.matches(backend, model_path) && now < failure.retry_at)
+        {
+            return false;
+        }
+        *failed = None;
+        true
     }
 
     fn note_unexpected_stop(&self, running: &Running) {
         *self.failed_unified.lock() = running
             .unified
-            .then(|| (running.backend, running.model_path.clone()));
+            .then(|| UnifiedFailure::new(running.backend, &running.model_path));
     }
 
     fn runtime_matches(&self, running: &Running) -> bool {
@@ -2184,7 +2223,7 @@ impl ServerInner {
                 prefer_unified,
             )
         };
-        let prefer_unified = !self.using_fallback(backend, model_path);
+        let prefer_unified = self.prefer_unified_on_launch(backend, model_path, Instant::now());
         let mut result = attempt(prefer_unified);
         if let Err(error) = &result
             && error.is::<UnifiedStartupFailure>()
@@ -2193,7 +2232,7 @@ impl ServerInner {
                 "lokalbot-inferd {} startup failed, retrying with local llama-server",
                 self.role.label()
             );
-            *self.failed_unified.lock() = Some((backend, model_path.to_owned()));
+            *self.failed_unified.lock() = Some(UnifiedFailure::new(backend, model_path));
             result = attempt(false);
         }
         if result.is_err() {
@@ -2611,9 +2650,6 @@ impl ServerInner {
 
     fn stop_running(&self, mut running: Running) {
         let paths = &self.installer.paths;
-        if !running.unified {
-            self.failed_unified.lock().take();
-        }
         if running.borrowed {
             return;
         }
@@ -5150,6 +5186,21 @@ mod tests {
 
         running.unified = true;
         server.note_unexpected_stop(&running);
+        assert!(server.prefer_unified_on_launch(backend, Path::new("other.gguf"), Instant::now()));
+        assert!(!server.using_fallback(backend, model));
+        server.note_unexpected_stop(&running);
+        assert!(server.prefer_unified_on_launch(LlamaBackend::Vulkan, model, Instant::now()));
+        assert!(!server.using_fallback(backend, model));
+        server.note_unexpected_stop(&running);
+        let retry = Instant::now() + UnifiedFailure::COOLDOWN;
+        assert!(server.prefer_unified_on_launch(backend, model, retry));
+        assert!(!server.using_fallback(backend, model));
+
+        server.note_unexpected_stop(&running);
+        running.unified = false;
+        server.stop_running(running);
+        assert!(server.using_fallback(backend, model));
+        assert!(!server.prefer_unified_on_launch(backend, model, Instant::now()));
         manager.set_unified_inference_enabled(false);
         assert!(!server.using_fallback(backend, model));
     }

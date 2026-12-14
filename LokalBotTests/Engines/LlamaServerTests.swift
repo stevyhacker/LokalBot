@@ -27,8 +27,11 @@ final class LlamaServerTests: XCTestCase {
         try await engine.prewarmAutocomplete(request)
         let launchedUnified = await server.usesUnifiedRuntime
         XCTAssertTrue(launchedUnified)
+        let warmed = await server.warmAutocomplete()
+        XCTAssertTrue(warmed)
         let text = try await engine.completeStreaming(request) { _ in }
         XCTAssertTrue(text.hasPrefix(" Thu"), text)
+        try await engine.prewarmAutocomplete(nil)
         let repeated = try await engine.complete(request)
         XCTAssertEqual(text, repeated)
         var boundary = request
@@ -530,11 +533,23 @@ final class LlamaServerTests: XCTestCase {
         let activeUnified = await fallback.usesUnifiedRuntime
         let fallbackToken = await fallback.authenticationToken()
         XCTAssertFalse(activeUnified)
-        let legacy = await fallback.usesLegacyTextRuntime
+        let legacy = fallback.usesLegacyTextRuntime
         XCTAssertTrue(legacy)
         XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\n")
         XCTAssertEqual(originalToken, fallbackToken)
         XCTAssertEqual(try tokenFiles(), [])
+        await fallback.stop()
+        try await fallback.ensureRunning(modelAt: modelURL)
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\n")
+        await fallback.stop()
+        let other = tempDir.appendingPathComponent("other.gguf")
+        try Data("gguf".utf8).write(to: other)
+        try await fallback.ensureRunning(modelAt: other)
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\nattempt\n")
+        await fallback.resetRuntimePreference()
+        XCTAssertFalse(fallback.usesLegacyTextRuntime)
+        try await fallback.ensureRunning(modelAt: other)
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\nattempt\nattempt\n")
         await fallback.stop()
     }
 }

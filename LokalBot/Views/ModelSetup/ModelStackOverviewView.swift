@@ -488,13 +488,11 @@ struct ModelStackOverviewView: View {
                 }
         }
         .onReceive(ModelResidency.shared.$residents.map { $0.compactMap(\.processIdentifier) }.removeDuplicates()) { _ in
-            Task {
-                var labels: [String] = []
-                if await LlamaServer.shared.usesLegacyTextRuntime { labels.append(localized("Think")) }
-                if await LlamaServer.embedder.usesLegacyTextRuntime { labels.append(localized("Search")) }
-                if await LlamaServer.cotyping.usesLegacyTextRuntime { labels.append(localized("Autocomplete")) }
-                legacyTextRoles = labels
-            }
+            var labels: [String] = []
+            if LlamaServer.shared.usesLegacyTextRuntime { labels.append(localized("Think")) }
+            if LlamaServer.embedder.usesLegacyTextRuntime { labels.append(localized("Search")) }
+            if LlamaServer.cotyping.usesLegacyTextRuntime { labels.append(localized("Autocomplete")) }
+            legacyTextRoles = labels
         }
         .settingTarget("settings.unifiedInferenceEnabled", selected: app.focusedSettingID)
     }

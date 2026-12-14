@@ -16,6 +16,14 @@ use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
 
 const FALLBACK_RAM_MIB: u64 = 16_384;
 
+#[cfg(unix)]
+static TERMINATING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn request_termination(_: libc::c_int) {
+    TERMINATING.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "lokalbot-inferd")]
 struct Args {
@@ -301,6 +309,16 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     let owner_pid = args.owner_pid;
     let initial_ppid = current_ppid();
     let shutdown = engine.shutdown_flag();
+    #[cfg(unix)]
+    if unsafe {
+        libc::signal(
+            libc::SIGTERM,
+            request_termination as *const () as libc::sighandler_t,
+        )
+    } == libc::SIG_ERR
+    {
+        return Err(std::io::Error::last_os_error().into());
+    }
     let mut daemon = RunningDaemon::start(
         DaemonConfig {
             socket_path: args.socket,
@@ -319,6 +337,10 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
         ram_mib
     );
     while !daemon.is_shutdown() {
+        #[cfg(unix)]
+        if TERMINATING.load(std::sync::atomic::Ordering::Relaxed) {
+            break;
+        }
         if !is_owner_alive(owner_pid, initial_ppid) {
             log::info!("owner pid {owner_pid} exited; stopping lokalbot-inferd");
             break;
