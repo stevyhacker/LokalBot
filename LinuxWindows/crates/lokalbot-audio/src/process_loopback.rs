@@ -287,22 +287,20 @@ impl Session {
                 self.capture
                     .GetBuffer(&mut data, &mut frames, &mut flags, None, None)?;
                 let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
-                let samples: Vec<f32> = if silent || data.is_null() {
+                let samples: Vec<f32> = if frames == 0 {
+                    Vec::new()
+                } else if silent || data.is_null() {
                     vec![0.0; frames as usize]
+                } else if let Some(byte_len) = crate::pcm16_packet_byte_len(frames, CHANNELS) {
+                    let raw = std::slice::from_raw_parts(data, byte_len);
+                    crate::decode_pcm16_to_mono_f32(raw, CHANNELS)
                 } else {
-                    let raw = std::slice::from_raw_parts(
-                        data.cast::<i16>(),
-                        frames as usize * usize::from(CHANNELS),
-                    );
-                    raw.chunks_exact(usize::from(CHANNELS))
-                        .map(|frame| {
-                            frame.iter().map(|s| f32::from(*s) / 32_768.0).sum::<f32>()
-                                / f32::from(CHANNELS)
-                        })
-                        .collect()
+                    vec![0.0; frames as usize]
                 };
                 self.capture.ReleaseBuffer(frames)?;
-                sink.push_captured(samples, SAMPLE_RATE, None);
+                if !samples.is_empty() {
+                    sink.push_captured(samples, SAMPLE_RATE, None);
+                }
             }
         }
         Ok(())

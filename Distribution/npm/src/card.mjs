@@ -120,6 +120,7 @@ export function renderPage(result, options = {}) {
   })();
 
   const brewCmd = 'brew install --cask stevyhacker/tap/lokalbot';
+  const wingetCmd = 'winget install LokalBot';
   const scoopCmd = 'scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket && scoop install lokalbot/lokalbot';
   const debCmd = 'sudo apt install ./LokalBot-*-linux-amd64.deb';
   const rpmCmd = 'sudo dnf install ./LokalBot-*-linux-x86_64.rpm';
@@ -260,6 +261,7 @@ ${svg}
 
     <div data-os-panel="win32"${initialPlatform === 'win32' ? '' : ' hidden'}>
       <div class="install-stack">
+        <button type="button" class="copy-cmd" data-copy-cmd="${svgEscape(wingetCmd)}"><span class="copy-cmd-text"><span class="cmd-tag">winget</span><span>${svgEscape(wingetCmd)}</span></span><span class="hint">Copy</span></button>
         <button type="button" class="copy-cmd" data-copy-cmd="${svgEscape(scoopCmd)}"><span class="copy-cmd-text"><span class="cmd-tag">Scoop</span><span>${svgEscape(scoopCmd)}</span></span><span class="hint">Copy</span></button>
       </div>
       <p class="install-note">Windows 10 or 11 (x64, alpha). Or download the per-user <code>.exe</code> installer from <a href="https://github.com/stevyhacker/LokalBot/releases/latest" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.</p>

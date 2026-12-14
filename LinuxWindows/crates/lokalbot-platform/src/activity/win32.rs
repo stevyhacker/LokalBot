@@ -530,25 +530,20 @@ fn version_string(image: &Path, key: &str) -> Option<String> {
         if size == 0 {
             return None;
         }
-        let mut data = vec![0u8; size as usize];
+        let byte_len = size as usize;
+        let mut data = vec![0u32; byte_len.div_ceil(size_of::<u32>())];
         GetFileVersionInfoW(PCWSTR(path.as_ptr()), None, size, data.as_mut_ptr().cast()).ok()?;
         let block = data.as_ptr().cast::<c_void>();
+        let block_bytes = std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), byte_len);
 
         let mut translations: Vec<(u16, u16)> = Vec::new();
         let query = wide("\\VarFileInfo\\Translation");
         let mut pointer: *mut c_void = std::ptr::null_mut();
         let mut length = 0u32;
         if VerQueryValueW(block, PCWSTR(query.as_ptr()), &mut pointer, &mut length).as_bool()
-            && !pointer.is_null()
+            && let Some(raw) = super::version_subslice(block_bytes, pointer, length as usize)
         {
-            let words = std::slice::from_raw_parts(pointer.cast::<u16>(), (length / 2) as usize);
-            translations.extend(
-                words
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|[language, codepage]| (*language, *codepage)),
-            );
+            translations.extend(super::decode_version_translations(raw));
         }
         translations.extend([(0x0409, 0x04B0), (0x0409, 0x04E4), (0x0000, 0x04B0)]);
 
@@ -559,11 +554,10 @@ fn version_string(image: &Path, key: &str) -> Option<String> {
             let mut value: *mut c_void = std::ptr::null_mut();
             let mut chars = 0u32;
             if VerQueryValueW(block, PCWSTR(query.as_ptr()), &mut value, &mut chars).as_bool()
-                && !value.is_null()
-                && chars > 0
+                && let Some(value_bytes) = (chars as usize).checked_mul(size_of::<u16>())
+                && let Some(raw) = super::version_subslice(block_bytes, value, value_bytes)
             {
-                let units = std::slice::from_raw_parts(value.cast::<u16>(), chars as usize);
-                let text = String::from_utf16_lossy(units);
+                let text = super::decode_version_utf16(raw);
                 let text = text.trim_end_matches('\0').trim();
                 if !text.is_empty() {
                     return Some(text.to_string());

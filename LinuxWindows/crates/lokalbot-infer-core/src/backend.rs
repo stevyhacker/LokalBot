@@ -121,7 +121,7 @@ pub struct VerifyOutcome {
     pub verdict: AheadVerdict,
 }
 
-pub trait ModelBackend: Send + Sync {
+pub trait ModelBackend: Send {
     fn id(&self) -> &'static str;
     fn capabilities(&self) -> BackendCapabilities;
 

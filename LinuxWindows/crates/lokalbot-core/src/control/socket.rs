@@ -122,20 +122,50 @@ fn connect(path: &Path, _: Duration) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+#[cfg(any(windows, test))]
+fn aligned_slot_count(required_bytes: usize, elem_size: usize) -> Option<usize> {
+    if elem_size == 0 || required_bytes < elem_size {
+        return None;
+    }
+    let slots = required_bytes.div_ceil(elem_size);
+    slots.checked_mul(elem_size)?;
+    Some(slots)
+}
+
+#[cfg(any(windows, test))]
+fn token_buffer_byte_len_valid(
+    written_bytes: usize,
+    elem_size: usize,
+    capacity_bytes: usize,
+) -> bool {
+    elem_size > 0 && written_bytes >= elem_size && written_bytes <= capacity_bytes
+}
+
 #[cfg(windows)]
 mod windows_owner {
     use std::ffi::c_void;
+    use std::mem::{MaybeUninit, size_of};
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{
-        EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        EqualSid, GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    unsafe fn token_user(process: HANDLE) -> Option<Vec<u8>> {
+    struct TokenUserBuffer {
+        storage: Vec<MaybeUninit<TOKEN_USER>>,
+    }
+
+    impl TokenUserBuffer {
+        fn sid(&self) -> PSID {
+            unsafe { self.storage[0].assume_init_ref().User.Sid }
+        }
+    }
+
+    unsafe fn token_user(process: HANDLE) -> Option<TokenUserBuffer> {
         unsafe {
             let mut token: HANDLE = std::ptr::null_mut();
             if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
@@ -143,16 +173,32 @@ mod windows_owner {
             }
             let mut length = 0u32;
             GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut length);
-            let mut buffer = vec![0u8; length as usize];
+            let elem_size = size_of::<TOKEN_USER>();
+            let Some(slots) = super::aligned_slot_count(length as usize, elem_size) else {
+                CloseHandle(token);
+                return None;
+            };
+            let mut storage = vec![MaybeUninit::<TOKEN_USER>::zeroed(); slots];
+            let capacity_bytes = slots * elem_size;
+            let mut written = 0u32;
             let ok = GetTokenInformation(
                 token,
                 TokenUser,
-                buffer.as_mut_ptr() as *mut c_void,
+                storage.as_mut_ptr().cast::<c_void>(),
                 length,
-                &mut length,
+                &mut written,
             );
             CloseHandle(token);
-            (ok != 0).then_some(buffer)
+            if ok == 0
+                || !super::token_buffer_byte_len_valid(written as usize, elem_size, capacity_bytes)
+            {
+                return None;
+            }
+            let buffer = TokenUserBuffer { storage };
+            if buffer.sid().is_null() {
+                return None;
+            }
+            Some(buffer)
         }
     }
 
@@ -161,9 +207,8 @@ mod windows_owner {
         use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
         unsafe {
             let user = token_user(GetCurrentProcess())?;
-            let user = user.as_ptr() as *const TOKEN_USER;
             let mut text: *mut u16 = std::ptr::null_mut();
-            if ConvertSidToStringSidW((*user).User.Sid, &mut text) == 0 || text.is_null() {
+            if ConvertSidToStringSidW(user.sid(), &mut text) == 0 || text.is_null() {
                 return None;
             }
             let mut length = 0usize;
@@ -190,11 +235,7 @@ mod windows_owner {
             CloseHandle(process);
             let ours = token_user(GetCurrentProcess());
             match (theirs, ours) {
-                (Some(theirs), Some(ours)) => {
-                    let theirs = theirs.as_ptr() as *const TOKEN_USER;
-                    let ours = ours.as_ptr() as *const TOKEN_USER;
-                    EqualSid((*theirs).User.Sid, (*ours).User.Sid) != 0
-                }
+                (Some(theirs), Some(ours)) => EqualSid(theirs.sid(), ours.sid()) != 0,
                 _ => false,
             }
         }
@@ -306,5 +347,23 @@ mod tests {
         assert!(is_app_running(&paths));
         lock.unlock().unwrap();
         assert!(!is_app_running(&paths));
+    }
+
+    #[test]
+    fn aligned_token_buffer_helpers_validate_bounds_and_rounding() {
+        assert_eq!(aligned_slot_count(0, 16), None);
+        assert_eq!(aligned_slot_count(15, 16), None);
+        assert_eq!(aligned_slot_count(16, 0), None);
+        assert_eq!(aligned_slot_count(16, 16), Some(1));
+        assert_eq!(aligned_slot_count(17, 16), Some(2));
+        assert_eq!(aligned_slot_count(44, 16), Some(3));
+        assert_eq!(aligned_slot_count(usize::MAX, 16), None);
+
+        assert!(!token_buffer_byte_len_valid(0, 16, 32));
+        assert!(!token_buffer_byte_len_valid(15, 16, 32));
+        assert!(token_buffer_byte_len_valid(16, 16, 32));
+        assert!(token_buffer_byte_len_valid(32, 16, 32));
+        assert!(!token_buffer_byte_len_valid(33, 16, 32));
+        assert!(!token_buffer_byte_len_valid(16, 0, 32));
     }
 }
