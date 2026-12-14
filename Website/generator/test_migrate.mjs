@@ -399,6 +399,53 @@ test("buildZip output unpacks cleanly and deduplicates filenames", () => {
   }
 });
 
+test("the whole selection survives a file picker reset during the first read", async () => {
+  const files = ["First", "Second", "Third"].map((title) => ({
+    name: title + ".txt",
+    text: async () => title + "\nDana  0:04\nCheck the report.",
+  }));
+  const parsed = M.parseExportFiles(files);
+  files.length = 0;
+  assert.deepEqual((await parsed).map((m) => m.title), ["First", "Second", "Third"]);
+});
+
+test("sample notes stay out of file and paste imports, and later imports accumulate", () => {
+  const empty = { meetings: [], sample: false, selectedIndex: 0 };
+  const example = M.addMeetings(empty, M.sampleMeetings("granola"), true);
+  assert.equal(example.meetings.length, 3);
+  assert.equal(M.addMeetings(example, []), example);
+  const imported = M.parseFile("team.txt", "Daily call\nDana  0:04\nSend the report.");
+  const pasted = M.parseFile("pasted-meeting.txt", "Maya: The report is ready.");
+  for (const first of [imported, pasted]) {
+    const actual = M.addMeetings(example, first);
+    assert.deepEqual(actual, { meetings: first, sample: false, selectedIndex: 0 });
+    assert.equal(M.addMeetings(actual, example.meetings, true), actual);
+    const more = M.addMeetings(actual, pasted);
+    assert.deepEqual(more.meetings, first.concat(pasted));
+    assert.equal(more.selectedIndex, first.length);
+  }
+});
+
+test("each linked example parses through its source reader and renders usable Markdown", () => {
+  const html = fs.readFileSync(path.join(repoRoot, "Website", "public", "migrate.html"), "utf8");
+  for (const [key, source, count, phrase] of [
+    ["granola", "Granola", 3, "Nineteen partner integrations"],
+    ["otter", "Otter.ai", 1, "loading dock"],
+    ["fireflies", "Fireflies.ai", 1, "- [ ] Check with Fernhill"],
+    ["wispr", "Wispr Flow", 1, "delivery window"],
+    ["teams", "Microsoft Teams", 1, "wikilinks on participant names"],
+  ]) {
+    assert.ok(html.includes('value="' + key + '"'));
+    const meetings = M.sampleMeetings(key);
+    assert.equal(meetings.length, count);
+    assert.ok(meetings.every((m) => m.source === source && m.transcript.length > 0));
+    assert.ok(meetings.map((m) => M.renderNote(m).markdown).join("\n").includes(phrase));
+  }
+  assert.deepEqual(M.sampleMeetings("constructor"), []);
+  assert.ok(html.includes("Generate CSV"));
+  assert.ok(html.includes("https://docs.granola.ai/help-center/sharing/exporting-notes"));
+});
+
 test("migrate.html SEO metadata, JSON-LD, download CTA, paste mode, and nav/footer links", () => {
   const html = fs.readFileSync(path.join(repoRoot, "Website", "public", "migrate.html"), "utf8");
   const titleMatch = html.match(/<title>([^<]+)<\/title>/);

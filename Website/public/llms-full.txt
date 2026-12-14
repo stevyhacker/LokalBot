@@ -26,7 +26,7 @@ Key facts (v0.14.0, updated 2026-11-26):
 
 - [LokalBot home](https://www.lokalbot.com/): features, interactive demo, and FAQ
 - [Agent Wrapped](https://www.lokalbot.com/wrapped): local, zero-upload year in review for Claude Code, Codex, Cursor, Pi, OMP, OpenCode, Antigravity, and Gemini CLI (`npx lokalbot`)
-- [Meeting Migrator](https://www.lokalbot.com/migrate): offline, zero-upload browser converter turning Granola, Otter.ai, Fireflies, Fathom, Zoom, Teams, Screenpipe, Krisp, Tactiq, and Wispr Flow exports into Obsidian Markdown
+- [Meeting Migrator](https://www.lokalbot.com/migrate): offline, zero-upload browser converter turning Granola, Otter.ai, Fireflies, Fathom, Zoom, Teams, Screenpipe, Krisp, Tactiq, and Wispr Flow exports into Obsidian Markdown. Includes fictional Granola, Otter, Fireflies, Wispr Flow and Teams examples.
 - [Local AI Hardware & RAM Calculator](https://www.lokalbot.com/hardware): interactive zero-upload estimator for Apple Silicon Macs, Windows, and Linux checking disk, resident RAM, KV-cache, GPU offload, and LokalBot's 50% memory residency cap
 - [SaaS AI Subscription & Cloud Audio Calculator](https://www.lokalbot.com/calculator): calculate 1-year and 3-year meeting/dictation SaaS costs and uploaded audio hours vs $0 and 0 bytes on-device
 - [About LokalBot](https://www.lokalbot.com/about): fact sheet, what it does and does not do
@@ -52,7 +52,7 @@ Key facts (v0.14.0, updated 2026-11-26):
 - [The best open-source AI assistants you can run locally](https://www.lokalbot.com/best-open-source-ai-assistants): Ollama, LM Studio, Jan, AnythingLLM, Open WebUI, and LokalBot compared
 - [Meeting notes MCP for Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity](https://www.lokalbot.com/claude-code-codex-meeting-notes): read-only local stdio MCP setup, tool list, and privacy boundary
 - [LokalBot plugins for Claude Code and Codex](https://www.lokalbot.com/claude-code-codex-plugins): catch-up brief, recall with citations, and guided setup skills
-- [Granola and Otter alternatives for Linux and Windows](https://www.lokalbot.com/granola-otter-alternatives-linux-windows): per-app breakdown of bot-free local note takers for Linux and Windows
+- [Granola and Otter alternatives for Linux and Windows](https://www.lokalbot.com/granola-otter-alternatives-linux-windows): how to move Granola CSV notes to Linux and compare five bot-free recording options for Linux and Windows
 - [Best Rewind AI and Limitless Mac alternatives after the Meta shutdown](https://www.lokalbot.com/rewind-limitless-mac-alternatives): active local screen recall and meeting memory options on macOS
 - [An open-source Windows Recall alternative that is opt-in and encrypted](https://www.lokalbot.com/open-source-windows-recall-alternative): searchable screen and meeting memory on any Windows 10/11 x64 PC without Copilot+ NPU lock-in
 - [GDPR AI meeting notes with zero cloud subprocessors](https://www.lokalbot.com/gdpr-local-ai-meeting-notes): on-device vs EU cloud vs US cloud compliance architecture and DPO verification checklist
@@ -487,7 +487,7 @@ Granola is one of the most polished AI notepads around: bot-free capture, great 
 | Platforms | macOS 15+ on Apple Silicon; Windows 10/11 x64 and Linux x86_64 in alpha; iOS and Android companion apps | Desktop, iOS, Android, and Apple Watch apps |
 
 - **Q: Isn't bot-free capture the differentiator?** Not anymore: Granola and several others skip the meeting bot now. The differentiator is where processing happens. LokalBot transcribes and summarizes on your computer with its built-in default; if you opt into a remote inference server, it receives the request context.
-- **Q: Can I bring my existing Granola notes with me?** Yes. LokalBot imports Granola exports directly into your local library, or you can convert Granola exports into clean Obsidian Markdown offline in your browser with the free Meeting Migrator (zero uploads).
+- **Q: Can I bring my existing Granola notes with me?** Yes. You can try three fictional Granola meetings and convert your own export to Obsidian Markdown in your browser. Files stay on your device during conversion. For a direct import into your meeting library, use LokalBot on Mac.
 - **Q: What does LokalBot send over the network?** Model downloads, update checks, optional Agent Mode setup, and remote inference origins you explicitly approve. Audio stays on your computer; built-in inference keeps transcript and workday context there too.
 - **Q: Can I try LokalBot next to Granola?** Yes. LokalBot is free: run it on your next few meetings and compare the notes. Neither app puts a bot in your call, so nobody on the call will notice either one.
 
@@ -537,7 +537,7 @@ Otter is one of the best-known AI notetakers: its assistant joins Zoom, Microsof
 | Platforms | macOS 15+ on Apple Silicon; Windows 10/11 x64 and Linux x86_64 in alpha; iOS and Android companion apps | Web, Mac and Windows apps, iOS, Android, and a Chrome extension |
 
 - **Q: Does LokalBot join my calls like Otter does?** No. Nothing joins the call and nothing appears in the participant list. LokalBot records your microphone and your computer's system audio, so it works with Zoom, Teams, Meet, Slack huddles, or any app that plays sound. You're still responsible for telling participants you're recording.
-- **Q: Can I move my existing Otter.ai transcripts out?** Yes. LokalBot imports Otter.ai exports directly, or you can convert Otter transcripts into Obsidian Markdown locally in your browser with the free Meeting Migrator without uploading anything.
+- **Q: Can I move my existing Otter.ai transcripts out?** Yes. You can try a sample Otter transcript and convert your own export to Obsidian Markdown in your browser. Files stay on your device during conversion. For a direct import into your meeting library, use LokalBot on Mac.
 - **Q: Is on-device transcription accurate enough?** For most meetings, yes: but test it on your own audio. LokalBot defaults to Qwen3-ASR and lets you switch to Parakeet or Whisper in Settings, or to Granite Speech on Mac. The Local Desktop AI Leaderboard shows measured speed and word error rates against cloud STT APIs.
 - **Q: What does LokalBot cost after the free tier?** There is no tier. LokalBot is free and open source under GPLv3, with no minute caps, no account, and no subscription.
 
@@ -562,7 +562,7 @@ Fireflies is built for teams: its notetaker joins your calls, transcribes in mor
 | Platforms | macOS 15+ on Apple Silicon; Windows 10/11 x64 and Linux x86_64 in alpha; iOS and Android companion apps | Web, desktop, iOS, Android, and a Chrome extension |
 
 - **Q: Why not use Fireflies without the bot?** You can capture without the bot through Fireflies' desktop app for Mac and Windows or its Chrome extension, but Fireflies still creates the transcript and summary and keeps them in its cloud, under your account. LokalBot keeps the audio, transcript, and summary on your computer.
-- **Q: Can I migrate existing Fireflies transcripts?** Yes. LokalBot imports Fireflies exports into your local library, or you can convert them into plain Obsidian Markdown offline in your browser with the free Meeting Migrator.
+- **Q: Can I migrate existing Fireflies transcripts?** Yes. You can try a sample Fireflies JSON export and convert your own export to Obsidian Markdown in your browser. Files stay on your device during conversion. For a direct import into your meeting library, use LokalBot on Mac.
 - **Q: Can LokalBot push notes into my CRM?** Not directly. LokalBot exposes a read-only CLI and MCP server so local tools and agents can read your library, and it also exports meetings as Markdown and can write a daily memory note to a folder. Anything beyond that is up to you.
 - **Q: Will people on the call know LokalBot is recording?** No: nothing appears in the call, which is why you need to tell participants yourself. On a fresh install, LokalBot asks through a notification before it records a detected meeting.
 
@@ -1041,8 +1041,8 @@ Check LokalBot's requirements on Mac, Windows and Linux (alpha): OS versions, ha
 - **Q: Can I move my library between a Mac and a PC?** Yes. The Mac, Windows, and Linux apps use the same library format, so a library recorded on one opens on the others. It lives in ~/Library/Application Support/me.dotenv.LokalBot on a Mac, %LOCALAPPDATA%\LokalBot on Windows, and ~/.local/share/LokalBot on Linux.
 
 ### Granola and Otter alternatives for Linux and Windows (https://www.lokalbot.com/granola-otter-alternatives-linux-windows)
-Granola has no Linux app and Otter is browser-only. 5 meeting note takers for Linux and Windows, compared on local transcription and free limits.
-- **Q: Does Granola work on Linux?** No. Granola ships apps for Mac, Windows, iPhone, and Android. Its web app can view and edit notes but cannot record or transcribe meetings on Linux.
+Compare five Linux and Windows meeting recorders, move your Granola CSV to Markdown and save new calls to Obsidian. Includes setup steps and free limits.
+- **Q: Does Granola work on Linux?** Granola lists Mac, Windows, iPhone and Android downloads. There is no native Linux recorder. You can convert a Granola CSV to Markdown on Linux and use a separate recorder for new meetings.
 - **Q: What is the best free local Granola alternative for Windows with no 30-day history limit?** LokalBot (GPLv3, alpha) records Teams, Zoom, and Meet audio locally on Windows 10 and 11 with no bot, runs Qwen3-ASR and Qwen3.5 4B LokalBot v4 on Vulkan, CUDA, or CPU, and keeps unlimited meeting history on your disk with no 30-day cutoff.
 - **Q: Which open-source apps transcribe locally on Linux?** LokalBot (.deb, .rpm, Arch, .tar.gz) and OpenWhispr (select on-device models during setup) both transcribe locally on Linux. Meetily transcribes locally too, built from source on Linux. Anarlog's Linux beta uses a cloud provider or self-hosted server for transcription. Screenpipe transcribes locally under a source-available commercial license.
 

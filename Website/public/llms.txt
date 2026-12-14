@@ -26,7 +26,7 @@ Key facts (v0.14.0, updated 2026-11-26):
 
 - [LokalBot home](https://www.lokalbot.com/): features, interactive demo, and FAQ
 - [Agent Wrapped](https://www.lokalbot.com/wrapped): local, zero-upload year in review for Claude Code, Codex, Cursor, Pi, OMP, OpenCode, Antigravity, and Gemini CLI (`npx lokalbot`)
-- [Meeting Migrator](https://www.lokalbot.com/migrate): offline, zero-upload browser converter turning Granola, Otter.ai, Fireflies, Fathom, Zoom, Teams, Screenpipe, Krisp, Tactiq, and Wispr Flow exports into Obsidian Markdown
+- [Meeting Migrator](https://www.lokalbot.com/migrate): offline, zero-upload browser converter turning Granola, Otter.ai, Fireflies, Fathom, Zoom, Teams, Screenpipe, Krisp, Tactiq, and Wispr Flow exports into Obsidian Markdown. Includes fictional Granola, Otter, Fireflies, Wispr Flow and Teams examples.
 - [Local AI Hardware & RAM Calculator](https://www.lokalbot.com/hardware): interactive zero-upload estimator for Apple Silicon Macs, Windows, and Linux checking disk, resident RAM, KV-cache, GPU offload, and LokalBot's 50% memory residency cap
 - [SaaS AI Subscription & Cloud Audio Calculator](https://www.lokalbot.com/calculator): calculate 1-year and 3-year meeting/dictation SaaS costs and uploaded audio hours vs $0 and 0 bytes on-device
 - [About LokalBot](https://www.lokalbot.com/about): fact sheet, what it does and does not do
@@ -52,7 +52,7 @@ Key facts (v0.14.0, updated 2026-11-26):
 - [The best open-source AI assistants you can run locally](https://www.lokalbot.com/best-open-source-ai-assistants): Ollama, LM Studio, Jan, AnythingLLM, Open WebUI, and LokalBot compared
 - [Meeting notes MCP for Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity](https://www.lokalbot.com/claude-code-codex-meeting-notes): read-only local stdio MCP setup, tool list, and privacy boundary
 - [LokalBot plugins for Claude Code and Codex](https://www.lokalbot.com/claude-code-codex-plugins): catch-up brief, recall with citations, and guided setup skills
-- [Granola and Otter alternatives for Linux and Windows](https://www.lokalbot.com/granola-otter-alternatives-linux-windows): per-app breakdown of bot-free local note takers for Linux and Windows
+- [Granola and Otter alternatives for Linux and Windows](https://www.lokalbot.com/granola-otter-alternatives-linux-windows): how to move Granola CSV notes to Linux and compare five bot-free recording options for Linux and Windows
 - [Best Rewind AI and Limitless Mac alternatives after the Meta shutdown](https://www.lokalbot.com/rewind-limitless-mac-alternatives): active local screen recall and meeting memory options on macOS
 - [An open-source Windows Recall alternative that is opt-in and encrypted](https://www.lokalbot.com/open-source-windows-recall-alternative): searchable screen and meeting memory on any Windows 10/11 x64 PC without Copilot+ NPU lock-in
 - [GDPR AI meeting notes with zero cloud subprocessors](https://www.lokalbot.com/gdpr-local-ai-meeting-notes): on-device vs EU cloud vs US cloud compliance architecture and DPO verification checklist

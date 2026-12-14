@@ -1392,26 +1392,43 @@
     return out;
   }
 
-  const SAMPLE_FILES = [
-    {
-      name: "granola-export-sample.json",
-      content: JSON.stringify({
-        title: "Q4 Pricing & Launch Review",
-        created_at: "2026-11-18T14:00:00Z",
-        workspace_name: "Desktop Launch",
-        people: [{ name: "Maya Chen" }, { name: "Alex Rivera" }],
-        notes_markdown: "- Team tier stays at $15/seat billed annually.\n- Ship desktop beta Thursday morning after accessibility sign-off.\n- Keep all audio transcription strictly on-device.",
-        action_items: [
-          { text: "Publish updated pricing FAQ before Thursday", owner: "Maya Chen" },
-          { text: "Verify Windows installer signature on clean VM", owner: "Alex Rivera" },
-        ],
-        transcript: [
-          { speaker: "Maya Chen", start_time: 12, text: "Are we aligned on keeping Team at fifteen dollars per seat annually?" },
-          { speaker: "Alex Rivera", start_time: 21, text: "Yes, confirmed. Let's ship the beta Thursday morning right after accessibility sign-off." },
-        ],
-      }, null, 2),
+  const SAMPLE_FILES = {
+    granola: {
+      name: "granola-fictional.csv",
+      content: [
+        "document_id,user_email,document_title,workspace_name,document_created,summary,notes,transcript",
+        "\"00000000-0000-4000-8000-000000000001\",\"demo@example.test\",\"Fernhill discovery\",\"Fernhill\",\"2026-09-09T11:00:00.000Z\",\"Fernhill needs a delivery time range for the holidays. The team will investigate how to show it without disrupting existing integrations.\",\"Follow up with Daniel about the holiday release freeze.\",\"Maya: Can the warehouse use a single arrival time?",
+        "Priya: They need a range to book a loading dock. Their holiday release freeze starts in November.\"",
+        "\"00000000-0000-4000-8000-000000000002\",\"demo@example.test\",\"Fernhill API review\",\"Fernhill\",\"2026-10-14T11:00:00.000Z\",\"The team dropped the plan to replace ETA. The existing field stays in version 2. A new delivery window will be optional.\",\"Confirm how many partners rely on ETA.\",\"Daniel: Nineteen partner integrations would break if we removed ETA.",
+        "Maya: Then keep ETA unchanged. Add the delivery window only when we know it.\"",
+        "\"00000000-0000-4000-8000-000000000003\",\"demo@example.test\",\"Fernhill launch check\",\"Fernhill\",\"2026-11-10T11:00:00.000Z\",\"The API is ready for the November 11 release. Backfill for orders created before launch is still open.\",\"Check back with Priya on Friday.\",\"Maya: Do we have a decision on older orders?",
+        "Priya: I will check with Fernhill on Friday. Do not promise a backfill yet.\"",
+      ].join("\r\n"),
     },
-    {
+    otter: {
+      name: "otter.txt",
+      content: "Fernhill discovery\n2026-09-09\n\nMaya  0:04\nCan the warehouse use a single arrival time?\n\nPriya  0:15\nThey need a range to book a loading dock.",
+    },
+    fireflies: {
+      name: "fireflies.json",
+      content: JSON.stringify({
+        title: "Fernhill launch check",
+        dateString: "2026-11-10T11:00:00Z",
+        summary: {
+          overview: "The launch is ready. Older orders are still under review.",
+          action_items: "- Check with Fernhill on Friday",
+        },
+        sentences: [
+          { speaker_name: "Maya", start_time: 12, text: "Have we decided what to do about older orders?" },
+          { speaker_name: "Priya", start_time: 17, text: "I will check with Fernhill on Friday." },
+        ],
+      }),
+    },
+    wispr: {
+      name: "wispr-flow.csv",
+      content: "timestamp,app,formatted_text\n2026-10-14T11:00:00Z,Mail,We kept ETA and added an optional delivery window.\n2026-10-14T11:02:00Z,Notes,Send the revised API spec on Friday.",
+    },
+    teams: {
       name: "2026-11-17-teams-design-sync.vtt",
       content: [
         "WEBVTT",
@@ -1425,7 +1442,35 @@
         "<v Sam Patel>Agreed, and wikilinks on participant names make backlinks work automatically.</v>",
       ].join("\n"),
     },
-  ];
+  };
+
+  function sampleMeetings(source) {
+    if (!Object.hasOwn(SAMPLE_FILES, source)) return [];
+    const file = SAMPLE_FILES[source];
+    return parseFile(file.name, file.content);
+  }
+
+  function addMeetings(current, incoming, sample = false) {
+    if (!incoming.length || (sample && current.meetings.length && !current.sample)) return current;
+    const keep = current.sample ? [] : current.meetings;
+    return { meetings: keep.concat(incoming), sample: sample, selectedIndex: keep.length };
+  }
+
+  async function parseExportFiles(fileList) {
+    const added = [];
+    for (const f of Array.from(fileList)) {
+      const ext = (f.name.split(".").pop() || "").toLowerCase();
+      if (ext === "zip" || ext === "docx") {
+        const buf = await f.arrayBuffer();
+        const parsed = await parseBinaryFile(f.name, new Uint8Array(buf));
+        parsed.forEach(function (m) { added.push(m); });
+      } else {
+        const text = await f.text();
+        parseFile(f.name, text).forEach(function (m) { added.push(m); });
+      }
+    }
+    return added;
+  }
 
   function initUI() {
     const dropzone = document.getElementById("migrator-dropzone");
@@ -1437,6 +1482,9 @@
     const pasteInput = document.getElementById("migrator-paste-input");
     const pasteBtn = document.getElementById("migrator-paste-btn");
     const sampleBtn = document.getElementById("migrator-sample-btn");
+    const sampleControls = document.getElementById("migrator-samples");
+    const sampleSource = document.getElementById("migrator-source");
+    const nextStep = document.getElementById("migrator-next");
     const clearBtn = document.getElementById("migrator-clear-btn");
     const downloadAllBtn = document.getElementById("migrator-download-all");
     const copyCurrentBtn = document.getElementById("migrator-copy-btn");
@@ -1449,9 +1497,8 @@
 
     if (!dropzone || !fileInput) return;
 
-    let rawMeetings = [];
+    let batch = { meetings: [], sample: false, selectedIndex: 0 };
     let renderedNotes = [];
-    let selectedIndex = 0;
 
     function setMode(mode) {
       const isPaste = mode === "paste";
@@ -1493,30 +1540,36 @@
 
     function rerender() {
       const opts = getOptions();
-      renderedNotes = rawMeetings.map(function (m) {
+      renderedNotes = batch.meetings.map(function (m) {
         return { meeting: m, note: renderNote(m, opts) };
       });
-      if (selectedIndex >= renderedNotes.length) selectedIndex = 0;
+      if (batch.selectedIndex >= renderedNotes.length) batch.selectedIndex = 0;
 
       const hasNotes = renderedNotes.length > 0;
       workspaceEl.hidden = !hasNotes;
       clearBtn.hidden = !hasNotes;
       downloadAllBtn.hidden = !hasNotes;
 
+      sampleControls.hidden = hasNotes && !batch.sample;
+      nextStep.hidden = !hasNotes;
       if (!hasNotes) {
-        statusEl.textContent = "Drop files above, paste text, or load sample exports to preview locally.";
+        listEl.replaceChildren();
+        previewNameEl.textContent = "";
+        previewEl.textContent = "";
+        statusEl.textContent = "Try a fictional example or use your own export.";
         return;
       }
 
-      statusEl.textContent =
-        "Converted " + renderedNotes.length + " meeting" + (renderedNotes.length === 1 ? "" : "s") +
-        " locally in your browser (0 bytes uploaded).";
+      const count = renderedNotes.length + (renderedNotes.length === 1 ? " note" : " notes");
+      statusEl.textContent = batch.sample
+        ? "Fictional sample · " + count + ". Your first import replaces the sample."
+        : "Converted " + count + " in this browser. No files uploaded.";
 
       listEl.textContent = "";
       renderedNotes.forEach(function (entry, idx) {
         const btn = document.createElement("button");
         btn.type = "button";
-        btn.className = "migrator-item" + (idx === selectedIndex ? " is-active" : "");
+        btn.className = "migrator-item" + (idx === batch.selectedIndex ? " is-active" : "");
         const titleEl = document.createElement("span");
         titleEl.className = "migrator-item__title";
         titleEl.textContent = entry.meeting.title;
@@ -1526,35 +1579,22 @@
         btn.appendChild(titleEl);
         btn.appendChild(metaEl);
         btn.addEventListener("click", function () {
-          selectedIndex = idx;
+          batch.selectedIndex = idx;
           rerender();
         });
         listEl.appendChild(btn);
       });
 
-      const current = renderedNotes[selectedIndex];
+      const current = renderedNotes[batch.selectedIndex];
       previewNameEl.textContent = current.note.filename;
       previewEl.textContent = current.note.markdown;
       downloadAllBtn.textContent = renderedNotes.length === 1 ? "Download .md" : "Download " + renderedNotes.length + " notes (.zip)";
     }
 
     async function ingestFiles(fileList) {
-      const added = [];
-      for (let i = 0; i < fileList.length; i++) {
-        const f = fileList[i];
-        const ext = (f.name.split(".").pop() || "").toLowerCase();
-        if (ext === "zip" || ext === "docx") {
-          const buf = await f.arrayBuffer();
-          const parsed = await parseBinaryFile(f.name, new Uint8Array(buf));
-          parsed.forEach(function (m) { added.push(m); });
-        } else {
-          const text = await f.text();
-          parseFile(f.name, text).forEach(function (m) { added.push(m); });
-        }
-      }
+      const added = await parseExportFiles(fileList);
       if (added.length > 0) {
-        rawMeetings = rawMeetings.concat(added);
-        selectedIndex = rawMeetings.length - added.length;
+        batch = addMeetings(batch, added);
         rerender();
       } else {
         statusEl.textContent = "No recognizable meeting content found in the dropped files.";
@@ -1575,8 +1615,7 @@
           if (customTitle && parsed.length === 1) {
             parsed[0].title = customTitle;
           }
-          rawMeetings = rawMeetings.concat(parsed);
-          selectedIndex = rawMeetings.length - parsed.length;
+          batch = addMeetings(batch, parsed);
           rerender();
         } else {
           statusEl.textContent = "Could not parse the pasted text as a meeting note.";
@@ -1609,19 +1648,26 @@
       }
     });
 
-    sampleBtn.addEventListener("click", function () {
-      rawMeetings = [];
-      SAMPLE_FILES.forEach(function (sf) {
-        parseFile(sf.name, sf.content).forEach(function (m) { rawMeetings.push(m); });
-      });
-      selectedIndex = 0;
+    function trySample() {
+      batch = addMeetings(batch, sampleMeetings(sampleSource.value), true);
       rerender();
-    });
+    }
+
+    function loadLinkedSample() {
+      if (batch.meetings.length && !batch.sample) return;
+      const linkedSource = window.location.hash.match(/^#try-([a-z]+)$/);
+      if (!linkedSource || !Object.hasOwn(SAMPLE_FILES, linkedSource[1])) return;
+      sampleSource.value = linkedSource[1];
+      trySample();
+      sampleControls.scrollIntoView({ block: "center" });
+    }
+
+    sampleBtn.addEventListener("click", trySample);
+    window.addEventListener("hashchange", loadLinkedSample);
+    loadLinkedSample();
 
     clearBtn.addEventListener("click", function () {
-      rawMeetings = [];
-      renderedNotes = [];
-      selectedIndex = 0;
+      batch = { meetings: [], sample: false, selectedIndex: 0 };
       if (pasteInput) pasteInput.value = "";
       if (pasteTitle) pasteTitle.value = "";
       rerender();
@@ -1633,7 +1679,7 @@
     });
 
     copyCurrentBtn.addEventListener("click", function () {
-      const current = renderedNotes[selectedIndex];
+      const current = renderedNotes[batch.selectedIndex];
       if (!current) return;
       navigator.clipboard.writeText(current.note.markdown).then(function () {
         const prev = copyCurrentBtn.textContent;
@@ -1643,7 +1689,7 @@
     });
 
     downloadCurrentBtn.addEventListener("click", function () {
-      const current = renderedNotes[selectedIndex];
+      const current = renderedNotes[batch.selectedIndex];
       if (!current) return;
       triggerDownload(new Blob([current.note.markdown], { type: "text/markdown;charset=utf-8" }), current.note.filename);
     });
@@ -1667,6 +1713,9 @@
     extractDocxText: extractDocxText,
     renderNote: renderNote,
     buildZip: buildZip,
+    sampleMeetings: sampleMeetings,
+    addMeetings: addMeetings,
+    parseExportFiles: parseExportFiles,
     initUI: initUI,
   };
 });

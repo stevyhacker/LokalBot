@@ -552,13 +552,21 @@ GUIDES = [
         "published": "2026-10-26",
         "updated": "2026-12-14",
         "updated_label": "December 14, 2026",
-        "title": "Granola for Linux? No App Yet: 5 Bot-Free Alternatives (2026)",
-        "description": "Granola has no Linux app and Otter is browser-only. 5 meeting note takers for Linux and Windows, compared on local transcription and free limits.",
+        "title": "Granola for Linux? 5 Alternatives and How to Move Your Notes",
+        "description": "Compare five Linux and Windows meeting recorders, move your Granola CSV to Markdown and save new calls to Obsidian. Includes setup steps and free limits.",
         "eyebrow": "Linux and Windows",
         "h1": "Granola and Otter alternatives for Linux and Windows",
-        "lead": "Granola has no Linux app and caps free Windows history at 30 days, while Otter and Fireflies offer Linux users only a browser tab. Here are the bot-free meeting note takers for Linux and Windows, with per-app breakdowns of where audio is transcribed and what stays free.",
+        "lead": "Granola offers a Windows recorder but no native Linux recorder. You can still move older notes to Linux, then use one of these five apps to record new meetings without a bot joining the call.",
         "read_time": "7 min read",
         "body": """
+        <h2>How to move your Granola notes to Linux</h2>
+        <ol>
+          <li>In Granola, open Settings, select Profile and choose <a href="https://docs.granola.ai/help-center/sharing/exporting-notes">Generate CSV</a>. Select your workspaces. The export arrives by email and can include notes you own with a summary even beyond the Basic plan’s 30-day window. Deleted notes are excluded.</li>
+          <li>Open the <a href="/migrate#try-granola">free Granola CSV converter</a>. Try three fictional meetings while you wait. Once the page loads, you can go offline and drop in your own CSV. It replaces the sample.</li>
+          <li>Download the Markdown files and unpack the ZIP into a new folder. Open it in a text editor or Obsidian and check one decision against the transcript. Choose a local folder if your vault syncs to a cloud service.</li>
+        </ol>
+        <p>For future meetings, <a href="/local-ai-meeting-notes-linux">set up the Linux recorder</a> and choose a folder for <a href="/meeting-transcripts-obsidian-markdown">automatic Obsidian notes</a>. The CSV is a one-time copy. For Otter exports, <a href="/migrate#try-otter">try a sample TXT transcript</a>.</p>
+
         <h2>The options, side by side</h2>
         <p>Verified against each project's own site, documentation, and releases on November 26, 2026. For a broader local roundup including macOS, see <a href="best-local-ai-meeting-notes">Best local and open-source AI meeting note takers</a>.</p>
         <div class="guide-table-wrap">
@@ -626,7 +634,7 @@ GUIDES = [
         </ul>
         """,
         "faq": [
-            ("Does Granola work on Linux?", "No. Granola ships apps for Mac, Windows, iPhone, and Android. Its web app can view and edit notes but cannot record or transcribe meetings on Linux."),
+            ("Does Granola work on Linux?", "Granola lists Mac, Windows, iPhone and Android downloads. There is no native Linux recorder. You can convert a Granola CSV to Markdown on Linux and use a separate recorder for new meetings."),
             ("What is the best free local Granola alternative for Windows with no 30-day history limit?", "LokalBot (GPLv3, alpha) records Teams, Zoom, and Meet audio locally on Windows 10 and 11 with no bot, runs Qwen3-ASR and Qwen3.5 4B LokalBot v4 on Vulkan, CUDA, or CPU, and keeps unlimited meeting history on your disk with no 30-day cutoff."),
             ("Which open-source apps transcribe locally on Linux?", "LokalBot (.deb, .rpm, Arch, .tar.gz) and OpenWhispr (select on-device models during setup) both transcribe locally on Linux. Meetily transcribes locally too, built from source on Linux. Anarlog's Linux beta uses a cloud provider or self-hosted server for transcription. Screenpipe transcribes locally under a source-available commercial license."),
         ],
