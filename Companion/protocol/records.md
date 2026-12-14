@@ -175,6 +175,11 @@ they own it, `false` when the person using LokalBot owns it.
                     "detail": "Claude Code · 1 commit", "seconds": 900 } ] }
 ```
 
+`whereItStands` includes the overview and open questions only when the
+desktop has a nonempty list of the note's sources and all of them may be
+shared. Older notes without that list can still contribute individually
+permitted points. The desktop omits the field if no text qualifies.
+
 `recentWork` is optional and omitted when empty. Entries come from Timeline
 (`kind`: `"agent"` or `"session"`, only when Timeline is shared; session titles
 fall back to app names when window titles are off) and Day Digests (`kind`:

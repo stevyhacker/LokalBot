@@ -246,8 +246,7 @@ final class CompanionRecordBuilderTests: XCTestCase {
         let project = try body(record(records, .project, projectKey))
         XCTAssertEqual(project["name"] as? String, "Onboarding")
         let standing = try XCTUnwrap(project["whereItStands"] as? String)
-        XCTAssertTrue(standing.contains("Onboarding is on track."))
-        XCTAssertTrue(standing.contains("Three steps agreed."))
+        XCTAssertEqual(standing, "- Three steps agreed.")
         XCTAssertTrue((project["meetingIds"] as? [String])?.contains(designKey) == true)
         let recentWork = try XCTUnwrap(project["recentWork"] as? [[String: Any]])
         XCTAssertTrue(recentWork.contains { $0["kind"] as? String == "agent" })
@@ -257,6 +256,26 @@ final class CompanionRecordBuilderTests: XCTestCase {
         noTimeline.dataClasses.digests = false
         let restricted = try body(record(fixture.records(noTimeline), .project, projectKey))
         XCTAssertNil(restricted["recentWork"])
+    }
+
+    func testLegacyProjectSummaryWithoutCitationsKeepsItsProseOffDevices() throws {
+        let legacy = Data("""
+        {
+          "projectID": "7A1D0C55-2B8F-4F3A-A6C4-5E6F7A8B9C01",
+          "overview": "Private overnight review",
+          "points": [],
+          "openQuestions": ["Private review question?"],
+          "meetingIDs": [],
+          "evidenceFingerprint": "legacy",
+          "generatedAt": "2026-12-10T12:00:00Z",
+          "engineName": "Fixture",
+          "location": "this Mac"
+        }
+        """.utf8)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let summary = try decoder.decode(ProjectStatusSummary.self, from: legacy)
+        XCTAssertNil(CompanionRecordBuilder.whereItStands(summary, classes: .all))
     }
 
     func testWhereItStandsRespectsSourceConsentAndExcludesMomentsAndReviews() {

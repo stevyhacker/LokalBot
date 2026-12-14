@@ -950,18 +950,12 @@ fn source_permitted(kind: ProjectSourceKind, classes: DataClasses) -> bool {
 }
 
 pub fn where_it_stands_for(summary: &ProjectSummary, classes: DataClasses) -> Option<String> {
-    let unlabelled_safe = if !summary.evidence_sources.is_empty() {
-        summary
+    let unlabelled_safe = !summary.evidence_sources.is_empty()
+        && summary
             .evidence_sources
             .iter()
             .copied()
-            .all(|kind| source_permitted(kind, classes))
-    } else {
-        !summary.points.iter().any(|point| {
-            let kind = point.resolved_source_kind();
-            kind != ProjectSourceKind::Review && !source_permitted(kind, classes)
-        })
-    };
+            .all(|kind| source_permitted(kind, classes));
     let mut parts: Vec<String> = Vec::new();
     if unlabelled_safe {
         let overview = summary.overview.trim();
