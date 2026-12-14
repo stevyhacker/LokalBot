@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 
-use crate::access::{ensure_private_dir, restrict_file};
+use crate::access::{ensure_private_dir, write_private_atomic};
 use crate::paths::LibraryPaths;
 
 pub const MARKER: &str = "agent-notes-access-enabled";
@@ -19,8 +19,7 @@ pub fn set_enabled(paths: &LibraryPaths, enabled: bool) -> Result<()> {
     let marker = marker_path(paths);
     if enabled {
         ensure_private_dir(&paths.control_dir())?;
-        crate::library::write_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
-        restrict_file(&marker);
+        write_private_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
     } else {
         match std::fs::remove_file(&marker) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => {

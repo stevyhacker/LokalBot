@@ -27,12 +27,15 @@ enum UnifiedInferMode {
 
     static func isUnifiedEnabled(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        settingEnabled: Bool = AppSettings.load().unifiedInferenceEnabled
+        settingEnabled: @autoclosure () -> Bool = AppSettings.load().unifiedInferenceEnabled
     ) -> Bool {
         if isLegacyForced(environment: environment) {
             return false
         }
-        return isTruthy(environment[unifiedEnvVar]) || settingEnabled
+        if isTruthy(environment[unifiedEnvVar]) {
+            return true
+        }
+        return settingEnabled()
     }
 
     static func findInferdBinary(
@@ -75,14 +78,14 @@ enum UnifiedInferMode {
         projectorURL: URL?,
         port: Int,
         contextTokens: Int,
-        authenticationToken: String,
+        authenticationTokenFileURL: URL,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        settingEnabled: Bool = AppSettings.load().unifiedInferenceEnabled,
+        settingEnabled: @autoclosure () -> Bool = AppSettings.load().unifiedInferenceEnabled,
         bundleHelpersURL: URL? = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers"),
         supportDirectory: URL = AppDirectories.localServerSupport
     ) -> UnifiedInferLaunchPlan? {
-        guard isUnifiedEnabled(environment: environment, settingEnabled: settingEnabled),
+        guard isUnifiedEnabled(environment: environment, settingEnabled: settingEnabled()),
               let roleArg = cliRoleName(for: role),
               projectorURL == nil,
               let inferd = findInferdBinary(
@@ -112,7 +115,7 @@ enum UnifiedInferMode {
             "--role", roleArg,
             "--context-tokens", String(max(512, contextTokens)),
             "--ram-mib", String(ramMiB),
-            "--token", authenticationToken,
+            "--token-file", authenticationTokenFileURL.path,
         ]
         var dyldPath = libDir.path
         if let existing = environment["DYLD_LIBRARY_PATH"], !existing.isEmpty {
@@ -123,7 +126,8 @@ enum UnifiedInferMode {
             arguments: arguments,
             environmentAdditions: ["DYLD_LIBRARY_PATH": dyldPath],
             markerURL: markerURL,
-            socketURL: socketURL
+            socketURL: socketURL,
+            tokenFileURL: authenticationTokenFileURL
         )
     }
 }
@@ -134,6 +138,7 @@ struct UnifiedInferLaunchPlan: Equatable, Sendable {
     let environmentAdditions: [String: String]
     let markerURL: URL
     let socketURL: URL
+    let tokenFileURL: URL
 }
 
 struct UnifiedDaemonMarker: Codable, Equatable, Sendable {

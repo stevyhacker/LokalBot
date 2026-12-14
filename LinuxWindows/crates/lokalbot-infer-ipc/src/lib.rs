@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod http_compat;
+pub mod private_fs;
 pub mod transport;
 
 pub use auth::{

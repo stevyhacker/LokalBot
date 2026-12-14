@@ -65,7 +65,8 @@ pub fn apply(root: &Path, scan: &NoteScan, agents: &[CodingAgentKind]) -> Result
     db.pragma_update(None, "journal_mode", "WAL")?;
     db.pragma_update(None, "synchronous", "NORMAL")?;
     db.execute_batch(SCHEMA)?;
-    crate::access::restrict_file(&path);
+    crate::access::restrict_file(&path)
+        .with_context(|| format!("restricting {}", path.display()))?;
 
     let enabled: HashSet<&str> = agents.iter().map(|agent| agent.raw_value()).collect();
     let mut fresh: HashMap<&str, &AgentNote> = HashMap::new();

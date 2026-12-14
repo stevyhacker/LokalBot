@@ -89,9 +89,7 @@ pub fn write<T: Serialize>(value: &T, path: &Path) -> std::io::Result<()> {
         crate::access::ensure_private_dir(directory)?;
     }
     let bytes = serde_json::to_vec(value).map_err(std::io::Error::other)?;
-    crate::library::write_atomic(path, &bytes)?;
-    crate::access::restrict_file(path);
-    Ok(())
+    crate::access::write_private_atomic(path, &bytes)
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

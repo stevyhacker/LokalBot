@@ -28,14 +28,35 @@ enum LocalLlamaServerAuthentication {
         return marker
     }
 
+    static func isSupportedServerBinaryPath(_ path: String) -> Bool {
+        path.hasSuffix("/llama-server") || path.hasSuffix("/lokalbot-inferd")
+    }
+
     static func validatedToken(port: Int) -> String? {
-        guard let marker = readMarker(port: port),
+        validatedToken(
+            marker: readMarker(port: port),
+            port: port,
+            processExists: { kill($0, 0) == 0 },
+            processPath: processPath(for:),
+            listeningPIDs: listeningPIDs(onPort:))
+    }
+
+    static func validatedToken(
+        marker: LocalLlamaServerMarker?,
+        port: Int,
+        processExists: (pid_t) -> Bool,
+        processPath: (pid_t) -> String?,
+        listeningPIDs: (Int) -> [pid_t]
+    ) -> String? {
+        guard let marker,
+              marker.port == port,
+              marker.pid > 0,
               let token = marker.authenticationToken,
               token.count >= 32,
-              kill(marker.pid, 0) == 0,
-              processPath(for: marker.pid) == marker.binaryPath,
-              marker.binaryPath.hasSuffix("/llama-server"),
-              listeningPIDs(onPort: port).contains(marker.pid) else { return nil }
+              processExists(marker.pid),
+              processPath(marker.pid) == marker.binaryPath,
+              isSupportedServerBinaryPath(marker.binaryPath),
+              listeningPIDs(port).contains(marker.pid) else { return nil }
         return token
     }
 

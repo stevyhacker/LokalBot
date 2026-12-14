@@ -228,12 +228,10 @@ struct AgentNotesAccessGate {
     }
 
     func enable() throws {
-        try FileManager.default.createDirectory(
-            at: controlDirectory, withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700])
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: controlDirectory.path)
-        try Data(UUID().uuidString.utf8).write(to: accessMarkerURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: accessMarkerURL.path)
+        try PrivateFileWriter.writeAtomically(
+            Data(UUID().uuidString.utf8),
+            to: accessMarkerURL,
+            ensurePrivateParent: true)
     }
 
     func disable() {

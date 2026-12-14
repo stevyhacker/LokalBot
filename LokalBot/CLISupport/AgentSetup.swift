@@ -57,14 +57,13 @@ enum AgentSetup {
     }
 
     static func write<T: Encodable>(_ value: T, to url: URL) throws {
-        let directory = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
-        try encoder.encode(value).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try PrivateFileWriter.writeAtomically(
+            try encoder.encode(value),
+            to: url,
+            ensurePrivateParent: true)
     }
 }
 

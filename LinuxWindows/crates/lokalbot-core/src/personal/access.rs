@@ -5,7 +5,6 @@ use uuid::Uuid;
 use super::{Claim, ContextItem, Sharing};
 use crate::access::{PERSONAL_MARKER, PERSONAL_PROJECTION, personal_context_enabled};
 use crate::ids::uuid_upper_serde;
-use crate::library::write_json;
 use crate::paths::LibraryPaths;
 use crate::time::iso_seconds;
 
@@ -94,7 +93,7 @@ pub fn remove_projection(paths: &LibraryPaths) {
 pub fn set_enabled(paths: &LibraryPaths, enabled: bool) -> std::io::Result<()> {
     if enabled {
         crate::access::ensure_private_dir(&paths.control_dir())?;
-        crate::library::write_atomic(
+        crate::access::write_private_atomic(
             &paths.control_dir().join(PERSONAL_MARKER),
             Uuid::new_v4().to_string().as_bytes(),
         )
@@ -136,7 +135,14 @@ pub fn refresh(paths: &LibraryPaths, current: Option<&[Claim]>) -> Option<String
     };
     let result = crate::access::ensure_private_dir(&paths.control_dir())
         .map_err(anyhow::Error::from)
-        .and_then(|()| write_json(&paths.control_dir().join(PERSONAL_PROJECTION), &projection));
+        .and_then(|()| {
+            let bytes = serde_json::to_vec_pretty(&projection)?;
+            crate::access::write_private_atomic(
+                &paths.control_dir().join(PERSONAL_PROJECTION),
+                &bytes,
+            )
+            .map_err(anyhow::Error::from)
+        });
     match result {
         Ok(()) => None,
         Err(err) => {

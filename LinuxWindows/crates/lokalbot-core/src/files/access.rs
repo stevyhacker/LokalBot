@@ -1,10 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Result, bail};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::access::ensure_private_dir;
+use crate::access::{ensure_private_dir, write_private_atomic};
 use crate::paths::LibraryPaths;
 
 pub const MARKER: &str = "files-access-enabled";
@@ -43,22 +43,11 @@ pub fn is_enabled(paths: &LibraryPaths) -> bool {
     marker_path(paths).is_file()
 }
 
-fn restrict(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-}
-
 pub fn set_enabled(paths: &LibraryPaths, enabled: bool) -> Result<()> {
     let marker = marker_path(paths);
     if enabled {
         ensure_private_dir(&paths.control_dir())?;
-        crate::library::write_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
-        restrict(&marker);
+        write_private_atomic(&marker, uuid::Uuid::new_v4().to_string().as_bytes())?;
     } else {
         remove_projection(paths);
         match std::fs::remove_file(&marker) {
@@ -88,8 +77,7 @@ fn write_projection(paths: &LibraryPaths, projection: &FilesProjection) -> Resul
     ensure_private_dir(&paths.control_dir())?;
     let path = projection_path(paths);
     let json = serde_json::to_vec_pretty(projection)?;
-    crate::library::write_atomic(&path, &json)?;
-    restrict(&path);
+    write_private_atomic(&path, &json)?;
     Ok(())
 }
 

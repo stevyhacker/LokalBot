@@ -601,6 +601,7 @@ struct OpenAICompatibleEngine: TextEngine {
     var baseURL: URL
     var model: String
     var apiKey: String?
+    var apiKeyProvider: (@Sendable () async -> String?)?
     var extraBody: [String: Any] = [:]
     var sendsLlamaSamplingExtensions = true
     var chatDialect: ChatCompletionDialect = .generic
@@ -635,12 +636,21 @@ struct OpenAICompatibleEngine: TextEngine {
         chatDialect == .llamaServer ? MainLLMRuntimePolicy.maxConcurrentRequests : 1
     }
 
+    private func resolvedAPIKey() async -> String? {
+        if let apiKeyProvider {
+            return await apiKeyProvider()
+        }
+        return apiKey
+    }
+
     func tokenCount(_ text: String) async throws -> Int? {
         guard chatDialect == .llamaServer else { return nil }
         var request = URLRequest(url: baseURL.deletingLastPathComponent().appendingPathComponent("tokenize"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+        if let key = await resolvedAPIKey(), !key.isEmpty {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: ["content": text, "add_special": false])
         let (data, response) = try await sendInferenceRequest(request, base: baseURL)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status),
@@ -719,10 +729,13 @@ struct OpenAICompatibleEngine: TextEngine {
                       openRouterReasoning: OpenRouterReasoningCompatibility,
                       reasoningFallback: Bool) async throws -> String {
         guard !model.isEmpty else { throw TextEngineError.noModel }
-        let request = try makeChatRequest(system: system, prompt: prompt, context: context,
+        var request = try makeChatRequest(system: system, prompt: prompt, context: context,
                                           schema: schema, options: options,
                                           openRouterReasoning: openRouterReasoning,
                                           reasoningFallback: reasoningFallback)
+        if let key = await resolvedAPIKey(), !key.isEmpty {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
         do {
             return try await completeChat(request, options: options)
         } catch is ReasoningExhaustedReply {
@@ -773,6 +786,9 @@ struct OpenAICompatibleEngine: TextEngine {
         var request = try makeChatRequest(system: system, prompt: prompt, context: context,
                                           schema: nil, options: options,
                                           openRouterReasoning: initialReasoning)
+        if let key = await resolvedAPIKey(), !key.isEmpty {
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
         var body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
         body["stream"] = true
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -1215,8 +1231,8 @@ struct OpenAICompatibleEngine: TextEngine {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("completions"))
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey, !apiKey.isEmpty {
-            urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if let key = await resolvedAPIKey(), !key.isEmpty {
+            urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: completionBody(request, stream: false))
 
@@ -1243,8 +1259,8 @@ struct OpenAICompatibleEngine: TextEngine {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("completions"))
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        if let apiKey, !apiKey.isEmpty {
-            urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        if let key = await resolvedAPIKey(), !key.isEmpty {
+            urlRequest.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: completionBody(request, stream: true))
 

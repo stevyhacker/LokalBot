@@ -101,7 +101,7 @@ impl UnixIpcServer {
         shutdown: Arc<AtomicBool>,
         handler: Arc<H>,
     ) -> Result<IpcServerHandle> {
-        use std::os::unix::fs::PermissionsExt as _;
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
         use std::os::unix::net::UnixListener;
 
         if let Some(parent) = socket_path.parent() {
@@ -113,8 +113,9 @@ impl UnixIpcServer {
             .read(true)
             .write(true)
             .truncate(false)
+            .mode(0o600)
             .open(&lock_path)?;
-        let _ = std::fs::set_permissions(&lock_path, std::fs::Permissions::from_mode(0o600));
+        lock_file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         match lock_file.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -599,6 +600,18 @@ mod tests {
         )
         .unwrap();
 
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let lock_mode = std::fs::metadata(socket_lock_path(&sock))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(lock_mode, 0o600);
+            let sock_mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+            assert_eq!(sock_mode, 0o600);
+        }
+
         let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
 
@@ -657,6 +670,18 @@ mod tests {
             Arc::clone(&handler),
         )
         .unwrap();
+
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let lock_mode = std::fs::metadata(socket_lock_path(&sock))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(lock_mode, 0o600);
+            let sock_mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+            assert_eq!(sock_mode, 0o600);
+        }
 
         let second = UnixIpcServer::bind(
             sock.clone(),

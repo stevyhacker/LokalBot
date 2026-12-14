@@ -153,30 +153,48 @@ actor LlamaServer {
     private let environment: [String: String]
     private let runtimeAllowanceBytes: Int64
     private let physicalMemoryBytes: UInt64
+    private let unifiedSettingLoader: @Sendable () -> Bool
+    private let binaryProvider: (@Sendable () throws -> URL)?
+    private let processPathResolver: @Sendable (pid_t) -> String?
     nonisolated var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/v1")! }
 
     init(role: LlamaServerRole, contextTokens: Int, extraArgs: [String],
          environment: [String: String] = [:],
          runtimeAllowanceBytes: Int64 = 512 * 1_048_576,
-         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) {
+         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+         unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
+         binaryProvider: (@Sendable () throws -> URL)? = nil,
+         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
         self.init(port: role.port, role: role, contextTokens: contextTokens,
                   extraArgs: extraArgs, environment: environment,
                   runtimeAllowanceBytes: runtimeAllowanceBytes,
-                  physicalMemoryBytes: physicalMemoryBytes)
+                  physicalMemoryBytes: physicalMemoryBytes,
+                  unifiedSettingLoader: unifiedSettingLoader,
+                  binaryProvider: binaryProvider,
+                  processPathResolver: processPathResolver)
     }
 
     init(port: Int, contextTokens: Int, extraArgs: [String],
          runtimeAllowanceBytes: Int64 = 512 * 1_048_576,
-         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory) {
+         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+         unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
+         binaryProvider: (@Sendable () throws -> URL)? = nil,
+         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
         self.init(port: port, role: nil, contextTokens: contextTokens,
                   extraArgs: extraArgs, environment: [:],
                   runtimeAllowanceBytes: runtimeAllowanceBytes,
-                  physicalMemoryBytes: physicalMemoryBytes)
+                  physicalMemoryBytes: physicalMemoryBytes,
+                  unifiedSettingLoader: unifiedSettingLoader,
+                  binaryProvider: binaryProvider,
+                  processPathResolver: processPathResolver)
     }
 
     private init(port: Int, role: LlamaServerRole?, contextTokens: Int, extraArgs: [String],
                  environment: [String: String], runtimeAllowanceBytes: Int64,
-                 physicalMemoryBytes: UInt64) {
+                 physicalMemoryBytes: UInt64,
+                 unifiedSettingLoader: @escaping @Sendable () -> Bool,
+                 binaryProvider: (@Sendable () throws -> URL)?,
+                 processPathResolver: @escaping @Sendable (pid_t) -> String?) {
         self.port = port
         self.role = role
         self.contextTokens = contextTokens
@@ -184,6 +202,10 @@ actor LlamaServer {
         self.environment = environment
         self.runtimeAllowanceBytes = runtimeAllowanceBytes
         self.physicalMemoryBytes = physicalMemoryBytes
+        self.unifiedSettingLoader = unifiedSettingLoader
+        self.binaryProvider = binaryProvider
+        self.processPathResolver = processPathResolver
+        self.sessionAuthenticationToken = Self.makeAuthenticationToken()
     }
 
     private var process: Process?
@@ -191,6 +213,8 @@ actor LlamaServer {
     private var loadedModelPath: String?
     private var loadedProjectorPath: String?
     private var loadedAuthenticationToken: String?
+    private let sessionAuthenticationToken: String
+    private var launchAuthenticationTokenURL: URL?
     private var loadedUnifiedMode: Bool?
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
@@ -199,23 +223,25 @@ actor LlamaServer {
     private var ownershipLock: LocalRuntimeOwnershipLock?
 
     func authenticationToken() -> String {
-        if let loadedAuthenticationToken { return loadedAuthenticationToken }
-        if let markerToken = readPidMarker()?.authenticationToken {
-            loadedAuthenticationToken = markerToken
-            persistAuthenticationToken(markerToken)
-            return markerToken
-        }
-        if let data = try? Data(contentsOf: authenticationTokenURL),
-           let saved = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           saved.count >= 32 {
-            loadedAuthenticationToken = saved
-            return saved
-        }
-        let created = Self.makeAuthenticationToken()
-        loadedAuthenticationToken = created
-        persistAuthenticationToken(created)
-        return created
+        sessionAuthenticationToken
+    }
+
+    nonisolated static func serverArguments(
+        modelURL: URL,
+        port: Int,
+        contextTokens: Int,
+        apiKeyFileURL: URL,
+        extraArgs: [String]
+    ) -> [String] {
+        [
+            "-m", modelURL.path,
+            "--host", "127.0.0.1", "--port", String(port),
+            "-c", String(contextTokens),
+            "-ngl", "99",
+            "--jinja",
+            "--no-webui",
+            "--api-key-file", apiKeyFileURL.path,
+        ] + extraArgs
     }
 
     enum ServerError: LocalizedError {
@@ -325,6 +351,12 @@ actor LlamaServer {
 
     private func start(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
         await stop()
+        do {
+            try Self.ensurePrivateRuntimeDirectory()
+        } catch {
+            throw ServerError.failedToStart(
+                "could not make the local server folder private: \(error.localizedDescription)")
+        }
         ownershipLock = try LocalRuntimeOwnershipLock.acquire(
             at: pidMarkerURL.appendingPathExtension("owner-lock"))
         let binary: URL
@@ -348,7 +380,9 @@ actor LlamaServer {
             currentReservedBytes: { Int64(clamping: ModelRuntimeRegistry.shared.totalEstimatedBytes) })
         do {
             try Task.checkCancellation()
-            let authenticationToken = authenticationToken()
+            let authenticationToken = sessionAuthenticationToken
+            let authenticationTokenURL = try writeAuthenticationTokenFile(authenticationToken)
+            let unifiedSetting = unifiedSettingLoader()
             let unifiedPlan = UnifiedInferMode.launchPlan(
                 role: role,
                 llamaServerBinary: binary,
@@ -357,8 +391,9 @@ actor LlamaServer {
                 projectorURL: projectorURL,
                 port: port,
                 contextTokens: contextTokens,
-                authenticationToken: authenticationToken,
-                physicalMemoryBytes: physicalMemoryBytes)
+                authenticationTokenFileURL: authenticationTokenURL,
+                physicalMemoryBytes: physicalMemoryBytes,
+                settingEnabled: unifiedSetting)
             let launchedBinary = unifiedPlan?.executableURL ?? binary
             let process = Process()
             process.executableURL = launchedBinary
@@ -370,15 +405,12 @@ actor LlamaServer {
                 process.environment = merged
                 lokalbotLog("lokalbot-inferd unified mode enabled port=\(port) model=\(url.lastPathComponent)")
             } else {
-                process.arguments = [
-                    "-m", url.path,
-                    "--host", "127.0.0.1", "--port", String(port),
-                    "-c", String(contextTokens),
-                    "-ngl", "99",
-                    "--jinja",
-                    "--no-webui",
-                    "--api-key", authenticationToken,
-                ] + launchExtraArgs
+                process.arguments = Self.serverArguments(
+                    modelURL: url,
+                    port: port,
+                    contextTokens: contextTokens,
+                    apiKeyFileURL: authenticationTokenURL,
+                    extraArgs: launchExtraArgs)
                 if !environment.isEmpty {
                     process.environment = ProcessInfo.processInfo.environment
                         .merging(environment) { _, added in added }
@@ -428,6 +460,7 @@ actor LlamaServer {
                         await startupFailure("llama-server exited during startup", output: output))
                 }
                 if await healthy() {
+                    removeAuthenticationTokenFile()
                     output.serverIsReady()
                     return
                 }
@@ -493,6 +526,7 @@ actor LlamaServer {
         loadedUnifiedMode = nil
         residencyGeneration = nil
         outputTail = nil
+        removeAuthenticationTokenFile()
         if let old {
             removePidMarker(ifMatching: old.processIdentifier)
             if old.isRunning {
@@ -540,6 +574,7 @@ actor LlamaServer {
         loadedUnifiedMode = nil
         residencyGeneration = nil
         ownershipLock = nil
+        removeAuthenticationTokenFile()
         removePidMarker(ifMatching: processIdentifier)
         if let generation {
             await ModelResidency.shared.unregister(
@@ -608,14 +643,12 @@ actor LlamaServer {
 
     private func writePidMarker(_ marker: LocalLlamaServerMarker) {
         do {
-            try FileManager.default.createDirectory(
-                at: pidMarkerURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(marker)
-            try data.write(to: pidMarkerURL, options: .atomic)
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: pidMarkerURL.path)
+            try Self.ensurePrivateRuntimeDirectory()
+            try PrivateFileWriter.writeAtomically(data, to: pidMarkerURL)
         } catch {
+            lokalbotLog(
+                "llama-server: failed to write pid marker port=\(port): \(error.localizedDescription)")
         }
     }
 
@@ -628,39 +661,76 @@ actor LlamaServer {
         LocalLlamaServerAuthentication.markerURL(port: port)
     }
 
-    private var authenticationTokenURL: URL {
-        AppDirectories.localServerSupport
-            .appendingPathComponent("llama-server-\(port).auth-token")
+    private nonisolated static func ensurePrivateRuntimeDirectory() throws {
+        try PrivateFileWriter.ensurePrivateRootDirectory(at: AppDirectories.localServerSupport)
     }
 
-    private func persistAuthenticationToken(_ token: String) {
-        do {
-            try FileManager.default.createDirectory(
-                at: authenticationTokenURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true)
-            try Data(token.utf8).write(to: authenticationTokenURL, options: .atomic)
-            try FileManager.default.setAttributes(
-                [.posixPermissions: 0o600], ofItemAtPath: authenticationTokenURL.path)
-        } catch {
-            lokalbotLog("llama-server: could not persist localhost authentication token")
+    nonisolated static func authenticationTokenFileName(port: Int, ownerPID: pid_t, launchID: UUID) -> String {
+        "llama-server-\(port)-\(ownerPID)-\(launchID.uuidString).auth-token"
+    }
+
+    nonisolated static func authenticationTokenFileOwner(fileName: String, port: Int) -> pid_t? {
+        let prefix = "llama-server-\(port)-"
+        let suffix = ".auth-token"
+        guard fileName.hasPrefix(prefix), fileName.hasSuffix(suffix) else { return nil }
+        let middle = fileName.dropFirst(prefix.count).dropLast(suffix.count)
+        guard let owner = middle.split(separator: "-", maxSplits: 1).first else { return nil }
+        return pid_t(owner)
+    }
+
+    private func removeStaleAuthenticationTokenFiles(in directory: URL) {
+        let legacyName = "llama-server-\(port).auth-token"
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        for name in names {
+            let stale: Bool
+            if name == legacyName {
+                stale = true
+            } else if let owner = Self.authenticationTokenFileOwner(fileName: name, port: port), owner != getpid() {
+                stale = kill(owner, 0) != 0 && errno == ESRCH
+            } else {
+                stale = false
+            }
+            if stale {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
         }
+    }
+
+    private func writeAuthenticationTokenFile(_ token: String) throws -> URL {
+        let directory = AppDirectories.localServerSupport
+        let url = directory.appendingPathComponent(
+            Self.authenticationTokenFileName(port: port, ownerPID: getpid(), launchID: UUID()))
+        do {
+            try Self.ensurePrivateRuntimeDirectory()
+            removeStaleAuthenticationTokenFiles(in: directory)
+            launchAuthenticationTokenURL = url
+            try PrivateFileWriter.writeAtomically(Data((token + "\n").utf8), to: url)
+            return url
+        } catch {
+            lokalbotLog(
+                "llama-server: failed to write localhost authentication token file port=\(port): \(error.localizedDescription)")
+            throw ServerError.failedToStart("could not write localhost authentication token file")
+        }
+    }
+
+    private func removeAuthenticationTokenFile() {
+        guard let url = launchAuthenticationTokenURL else { return }
+        launchAuthenticationTokenURL = nil
+        try? FileManager.default.removeItem(at: url)
     }
 
     private func healthy() async -> Bool {
+        guard let token = loadedAuthenticationToken else { return false }
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
-        if let token = loadedAuthenticationToken ?? readPidMarker()?.authenticationToken {
-            LocalLlamaServerAuthentication.apply(to: &request, token: token)
-        }
+        LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 2
         guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
     private func healthyServing(modelAt url: URL) async -> Bool {
+        guard let token = loadedAuthenticationToken else { return false }
         var request = URLRequest(url: baseURL.appendingPathComponent("models"))
-        guard let token = loadedAuthenticationToken ?? readPidMarker()?.authenticationToken else {
-            return false
-        }
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 2
         guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -669,19 +739,7 @@ actor LlamaServer {
     }
 
     private func healthyServingExpectedConfiguration(modelAt url: URL, projectorAt projectorURL: URL?) async -> Bool {
-        let expectedUnified = (try? installedBinary()).flatMap {
-            UnifiedInferMode.launchPlan(
-                role: role,
-                llamaServerBinary: $0,
-                modelURL: url,
-                modelID: MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
-                projectorURL: projectorURL,
-                port: port,
-                contextTokens: contextTokens,
-                authenticationToken: authenticationToken(),
-                physicalMemoryBytes: physicalMemoryBytes)
-        } != nil
-        guard loadedUnifiedMode == expectedUnified,
+        guard loadedUnifiedMode != nil,
               await healthyServing(modelAt: url),
               let marker = readPidMarker(),
               marker.ownerID == ownerID,
@@ -690,7 +748,7 @@ actor LlamaServer {
               marker.contextTokens == Optional(contextTokens),
               marker.extraArgs == Optional(effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)),
               kill(marker.pid, 0) == 0,
-              Self.processPath(for: marker.pid) == marker.binaryPath
+              processPathResolver(marker.pid) == marker.binaryPath
         else { return false }
         return true
     }
@@ -775,20 +833,60 @@ actor LlamaServer {
               parentProcessIdentifier(of: pid) == 1,
               let executable = processPath(for: pid),
               let folder = OrphanedLlamaServerPolicy.runtimeFolder(forExecutable: executable, under: root),
-              let startTime = SystemResourceSampler.processUsage(for: pid)?.startTime,
-              let markers = recordedMarkers(in: folder)
+              let startTime = SystemResourceSampler.processUsage(for: pid)?.startTime
         else { return nil }
-        let hasLiveOwner = markers.contains { marker in
-            guard marker.pid == pid else { return false }
-            let ownerPID = marker.ownerPID ?? 0
-            return OrphanedLlamaServerPolicy.markerShowsLiveOwner(
-                marker,
-                helperStartTime: startTime,
-                ownerExists: ownerPID > 0 && (kill(ownerPID, 0) == 0 || errno == EPERM),
-                liveOwnerStartTime: ownerPID > 0
-                    ? SystemResourceSampler.processUsage(for: ownerPID)?.startTime : nil)
+        let foldersToCheck: [URL]
+        if OrphanedLlamaServerPolicy.isBundledInferd(executable: executable) {
+            guard let candidates = lokalBotRuntimeFolders(under: root) else { return nil }
+            foldersToCheck = candidates
+        } else {
+            guard FileManager.default.fileExists(atPath: folder.path) else { return nil }
+            foldersToCheck = [folder]
         }
-        return hasLiveOwner ? nil : (folder, startTime)
+        var markers: [LocalLlamaServerMarker] = []
+        for candidate in foldersToCheck {
+            guard let found = recordedMarkers(in: candidate) else { return nil }
+            markers.append(contentsOf: found)
+        }
+        let matchingMarkers = markers.filter { $0.pid == pid }
+        if !matchingMarkers.isEmpty {
+            let hasLiveOwner = matchingMarkers.contains { marker in
+                let ownerPID = marker.ownerPID ?? 0
+                return OrphanedLlamaServerPolicy.markerShowsLiveOwner(
+                    marker,
+                    helperStartTime: startTime,
+                    ownerExists: ownerPID > 0 && (kill(ownerPID, 0) == 0 || errno == EPERM),
+                    liveOwnerStartTime: ownerPID > 0
+                        ? SystemResourceSampler.processUsage(for: ownerPID)?.startTime : nil)
+            }
+            return hasLiveOwner ? nil : (folder, startTime)
+        }
+        let hasLiveDaemonOwner = foldersToCheck.contains { candidate in
+            recordedUnifiedDaemonMarkers(in: candidate).contains { marker in
+                guard pid_t(marker.pid) == pid else { return false }
+                let ownerPID = pid_t(marker.ownerPid)
+                guard ownerPID > 0 else { return false }
+                return kill(ownerPID, 0) == 0 || errno == EPERM
+            }
+        }
+        return hasLiveDaemonOwner ? nil : (folder, startTime)
+    }
+
+    private nonisolated static func lokalBotRuntimeFolders(under root: URL) -> [URL]? {
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [.isDirectoryKey]) else { return nil }
+        return items.filter { item in
+            let isDir = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            return isDir && OrphanedLlamaServerPolicy.isLokalBotRuntimeFolderName(item.lastPathComponent)
+        }
+    }
+
+    private nonisolated static func recordedUnifiedDaemonMarkers(in folder: URL) -> [UnifiedDaemonMarker] {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: nil) else { return [] }
+        return files
+            .filter { $0.lastPathComponent.hasPrefix("lokalbot-inferd-") && $0.lastPathComponent.hasSuffix(".pid.json") }
+            .compactMap { try? UnifiedDaemonMarker.load(from: $0) }
     }
 
     nonisolated static func parentProcessIdentifier(of pid: pid_t) -> pid_t? {
@@ -849,6 +947,9 @@ actor LlamaServer {
     }
 
     private func installedBinary() throws -> URL {
+        if let binaryProvider {
+            return try binaryProvider()
+        }
         guard let bundled = Bundle.main.resourceURL?
             .appendingPathComponent("llama-cpp", isDirectory: true),
               FileManager.default.fileExists(atPath: bundled.appendingPathComponent("llama-server").path)
@@ -880,15 +981,68 @@ enum LocalRuntimeOwnershipPolicy {
 enum OrphanedLlamaServerPolicy {
     static func runtimeFolder(forExecutable path: String, under applicationSupport: URL) -> URL? {
         let root = applicationSupport.standardizedFileURL.path
-        let executable = URL(fileURLWithPath: path).standardizedFileURL.path
-        guard executable.hasPrefix(root + "/") else { return nil }
-        let components = executable.dropFirst(root.count + 1).split(separator: "/").map(String.init)
-        guard components.count >= 3,
-              components[0] == AppIdentifiers.appBundleID
-                || components[0].hasPrefix(AppIdentifiers.appBundleID + "."),
-              components[1] == "llama-cpp",
-              components.last == "llama-server" else { return nil }
-        return applicationSupport.appendingPathComponent(components[0], isDirectory: true)
+        let executableURL = URL(fileURLWithPath: path).standardizedFileURL
+        let executable = executableURL.path
+        if executable.hasPrefix(root + "/") {
+            let components = executable.dropFirst(root.count + 1).split(separator: "/").map(String.init)
+            if components.count >= 3,
+               isLokalBotRuntimeFolderName(components[0]),
+               isSupportedRuntimeSubpath(components) {
+                return applicationSupport.appendingPathComponent(components[0], isDirectory: true)
+            }
+        }
+        if let bundleFolder = bundledInferdRuntimeFolderName(forExecutable: executableURL) {
+            return applicationSupport.appendingPathComponent(bundleFolder, isDirectory: true)
+        }
+        return nil
+    }
+
+    static func isBundledInferd(executable path: String) -> Bool {
+        bundledInferdRuntimeFolderName(
+            forExecutable: URL(fileURLWithPath: path).standardizedFileURL) != nil
+    }
+
+    static func isLokalBotRuntimeFolderName(_ name: String) -> Bool {
+        name == AppIdentifiers.appBundleID
+            || name.hasPrefix(AppIdentifiers.appBundleID + ".")
+    }
+
+    private static func isSupportedRuntimeSubpath(_ components: [String]) -> Bool {
+        guard let binary = components.last else { return false }
+        if components[1] == "llama-cpp" && binary == "llama-server" {
+            return true
+        }
+        if (components[1] == "lokalbot-inferd" || components[1] == "llama-cpp")
+            && binary == "lokalbot-inferd" {
+            return true
+        }
+        return false
+    }
+
+    private static func bundledInferdRuntimeFolderName(forExecutable executableURL: URL) -> String? {
+        guard executableURL.lastPathComponent == "lokalbot-inferd" else { return nil }
+        let helpersDir = executableURL.deletingLastPathComponent()
+        guard helpersDir.lastPathComponent == "Helpers" else { return nil }
+        let contentsDir = helpersDir.deletingLastPathComponent()
+        guard contentsDir.lastPathComponent == "Contents" else { return nil }
+        let appBundleURL = contentsDir.deletingLastPathComponent()
+        guard appBundleURL.pathExtension == "app" else { return nil }
+        let infoPlist = contentsDir.appendingPathComponent("Info.plist")
+        if FileManager.default.fileExists(atPath: infoPlist.path) {
+            guard let bundleID = Bundle(url: appBundleURL)?.bundleIdentifier,
+                  isLokalBotRuntimeFolderName(bundleID) else { return nil }
+            return bundleID
+        }
+        switch appBundleURL.lastPathComponent {
+        case "LokalBot.app":
+            return AppIdentifiers.appBundleID
+        case "LokalBot Dev.app":
+            return AppIdentifiers.appBundleID + ".dev"
+        case "LokalBot UI Test Host.app":
+            return AppIdentifiers.appBundleID + ".uitesthost"
+        default:
+            return nil
+        }
     }
 
     static func markerShowsLiveOwner(_ marker: LocalLlamaServerMarker, helperStartTime: UInt64,
