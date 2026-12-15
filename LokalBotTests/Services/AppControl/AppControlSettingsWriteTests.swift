@@ -52,6 +52,25 @@ final class AppControlSettingsWriteTests: XCTestCase {
         XCTAssertEqual(app.settings.screenContextCaptureMode, .activityOnly)
     }
 
+    func testExternalRequestsCannotRestoreConversationalShadowWithoutApproval() async {
+        app.settings.shadowLocalEnabled = true
+        let disable = await set(["shadowLocalEnabled": false])
+        XCTAssertEqual(disable.error?.code, "needs_approval")
+        XCTAssertTrue(app.settings.shadowLocalEnabled)
+
+        app.settings.shadowLocalEnabled = true
+        let reset = await set(reset: ["shadowLocalEnabled"])
+        XCTAssertEqual(reset.error?.code, "needs_approval")
+        XCTAssertTrue(app.settings.shadowLocalEnabled)
+
+        app.settings.shadowControlEnabled = true
+        app.settings.shadowMeetingsEnabled = true
+        let narrow = await set(["shadowControlEnabled": false, "shadowMeetingsEnabled": false])
+        XCTAssertNil(narrow.error)
+        XCTAssertFalse(app.settings.shadowControlEnabled)
+        XCTAssertFalse(app.settings.shadowMeetingsEnabled)
+    }
+
     func testNarrowingAppliesWithTheSameCouplingsAsSettings() async {
         var settings = app.settings
         settings.trackingEnabled = true

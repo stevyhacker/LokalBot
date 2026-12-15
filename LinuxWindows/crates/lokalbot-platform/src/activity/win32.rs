@@ -335,7 +335,7 @@ fn is_shell_or_host_wrapper(pid: u32) -> bool {
     is_shell_or_host_wrapper_name(&file_name(&image))
 }
 
-fn process_creation_time(pid: u32) -> Option<u64> {
+pub(crate) fn process_creation_time(pid: u32) -> Option<u64> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut creation = FILETIME::default();

@@ -648,6 +648,7 @@ struct OpenAICompatibleEngine: TextEngine {
     var displayNameOverride: String?
     var visionSupported: Bool?
     var localServer: LlamaServer?
+    var onDeviceOnly = false
 
     var displayName: String { displayNameOverride ?? "OpenAI-compatible — \(model)" }
     var checkpointIdentity: String { "\(displayName)|\(baseURL.scheme ?? "")|\(baseURL.host ?? "")|\(baseURL.port ?? 0)|\(baseURL.path)|\(chatDialect)" }
@@ -690,7 +691,7 @@ struct OpenAICompatibleEngine: TextEngine {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: ["content": text, "add_special": false])
-        let (data, response) = try await sendInferenceRequest(request, base: baseURL)
+        let (data, response) = try await sendInferenceRequest(request, base: baseURL, onDevice: onDeviceOnly)
         guard let status = (response as? HTTPURLResponse)?.statusCode, (200...299).contains(status),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tokens = object["tokens"] as? [Int] else {
@@ -832,7 +833,8 @@ struct OpenAICompatibleEngine: TextEngine {
         var body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
         body["stream"] = true
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (bytes, response) = try await llmSession.bytes(for: request)
+        let session = onDeviceOnly ? try InferenceURLSession.local(for: request, base: baseURL) : llmSession
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             var errorBody = Data()
             for try await byte in bytes {
@@ -931,7 +933,8 @@ struct OpenAICompatibleEngine: TextEngine {
         let started = ProcessInfo.processInfo.systemUptime
         var metric = GenerationCallTelemetry(stage: MeetingGenerationBudget.stage, outcome: "failed", wallSeconds: 0)
         do {
-            let (data, response) = try await sendInferenceRequest(request, base: baseURL)
+            let (data, response) = try await sendInferenceRequest(
+                request, base: baseURL, onDevice: onDeviceOnly)
             let httpResponse = response as? HTTPURLResponse
             guard let status = httpResponse?.statusCode, (200...299).contains(status) else {
                 let error = TextEngineError.fromHTTPResponse(httpResponse, data: data)
@@ -1382,9 +1385,12 @@ struct OpenAICompatibleEngine: TextEngine {
     }
 }
 
-func sendInferenceRequest(_ request: URLRequest, base: URL) async throws -> (Data, URLResponse) {
+func sendInferenceRequest(
+    _ request: URLRequest, base: URL, onDevice: Bool = false
+) async throws -> (Data, URLResponse) {
+    let session = onDevice ? try InferenceURLSession.local(for: request, base: base) : llmSession
     do {
-        return try await llmSession.data(for: request)
+        return try await session.data(for: request)
     } catch is CancellationError {
         throw CancellationError()
     } catch let error as URLError where error.code == .cancelled {

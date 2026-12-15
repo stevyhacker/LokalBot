@@ -504,7 +504,7 @@ final class ScreenAccessibilityReader: @unchecked Sendable {
         kAXTitleAttribute as String, kAXDescriptionAttribute as String,
     ]
 
-    private static func secureFieldStatus(_ element: AXUIElement) -> Bool? {
+    static func secureFieldStatus(_ element: AXUIElement) -> Bool? {
         secureFieldStatus(NodeAttributes(element, names: secureFieldAttributes))
     }
 

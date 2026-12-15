@@ -166,6 +166,27 @@ pub const ENTRIES: &[Entry] = &[
         value: |s| s.quick_recall_shortcut.clone(),
     },
     Entry {
+        id: "settings.shadowLocalEnabled",
+        title: "Use Local Shadow",
+        category: Ask,
+        aliases: "shadow local guide control command document keyboard",
+        value: |s| on_off(s.shadow_local_enabled),
+    },
+    Entry {
+        id: "settings.shadowControlEnabled",
+        title: "Allow document changes",
+        category: Ask,
+        aliases: "shadow local guide control command document keyboard",
+        value: |s| on_off(s.shadow_control_enabled),
+    },
+    Entry {
+        id: "settings.shadowMeetingsEnabled",
+        title: "Allow meeting drafts",
+        category: Ask,
+        aliases: "shadow local guide control command document keyboard",
+        value: |s| on_off(s.shadow_meetings_enabled),
+    },
+    Entry {
         id: "settings.selectionActionsEnabled",
         title: "Enable the selection actions shortcut",
         category: Ask,

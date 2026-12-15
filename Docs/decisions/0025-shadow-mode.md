@@ -5,7 +5,7 @@
 
 ## Context
 
-Shadow Mode is a cursor-aware, voice-driven desktop assistant triggered by a dedicated global shortcut (`⌃⇧ S` by default). It captures cursor position, Accessibility metadata, and optional screen images on demand, runs a bounded read-only Think loop (with optional multimodal image input and pull-only LokalBot memory tools), speaks concise replies with Kokoro 82M, highlights referenced UI elements on screen, and can prepare an Agent Mode handoff without ever executing GUI clicks or shell commands automatically.
+The original conversational Shadow Mode on macOS is a cursor-aware, voice-driven desktop assistant triggered by a dedicated global shortcut (`⌃⇧ S` by default). It captures cursor position, Accessibility metadata, and optional screen images on demand, runs a bounded read-only Think loop (with optional multimodal image input and pull-only LokalBot memory tools), speaks concise replies with Kokoro 82M, highlights referenced UI elements on screen, and can prepare an Agent Mode handoff without ever executing GUI clicks or shell commands automatically.
 
 ![LokalBot Shadow Mode interactive walkthrough](assets/0025-shadow-mode-demo.gif)
 
@@ -64,3 +64,44 @@ Where: `LokalBot/Services/Shadow/ShadowSession.swift` (`resolveHighlights`), `Lo
 Pressing the Shadow Mode shortcut while an answered card is open interrupts speech, captures a fresh screen and cursor state, and carries up to four prior text turns (`ShadowTurn`) in memory so follow-up questions continue naturally without retaining prior screenshots. Dismissing the card or pressing `Esc` wipes the conversation thread. Spoken replies are chunked sentence by sentence with `NLTokenizer` (`ShadowSpeechChunker`) and pipelined with one-sentence Kokoro lookahead so sentence 1 starts playing while sentence 2 synthesizes, with every temporary WAV deleted on completion or interruption.
 
 Where: `LokalBot/Services/Shadow/ShadowCoordinator.swift` (`ShadowSpeechChunker`, `startFromShortcut`, `speak`), `LokalBot/Services/Shadow/ShadowSession.swift` (`userPrompt`), `LokalBot/Views/Shadow/ShadowOverlayView.swift`.
+
+## Local Shadow
+
+Decision added 15 December 2026.
+
+On macOS, **Use Local Shadow** selects a separate path for the existing Shadow shortcut. The conversational path described above keeps its original consent and provider settings. An external settings request needs approval to change the Mac shortcut mode in either direction. Clearing the local choice restores conversational capture and may restore a previously approved remote provider. Disabling document changes or meeting drafts still reduces access directly. On Windows and Linux the new document shortcut opens only Local Shadow. All new grants default to off, including on upgrade. The phone and tablet apps have no role in the approval flow.
+
+The [Skydive overview](https://openai.com/index/meet-skydive/) motivated switching between guidance, control and edits during review. Three useful ideas from [Freefall](https://github.com/walidboulanouar/freefall/tree/9bd78f8bbf79be04bea87b3d779798fecff16ac5) carry over here. Bind a live native control, verify effects in the receiving application, and replay the same examples across languages. The implementation uses LokalBot’s own model runtimes, direct desktop APIs and permissions. Local Shadow has no continuous desktop video stream, browser driver or separate Python service.
+
+### Scope and commands
+
+Open **Settings → Ask**. Enable **Use Local Shadow** and, on Mac, **Enable Shadow Mode shortcut**. On Mac, allow Accessibility for document access and Input Monitoring for the shortcut. The menu bar and the shortcuts overview show **Local Shadow** when it is selected. Local Shadow itself requires no Screen Recording permission. Focus a supported document. Tap **⌃⇧ S** on Mac or **Ctrl+Alt+J** on Windows or X11 to type and press Return. Hold for at least 300 ms and wait for **Listening** to speak. Release to submit. The first version recognizes a small English command grammar and uses English control names. Multiple instructions, unknown controls and questions asking whether to act have no executable interpretation.
+
+| Instruction | Required grant | Effect |
+| --- | --- | --- |
+| “Show Bold”, “Where is Italic?” | Local Shadow | Identify the corresponding control. Guide also interprets direct formatting and zoom commands as requests to locate a control. |
+| “Click Bold”, “Turn on Underline”, “Turn off Italic” | Allow document changes | Toggle one native control or request an explicit state. An already satisfied request has no write. |
+| “Zoom in”, “Zoom out” | Allow document changes | Change document zoom by one native step and check the direction. |
+| “Insert hello” | Allow document changes | Open an editable preview for the current caret. Text after the verb stays literal, even when it looks like a command. |
+| “Draft from meeting Northwind”, “Use yesterday’s Northwind decision to draft two lines here” | Both document changes and meeting drafts | Show a local draft with the meeting title and date. The destination is still unchanged. |
+| “Keep only the first sentence” | Open meeting preview | Type an edit or hold the shortcut again to speak. The revised draft returns to review. Only **Insert** can commit the displayed text. |
+
+### Evidence for one native action
+
+Binding starts on shortcut press, before the prompt can take focus. A reference belongs to one process, window, accessible field and turn. Each adapter checks the foreground window again, the text and selection where applicable, the identity and state of the requested control, and the right to act. An insert needs a collapsed caret. The field or paragraph is bounded at 16,384 native text units. Command and draft text are each limited to 4,096 UTF-8 bytes.
+
+- **Mac** uses the system copies of TextEdit and Preview. TextEdit exposes an editable text area and may expose formatting in its toolbar or Format → Font menu. Preview zoom requires an actionable button and a scroll thumb whose change in height can be checked. A control can still be located when a reliable before-state is unavailable.
+- **Linux** binds an X11 client to a local process with XRes and checks the active AT-SPI frame. Writer exposes formatting toggles and a focused paragraph. Mousepad and gedit can expose editable multiline text. Evince uses the verified window’s GTK action endpoint and its displayed zoom percentage. For Writer guidance, the embedded accessibility pane sometimes omits a GTK menu strip. The offset comes from the enclosing panel in the downward tree, because the reported parent can jump past that panel. This correction positions a marker only. Wayland registration is disabled until target identity and takeover can be checked there.
+- **Windows** checks the foreground HWND, executable, process creation time, document and original UI Automation references. Word and Writer must expose a supported toolbar or formatting group and toggle pattern. A status-bar range control can support zoom. Notepad insertion requires a supported native Edit or RichEdit control and a matching text range.
+
+The final gate consumes one authorization immediately before the platform call. Escape, cancellation, input takeover, a locked session, lost focus or a changed target can prevent pending changes. A turn expires after 90 seconds. Once an OS call has been submitted it cannot be recalled. A failed readback is reported as uncertain. No coordinate clicks, clipboard paste, blind retries, shell operations, send or save commands are available.
+
+### On-device work and retrieval
+
+Typed control, zoom and literal insertion need no model. A hold starts an in-memory microphone buffer capped at 15 seconds and overlaps speech model preparation with recording. Only the final utterance can request a change. Speech uses installed Qwen3-ASR weights. A draft uses an installed built-in writing model with reasoning disabled and an output cap of 160 tokens. Both use the app-managed loopback runtime. Missing assets stop that path. The session never invokes the conversational screenshot, remote inference, subscription, download, Ask history or Agent Mode paths.
+
+Meeting access follows a parsed meeting request and a fresh target check. Match a unique, completed, non-sample meeting in the loaded library by consecutive whole title words, ignoring case and whitespace. “Yesterday” uses the start date in the local calendar. Exclude merged sources. Reading the already loaded list avoids triggering merge repair or scanning every meeting folder for a draft. Recheck the selected record on disk before opening its notes. Both metadata and notes must be regular files under the meeting directory, each at most 1 MiB. Use up to 4,000 characters of notes. The destination text stays out of the model prompt.
+
+Revisions use the current preview and the requested edit. Up to 16 capitalized words from a meeting preview can bias local speech recognition during a revision. Simple removal of one of two unambiguous sentences can run without another generation. The citation keeps the original meeting ID and display label through every revision. **Open meeting** cancels the turn and opens the **Notes** tab of the cited meeting in LokalBot. Generated text always returns to the editor as data. Nothing grants a model an executable action.
+
+The [shared command corpus](../../Benchmarks/ShadowControl/commands.json) exercises equivalent Swift and Rust parsing. The [benchmark report](../../Benchmarks/ShadowControl/REPORT.md) separates the app’s state change, the text becoming visible, and time spent speaking or reviewing.

@@ -34,6 +34,7 @@ mod screen;
 pub mod screen_vectors;
 pub mod secrets;
 mod selection;
+pub mod shadow;
 mod speak;
 mod speech;
 mod upcoming;

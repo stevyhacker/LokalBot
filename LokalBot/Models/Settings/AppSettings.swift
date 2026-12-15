@@ -301,6 +301,9 @@ struct AppSettings: Codable, Equatable {
     var windowHandoffEnabled: Bool = false
     var windowHandoffShortcut: DictationShortcut = .windowHandoffDefault
     var shadowEnabled: Bool = false
+    var shadowLocalEnabled: Bool = false
+    var shadowControlEnabled: Bool = false
+    var shadowMeetingsEnabled: Bool = false
     var shadowShortcut: DictationShortcut = .shadowDefault
     var shadowTriggerMode: DictationTriggerMode = .pushToTalk
     var shadowSpeakReplies: Bool = true
@@ -794,6 +797,9 @@ struct AppSettings: Codable, Equatable {
         case windowHandoffEnabled
         case windowHandoffShortcut
         case shadowEnabled
+        case shadowLocalEnabled
+        case shadowControlEnabled
+        case shadowMeetingsEnabled
         case shadowShortcut
         case shadowTriggerMode
         case shadowSpeakReplies
@@ -1046,6 +1052,9 @@ struct AppSettings: Codable, Equatable {
         try c.encode(windowHandoffEnabled, forKey: .windowHandoffEnabled)
         try c.encode(windowHandoffShortcut, forKey: .windowHandoffShortcut)
         try c.encode(shadowEnabled, forKey: .shadowEnabled)
+        try c.encode(shadowLocalEnabled, forKey: .shadowLocalEnabled)
+        try c.encode(shadowControlEnabled, forKey: .shadowControlEnabled)
+        try c.encode(shadowMeetingsEnabled, forKey: .shadowMeetingsEnabled)
         try c.encode(shadowShortcut, forKey: .shadowShortcut)
         try c.encode(shadowTriggerMode, forKey: .shadowTriggerMode)
         try c.encode(shadowSpeakReplies, forKey: .shadowSpeakReplies)
@@ -1286,6 +1295,9 @@ struct AppSettings: Codable, Equatable {
         windowHandoffShortcut = storedWindowHandoffShortcut.quickRecallProblem == nil
             ? storedWindowHandoffShortcut : defaults.windowHandoffShortcut
         shadowEnabled = decode(.shadowEnabled, defaults.shadowEnabled)
+        shadowLocalEnabled = decode(.shadowLocalEnabled, defaults.shadowLocalEnabled)
+        shadowControlEnabled = decode(.shadowControlEnabled, defaults.shadowControlEnabled)
+        shadowMeetingsEnabled = decode(.shadowMeetingsEnabled, defaults.shadowMeetingsEnabled)
         let storedShadowShortcut = decode(.shadowShortcut, defaults.shadowShortcut)
         shadowShortcut = storedShadowShortcut.problem == nil
             ? storedShadowShortcut : defaults.shadowShortcut

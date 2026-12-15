@@ -2067,6 +2067,23 @@ impl ServerInner {
         projector_path: Option<&Path>,
         held_open: bool,
     ) -> Result<Lease> {
+        self.lease_with_runtime(
+            model_id,
+            model_path,
+            projector_path,
+            held_open,
+            self.role.downloads_runtime(),
+        )
+    }
+
+    fn lease_with_runtime(
+        self: &Arc<Self>,
+        model_id: &str,
+        model_path: &Path,
+        projector_path: Option<&Path>,
+        held_open: bool,
+        allow_download: bool,
+    ) -> Result<Lease> {
         enum Next {
             Lease,
             Forget,
@@ -2140,7 +2157,7 @@ impl ServerInner {
                     if let Phase::Running(running) = previous {
                         self.stop_running(*running);
                     }
-                    let started = self.start(model_id, model_path, projector_path);
+                    let started = self.start(model_id, model_path, projector_path, allow_download);
                     state = self.state.lock();
                     let result = match started {
                         Ok(running) => {
@@ -2178,10 +2195,11 @@ impl ServerInner {
         model_id: &str,
         model_path: &Path,
         projector_path: Option<&Path>,
+        allow_download: bool,
     ) -> Result<Running> {
         let installer = &self.installer;
         let never = AtomicBool::new(false);
-        let allow_download = self.role.downloads_runtime() && installer.preference() != "cuda";
+        let allow_download = allow_download && installer.preference() != "cuda";
         let (backend, record, binary) =
             installer.resolve(allow_download, &never, &mut |_, _| {})?;
         match self.launch(
@@ -3187,6 +3205,39 @@ impl RuntimeManager {
 
     pub fn autocomplete_server(&self, model: &ModelEntry) -> Result<Lease> {
         self.lease(Role::Autocomplete, model)
+    }
+
+    pub fn installed_asr_server(
+        &self,
+        model_id: &str,
+        model_path: &Path,
+        projector_path: &Path,
+    ) -> Result<Lease> {
+        if !catalog::looks_like_gguf(model_path) || !catalog::looks_like_gguf(projector_path) {
+            return Err(AiError::ModelMissing(model_id.into()).into());
+        }
+        self.start_reaper();
+        self.server(Role::QwenAsr).inner.lease_with_runtime(
+            model_id,
+            model_path,
+            Some(projector_path),
+            false,
+            false,
+        )
+    }
+
+    pub fn installed_main_server(&self, model: &ModelEntry) -> Result<Lease> {
+        if !catalog::verify_downloaded(self.paths(), model)? {
+            return Err(AiError::ModelMissing(model.display_name.into()).into());
+        }
+        self.start_reaper();
+        self.server(Role::Main).inner.lease_with_runtime(
+            model.id,
+            &catalog::model_path(self.paths(), model),
+            None,
+            false,
+            false,
+        )
     }
 
     pub fn qwen_asr_server(
@@ -4236,6 +4287,29 @@ mod tests {
     }
 
     #[test]
+    fn shadow_requires_an_installed_runtime_for_speech_and_drafts() {
+        for backend in ["cpu", "cuda", "vulkan", "auto"] {
+            let dir = tempfile::tempdir().unwrap();
+            let settings = Settings {
+                llama_backend: backend.into(),
+                ..Settings::default()
+            };
+            let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+            for role in [Role::Main, Role::QwenAsr] {
+                let result = manager.server(role).inner.lease_with_runtime(
+                    "test",
+                    Path::new("missing.gguf"),
+                    None,
+                    false,
+                    false,
+                );
+                assert!(result.is_err());
+                assert!(!manager.shared.installer.root().exists());
+            }
+        }
+    }
+
+    #[test]
     fn all_cuda_roles_require_explicit_setup_without_hidden_downloads() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Settings {
@@ -4247,7 +4321,12 @@ mod tests {
             let error = manager
                 .server(role)
                 .inner
-                .start("test", Path::new("missing.gguf"), None)
+                .start(
+                    "test",
+                    Path::new("missing.gguf"),
+                    None,
+                    role.downloads_runtime(),
+                )
                 .err()
                 .unwrap();
             assert!(

@@ -86,6 +86,10 @@ final class ShadowCoordinator: ObservableObject {
         var deliverHandoff: @MainActor (WindowHandoffPackage, WindowHandoffTarget) -> String?
         var openMeeting: @MainActor (UUID) -> Void
         var onError: @MainActor (String) -> Void
+        var localAllowed: @MainActor () -> Bool = { true }
+        var localOpenNotes: @MainActor (UUID) -> Void = { _ in }
+        var localDraft: ShadowLocalSession.Draft = { _, _ in throw ShadowControlError.restricted }
+        var localRevision: ShadowLocalSession.Revision = { _, _, _ in throw ShadowControlError.restricted }
     }
 
     @Published private(set) var phase: ShadowPhase = .idle
@@ -101,6 +105,10 @@ final class ShadowCoordinator: ObservableObject {
     var hasConversationHistory: Bool { !conversationTurns.isEmpty }
     var shortcutDisplayLabel: String { dependencies.settings().shadowShortcut.displayLabel }
     var audioLevelMeter: AudioLevelMeter { recorder.levelMeter }
+
+    private var local: ShadowLocalSession?
+    var isBusy: Bool { phase.isBusy || local?.active == true }
+    var blocksDictation: Bool { phase.isListening || local?.active == true }
 
     private let storageRoot: URL
     private let settingsStore: SettingsStore
@@ -136,7 +144,10 @@ final class ShadowCoordinator: ObservableObject {
             makeInput: makeInput,
             flapPolicy: .dictation)
 
-        inputMonitor.triggerModeProvider = { [settingsStore] in settingsStore.current.shadowTriggerMode }
+        inputMonitor.triggerModeProvider = { [settingsStore] in
+            let settings = settingsStore.current
+            return settings.shadowLocalEnabled ? .pushToTalk : settings.shadowTriggerMode
+        }
         inputMonitor.shortcutProvider = { [settingsStore] in settingsStore.current.shadowShortcut }
         inputMonitor.onStart = { [weak self] in self?.startFromShortcut() }
         inputMonitor.onStop = { [weak self] in self?.finishRecording() }
@@ -144,11 +155,11 @@ final class ShadowCoordinator: ObservableObject {
         inputMonitor.onCancel = { [weak self] in self?.cancel() }
         inputMonitor.onEscape = { [weak self] in self?.dismiss() }
         inputMonitor.isDictationActive = { [weak self] in
-            self?.phase.isListening ?? false
+            self?.phase.isListening == true || self?.local?.listening == true
         }
         inputMonitor.isEscapeActive = { [weak self] in
             guard let self else { return false }
-            return self.phase.isVisible || self.isSpeaking
+            return self.phase.isVisible || self.isSpeaking || self.local?.visible == true
         }
     }
 
@@ -159,6 +170,8 @@ final class ShadowCoordinator: ObservableObject {
 
     func applySettings() {
         let settings = dependencies.settings()
+        local?.cancel()
+        if settings.shadowLocalEnabled && (phase.isVisible || isSpeaking) { cancel() }
         if !settings.shadowEnabled {
             inputMonitor.stop()
             isShortcutMonitoringActive = false
@@ -179,6 +192,7 @@ final class ShadowCoordinator: ObservableObject {
     }
 
     func setShortcutRecording(_ recording: Bool) {
+        if recording { local?.cancel() }
         shortcutSuspended = recording
         inputMonitor.isSuspended = recording
         if !recording { applySettings() }
@@ -208,7 +222,16 @@ final class ShadowCoordinator: ObservableObject {
         overlayController?.sync()
     }
 
+    func cancelLocal() {
+        local?.cancel()
+    }
+
     func toggle() {
+        if dependencies.settings().shadowLocalEnabled {
+            startFromShortcut()
+            local?.release()
+            return
+        }
         if phase.isListening {
             finishRecording()
         } else if phase.isBusy {
@@ -219,6 +242,23 @@ final class ShadowCoordinator: ObservableObject {
     }
 
     func startFromShortcut() {
+        let settings = dependencies.settings()
+        if settings.shadowLocalEnabled {
+            guard !shortcutSuspended, settings.shadowEnabled else { return }
+            if local == nil {
+                let canStart = dependencies.canStart
+                let allowed = dependencies.localAllowed
+                let input = dependencies.makeMicInput ?? { [settingsStore] in
+                    try MicRecorder.dictationInputFactory(settingsStore.current.dictationMicrophoneID)
+                }
+                local = ShadowLocalSession(
+                    requestMic: dependencies.requestMicPermission, makeInput: input, makeDraft: dependencies.localDraft,
+                    revise: dependencies.localRevision, openMeeting: dependencies.localOpenNotes,
+                    allowed: { canStart() && allowed() })
+            }
+            local?.press(settings: settings)
+            return
+        }
         guard dependencies.canStart() else {
             let message = "Shadow Mode is paused while another recording or dictation is active."
             dependencies.onError(message)
@@ -315,6 +355,10 @@ final class ShadowCoordinator: ObservableObject {
     }
 
     func finishRecording() {
+        if dependencies.settings().shadowLocalEnabled {
+            local?.release()
+            return
+        }
         guard phase.isListening else { return }
         let session = generation
         let config = dependencies.settings()
@@ -513,6 +557,7 @@ final class ShadowCoordinator: ObservableObject {
     }
 
     func cancel() {
+        local?.cancel()
         generation += 1
         stopSpeech()
         stopListeningMonitor()

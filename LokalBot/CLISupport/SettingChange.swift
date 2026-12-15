@@ -103,7 +103,7 @@ extension SettingSpec {
         switch key {
         case "requireCalendarForBrowser", "liveRadarPanelHiddenFromCapture":
             return new == .bool(false)
-        case "retentionDays", "keepOCRTextForever":
+        case "retentionDays", "keepOCRTextForever", "shadowLocalEnabled":
             return true
         case "autoRecordMode":
             return choiceRank(new) < choiceRank(old)

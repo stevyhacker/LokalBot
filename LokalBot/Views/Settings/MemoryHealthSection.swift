@@ -94,7 +94,8 @@ struct MemoryHealthSection: View {
         if app.settings.cotypingEnabled || app.settings.dictationEnabled || app.settings.shadowEnabled {
             needed.insert(.inputMonitoring)
         }
-        if app.settings.effectiveScreenContextCaptureMode.capturesPixels || app.settings.shadowEnabled {
+        if app.settings.effectiveScreenContextCaptureMode.capturesPixels
+            || (app.settings.shadowEnabled && !app.settings.shadowLocalEnabled) {
             needed.insert(.screenRecording)
         }
         return AppPermission.allCases.filter {

@@ -201,6 +201,19 @@ Turn on selection actions in **Settings → Ask** (**Settings → General** on W
 
 </details>
 
+**Guide or edit a document with Local Shadow.** In **Settings → Ask**, turn on **Use Local Shadow**. On Mac, enable the Shadow Mode shortcut, allow Accessibility and Input Monitoring, and check that the menu says **Local Shadow**. Focus a supported document and tap **⌃⇧ S** on Mac or **Ctrl+Alt+J** on Windows or Linux (X11). Type “Show Bold” and press Return. To speak instead, hold the shortcut until **Listening** appears, then release after speaking.
+
+<details>
+<summary>Document changes, meeting drafts and supported apps</summary>
+
+Guide is read-only. Turn on **Allow document changes** to use English commands such as “Turn on Bold” and “Zoom in”. To add text, put the caret in an editable field, try “Insert hello”, check the preview and destination, then click **Insert**. Escape cancels pending work.
+
+With **Allow meeting drafts** enabled, try “Draft from meeting Northwind” using a title from your library. Check the title and date in the preview. **Open meeting** cancels the draft and takes you to the notes. To revise the draft in place, type an edit or hold the shortcut again to say “Keep only the first sentence.” Only **Insert** changes the document. You handle sending and saving. Turning off **Use Local Shadow** on Mac restores conversational Shadow and its provider settings.
+
+Local Shadow works with native controls in TextEdit and Preview on Mac, [selected apps on Linux and Windows](LinuxWindows/README.md#local-shadow), and English control labels. Typed formatting, zoom and literal insertion need no model. Voice needs an installed Qwen3-ASR model. Drafts use an installed built-in writing model. [Supported operations](Docs/decisions/0025-shadow-mode.md#local-shadow) · [Privacy](PRIVACY.md#shortcuts-writing-assistants-and-handoffs) · [Measured latency](Benchmarks/ShadowControl/REPORT.md)
+
+</details>
+
 <a id="draft-the-follow-up"></a>**Draft the follow-up.** Prepare local follow-up drafts, and get daily briefs and weekly work logs. You review and send them yourself.
 
 ### Recall & timeline

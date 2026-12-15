@@ -37,6 +37,7 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Agent Mode | ✓ | ✓ (Git Bash, or PowerShell without it) | Runs the pi coding agent with your Think model. Setup downloads Bun and pi (pinned and checksum-verified, about 75 MB on Linux and 80 MB on Windows). File changes and commands need your approval. |
 | Import recordings, merge meetings, meeting boundaries | ✓ | ✓ | Import an audio or video file from the Meetings header or by dropping it on the list: MP3, M4A/AAC, MP4/MOV, WAV, AIFF, CAF, FLAC, Ogg Vorbis and MKV (not Opus). Every audio track is mixed into the meeting's `system.wav`. Ctrl-click or Shift-click meetings to merge them into one timeline, with Undo; **Edit start and end…** keeps part of a recording and rebuilds its notes. A Mac reads the WAV tracks these write. |
 | Calendar | ✓ (private iCal/CalDAV links; Evolution Data Server, including GNOME Online Accounts) | ✓ (private iCal/CalDAV links) | Off until you turn it on in Settings → Meetings. Titles and stamps recordings like macOS, backs browser calls with the event's meeting link, splits back-to-back meetings, suggests attendee names for speakers, and lists today's meetings on Today with Join, Record and a pre-meeting brief from the local Think model. Links are kept in the system credential store. |
+| [Local Shadow](#local-shadow) | X11 with AT-SPI | UI Automation and supported native edit controls | Off by default. Guide, formatting, zoom and reviewed insertion have distinct requirements. |
 | Selection actions | X11; on Wayland, through the shortcuts portal on KDE Plasma and GNOME 48 or later, and a key bound to `lokalbot selection-actions` in your compositor elsewhere | ✓ | Accessibility first, then X11's primary selection when the frontmost app owns it, then Ctrl+C (never in terminals). Apps without accessibility get copy-only results. |
 | Spoken summaries | ✓ | ✓ | Read summaries and answers aloud, or export a WAV, with Kokoro 82M on this computer. |
 | Remembered speakers | ✓ | ✓ | Naming a speaker teaches an encrypted voice profile; later meetings offer the name for you to apply. Unlike on macOS, names aren't applied automatically: the matching thresholds haven't been calibrated on real calls with this voice model. |
@@ -47,6 +48,22 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Actions page, People and Projects curation, agent handoff | ✓ | ✓ | Threads, filters and batch status; merge people and projects; Open in Agent, Claude Code or Codex fills the prompt and never sends it. |
 | Sharing with phones and tablets | ✓ | ✓ | Off until you turn it on in Settings → Phones & tablets. A firewall must allow TCP port 17890. Paired devices can also send their recordings here, where they become meetings. |
 | Gmail in meeting briefs | — | — | macOS only for now: it needs a Google OAuth client registered for desktop apps. |
+
+## Local Shadow
+
+Open **Settings → Ask → Local Shadow**, enable **Use Local Shadow** and focus a document. Tap **Ctrl+Alt+J** to type an English command, or hold until **Listening** appears and release after speaking. Escape cancels pending work. A keyboard shortcut conflict must be resolved before use.
+
+| App | Native operations |
+| --- | --- |
+| LibreOffice Writer on X11 | Locate and toggle Bold, Italic or Underline on the Formatting toolbar. Review and insert text at a caret in a supported paragraph. |
+| Evince on X11 | Locate zoom and change the document zoom level. |
+| Mousepad or gedit on X11 | Review and insert text at a caret in an editable multiline field. |
+| Word or LibreOffice Writer on Windows | Locate or change supported formatting toggles and the status-bar zoom slider when exposed through UI Automation. |
+| Notepad on Windows | Reviewed insertion in a supported native Edit or RichEdit field. |
+
+Try “Show Bold” in Writer. **Allow document changes** enables “Turn on Bold”, “Zoom out” and “Insert hello” where available. **Allow meeting drafts** adds “Draft from meeting Northwind” in a supported editor. **Open meeting** cancels the draft and takes you to the notes. To use the draft, check the source title and date, edit the preview or request a revision, then click **Insert**. A selection must be collapsed before insertion. Unknown apps, private windows, ambiguous controls and changed targets block the operation. App paths and English accessibility labels matter. Sandboxed packages, custom toolbars and localized controls can prevent a match.
+
+Typing direct commands needs no model. Voice uses an installed Qwen3-ASR model. Meeting drafts use an installed built-in Think model. Neither uses a remote fallback. On Linux, X11 with XInput 2.1, XRes and the desktop accessibility bus is required. Wayland does not provide the same native target and input checks here. See the [design and limits](../Docs/decisions/0025-shadow-mode.md#local-shadow) and [replay instructions](../Benchmarks/ShadowControl/REPORT.md).
 
 ## Think providers
 

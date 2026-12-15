@@ -20,7 +20,7 @@ pub use win32::friendly_name as executable_display_name;
 #[cfg(windows)]
 pub(crate) use win32::{
     detached_webview_window_for_foreground, effective_app_for_pid, foreground_pid,
-    host_app_for_pid, process_image, window_owns_pid, window_thread_for_pid,
+    host_app_for_pid, process_creation_time, process_image, window_owns_pid, window_thread_for_pid,
 };
 
 pub trait ActivitySource: Send {

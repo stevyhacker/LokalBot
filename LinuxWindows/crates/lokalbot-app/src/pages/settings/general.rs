@@ -242,7 +242,75 @@ impl SettingsPage {
         }
 
         let sources = self.ask_sources_section(&settings, cx);
-        vec![shortcut, selection_actions, sources]
+        let mut shadow = Section::new(lokalbot_i18n::tr("Local Shadow"));
+        let wayland = lokalbot_platform::session::is_wayland();
+        let apps = if cfg!(windows) {
+            "Word, LibreOffice Writer, Notepad"
+        } else {
+            "LibreOffice Writer, Evince, Mousepad, gedit"
+        };
+        for (id, title, help, enabled, update) in [
+            (
+                "settings.shadowLocalEnabled",
+                "Use Local Shadow",
+                if wayland {
+                    lokalbot_i18n::tr("Local Shadow requires X11 on Linux.").to_string()
+                } else {
+                    format!(
+                        "Ctrl+Alt+J · {} {} {apps}",
+                        lokalbot_i18n::tr("Tap to type. Hold to speak. Use English commands."),
+                        lokalbot_i18n::tr("No screenshots or cloud requests.")
+                    )
+                },
+                settings.shadow_local_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_local_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+            (
+                "settings.shadowControlEnabled",
+                "Allow document changes",
+                lokalbot_i18n::tr("Format text, zoom or insert reviewed text.").to_string(),
+                settings.shadow_control_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_control_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+            (
+                "settings.shadowMeetingsEnabled",
+                "Allow meeting drafts",
+                format!(
+                    "{} “Draft from meeting Northwind”",
+                    lokalbot_i18n::tr("Draft from the notes of one named meeting.")
+                ),
+                settings.shadow_meetings_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_meetings_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+        ] {
+            let data = data.clone();
+            shadow = shadow.row(
+                id,
+                settings_row::row(
+                    id,
+                    lokalbot_i18n::tr(title),
+                    Some(help.into()),
+                    settings_row::switch(id, enabled, move |on, _, cx| {
+                        data.update(cx, |data, cx| data.update_settings(|s| update(s, on), cx))
+                    })
+                    .disabled(
+                        !enabled
+                            && (wayland
+                                || (id == "settings.shadowMeetingsEnabled"
+                                    && !settings.shadow_control_enabled)),
+                    ),
+                    self.is_focused(id),
+                    cx,
+                ),
+            );
+        }
+        vec![shortcut, selection_actions, shadow, sources]
     }
 
     fn ask_sources_section(

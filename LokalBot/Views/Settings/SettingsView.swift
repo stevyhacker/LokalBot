@@ -434,6 +434,9 @@ struct SettingsView: View {
 
     private var shadowEnableHelpText: String {
         let label = app.settings.shadowShortcut.displayLabel
+        if app.settings.shadowLocalEnabled {
+            return "\(label) · " + app.settings.appLanguage.localized("Tap to type. Hold to speak. Use English commands.")
+        }
         return [
             "Hold or press \(label) anywhere to ask about what is under your cursor by voice.",
             "LokalBot captures your cursor position, the screen around it, and Accessibility labels only when you press the shortcut,",
@@ -470,6 +473,44 @@ struct SettingsView: View {
             }
             .settingTarget("settings.shadowShortcut", selected: app.focusedSettingID)
 
+            Toggle(isOn: $app.settings.shadowLocalEnabled) {
+                SettingsLabel(
+                    "Use Local Shadow",
+                    help: "No screenshots or cloud requests.")
+            }
+            .settingTarget("settings.shadowLocalEnabled", selected: app.focusedSettingID)
+
+            if app.settings.shadowLocalEnabled {
+                localShadowSettings
+            } else {
+                conversationalShadowSettings
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var localShadowSettings: some View {
+        Text("\(shadowEnableHelpText) TextEdit · Preview")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        Toggle(isOn: $app.settings.shadowControlEnabled) {
+            SettingsLabel(
+                "Allow document changes",
+                help: "Format text, zoom or insert reviewed text.")
+        }
+        .settingTarget("settings.shadowControlEnabled", selected: app.focusedSettingID)
+        Toggle(isOn: $app.settings.shadowMeetingsEnabled) {
+            SettingsLabel(
+                "Allow meeting drafts",
+                help: "Draft from the notes of one named meeting.")
+        }
+        .disabled(!app.settings.shadowControlEnabled)
+        .settingTarget("settings.shadowMeetingsEnabled", selected: app.focusedSettingID)
+    }
+
+    @ViewBuilder
+    private var conversationalShadowSettings: some View {
+        Group {
             Picker("Start and stop", selection: $app.settings.shadowTriggerMode) {
                 ForEach(DictationTriggerMode.allCases) { Text(LocalizedStringKey($0.label)).tag($0) }
             }

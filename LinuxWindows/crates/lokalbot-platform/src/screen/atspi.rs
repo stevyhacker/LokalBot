@@ -11,6 +11,8 @@ use super::{
 };
 use crate::meeting::browser::{self, BrowserDocument, DocumentLabels, QuietWindows};
 
+pub(crate) mod shadow;
+
 const CALL_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_WHOLE_TEXT: i32 = 2_000;
 const MAX_RANGE: i32 = 24_000;

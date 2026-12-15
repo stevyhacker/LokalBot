@@ -6,11 +6,15 @@ pub mod privacy;
 mod atspi;
 #[cfg(target_os = "linux")]
 pub(crate) use atspi::BrowserCallReader;
+#[cfg(target_os = "linux")]
+pub(crate) use atspi::shadow as shadow_native;
 mod events;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
 mod uia;
+#[cfg(windows)]
+pub(crate) use uia::shadow as shadow_native;
 #[cfg(windows)]
 pub(crate) use uia::{BrowserCallReader, BrowserInterfaceReader};
 #[cfg(target_os = "linux")]
