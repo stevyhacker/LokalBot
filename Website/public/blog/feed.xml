@@ -5,7 +5,7 @@
   <link href="https://www.lokalbot.com/blog/feed.xml" rel="self" type="application/atom+xml" />
   <link href="https://www.lokalbot.com/blog" rel="alternate" type="text/html" />
   <id>https://www.lokalbot.com/blog</id>
-  <updated>2026-12-10T00:00:00Z</updated>
+  <updated>2026-12-15T00:00:00Z</updated>
   <author><name>Stevan Bogosavljević</name><uri>https://github.com/stevyhacker</uri></author>
   <icon>https://www.lokalbot.com/assets/lokalbot-icon-512.png</icon>
   <entry>
@@ -13,8 +13,8 @@
     <link href="https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd" />
     <id>https://www.lokalbot.com/blog/replacing-llama-server-with-lokalbot-inferd</id>
     <published>2026-12-10T00:00:00Z</published>
-    <updated>2026-12-10T00:00:00Z</updated>
-    <summary>How we replaced three separate llama.cpp web servers with one Rust engine: 2x to 3x faster responses on the same hardware and half the GPU memory.</summary>
+    <updated>2026-12-15T00:00:00Z</updated>
+    <summary>How replacing three background llama-server HTTP wrappers with a Rust harness around llama.cpp made LokalBot 2x to 3x faster and cut GPU memory in half (default in v0.16.0).</summary>
     <content type="html">&lt;h2&gt;What felt slow in daily use&lt;/h2&gt;
 &lt;p&gt;&lt;a href="https://github.com/stevyhacker/LokalBot" target="_blank" rel="noopener"&gt;LokalBot&lt;/a&gt; uses a few small local models on your computer during the workday. One writes meeting notes and answers questions (&lt;code&gt;Qwen3.5 4B&lt;/code&gt;), a tiny one indexes notes for search (&lt;code&gt;EmbeddingGemma 2&lt;/code&gt;), and a fast one finishes sentences while you type in other apps (&lt;code&gt;Gemma 4 E2B&lt;/code&gt; or &lt;code&gt;LFM2.5 1.2B&lt;/code&gt;), alongside speech transcription.&lt;/p&gt;
 &lt;p&gt;Up through version 0.15, the app ran those text models by launching three separate copies of &lt;code&gt;llama-server&lt;/code&gt; in the background and talking to each one over local HTTP. That kept the app simple early on, and in daily use four headaches kept showing up:&lt;/p&gt;
@@ -25,96 +25,27 @@
   &lt;li&gt;&lt;strong&gt;Wasted GPU memory.&lt;/strong&gt; Newer small models have huge dictionaries of around 250,000 word pieces. By default, the server reserved roughly 2 GB of extra GPU memory for batch score tables that LokalBot never even read.&lt;/li&gt;
 &lt;/ul&gt;
 
-&lt;div class="blog-kpi-grid" role="region" aria-label="Headline speedups and memory savings on the same hardware"&gt;
-  &lt;div class="blog-kpi"&gt;
-    &lt;span class="blog-kpi__val"&gt;3.1x&lt;/span&gt;
-    &lt;span class="blog-kpi__label"&gt;Overall speedup on Mac&lt;/span&gt;
-    &lt;span class="blog-kpi__sub"&gt;Across 6 tasks on M4 Max&lt;/span&gt;
-  &lt;/div&gt;
-  &lt;div class="blog-kpi"&gt;
-    &lt;span class="blog-kpi__val"&gt;15.6x&lt;/span&gt;
-    &lt;span class="blog-kpi__label"&gt;Faster follow-up pass&lt;/span&gt;
-    &lt;span class="blog-kpi__sub"&gt;1,428 ms down to 91 ms&lt;/span&gt;
-  &lt;/div&gt;
-  &lt;div class="blog-kpi"&gt;
-    &lt;span class="blog-kpi__val"&gt;-53%&lt;/span&gt;
-    &lt;span class="blog-kpi__label"&gt;Less GPU memory&lt;/span&gt;
-    &lt;span class="blog-kpi__sub"&gt;8.5 GB down to 4.0 GB (L4)&lt;/span&gt;
-  &lt;/div&gt;
-  &lt;div class="blog-kpi"&gt;
-    &lt;span class="blog-kpi__val"&gt;4.2x&lt;/span&gt;
-    &lt;span class="blog-kpi__label"&gt;Faster autocomplete&lt;/span&gt;
-    &lt;span class="blog-kpi__sub"&gt;111 to 470 tokens/sec&lt;/span&gt;
-  &lt;/div&gt;
-&lt;/div&gt;
+&lt;figure class="blog-figure"&gt;
+  &lt;picture&gt;
+    &lt;source srcset="/assets/blog/lokalbot-inferd-harness-light.webp" media="(prefers-color-scheme: light)" /&gt;
+    &lt;img src="https://www.lokalbot.com/assets/blog/lokalbot-inferd-harness-dark.webp" width="1600" height="900" alt="3.11x faster local inference on Apple M4 Max and 53% less VRAM on NVIDIA L4 at 32K context. Diagram showing three local llama-server HTTP processes for Notes, Search, and Autocomplete replaced by one custom Rust harness, lokalbot-inferd, built on llama.cpp with the same open-weight models and no retraining." decoding="async" /&gt;
+  &lt;/picture&gt;
+  &lt;figcaption&gt;Same open-weight models and the same &lt;code&gt;llama.cpp&lt;/code&gt; math kernels. Replacing the generic HTTP server wrappers with a workload-aware Rust harness accounts for the 3.11x average speedup on M4 Max and 53% VRAM reduction at 32K context on NVIDIA L4. Screenshot vision and speech transcription still use &lt;code&gt;llama-server&lt;/code&gt; today.&lt;/figcaption&gt;
+&lt;/figure&gt;
 
-&lt;div class="blog-diagram" role="region" aria-label="Before and after architecture comparison"&gt;
-  &lt;p class="blog-diagram__eyebrow"&gt;Architecture · PR #659 + #660&lt;/p&gt;
-  &lt;p class="blog-diagram__title"&gt;From three black-box web servers to one priority-scheduled engine&lt;/p&gt;
-  &lt;div class="blog-arch-grid"&gt;
-    &lt;div class="blog-arch-col"&gt;
-      &lt;div class="blog-arch-head"&gt;
-        &lt;span class="blog-pill blog-pill--amber"&gt;Before&lt;/span&gt;
-        &lt;strong&gt;3 separate background web servers&lt;/strong&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-arch-box"&gt;
-        &lt;strong&gt;LokalBot desktop app&lt;/strong&gt;
-        &lt;span&gt;Talked to three independent local HTTP servers with no shared memory budget&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-arch-arrow"&gt;↓ &amp;nbsp; ↓ &amp;nbsp; ↓&lt;/div&gt;
-      &lt;div class="blog-arch-list"&gt;
-        &lt;div class="blog-arch-box"&gt;
-          &lt;strong&gt;llama-server #1 (Notes &amp;amp; Ask)&lt;/strong&gt;
-          &lt;span&gt;Re-read shared transcripts · ~2 GB extra score tables · background jobs blocked Ask&lt;/span&gt;
-        &lt;/div&gt;
-        &lt;div class="blog-arch-box"&gt;
-          &lt;strong&gt;llama-server #2 (Search vectors)&lt;/strong&gt;
-          &lt;span&gt;Separate process and GPU context for 768-number search embeddings&lt;/span&gt;
-        &lt;/div&gt;
-        &lt;div class="blog-arch-box"&gt;
-          &lt;strong&gt;llama-server #3 (Autocomplete)&lt;/strong&gt;
-          &lt;span&gt;One word generated per GPU pass · no repeated-phrase guessing&lt;/span&gt;
-        &lt;/div&gt;
-      &lt;/div&gt;
-    &lt;/div&gt;
-
-    &lt;div class="blog-arch-col blog-arch-col--new"&gt;
-      &lt;div class="blog-arch-head"&gt;
-        &lt;span class="blog-pill"&gt;Now&lt;/span&gt;
-        &lt;strong&gt;lokalbot-inferd unified engine&lt;/strong&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-arch-box"&gt;
-        &lt;strong&gt;Mac app (Swift) &amp;amp; Windows / Linux app (Rust)&lt;/strong&gt;
-        &lt;span&gt;Direct Swift library bridge or local socket, plus an OpenAI-compatible port&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-arch-arrow"&gt;↓&lt;/div&gt;
-      &lt;div class="blog-arch-box blog-arch-box--accent"&gt;
-        &lt;strong&gt;lokalbot-inferd (Rust scheduling &amp;amp; cache layer)&lt;/strong&gt;
-        &lt;span&gt;Priority lanes so Ask cuts ahead · saved transcript bookmarks · fast JSON vocabulary lookup · repeated-phrase guessing · shared memory cap&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-arch-arrow"&gt;↓&lt;/div&gt;
-      &lt;div class="blog-arch-box"&gt;
-        &lt;strong&gt;llama.cpp GPU math (Metal · CUDA · Vulkan · CPU)&lt;/strong&gt;
-        &lt;span&gt;Same low-level model kernels, called directly in C without extra web-server copies&lt;/span&gt;
-      &lt;/div&gt;
-    &lt;/div&gt;
-  &lt;/div&gt;
-  &lt;p class="blog-diagram__caption"&gt;Screenshot vision tasks and speech transcription still use the regular &lt;code&gt;llama-server&lt;/code&gt; binary today while text roles move onto &lt;code&gt;lokalbot-inferd&lt;/code&gt;.&lt;/p&gt;
-&lt;/div&gt;
-
-&lt;h2&gt;Step 1: free wins before writing a new engine&lt;/h2&gt;
-&lt;p&gt;Before replacing anything, &lt;a href="https://github.com/stevyhacker/LokalBot/pull/659" target="_blank" rel="noopener"&gt;PR #659&lt;/a&gt; tuned how we launch &lt;code&gt;llama-server&lt;/code&gt; so everyone got an immediate bump. As a model reads a long meeting, it keeps a working scratchpad in GPU memory. Storing that scratchpad as 8-bit numbers instead of 16-bit numbers and sharing one pool across parallel tasks cut scratchpad memory roughly in half and shaved about 8% off meeting processing time, with no drop in note quality on our 28-meeting and 120-memory test suites.&lt;/p&gt;
+&lt;h2&gt;Step 1: free wins before writing a new harness&lt;/h2&gt;
+&lt;p&gt;Before replacing anything, &lt;a href="https://github.com/stevyhacker/LokalBot/pull/659" target="_blank" rel="noopener"&gt;PR #659&lt;/a&gt; tuned how we launch &lt;code&gt;llama-server&lt;/code&gt; so everyone got an immediate bump. As a model reads a long meeting, it keeps a working scratchpad in GPU memory (the KV cache). Storing each number in that scratchpad in 8 bits (1 byte, &lt;code&gt;q8_0&lt;/code&gt;) instead of 16 bits (2 bytes) and sharing one unified pool across parallel request slots cut scratchpad memory roughly in half and shaved about 8% off meeting processing time, with no drop in note quality on our 28-meeting and 120-memory test suites.&lt;/p&gt;
 &lt;p&gt;That first pass also helped people running large 35-billion-parameter Mixture-of-Experts models on mid-size graphics cards. Because those models only activate a small slice of their weights on each word, keeping the rarely used expert weights in regular computer RAM cut GPU memory on a 24 GB card by 7.5 GB and cut startup time from 22 seconds to 3.5 seconds.&lt;/p&gt;
 &lt;p&gt;Testing that update on a Mac also revealed why JSON responses were still slower than they should have been. Even when we compiled the faster &lt;code&gt;llguidance&lt;/code&gt; JSON engine into &lt;code&gt;llama-server&lt;/code&gt;, standard OpenAI-style JSON requests still fell back to the old, slower CPU grammar checker, and rebuilt the model's 250,000-word lookup table from scratch when forced on. Fixing that properly meant owning the request loop ourselves.&lt;/p&gt;
 
 &lt;h2&gt;Step 2: six changes inside lokalbot-inferd&lt;/h2&gt;
-&lt;p&gt;In &lt;a href="https://github.com/stevyhacker/LokalBot/pull/660" target="_blank" rel="noopener"&gt;PR #660&lt;/a&gt;, I kept &lt;code&gt;llama.cpp&lt;/code&gt; for the actual GPU and CPU matrix math, and replaced the server layer above it with a Rust engine (&lt;code&gt;lokalbot-inferd&lt;/code&gt;) shared across Mac, Windows, and Linux. Six practical changes account for almost all of the speedup:&lt;/p&gt;
+&lt;p&gt;In &lt;a href="https://github.com/stevyhacker/LokalBot/pull/660" target="_blank" rel="noopener"&gt;PR #660&lt;/a&gt;, I kept &lt;code&gt;llama.cpp&lt;/code&gt; (&lt;code&gt;libllama&lt;/code&gt; / &lt;code&gt;ggml&lt;/code&gt;) for all GPU and CPU matrix math, with zero retraining and zero custom GPU shaders, and replaced the HTTP server layer above it with a Rust harness (&lt;code&gt;lokalbot-inferd&lt;/code&gt;) shared across Mac, Windows, and Linux. Six practical changes account for almost all of the speedup:&lt;/p&gt;
 
 &lt;div class="blog-lever-grid"&gt;
   &lt;div class="blog-lever"&gt;
-    &lt;span class="blog-lever__tag"&gt;01 · Transcript bookmarks&lt;/span&gt;
-    &lt;h3&gt;Read the meeting once, reuse it&lt;/h3&gt;
-    &lt;p&gt;Once the engine reads a meeting transcript, it bookmarks the model's state at the end of the transcript. Follow-up passes for action items, quote checks, or questions skip straight past those thousands of words and start answering in ~90 ms instead of 1.4 seconds.&lt;/p&gt;
+    &lt;span class="blog-lever__tag"&gt;01 · Prompt-prefix KV snapshots&lt;/span&gt;
+    &lt;h3&gt;Cache the model's state after reading a transcript once&lt;/h3&gt;
+    &lt;p&gt;Turning one call into notes runs several LLM calls that all start with the exact same long system prompt and 2,500-word transcript and only differ in the short instruction at the end (summary, action-item quote checks, follow-up Ask questions). Previously, later passes often evicted that slot and re-read all ~3,500 transcript tokens from word one (1.4 s before the first output word). &lt;code&gt;lokalbot-inferd&lt;/code&gt; snapshots the model's KV state right at the end of the shared transcript after pass 1, so follow-up passes restore that state and only read the ~100 new instruction tokens at the end (~91 ms to first word on M4 Max, 15.6x faster).&lt;/p&gt;
   &lt;/div&gt;
   &lt;div class="blog-lever"&gt;
     &lt;span class="blog-lever__tag"&gt;02 · Priority lanes&lt;/span&gt;
@@ -124,17 +55,17 @@
   &lt;div class="blog-lever"&gt;
     &lt;span class="blog-lever__tag"&gt;03 · Phrase guessing&lt;/span&gt;
     &lt;h3&gt;Check 4 to 16 words in one GPU pass&lt;/h3&gt;
-    &lt;p&gt;Streaming a 3 GB model from memory takes almost the same time whether the GPU checks one word or eight words at once. For autocomplete, the engine spots phrases repeated from earlier text and checks up to 16 tokens in one shot, turning itself off automatically if guesses stop landing.&lt;/p&gt;
+    &lt;p&gt;Streaming a 3 GB model from memory takes almost the same time whether the GPU checks one word or eight words at once. For autocomplete, the harness spots phrases repeated from earlier text and checks up to 16 tokens in one shot, turning itself off automatically if acceptance drops below 25%.&lt;/p&gt;
   &lt;/div&gt;
   &lt;div class="blog-lever"&gt;
     &lt;span class="blog-lever__tag"&gt;04 · Fast JSON rules&lt;/span&gt;
     &lt;h3&gt;Build the word tree once per model&lt;/h3&gt;
-    &lt;p&gt;Instead of re-checking grammar rules from scratch on every token, the engine builds a fast vocabulary lookup tree once when a model loads (using &lt;code&gt;llguidance&lt;/code&gt;) and fills in fixed JSON punctuation like quotes, brackets, and field names automatically.&lt;/p&gt;
+    &lt;p&gt;Instead of re-checking grammar rules from scratch on every token, the harness builds a compact vocabulary lookup tree (&lt;code&gt;TokTrie&lt;/code&gt; via &lt;code&gt;llguidance&lt;/code&gt;) once when a model loads and fast-forwards mandatory JSON punctuation like quotes, brackets, and field names automatically.&lt;/p&gt;
   &lt;/div&gt;
   &lt;div class="blog-lever"&gt;
     &lt;span class="blog-lever__tag"&gt;05 · Leaner GPU memory&lt;/span&gt;
-    &lt;h3&gt;Drop ~2 GB of unused score tables&lt;/h3&gt;
-    &lt;p&gt;Because LokalBot usually picks the single most likely next word, we shrank the oversized batch score buffer and stopped sorting all 250,000 dictionary entries on every step. At a full 32K context window on an NVIDIA L4, &lt;code&gt;Qwen3.5 4B&lt;/code&gt; drops from 8.5 GB of VRAM to 4.0 GB.&lt;/p&gt;
+    &lt;h3&gt;Drop ~2 GB of unused 250K-vocab score tables&lt;/h3&gt;
+    &lt;p&gt;Models like Qwen3.5 and Gemma 4 have ~250,000 word pieces in their dictionary, so writing out next-word scores takes ~1 MB per position (&lt;code&gt;250,000 × 4 bytes&lt;/code&gt;). When feeding in a 2,048-token transcript chunk, you only need next-word scores at the very end (1 slot, or up to 16 when guessing a phrase), never after input token #1, #2, #3, and so on. By default, the context pre-allocated GPU space for all 2,048 batch slots (&lt;code&gt;2,048 × 1 MB ≈ 2 GB&lt;/code&gt; of dead VRAM). Capping &lt;code&gt;n_outputs_max&lt;/code&gt; to the few positions we actually read, paired with the 8-bit unified KV scratchpad, drops &lt;code&gt;Qwen3.5 4B&lt;/code&gt; at 32K context from 8.5 GB to 4.0 GB of VRAM on an NVIDIA L4.&lt;/p&gt;
   &lt;/div&gt;
   &lt;div class="blog-lever"&gt;
     &lt;span class="blog-lever__tag"&gt;06 · Separate thinking budget&lt;/span&gt;
@@ -143,69 +74,19 @@
   &lt;/div&gt;
 &lt;/div&gt;
 
-&lt;div class="blog-diagram" role="region" aria-label="Wait time comparison on Apple M4 Max"&gt;
-  &lt;p class="blog-diagram__eyebrow"&gt;What you feel in the app · Apple M4 Max (Qwen3.5 4B)&lt;/p&gt;
-  &lt;p class="blog-diagram__title"&gt;How long you wait before the first word appears&lt;/p&gt;
-  &lt;div class="blog-bars"&gt;
-    &lt;div class="blog-bar-group"&gt;
-      &lt;div class="blog-bar-head"&gt;
-        &lt;strong&gt;Second pass on the same 2,500-token meeting&lt;/strong&gt;
-        &lt;span class="blog-pill"&gt;15.6x faster&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-bar-row"&gt;
-        &lt;span class="blog-bar-who"&gt;Old server&lt;/span&gt;
-        &lt;div class="blog-bar-track"&gt;&lt;span class="blog-bar-fill blog-bar-fill--old" style="width: 80%"&gt;&lt;/span&gt;&lt;/div&gt;
-        &lt;span class="blog-bar-val"&gt;1,428 ms&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-bar-row"&gt;
-        &lt;span class="blog-bar-who blog-bar-who--new"&gt;lokalbot-inferd&lt;/span&gt;
-        &lt;div class="blog-bar-track"&gt;&lt;span class="blog-bar-fill blog-bar-fill--new" style="width: 5.2%"&gt;&lt;/span&gt;&lt;/div&gt;
-        &lt;span class="blog-bar-val blog-bar-val--new"&gt;91 ms&lt;/span&gt;
-      &lt;/div&gt;
-    &lt;/div&gt;
-
-    &lt;div class="blog-bar-group"&gt;
-      &lt;div class="blog-bar-head"&gt;
-        &lt;strong&gt;Asking a question while a long call summarizes in the background&lt;/strong&gt;
-        &lt;span class="blog-pill"&gt;2.6x faster&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-bar-row"&gt;
-        &lt;span class="blog-bar-who"&gt;Old server&lt;/span&gt;
-        &lt;div class="blog-bar-track"&gt;&lt;span class="blog-bar-fill blog-bar-fill--old" style="width: 100%"&gt;&lt;/span&gt;&lt;/div&gt;
-        &lt;span class="blog-bar-val"&gt;1,794 ms&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-bar-row"&gt;
-        &lt;span class="blog-bar-who blog-bar-who--new"&gt;lokalbot-inferd&lt;/span&gt;
-        &lt;div class="blog-bar-track"&gt;&lt;span class="blog-bar-fill blog-bar-fill--new" style="width: 38%"&gt;&lt;/span&gt;&lt;/div&gt;
-        &lt;span class="blog-bar-val blog-bar-val--new"&gt;681 ms&lt;/span&gt;
-      &lt;/div&gt;
-    &lt;/div&gt;
-
-    &lt;div class="blog-bar-group"&gt;
-      &lt;div class="blog-bar-head"&gt;
-        &lt;strong&gt;Structured JSON extraction (warm)&lt;/strong&gt;
-        &lt;span class="blog-pill"&gt;36% faster&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-bar-row"&gt;
-        &lt;span class="blog-bar-who"&gt;Old server&lt;/span&gt;
-        &lt;div class="blog-bar-track"&gt;&lt;span class="blog-bar-fill blog-bar-fill--old" style="width: 20%"&gt;&lt;/span&gt;&lt;/div&gt;
-        &lt;span class="blog-bar-val"&gt;352 ms&lt;/span&gt;
-      &lt;/div&gt;
-      &lt;div class="blog-bar-row"&gt;
-        &lt;span class="blog-bar-who blog-bar-who--new"&gt;lokalbot-inferd&lt;/span&gt;
-        &lt;div class="blog-bar-track"&gt;&lt;span class="blog-bar-fill blog-bar-fill--new" style="width: 12.7%"&gt;&lt;/span&gt;&lt;/div&gt;
-        &lt;span class="blog-bar-val blog-bar-val--new"&gt;227 ms&lt;/span&gt;
-      &lt;/div&gt;
-    &lt;/div&gt;
-  &lt;/div&gt;
-  &lt;p class="blog-diagram__caption"&gt;Shorter bars are better. Measured back-to-back on the same 48 GB Apple M4 Max with the same &lt;code&gt;Qwen3.5-4B-LokalBot-v4&lt;/code&gt; model file.&lt;/p&gt;
-&lt;/div&gt;
+&lt;figure class="blog-figure"&gt;
+  &lt;picture&gt;
+    &lt;source srcset="/assets/blog/lokalbot-inferd-benchmarks-light.webp" media="(prefers-color-scheme: light)" /&gt;
+    &lt;img src="https://www.lokalbot.com/assets/blog/lokalbot-inferd-benchmarks-dark.webp" width="1600" height="900" alt="Task-by-task local inference comparison between llama-server and lokalbot-inferd across Apple M4 Max, NVIDIA L4, and Windows RX 6600 XT Vulkan: 15.6x faster meeting follow-up first word (1,428 ms to 91 ms), 4.25x faster Gemma 4 E2B autocomplete (111 to 470 tok/s), 2.64x faster Ask during a summary (1,794 to 681 ms), 53% less 32K VRAM on L4 (8,492 to 4,020 MB), and 36% faster structured JSON on M4 Max, plus candid tradeoffs." loading="lazy" decoding="async" /&gt;
+  &lt;/picture&gt;
+  &lt;figcaption&gt;Paired runs on identical model files and prompts across Apple M4 Max (Metal), NVIDIA L4 (CUDA), and Windows Radeon RX 6600 XT (Vulkan), alongside the two main tradeoffs.&lt;/figcaption&gt;
+&lt;/figure&gt;
 
 &lt;h2&gt;What is still unfinished or slower&lt;/h2&gt;
-&lt;p&gt;None of this is magic, and a few pieces are still rough or opt-in as of December 10, 2026:&lt;/p&gt;
+&lt;p&gt;None of this is magic, and several tradeoffs remain as of version 0.16.0:&lt;/p&gt;
 &lt;ul&gt;
-  &lt;li&gt;&lt;strong&gt;Experimental toggle for now.&lt;/strong&gt; The regular &lt;code&gt;llama-server&lt;/code&gt; path stays the default while I test &lt;code&gt;lokalbot-inferd&lt;/code&gt; on daily calls. You can switch it on today in &lt;strong&gt;Settings &amp;gt; Models &amp;gt; Advanced&lt;/strong&gt; on Mac, or with &lt;code&gt;LOKALBOT_INFER_UNIFIED=1&lt;/code&gt; on Windows and Linux.&lt;/li&gt;
-  &lt;li&gt;&lt;strong&gt;Mac still runs one daemon process per text role.&lt;/strong&gt; The engine's memory manager already supports hosting multiple models inside one daemon process (which is how our benchmarks run), while the Mac app wrapper currently launches separate daemon processes for Notes, Search, and Autocomplete. Merging those into a single Mac background process is next.&lt;/li&gt;
+  &lt;li&gt;&lt;strong&gt;Vision and speech stay on llama-server for now.&lt;/strong&gt; While &lt;code&gt;lokalbot-inferd&lt;/code&gt; is now the default for supported local text roles on new installs in &lt;code&gt;v0.16.0&lt;/code&gt; (&lt;a href="https://github.com/stevyhacker/LokalBot/pull/684" target="_blank" rel="noopener"&gt;PR #684&lt;/a&gt;), screenshot vision (&lt;code&gt;--mmproj&lt;/code&gt;) and speech transcription still run on the bundled &lt;code&gt;llama-server&lt;/code&gt; binary.&lt;/li&gt;
+  &lt;li&gt;&lt;strong&gt;Mac still runs one daemon process per text role.&lt;/strong&gt; The harness's memory arena already supports hosting multiple models inside one daemon process (which is how our single-daemon benchmarks run), while the Mac app wrapper currently launches separate &lt;code&gt;lokalbot-inferd&lt;/code&gt; processes for Notes, Search, and Autocomplete. Merging those into a single Mac background process is next.&lt;/li&gt;
   &lt;li&gt;&lt;strong&gt;Phrase guessing doesn't help 4B meeting summaries.&lt;/strong&gt; We keep phrase guessing off for &lt;code&gt;Qwen3.5 4B&lt;/code&gt; note writing and strict JSON outputs. Summaries reword what people said rather than copying long phrases verbatim, so only 12.4% of guessed words matched in testing, and undoing wrong guesses ate the gain.&lt;/li&gt;
   &lt;li&gt;&lt;strong&gt;First JSON call after loading a model takes ~0.5 to 0.9 seconds longer.&lt;/strong&gt; Building the 250,000-word lookup tree happens lazily on the first structured JSON request so models that don't use JSON pay zero startup cost. Every JSON request after that first one gets the fast path.&lt;/li&gt;
   &lt;li&gt;&lt;strong&gt;PCIe copy tradeoffs on desktop graphics cards.&lt;/strong&gt; On a Windows PC with an 8 GB Radeon RX 6600 XT, saving a 350-token autocomplete snapshot over the PCIe slot adds 285 ms on the first pass before speeding up retyping. Similarly, keeping 35B expert weights in system RAM saves 7.5 GB of VRAM at the cost of slower initial prompt reading over PCIe.&lt;/li&gt;
@@ -357,11 +238,11 @@
   &lt;/div&gt;
 &lt;/div&gt;
 
-&lt;p&gt;Reviewing &lt;a href="https://github.com/stevyhacker/LokalBot/pull/665" target="_blank" rel="noopener"&gt;PR #665&lt;/a&gt; also caught a logging mistake in our new speed counter: it had been dividing generated words by the total request time (including the initial prompt-reading pause), which understated generation speed on long meetings. Starting the timer right when the first generated word begins fixed the number.&lt;/p&gt;
+&lt;p&gt;Reviewing &lt;a href="https://github.com/stevyhacker/LokalBot/pull/665" target="_blank" rel="noopener"&gt;PR #665&lt;/a&gt; also caught a logging mistake in our new speed counter, which had been dividing generated words by the total request time (including the initial prompt-reading pause) and understating generation speed on long meetings. Starting the timer right when the first generated word begins fixed the number.&lt;/p&gt;
 
-&lt;h2&gt;How to try it&lt;/h2&gt;
-&lt;p&gt;On macOS, open &lt;strong&gt;Settings &amp;gt; Models &amp;gt; Advanced&lt;/strong&gt; and turn on &lt;strong&gt;Use unified inference engine (experimental)&lt;/strong&gt;. On Windows and Linux, launch LokalBot with &lt;code&gt;LOKALBOT_INFER_UNIFIED=1&lt;/code&gt; (and set &lt;code&gt;LOKALBOT_INFER_LEGACY=1&lt;/code&gt; anytime if you want to force the old server back on).&lt;/p&gt;
-&lt;p&gt;Before making &lt;code&gt;lokalbot-inferd&lt;/code&gt; the default for everyone, I want to merge the three Mac text roles into a single background process, cache compiled JSON schemas across requests, and run another week of daily calls across Mac, Windows Vulkan, and Linux. You can browse the rest of our model tests on the &lt;a href="https://www.lokalbot.com/benchmarks"&gt;Local Desktop AI Leaderboard&lt;/a&gt;.&lt;/p&gt;</content>
+&lt;h2&gt;Now default in v0.16.0&lt;/h2&gt;
+&lt;p&gt;As of &lt;a href="https://github.com/stevyhacker/LokalBot/releases/tag/v0.16.0" target="_blank" rel="noopener"&gt;LokalBot v0.16.0&lt;/a&gt; (December 14, 2026, &lt;a href="https://github.com/stevyhacker/LokalBot/pull/684" target="_blank" rel="noopener"&gt;PR #684&lt;/a&gt;), &lt;code&gt;lokalbot-inferd&lt;/code&gt; is on by default for supported local text models on new installs and any existing install without an explicit saved engine choice. If startup ever fails, LokalBot falls back locally to &lt;code&gt;llama-server&lt;/code&gt;. You can switch runtimes anytime under &lt;strong&gt;Settings &amp;gt; Models &amp;gt; Advanced&lt;/strong&gt; across Mac, Windows, and Linux (or set &lt;code&gt;LOKALBOT_INFER_LEGACY=1&lt;/code&gt; on Windows and Linux to force &lt;code&gt;llama-server&lt;/code&gt;).&lt;/p&gt;
+&lt;p&gt;&lt;code&gt;PR #684&lt;/code&gt; also added task-scoped prompt-prefix reuse across multi-step Ask lookups and meeting-notes passes, preserved Apple Silicon autocomplete cache prefixes across live edits, and added post-pause autocomplete warmup. Next on the roadmap are merging the three Mac text roles into a single background daemon process and caching compiled JSON Schema automata across requests. You can browse the rest of our model evaluations on the &lt;a href="https://www.lokalbot.com/benchmarks"&gt;Local Desktop AI Leaderboard&lt;/a&gt;.&lt;/p&gt;</content>
   </entry>
   <entry>
     <title>Fine-Tuning Four Small Local Models Against a Swift Validator Loop</title>
