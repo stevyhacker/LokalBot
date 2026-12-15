@@ -75,17 +75,18 @@ def press_to_talk(clip):
     return released, pressed
 
 
-def select_text():
+def select_text(select=True):
     x("type", "--delay", "12", "First paragraph")
     x("key", "Return")
     x("type", "--delay", "12", "Northwind prototype")
-    x("key", "shift+Home")
+    if select:
+        x("key", "shift+Home")
     time.sleep(0.3)
     document = next(
         n for n in tree(active_frame("soffice")) if n.get_role_name() == "document text"
     )
     paragraph = document.get_child_at_index(1)
-    assert A.Text.get_n_selections(paragraph) == 1
+    assert A.Text.get_n_selections(paragraph) == int(select)
     return document, paragraph
 
 
@@ -767,6 +768,12 @@ def run_memory(app):
 
 def run(app):
     time.sleep(2.6)
+    if os.environ.get("SHADOW_LIVE"):
+        from live import exercise
+
+        exercise(app, keys, count, record, select_text, memory_snapshot)
+        assert all(row["success"] for row in trials)
+        return
     if os.environ.get("SHADOW_MEMORY"):
         run_memory(app)
         return
@@ -818,6 +825,8 @@ def launch():
         cotypingEnabled=False,
         autoRecordMode="Never auto-record",
         shadowLocalEnabled=True,
+        shadowLiveEnabled=bool(os.environ.get("SHADOW_LIVE"))
+        and not os.environ.get("SHADOW_PREVIOUS"),
         shadowControlEnabled=not os.environ.get("SHADOW_GUIDE"),
         shadowMeetingsEnabled=bool(os.environ.get("SHADOW_DRAFT")),
         builtInModelID="qwen3.5-2b-lokalbot-v4",
@@ -825,6 +834,12 @@ def launch():
         transcriptionModel="qwen3-asr-0.6b-lokalbot-v1",
         llamaBackend="cpu",
     )
+    if os.environ.get("SHADOW_LIVE"):
+        settings.update(
+            dreamingEnabled=os.environ.get("SHADOW_CASE") == "canvas", dreamingHour=0
+        )
+    if os.environ.get("SHADOW_CASE") == "excluded":
+        settings["excludedApps"] = "Mousepad,mousepad"
     audit = bool(os.environ.get("SHADOW_AUDIT"))
     if audit:
         origin = "https://shadow-benchmark.invalid"
@@ -855,12 +870,16 @@ def launch():
     os.environ["RUST_LOG"] = "warn"
     os.environ["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/lvp_icd.json"
     os.environ["LP_NUM_THREADS"] = "3"
-    command = [binary + "lokalbot", "--lokalbot-storage-root", home]
+    executable = binary + "lokalbot"
+    if os.environ.get("SHADOW_PREVIOUS"):
+        executable = "Local/ShadowControlBench/baseline/lokalbot"
+    command = [executable, "--lokalbot-storage-root", home]
     if audit:
         command = [
             "strace",
             "-D",
             "-f",
+            "--seccomp-bpf",
             "-qq",
             "-s",
             "0",
@@ -891,7 +910,9 @@ def launch():
                 row
             )
             destinations.add(matches[0])
-        if not os.environ.get("SHADOW_NO_MODELS"):
+        if os.environ.get("SHADOW_CASE") == "excluded":
+            assert not sockets
+        elif not os.environ.get("SHADOW_NO_MODELS"):
             assert sockets
         print("Check network", len(sockets), sorted(destinations))
         clipboard = subprocess.check_output(["xsel", "-b", "-o"], text=True, timeout=3)
@@ -903,10 +924,22 @@ def launch():
                 "northwind",
                 "cobalt",
                 "mira will",
+                "briskmaple",
+                "the experimental collaboration",
+                "to this invitation",
                 "click bold",
                 "click underline",
                 "click italic",
                 "keep only the first sentence",
+                "confirm insert",
+                "insert the draft",
+                "what is the project name",
+                "insert hello there",
+                "select northwind",
+                "what changed on screen",
+                "what color is the large shape",
+                "the large shape is",
+                "data:image/jpeg;base64",
             ):
                 assert marker not in body, path.name
         assert not list(home.rglob("*.wav"))

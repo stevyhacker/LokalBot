@@ -51,19 +51,21 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 
 ## Local Shadow
 
-Open **Settings → Ask → Local Shadow**, enable **Use Local Shadow** and focus a document. Tap **Ctrl+Alt+J** to type an English command, or hold until **Listening** appears and release after speaking. Escape cancels pending work. A keyboard shortcut conflict must be resolved before use.
+Open **Settings → Ask → Local Shadow** and enable **Use Local Shadow**. For a voice session, enable **Hands-free session**, focus a document and press **Ctrl+Alt+J** once. Wait for **Listening**. Try “What changed?”, “Show me Northwind” or “What color is the shape?” and interrupt with a follow-up at any time. Say “Stop” to finish. The microphone and window feed run only during the visible session. Switching windows or taking over also stops it.
+
+With hands-free mode off, tap the shortcut to type or hold it to speak and release to submit. Escape cancels pending work in both modes. Resolve shortcut conflicts before first use.
 
 | App | Native operations |
 | --- | --- |
-| LibreOffice Writer on X11 | Locate and toggle Bold, Italic or Underline on the Formatting toolbar. Review and insert text at a caret in a supported paragraph. |
+| LibreOffice Writer on X11 | Locate and toggle Bold, Italic or Underline on the Formatting toolbar. Select a unique phrase, clear the selection or insert reviewed text at a caret in the focused paragraph. |
 | Evince on X11 | Locate zoom and change the document zoom level. |
-| Mousepad or gedit on X11 | Review and insert text at a caret in an editable multiline field. |
-| Word or LibreOffice Writer on Windows | Locate or change supported formatting toggles and the status-bar zoom slider when exposed through UI Automation. |
-| Notepad on Windows | Reviewed insertion in a supported native Edit or RichEdit field. |
+| Mousepad or gedit on X11 | Select text, move to the start or end, or insert reviewed text at a caret in an editable multiline field. |
+| Word or LibreOffice Writer on Windows | Select a unique phrase or clear the selection. Locate or change formatting toggles and the status-bar zoom slider when exposed through UI Automation. |
+| Notepad on Windows | Selection, navigation and reviewed insertion in a supported native Edit or RichEdit field. |
 
-Try “Show Bold” in Writer. **Allow document changes** enables “Turn on Bold”, “Zoom out” and “Insert hello” where available. **Allow meeting drafts** adds “Draft from meeting Northwind” in a supported editor. **Open meeting** cancels the draft and takes you to the notes. To use the draft, check the source title and date, edit the preview or request a revision, then click **Insert**. A selection must be collapsed before insertion. Unknown apps, private windows, ambiguous controls and changed targets block the operation. App paths and English accessibility labels matter. Sandboxed packages, custom toolbars and localized controls can prevent a match.
+Guide is read-only. **Allow document changes** enables “Select Northwind”, “Make this bold”, “Turn it off”, “Clear the selection” and “Zoom out” in supported apps. Selection and navigation by voice require hands-free mode. An insert needs a collapsed caret. Say “Insert hello” or follow a screen answer with “Insert that”. **Allow meeting drafts** adds “Draft from meeting Northwind”. Review the destination and source, say “Keep only the first sentence” to revise and “Next page” to see more. Say “Insert the draft” after the final page or “Cancel draft”. “Open meeting” ends the session and opens the cited notes. In one-shot mode, click **Insert** to approve.
 
-Typing direct commands needs no model. Voice uses an installed Qwen3-ASR model. Meeting drafts use an installed built-in Think model. Neither uses a remote fallback. On Linux, X11 with XInput 2.1, XRes and the desktop accessibility bus is required. Wayland does not provide the same native target and input checks here. See the [design and limits](../Docs/decisions/0025-shadow-mode.md#local-shadow) and [replay instructions](../Benchmarks/ShadowControl/REPORT.md).
+Typing direct commands needs no model. Voice uses installed Qwen3-ASR weights. Drafting and text-based answers use an installed built-in Think model. Screen questions need local text recognition. The optional Qwen3.5 2B vision pair handles images and colors. No remote provider or paid account is required. Browser windows, excluded apps, sensitive fields and ambiguous actions are blocked. Unknown app paths, sandboxed packages, custom toolbars and localized control names can prevent native control. On Linux, use X11 with XInput 2.1, XRes and AT-SPI. Hands-free mode additionally requires the Composite extension. Wayland lacks the target and input checks used here. See [the design](../Docs/decisions/0025-shadow-mode.md#local-shadow) and [the voice benchmark](../Benchmarks/ShadowControl/LIVE.md).
 
 ## Think providers
 

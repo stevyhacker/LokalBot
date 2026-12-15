@@ -149,3 +149,132 @@ final class ShadowVoiceBenchmarks: XCTestCase {
         Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
     }
 }
+
+extension ShadowVoiceBenchmarks {
+    private static let liveClips: [(String, Bool, ShadowLiveIntent)] = [
+        ("bold", false, .command(.change(.bold, nil))),
+        ("italic", false, .command(.change(.italic, nil))),
+        ("underline", false, .command(.change(.underline, nil))),
+        ("in", false, .command(.change(.zoomIn, nil))),
+        ("out", false, .command(.change(.zoomOut, nil))),
+        ("live-select", false, .select(.phrase("northwind"))),
+        ("live-make", false, .command(.change(.bold, true))),
+        ("live-off", false, .command(.change(.bold, false))),
+        ("live-clear", false, .select(.clear)),
+        ("live-point", false, .point("northwind")),
+        ("live-colors", false, .ask),
+        ("live-change", false, .ask),
+        ("live-question", false, .ask),
+        ("live-read", false, .ask),
+        ("live-compose", false, .ask),
+        ("live-answer", false, .insertAnswer),
+        ("live-cancel", true, .discard),
+        ("yesterday", false, .command(.meeting("northwind", yesterday: true))),
+        ("first", true, .edit),
+        ("live-next", true, .next),
+        ("live-previous", true, .previous),
+        ("live-ignored", true, .unknown),
+        ("live-refuse", true, .unknown),
+        ("live-refuseedit", true, .unknown),
+        ("live-approve", true, .confirm),
+        ("unsafe", false, .unknown),
+        ("live-interrupt", false, .end),
+        ("stop", false, .end),
+    ]
+
+    func testPacedLiveSpeech() async throws {
+        guard let path = ProcessInfo.processInfo.environment["LOKALBOT_SHADOW_LIVE_AUDIO"] else {
+            throw XCTSkip("Generate the offline Shadow clips and set LOKALBOT_SHADOW_LIVE_AUDIO to opt in.")
+        }
+        guard LocalRuntimeOwner.current == .unitTests else { return XCTFail("Needs the unit test ports") }
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        let engine = try QwenASREngine.installedForCommands(preferred: .qwenASR17BLokalBotV3)
+        do {
+            let start = DispatchTime.now().uptimeNanoseconds
+            try await engine.prepareLocalCommand()
+            print("Shadow live prepare \(elapsed(since: start)) \(engine.displayName)")
+            for (clip, reviewing, expected) in Self.liveClips {
+                for voice in ["Samantha", "Karen"] {
+                    let name = "\(voice)-\(clip)"
+                    let audio = try loadAudio(name, from: folder).finish()
+                    let turn = try await paced(audio, engine: engine, reviewing: reviewing)
+                    let matches = try resolves(turn.intents, to: expected)
+                    print("Shadow live clip \(name) \(turn.fromStart) \(turn.fromEnd) \(turn.lag) \(matches)")
+                    XCTAssertTrue(matches, "\(name) did not resolve to \(expected)")
+                }
+            }
+        } catch {
+            await engine.shutdown()
+            throw error
+        }
+        await engine.shutdown()
+    }
+
+    private func resolves(_ intents: [ShadowLiveIntent], to expected: ShadowLiveIntent) throws -> Bool {
+        guard intents.count == 1, let actual = intents.first else { return false }
+        switch (actual, expected) {
+        case (.select(.phrase(let value)), .select(.phrase(let label))), (.point(let value), .point(let label)):
+            let range = try ShadowSelection.phrase(value).range(in: label, old: NSRange(location: 0, length: 0))
+            return range == NSRange(location: 0, length: label.utf16.count)
+        case (.command(.meeting(let query, true)), .command(.meeting(let title, true))):
+            let now = Date()
+            let day = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -1, to: now))
+            let item = Meeting(id: UUID(), title: title, appName: "Demo", startedAt: day, endedAt: day,
+                               relativePath: "meetings/example")
+            return try ShadowLocalDraft.meeting(named: query, in: [item], yesterday: true, now: now).id == item.id
+        default:
+            return actual == expected
+        }
+    }
+
+    private struct TimedTurn {
+        var intents: [ShadowLiveIntent] = []
+        var fromStart: Double = 0
+        var fromEnd: Double = 0
+        var lag: Double = 0
+    }
+
+    private func paced(_ audio: [Float], engine: QwenASREngine, reviewing: Bool) async throws -> TimedTurn {
+        var endpoint = ShadowSpeechEndpoint()
+        var speech: Task<String, Error>?
+        defer { speech?.cancel() }
+        var result = TimedTurn()
+        let first = try XCTUnwrap(audio.firstIndex { abs($0) >= 0.01 })
+        let last = try XCTUnwrap(audio.lastIndex { abs($0) >= 0.01 })
+        let samples = audio + [Float](repeating: 0, count: 8_000)
+        let start = DispatchTime.now().uptimeNanoseconds
+        let onset = start + UInt64(first) * 62_500
+        let end = start + UInt64(last + 1) * 62_500
+        for position in stride(from: 320, through: samples.count, by: 320) {
+            let due = start + UInt64(position) * 62_500
+            let now = DispatchTime.now().uptimeNanoseconds
+            if now < due { try await Task.sleep(nanoseconds: due - now) }
+            if result.intents.isEmpty {
+                let delivery = DispatchTime.now().uptimeNanoseconds
+                result.lag = max(result.lag, (Double(delivery) - Double(due)) / 1_000_000)
+            }
+            for event in endpoint.feed(Array(samples[(position - 320) ..< position])) {
+                switch event {
+                case .began: break
+                case .resumed:
+                    speech?.cancel()
+                    speech = nil
+                case .candidate(let buffer):
+                    speech?.cancel()
+                    speech = Task { try await engine.transcribeLocalCommand(samples: buffer) }
+                case .utterance:
+                    let candidate = try XCTUnwrap(speech)
+                    let text = try await candidate.value
+                    result.intents.append(ShadowLiveIntent.parse(text, reviewing: reviewing, last: .bold))
+                    let ready = DispatchTime.now().uptimeNanoseconds
+                    result.fromStart = (Double(ready) - Double(onset)) / 1_000_000
+                    result.fromEnd = (Double(ready) - Double(end)) / 1_000_000
+                    speech = nil
+                case .rejected:
+                    XCTFail("Unexpected rejection of a synthetic utterance")
+                }
+            }
+        }
+        return result
+    }
+}

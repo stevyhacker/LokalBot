@@ -1,12 +1,14 @@
 # Local Shadow latency and replay
 
+This report covers the original **one-shot mode** in [the earlier PR revision](https://github.com/stevyhacker/LokalBot/tree/f418ffea9916bfd4032fca4049cf4e55f62edc12/Benchmarks/ShadowControl). For the continuous session, see the [hands-free benchmark](LIVE.md). Release of a shortcut and the end of audible speech are different starting points.
+
 15 December 2026 · LokalBot 0.16.0 development checkout · base `d497bd7a`
 
 **Formatting became visible in Writer in 50.9 ms after Return and 188.4 ms after voice release** on a warm CPU-only Linux desktop. Timing from the initial shortcut gives 467.9 ms typed and 2.13 s spoken. The native formatting shortcut reached the same visible effect in 16.0 ms. These are medians.
 
 **A spoken request for yesterday’s decision, a spoken revision and an approved insertion took 11.36 s end to end** at the median. That includes both spoken instructions and scripted review time. From release, the warm initial draft took 0.99 s to become visible and the revision took 795.3 ms. The writing model only runs on the meeting path.
 
-[Editable Excalidraw board](Local-Shadow.excalidraw) · [Per-trial data](results.json) · [Feature scope](../../Docs/decisions/0025-shadow-mode.md#local-shadow) · [Reproduction](#reproduction)
+[Original Excalidraw board](https://github.com/stevyhacker/LokalBot/blob/f418ffea9916bfd4032fca4049cf4e55f62edc12/Benchmarks/ShadowControl/Local-Shadow.excalidraw) · [Per-trial data](results.json) · [Feature scope](../../Docs/decisions/0025-shadow-mode.md#local-shadow) · [Reproduction](#reproduction)
 
 ## Linux desktop
 
@@ -197,7 +199,8 @@ export TEST_RUNNER_LOKALBOT_SHADOW_AUDIO="$PWD/Local/ShadowControlBench/audio"
 xcodebuild -project LokalBot.xcodeproj -scheme LokalBot \
   -destination "platform=macOS,arch=arm64" \
   -derivedDataPath "$(bash Scripts/test/unit-tests.sh --derived-data-path)" \
-  -skip-testing:LokalBotUITests -only-testing:LokalBotBenchmarks/ShadowVoiceBenchmarks \
+  -skip-testing:LokalBotUITests -only-testing:LokalBotBenchmarks/ShadowVoiceBenchmarks/testLocalSpeechToCommand \
+  -only-testing:LokalBotBenchmarks/ShadowVoiceBenchmarks/testLocalVoiceDraftAndRevision \
   test 2>&1 | tee Local/ShadowControlBench/mac.log
 uv run --no-project python Benchmarks/ShadowControl/report.py Local/ShadowControlBench/mac.log
 ```

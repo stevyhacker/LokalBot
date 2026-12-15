@@ -18,13 +18,22 @@ touch "$HOME/synthetic-only"
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
 export XDG_SESSION_TYPE=x11 SAL_USE_VCLPLUGIN=gtk3 GTK_MODULES=gail:atk-bridge NO_AT_BRIDGE=0 GDK_BACKEND=x11 LANG=C.UTF-8
 unset LOKALBOT_STORAGE_ROOT PULSE_SERVER PIPEWIRE_REMOTE XDG_SESSION_ID SSH_AUTH_SOCK WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XDG_CURRENT_DESKTOP
-if [[ "${1:-}" == "--app" && -z "${SHADOW_NO_MODELS:-}" ]]; then
+if [[ "${1:-}" == "--live" ]]; then
+    export SHADOW_LIVE=1
+fi
+if [[ ( "${1:-}" == "--app" || "${1:-}" == "--live" ) && -z "${SHADOW_NO_MODELS:-}" ]]; then
     assets=$(realpath "$assets")
     test -x "$assets/llama-b12977/llama-server"
     runtime="$HOME/runtimes/llama-cpp/b12977-ubuntu-x64"
     speech="$HOME/models/speech/qwen3-asr-0.6b-lokalbot-v1"
     mkdir -p "$runtime" "$speech"
     ln -s "$assets/llama-b12977" "$runtime/bin"
+    if [[ -n "${SHADOW_LIVE_VISION:-}" ]]; then
+        for f in Qwen3.5-2B-Q4_K_M.gguf Qwen3.5-2B-mmproj-F16.gguf; do
+            test -s "$assets/$f"
+            ln -s "$assets/$f" "$HOME/models/$f"
+        done
+    fi
     for f in Qwen3-ASR-0.6B-LokalBot-v1-Q8_0.gguf mmproj-Qwen3-ASR-0.6B-Q8_0.gguf; do
         ln -s "$assets/$f" "$speech/$f"
     done
@@ -38,5 +47,5 @@ fi
 printf 'Using disposable desktop %s\n' "$HOME" >&2
 entry=run.py
 if [[ "${1:-}" = "--audio-check" ]]; then entry=virtual_audio.py; fi
-if [[ "${1:-}" = "--app" ]]; then entry=app.py; fi
+if [[ "${1:-}" = "--app" || "${1:-}" = "--live" ]]; then entry=app.py; fi
 exec xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' dbus-run-session -- /usr/bin/python3 -B "Benchmarks/ShadowControl/$entry" "$@"

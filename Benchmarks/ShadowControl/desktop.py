@@ -62,22 +62,17 @@ def tree(node):
             yield from tree(child)
 
 
-def target_app(name):
-    desk = A.get_desktop(0)
-    for i in range(desk.get_child_count()):
-        app = desk.get_child_at_index(i)
-        if app.get_name() == name:
-            return app
-    raise RuntimeError(name)
-
-
 def active_frame(name):
-    app = target_app(name)
-    for i in range(app.get_child_count()):
-        window = app.get_child_at_index(i)
-        window.clear_cache()
-        if window.get_state_set().contains(A.StateType.ACTIVE):
-            return window
+    desk = A.get_desktop(0)
+    for index in range(desk.get_child_count()):
+        app = desk.get_child_at_index(index)
+        if app.get_name() != name:
+            continue
+        for i in range(app.get_child_count()):
+            window = app.get_child_at_index(i)
+            window.clear_cache()
+            if window.get_state_set().contains(A.StateType.ACTIVE):
+                return window
     raise RuntimeError("No active document")
 
 
