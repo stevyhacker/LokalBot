@@ -19,7 +19,7 @@ struct ShadowInputSnapshot: Equatable, Sendable {
 }
 
 struct ShadowDocument: Equatable, Sendable {
-    enum Application: String, Sendable {
+    enum Application: String, CaseIterable, Sendable {
         case textEdit = "com.apple.TextEdit"
         case preview = "com.apple.Preview"
 

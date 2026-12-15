@@ -490,7 +490,8 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var localShadowSettings: some View {
-        Text("\(shadowEnableHelpText) TextEdit · Preview")
+        let apps = ShadowDocument.Application.allCases.map(\.name).joined(separator: " · ")
+        Text(verbatim: "\(shadowEnableHelpText) \(apps)")
             .font(.caption)
             .foregroundStyle(.secondary)
         Toggle(isOn: $app.settings.shadowControlEnabled) {
