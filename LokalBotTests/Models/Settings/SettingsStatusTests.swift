@@ -119,6 +119,9 @@ final class SettingsStatusTests: XCTestCase {
         XCTAssertEqual(local.access(.screenRecording), .notNeeded)
         XCTAssertTrue(local.features(using: .accessibility).contains(.shadow))
         XCTAssertTrue(local.features(using: .inputMonitoring).contains(.shadow))
+        value.settings.shadowLiveEnabled = true
+        XCTAssertEqual(SettingsStatus(value).features(using: .screenRecording), [.shadow])
+        value.settings.shadowLiveEnabled = false
         value.settings.screenContextCaptureMode = .visualContext
         XCTAssertEqual(SettingsStatus(value).features(using: .screenRecording), [.screenText])
     }

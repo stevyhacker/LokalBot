@@ -121,7 +121,41 @@ fn virtual_screen() -> WindowRect {
     }
 }
 
-fn copy_screen(area: WindowRect) -> anyhow::Result<CapturedImage> {
+pub(crate) fn capture_window_only(
+    window: &FocusedWindow,
+) -> anyhow::Result<(CapturedImage, WindowRect)> {
+    let _dpi = DpiScope::enter();
+    let handle = hwnd(window.id);
+    let mut rect = RECT::default();
+    unsafe {
+        anyhow::ensure!(GetForegroundWindow() == handle && window_pid(handle) == window.pid);
+        GetWindowRect(handle, &mut rect)?;
+    }
+    let width = rect.right.saturating_sub(rect.left);
+    let height = rect.bottom.saturating_sub(rect.top);
+    anyhow::ensure!(width > 0 && height > 0 && i64::from(width) * i64::from(height) <= 33_554_432);
+    let image = copy_pixels(
+        WindowRect {
+            x: 0,
+            y: 0,
+            width: width as u32,
+            height: height as u32,
+        },
+        Some(handle),
+    )?;
+    anyhow::ensure!(!image.is_uniform());
+    Ok((
+        image,
+        WindowRect {
+            x: rect.left,
+            y: rect.top,
+            width: width as u32,
+            height: height as u32,
+        },
+    ))
+}
+
+fn copy_pixels(area: WindowRect, target: Option<HWND>) -> anyhow::Result<CapturedImage> {
     let (width, height) = (area.width as i32, area.height as i32);
     unsafe {
         let screen = GetDC(None);
@@ -131,17 +165,22 @@ fn copy_screen(area: WindowRect) -> anyhow::Result<CapturedImage> {
         let memory = CreateCompatibleDC(Some(screen));
         let bitmap = CreateCompatibleBitmap(screen, width, height);
         let previous = SelectObject(memory, HGDIOBJ(bitmap.0));
-        let copied = BitBlt(
-            memory,
-            0,
-            0,
-            width,
-            height,
-            Some(screen),
-            area.x,
-            area.y,
-            SRCCOPY | CAPTUREBLT,
-        );
+        let copied = if let Some(window) = target {
+            use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+            PrintWindow(window, memory, PRINT_WINDOW_FLAGS(2)).ok()
+        } else {
+            BitBlt(
+                memory,
+                0,
+                0,
+                width,
+                height,
+                Some(screen),
+                area.x,
+                area.y,
+                SRCCOPY | CAPTUREBLT,
+            )
+        };
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -220,7 +259,7 @@ impl WindowCapture for GdiCapture {
         let area = rect
             .intersection(&virtual_screen())
             .context("the window is outside the screen")?;
-        let image = copy_screen(area)?;
+        let image = copy_pixels(area, None)?;
         if image.is_uniform() {
             bail!("the window's pixels could not be read");
         }

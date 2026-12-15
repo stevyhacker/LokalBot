@@ -248,7 +248,7 @@ struct SettingsStatus: Equatable {
         case .screenRecording:
             if settings.effectiveScreenContextCaptureMode.capturesPixels { features.append(.screenText) }
             if settings.dictationEnabled, dictationReadsWindow { features.append(.dictation) }
-            if settings.shadowEnabled && !settings.shadowLocalEnabled { features.append(.shadow) }
+            if settings.shadowEnabled && (!settings.shadowLocalEnabled || settings.shadowLiveEnabled) { features.append(.shadow) }
         case .calendar:
             if settings.calendarDetectionEnabled { features.append(.meetings) }
         }

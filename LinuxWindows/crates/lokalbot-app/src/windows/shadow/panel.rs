@@ -9,7 +9,7 @@ use gpui_kit::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
     Window, WindowBounds, WindowKind, WindowOptions, div, point, px, size,
 };
-use lokalbot_engine::shadow::{Display, Input, Revision};
+use lokalbot_engine::shadow::{Display, Input, LiveDisplay, LiveStage, Revision, Source};
 use lokalbot_i18n::tr;
 use lokalbot_platform::shadow::{Issue, Mode, Outcome};
 
@@ -23,6 +23,7 @@ pub(super) fn open(
     display: Display,
     cx: &mut App,
 ) -> Option<AnyWindowHandle> {
+    let live = matches!(display, Display::Live(_));
     let revisable = matches!(
         display,
         Display::Preview {
@@ -32,9 +33,10 @@ pub(super) fn open(
     );
     let focused = matches!(display, Display::Prompt { .. } | Display::Preview { .. });
     let (width, height) = match display {
+        Display::Live(_) => (540., 274.),
         Display::Prompt { .. } => (570., 220.),
         Display::Preview { .. } => (590., if revisable { 396. } else { 350. }),
-        Display::Finished(Ok(Outcome::Located(..))) => (164., 44.),
+        Display::Mark(_) | Display::Finished(Ok(Outcome::Located(..))) => (164., 44.),
         Display::Finished(Err(_)) => (510., 88.),
         _ => (410., 60.),
     };
@@ -43,7 +45,7 @@ pub(super) fn open(
     if !focused && let Some(screen) = cx.primary_display() {
         let visible = screen.bounds();
         bounds.origin.y = visible.origin.y + visible.size.height - size.height - px(72.);
-        if let Display::Finished(Ok(Outcome::Located(_, rect))) = &display {
+        if let Display::Mark(rect) | Display::Finished(Ok(Outcome::Located(_, rect))) = &display {
             let frame = lokalbot_platform::autocomplete::Rect {
                 x: rect.x as f32,
                 y: rect.y as f32,
@@ -79,6 +81,9 @@ pub(super) fn open(
     })
     .ok()
     .map(|(handle, view)| {
+        if live {
+            cx.default_global::<super::Controller>().live = Some(view.downgrade());
+        }
         if revisable {
             cx.default_global::<super::Controller>().review = Some(view.downgrade());
         }
@@ -106,6 +111,14 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut subscriptions = Vec::new();
+        if matches!(display, Display::Live(_)) {
+            subscriptions.push(cx.on_release(|this, cx| {
+                let state = cx.default_global::<super::Controller>();
+                if !this.submitted && state.generation == this.generation && state.turn.is_some() {
+                    super::revoke(cx);
+                }
+            }));
+        }
         let text = if matches!(display, Display::Prompt { .. } | Display::Preview { .. }) {
             let review = matches!(display, Display::Preview { .. });
             let input = cx.new(|cx| {
@@ -186,6 +199,11 @@ impl Panel {
             submitted: false,
             _subscriptions: subscriptions,
         }
+    }
+
+    pub(super) fn refresh(&mut self, display: Display, cx: &mut Context<Self>) {
+        self.display = display;
+        cx.notify();
     }
 
     fn review_focused(&self, window: &Window) -> bool {
@@ -296,21 +314,9 @@ impl Panel {
         {
             return;
         }
-        let id = source.id;
-        let data = AppData::global(cx);
-        let allowed = super::meetings_allowed(data.read(cx))
-            && data
-                .read(cx)
-                .meetings
-                .iter()
-                .any(|meeting| meeting.id == id);
+        let source = source.clone();
         self.cancel(window, cx);
-        if allowed {
-            data.update(cx, |data, cx| {
-                data.open_meeting(id, MeetingTab::Notes, None, cx)
-            });
-            crate::windows::activate_main(cx);
-        }
+        reveal_source(&source, cx);
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -320,8 +326,44 @@ impl Panel {
     }
 }
 
+pub(super) fn reveal_source(source: &Source, cx: &mut App) {
+    let id = source.id;
+    let data = AppData::global(cx);
+    if super::meetings_allowed(data.read(cx))
+        && data
+            .read(cx)
+            .meetings
+            .iter()
+            .any(|meeting| meeting.id == id)
+    {
+        data.update(cx, |data, cx| {
+            data.open_meeting(id, MeetingTab::Notes, None, cx)
+        });
+        crate::windows::activate_main(cx);
+    }
+}
+
+fn live_message(frame: &LiveDisplay) -> String {
+    match frame.stage {
+        LiveStage::Starting => tr("Starting…").into(),
+        LiveStage::Listening => tr("Listening…").into(),
+        LiveStage::Speaking => tr("Listening to you…").into(),
+        LiveStage::Transcribing => message(&Display::Processing),
+        LiveStage::Reading => tr("Reading the window…").into(),
+        LiveStage::Drafting => tr("Drafting from local notes…").into(),
+        LiveStage::Revising => message(&Display::Revising),
+        LiveStage::Review => tr("Check the text and destination.").into(),
+        LiveStage::ReviewAgain => tr("Still waiting for confirmation.").into(),
+        LiveStage::Answer => tr("On screen").into(),
+        LiveStage::Point(_) => tr("Found in this window").into(),
+        LiveStage::Action(outcome) => message(&Display::Finished(Ok(outcome))),
+        LiveStage::Retry(issue) => message(&Display::Finished(Err(issue))),
+    }
+}
+
 fn message(display: &Display) -> String {
     match display {
+        Display::Mark(_) => format!("↑  {}", tr("On screen")),
         Display::Listening => tr("Listening… Release to run").into(),
         Display::Processing => tr("Transcribing…").into(),
         Display::Drafting { .. } => tr("Drafting from local notes…").into(),
@@ -335,6 +377,7 @@ fn message(display: &Display) -> String {
             tr(if *set { "On" } else { "Off" })
         ),
         Display::Finished(Ok(Outcome::Zoomed(control))) => tr(control.name()).into(),
+        Display::Finished(Ok(Outcome::Selected)) => tr("Selection updated").into(),
         Display::Finished(Ok(Outcome::Inserted)) => tr("Text inserted and verified").into(),
         Display::Finished(Err(error)) => tr(match error {
             Issue::Cancelled => "Cancelled",
@@ -352,7 +395,7 @@ fn message(display: &Display) -> String {
 }
 
 impl Render for Panel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lb = cx.lb().clone();
         let mut body = v_flex()
             .size_full()
@@ -364,8 +407,121 @@ impl Render for Panel {
             .rounded_lg()
             .justify_center()
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel(window, cx)));
+        if let Display::Live(frame) = &mut self.display {
+            if let Some(token) = frame.visible.take() {
+                let generation = self.generation;
+                window.on_next_frame(move |_, cx| {
+                    let controller = cx.global::<super::Controller>();
+                    if controller.generation == generation
+                        && let Some(turn) = &controller.turn
+                    {
+                        turn.send(Input::Visible(token));
+                    }
+                });
+                window.request_animation_frame();
+            }
+            let label = live_message(frame);
+            let status = if frame.count > 1 {
+                format!("{label}    {} / {}", frame.page, frame.count)
+            } else {
+                label
+            };
+            let hint = if frame.page < frame.count {
+                "“Next page”"
+            } else if matches!(frame.stage, LiveStage::Review | LiveStage::ReviewAgain) {
+                "“Insert the draft”    ·    “Cancel draft”"
+            } else {
+                "“What changed?”    ·    “Stop”"
+            };
+            let content = if frame.text.is_empty() {
+                if matches!(
+                    frame.stage,
+                    LiveStage::Listening | LiveStage::Action(_) | LiveStage::Retry(_)
+                ) {
+                    "“What’s on my screen?”    ·    “Show Bold”".to_string()
+                } else {
+                    String::new()
+                }
+            } else {
+                frame.text.clone()
+            };
+            let badge = if self.mode == Mode::Guide {
+                "Guide"
+            } else {
+                "Control"
+            };
+            return body
+                .p(px(14.))
+                .gap(px(7.))
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .rounded_md()
+                                .bg(lb.chip_fill)
+                                .text_color(lb.accent_text)
+                                .text_size(ty::CAPTION)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .px(px(7.))
+                                .py(px(4.))
+                                .child(format!("●  {}  ·  {}", tr("Live on device"), tr(badge))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(lb.text_secondary)
+                                .text_size(ty::SECONDARY)
+                                .child(frame.destination.clone()),
+                        )
+                        .child(
+                            Button::new("shadow-live-stop")
+                                .small()
+                                .outline()
+                                .label(tr("Stop").to_string())
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(ty::BODY)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(status),
+                )
+                .when_some(frame.source.as_ref(), |this, source| {
+                    this.child(
+                        div()
+                            .truncate()
+                            .text_color(lb.text_secondary)
+                            .text_size(ty::CAPTION)
+                            .child(format!("{}    ·    “Open meeting”", source)),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .when(!frame.text.is_empty(), |this| {
+                            this.rounded_md().bg(lb.chip_fill).px(px(10.)).py(px(6.))
+                        })
+                        .text_size(px(14.))
+                        .line_height(px(18.))
+                        .child(content),
+                )
+                .child(
+                    div()
+                        .text_color(lb.text_secondary)
+                        .text_size(ty::SECONDARY)
+                        .child(hint),
+                );
+        }
         let Some(text) = &self.text else {
-            let running = !matches!(self.display, Display::Finished(_));
+            let running = !matches!(self.display, Display::Finished(_) | Display::Mark(_));
             return body.child(
                 h_flex()
                     .items_center()

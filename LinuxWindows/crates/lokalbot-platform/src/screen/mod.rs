@@ -164,6 +164,14 @@ pub trait WindowCapture: Send {
     fn name(&self) -> &'static str;
 }
 
+#[cfg(windows)]
+pub(crate) use win32::capture_window_only;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn live_window_capture() -> Box<dyn WindowCapture> {
+    Box::new(x11::X11Capture::isolated())
+}
+
 pub fn window_capture() -> Box<dyn WindowCapture> {
     #[cfg(windows)]
     {

@@ -1,12 +1,12 @@
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::Accessibility::IUIAutomationElement;
-use windows::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL};
+use windows::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETSEL};
 use windows::Win32::UI::WindowsAndMessaging::{
     ES_PASSWORD, ES_READONLY, GA_ROOT, GWL_STYLE, GetAncestor, GetClassNameW, GetWindowLongW,
     SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_GETTEXT, WM_GETTEXTLENGTH,
 };
 
-use crate::shadow::{Commit, Issue, Outcome, Result};
+use crate::shadow::{Commit, Issue, Outcome, Result, Selection};
 
 #[derive(PartialEq)]
 pub(super) struct Editor {
@@ -110,6 +110,38 @@ impl Editor {
             end,
             rich,
         })
+    }
+
+    pub(super) fn select(
+        &self,
+        root: HWND,
+        field: &IUIAutomationElement,
+        selection: Selection,
+        commit: Commit<'_>,
+    ) -> Result<Outcome> {
+        let text = String::from_utf16(&self.content).map_err(|_| Issue::Unsupported)?;
+        let range = selection.resolve(&text, self.end, true)?;
+        if !valid_caret(&self.content, range.start) || !valid_caret(&self.content, range.end) {
+            return Err(Issue::Unsupported);
+        }
+        if Self::read(root, field)? != *self
+            || !unsafe { field.CurrentHasKeyboardFocus()? }.as_bool()
+        {
+            return Err(Issue::Changed);
+        }
+        commit.authorize()?;
+        let _ = message(
+            HWND(self.hwnd as *mut _),
+            EM_SETSEL,
+            range.start,
+            range.end as isize,
+        );
+        super::verify(|| {
+            Self::read(root, field).is_ok_and(|now| {
+                now.content == self.content && now.start == range.start && now.end == range.end
+            })
+        })?;
+        Ok(Outcome::Selected)
     }
 
     pub(super) fn insert(

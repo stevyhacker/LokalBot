@@ -273,6 +273,7 @@ final class AppState: ObservableObject {
                 }
                 if settings.shadowEnabled != oldValue.shadowEnabled
                     || settings.shadowLocalEnabled != oldValue.shadowLocalEnabled
+                    || settings.shadowLiveEnabled != oldValue.shadowLiveEnabled
                     || settings.shadowControlEnabled != oldValue.shadowControlEnabled
                     || settings.shadowMeetingsEnabled != oldValue.shadowMeetingsEnabled
                     || settings.excludedApps != oldValue.excludedApps
@@ -881,6 +882,10 @@ final class AppState: ObservableObject {
                         self.openMeetingNotes(id)
                         WindowAccess.shared.open("main")
                     },
+                    localScreen: { [weak self] scene, question, prior in
+                        guard let self, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
+                        return try await scene.answer(question: question, prior: prior, settings: self.settings, storage: self.storage)
+                    },
                     localDraft: { [weak self] query, yesterday in
                         guard let self, self.libraryReady, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
                         return try await ShadowLocalDraft.make(
@@ -888,7 +893,9 @@ final class AppState: ObservableObject {
                             meetings: self.meetings, storage: self.storage)
                     },
                     localRevision: { [weak self] draft, instruction, onGenerate in
-                        guard let self, self.libraryReady, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
+                        guard let self, !self.dayMemoryPaused, draft.source == nil || self.libraryReady else {
+                            throw ShadowControlError.restricted
+                        }
                         return try await draft.revise(
                             instruction, settings: self.settings, storage: self.storage, onGenerate: onGenerate)
                     }))
@@ -3037,6 +3044,7 @@ final class AppState: ObservableObject {
                     && !self.dictation.isStarting
                     && !self.dictation.state.isWorking
                     && !cotypingGenerating
+                    && self.cachedShadow?.isBusy != true
                     && !self.pipeline.hasActiveWork
             },
             onError: { [weak self] message in
@@ -3265,6 +3273,7 @@ final class AppState: ObservableObject {
                     && !self.dictation.isStarting
                     && !self.dictation.state.isWorking
                     && !cotypingGenerating
+                    && self.cachedShadow?.isBusy != true
                     && !self.pipeline.hasActiveWork
                 guard lokalBotIsIdle else { return false }
                 return DreamScheduler.powerAllowsDreaming(

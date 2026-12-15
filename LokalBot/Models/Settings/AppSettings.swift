@@ -302,6 +302,7 @@ struct AppSettings: Codable, Equatable {
     var windowHandoffShortcut: DictationShortcut = .windowHandoffDefault
     var shadowEnabled: Bool = false
     var shadowLocalEnabled: Bool = false
+    var shadowLiveEnabled: Bool = false
     var shadowControlEnabled: Bool = false
     var shadowMeetingsEnabled: Bool = false
     var shadowShortcut: DictationShortcut = .shadowDefault
@@ -798,6 +799,7 @@ struct AppSettings: Codable, Equatable {
         case windowHandoffShortcut
         case shadowEnabled
         case shadowLocalEnabled
+        case shadowLiveEnabled
         case shadowControlEnabled
         case shadowMeetingsEnabled
         case shadowShortcut
@@ -1053,6 +1055,7 @@ struct AppSettings: Codable, Equatable {
         try c.encode(windowHandoffShortcut, forKey: .windowHandoffShortcut)
         try c.encode(shadowEnabled, forKey: .shadowEnabled)
         try c.encode(shadowLocalEnabled, forKey: .shadowLocalEnabled)
+        try c.encode(shadowLiveEnabled, forKey: .shadowLiveEnabled)
         try c.encode(shadowControlEnabled, forKey: .shadowControlEnabled)
         try c.encode(shadowMeetingsEnabled, forKey: .shadowMeetingsEnabled)
         try c.encode(shadowShortcut, forKey: .shadowShortcut)
@@ -1296,6 +1299,7 @@ struct AppSettings: Codable, Equatable {
             ? storedWindowHandoffShortcut : defaults.windowHandoffShortcut
         shadowEnabled = decode(.shadowEnabled, defaults.shadowEnabled)
         shadowLocalEnabled = decode(.shadowLocalEnabled, defaults.shadowLocalEnabled)
+        shadowLiveEnabled = decode(.shadowLiveEnabled, defaults.shadowLiveEnabled)
         shadowControlEnabled = decode(.shadowControlEnabled, defaults.shadowControlEnabled)
         shadowMeetingsEnabled = decode(.shadowMeetingsEnabled, defaults.shadowMeetingsEnabled)
         let storedShadowShortcut = decode(.shadowShortcut, defaults.shadowShortcut)

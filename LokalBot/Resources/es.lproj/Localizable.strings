@@ -2779,3 +2779,14 @@
 "Revise" = "Revisar";
 "No supported controls here." = "Aquí no hay controles compatibles.";
 "Local Shadow requires X11 on Linux." = "Local Shadow requiere X11 en Linux.";
+"Hands-free session" = "Sesión manos libres";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Escucha y lee la ventana activa hasta que digas «Stop». El audio y las imágenes se mantienen en la memoria RAM.";
+"Press once and speak in English." = "Pulsa una vez y habla en inglés.";
+"Live on device" = "En directo en el dispositivo";
+"Optional for pictures and colors. Without it, answers use visible text." = "Opcional para imágenes y colores. Sin este modelo, las respuestas usan el texto visible.";
+"Listening to you…" = "Te escucho…";
+"On screen" = "En pantalla";
+"Found in this window" = "Encontrado en esta ventana";
+"Still waiting for confirmation." = "Aún se espera la confirmación.";
+"Allow Screen Recording for hands-free sessions." = "Permite la grabación de pantalla para las sesiones manos libres.";
+"Selection updated" = "Selección actualizada";

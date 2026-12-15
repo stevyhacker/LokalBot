@@ -2779,3 +2779,14 @@
 "Revise" = "बदलें";
 "No supported controls here." = "यहाँ कोई समर्थित नियंत्रण नहीं है।";
 "Local Shadow requires X11 on Linux." = "Linux पर Local Shadow के लिए X11 ज़रूरी है।";
+"Hands-free session" = "हैंड्स-फ़्री सत्र";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "जब तक आप “Stop” नहीं कहते, यह आपकी बात सुनता है और सक्रिय विंडो पढ़ता है। ऑडियो और फ़्रेम केवल मेमोरी में रहते हैं।";
+"Press once and speak in English." = "एक बार दबाएँ और अंग्रेज़ी में बोलें।";
+"Live on device" = "डिवाइस पर लाइव";
+"Optional for pictures and colors. Without it, answers use visible text." = "तस्वीरों और रंगों के लिए वैकल्पिक। इसके बिना जवाब दिख रहे टेक्स्ट पर आधारित होते हैं।";
+"Listening to you…" = "आपकी बात सुन रहा है…";
+"On screen" = "स्क्रीन पर";
+"Found in this window" = "इस विंडो में मिला";
+"Still waiting for confirmation." = "अब भी पुष्टि की प्रतीक्षा है।";
+"Allow Screen Recording for hands-free sessions." = "हैंड्स-फ़्री सत्रों के लिए स्क्रीन रिकॉर्डिंग की अनुमति दें।";
+"Selection updated" = "चयन अपडेट किया गया";

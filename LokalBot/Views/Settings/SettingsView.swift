@@ -435,7 +435,9 @@ struct SettingsView: View {
     private var shadowEnableHelpText: String {
         let label = app.settings.shadowShortcut.displayLabel
         if app.settings.shadowLocalEnabled {
-            return "\(label) · " + app.settings.appLanguage.localized("Tap to type. Hold to speak. Use English commands.")
+            let message = app.settings.shadowLiveEnabled
+                ? "Press once and speak in English." : "Tap to type. Hold to speak. Use English commands."
+            return "\(label) · " + app.settings.appLanguage.localized(message)
         }
         return [
             "Hold or press \(label) anywhere to ask about what is under your cursor by voice.",
@@ -476,7 +478,8 @@ struct SettingsView: View {
             Toggle(isOn: $app.settings.shadowLocalEnabled) {
                 SettingsLabel(
                     "Use Local Shadow",
-                    help: "No screenshots or cloud requests.")
+                    help: app.settings.shadowLiveEnabled
+                        ? "Live on device" : "No screenshots or cloud requests.")
             }
             .settingTarget("settings.shadowLocalEnabled", selected: app.focusedSettingID)
 
@@ -494,6 +497,20 @@ struct SettingsView: View {
         Text(verbatim: "\(shadowEnableHelpText) \(apps)")
             .font(.caption)
             .foregroundStyle(.secondary)
+        Toggle(isOn: $app.settings.shadowLiveEnabled) {
+            SettingsLabel(
+                "Hands-free session",
+                help: "Listen and read the active window until you say “Stop”. Audio and frames stay in memory.")
+        }
+        .settingTarget("settings.shadowLiveEnabled", selected: app.focusedSettingID)
+        if app.settings.shadowLiveEnabled {
+            if permissions.granted[.screenRecording] != true {
+                LabeledContent("Allow Screen Recording for hands-free sessions.") {
+                    Button("Allow") { permissions.request(.screenRecording) }
+                }
+            }
+            ShadowLiveModelRow(storage: app.storage)
+        }
         Toggle(isOn: $app.settings.shadowControlEnabled) {
             SettingsLabel(
                 "Allow document changes",
@@ -1626,6 +1643,45 @@ private struct AgentReadAccessRows: View {
         .toggleStyle(.checkbox)
         .disabled(access.isTicked(kind) && !access.canUntick(kind))
         .padding(.leading, 20)
+    }
+}
+
+private struct ShadowLiveModelRow: View {
+    let storage: StorageManager
+    @ObservedObject private var downloads = ModelDownloadManager.shared
+
+    var body: some View {
+        if let entry = ModelCatalog.entry(id: "qwen3.5-2b"), let projector = entry.visionProjector {
+            let parts = [entry, projector.catalogEntry]
+            let missing = parts.filter { ModelCatalog.localURL(for: $0, storage: storage) == nil }
+            LabeledContent {
+                if let item = missing.first(where: { downloads.progress[$0.id] != nil }) {
+                    ProgressView(value: downloads.progress[item.id] ?? 0).frame(width: 90)
+                    Button("Cancel") {
+                        for part in missing { downloads.cancel(id: part.id) }
+                    }
+                } else if missing.isEmpty {
+                    Text("Ready").settingsSecondary()
+                    Button("Remove", role: .destructive) { downloads.delete(projector.catalogEntry, storage: storage) }
+                } else {
+                    let size = SettingsStatus.size(missing.compactMap(\.sizeBytes).reduce(0, +))
+                    Button {
+                        for part in missing { downloads.download(part, storage: storage) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("Download")
+                            Text(verbatim: "· \(size)")
+                        }
+                    }
+                }
+            } label: {
+                SettingsLabel("Qwen3.5 2B · Vision", help: "Optional for pictures and colors. Without it, answers use visible text.")
+            }
+            .controlSize(.small)
+            if let error = missing.compactMap({ downloads.errors[$0.id] }).first {
+                Text(verbatim: error).foregroundStyle(.red).font(.caption)
+            }
+        }
     }
 }
 

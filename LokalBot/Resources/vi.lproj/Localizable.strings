@@ -2779,3 +2779,14 @@
 "Revise" = "Chỉnh sửa";
 "No supported controls here." = "Không có điều khiển nào được hỗ trợ ở đây.";
 "Local Shadow requires X11 on Linux." = "Local Shadow yêu cầu X11 trên Linux.";
+"Hands-free session" = "Phiên rảnh tay";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Lắng nghe và đọc cửa sổ đang hoạt động cho đến khi bạn nói “Stop”. Âm thanh và khung hình chỉ nằm trong bộ nhớ tạm.";
+"Press once and speak in English." = "Nhấn một lần và nói bằng tiếng Anh.";
+"Live on device" = "Trực tiếp trên thiết bị";
+"Optional for pictures and colors. Without it, answers use visible text." = "Tùy chọn cho hình ảnh và màu sắc. Nếu thiếu, câu trả lời dựa vào văn bản hiển thị.";
+"Listening to you…" = "Đang nghe bạn nói…";
+"On screen" = "Trên màn hình";
+"Found in this window" = "Đã tìm thấy trong cửa sổ này";
+"Still waiting for confirmation." = "Vẫn đang chờ xác nhận.";
+"Allow Screen Recording for hands-free sessions." = "Cho phép ghi màn hình để dùng phiên rảnh tay.";
+"Selection updated" = "Đã cập nhật vùng chọn";

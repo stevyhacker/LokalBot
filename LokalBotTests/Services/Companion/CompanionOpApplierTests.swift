@@ -62,7 +62,7 @@ final class CompanionOpApplierTests: XCTestCase {
     }
 
     func testDeviceCannotSubmitOrApproveDesktopCommands() throws {
-        for type in ["shadow.run", "shadow.approve"] {
+        for type in ["shadow.run", "shadow.approve", "shadow.listen", "shadow.frame", "shadow.confirm"] {
             let operation = try op(actionID: "act-deck", text: "Click Bold", type: type)
             XCTAssertEqual(applier.apply(operation).result.status, .rejected)
             XCTAssertNil(savedStatus("act-deck"))

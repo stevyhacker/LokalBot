@@ -2779,3 +2779,14 @@
 "Revise" = "Rekebisha";
 "No supported controls here." = "Hakuna vidhibiti vinavyotumika hapa.";
 "Local Shadow requires X11 on Linux." = "Local Shadow inahitaji X11 kwenye Linux.";
+"Hands-free session" = "Kipindi bila kutumia mikono";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Inakusikiliza na kusoma dirisha linalotumika hadi useme “Stop”. Sauti na picha hubaki kwenye kumbukumbu ya muda tu.";
+"Press once and speak in English." = "Bonyeza mara moja kisha zungumza kwa Kiingereza.";
+"Live on device" = "Moja kwa moja kwenye kifaa";
+"Optional for pictures and colors. Without it, answers use visible text." = "Hiari kwa picha na rangi. Bila modeli hii, majibu hutumia maandishi yanayoonekana.";
+"Listening to you…" = "Ninakusikiliza…";
+"On screen" = "Kwenye skrini";
+"Found in this window" = "Imepatikana kwenye dirisha hili";
+"Still waiting for confirmation." = "Bado ninasubiri uthibitisho.";
+"Allow Screen Recording for hands-free sessions." = "Ruhusu kurekodi skrini kwa vipindi bila kutumia mikono.";
+"Selection updated" = "Uteuzi umesasishwa";

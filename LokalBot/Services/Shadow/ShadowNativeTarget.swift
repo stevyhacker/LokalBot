@@ -5,6 +5,7 @@ enum ShadowAction: Equatable, Sendable {
     case locate(ShadowControl)
     case change(ShadowControl, Bool?)
     case insert(String)
+    case select(ShadowSelection)
 }
 
 enum ShadowPlan: Equatable, Sendable {
@@ -92,6 +93,20 @@ struct ShadowNativeTarget: Sendable {
                 return .verified("\(name.rawValue) · \(wasOn ? "Off" : "On")")
             }
             return .verified(name.rawValue)
+        case .select(let motion):
+            guard let field = document.field, document.focused.canSet(kAXSelectedTextRangeAttribute) else {
+                throw ShadowControlError.unsupported
+            }
+            let range = try motion.range(in: field.text, old: field.range)
+            var selection = CFRange(location: range.location, length: range.length)
+            guard let value = AXValueCreate(.cfRange, &selection) else { throw ShadowControlError.unavailable }
+            try check(permit: permit, input: input)
+            try permit.admit()
+            AXUIElementSetAttributeValue(document.focused.raw, kAXSelectedTextRangeAttribute as CFString, value)
+            try verify {
+                document.focused.string(kAXValueAttribute) == field.text && (try? document.focused.selection()) == range
+            }
+            return .verified("Selection updated")
         case .insert(let payload):
             guard let field = document.field else { throw ShadowControlError.unsupported }
             let expected = try field.inserting(payload)

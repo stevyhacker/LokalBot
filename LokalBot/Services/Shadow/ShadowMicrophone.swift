@@ -22,6 +22,15 @@ final class ShadowAudioBuffer: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !closed, !failed, frames.frameLength > 0 else { return }
+        if frames.format == converter.inputFormat, frames.format.sampleRate == 16_000,
+           frames.format.channelCount == 1, let samples = frames.floatChannelData?[0] {
+            guard audio.count + Int(frames.frameLength) <= 16_000 * 15 else {
+                failed = true
+                return
+            }
+            audio.append(contentsOf: UnsafeBufferPointer(start: samples, count: Int(frames.frameLength)))
+            return
+        }
         let ratio = 16_000 / converter.inputFormat.sampleRate
         let capacity = AVAudioFrameCount(Double(frames.frameLength) * ratio) + 16
         guard frames.format == converter.inputFormat,
@@ -45,6 +54,14 @@ final class ShadowAudioBuffer: @unchecked Sendable {
             return
         }
         audio.append(contentsOf: UnsafeBufferPointer(start: samples, count: Int(output.frameLength)))
+    }
+
+    func takePending() throws -> [Float] {
+        try lock.withLock {
+            guard !failed, !closed, audio.count <= 32_000 else { throw ShadowControlError.microphone }
+            defer { audio = [] }
+            return audio
+        }
     }
 
     func finish() throws -> [Float] {
@@ -76,6 +93,10 @@ final class ShadowMicrophone {
             cancel()
             throw ShadowControlError.microphone
         }
+    }
+
+    func takePending() throws -> [Float] {
+        try buffer.takePending()
     }
 
     func cancel() {

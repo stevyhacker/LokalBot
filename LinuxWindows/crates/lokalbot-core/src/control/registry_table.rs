@@ -158,6 +158,15 @@ pub(super) fn table() -> Vec<SettingSpec> {
             "Register Ctrl+Alt+J for local document commands using native controls and installed models.",
         ),
         e(
+            "shadowLiveEnabled",
+            Ask,
+            "Hands-free session",
+            Bool,
+            Consent,
+            "local shadow live voice microphone window screen hands-free",
+            "Keep the microphone and focused window active during a local session. Say Stop to end.",
+        ),
+        e(
             "shadowControlEnabled",
             Ask,
             "Allow document changes",

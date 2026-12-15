@@ -255,6 +255,8 @@ impl SettingsPage {
                 "Use Local Shadow",
                 if wayland {
                     lokalbot_i18n::tr("Local Shadow requires X11 on Linux.").to_string()
+                } else if settings.shadow_live_enabled {
+                    format!("Ctrl+Alt+J · {} {apps}", lokalbot_i18n::tr("Press once and speak in English."))
                 } else {
                     format!(
                         "Ctrl+Alt+J · {} {} {apps}",
@@ -265,6 +267,15 @@ impl SettingsPage {
                 settings.shadow_local_enabled,
                 (|s: &mut lokalbot_core::Settings, on| {
                     s.shadow_local_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+            (
+                "settings.shadowLiveEnabled",
+                "Hands-free session",
+                lokalbot_i18n::tr("Listen and read the active window until you say “Stop”. Audio and frames stay in memory.").to_string(),
+                settings.shadow_live_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_live_enabled = on;
                 }) as fn(&mut lokalbot_core::Settings, bool),
             ),
             (
@@ -302,10 +313,68 @@ impl SettingsPage {
                     .disabled(
                         !enabled
                             && (wayland
+                                || (id == "settings.shadowLiveEnabled" && !settings.shadow_local_enabled)
                                 || (id == "settings.shadowMeetingsEnabled"
                                     && !settings.shadow_control_enabled)),
                     ),
                     self.is_focused(id),
+                    cx,
+                ),
+            );
+        }
+        if settings.shadow_live_enabled && !wayland {
+            use lokalbot_ai::catalog::{LIVE_PROJECTOR, live_model};
+            let state = data.read(cx);
+            let models = [live_model(), &LIVE_PROJECTOR];
+            let needed: Vec<_> = models
+                .into_iter()
+                .filter(|entry| !state.models.installed.iter().any(|id| id == entry.id))
+                .collect();
+            let progress = needed
+                .iter()
+                .find_map(|entry| state.downloads.get(entry.id).filter(|d| d.error.is_none()));
+            let id = "settings.shadowVisionModel";
+            let control = if needed.is_empty() {
+                settings_row::value(lokalbot_i18n::tr("Ready"), cx).into_any_element()
+            } else if let Some(download) = progress {
+                settings_row::value(
+                    lokalbot_i18n::format(
+                        "Downloading · {0}%",
+                        &[("0", format!("{}", (download.fraction() * 100.).round()))],
+                    ),
+                    cx,
+                )
+                .into_any_element()
+            } else {
+                let total = needed.iter().map(|entry| entry.size_bytes).sum();
+                let data = data.clone();
+                Button::new(id)
+                    .small()
+                    .outline()
+                    .label(lokalbot_i18n::format(
+                        "Download · {size}",
+                        &[("size", super::models::size_label(total))],
+                    ))
+                    .on_click(move |_, _, cx| {
+                        data.update(cx, |data, cx| {
+                            for entry in &needed {
+                                data.request(
+                                    crate::state::AppEvent::DownloadModel(entry.id.into()),
+                                    cx,
+                                );
+                            }
+                        })
+                    })
+                    .into_any_element()
+            };
+            shadow = shadow.row(
+                id,
+                settings_row::row(
+                    id,
+                    "Qwen3.5 2B · Vision",
+                    Some(lokalbot_i18n::tr("Optional for pictures and colors. Without it, answers use visible text.").into()),
+                    control,
+                    false,
                     cx,
                 ),
             );

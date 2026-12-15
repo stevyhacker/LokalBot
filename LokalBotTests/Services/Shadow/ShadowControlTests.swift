@@ -67,18 +67,20 @@ final class ShadowControlTests: XCTestCase {
         let data = Data(#"{"shadowEnabled":true,"shadowAllowMemoryTools":true}"#.utf8)
         var settings = try JSONDecoder().decode(AppSettings.self, from: data)
         XCTAssertFalse(settings.shadowLocalEnabled)
+        XCTAssertFalse(settings.shadowLiveEnabled)
         XCTAssertFalse(settings.shadowControlEnabled)
         XCTAssertFalse(settings.shadowMeetingsEnabled)
         settings.shadowLocalEnabled = true
         settings.shadowControlEnabled = true
         let copy = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertTrue(copy.shadowLocalEnabled)
+        XCTAssertFalse(copy.shadowLiveEnabled)
         XCTAssertTrue(copy.shadowControlEnabled)
         XCTAssertFalse(copy.shadowMeetingsEnabled)
     }
 
     func testEachNewGrantRequiresApprovalFromAnExternalSettingsRequest() throws {
-        for key in ["shadowLocalEnabled", "shadowControlEnabled", "shadowMeetingsEnabled"] {
+        for key in ["shadowLocalEnabled", "shadowLiveEnabled", "shadowControlEnabled", "shadowMeetingsEnabled"] {
             let spec = try XCTUnwrap(SettingRegistry.spec(for: key))
             XCTAssertEqual(spec.classify(from: false, to: true), .widening)
         }

@@ -37,7 +37,7 @@ global-hotkey = "0.9"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
-x11rb = { version = "0.13", features = ["screensaver", "res", "xtest", "xinput", "xfixes", "shape", "randr"] }
+x11rb = { version = "0.13", features = ["composite", "screensaver", "res", "xtest", "xinput", "xfixes", "shape", "randr"] }
 # Same runtime as GPUI's Linux backend (async-io, no tokio).
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "screenshot"] }
@@ -82,6 +82,7 @@ features = [
     "Win32_Graphics_Gdi",
     "Win32_Media_Audio",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",

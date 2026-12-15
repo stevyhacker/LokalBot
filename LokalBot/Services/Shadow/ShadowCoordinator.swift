@@ -88,6 +88,7 @@ final class ShadowCoordinator: ObservableObject {
         var onError: @MainActor (String) -> Void
         var localAllowed: @MainActor () -> Bool = { true }
         var localOpenNotes: @MainActor (UUID) -> Void = { _ in }
+        var localScreen: ShadowLiveSession.Answer = { _, _, _ in throw ShadowControlError.restricted }
         var localDraft: ShadowLocalSession.Draft = { _, _ in throw ShadowControlError.restricted }
         var localRevision: ShadowLocalSession.Revision = { _, _, _ in throw ShadowControlError.restricted }
     }
@@ -254,6 +255,7 @@ final class ShadowCoordinator: ObservableObject {
                 local = ShadowLocalSession(
                     requestMic: dependencies.requestMicPermission, makeInput: input, makeDraft: dependencies.localDraft,
                     revise: dependencies.localRevision, openMeeting: dependencies.localOpenNotes,
+                    answer: dependencies.localScreen,
                     allowed: { canStart() && allowed() })
             }
             local?.press(settings: settings)

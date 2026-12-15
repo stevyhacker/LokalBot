@@ -2778,3 +2778,14 @@
 "Revise" = "修改";
 "No supported controls here." = "此处没有支持的控件。";
 "Local Shadow requires X11 on Linux." = "在 Linux 上使用 Local Shadow 需要 X11。";
+"Hands-free session" = "免手动会话";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "持续聆听并读取当前窗口，直到你说“Stop”。音频和画面仅保留在内存中。";
+"Press once and speak in English." = "按一次，然后用英语说话。";
+"Live on device" = "设备端实时处理";
+"Optional for pictures and colors. Without it, answers use visible text." = "可选，用于识别图像和颜色。未安装时，会根据可见文本回答。";
+"Listening to you…" = "正在听你说话…";
+"On screen" = "屏幕内容";
+"Found in this window" = "已在此窗口中找到";
+"Still waiting for confirmation." = "仍在等待确认。";
+"Allow Screen Recording for hands-free sessions." = "请允许录制屏幕以使用免手动会话。";
+"Selection updated" = "已更新所选内容";

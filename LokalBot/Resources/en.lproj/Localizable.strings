@@ -2778,3 +2778,14 @@
 "Revise" = "Revise";
 "No supported controls here." = "No supported controls here.";
 "Local Shadow requires X11 on Linux." = "Local Shadow requires X11 on Linux.";
+"Hands-free session" = "Hands-free session";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Listen and read the active window until you say “Stop”. Audio and frames stay in memory.";
+"Press once and speak in English." = "Press once and speak in English.";
+"Live on device" = "Live on device";
+"Optional for pictures and colors. Without it, answers use visible text." = "Optional for pictures and colors. Without it, answers use visible text.";
+"Listening to you…" = "Listening to you…";
+"On screen" = "On screen";
+"Found in this window" = "Found in this window";
+"Still waiting for confirmation." = "Still waiting for confirmation.";
+"Allow Screen Recording for hands-free sessions." = "Allow Screen Recording for hands-free sessions.";
+"Selection updated" = "Selection updated";

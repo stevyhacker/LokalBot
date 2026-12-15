@@ -78,24 +78,44 @@ final class ShadowLocalPanel: NSPanel, NSWindowDelegate {
             status(message, symbol: "checkmark.circle.fill")
         case .located(let label, let frame):
             status(label, symbol: "scope")
-            guard let top = NSScreen.screens.first?.frame.maxY else { return }
-            let bounds = NSRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
-            let ring = NSPanel(
-                contentRect: bounds.insetBy(dx: -5, dy: -5),
-                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            ring.isReleasedWhenClosed = false
-            ring.ignoresMouseEvents = true
-            ring.isOpaque = false
-            ring.hidesOnDeactivate = false
-            ring.backgroundColor = .clear
-            ring.collectionBehavior = collectionBehavior
-            ring.level = level
-            ring.sharingType = .none
-            ring.contentView = NSHostingView(
-                rootView: RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 3))
-            marker = ring
-            ring.orderFrontRegardless()
+            highlight(frame)
         }
+    }
+
+    func live(
+        _ frame: ShadowLiveDisplay, stop: @escaping () -> Void, visible: @escaping () -> Void
+    ) {
+        marker?.orderOut(nil)
+        marker = nil
+        dismiss = nil
+        let view = ShadowLiveCard(frame: frame, language: language, stop: stop)
+        present(view, interactive: false, clickable: true)
+        if let location = frame.marker { highlight(location) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isVisible, occlusionState.contains(.visible) else { return }
+            displayIfNeeded()
+            visible()
+        }
+    }
+
+    private func highlight(_ frame: CGRect) {
+        guard let top = NSScreen.screens.first?.frame.maxY else { return }
+        let bounds = NSRect(x: frame.minX, y: top - frame.maxY, width: frame.width, height: frame.height)
+        let ring = NSPanel(
+            contentRect: bounds.insetBy(dx: -5, dy: -5),
+            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        ring.isReleasedWhenClosed = false
+        ring.ignoresMouseEvents = true
+        ring.isOpaque = false
+        ring.hidesOnDeactivate = false
+        ring.backgroundColor = .clear
+        ring.collectionBehavior = collectionBehavior
+        ring.level = level
+        ring.sharingType = .none
+        ring.contentView = NSHostingView(
+            rootView: RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 3))
+        marker = ring
+        ring.orderFrontRegardless()
     }
 
     private func present<V: View>(_ view: V, interactive: Bool, clickable: Bool = false) {

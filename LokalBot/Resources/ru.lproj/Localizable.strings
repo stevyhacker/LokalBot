@@ -2779,3 +2779,14 @@
 "Revise" = "Изменить";
 "No supported controls here." = "Здесь нет поддерживаемых элементов управления.";
 "Local Shadow requires X11 on Linux." = "Для Local Shadow в Linux требуется X11.";
+"Hands-free session" = "Сеанс без помощи рук";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Слушает и читает активное окно, пока вы не скажете «Stop». Звук и кадры остаются в оперативной памяти.";
+"Press once and speak in English." = "Нажмите один раз и говорите по-английски.";
+"Live on device" = "В реальном времени на устройстве";
+"Optional for pictures and colors. Without it, answers use visible text." = "Необязательно для изображений и цветов. Без модели ответы основаны на видимом тексте.";
+"Listening to you…" = "Слушаю вас…";
+"On screen" = "На экране";
+"Found in this window" = "Найдено в этом окне";
+"Still waiting for confirmation." = "Всё ещё жду подтверждения.";
+"Allow Screen Recording for hands-free sessions." = "Разрешите запись экрана для сеансов без помощи рук.";
+"Selection updated" = "Выделение обновлено";

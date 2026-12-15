@@ -12,6 +12,8 @@ final class ShadowLocalSession {
     private let makeDraft: Draft
     private let revise: Revision
     private let openMeeting: @MainActor (UUID) -> Void
+    private let answer: ShadowLiveSession.Answer
+    private var live: ShadowLiveSession?
     private var editing: ShadowLocalDraft?
     private var shortcut = ""
     private let allowed: () -> Bool
@@ -29,24 +31,31 @@ final class ShadowLocalSession {
     private var meetings = false
     private var displaying = false
 
-    var active: Bool { permit != nil }
+    var active: Bool { permit != nil || live != nil }
     var visible: Bool { active || displaying }
-    var listening: Bool { microphone != nil }
+    var listening: Bool { microphone != nil || live?.listening == true }
 
     init(
         requestMic: @escaping () async -> Bool, makeInput: @escaping () throws -> MicrophoneInput,
         makeDraft: @escaping Draft, revise: @escaping Revision,
-        openMeeting: @escaping @MainActor (UUID) -> Void, allowed: @escaping () -> Bool
+        openMeeting: @escaping @MainActor (UUID) -> Void,
+        answer: @escaping ShadowLiveSession.Answer = { _, _, _ in throw ShadowControlError.restricted },
+        allowed: @escaping () -> Bool
     ) {
         self.requestMic = requestMic
         self.makeInput = makeInput
         self.makeDraft = makeDraft
         self.revise = revise
         self.openMeeting = openMeeting
+        self.answer = answer
         self.allowed = allowed
     }
 
     func press(settings: AppSettings) {
+        if live != nil {
+            cancel()
+            return
+        }
         if held { return }
         if let grant = permit {
             guard let editing, editing.source != nil, overlay.isKeyWindow,
@@ -62,6 +71,18 @@ final class ShadowLocalSession {
         cancel()
         guard settings.shadowEnabled, settings.shadowLocalEnabled, allowed() else { return }
         overlay.language = settings.appLanguage
+        if settings.shadowLiveEnabled {
+            let session = ShadowLiveSession(
+                overlay: overlay, requestMic: requestMic, makeInput: makeInput, makeDraft: makeDraft,
+                revise: revise, answer: answer, openMeeting: openMeeting, allowed: allowed
+            ) { [weak self] session, error in
+                guard self?.live === session else { return }
+                self?.finish(.failure(error))
+            }
+            live = session
+            session.start(settings: settings)
+            return
+        }
         let origin: ShadowDocument.Origin
         do {
             origin = try ShadowDocument.Origin(settings: settings)
@@ -139,6 +160,8 @@ final class ShadowLocalSession {
     }
 
     func cancel() {
+        live?.shutdown()
+        live = nil
         permit?.cancel()
         permit = nil
         work?.cancel()
@@ -348,6 +371,7 @@ extension ShadowControlError {
         case .unsupported: "Use an exact command in TextEdit or Preview with a supported native control."
         case .ambiguous: "More than one match."
         case .unverified: "Change unconfirmed. Check the document before trying again."
+        case .missingScreen: "Allow Screen Recording for hands-free sessions."
         case .missingSpeech: "Install a Qwen3-ASR model in Settings to use voice, or tap the shortcut to type."
         case .missingWriter: "Install a built-in writing model in Settings to draft from a meeting."
         case .noMeeting: "No completed meeting with notes matched that title."

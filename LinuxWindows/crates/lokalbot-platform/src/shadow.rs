@@ -1,4 +1,9 @@
 mod command;
+mod selection;
+pub use selection::Selection;
+mod window;
+
+pub use window::{LiveWindow, WindowFeed};
 
 pub use command::{Command, Control, valid_draft};
 
@@ -39,21 +44,29 @@ pub enum Outcome {
     Toggled(Control, bool),
     Zoomed(Control),
     Inserted,
+    Selected,
 }
 
 #[derive(Clone, Default)]
-pub struct Stop(Arc<AtomicBool>);
+pub struct Stop(Arc<AtomicBool>, Arc<AtomicBool>);
 
 impl Stop {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
 
+    fn single_action(&self) -> Self {
+        Self(self.0.clone(), Arc::default())
+    }
+
     fn admit(&self, mode: Mode, expires: Instant) -> Result<()> {
         if mode != Mode::Control {
             return Err(Issue::Private);
         }
-        if Instant::now() >= expires || self.0.swap(true, Ordering::AcqRel) {
+        if Instant::now() >= expires
+            || self.1.swap(true, Ordering::AcqRel)
+            || self.0.load(Ordering::Acquire)
+        {
             return Err(Issue::Cancelled);
         }
         Ok(())
@@ -64,7 +77,7 @@ impl Stop {
     }
 
     pub fn cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.load(Ordering::Acquire) || self.1.load(Ordering::Acquire)
     }
 }
 
@@ -87,6 +100,7 @@ pub(crate) enum Effect {
     Show(Control),
     Change(Control, Option<bool>),
     Insert(String),
+    Select(Selection),
 }
 
 pub struct Session {
@@ -175,6 +189,16 @@ impl Session {
         })
     }
 
+    pub fn bind_live(mode: Mode, window: &LiveWindow, stop: &Stop) -> Result<Self> {
+        window.check()?;
+        let session = Self::bind(mode, &window.excluded, stop.single_action())?;
+        if !window.matches(&session.front) {
+            return Err(Issue::Changed);
+        }
+        session.check_front()?;
+        Ok(session)
+    }
+
     pub fn check_front(&self) -> Result<()> {
         if !self.active() {
             return Err(Issue::Cancelled);
@@ -217,6 +241,16 @@ impl Session {
 
     pub fn active(&self) -> bool {
         !self.stop.cancelled() && Instant::now() < self.expires
+    }
+
+    pub fn select(self, selection: Selection) -> Result<Prepared> {
+        if self.mode != Mode::Control || !self.active() {
+            return Err(Issue::Unsupported);
+        }
+        Ok(Prepared {
+            session: self,
+            effect: Effect::Select(selection),
+        })
     }
 
     pub fn plan(self, command: Command) -> Result<Plan> {
@@ -316,6 +350,24 @@ mod tests {
     }
 
     #[test]
+    fn each_live_turn_is_single_use_and_all_share_revocation() {
+        let session = Stop::default();
+        let first = session.single_action();
+        let second = session.single_action();
+        let future = Instant::now() + TURN_LIMIT;
+        assert_eq!(first.admit(Mode::Control, future), Ok(()));
+        assert!(first.cancelled());
+        assert_eq!(
+            first.clone().admit(Mode::Control, future),
+            Err(Issue::Cancelled)
+        );
+        assert!(!second.cancelled());
+        session.cancel();
+        assert_eq!(second.admit(Mode::Control, future), Err(Issue::Cancelled));
+        assert!(session.single_action().cancelled());
+    }
+
+    #[test]
     fn title_app_id_and_display_name_are_independent_privacy_checks() {
         let mut app = FrontApp {
             app_name: "Document Viewer".into(),
@@ -342,6 +394,7 @@ mod tests {
         ] {
             assert!(
                 !(settings.shadow_local_enabled
+                    || settings.shadow_live_enabled
                     || settings.shadow_control_enabled
                     || settings.shadow_meetings_enabled)
             );

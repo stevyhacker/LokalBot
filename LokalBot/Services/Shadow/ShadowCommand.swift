@@ -108,6 +108,7 @@ enum ShadowControlError: Error, Equatable, Sendable {
     case changed
     case unverified
     case missingSpeech
+    case missingScreen
     case missingWriter
     case noMeeting
     case missingAccessibility

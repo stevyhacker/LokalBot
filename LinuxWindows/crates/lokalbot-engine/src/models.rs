@@ -177,6 +177,7 @@ impl Models {
     pub fn publish_status(&self) {
         let settings = self.shared.settings();
         let mut installed: Vec<String> = lokalbot_ai::catalog::all_entries()
+            .chain([&lokalbot_ai::catalog::LIVE_PROJECTOR])
             .filter(|entry| lokalbot_ai::catalog::is_downloaded(self.shared.library.paths(), entry))
             .map(|entry| entry.id.to_string())
             .collect();

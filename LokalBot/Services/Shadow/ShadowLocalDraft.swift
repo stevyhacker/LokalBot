@@ -138,8 +138,14 @@ struct ShadowLocalDraft: Equatable, Sendable {
     func revise(
         _ instruction: String, settings: AppSettings, storage: StorageManager, onGenerate: @MainActor () -> Void = {}
     ) async throws -> Self {
-        try Self.checkConsent(settings)
-        guard source != nil, ShadowCommand.validDraft(text), ShadowCommand.validDraft(instruction) else {
+        if source != nil {
+            try Self.checkConsent(settings)
+        } else {
+            guard settings.shadowLiveEnabled else { throw ShadowControlError.unsupported }
+            guard settings.shadowEnabled, settings.shadowLocalEnabled, settings.shadowControlEnabled else { throw ShadowControlError.restricted }
+            try Task.checkCancellation()
+        }
+        guard ShadowCommand.validDraft(text), ShadowCommand.validDraft(instruction) else {
             throw ShadowControlError.unsupported
         }
         guard ShadowCommand.parse(instruction) != .stop else { throw ShadowControlError.cancelled }
@@ -161,11 +167,12 @@ struct ShadowLocalDraft: Equatable, Sendable {
     }
 
     @MainActor
-    private static func generate(
-        system: String, prompt: String, settings: AppSettings, storage: StorageManager
+    static func generate(
+        system: String, prompt: String, settings: AppSettings, storage: StorageManager,
+        pinned: ModelCatalog.Entry? = nil, images: [ImageAttachment] = []
     ) async throws -> String {
         let ids = [settings.builtInModelID, ModelCatalog.defaultSummarizationID]
-        guard let entry = ids.compactMap({ ModelCatalog.entry(id: $0) })
+        guard let entry = pinned ?? ids.compactMap({ ModelCatalog.entry(id: $0) })
             .first(where: { ModelCatalog.localURL(for: $0, storage: storage) != nil }) else {
             throw ShadowControlError.missingWriter
         }
@@ -179,11 +186,12 @@ struct ShadowLocalDraft: Equatable, Sendable {
             return url
         }
         let engine = try await runtime.makeTextEngine(
-            local, priority: .interactive, purpose: "local shadow", onDeviceOnly: true)
+            local, priority: .interactive, purpose: "local shadow", prefersVision: pinned?.visionProjector != nil || !images.isEmpty, onDeviceOnly: true)
+        guard images.isEmpty || engine.supportsVision else { throw ShadowControlError.missingWriter }
         try Task.checkCancellation()
         let reply = try await engine.generate(
             system: system,
-            prompt: prompt, context: [], options: .init(maxTokens: 160, reasoning: .off, temperature: 0))
+            prompt: prompt, context: [], options: .init(maxTokens: pinned == nil ? 160 : 96, reasoning: .off, temperature: 0, images: images))
         try Task.checkCancellation()
         let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
         guard ShadowCommand.validDraft(text) else { throw ShadowControlError.unavailable }

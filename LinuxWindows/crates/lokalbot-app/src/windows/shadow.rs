@@ -3,7 +3,7 @@ mod panel;
 use std::time::Duration;
 
 use gpui_kit::{AnyWindowHandle, App, Global, WeakEntity};
-use lokalbot_engine::shadow::{Display, Input, Options, Turn};
+use lokalbot_engine::shadow::{Display, Input, LiveStage, Options, Turn};
 use lokalbot_platform::shadow::{Issue, Mode};
 
 use crate::bridge::EngineHandle;
@@ -15,6 +15,8 @@ struct Controller {
     turn: Option<Turn>,
     panel: Option<AnyWindowHandle>,
     review: Option<WeakEntity<panel::Panel>>,
+    live: Option<WeakEntity<panel::Panel>>,
+    pointer: Option<AnyWindowHandle>,
     held: bool,
 }
 
@@ -38,9 +40,12 @@ pub(crate) fn revoke(cx: &mut App) {
         state.turn = None;
         state.held = false;
         state.review = None;
+        state.live = None;
+        let pointer = state.pointer.take();
         state.generation += 1;
         let handle = state.panel.take();
         cx.defer(move |cx| {
+            close(pointer, cx);
             close(handle, cx);
             crate::desktop::sync_dictation_cancel_keys(cx);
         });
@@ -58,8 +63,11 @@ pub(crate) fn stop(cx: &mut App) {
     state.generation += 1;
     state.turn = None;
     state.review = None;
+    state.live = None;
+    let pointer = state.pointer.take();
     state.held = false;
     let handle = state.panel.take();
+    close(pointer, cx);
     close(handle, cx);
     crate::desktop::sync_dictation_cancel_keys(cx);
 }
@@ -138,6 +146,8 @@ pub(crate) fn shortcut(pressed: bool, cx: &mut App) {
         Mode::Guide
     };
     let options = Options {
+        live: settings.shadow_live_enabled,
+        domains: settings.excluded_domain_list(),
         mode,
         runtime: engine.0.runtime().clone(),
         excluded: settings.excluded_app_list(),
@@ -148,7 +158,7 @@ pub(crate) fn shortcut(pressed: bool, cx: &mut App) {
         think_model: settings.built_in_model_id.clone(),
     };
     let (tx, rx) = smol::channel::unbounded();
-    let Ok(turn) = Turn::start(options, move |display| {
+    let Ok(turn) = Turn::start(&engine.0, options, move |display| {
         let _ = tx.try_send(display);
     }) else {
         return;
@@ -174,12 +184,65 @@ fn present(generation: u64, mode: Mode, display: Display, cx: &mut App) {
     if state.generation != generation {
         return;
     }
+    if let Display::FindMeeting {
+        token,
+        title,
+        yesterday,
+    } = &display
+    {
+        let data = AppData::global(cx);
+        let data = data.read(cx);
+        if !meetings_allowed(data) {
+            stop(cx);
+            return;
+        }
+        if let Some(turn) = &cx.global::<Controller>().turn {
+            turn.resolve_query(&data.meetings, title, *yesterday, Some(*token));
+        }
+        return;
+    }
+    if let Display::OpenSource(source) = display {
+        stop(cx);
+        panel::reveal_source(&source, cx);
+        return;
+    }
     let previous = state.panel.take();
+    let pointer = state.pointer.take();
+    let live = state.live.as_ref().and_then(|weak| weak.upgrade());
+    if !matches!(display, Display::Live(_)) {
+        state.live = None;
+    }
     state.review = None;
     let finished = matches!(display, Display::Finished(_));
     if finished {
         state.turn = None;
         state.held = false;
+    }
+    close(pointer, cx);
+    if let Display::Live(ref frame) = display {
+        let location = match frame.stage {
+            LiveStage::Point(rect) => Some(Display::Mark(rect)),
+            LiveStage::Action(outcome @ lokalbot_platform::shadow::Outcome::Located(..)) => {
+                Some(Display::Finished(Ok(outcome)))
+            }
+            _ => None,
+        };
+        if let Some(location) = location {
+            let mark = panel::open(generation, mode, location, cx);
+            cx.default_global::<Controller>().pointer = mark;
+        }
+        if let (Some(view), Some(handle)) = (live, previous) {
+            cx.default_global::<Controller>().panel = Some(handle);
+            if handle
+                .update(cx, |_, _, cx| {
+                    view.update(cx, |panel, cx| panel.refresh(display, cx))
+                })
+                .is_err()
+            {
+                stop(cx);
+            }
+            return;
+        }
     }
     close(previous, cx);
     if let Display::Drafting { title, yesterday } = &display {

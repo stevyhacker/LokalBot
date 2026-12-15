@@ -95,7 +95,7 @@ struct MemoryHealthSection: View {
             needed.insert(.inputMonitoring)
         }
         if app.settings.effectiveScreenContextCaptureMode.capturesPixels
-            || (app.settings.shadowEnabled && !app.settings.shadowLocalEnabled) {
+            || (app.settings.shadowEnabled && (!app.settings.shadowLocalEnabled || app.settings.shadowLiveEnabled)) {
             needed.insert(.screenRecording)
         }
         return AppPermission.allCases.filter {

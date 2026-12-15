@@ -1,6 +1,7 @@
 use anyhow::{Context as _, bail};
 use x11rb::connection::Connection as _;
 use x11rb::errors::ReplyError;
+use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ConnectionExt as _, ImageFormat, ImageOrder, MapState, Visualid, Window,
 };
@@ -19,6 +20,7 @@ struct Session {
     net_wm_pid: Atom,
     utf8_string: Atom,
     gtk_frame_extents: Atom,
+    redirected: Option<Window>,
 }
 
 impl Session {
@@ -38,6 +40,7 @@ impl Session {
             net_wm_name: intern(b"_NET_WM_NAME")?,
             net_wm_pid: intern(b"_NET_WM_PID")?,
             utf8_string: intern(b"UTF8_STRING")?,
+            redirected: None,
             gtk_frame_extents: intern(b"_GTK_FRAME_EXTENTS")?,
             conn,
             screen,
@@ -158,7 +161,31 @@ impl Session {
             .map(|v| (v.red_mask, v.green_mask, v.blue_mask))
     }
 
-    fn capture(&self, window: Window) -> anyhow::Result<CapturedImage> {
+    fn isolated(&mut self, window: Window) -> anyhow::Result<CapturedImage> {
+        match self.redirected {
+            Some(id) if id != window => bail!("the active document changed"),
+            Some(_) => {}
+            None => {
+                let version = self.conn.composite_query_version(0, 4)?.reply()?;
+                if version.major_version == 0 && version.minor_version < 2 {
+                    bail!("capturing the selected window requires X Composite 0.2");
+                }
+                self.conn
+                    .composite_redirect_window(window, Redirect::AUTOMATIC)?
+                    .check()?;
+                self.redirected = Some(window);
+            }
+        }
+        let pixmap = self.conn.generate_id()?;
+        self.conn
+            .composite_name_window_pixmap(window, pixmap)?
+            .check()?;
+        let result = self.capture(window, pixmap);
+        self.conn.free_pixmap(pixmap)?.check()?;
+        result
+    }
+
+    fn capture(&self, window: Window, drawable: u32) -> anyhow::Result<CapturedImage> {
         let (outer, content) = self
             .rects(window)?
             .context("the window is no longer on screen")?;
@@ -169,7 +196,7 @@ impl Session {
             .conn
             .get_image(
                 ImageFormat::Z_PIXMAP,
-                window,
+                drawable,
                 (visible.x - outer.x) as i16,
                 (visible.y - outer.y) as i16,
                 visible.width as u16,
@@ -277,20 +304,29 @@ fn convert(
 
 pub(super) struct X11Capture {
     session: Option<Session>,
+    isolate: bool,
 }
 
 impl X11Capture {
+    pub(super) fn isolated() -> Self {
+        Self {
+            session: None,
+            isolate: true,
+        }
+    }
+
     pub(super) fn connect() -> anyhow::Result<Self> {
         Ok(Self {
             session: Some(Session::open()?),
+            isolate: false,
         })
     }
 
-    fn session(&mut self) -> anyhow::Result<&Session> {
+    fn session(&mut self) -> anyhow::Result<&mut Session> {
         if self.session.is_none() {
             self.session = Some(Session::open()?);
         }
-        self.session.as_ref().context("no X server connection")
+        self.session.as_mut().context("no X server connection")
     }
 
     fn reset_on_error<T>(&mut self, result: anyhow::Result<T>) -> anyhow::Result<T> {
@@ -335,12 +371,17 @@ impl WindowCapture for X11Capture {
 
     fn capture(&mut self, window: &FocusedWindow) -> anyhow::Result<CapturedImage> {
         let result = (|| {
+            let isolate = self.isolate;
             let session = self.session()?;
             let id = u32::try_from(window.id).context("not an X11 window")?;
             if session.active_window()? != Some(id) {
                 bail!("another window came to the front");
             }
-            session.capture(id)
+            if isolate {
+                session.isolated(id)
+            } else {
+                session.capture(id, id)
+            }
         })();
         self.reset_on_error(result)
     }

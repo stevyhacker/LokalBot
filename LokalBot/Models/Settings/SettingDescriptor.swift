@@ -125,6 +125,8 @@ struct SettingDescriptor: Identifiable {
               aliases: "hand off handoff hotkey keyboard key combination change"),
         .init(id: "settings.shadowLocalEnabled", title: "Use Local Shadow", category: .ask,
               aliases: "local guide offline commands private shortcut"),
+        .init(id: "settings.shadowLiveEnabled", title: "Hands-free session", category: .ask,
+              aliases: "local shadow live voice microphone window screen hands-free"),
         .init(id: "settings.shadowControlEnabled", title: "Allow document changes", category: .ask,
               aliases: "local shadow control formatting bold zoom insert"),
         .init(id: "settings.shadowMeetingsEnabled", title: "Allow meeting drafts", category: .ask,

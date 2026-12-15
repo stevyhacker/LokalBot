@@ -69,6 +69,7 @@ impl Bench {
             Outcome::Zoomed(control) => json!(control.name()),
             Outcome::AlreadySet(_, _) => json!("AlreadySet"),
             Outcome::Located(_, _) => json!("Located"),
+            Outcome::Selected => json!("Selected"),
             Outcome::Inserted => json!("Inserted"),
         };
         Ok(result)

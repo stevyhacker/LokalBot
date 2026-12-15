@@ -2779,3 +2779,14 @@
 "Revise" = "Edit";
 "No supported controls here." = "No control wey we support dey here.";
 "Local Shadow requires X11 on Linux." = "Local Shadow need X11 for Linux.";
+"Hands-free session" = "Session wey no need hand";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "E go listen to you and read di active window till you talk “Stop”. Sound and pictures go stay for temporary memory only.";
+"Press once and speak in English." = "Press once and speak English.";
+"Live on device" = "Live for dis device";
+"Optional for pictures and colors. Without it, answers use visible text." = "Na choice for pictures and colours. If e no dey, answers go use di text wey show.";
+"Listening to you…" = "I dey listen to you…";
+"On screen" = "For screen";
+"Found in this window" = "I find am for dis window";
+"Still waiting for confirmation." = "I still dey wait for confirmation.";
+"Allow Screen Recording for hands-free sessions." = "Allow screen recording for session wey no need hand.";
+"Selection updated" = "Selection don change";

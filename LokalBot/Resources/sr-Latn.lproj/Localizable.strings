@@ -2779,3 +2779,14 @@
 "Revise" = "Izmeni";
 "No supported controls here." = "Ovde nema podržanih kontrola.";
 "Local Shadow requires X11 on Linux." = "Za Local Shadow na Linuxu potreban je X11.";
+"Hands-free session" = "Sesija bez upotrebe ruku";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Sluša vas i čita aktivni prozor dok ne kažete „Stop“. Zvuk i slike ostaju u radnoj memoriji.";
+"Press once and speak in English." = "Pritisnite jednom i govorite na engleskom.";
+"Live on device" = "Uživo na uređaju";
+"Optional for pictures and colors. Without it, answers use visible text." = "Opciono za slike i boje. Bez toga se za odgovore koristi vidljivi tekst.";
+"Listening to you…" = "Slušam vas…";
+"On screen" = "Na ekranu";
+"Found in this window" = "Pronađeno u ovom prozoru";
+"Still waiting for confirmation." = "Još čekam potvrdu.";
+"Allow Screen Recording for hands-free sessions." = "Dozvolite snimanje ekrana za sesije bez upotrebe ruku.";
+"Selection updated" = "Izbor je ažuriran";

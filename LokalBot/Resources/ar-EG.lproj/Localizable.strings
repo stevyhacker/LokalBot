@@ -2779,3 +2779,14 @@
 "Revise" = "تعديل";
 "No supported controls here." = "مفيش عناصر تحكّم مدعومة هنا.";
 "Local Shadow requires X11 on Linux." = "ميزة Local Shadow محتاجة X11 على لينكس.";
+"Hands-free session" = "جلسة من غير استخدام الإيدين";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "بيسمعك وبيقرا الشباك النشط لحد ما تقول «Stop». الصوت والصور بيفضلوا في الذاكرة المؤقتة بس.";
+"Press once and speak in English." = "اضغط مرة واحدة واتكلم بالإنجليزي.";
+"Live on device" = "مباشر على الجهاز";
+"Optional for pictures and colors. Without it, answers use visible text." = "اختياري للصور والألوان. من غيره الإجابات بتعتمد على الكلام الظاهر.";
+"Listening to you…" = "سامعك…";
+"On screen" = "على الشاشة";
+"Found in this window" = "موجود في الشباك ده";
+"Still waiting for confirmation." = "لسه مستني التأكيد.";
+"Allow Screen Recording for hands-free sessions." = "اسمح بتسجيل الشاشة للجلسات من غير استخدام الإيدين.";
+"Selection updated" = "اتحدّث التحديد";

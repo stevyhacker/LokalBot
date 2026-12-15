@@ -173,6 +173,13 @@ pub const ENTRIES: &[Entry] = &[
         value: |s| on_off(s.shadow_local_enabled),
     },
     Entry {
+        id: "settings.shadowLiveEnabled",
+        title: "Hands-free session",
+        category: Ask,
+        aliases: "shadow local voice microphone window live screen hands free",
+        value: |s| on_off(s.shadow_live_enabled),
+    },
+    Entry {
         id: "settings.shadowControlEnabled",
         title: "Allow document changes",
         category: Ask,

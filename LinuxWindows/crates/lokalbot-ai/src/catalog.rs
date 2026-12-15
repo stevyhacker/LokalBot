@@ -502,6 +502,37 @@ static CATALOG: [ModelEntry; 21] = [
     },
 ];
 
+pub const LIVE_MODEL_ID: &str = "qwen3.5-2b";
+pub const LIVE_PROJECTOR_ID: &str = "qwen3.5-2b-mmproj";
+
+pub static LIVE_PROJECTOR: ModelEntry = ModelEntry {
+    kind: ModelKind::Projector,
+    custom_url: Some(
+        "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf",
+    ),
+    ..text(
+        LIVE_PROJECTOR_ID,
+        "Qwen3.5 2B vision projector",
+        "unsloth/Qwen3.5-2B-GGUF",
+        "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        "Qwen3.5-2B-mmproj-F16.gguf",
+        "F16",
+        668_227_264,
+        "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+        "Interpret live window frames on this computer.",
+        false,
+        false,
+    )
+};
+
+pub fn live_model() -> &'static ModelEntry {
+    entry(LIVE_MODEL_ID).expect("the local vision model is in the catalog")
+}
+
+pub fn live_vision_installed(paths: &LibraryPaths) -> bool {
+    is_downloaded(paths, live_model()) && is_downloaded(paths, &LIVE_PROJECTOR)
+}
+
 pub const PROJECTOR_ID: &str = "embeddinggemma-2-mmproj-q8";
 
 static PROJECTOR: ModelEntry = ModelEntry {
@@ -641,6 +672,9 @@ pub fn all_entries() -> impl Iterator<Item = &'static ModelEntry> {
 }
 
 pub fn entry(id: &str) -> Option<&'static ModelEntry> {
+    if id == LIVE_PROJECTOR_ID {
+        return Some(&LIVE_PROJECTOR);
+    }
     if id == PROJECTOR_ID {
         return Some(&PROJECTOR);
     }

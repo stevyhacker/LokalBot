@@ -945,6 +945,53 @@ impl ThinkClient {
         }
     }
 
+    pub fn live_window(
+        runtime: &RuntimeManager,
+        request: &ChatRequest,
+        frames: &[&[u8]],
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        anyhow::ensure!(
+            frames.len() <= 2
+                && frames
+                    .iter()
+                    .all(|image| !image.is_empty() && image.len() <= 2_097_152)
+        );
+        anyhow::ensure!(!cancel.load(Ordering::Acquire));
+        let lease = runtime.installed_vision_server()?;
+        let base = lease.base_url();
+        anyhow::ensure!(is_loopback_url(&base) && !cancel.load(Ordering::Acquire));
+        let client = Self::llama_server(&base, lease.token(), catalog::LIVE_MODEL_ID);
+        let mut body = chat_body(
+            Dialect::LlamaServer,
+            catalog::LIVE_MODEL_ID,
+            request,
+            client.request_reasoning(request),
+            &[],
+        );
+        if !frames.is_empty() {
+            let mut parts = Vec::new();
+            for frame in frames {
+                let image = format!("data:image/jpeg;base64,{}", STANDARD.encode(frame));
+                parts.push(json!({"type":"image_url","image_url":{"url":image}}));
+            }
+            parts.push(json!({"type":"text","text":request.user_text()}));
+            body["messages"][1]["content"] = Value::Array(parts);
+        }
+        body["cache_prompt"] = json!(false);
+        let result = stream_chat_within(
+            &base,
+            Some(lease.token()),
+            &body,
+            Some(cancel),
+            &mut |_| {},
+            Duration::from_secs(30),
+        )?;
+        anyhow::ensure!(!result.cancelled && !cancel.load(Ordering::Acquire));
+        finish_text(result, request)
+    }
+
     pub fn stream(&self, request: &ChatRequest, on_delta: &mut dyn FnMut(&str)) -> Result<String> {
         let completion = self.stream_full(request, None, on_delta)?;
         finish_text(completion, request)

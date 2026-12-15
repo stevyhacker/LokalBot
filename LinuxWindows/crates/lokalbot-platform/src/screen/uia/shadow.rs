@@ -7,7 +7,7 @@ use super::{
     AgileReference, ComScope, HWND, IUIAutomation, IUIAutomationElement, UiaReader, VARIANT,
     window_rect,
 };
-use crate::shadow::{Commit, Control, Effect, Issue, Outcome, Result};
+use crate::shadow::{Commit, Control, Effect, Issue, Outcome, Result, Selection};
 use crate::{FrontApp, activity, privacy};
 use editor::Editor;
 use std::time::{Duration, Instant};
@@ -125,6 +125,79 @@ fn document(root: HWND, field: &IUIAutomationElement, app: App) -> Result<Docume
             prefix: all.GetText(16385)?.to_string(),
             selection: range.GetText(16385)?.to_string(),
         })
+    }
+}
+
+impl Document {
+    fn select(
+        &self,
+        root: HWND,
+        field: &IUIAutomationElement,
+        app: App,
+        motion: Selection,
+        commit: Commit<'_>,
+    ) -> Result<Outcome> {
+        let Self::Rich {
+            text,
+            prefix,
+            selection,
+        } = self
+        else {
+            let Self::Text(editor) = self else {
+                return Err(Issue::Unsupported);
+            };
+            return editor.select(root, field, motion, commit);
+        };
+        let end = prefix.encode_utf16().count() + selection.encode_utf16().count();
+        let desired = motion.resolve(text, end, true)?;
+        let units = text.encode_utf16().collect::<Vec<_>>();
+        let before = String::from_utf16(&units[..desired.start]).map_err(|_| Issue::Unsupported)?;
+        let phrase = String::from_utf16(&units[desired]).map_err(|_| Issue::Unsupported)?;
+        unsafe {
+            let pattern: IUIAutomationTextPattern = field.GetCurrentPatternAs(UIA_TextPatternId)?;
+            let all = pattern.DocumentRange()?;
+            let target = match motion {
+                Selection::Phrase(_) => all
+                    .FindText(&BSTR::from(phrase.as_str()), false, false)
+                    .map_err(|_| Issue::Unsupported)?,
+                Selection::Clear => {
+                    let ranges = pattern.GetSelection()?;
+                    if ranges.Length()? != 1 {
+                        return Err(Issue::Ambiguous);
+                    }
+                    let range = ranges.GetElement(0)?;
+                    range.MoveEndpointByRange(
+                        TextPatternRangeEndpoint_Start,
+                        &range,
+                        TextPatternRangeEndpoint_End,
+                    )?;
+                    range
+                }
+                Selection::All | Selection::Start | Selection::End => {
+                    return Err(Issue::Unsupported);
+                }
+            };
+            all.MoveEndpointByRange(
+                TextPatternRangeEndpoint_End,
+                &target,
+                TextPatternRangeEndpoint_Start,
+            )?;
+            if all.GetText(16385)?.to_string() != before
+                || target.GetText(16385)?.to_string() != phrase
+                || document(root, field, app)? != *self
+            {
+                return Err(Issue::Changed);
+            }
+            let expected = Self::Rich {
+                text: text.clone(),
+                prefix: before,
+                selection: phrase,
+            };
+            commit.authorize()?;
+            let _ = target.Select();
+            verify(|| document(root, field, app).is_ok_and(|actual| actual == expected))?;
+        }
+        Ok(Outcome::Selected)
     }
 }
 
@@ -407,6 +480,11 @@ impl Target {
         } = self.inspect(commit.front)?;
         unsafe {
             let (control, desired) = match effect {
+                Effect::Select(selection) => {
+                    return self
+                        .document
+                        .select(hwnd, &field, self.app, selection, commit);
+                }
                 Effect::Insert(text) => {
                     let Document::Text(editor) = self.document else {
                         return Err(Issue::Unsupported);

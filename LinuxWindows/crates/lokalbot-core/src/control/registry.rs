@@ -552,6 +552,7 @@ mod tests {
             "dictationEnabled",
             "dictationRetainAudio",
             "shadowLocalEnabled",
+            "shadowLiveEnabled",
             "shadowControlEnabled",
             "shadowMeetingsEnabled",
             "companionSharingEnabled",

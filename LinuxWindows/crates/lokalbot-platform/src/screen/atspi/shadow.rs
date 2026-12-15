@@ -5,12 +5,20 @@ use super::{
     ACCESSIBLE, AtspiReader, COORD_SCREEN, CallError, Connection, Node, TEXT, has_state, is_secure,
     role, state,
 };
-use crate::shadow::{Commit, Control, Effect, Issue, Outcome, Result};
+use crate::shadow::{Commit, Control, Effect, Issue, Outcome, Result, Selection};
 use crate::{FrontApp, privacy, screen::WindowRect};
 use std::collections::{HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 pub(crate) use x11::Watch;
+
+pub(crate) fn verify_client(front: &FrontApp) -> Result<()> {
+    let (x, window) = x11::verified_window(front)?;
+    if !x11::has_input_focus(&x, window) {
+        return Err(Issue::Changed);
+    }
+    Ok(())
+}
 
 const ROOT_PANE: u32 = 46;
 const TOOL_BAR: u32 = 63;
@@ -98,6 +106,41 @@ impl Field {
             caret,
             selection,
         })
+    }
+
+    fn select(self, bus: &Connection, selection: Selection, commit: Commit<'_>) -> Result<Outcome> {
+        let end = self.selection.map_or(self.caret, |(_, end)| end);
+        let range = selection.resolve(&self.text, end as usize, false)?;
+        let offsets = (range.start as i32, range.end as i32);
+        let expected = (!range.is_empty()).then_some(offsets);
+        if Field::read(bus, &self.node, true)? != self {
+            return Err(Issue::Changed);
+        }
+        if self.selection == expected && (expected.is_some() || self.caret == offsets.0) {
+            commit.check()?;
+            return Ok(Outcome::Selected);
+        }
+        commit.authorize()?;
+        let _: std::result::Result<bool, _> = if selection == Selection::Clear {
+            self.node.call(bus, TEXT, "RemoveSelection", &(0i32,))
+        } else if range.is_empty() {
+            self.node.call(bus, TEXT, "SetCaretOffset", &(offsets.0,))
+        } else if self.selection.is_some() {
+            self.node
+                .call(bus, TEXT, "SetSelection", &(0i32, offsets.0, offsets.1))
+        } else {
+            self.node.call(bus, TEXT, "AddSelection", &offsets)
+        };
+        verify(|| {
+            Field::read(bus, &self.node, true).is_ok_and(|field| {
+                field.text == self.text
+                    && field.selection == expected
+                    && (expected.is_some()
+                        || selection == Selection::Clear
+                        || field.caret == offsets.0)
+            })
+        })?;
+        Ok(Outcome::Selected)
     }
 
     fn insert(self, bus: &Connection, text: &str, commit: Commit<'_>) -> Result<Outcome> {
@@ -415,6 +458,18 @@ impl Target {
         self.validate(commit.front)?;
         let bus = &self.bus;
         let (control, desired) = match effect {
+            Effect::Select(selection) => {
+                if self.app == App::Writer
+                    && !matches!(selection, Selection::Phrase(_) | Selection::Clear)
+                {
+                    return Err(Issue::Unsupported);
+                }
+                return self
+                    .scene
+                    .field
+                    .ok_or(Issue::Unsupported)?
+                    .select(bus, selection, commit);
+            }
             Effect::Insert(text) => {
                 return self
                     .scene

@@ -138,6 +138,7 @@ pub struct Settings {
     pub calendar_my_email_addresses: String,
 
     pub shadow_local_enabled: bool,
+    pub shadow_live_enabled: bool,
     pub shadow_control_enabled: bool,
     pub shadow_meetings_enabled: bool,
     pub selection_actions_enabled: bool,
@@ -347,6 +348,7 @@ impl Default for Settings {
             calendar_evolution_enabled: true,
             calendar_my_email_addresses: String::new(),
             shadow_local_enabled: false,
+            shadow_live_enabled: false,
             shadow_control_enabled: false,
             shadow_meetings_enabled: false,
             selection_actions_enabled: false,

@@ -2779,3 +2779,14 @@
 "Revise" = "Gyara";
 "No supported controls here." = "Babu maɓallin da ake tallafawa a nan.";
 "Local Shadow requires X11 on Linux." = "Local Shadow yana buƙatar X11 a kan Linux.";
+"Hands-free session" = "Zama ba tare da amfani da hannu ba";
+"Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Yana sauraronka yana karanta taga da ake amfani da ita har sai ka ce “Stop”. Sauti da hotuna suna cikin ƙwaƙwalwar wucin gadi kawai.";
+"Press once and speak in English." = "Danna sau ɗaya ka yi magana da Turanci.";
+"Live on device" = "Kai tsaye a na’urar";
+"Optional for pictures and colors. Without it, answers use visible text." = "Zaɓi ne don hotuna da launuka. Idan babu shi, amsoshi suna dogara da rubutun da ke bayyane.";
+"Listening to you…" = "Ina sauraronka…";
+"On screen" = "A kan allo";
+"Found in this window" = "An samu a wannan tagar";
+"Still waiting for confirmation." = "Har yanzu ana jiran tabbatarwa.";
+"Allow Screen Recording for hands-free sessions." = "Ba da izinin ɗaukar bidiyon allo don zama ba tare da amfani da hannu ba.";
+"Selection updated" = "An sabunta zaɓin";

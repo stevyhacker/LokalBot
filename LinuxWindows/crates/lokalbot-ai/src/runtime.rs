@@ -307,6 +307,12 @@ impl Role {
                 "--image-max-tokens".into(),
                 "1120".into(),
             ],
+            Role::Main => vec![
+                "--mmproj".into(),
+                projector.to_string_lossy().into_owned(),
+                "--image-max-tokens".into(),
+                "384".into(),
+            ],
             Role::QwenAsr => vec!["--mmproj".into(), projector.to_string_lossy().into_owned()],
             _ => Vec::new(),
         }
@@ -3226,6 +3232,24 @@ impl RuntimeManager {
         )
     }
 
+    pub(crate) fn installed_vision_server(&self) -> Result<Lease> {
+        let model = catalog::live_model();
+        let projector = &catalog::LIVE_PROJECTOR;
+        for entry in [model, projector] {
+            if !catalog::verify_downloaded(self.paths(), entry)? {
+                return Err(AiError::ModelMissing(entry.display_name.into()).into());
+            }
+        }
+        self.start_reaper();
+        self.server(Role::Main).inner.lease_with_runtime(
+            model.id,
+            &catalog::model_path(self.paths(), model),
+            Some(&catalog::model_path(self.paths(), projector)),
+            false,
+            false,
+        )
+    }
+
     pub fn installed_main_server(&self, model: &ModelEntry) -> Result<Lease> {
         if !catalog::verify_downloaded(self.paths(), model)? {
             return Err(AiError::ModelMissing(model.display_name.into()).into());
@@ -3302,6 +3326,10 @@ mod tests {
             Role::Embedder
                 .projector_args(Path::new("/m/p.gguf"))
                 .is_empty()
+        );
+        assert_eq!(
+            Role::Main.projector_args(Path::new("/m/live.gguf")),
+            ["--mmproj", "/m/live.gguf", "--image-max-tokens", "384"]
         );
         let all: Vec<String> = CONDITIONAL_FLAGS.iter().map(|f| f.to_string()).collect();
         assert_eq!(
