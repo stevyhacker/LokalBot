@@ -21,8 +21,12 @@ pub(super) type OpenSession = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 const FOLLOW_UP_KEY: usize = 10_000;
 const SHOW_ALL_KEY: usize = 20_000;
-const DONE_KEY: usize = 30_000;
+const DONE_COLLAPSED_KEY: usize = 30_000;
 const TASK_TEXT_INSET: f32 = 26.;
+
+fn done_is_open(toggled: &HashSet<usize>) -> bool {
+    !toggled.contains(&DONE_COLLAPSED_KEY)
+}
 
 pub(super) struct WorkSummary<'a> {
     pub digest: &'a DayDigest,
@@ -333,7 +337,7 @@ fn done_section(
     cx: &App,
 ) -> AnyElement {
     let lb = cx.lb();
-    let open = summary.expanded.contains(&DONE_KEY);
+    let open = done_is_open(summary.expanded);
     let preview = indices
         .iter()
         .map(|&ix| title_and_tag(&summary.digest.tasks[ix].title).0)
@@ -396,7 +400,7 @@ fn done_section(
                         .when(!open, |this| this.child(preview)),
                 )
                 .child(ui::icon(chevron, px(13.), lb.supporting))
-                .on_click(move |_, window, cx| toggle(DONE_KEY, window, cx)),
+                .on_click(move |_, window, cx| toggle(DONE_COLLAPSED_KEY, window, cx)),
         )
         .when(open, |this| {
             let count = indices.len();
@@ -710,5 +714,15 @@ mod tests {
         digest.decisions.clear();
         digest.follow_ups = vec!["Ask Ana.".into()];
         assert!(has_body_below_highlights(&digest));
+    }
+
+    #[test]
+    fn done_section_starts_expanded_and_toggles_collapsed() {
+        let mut toggled = HashSet::new();
+        assert!(done_is_open(&toggled));
+        toggled.insert(DONE_COLLAPSED_KEY);
+        assert!(!done_is_open(&toggled));
+        toggled.remove(&DONE_COLLAPSED_KEY);
+        assert!(done_is_open(&toggled));
     }
 }
