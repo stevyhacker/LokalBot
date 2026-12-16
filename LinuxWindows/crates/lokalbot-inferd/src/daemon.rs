@@ -333,6 +333,7 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Q8_0,
                 spec_mode: SpecMode::NgramMod,
+                cpu_moe: false,
                 moe_cache_bytes: Some(700 * 1_048_576),
             })
             .unwrap();
@@ -349,6 +350,7 @@ mod tests {
                 context_tokens: 2_048,
                 kv_quant: KvQuant::Fp16,
                 spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
@@ -366,6 +368,7 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Q8_0,
                 spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: Some(400 * 1_048_576),
             })
             .unwrap();
@@ -1258,6 +1261,7 @@ mod tests {
                 context_tokens: 32_768,
                 kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
                 spec_mode: lokalbot_infer_proto::SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
@@ -1326,6 +1330,7 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
                 spec_mode: lokalbot_infer_proto::SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();

@@ -298,6 +298,7 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
             context_tokens: args.context_tokens,
             kv_quant: plan.kv_quant,
             spec_mode: plan.spec_mode,
+            cpu_moe: plan.cpu_moe,
             moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
         })?;
     }

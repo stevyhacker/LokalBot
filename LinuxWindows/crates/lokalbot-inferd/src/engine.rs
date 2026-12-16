@@ -394,6 +394,7 @@ fn ensure_model_loaded_locked<B: ModelBackend>(
         context_tokens,
         kv_quant: plan.kv_quant,
         spec_mode: plan.spec_mode,
+        cpu_moe: plan.cpu_moe,
         moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
     };
     let handle = preload_model_locked(state, &spec)?;

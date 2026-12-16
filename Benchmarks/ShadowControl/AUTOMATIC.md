@@ -159,7 +159,7 @@ uv run --offline --no-project python "$bench/comparison_report.py" "$bench/compa
 uv run --offline --no-project python "$bench/comparison_report.py" "$bench/briefing-results.jsonl"
 ```
 
-For a fresh run, use a disposable Linux x86-64 machine with enough RAM and disk space for the models and a release build. Start from the repository root at this revision with no `SHADOW_*` overrides. See [desktop dependencies](REPORT.md#reproduction) and [audio fixtures](LIVE.md#reproduce). The harness also needs `python3-cairo`, `strace` and access to the child processes in `/proc`. The Mousepad and Evince suite reuses the checked set of 80 synthetic clips. The separate Writer suite needs only Linux and FFmpeg with the Flite filter. It generates its 18 clips locally and checks [the audio hashes](briefing-audio.sha256).
+For a fresh run, use a disposable Linux x86-64 machine with enough RAM and disk space for the models and a release build. Use the repository root at [the measured source revision](https://github.com/stevyhacker/LokalBot/tree/39a411be858c99ed9c7df702dec253631acd62dc) with no `SHADOW_*` overrides. The source manifest pins the code before the [low-VRAM Qwen4 change](../../Docs/decisions/0012-models-and-inference.md#large-moe-models-enable-n-gram-speculation-and-automatic-moe-expert-caching-when-memory-is-tight). See [desktop dependencies](REPORT.md#reproduction) and [audio fixtures](LIVE.md#reproduce). The harness also needs `python3-cairo`, `strace` and access to the child processes in `/proc`. The Mousepad and Evince suite reuses the checked set of 80 synthetic clips. The separate Writer suite needs only Linux and FFmpeg with the Flite filter. It generates its 18 clips locally and checks [the audio hashes](briefing-audio.sha256).
 
 ```sh
 set -eu

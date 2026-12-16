@@ -32,6 +32,14 @@ const PINNED_LLAMA_VERSION: &str = "1.1.1";
 compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp v1.1.1");
 
 #[repr(C)]
+struct TensorBufferOverride {
+    pattern: *const c_char,
+    buffer_type: *mut c_void,
+}
+
+type ExpertOverrides = Box<[TensorBufferOverride; 2]>;
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct LlamaModelParams {
     pub devices: *mut *mut c_void,
@@ -118,6 +126,8 @@ pub struct LlamaChatMessage {
 const _: () = {
     use std::mem::{align_of, offset_of, size_of};
 
+    assert!(size_of::<TensorBufferOverride>() == 16);
+    assert!(offset_of!(TensorBufferOverride, buffer_type) == 8);
     assert!(size_of::<LlamaModelParams>() == 80);
     assert!(align_of::<LlamaModelParams>() == 8);
     assert!(offset_of!(LlamaModelParams, devices) == 0);
@@ -464,6 +474,33 @@ impl LibLlamaLibrary {
         self.has_vulkan_backend
     }
 
+    fn cpu_expert_overrides(&self) -> Result<ExpertOverrides> {
+        type CpuBufferType = unsafe extern "C" fn() -> *mut c_void;
+        #[cfg(windows)]
+        let ggml = libloading::os::windows::Library::open_already_loaded(
+            self.path.with_file_name("ggml-base.dll"),
+        )?;
+        #[cfg(not(windows))]
+        let ggml = &self.library;
+        let buffer_type = unsafe {
+            let get = ggml.get::<CpuBufferType>(b"ggml_backend_cpu_buffer_type\0")?;
+            get()
+        };
+        if buffer_type.is_null() {
+            return Err(anyhow!("ggml returned no CPU buffer for expert weights"));
+        }
+        Ok(Box::new([
+            TensorBufferOverride {
+                pattern: cr"\.ffn_(up|down|gate|gate_up)_(ch|)exps".as_ptr(),
+                buffer_type,
+            },
+            TensorBufferOverride {
+                pattern: ptr::null(),
+                buffer_type: ptr::null_mut(),
+            },
+        ]))
+    }
+
     pub fn init_backend(&self) -> Result<()> {
         unsafe {
             let init = *self.library.get::<FnBackendInit>(b"llama_backend_init\0")?;
@@ -685,6 +722,7 @@ unsafe extern "C" fn abort_callback_trampoline(user_data: *mut c_void) -> bool {
 
 struct LiveLlamaModel {
     model: *mut c_void,
+    _expert_overrides: Option<ExpertOverrides>,
     ctx: *mut c_void,
     vocab: *const c_void,
     vocab_size: usize,
@@ -1017,6 +1055,14 @@ impl GgmlExecutor for LibLlamaExecutor {
             } else {
                 0
             };
+        let expert_overrides =
+            if mparams.n_gpu_layers > 0 && spec.cpu_moe && spec.moe_cache_bytes.is_none() {
+                let overrides = self.library.cpu_expert_overrides()?;
+                mparams.tensor_buft_overrides = overrides.as_ptr().cast();
+                Some(overrides)
+            } else {
+                None
+            };
         let model = unsafe {
             let load = *self
                 .library
@@ -1169,6 +1215,7 @@ impl GgmlExecutor for LibLlamaExecutor {
             handle,
             LiveLlamaModel {
                 model,
+                _expert_overrides: expert_overrides,
                 ctx,
                 vocab,
                 vocab_size,
@@ -2180,6 +2227,14 @@ mod tests {
         assert!(caps.supports_mmap);
         assert!(caps.max_parallel_sequences > 0);
         assert!(lib.time_us().unwrap() >= 0);
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let overrides = lib.cpu_expert_overrides().unwrap();
+            assert!(!overrides[0].pattern.is_null());
+            assert!(!overrides[0].buffer_type.is_null());
+            assert!(overrides[1].pattern.is_null());
+        }
 
         let mut exec = LibLlamaExecutor::new(Arc::new(lib));
         let media = MediaInput {

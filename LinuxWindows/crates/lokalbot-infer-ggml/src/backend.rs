@@ -863,6 +863,7 @@ mod tests {
             context_tokens: 32_768,
             kv_quant: KvQuant::Q8_0,
             spec_mode: SpecMode::NgramMod,
+            cpu_moe: true,
             moe_cache_bytes: Some(12_800 * 1_048_576),
         }
     }

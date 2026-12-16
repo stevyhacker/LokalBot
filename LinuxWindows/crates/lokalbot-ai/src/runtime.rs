@@ -10,6 +10,7 @@ use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 
 use lokalbot_core::{LibraryPaths, Settings};
+use lokalbot_infer_core::moe::{MoePlacement, moe_profile};
 
 use crate::catalog::{self, ModelEntry};
 use crate::download::{self, DownloadSpec};
@@ -22,42 +23,6 @@ pub mod inferd;
 pub const LLAMA_BUILD: &str = "b12977";
 pub const MAIN_MAX_CONCURRENT_REQUESTS: usize = 2;
 const KV_CACHE_TYPE: &str = "q8_0";
-const GPU_VRAM_HEADROOM_MIB: u64 = 1_280;
-const MIN_MOE_CACHE_MIB: u64 = 1_024;
-const MOE_CACHE_GRANULARITY_MIB: u64 = 512;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LargeMoeProfile {
-    full_offload_mib: u64,
-    base_resident_mib: u64,
-}
-
-fn large_moe_profile(model_id: &str) -> Option<LargeMoeProfile> {
-    match model_id {
-        "qwen4-35b-a3b" => Some(LargeMoeProfile {
-            full_offload_mib: 21_600,
-            base_resident_mib: 4_096,
-        }),
-        "qwen3.6-35b-a3b" | "inkling-2-mini" => Some(LargeMoeProfile {
-            full_offload_mib: 19_500,
-            base_resident_mib: 3_584,
-        }),
-        _ => None,
-    }
-}
-
-fn moe_cache_mib(model_id: &str, total_vram_mib: u64) -> Option<u64> {
-    let profile = large_moe_profile(model_id)?;
-    let usable = total_vram_mib.saturating_sub(GPU_VRAM_HEADROOM_MIB);
-    if usable >= profile.full_offload_mib {
-        return None;
-    }
-    let raw = usable
-        .saturating_sub(profile.base_resident_mib)
-        .max(MIN_MOE_CACHE_MIB);
-    let aligned = (raw / MOE_CACHE_GRANULARITY_MIB) * MOE_CACHE_GRANULARITY_MIB;
-    Some(aligned.max(MIN_MOE_CACHE_MIB))
-}
 
 fn parse_vram_mib(device_name: &str) -> Option<(u64, u64)> {
     for group in device_name.rsplit('(') {
@@ -400,7 +365,7 @@ impl Role {
     }
 
     fn model_spec_args(self, flags: &[String], model_id: &str) -> Vec<String> {
-        if self != Role::Main || large_moe_profile(model_id).is_none() {
+        if self != Role::Main || moe_profile(model_id).is_none() {
             return Vec::new();
         }
         if flags.iter().any(|f| f == "--spec-type") {
@@ -420,17 +385,11 @@ impl Role {
             return Vec::new();
         }
         let has = |flag: &str| flags.iter().any(|f| f == flag);
-        if !has("--cpu-moe") || !has("--moe-cache-mib") {
+        let placement = MoePlacement::for_discrete_gpu(model_id, total_vram_mib);
+        if !has("--cpu-moe") || (placement.cache_mib().is_some() && !has("--moe-cache-mib")) {
             return Vec::new();
         }
-        let Some(cache_mib) = total_vram_mib.and_then(|vram| moe_cache_mib(model_id, vram)) else {
-            return Vec::new();
-        };
-        vec![
-            "--cpu-moe".into(),
-            "--moe-cache-mib".into(),
-            cache_mib.to_string(),
-        ]
+        placement.llama_args()
     }
 }
 
@@ -1483,6 +1442,42 @@ pub struct ServerMarker {
     pub owner_pid: Option<u32>,
     #[serde(default)]
     pub gpu_offloaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_vram_mib: Option<u64>,
+}
+
+impl ServerMarker {
+    fn matches_cuda_launch(
+        &self,
+        role: Role,
+        flags: &[String],
+        model_id: &str,
+        base_args: &[String],
+    ) -> bool {
+        if !self.gpu_offloaded
+            || (role == Role::Main
+                && moe_profile(model_id).is_some()
+                && self.total_vram_mib.is_none())
+        {
+            return false;
+        }
+        let Some(device) = self
+            .extra_args
+            .windows(2)
+            .find(|pair| pair[0] == "--device" && valid_cuda_device_id(&pair[1]))
+        else {
+            return false;
+        };
+        let mut expected = base_args.to_vec();
+        expected.extend(role.moe_cache_args(
+            flags,
+            LlamaBackend::Cuda,
+            model_id,
+            self.total_vram_mib,
+        ));
+        expected.extend(cuda_launch_args(&device[1]));
+        self.extra_args == expected
+    }
 }
 
 pub fn marker_path(paths: &LibraryPaths, port: u16) -> PathBuf {
@@ -2336,34 +2331,19 @@ impl ServerInner {
         let mut detected_vram_mib: Option<u64> = None;
         if backend == LlamaBackend::Cuda {
             if let Some(marker) = read_marker(paths, self.port)
-                && marker.gpu_offloaded
-                && let Some(device) = marker
-                    .extra_args
-                    .windows(2)
-                    .find(|pair| pair[0] == "--device")
-                    .map(|pair| pair[1].clone())
-                && valid_cuda_device_id(&device)
-            {
-                let mut expected = extra_args.clone();
-                if self.role == Role::Main
-                    && large_moe_profile(model_id).is_some()
-                    && let Some(cache) = marker_moe_cache_args(&marker.extra_args)
-                {
-                    expected.extend(cache);
-                }
-                expected.extend(cuda_launch_args(&device));
-                if let Some(running) = self.reclaim(
+                && marker.matches_cuda_launch(self.role, &record.flags, model_id, &extra_args)
+                && let Some(running) = self.reclaim(
                     model_id,
                     model_path,
                     projector_path,
                     expected_binary,
                     context,
-                    &expected,
+                    &marker.extra_args,
                     backend,
                     expected_unified,
-                )? {
-                    return Ok(running);
-                }
+                )?
+            {
+                return Ok(running);
             }
             let device = self.installer.device(binary, backend).context(
                 "CUDA found no usable GPU. Press Check again under Settings → Models → llama.cpp, or choose Automatic, Vulkan or CPU.",
@@ -2382,14 +2362,12 @@ impl ServerInner {
                 .device(binary, backend)
                 .ok()
                 .and_then(|device| device.total_vram_mib());
-            if self.role == Role::Main && large_moe_profile(model_id).is_some() {
-                extra_args.extend(self.role.moe_cache_args(
-                    &record.flags,
-                    backend,
-                    model_id,
-                    detected_vram_mib,
-                ));
-            }
+            extra_args.extend(self.role.moe_cache_args(
+                &record.flags,
+                backend,
+                model_id,
+                detected_vram_mib,
+            ));
         }
         if let Some(running) = self.reclaim(
             model_id,
@@ -2512,6 +2490,7 @@ impl ServerInner {
                 authentication_token: token.clone(),
                 owner_pid: Some(std::process::id()),
                 gpu_offloaded: false,
+                total_vram_mib: detected_vram_mib,
             },
         );
         log::info!(
@@ -2782,26 +2761,6 @@ fn should_fall_back_to_cpu_after_launch(err: &anyhow::Error) -> bool {
 fn valid_cuda_device_id(id: &str) -> bool {
     id.strip_prefix("CUDA")
         .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
-}
-
-fn marker_moe_cache_args(args: &[String]) -> Option<Vec<String>> {
-    let idx = args.iter().position(|arg| arg == "--cpu-moe")?;
-    if args.get(idx + 1).map(String::as_str) != Some("--moe-cache-mib") {
-        return None;
-    }
-    let mib = args.get(idx + 2)?;
-    if mib
-        .parse::<u64>()
-        .ok()
-        .is_some_and(|v| v >= MIN_MOE_CACHE_MIB)
-    {
-        return Some(vec![
-            "--cpu-moe".into(),
-            "--moe-cache-mib".into(),
-            mib.clone(),
-        ]);
-    }
-    None
 }
 
 fn cuda_launch_args(device: &str) -> Vec<String> {
@@ -3498,7 +3457,7 @@ mod tests {
         );
         assert_eq!(
             Role::Main.moe_cache_args(&all, LlamaBackend::Vulkan, "qwen4-35b-a3b", Some(8_176)),
-            ["--cpu-moe", "--moe-cache-mib", "2560"]
+            ["--cpu-moe"]
         );
         assert!(
             Role::Main
@@ -3550,6 +3509,44 @@ mod tests {
             Role::Autocomplete.extra_args(&all, LlamaBackend::Cpu),
             ["--parallel", "1", "--cache-ram", "512", "--swa-full"]
         );
+    }
+
+    #[test]
+    fn qwen4_experts_stay_on_cpu_on_small_gpus() {
+        let both = ["--cpu-moe".into(), "--moe-cache-mib".into()];
+        for backend in [LlamaBackend::Cuda, LlamaBackend::Vulkan] {
+            let args = |flags: &[String], vram| {
+                Role::Main.moe_cache_args(flags, backend, "qwen4-35b-a3b", vram)
+            };
+            for vram in [4_096, 8_176, 8_192] {
+                assert_eq!(args(&both, Some(vram)), ["--cpu-moe"]);
+                assert_eq!(args(&both[..1], Some(vram)), ["--cpu-moe"]);
+                assert!(args(&both[1..], Some(vram)).is_empty());
+            }
+            assert!(args(&both, None).is_empty());
+            assert!(args(&both, Some(0)).is_empty());
+            assert_eq!(
+                args(&both, Some(8_193)),
+                ["--cpu-moe", "--moe-cache-mib", "2560"]
+            );
+            assert!(args(&both[..1], Some(16_384)).is_empty());
+            for model in ["inkling-2-mini", "qwen3.6-35b-a3b"] {
+                assert_eq!(
+                    Role::Main.moe_cache_args(&both, backend, model, Some(8_176)),
+                    ["--cpu-moe", "--moe-cache-mib", "3072"]
+                );
+            }
+            assert!(
+                Role::Main
+                    .moe_cache_args(&both, backend, "qwen3.5-2b", Some(8_176))
+                    .is_empty()
+            );
+            assert!(
+                Role::QwenAsr
+                    .moe_cache_args(&both, backend, "qwen4-35b-a3b", Some(8_176))
+                    .is_empty()
+            );
+        }
     }
 
     #[test]
@@ -4034,6 +4031,7 @@ mod tests {
                 authentication_token: "t".into(),
                 owner_pid: Some(std::process::id()),
                 gpu_offloaded: false,
+                total_vram_mib: None,
             })
             .unwrap(),
         )
@@ -4516,6 +4514,33 @@ mod tests {
     }
 
     #[test]
+    fn cuda_reclaim_checks_expert_placement_against_reported_capacity() {
+        let flags = ["--cpu-moe".into(), "--moe-cache-mib".into()];
+        let model = "qwen4-35b-a3b";
+        let mut marker: ServerMarker = serde_json::from_value(serde_json::json!({
+            "pid": 123, "port": 17872, "binaryPath": "llama-server", "modelPath": "test.gguf",
+            "authenticationToken": "fixture", "contextTokens": 4096, "gpuOffloaded": true,
+            "extraArgs": ["--cpu-moe", "--moe-cache-mib", "2560"]
+        }))
+        .unwrap();
+        marker.extra_args.extend(cuda_launch_args("CUDA0"));
+        let matches = |m: &ServerMarker| m.matches_cuda_launch(Role::Main, &flags, model, &[]);
+        assert!(!matches(&marker));
+        marker.total_vram_mib = Some(8_192);
+        assert!(!matches(&marker));
+        marker.extra_args.drain(1..3);
+        assert!(matches(&marker));
+        marker.total_vram_mib = Some(16_384);
+        assert!(!matches(&marker));
+        marker
+            .extra_args
+            .splice(1..1, ["--moe-cache-mib".into(), "10752".into()]);
+        assert!(matches(&marker));
+        marker.extra_args[2] = "invalid".into();
+        assert!(!matches(&marker));
+    }
+
+    #[test]
     fn healthy_cuda_helper_is_reclaimed_before_a_failed_probe() {
         use std::io::{Read as _, Write as _};
         let dir = tempfile::tempdir().unwrap();
@@ -4575,6 +4600,7 @@ mod tests {
                 authentication_token: "test-token".into(),
                 owner_pid: Some(1),
                 gpu_offloaded: true,
+                total_vram_mib: None,
             },
         );
         inner
@@ -4837,6 +4863,7 @@ mod tests {
             authentication_token: new_token(),
             owner_pid: Some(1),
             gpu_offloaded: false,
+            total_vram_mib: None,
         };
         write_marker(&paths, &marker);
         assert_eq!(read_marker(&paths, inner.port), Some(marker.clone()));
