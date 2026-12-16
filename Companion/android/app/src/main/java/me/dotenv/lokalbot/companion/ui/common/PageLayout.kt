@@ -39,8 +39,8 @@ fun pageContentPadding(horizontal: Dp = pagePadding(), bottom: Dp = 28.dp): Padd
 }
 
 @Composable
-fun CenteredColumn(maxWidth: Dp, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+fun CenteredColumn(maxWidth: Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.widthIn(max = maxWidth).fillMaxWidth()) { content() }
     }
 }

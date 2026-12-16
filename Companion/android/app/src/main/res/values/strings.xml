@@ -212,10 +212,6 @@
         <item quantity="one">%1$d project</item>
         <item quantity="other">%1$d projects</item>
     </plurals>
-    <plurals name="timeline_show_sessions">
-        <item quantity="one">Show %1$d session</item>
-        <item quantity="other">Show %1$d sessions</item>
-    </plurals>
 
     <!-- People -->
     <plurals name="people_count">
