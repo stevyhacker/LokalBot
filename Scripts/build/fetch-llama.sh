@@ -2,11 +2,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-TAG=v1.1.1
-BUILD_NUMBER=12977
+TAG=v1.2.0
+BUILD_NUMBER=13368
 DEPLOYMENT_TARGET=15.0
 SOURCE_URL="https://github.com/ggml-org/llama.cpp/archive/refs/tags/$TAG.tar.gz"
-SOURCE_SHA256=fc070bab744397dba8bff7caf1b14346ff6305418da6a456ac5b74e293e4ed7b
+SOURCE_SHA256=37b7738ab4410424bc0534720c39b9cfd0157f2ee99f971b2428f512c386f895
 SERVER_DIR=Vendor/llama-cpp
 BUILD_MARKER="$TAG-macos$DEPLOYMENT_TARGET-arm64-generic-llguidance-loader-rpath"
 RUNTIME_MANIFEST=.lokalbot-runtime.sha256

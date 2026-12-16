@@ -19,7 +19,7 @@ use crate::process;
 mod cuda;
 pub mod inferd;
 
-pub const LLAMA_BUILD: &str = "b12977";
+pub const LLAMA_BUILD: &str = "b13368";
 pub const MAIN_MAX_CONCURRENT_REQUESTS: usize = 2;
 const KV_CACHE_TYPE: &str = "q8_0";
 const GPU_VRAM_HEADROOM_MIB: u64 = 1_280;
@@ -155,16 +155,16 @@ const ASSETS: &[RuntimeAsset] = &[
     RuntimeAsset {
         backend: LlamaBackend::Vulkan,
         tag: "win-vulkan-x64",
-        name: "llama-b12977-bin-win-vulkan-x64.zip",
-        size: 38_599_391,
-        sha256: "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f",
+        name: "llama-b13368-bin-win-vulkan-x64.zip",
+        size: 30_696_248,
+        sha256: "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07",
     },
     RuntimeAsset {
         backend: LlamaBackend::Cpu,
         tag: "win-cpu-x64",
-        name: "llama-b12977-bin-win-cpu-x64.zip",
-        size: 25_598_865,
-        sha256: "1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8",
+        name: "llama-b13368-bin-win-cpu-x64.zip",
+        size: 27_446_602,
+        sha256: "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f",
     },
 ];
 
@@ -175,16 +175,16 @@ const ASSETS: &[RuntimeAsset] = &[
     RuntimeAsset {
         backend: LlamaBackend::Vulkan,
         tag: "ubuntu-vulkan-x64",
-        name: "llama-b12977-bin-ubuntu-vulkan-x64.tar.gz",
-        size: 36_505_403,
-        sha256: "0c594d3959fc30b3bec61f7a6a488552bc78d97f3793ebd9e96400a4c168381a",
+        name: "llama-b13368-bin-ubuntu-vulkan-x64.tar.gz",
+        size: 29_003_767,
+        sha256: "cf3808175fe69d93f2b5283a9585638603cb61a7b4e6bb7e03fc2f8994ebddd5",
     },
     RuntimeAsset {
         backend: LlamaBackend::Cpu,
         tag: "ubuntu-x64",
-        name: "llama-b12977-bin-ubuntu-x64.tar.gz",
-        size: 23_770_604,
-        sha256: "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b",
+        name: "llama-b13368-bin-ubuntu-x64.tar.gz",
+        size: 24_501_903,
+        sha256: "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83",
     },
 ];
 
@@ -3389,7 +3389,7 @@ mod tests {
             assert!(
                 asset
                     .url()
-                    .starts_with("https://github.com/ggml-org/llama.cpp/releases/download/b12977/")
+                    .starts_with("https://github.com/ggml-org/llama.cpp/releases/download/b13368/")
             );
             assert!(asset.name.contains(asset.tag));
         }
@@ -3712,7 +3712,7 @@ mod tests {
     #[test]
     fn folder_and_archive_names_give_their_build() {
         for (name, build) in [
-            ("b12977-ubuntu-x64", Some("b12977")),
+            ("b13368-ubuntu-x64", Some("b13368")),
             ("b11669-win-cuda-13.4-x64", Some("b11669")),
             ("llama-b11669-bin-ubuntu-x64.tar.gz", Some("b11669")),
             ("llama-b11669-bin-ubuntu-x64.tar.gz.part", Some("b11669")),

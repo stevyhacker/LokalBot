@@ -1,0 +1,48 @@
+# Dependency updates (2026-12-16)
+
+| Priority | Component | Update | Scope |
+| --- | --- | --- | --- |
+| Medium | [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/v1.2.0) | `v1.1.1` (`b12977`) to `v1.2.0` (`b13368`) | macOS, Linux, Windows runtimes and `lokalbot-infer-ggml` FFI |
+
+Moves from `v1.1.1` (`b12977`) to the tagged `v1.2.0` (`b13368`) release, 391 commits ahead of `v1.1.1`. Upstream adds clef-2, Cohere Transcribe 2.0, NVIDIA Nemotron 3.5 Decision 8B BF16, and DSpark draft support for Spark 2.5, renames Kolibri to Bienenelfe, extends the MoE cache (in-graph lookup, prefill scratch reuse during decode, pipelined direct I/O on macOS/iOS), shares draft compute buffers with the target context, adds `llama-server` service mode and `--no-chat-input-special`, moves multimodal image decoding from `stb_image` to Wuffs, and updates `ggml` from `1.2.0` to `1.3.0` (including native FP8 on Metal and Vulkan, and on-demand Vulkan shader compilation).
+
+The macOS dylibs keep major version 1 (`lib*.1.dylib`). `lokalbot-infer-ggml` updates its pinned `libllama` version gate to `1.2.0` (`1.2.0` / `1.2.0-dev`). Linux and Windows clients fetch the new `b13368` archives automatically on update.
+
+## llama.cpp v1.2.0
+
+The annotated tag `v1.2.0` (`d05926e610eaa78888e7ef07e34e8c2d3faa8a6c`) points to commit `7b923e60af99239b876f33c192b736623ab573cf`, which is also build tag `b13368` (published in `v1.2.0`'s `nightly-tag.txt`). macOS builds the `v1.2.0` source archive with build number `13368`, so `llama-server --version` reports `1.2.0 (build 13368, commit v1.2.0)`. Linux and Windows download the `b13368` release assets.
+
+| Field | Value |
+| --- | --- |
+| macOS archive | `https://github.com/ggml-org/llama.cpp/archive/refs/tags/v1.2.0.tar.gz` |
+| macOS archive SHA-256 | `37b7738ab4410424bc0534720c39b9cfd0157f2ee99f971b2428f512c386f895` |
+| `ubuntu-x64` | 24,501,903 bytes, `20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83` |
+| `ubuntu-vulkan-x64` | 29,003,767 bytes, `cf3808175fe69d93f2b5283a9585638603cb61a7b4e6bb7e03fc2f8994ebddd5` |
+| `ubuntu-cuda-13.5-x64` | 227,579,048 bytes, `5e02a5c20816617e12a1a80bccb28adb796effd60a277280bedece458d7f3ebd` |
+| `ubuntu-cuda-13.5-x64` libraries | 444,080,035 bytes, `23b3f4a151e762dc15690450a4504b6d0e32cce441a6b6fbe9ae9c5cb3cb875d` |
+| `ubuntu-cuda-12.8-x64` | 242,645,820 bytes, `ded84158a9ea5af84349398dee449a17ab266584a2aa77ddfd1cf8dd7729cf82` |
+| `ubuntu-cuda-12.8-x64` libraries | 594,379,620 bytes, `c9bd3c9415eecbd5295e160845264d153e6715977be83b3469130d2900f5bc22` |
+| `win-cpu-x64` | 27,446,602 bytes, `6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f` |
+| `win-vulkan-x64` | 30,696,248 bytes, `77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07` |
+| `win-cuda-13.5-x64` | 229,711,961 bytes, `587ec596e095bfdfa796197e47a8cd7116e580bf654d853f46fa5dd6e4efe70e` |
+| `win-cuda-13.5-x64` libraries | unchanged, `c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba` |
+| `win-cuda-12.4-x64` | 389,543,210 bytes, `3295675782a69300436556f588fc56c3bd09200c6c9a259aca1114c0bcd56654` |
+| `win-cuda-12.4-x64` libraries | unchanged, `8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6` |
+
+All 12 pinned sizes and digests were verified against GitHub's `b13368` release API. Asset names, CUDA toolkits (13.5 and 12.8 on Linux; 13.5 and 12.4 on Windows), and the release workflow's CUDA architecture lists did not change. The Windows CUDA runtime library archives are unchanged. Both Vulkan archives shrunk by about 8 MB because `ggml` v1.3.0 switched Vulkan shader compilation to on-demand (`GGML_VULKAN_SHADERC_SHARED` stays `OFF`, so no extra shared libraries are introduced).
+
+Upstream changes checked by diffing `v1.1.1` and `v1.2.0`:
+
+- **Public C headers and FFI ABI:** `include/llama.h` only adds `LLAMA_FTYPE_MOSTLY_PTQ1_0`, `llama_model_n_layer_swa()`, and a doc note that `llama_detokenize()` returns `INT32_MIN` on overflow (already handled by `required_resize_capacity` in `lokalbot-infer-ggml`). `llama_model_params`, `llama_context_params`, `llama_batch`, `llama_chat_message`, and both `llama_model_default_params()` and `llama_context_default_params()` implementations in `src/` are unchanged. All 38 dynamic symbols and C enum constants referenced by `lokalbot-infer-ggml` are present and unchanged. `ggml` moved from `1.2.0` to `1.3.0` (`libggml*.1.dylib` major version unchanged).
+- **Server flags:** All 28 CLI flags passed by the macOS, Linux, and Windows apps are present in `llama-server --help`. `common/arg.cpp` deprecates `--ui-agent` (unused by LokalBot) and adds `--service-sock` and `--chat-input-special`/`--no-chat-input-special`.
+- **Server endpoints and HTTP layer:** `tools/server/server-http.cpp` is unchanged. `tools/server/server.cpp` adds optional router service-socket routes (inactive without `--service-sock`), moves Unix signal handling off the signal handler thread, and forces `n_parallel = 1` for encoder-decoder models. `tools/server/server-task.cpp` preserves `/completion` `stop_type` values while mapping detailed limit reasons on `/v1/responses`.
+- **Multimodal decoding:** `tools/mtmd/mtmd-helper.cpp` switches image decoding from `stb_image` to Wuffs and adds sinc resampling for audio. Run `FileMediaEmbedderReferenceTests` on a hosted macOS runner before merging to confirm `FileMediaEmbedder.vectorVersion` against Wuffs PNG decoding.
+- **Metal `kv_rows`:** `ggml-metal` PR `#34789` fixes FA `kv_rows` gather for head sizes that are not multiples of 16, while `LLAMA_KV_ROWS_DISABLE` remains supported in `src/llama-context.cpp`. The unified autocomplete helper keeps `LLAMA_KV_ROWS_DISABLE=1` on Apple Silicon pending an Apple Silicon replay of Gemma 4 E2B.
+- **Logging and license:** `common/log.h` and `LICENSE` are unchanged.
+
+## Checks
+
+- **macOS (Apple Silicon):** `Scripts/build/fetch-llama.sh` built `v1.2.0` in 47.4 s (`version: 1.2.0 (build 13368, commit v1.2.0)`) and passed layout, macOS 15.0 deployment target, `@loader_path` rpath, and receipt checks. `Scripts/build/build-infer-xcframework.sh` rebuilt `LokalBotInferFFI` and `lokalbot-inferd` cleanly, and `cargo test -p lokalbot-infer-ggml --locked` passed (17/17), including `resolves_bundled_libllama_symbols_when_vendor_present` against the compiled `v1.2.0` `libllama.dylib`. `xcodegen generate` and headless `xcodebuild test` for `LlamaCoreSmokeTests`, `LlamaServerTests`, `LlamaServerIsolationTests`, `RuntimeAssetSafetyTests`, `CotypingEngineSelectorTests`, and `UnifiedInferClientTests` built cleanly and passed (60 executed, 2 opt-in skipped, 0 failed). `python3 -m unittest discover -s Scripts/tests` (325/325), `swiftlint lint --strict --quiet`, `Scripts/ci/comment-ratchet.py --check` (0 comment lines), `Scripts/ci/check-path-portability.py`, and `Scripts/ci/check-model-pins.py` all passed. No models were loaded on the MacBook, so `FileMediaEmbedderReferenceTests` and real-model cotyping tests were not run locally.
+- **Linux (Ubuntu 24.04, Ryzen 7 9700X CPU):** `cargo fmt --all -- --check`, `cargo clippy -p lokalbot-ai -p lokalbot-infer-ggml -p lokalbot-inferd --all-targets --locked -- -D warnings`, `cargo test -p lokalbot-ai --lib runtime:: --locked` (66/66), `cargo test -p lokalbot-infer-ggml --locked` (17/17), and `cargo test -p lokalbot-inferd --locked` (16/16) all passed. All five `e2e_runtime` tests passed sequentially in 550.5 s against `b13368` (`version: 1.2.0-dev (build 13368, commit 7b923e60a)`) with `LOKALBOT_INFER_LEGACY=1` (CPU fallback, `b11669` to `b13368` upgrade, chat, JSON schema, streaming, embeddings, notes, day digest, ask, dictation, and drafting with Qwen3.5 2B LokalBot v4 and EmbeddingGemma 2). `installs_runtime_downloads_models_and_answers` also passed with `LOKALBOT_INFER_UNIFIED=1` in 9.8 s.
+- **b12977 vs b13368 side by side (Linux CPU, Qwen3.5 2B LokalBot v4 and EmbeddingGemma 2):** greedy chat, streaming, JSON schema output, tool call name and arguments, thinking enabled, `reasoning_effort: "none"`, `/completion` with `n_probs: 3` (content and top-3 token IDs), multilingual `/tokenize` (Serbian Latin, Serbian Cyrillic, accented Latin, CJK), `--api-key-file` auth (`/health` 200 without key, `/v1/models` 401 without key and 200 with key), and verbosity-4 log hygiene (prompt marker absent from logs) matched identically across both builds. Text embedding cosine similarity between `b12977` and `b13368` was `1.0` across all four inputs (minimum `1.0`). Launching `lokalbot-inferd` directly accepted `b13368` `libllama.so` (`symbols=29`, `/v1/models` 200, `/v1/chat/completions` 200) and rejected `b12977` (`incompatible libllama version "1.1.1-dev"; expected 1.2.0`).
+- **Windows (Radeon RX 6600 XT, Vulkan):** `cargo test -p lokalbot-ai --lib runtime:: --locked` (50/50) and `cargo test -p lokalbot-infer-ggml --locked` (17/17) passed. `installs_runtime_downloads_models_and_answers` (`LOKALBOT_E2E_RUNTIME_ONLY=1`) installed and verified `llama-b13368-bin-win-vulkan-x64.zip` in 2.0 s (`Vulkan`, `version: 1.2.0-dev (build 13368, commit 7b923e60a)`), and `an_update_replaces_the_runtime_an_older_version_installed` replaced `b11669-win-vulkan-x64` with `b13368` in 2.0 s. Full Vulkan inference (`installs_runtime_downloads_models_and_answers`) passed on the RX 6600 XT with both `LOKALBOT_INFER_LEGACY=1` (`llama-server`) and `LOKALBOT_INFER_UNIFIED=1` (`lokalbot-inferd.exe` + `llama.dll`, 5.8 s warm run), confirming chat, JSON schema, streaming, and EmbeddingGemma 2 (`dims=768`, `related=0.911`, `unrelated=0.576`) under `ggml` v1.3.0's on-demand Vulkan shader compilation.
