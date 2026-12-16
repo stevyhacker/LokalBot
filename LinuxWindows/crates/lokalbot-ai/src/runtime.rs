@@ -19,7 +19,7 @@ use crate::process;
 mod cuda;
 pub mod inferd;
 
-pub const LLAMA_BUILD: &str = "b12977";
+pub const LLAMA_BUILD: &str = "b13368";
 pub const MAIN_MAX_CONCURRENT_REQUESTS: usize = 2;
 const KV_CACHE_TYPE: &str = "q8_0";
 const GPU_VRAM_HEADROOM_MIB: u64 = 1_280;
@@ -155,16 +155,16 @@ const ASSETS: &[RuntimeAsset] = &[
     RuntimeAsset {
         backend: LlamaBackend::Vulkan,
         tag: "win-vulkan-x64",
-        name: "llama-b12977-bin-win-vulkan-x64.zip",
-        size: 38_599_391,
-        sha256: "7eb25d19b6279242eadcd6bca45a1ffb2660b7de7fe074014ae6e2dc739c511f",
+        name: "llama-b13368-bin-win-vulkan-x64.zip",
+        size: 30_696_248,
+        sha256: "77549767d85ad0fa04d8c5823394baad7b24ee032e2f444b065c65d51e125a07",
     },
     RuntimeAsset {
         backend: LlamaBackend::Cpu,
         tag: "win-cpu-x64",
-        name: "llama-b12977-bin-win-cpu-x64.zip",
-        size: 25_598_865,
-        sha256: "1c61e1b217253870cd32b1f8b066c8d9873776b30a3f26720f33468361dd78f8",
+        name: "llama-b13368-bin-win-cpu-x64.zip",
+        size: 27_446_602,
+        sha256: "6ddc1b22f4d41c191097cb1474e6ccc64d76f006c2b178cb04c61e64cddc103f",
     },
 ];
 
@@ -175,16 +175,16 @@ const ASSETS: &[RuntimeAsset] = &[
     RuntimeAsset {
         backend: LlamaBackend::Vulkan,
         tag: "ubuntu-vulkan-x64",
-        name: "llama-b12977-bin-ubuntu-vulkan-x64.tar.gz",
-        size: 36_505_403,
-        sha256: "0c594d3959fc30b3bec61f7a6a488552bc78d97f3793ebd9e96400a4c168381a",
+        name: "llama-b13368-bin-ubuntu-vulkan-x64.tar.gz",
+        size: 29_003_767,
+        sha256: "cf3808175fe69d93f2b5283a9585638603cb61a7b4e6bb7e03fc2f8994ebddd5",
     },
     RuntimeAsset {
         backend: LlamaBackend::Cpu,
         tag: "ubuntu-x64",
-        name: "llama-b12977-bin-ubuntu-x64.tar.gz",
-        size: 23_770_604,
-        sha256: "59087e9af2e630a53bc41949c297b69a34d8c2b5aa6b60e1aa1fe11804d0a76b",
+        name: "llama-b13368-bin-ubuntu-x64.tar.gz",
+        size: 24_501_903,
+        sha256: "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83",
     },
 ];
 
@@ -2666,12 +2666,14 @@ impl ServerInner {
             ))
             .into());
         }
-        log::info!(
-            "llama-server {}: stopping an orphaned helper pid={}",
-            self.role.label(),
-            marker.pid
-        );
-        process::terminate(marker.pid, Duration::from_secs(2));
+        if marker.pid != me {
+            log::info!(
+                "llama-server {}: stopping an orphaned helper pid={}",
+                self.role.label(),
+                marker.pid
+            );
+            process::terminate(marker.pid, Duration::from_secs(2));
+        }
         let _ = std::fs::remove_file(marker_path(paths, self.port));
         Ok(None)
     }
@@ -2684,8 +2686,9 @@ impl ServerInner {
         match running.child.as_mut() {
             Some(child) => process::stop_child(child, Duration::from_secs(2)),
             None => {
-                if process::exe_path(running.pid)
-                    .is_some_and(|exe| same_file(&exe, &running.binary))
+                if running.pid != std::process::id()
+                    && process::exe_path(running.pid)
+                        .is_some_and(|exe| same_file(&exe, &running.binary))
                 {
                     process::terminate(running.pid, Duration::from_secs(2));
                 }
@@ -3389,7 +3392,7 @@ mod tests {
             assert!(
                 asset
                     .url()
-                    .starts_with("https://github.com/ggml-org/llama.cpp/releases/download/b12977/")
+                    .starts_with("https://github.com/ggml-org/llama.cpp/releases/download/b13368/")
             );
             assert!(asset.name.contains(asset.tag));
         }
@@ -3712,7 +3715,7 @@ mod tests {
     #[test]
     fn folder_and_archive_names_give_their_build() {
         for (name, build) in [
-            ("b12977-ubuntu-x64", Some("b12977")),
+            ("b13368-ubuntu-x64", Some("b13368")),
             ("b11669-win-cuda-13.4-x64", Some("b11669")),
             ("llama-b11669-bin-ubuntu-x64.tar.gz", Some("b11669")),
             ("llama-b11669-bin-ubuntu-x64.tar.gz.part", Some("b11669")),
@@ -4332,25 +4335,6 @@ mod tests {
             failed_unified: Mutex::new(None),
             changed: Condvar::new(),
         };
-        let thread = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            for _ in 0..100 {
-                if let Ok((mut stream, _)) = listener.accept() {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(1)))
-                        .unwrap();
-                    let mut request = [0; 4096];
-                    let _ = stream.read(&mut request);
-                    stream
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
-                        )
-                        .unwrap();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        });
         let binary = std::env::current_exe().unwrap();
         let folder = fixture_record(&inner.installer, LlamaBackend::Cuda, Some("system"));
         let record: InstallRecord =
@@ -4371,6 +4355,37 @@ mod tests {
                 gpu_offloaded: true,
             },
         );
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_listener = stop.clone();
+        let thread = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !stop_listener.load(Ordering::Relaxed) && Instant::now() < deadline {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while buf.len() < 4096 && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                        )
+                        .unwrap();
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
         inner
             .installer
             .devices
@@ -4384,11 +4399,49 @@ mod tests {
             &record,
             &binary,
         );
+        stop.store(true, Ordering::Relaxed);
         thread.join().unwrap();
         let running = result.unwrap();
         assert_eq!(running.pid, std::process::id());
         assert!(running.child.is_none());
         assert!(inner.installer.devices.lock()[&binary].is_err());
+    }
+
+    #[test]
+    fn reclaim_removes_mismatched_self_pid_marker_without_terminating_self() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let manager = RuntimeManager::new(paths.clone(), &Settings::default());
+        let inner = &manager.server(Role::Autocomplete).inner;
+        let binary = std::env::current_exe().unwrap();
+        write_marker(
+            &paths,
+            &ServerMarker {
+                pid: std::process::id(),
+                port: inner.port,
+                binary_path: binary.to_string_lossy().into(),
+                model_path: "other.gguf".into(),
+                context_tokens: 4096,
+                extra_args: vec![],
+                authentication_token: "test-token".into(),
+                owner_pid: None,
+                gpu_offloaded: false,
+            },
+        );
+        let reclaimed = inner
+            .reclaim(
+                "test",
+                Path::new("test.gguf"),
+                None,
+                &binary,
+                4096,
+                &[],
+                LlamaBackend::Cpu,
+                false,
+            )
+            .unwrap();
+        assert!(reclaimed.is_none());
+        assert!(read_marker(&paths, inner.port).is_none());
     }
 
     #[test]

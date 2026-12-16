@@ -26,10 +26,10 @@ const LLAMA_FLASH_ATTN_TYPE_AUTO: c_int = -1;
 const LLAMA_FLASH_ATTN_TYPE_DISABLED: c_int = 0;
 const LLAMA_FLASH_ATTN_TYPE_ENABLED: c_int = 1;
 const MAX_DECODE_OUTPUT_ROWS: u32 = 32;
-const PINNED_LLAMA_VERSION: &str = "1.1.1";
+const PINNED_LLAMA_VERSION: &str = "1.2.0";
 
 #[cfg(not(target_pointer_width = "64"))]
-compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp v1.1.1");
+compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp v1.2.0");
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -2046,7 +2046,7 @@ mod tests {
     }
 
     #[test]
-    fn c_struct_layouts_match_llama_cpp_v1_1_1_headers() {
+    fn c_struct_layouts_match_llama_cpp_v1_2_0_headers() {
         assert_eq!(size_of::<LlamaModelParams>(), 80);
         assert_eq!(offset_of!(LlamaModelParams, n_gpu_layers), 16);
         assert_eq!(offset_of!(LlamaModelParams, split_mode), 20);
@@ -2196,27 +2196,27 @@ mod tests {
 
     #[test]
     fn runtime_version_check_accepts_only_pinned_llama_version() {
-        assert!(is_compatible_llama_version("1.1.1"));
-        assert!(is_compatible_llama_version("1.1.1-dev"));
-        assert!(!is_compatible_llama_version("1.1.0"));
-        assert!(!is_compatible_llama_version("1.1.2"));
-        assert!(!is_compatible_llama_version("1.2.0"));
-        assert!(!is_compatible_llama_version("1.1.1-beta"));
+        assert!(is_compatible_llama_version("1.2.0"));
+        assert!(is_compatible_llama_version("1.2.0-dev"));
+        assert!(!is_compatible_llama_version("1.1.1"));
+        assert!(!is_compatible_llama_version("1.2.1"));
+        assert!(!is_compatible_llama_version("1.3.0"));
+        assert!(!is_compatible_llama_version("1.2.0-beta"));
         assert!(!is_compatible_llama_version(""));
 
         let path = Path::new("libllama.so");
         assert!(unsafe { check_llama_version_ptr(ptr::null(), path) }.is_err());
-        let ok = CString::new("1.1.1").unwrap();
+        let ok = CString::new("1.2.0").unwrap();
         assert_eq!(
             unsafe { check_llama_version_ptr(ok.as_ptr(), path) }.unwrap(),
-            "1.1.1"
+            "1.2.0"
         );
-        let dev = CString::new("1.1.1-dev").unwrap();
+        let dev = CString::new("1.2.0-dev").unwrap();
         assert_eq!(
             unsafe { check_llama_version_ptr(dev.as_ptr(), path) }.unwrap(),
-            "1.1.1-dev"
+            "1.2.0-dev"
         );
-        let mismatched = CString::new("1.2.0").unwrap();
+        let mismatched = CString::new("1.1.1").unwrap();
         assert!(unsafe { check_llama_version_ptr(mismatched.as_ptr(), path) }.is_err());
     }
 
