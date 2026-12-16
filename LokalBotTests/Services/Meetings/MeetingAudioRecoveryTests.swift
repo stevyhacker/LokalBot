@@ -108,6 +108,17 @@ final class MeetingAudioRecoveryTests: XCTestCase {
             microphoneLastWrite: now, systemLastWrite: now.addingTimeInterval(-5), elapsed: 600, now: now).count, 1)
     }
 
+    func testVirtualSpeakerWarnsWhenItHasOnlyReceivedSilence() {
+        let now = Date()
+        XCTAssertTrue(RecordingController.captureWarnings(systemAudioRequested: true, hasSystemTarget: true,
+            microphoneLastWrite: now, systemLastWrite: now, elapsed: 10, now: now, virtualSpeaker: true).isEmpty)
+        XCTAssertEqual(RecordingController.captureWarnings(systemAudioRequested: true, hasSystemTarget: true,
+            microphoneLastWrite: now, systemLastWrite: now, elapsed: 25, now: now, virtualSpeaker: true).count, 1)
+        XCTAssertTrue(RecordingController.captureWarnings(systemAudioRequested: true, hasSystemTarget: true,
+            microphoneLastWrite: now, systemLastWrite: now, elapsed: 25, now: now, virtualSpeaker: true,
+            systemLastAudibleWrite: now.addingTimeInterval(-15)).isEmpty)
+    }
+
     func testReviewedFullRangeSurvivesStaleFinalizationAndMetadataRoundTrip() throws {
         var current = Meeting(id: UUID(), title: "Test", appName: "Chrome", startedAt: Date(), relativePath: "fixture")
         current.contentRangeSource = .userReviewed

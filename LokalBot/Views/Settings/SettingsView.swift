@@ -572,13 +572,40 @@ struct SettingsView: View {
                                       help: "Only record when everyone has been informed and any consent the meeting or location requires is in place.")
                     }
                     .settingTarget("settings.autoRecordMode", selected: app.focusedSettingID)
+                    Picker(selection: $app.settings.meetingAudioSource) {
+                        Text("Detected meeting app").tag(AppSettings.MeetingAudioSource.meetingApp)
+                        Text("LokalBot Speaker").tag(AppSettings.MeetingAudioSource.virtualSpeaker)
+                    } label: {
+                        SettingsLabel("Other side audio source",
+                                      help: "Choose LokalBot Speaker as the output in your meeting app only. Playback follows your Mac's default output.")
+                    }
+                    .disabled(app.isRecording || app.recording.isStarting)
+                    .settingTarget("settings.meetingAudioSource", selected: app.focusedSettingID)
+                    let changingDevicesIsDisabled = app.isRecording || app.recording.isStarting
+                    if app.settings.meetingAudioSource == .virtualSpeaker {
+                        MeetingAudioHardwarePicker(title: "Speaker output device", direction: .speaker,
+                                                   preferredUID: $app.settings.meetingSpeakerDeviceUID)
+                            .disabled(changingDevicesIsDisabled)
+                        VirtualSpeakerPlaybackStatusRow(playback: app.virtualSpeakerPlayback, direction: .speaker)
+                    }
+                    MeetingAudioHardwarePicker(title: "Meeting microphone device", direction: .microphone,
+                                               preferredUID: $app.settings.meetingMicrophoneDeviceUID)
+                        .disabled(changingDevicesIsDisabled)
+                    Toggle(isOn: $app.settings.virtualMeetingMicrophoneEnabled) {
+                        SettingsLabel("Enable LokalBot Microphone",
+                                      help: "While enabled, LokalBot forwards the selected microphone to the virtual input. In your meeting app, select LokalBot Microphone.")
+                    }
+                    .disabled(changingDevicesIsDisabled)
+                    if app.settings.virtualMeetingMicrophoneEnabled {
+                        VirtualSpeakerPlaybackStatusRow(playback: app.virtualMicrophoneRoute, direction: .microphone)
+                    }
                     LabeledContent {
                         Text(Set(MeetingDetector.knownApps.values)
                             .union(["Google Meet", "MTS Link"]).sorted().joined(separator: ", "))
                             .settingsSecondary()
                     } label: {
                         SettingsLabel("Detected apps",
-                                      help: "Google Meet is detected in English, and Yandex Telemost and MTS Link in Russian. For other browser calls, manual recording saves only your microphone.")
+                                      help: "Google Meet is detected in English, and Yandex Telemost and MTS Link in Russian. In meeting-app audio mode, manual recording of other browser calls saves only your microphone.")
                     }
                     Toggle(isOn: $app.settings.detectOtherBrowserCalls) {
                         SettingsLabel("Detect other browser calls",
@@ -1633,6 +1660,70 @@ private struct ShadowVisionProjectorRow: View {
         if let error = downloads.errors[projector.id] {
             Text(verbatim: error)
                 .workspaceTextRole(.warning)
+        }
+    }
+}
+
+private struct MeetingAudioHardwarePicker: View {
+    let title: LocalizedStringKey
+    let direction: VirtualMeetingSpeaker.Direction
+    @Binding var preferredUID: String
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+            let devices = VirtualMeetingSpeaker.availableDevices(direction)
+            Picker(selection: $preferredUID) {
+                Text("System default").tag("")
+                ForEach(devices) { device in
+                    Text(device.name).tag(device.id)
+                }
+                if !preferredUID.isEmpty, !devices.contains(where: { $0.id == preferredUID }) {
+                    Text("Not connected").tag(preferredUID)
+                }
+            } label: {
+                Text(title)
+                    .help("If a fixed device disconnects, LokalBot uses the system default until it returns.")
+            }
+        }
+    }
+}
+
+private struct VirtualSpeakerPlaybackStatusRow: View {
+    @ObservedObject var playback: VirtualSpeakerPlayback
+    let direction: VirtualMeetingSpeaker.Direction
+
+    private var statusText: LocalizedStringKey {
+        switch playback.status {
+        case .disabled: "Playback disabled"
+        case .missingDevice:
+            direction == .speaker ? "Install the LokalBot Speaker audio driver" : "Install the LokalBot Microphone audio driver"
+        case .invalidOutput:
+            direction == .speaker ? "Select headphones or speakers as your Mac's output" : "Select a physical microphone as your Mac's input"
+        case .waitingForPermission: "Allow microphone access in Privacy & Security"
+        case .forwarding:
+            direction == .speaker ? "LokalBot Speaker is forwarding audio" : "LokalBot Microphone is forwarding audio"
+        case .failure:
+            direction == .speaker ? "Playback could not start" : "Microphone forwarding could not start"
+        }
+    }
+
+    var body: some View {
+        LabeledContent {
+            if playback.status == .waitingForPermission {
+                Button("Allow microphone access") {
+                    let permission = AppPermission.microphone
+                    if permission.requiresSettingsRecovery, let url = permission.settingsURL {
+                        NSWorkspace.shared.open(url)
+                    } else {
+                        permission.request()
+                    }
+                }
+            } else {
+                Text(statusText).settingsSecondary()
+            }
+        } label: {
+            Text(direction == .speaker
+                 ? LocalizedStringKey("LokalBot Speaker playback") : "LokalBot Microphone routing")
         }
     }
 }

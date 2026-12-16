@@ -20,11 +20,15 @@ struct RecordingHealthStrip: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 20) {
                         Label("Mic · \(health.microphoneStatus)", systemImage: "mic")
-                        Label("System · \(health.systemAudioStatus)", systemImage: "speaker.wave.2")
+                        Label(recording.isRecordingVirtualSpeaker
+                              ? "LokalBot Speaker · \(health.systemAudioStatus)"
+                              : "System · \(health.systemAudioStatus)", systemImage: "speaker.wave.2")
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Mic · \(health.microphoneStatus)", systemImage: "mic")
-                        Label("System · \(health.systemAudioStatus)", systemImage: "speaker.wave.2")
+                        Label(recording.isRecordingVirtualSpeaker
+                              ? "LokalBot Speaker · \(health.systemAudioStatus)"
+                              : "System · \(health.systemAudioStatus)", systemImage: "speaker.wave.2")
                     }
                 }
                 if let level = health.systemAudioLevel {

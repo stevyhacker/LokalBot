@@ -7,12 +7,15 @@ import CoreAudio
 final class SystemAudioRecorder {
 
     enum RecorderError: LocalizedError {
+        case virtualSpeakerUnavailable
         case processNotFound
         case coreAudio(String, OSStatus)
         case badTapFormat
 
         var errorDescription: String? {
             switch self {
+            case .virtualSpeakerUnavailable:
+                "LokalBot Speaker is not installed or available."
             case .processNotFound:
                 "Could not locate the meeting app's audio process. The system audio tap requires macOS 14.4+."
             case .coreAudio(let stage, let code):
@@ -25,6 +28,7 @@ final class SystemAudioRecorder {
 
     static var defaultTapFactory: () -> SystemAudioTap = { CoreAudioProcessTap() }
     private let makeTap: () -> SystemAudioTap
+    private let makeVirtualSpeakerTap: () -> SystemAudioTap
     private var tap: SystemAudioTap?
     private var file: AVAudioFile?
     private var previewTee: AudioPreviewTee?
@@ -51,9 +55,11 @@ final class SystemAudioRecorder {
     private let ioQueue: DispatchQueue
 
     init(writerQueue: DispatchQueue = DispatchQueue(label: "lokalbot.systemaudio.write", qos: .userInitiated),
-         makeTap: @escaping () -> SystemAudioTap = SystemAudioRecorder.defaultTapFactory) {
+         makeTap: @escaping () -> SystemAudioTap = SystemAudioRecorder.defaultTapFactory,
+         makeVirtualSpeakerTap: @escaping () -> SystemAudioTap = { VirtualSpeakerInputTap() }) {
         ioQueue = writerQueue
         self.makeTap = makeTap
+        self.makeVirtualSpeakerTap = makeVirtualSpeakerTap
     }
     private var bufferRing: RealtimeBufferRing?
     private let dropLock = NSLock()
@@ -83,6 +89,17 @@ final class SystemAudioRecorder {
             throw RecorderError.processNotFound
         }
 
+        try start(tap: nextTap, capturingPID: pid, writingTo: url, previewTee: previewURL, timeline: timeline)
+        installTerminationObserver(for: pid)
+    }
+
+    func startVirtualSpeaker(writingTo url: URL, previewTee: URL, timeline: RecordingAudioTimeline?) throws {
+        try start(tap: makeVirtualSpeakerTap(), capturingPID: 0, writingTo: url,
+                  previewTee: previewTee, timeline: timeline)
+    }
+
+    private func start(tap nextTap: SystemAudioTap, capturingPID pid: pid_t, writingTo url: URL,
+                       previewTee previewURL: URL?, timeline: RecordingAudioTimeline?) throws {
         do {
             outputURL = url
             previewTeeURL = previewURL
@@ -107,16 +124,23 @@ final class SystemAudioRecorder {
             cleanup(closeFile: true)
             throw error
         }
-
-        installTerminationObserver(for: pid)
     }
 
     func reattach(capturingPID pid: pid_t) throws {
-        guard let outputURL else { throw RecorderError.processNotFound }
         let nextTap = makeTap()
-        guard nextTap.resolves(processID: pid) else {
-            throw RecorderError.processNotFound
-        }
+        guard nextTap.resolves(processID: pid) else { throw RecorderError.processNotFound }
+        try reattach(tap: nextTap, capturingPID: pid)
+        installTerminationObserver(for: pid)
+    }
+
+    func reattachVirtualSpeaker() throws {
+        let nextTap = makeVirtualSpeakerTap()
+        guard nextTap.resolves(processID: 0) else { throw RecorderError.virtualSpeakerUnavailable }
+        try reattach(tap: nextTap, capturingPID: 0)
+    }
+
+    private func reattach(tap nextTap: SystemAudioTap, capturingPID pid: pid_t) throws {
+        guard let outputURL else { throw RecorderError.processNotFound }
         teardownTap()
         ioQueue.sync {
             speakerAudioClock?.discontinuity()
@@ -124,7 +148,6 @@ final class SystemAudioRecorder {
         }
         do {
             try attachTap(nextTap, processID: pid, writingTo: outputURL)
-            installTerminationObserver(for: pid)
         } catch {
             teardownTap()
             throw error

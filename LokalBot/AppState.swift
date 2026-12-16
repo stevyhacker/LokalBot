@@ -203,11 +203,20 @@ final class AppState: ObservableObject {
     @Published private(set) var dayMemoryPaused = false
 
     let settingsStore = SettingsStore()
+    let virtualSpeakerPlayback = VirtualSpeakerPlayback()
+    let virtualMicrophoneRoute = VirtualSpeakerPlayback(direction: .microphone)
 
     @Published var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
             settingsStore.current = settings
+            if interactive,
+               settings.meetingAudioSource != oldValue.meetingAudioSource
+                || settings.meetingSpeakerDeviceUID != oldValue.meetingSpeakerDeviceUID
+                || settings.meetingMicrophoneDeviceUID != oldValue.meetingMicrophoneDeviceUID
+                || settings.virtualMeetingMicrophoneEnabled != oldValue.virtualMeetingMicrophoneEnabled {
+                configureMeetingAudioRoutes()
+            }
             if settings.appTheme != oldValue.appTheme {
                 AppAppearance.apply(theme: settings.appTheme)
             }
@@ -1483,6 +1492,13 @@ final class AppState: ObservableObject {
     var isRecording: Bool { cachedRecording?.isRecording ?? false }
     var currentMeeting: Meeting? { cachedRecording?.currentMeeting }
 
+    private func configureMeetingAudioRoutes() {
+        virtualSpeakerPlayback.configure(enabled: settings.meetingAudioSource == .virtualSpeaker,
+                                         preferredDeviceUID: settings.meetingSpeakerDeviceUID)
+        virtualMicrophoneRoute.configure(enabled: settings.virtualMeetingMicrophoneEnabled,
+                                         preferredDeviceUID: settings.meetingMicrophoneDeviceUID)
+    }
+
     func startRecording(
         context: MeetingDetectionContext? = nil,
         source: String = "ui",
@@ -1495,15 +1511,16 @@ final class AppState: ObservableObject {
             lastError = "Finish or cancel dictation before starting a meeting recording."
             return
         }
+        let effectiveAudioPolicy = settings.meetingAudioSource.resolve(systemAudioPolicy)
         guard libraryReady else {
-            pendingRecordingStart = (context, source, systemAudioPolicy)
+            pendingRecordingStart = (context, source, effectiveAudioPolicy)
             lastError = "Preparing your meeting library; recording will start when it is ready."
             return
         }
         recording.start(
             context: context,
             source: source,
-            systemAudioPolicy: systemAudioPolicy)
+            systemAudioPolicy: effectiveAudioPolicy)
     }
 
     func stopRecording(process: Bool = true) {
@@ -1652,6 +1669,7 @@ final class AppState: ObservableObject {
         }
         if Self.isUITesting && !Self.runsBackgroundWorkInUITests { return }
         interactive = true
+        configureMeetingAudioRoutes()
         RecordingNotifier.shared.bootstrap()
         RecordingNotifier.shared.onOpenAgent = { [weak self] in
             self?.openAgent()
@@ -2054,6 +2072,8 @@ final class AppState: ObservableObject {
         let task = Task { @MainActor in
             guard prepareRecordingForTermination() else { return false }
             interactive = false
+            virtualSpeakerPlayback.setEnabled(false)
+            virtualMicrophoneRoute.setEnabled(false)
             settingsStore.flush()
             cachedSettingsControl?.stop()
             companionHost?.stop()
