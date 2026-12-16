@@ -2666,12 +2666,14 @@ impl ServerInner {
             ))
             .into());
         }
-        log::info!(
-            "llama-server {}: stopping an orphaned helper pid={}",
-            self.role.label(),
-            marker.pid
-        );
-        process::terminate(marker.pid, Duration::from_secs(2));
+        if marker.pid != me {
+            log::info!(
+                "llama-server {}: stopping an orphaned helper pid={}",
+                self.role.label(),
+                marker.pid
+            );
+            process::terminate(marker.pid, Duration::from_secs(2));
+        }
         let _ = std::fs::remove_file(marker_path(paths, self.port));
         Ok(None)
     }
@@ -2684,8 +2686,9 @@ impl ServerInner {
         match running.child.as_mut() {
             Some(child) => process::stop_child(child, Duration::from_secs(2)),
             None => {
-                if process::exe_path(running.pid)
-                    .is_some_and(|exe| same_file(&exe, &running.binary))
+                if running.pid != std::process::id()
+                    && process::exe_path(running.pid)
+                        .is_some_and(|exe| same_file(&exe, &running.binary))
                 {
                     process::terminate(running.pid, Duration::from_secs(2));
                 }
@@ -4332,25 +4335,6 @@ mod tests {
             failed_unified: Mutex::new(None),
             changed: Condvar::new(),
         };
-        let thread = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            for _ in 0..100 {
-                if let Ok((mut stream, _)) = listener.accept() {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(1)))
-                        .unwrap();
-                    let mut request = [0; 4096];
-                    let _ = stream.read(&mut request);
-                    stream
-                        .write_all(
-                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
-                        )
-                        .unwrap();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        });
         let binary = std::env::current_exe().unwrap();
         let folder = fixture_record(&inner.installer, LlamaBackend::Cuda, Some("system"));
         let record: InstallRecord =
@@ -4371,6 +4355,37 @@ mod tests {
                 gpu_offloaded: true,
             },
         );
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_listener = stop.clone();
+        let thread = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !stop_listener.load(Ordering::Relaxed) && Instant::now() < deadline {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while buf.len() < 4096 && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                        )
+                        .unwrap();
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(std::net::Shutdown::Write);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
         inner
             .installer
             .devices
@@ -4384,11 +4399,49 @@ mod tests {
             &record,
             &binary,
         );
+        stop.store(true, Ordering::Relaxed);
         thread.join().unwrap();
         let running = result.unwrap();
         assert_eq!(running.pid, std::process::id());
         assert!(running.child.is_none());
         assert!(inner.installer.devices.lock()[&binary].is_err());
+    }
+
+    #[test]
+    fn reclaim_removes_mismatched_self_pid_marker_without_terminating_self() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let manager = RuntimeManager::new(paths.clone(), &Settings::default());
+        let inner = &manager.server(Role::Autocomplete).inner;
+        let binary = std::env::current_exe().unwrap();
+        write_marker(
+            &paths,
+            &ServerMarker {
+                pid: std::process::id(),
+                port: inner.port,
+                binary_path: binary.to_string_lossy().into(),
+                model_path: "other.gguf".into(),
+                context_tokens: 4096,
+                extra_args: vec![],
+                authentication_token: "test-token".into(),
+                owner_pid: None,
+                gpu_offloaded: false,
+            },
+        );
+        let reclaimed = inner
+            .reclaim(
+                "test",
+                Path::new("test.gguf"),
+                None,
+                &binary,
+                4096,
+                &[],
+                LlamaBackend::Cpu,
+                false,
+            )
+            .unwrap();
+        assert!(reclaimed.is_none());
+        assert!(read_marker(&paths, inner.port).is_none());
     }
 
     #[test]
