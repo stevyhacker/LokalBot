@@ -67,7 +67,7 @@ struct AppSettings: Codable, Equatable {
         var id: String { rawValue }
     }
 
-    enum MeetingAudioSource: String, Codable, Equatable, Sendable {
+    enum MeetingAudioSource: String, Codable, CaseIterable, Equatable, Sendable {
         case meetingApp
         case virtualSpeaker
 

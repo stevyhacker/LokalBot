@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import CoreAudio
 
 struct SystemAudioSamePIDRetryBudget: Equatable {
     static let maximumAttempts = 2
@@ -241,15 +242,20 @@ final class RecordingController: ObservableObject {
     private let isInteractive: () -> Bool
 
     private lazy var micRecorder = MicRecorder(makeInput: { [weak self] in
-        guard let self, !settings.meetingMicrophoneDeviceUID.isEmpty || settings.virtualMeetingMicrophoneEnabled else {
+        guard let microphone = try self?.meetingInputDevice() else {
             return try MicRecorder.defaultInputFactory()
         }
+        return try EngineMicrophoneInput(deviceID: microphone)
+    })
+
+    private func meetingInputDevice() throws -> AudioDeviceID? {
+        guard !settings.meetingMicrophoneDeviceUID.isEmpty || settings.virtualMeetingMicrophoneEnabled else { return nil }
         guard let microphone = VirtualMeetingSpeaker.hardwareDevice(
             .microphone, preferredUID: settings.meetingMicrophoneDeviceUID) else {
             throw MicRecorder.RecorderError.inputUnavailable
         }
-        return try EngineMicrophoneInput(deviceID: microphone)
-    })
+        return microphone
+    }
     private let systemRecorder = SystemAudioRecorder()
     private var speakerAudioClock: RecordingAudioClock?
     private var audioTimeline: RecordingAudioTimeline?
@@ -684,8 +690,10 @@ final class RecordingController: ObservableObject {
     func joinDetectorSession(_ context: MeetingDetectionContext) -> Bool {
         guard isRecording, detectorSessionID == nil,
               let sessionID = context.detectorSessionID, let app = context.detectedApp,
-              Self.recordsSameCall(capturedBundleID: systemAudioTarget?.bundleID,
-                                   recordingURL: currentMeeting?.meetingURL, detected: app) else { return false }
+              Self.recordsSameCall(
+                capturedBundleID: activeSystemAudioPolicy == .virtualSpeaker
+                    ? currentMeeting?.captureIntent?.appBundleID : systemAudioTarget?.bundleID,
+                recordingURL: currentMeeting?.meetingURL, detected: app) else { return false }
         detectorSessionID = sessionID
         lokalbotLog("recording joined detector session app=\(app.bundleID)")
         return true
@@ -1188,7 +1196,10 @@ final class RecordingController: ObservableObject {
 
         switch health.recoveryState {
         case .healthy:
-            if health.isEngineRunning { didWarnAboutMicCaptureStall = false }
+            if health.isEngineRunning {
+                didWarnAboutMicCaptureStall = false
+                try? micRecorder.reconcileInputDevice(try meetingInputDevice(), recovery: health.recoveryState)
+            }
         case .recovering:
             return
         case .degraded(let errorDescription):

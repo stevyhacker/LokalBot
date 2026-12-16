@@ -1511,16 +1511,15 @@ final class AppState: ObservableObject {
             lastError = "Finish or cancel dictation before starting a meeting recording."
             return
         }
-        let effectiveAudioPolicy = settings.meetingAudioSource.resolve(systemAudioPolicy)
         guard libraryReady else {
-            pendingRecordingStart = (context, source, effectiveAudioPolicy)
+            pendingRecordingStart = (context, source, systemAudioPolicy)
             lastError = "Preparing your meeting library; recording will start when it is ready."
             return
         }
         recording.start(
             context: context,
             source: source,
-            systemAudioPolicy: effectiveAudioPolicy)
+            systemAudioPolicy: settings.meetingAudioSource.resolve(systemAudioPolicy))
     }
 
     func stopRecording(process: Bool = true) {

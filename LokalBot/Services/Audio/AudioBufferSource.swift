@@ -14,10 +14,12 @@ protocol MicrophoneInput: AnyObject {
 
 final class EngineMicrophoneInput: MicrophoneInput {
     let engine = AVAudioEngine()
+    let deviceID: AudioDeviceID?
 
-    init() {}
+    init() { deviceID = nil }
 
     init(deviceID: AudioDeviceID) throws {
+        self.deviceID = deviceID
         try VirtualMeetingSpeaker.setDevice(deviceID, on: engine.inputNode.audioUnit)
     }
 

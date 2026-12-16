@@ -12,6 +12,15 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertFalse(MicRecorder.shouldRearmAfterDeviceEvent(isRecording: true, recovery: .recovering(attempt: 2)))
     }
 
+    func testHealthyMicrophoneSwitchesFromFallbackWhenPreferredDeviceReturns() {
+        let fallback: UInt32 = 1
+        let preferred: UInt32 = 2
+        XCTAssertFalse(MicRecorder.shouldSwitchInputDevice(active: fallback, selected: fallback, recovery: .healthy))
+        XCTAssertTrue(MicRecorder.shouldSwitchInputDevice(active: fallback, selected: preferred, recovery: .healthy))
+        XCTAssertFalse(MicRecorder.shouldSwitchInputDevice(
+            active: fallback, selected: preferred, recovery: .recovering(attempt: 1)))
+    }
+
     func testADegradedMicrophoneKeepsBeingRetriedAtASlowPace() {
         let now = Date(timeIntervalSince1970: 10_000)
         XCTAssertTrue(RecordingController.shouldRetryDegradedMicrophone(lastAttemptAt: nil, now: now))
