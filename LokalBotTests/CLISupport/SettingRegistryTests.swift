@@ -56,6 +56,7 @@ final class SettingRegistryTests: XCTestCase {
             "dictationTriggerMode": try stored(DictationTriggerMode.allCases),
             "dictationOutputMode": try stored(DictationOutputMode.allCases),
             "shadowTriggerMode": try stored(DictationTriggerMode.allCases),
+            "shadowLiveModel": try stored(ShadowLiveModel.allCases),
             "companionHistory": try stored([CompanionHistoryWindow.days30, .days90, .days365, .all]),
         ]
         let choiceSpecs = SettingRegistry.all.filter { $0.kind.choices != nil }

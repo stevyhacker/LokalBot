@@ -250,6 +250,16 @@ final class ShadowLiveTests: XCTestCase {
         }
     }
 
+    func testShadowSearchDisplaysTheModelPickerLabelAndValue() throws {
+        let descriptor = try XCTUnwrap(SettingDescriptor.all.first { $0.id == "settings.shadowLiveModel" })
+        XCTAssertEqual(descriptor.displayTitle, "Model")
+        var settings = AppSettings()
+        for model in ShadowLiveModel.allCases {
+            settings.shadowLiveModel = model
+            XCTAssertEqual(descriptor.currentValue(in: settings, language: .english), model.label)
+        }
+    }
+
     func testAutomaticUsesCompletePairsOnCapableHardwareAndRespectsPins() {
         let router = ShadowLiveRouter()
         let memory = UInt64(48) << 30
