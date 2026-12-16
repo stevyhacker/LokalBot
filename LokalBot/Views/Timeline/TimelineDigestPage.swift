@@ -33,6 +33,7 @@ struct TimelineDigestPage: View {
                         .environment(\.dayDigestTimeRangeAction, DayDigestTimeRangeAction { range in
                             list.workRow(inTimeRange: range, day: model.day).map { row in { onSelectRow(row.id) } }
                         })
+                        .id(DreamDay.key(for: model.day))
                 }
             }
         }

@@ -44,6 +44,8 @@ struct DayDigestView: View {
         var showsOtherActivity: Bool { self == .standalone }
     }
 
+    static let doneExpandedByDefault = true
+
     let presentation: DayDigestPresentation
     let mode: Mode
 
@@ -723,7 +725,7 @@ private struct DayDigestDoneSection: View {
     @Environment(\.appTextScale) private var textScale
     let blocks: [DayDigestPresentation.FocusBlock]
     let closesPanel: Bool
-    @State private var expanded = false
+    @State private var expanded = DayDigestView.doneExpandedByDefault
 
     private var preview: String {
         blocks.compactMap { block in
