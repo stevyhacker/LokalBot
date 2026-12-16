@@ -98,7 +98,10 @@ fn main() -> Result<()> {
             let mut meeting = library.create_meeting("Northwind check-in", "Demo", yesterday)?;
             meeting.ended_at = Some(yesterday + chrono::Duration::minutes(30));
             library.save_meeting(&meeting)?;
-            library.save_notes(&meeting, "The team chose cobalt for the onboarding icons. Mira will share a prototype on Thursday.")?;
+            let notes = std::env::var("SHADOW_SAMPLE_NOTES").unwrap_or_else(|_| {
+                "The team chose cobalt for the onboarding icons. Mira will share a prototype on Thursday.".into()
+            });
+            library.save_notes(&meeting, &notes)?;
         }
     }
     let model = models::find(models::LIGHTWEIGHT_TRANSCRIPTION_MODEL).unwrap();

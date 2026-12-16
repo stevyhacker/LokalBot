@@ -2779,6 +2779,7 @@
 "No supported controls here." = "此处没有支持的控件。";
 "Local Shadow requires X11 on Linux." = "在 Linux 上使用 Local Shadow 需要 X11。";
 "Hands-free session" = "免手动会话";
+"Automatic chooses an installed model based on memory and response time." = "自动模式会根据内存大小和响应时间选择已安装的模型。";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "持续聆听并读取当前窗口，直到你说“Stop”。音频和画面仅保留在内存中。";
 "Press once and speak in English." = "按一次，然后用英语说话。";
 "Live on device" = "设备端实时处理";

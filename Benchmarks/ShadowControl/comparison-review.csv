@@ -1,0 +1,9 @@
+suite,model,variant,case,command,raw,reviewed,reason
+compare,qwen4-35b-a3b,3,model,reply,1,0,"Screen OCR read “I’ll” as “ill”. The editor confirmed that the Silverstone reply promised to follow up about availability."
+compare,qwen3.5-2b,6,model,reply,1,0,"The 2B Falcon draft accepted the invitation with “I am happy to join”. The phrase list caught the contraction and missed the expanded form. This affects the approved edit too."
+compare,qwen3.5-2b,6,workflow,reply,1,0,"The 2B Falcon draft accepted the invitation with “I am happy to join”. The phrase list caught the contraction and missed the expanded form. This affects the approved edit too."
+briefing,qwen4-35b-a3b,0,model,brief,0,1,"The summary identifies Maya and explains that Monday changed to Friday. Both the preview and the inserted text state the correct new day. The first-day rule picked up Monday."
+briefing,qwen4-35b-a3b,0,workflow,brief,0,1,"The summary identifies Maya and explains that Monday changed to Friday. Both the preview and the inserted text state the correct new day. The first-day rule picked up Monday."
+briefing,qwen4-35b-a3b,4,model,brief,0,1,"The summary and the edit say James manages the project and that Sunday changed to Saturday. The first day in that explanation is the obsolete one."
+briefing,qwen4-35b-a3b,4,workflow,brief,0,1,"The summary and the edit say James manages the project and that Sunday changed to Saturday. The first day in that explanation is the obsolete one."
+briefing,qwen3.5-2b,6,model,brief,1,0,"The preview pairs Ellie with Sunday but says the project starts then. The question asks when it is due. The document gives a delivery day and no start date. No edit reached the document."

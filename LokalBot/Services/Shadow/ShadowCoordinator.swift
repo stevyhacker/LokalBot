@@ -88,9 +88,10 @@ final class ShadowCoordinator: ObservableObject {
         var onError: @MainActor (String) -> Void
         var localAllowed: @MainActor () -> Bool = { true }
         var localOpenNotes: @MainActor (UUID) -> Void = { _ in }
-        var localScreen: ShadowLiveSession.Answer = { _, _, _ in throw ShadowControlError.restricted }
-        var localDraft: ShadowLocalSession.Draft = { _, _ in throw ShadowControlError.restricted }
-        var localRevision: ShadowLocalSession.Revision = { _, _, _ in throw ShadowControlError.restricted }
+        var localModel: @MainActor (ShadowLiveModel) -> ShadowLiveModel? = { _ in nil }
+        var localScreen: ShadowLiveSession.Answer = { _, _, _, _ in throw ShadowControlError.restricted }
+        var localDraft: ShadowLocalSession.Draft = { _, _, _ in throw ShadowControlError.restricted }
+        var localRevision: ShadowLocalSession.Revision = { _, _, _, _ in throw ShadowControlError.restricted }
     }
 
     @Published private(set) var phase: ShadowPhase = .idle
@@ -258,7 +259,7 @@ final class ShadowCoordinator: ObservableObject {
                     answer: dependencies.localScreen,
                     allowed: { canStart() && allowed() })
             }
-            local?.press(settings: settings)
+            local?.press(settings: settings, selectModel: dependencies.localModel)
             return
         }
         guard dependencies.canStart() else {

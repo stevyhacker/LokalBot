@@ -2780,6 +2780,7 @@
 "No supported controls here." = "Hakuna vidhibiti vinavyotumika hapa.";
 "Local Shadow requires X11 on Linux." = "Local Shadow inahitaji X11 kwenye Linux.";
 "Hands-free session" = "Kipindi bila kutumia mikono";
+"Automatic chooses an installed model based on memory and response time." = "Hali ya kiotomatiki huchagua mojawapo ya miundo iliyosakinishwa kulingana na kumbukumbu na muda wa kujibu.";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Inakusikiliza na kusoma dirisha linalotumika hadi useme “Stop”. Sauti na picha hubaki kwenye kumbukumbu ya muda tu.";
 "Press once and speak in English." = "Bonyeza mara moja kisha zungumza kwa Kiingereza.";
 "Live on device" = "Moja kwa moja kwenye kifaa";

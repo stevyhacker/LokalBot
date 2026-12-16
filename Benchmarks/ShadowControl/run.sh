@@ -28,10 +28,22 @@ if [[ ( "${1:-}" == "--app" || "${1:-}" == "--live" ) && -z "${SHADOW_NO_MODELS:
     speech="$HOME/models/speech/qwen3-asr-0.6b-lokalbot-v1"
     mkdir -p "$runtime" "$speech"
     ln -s "$assets/llama-b12977" "$runtime/bin"
+    mount_model() {
+        local f=$1
+        test -s "$assets/$f"
+        ln -s "$assets/$f" "$HOME/models/$f"
+        if [[ -s "$assets/$f.sha256" && ! "$assets/$f" -nt "$assets/$f.sha256" ]]; then
+            cp "$assets/$f.sha256" "$HOME/models/$f.sha256"
+        fi
+    }
+    if [[ -n "${SHADOW_LIVE_QWEN4:-}" ]]; then
+        for f in Qwen4-35B-A3B-Q4_K_M-0000{1,2,3}-of-00003.gguf mmproj-Qwen4-35B-A3B-Q8_0.gguf; do
+            mount_model "$f"
+        done
+    fi
     if [[ -n "${SHADOW_LIVE_VISION:-}" ]]; then
         for f in Qwen3.5-2B-Q4_K_M.gguf Qwen3.5-2B-mmproj-F16.gguf; do
-            test -s "$assets/$f"
-            ln -s "$assets/$f" "$HOME/models/$f"
+            mount_model "$f"
         done
     fi
     for f in Qwen3-ASR-0.6B-LokalBot-v1-Q8_0.gguf mmproj-Qwen3-ASR-0.6B-Q8_0.gguf; do

@@ -274,6 +274,7 @@ final class AppState: ObservableObject {
                 if settings.shadowEnabled != oldValue.shadowEnabled
                     || settings.shadowLocalEnabled != oldValue.shadowLocalEnabled
                     || settings.shadowLiveEnabled != oldValue.shadowLiveEnabled
+                    || settings.shadowLiveModel != oldValue.shadowLiveModel
                     || settings.shadowControlEnabled != oldValue.shadowControlEnabled
                     || settings.shadowMeetingsEnabled != oldValue.shadowMeetingsEnabled
                     || settings.excludedApps != oldValue.excludedApps
@@ -882,22 +883,28 @@ final class AppState: ObservableObject {
                         self.openMeetingNotes(id)
                         WindowAccess.shared.open("main")
                     },
-                    localScreen: { [weak self] scene, question, prior in
-                        guard let self, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
-                        return try await scene.answer(question: question, prior: prior, settings: self.settings, storage: self.storage)
+                    localModel: { [weak self] preference in
+                        guard let self else { return nil }
+                        return ShadowLiveRouter.shared.resolve(preference, storage: self.storage)
                     },
-                    localDraft: { [weak self] query, yesterday in
+                    localScreen: { [weak self] scene, question, prior, model in
+                        guard let self, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
+                        return try await scene.answer(
+                            question: question, prior: prior, settings: self.settings, storage: self.storage, model: model)
+                    },
+                    localDraft: { [weak self] query, yesterday, model in
                         guard let self, self.libraryReady, !self.dayMemoryPaused else { throw ShadowControlError.restricted }
                         return try await ShadowLocalDraft.make(
                             query: query, yesterday: yesterday, settings: self.settings,
-                            meetings: self.meetings, storage: self.storage)
+                            meetings: self.meetings, storage: self.storage, model: model)
                     },
-                    localRevision: { [weak self] draft, instruction, onGenerate in
+                    localRevision: { [weak self] draft, instruction, model, onGenerate in
                         guard let self, !self.dayMemoryPaused, draft.source == nil || self.libraryReady else {
                             throw ShadowControlError.restricted
                         }
                         return try await draft.revise(
-                            instruction, settings: self.settings, storage: self.storage, onGenerate: onGenerate)
+                            instruction, settings: self.settings, storage: self.storage,
+                            model: model, onGenerate: onGenerate)
                     }))
             coordinator.attachOverlay(shadowOverlay)
             return coordinator

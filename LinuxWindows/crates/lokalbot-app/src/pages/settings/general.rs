@@ -323,9 +323,50 @@ impl SettingsPage {
             );
         }
         if settings.shadow_live_enabled && !wayland {
-            use lokalbot_ai::catalog::{LIVE_PROJECTOR, live_model};
+            use lokalbot_ai::catalog::LivePair;
+            use lokalbot_core::settings::ShadowLiveModel;
+            const MODES: [ShadowLiveModel; 3] = [
+                ShadowLiveModel::Automatic,
+                ShadowLiveModel::Compact,
+                ShadowLiveModel::Qwen4,
+            ];
+            let model_id = "settings.shadowLiveModel";
+            let target = data.clone();
+            shadow = shadow.row(
+                model_id,
+                settings_row::row(
+                    model_id,
+                    lokalbot_i18n::tr("Model"),
+                    (settings.shadow_live_model == ShadowLiveModel::Automatic)
+                        .then(|| lokalbot_i18n::tr("Automatic chooses an installed model based on memory and response time.").into()),
+                    settings_row::segmented(
+                        model_id,
+                        &MODES.map(catalog::shadow_model_label),
+                        MODES
+                            .iter()
+                            .position(|m| *m == settings.shadow_live_model)
+                            .unwrap_or(0),
+                        move |index, _, cx| {
+                            target.update(cx, |data, cx| {
+                                data.update_settings(|s| s.shadow_live_model = MODES[index], cx)
+                            });
+                        },
+                        cx,
+                    ),
+                    self.is_focused(model_id),
+                    cx,
+                ),
+            );
             let state = data.read(cx);
-            let models = [live_model(), &LIVE_PROJECTOR];
+            let pair = LivePair::select(
+                settings.shadow_live_model,
+                || {
+                    cx.try_global::<crate::bridge::EngineHandle>()
+                        .is_some_and(|engine| engine.0.runtime().large_live_model_ready())
+                },
+                |entry| state.models.installed.iter().any(|id| id == entry.id),
+            );
+            let models = pair.unwrap_or(LivePair::Compact).entries();
             let needed: Vec<_> = models
                 .into_iter()
                 .filter(|entry| !state.models.installed.iter().any(|id| id == entry.id))
@@ -371,8 +412,9 @@ impl SettingsPage {
                 id,
                 settings_row::row(
                     id,
-                    "Qwen3.5 2B · Vision",
-                    Some(lokalbot_i18n::tr("Optional for pictures and colors. Without it, answers use visible text.").into()),
+                    format!("{} · {}", models[0].display_name, lokalbot_i18n::tr("Vision")),
+                    (settings.shadow_live_model == ShadowLiveModel::Automatic)
+                        .then(|| lokalbot_i18n::tr("Optional for pictures and colors. Without it, answers use visible text.").into()),
                     control,
                     false,
                     cx,

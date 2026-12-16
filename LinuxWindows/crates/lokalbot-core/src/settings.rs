@@ -139,6 +139,7 @@ pub struct Settings {
 
     pub shadow_local_enabled: bool,
     pub shadow_live_enabled: bool,
+    pub shadow_live_model: ShadowLiveModel,
     pub shadow_control_enabled: bool,
     pub shadow_meetings_enabled: bool,
     pub selection_actions_enabled: bool,
@@ -349,6 +350,7 @@ impl Default for Settings {
             calendar_my_email_addresses: String::new(),
             shadow_local_enabled: false,
             shadow_live_enabled: false,
+            shadow_live_model: ShadowLiveModel::Automatic,
             shadow_control_enabled: false,
             shadow_meetings_enabled: false,
             selection_actions_enabled: false,
@@ -743,6 +745,17 @@ fn deserialize_call_apps<'de, D: serde::Deserializer<'de>>(
     let mut seen = HashSet::new();
     apps.retain(|app| app.detector_key().is_some_and(|key| seen.insert(key)));
     Ok(apps)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ShadowLiveModel {
+    #[serde(rename = "qwen3.5-2b")]
+    Compact,
+    #[serde(rename = "qwen4-35b-a3b")]
+    Qwen4,
+    #[default]
+    #[serde(rename = "automatic", other)]
+    Automatic,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1263,6 +1276,24 @@ pub enum CotypingEscapeBehavior {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_live_model_round_trips_without_enabling_access() {
+        for data in [r#"{}"#, r#"{"shadowLiveModel":"future"}"#] {
+            let settings: Settings = serde_json::from_str(data).unwrap();
+            assert_eq!(settings.shadow_live_model, ShadowLiveModel::Automatic);
+        }
+        for key in ["automatic", "qwen3.5-2b", "qwen4-35b-a3b"] {
+            let settings: Settings =
+                serde_json::from_value(serde_json::json!({"shadowLiveModel":key})).unwrap();
+            assert!(!settings.shadow_live_enabled && !settings.shadow_local_enabled);
+            assert!(!settings.shadow_control_enabled && !settings.shadow_meetings_enabled);
+            assert_eq!(
+                serde_json::to_value(settings).unwrap()["shadowLiveModel"],
+                key
+            );
+        }
+    }
 
     #[test]
     fn migrates_legacy_call_apps_and_round_trips_selected_names() {

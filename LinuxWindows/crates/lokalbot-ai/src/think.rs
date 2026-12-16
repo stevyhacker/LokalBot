@@ -947,11 +947,11 @@ impl ThinkClient {
 
     pub fn live_window(
         runtime: &RuntimeManager,
+        pair: catalog::LivePair,
         request: &ChatRequest,
         frames: &[&[u8]],
         cancel: &AtomicBool,
     ) -> Result<String> {
-        use base64::{Engine as _, engine::general_purpose::STANDARD};
         anyhow::ensure!(
             frames.len() <= 2
                 && frames
@@ -959,16 +959,34 @@ impl ThinkClient {
                     .all(|image| !image.is_empty() && image.len() <= 2_097_152)
         );
         anyhow::ensure!(!cancel.load(Ordering::Acquire));
-        let lease = runtime.installed_vision_server()?;
+        let started = std::time::Instant::now();
+        let reply = Self::complete_live_window(runtime, pair, request, frames, cancel);
+        if pair == catalog::LivePair::Qwen4 && !cancel.load(Ordering::Acquire) {
+            runtime
+                .observe_live_reply(frames.len(), reply.as_ref().ok().map(|_| started.elapsed()));
+        }
+        reply
+    }
+
+    fn complete_live_window(
+        runtime: &RuntimeManager,
+        pair: catalog::LivePair,
+        request: &ChatRequest,
+        frames: &[&[u8]],
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let lease = runtime.installed_vision_server(pair)?;
+        let model = pair.entries()[0];
         let base = lease.base_url();
         anyhow::ensure!(is_loopback_url(&base) && !cancel.load(Ordering::Acquire));
-        let client = Self::llama_server(&base, lease.token(), catalog::LIVE_MODEL_ID);
+        let client = Self::llama_server(&base, lease.token(), model.id);
         let mut body = chat_body(
             Dialect::LlamaServer,
-            catalog::LIVE_MODEL_ID,
+            model.id,
             request,
             client.request_reasoning(request),
-            &[],
+            model.request_overrides,
         );
         if !frames.is_empty() {
             let mut parts = Vec::new();

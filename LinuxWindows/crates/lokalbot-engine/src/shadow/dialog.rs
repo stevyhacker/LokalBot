@@ -152,19 +152,46 @@ pub(super) fn interpret(text: &str, reviewing: bool, last: Option<Control>) -> I
     Intent::Unknown
 }
 
-pub(super) fn composing(words: &str) -> bool {
+pub(super) fn name_correction(original: &str, candidate: &str, names: &str) -> bool {
+    if interpret(original, true, None) != Intent::Edit
+        || interpret(candidate, true, None) != Intent::Edit
+    {
+        return false;
+    }
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let before = words(original);
+    let after = words(candidate);
+    if before.len() != after.len() || before.first() != after.first() {
+        return false;
+    }
+    let names = words(names);
+    let mut edits = before.iter().zip(&after).filter(|(a, b)| a != b);
+    matches!(edits.next(), Some((a, b)) if !names.contains(a) && names.contains(b))
+        && edits.next().is_none()
+}
+
+pub(super) fn replying(words: &str) -> bool {
     [
         "draft a reply",
         "draft a response",
-        "draft a summary",
         "write a reply",
         "write a response",
-        "write a summary",
-        "rewrite this",
         "compose a reply",
     ]
     .iter()
     .any(|prefix| words.starts_with(prefix))
+}
+
+pub(super) fn composing(words: &str) -> bool {
+    replying(words)
+        || ["draft a summary", "write a summary", "rewrite this"]
+            .iter()
+            .any(|prefix| words.starts_with(prefix))
 }
 
 pub(super) fn pages(text: &str) -> Vec<String> {
@@ -198,6 +225,27 @@ pub(super) fn pages(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_hint_can_only_repair_one_word_of_an_edit() {
+        let edit = "Remove the sentence about mirror. Keep the first sentence.";
+        let corrected = "Remove the sentence about Mira. Keep the first sentence.";
+        let names = "Mira, Friday, Cobalt, Insert";
+        assert!(name_correction(edit, corrected, names));
+        assert!(!name_correction(edit, corrected, "Friday"));
+        for other in [
+            "Insert the draft.",
+            "Stop.",
+            "Open meeting.",
+            "Remove the sentence about Mira. Keep the last sentence.",
+            "Add the sentence about Mira. Keep the first sentence.",
+        ] {
+            assert!(!name_correction(edit, other, names));
+            assert!(!name_correction(other, corrected, names));
+        }
+        assert!(!name_correction("Drop Friday", "Drop Mira", names));
+        assert!(!name_correction("Drop Mira", "Add Mira", "Add"));
+    }
 
     #[test]
     fn only_explicit_second_utterances_can_approve_a_review() {
@@ -234,6 +282,9 @@ mod tests {
         assert!(interpret("What changed?", false, None) == Intent::Ask);
         assert!(interpret("Write a reply to this.", false, None) == Intent::Ask);
         assert!(interpret("Draft a summary.", false, None) == Intent::Ask);
+        assert!(replying("write a reply to this message"));
+        assert!(!replying("draft a summary of the reply"));
+        assert!(!replying("rewrite this response"));
         assert!(interpret("Turn it on.", false, None) == Intent::Unknown);
         assert!(
             interpret("Turn it on.", false, Some(Control::Bold))

@@ -3,7 +3,7 @@ import Foundation
 
 @MainActor
 final class ShadowLiveSession {
-    typealias Answer = @MainActor (ShadowLiveScene, String, String?) async throws -> String
+    typealias Answer = @MainActor (ShadowLiveScene, String, String?, ShadowLiveModel?) async throws -> String
 
     private struct Binding {
         let permit: ShadowPermit
@@ -18,6 +18,7 @@ final class ShadowLiveSession {
     private let overlay: ShadowLocalPanel
     private let requestMic: () async -> Bool
     private let makeInput: () throws -> MicrophoneInput
+    private let model: ShadowLiveModel?
     private let makeDraft: ShadowLocalSession.Draft
     private let revise: ShadowLocalSession.Revision
     private let answer: Answer
@@ -52,12 +53,13 @@ final class ShadowLiveSession {
     var listening: Bool { microphone != nil }
 
     init(
-        overlay: ShadowLocalPanel, requestMic: @escaping () async -> Bool,
+        model: ShadowLiveModel?, overlay: ShadowLocalPanel, requestMic: @escaping () async -> Bool,
         makeInput: @escaping () throws -> MicrophoneInput, makeDraft: @escaping ShadowLocalSession.Draft,
         revise: @escaping ShadowLocalSession.Revision, answer: @escaping Answer,
         openMeeting: @escaping @MainActor (UUID) -> Void, allowed: @escaping () -> Bool,
         end: @escaping (ShadowLiveSession, Error) -> Void
     ) {
+        self.model = model
         self.overlay = overlay
         self.requestMic = requestMic
         self.makeInput = makeInput
@@ -218,10 +220,19 @@ final class ShadowLiveSession {
                     begin(earliest: now - .seconds(Double(audio.count) / 16_000) - .milliseconds(60))
                 case .candidate(let samples):
                     speech?.cancel()
+                    let sourceDraft = draft?.source == nil ? nil : draft
                     speech = Task { [warmup] in
                         try await warmup?.value
                         try Task.checkCancellation()
-                        return try await engine.transcribeLocalCommand(samples: samples)
+                        let text = try await engine.transcribeLocalCommand(samples: samples)
+                        guard let sourceDraft, ShadowLiveIntent.parse(text, reviewing: true) == .edit,
+                              sourceDraft.sentenceEdit(text) == nil else { return text }
+                        let names = sourceDraft.revisionVocabulary
+                        guard !names.isEmpty else { return text }
+                        let candidate = try? await engine.transcribeLocalCommand(samples: samples, vocabulary: names)
+                        try Task.checkCancellation()
+                        guard let candidate, ShadowLiveIntent.nameCorrection(text, candidate, names) else { return text }
+                        return candidate
                     }
                 case .resumed:
                     speech?.cancel()
@@ -360,7 +371,7 @@ extension ShadowLiveSession {
             let prior = exchange.map { "\($0.question)\n\($0.answer)" }
             let context = scene.since(exchange?.frame)
             exchange = nil
-            let response = try await answer(context, text, prior)
+            let response = try await answer(context, text, prior, model)
             try await validate(id)
             guard ShadowCommand.validDraft(response) else { throw ShadowControlError.unavailable }
             exchange = (text, response, scene.current)
@@ -385,7 +396,7 @@ extension ShadowLiveSession {
             let target = try await binding.task.value
             try await check(target, bound: binding, id: id)
             show("Revising…")
-            let updated = try await revise(draft, text) {}
+            let updated = try await revise(draft, text, model) {}
             try await check(target, bound: binding, id: id)
             review(updated)
         case .unknown: throw ShadowControlError.unsupported
@@ -409,7 +420,7 @@ extension ShadowLiveSession {
         case .draft(let query, let yesterday):
             try await check(target, bound: bound, id: id)
             show("Drafting from local notes…")
-            let content = try await makeDraft(query, yesterday)
+            let content = try await makeDraft(query, yesterday, model)
             try await check(target, bound: bound, id: id)
             review(content)
         }

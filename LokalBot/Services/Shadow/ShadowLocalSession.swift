@@ -3,9 +3,11 @@ import Foundation
 
 @MainActor
 final class ShadowLocalSession {
-    typealias Draft = @MainActor (String, Bool) async throws -> ShadowLocalDraft
+    typealias Draft = @MainActor (String, Bool, ShadowLiveModel?) async throws -> ShadowLocalDraft
 
-    typealias Revision = @MainActor (ShadowLocalDraft, String, @MainActor () -> Void) async throws -> ShadowLocalDraft
+    typealias Revision = @MainActor (
+        ShadowLocalDraft, String, ShadowLiveModel?, @MainActor () -> Void
+    ) async throws -> ShadowLocalDraft
 
     private let requestMic: () async -> Bool
     private let makeInput: () throws -> MicrophoneInput
@@ -39,7 +41,7 @@ final class ShadowLocalSession {
         requestMic: @escaping () async -> Bool, makeInput: @escaping () throws -> MicrophoneInput,
         makeDraft: @escaping Draft, revise: @escaping Revision,
         openMeeting: @escaping @MainActor (UUID) -> Void,
-        answer: @escaping ShadowLiveSession.Answer = { _, _, _ in throw ShadowControlError.restricted },
+        answer: @escaping ShadowLiveSession.Answer = { _, _, _, _ in throw ShadowControlError.restricted },
         allowed: @escaping () -> Bool
     ) {
         self.requestMic = requestMic
@@ -51,7 +53,7 @@ final class ShadowLocalSession {
         self.allowed = allowed
     }
 
-    func press(settings: AppSettings) {
+    func press(settings: AppSettings, selectModel: @MainActor (ShadowLiveModel) -> ShadowLiveModel?) {
         if live != nil {
             cancel()
             return
@@ -73,6 +75,7 @@ final class ShadowLocalSession {
         overlay.language = settings.appLanguage
         if settings.shadowLiveEnabled {
             let session = ShadowLiveSession(
+                model: selectModel(settings.shadowLiveModel),
                 overlay: overlay, requestMic: requestMic, makeInput: makeInput, makeDraft: makeDraft,
                 revise: revise, answer: answer, openMeeting: openMeeting, allowed: allowed
             ) { [weak self] session, error in
@@ -312,7 +315,7 @@ extension ShadowLocalSession {
         grant: ShadowPermit, input: ShadowInputSnapshot
     ) async throws {
         try await check(target, grant: grant, input: input)
-        let revised = try await revise(draft, instruction) {
+        let revised = try await revise(draft, instruction, nil) {
             self.status("Revising…", symbol: "pencil")
         }
         try await check(target, grant: grant, input: input)
@@ -342,7 +345,7 @@ extension ShadowLocalSession {
         case .draft(let query, let yesterday):
             try await check(target, grant: grant, input: input)
             status("Drafting from local notes…", symbol: "text.badge.plus")
-            let draft = try await makeDraft(query, yesterday)
+            let draft = try await makeDraft(query, yesterday, nil)
             try await check(target, grant: grant, input: input)
             prompt(target, grant: grant, draft: draft)
         }

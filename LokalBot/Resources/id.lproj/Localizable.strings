@@ -2780,6 +2780,7 @@
 "No supported controls here." = "Tidak ada kontrol yang didukung di sini.";
 "Local Shadow requires X11 on Linux." = "Local Shadow memerlukan X11 di Linux.";
 "Hands-free session" = "Sesi bebas genggam";
+"Automatic chooses an installed model based on memory and response time." = "Mode otomatis memilih model yang terpasang berdasarkan memori dan waktu respons.";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Mendengarkan dan membaca jendela aktif hingga Anda mengucapkan “Stop”. Audio dan gambar hanya berada di memori.";
 "Press once and speak in English." = "Tekan sekali dan bicara dalam bahasa Inggris.";
 "Live on device" = "Langsung di perangkat";

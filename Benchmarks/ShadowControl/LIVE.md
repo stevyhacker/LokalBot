@@ -1,5 +1,7 @@
 # Hands-free Local Shadow on a live desktop
 
+See [Automatic mode and the matched Qwen comparison](AUTOMATIC.md) for the current model selection rules and measurements. The results below describe the earlier hands-free implementation. For a fresh run of this earlier suite, use a checkout of [`7ea2c384`](https://github.com/stevyhacker/LokalBot/commit/7ea2c3849c643e804f5a0fbc2f3a6e84f13425ac). Its 67 source files match the original manifest.
+
 On a Ryzen 7 9700X running Ubuntu X11, a spoken formatting command changed the selected text in LibreOffice Writer **416 ms after speech ended** at the warm median. From the start of speech the median was **1.28 s**. Comparing two views took **2.45 s after speech**. Asking for a meeting draft, revising it and approving it took **8.98 s** from the first word to the verified edit, including the time spent speaking and reviewing.
 
 [Editable Excalidraw board](Local-Shadow.excalidraw) · [Raw observations](live-results.json) · [Feature and permissions](../../Docs/decisions/0025-shadow-mode.md#local-shadow) · [Reproduce](#reproduce)

@@ -2780,6 +2780,7 @@
 "No supported controls here." = "यहाँ कोई समर्थित नियंत्रण नहीं है।";
 "Local Shadow requires X11 on Linux." = "Linux पर Local Shadow के लिए X11 ज़रूरी है।";
 "Hands-free session" = "हैंड्स-फ़्री सत्र";
+"Automatic chooses an installed model based on memory and response time." = "ऑटोमैटिक मोड मेमोरी और जवाब देने में लगने वाले समय के आधार पर इंस्टॉल किए गए मॉडलों में से एक चुनता है।";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "जब तक आप “Stop” नहीं कहते, यह आपकी बात सुनता है और सक्रिय विंडो पढ़ता है। ऑडियो और फ़्रेम केवल मेमोरी में रहते हैं।";
 "Press once and speak in English." = "एक बार दबाएँ और अंग्रेज़ी में बोलें।";
 "Live on device" = "डिवाइस पर लाइव";

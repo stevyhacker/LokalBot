@@ -2780,6 +2780,7 @@
 "No supported controls here." = "Здесь нет поддерживаемых элементов управления.";
 "Local Shadow requires X11 on Linux." = "Для Local Shadow в Linux требуется X11.";
 "Hands-free session" = "Сеанс без помощи рук";
+"Automatic chooses an installed model based on memory and response time." = "Автоматический режим выбирает установленную модель с учётом объёма памяти и времени ответа.";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Слушает и читает активное окно, пока вы не скажете «Stop». Звук и кадры остаются в оперативной памяти.";
 "Press once and speak in English." = "Нажмите один раз и говорите по-английски.";
 "Live on device" = "В реальном времени на устройстве";

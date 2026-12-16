@@ -2780,6 +2780,7 @@
 "No supported controls here." = "لا توجد عناصر تحكم مدعومة هنا.";
 "Local Shadow requires X11 on Linux." = "تتطلب ميزة Local Shadow استخدام X11 على لينكس.";
 "Hands-free session" = "جلسة دون استخدام اليدين";
+"Automatic chooses an installed model based on memory and response time." = "يختار الوضع التلقائي نموذجًا مثبّتًا حسب الذاكرة ووقت الاستجابة.";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "يستمع إليك ويقرأ النافذة النشطة حتى تقول «Stop». يبقى الصوت والإطارات في الذاكرة المؤقتة فقط.";
 "Press once and speak in English." = "اضغط مرة واحدة وتحدث بالإنجليزية.";
 "Live on device" = "مباشر على الجهاز";

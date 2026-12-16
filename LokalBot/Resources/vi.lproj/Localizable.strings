@@ -2780,6 +2780,7 @@
 "No supported controls here." = "Không có điều khiển nào được hỗ trợ ở đây.";
 "Local Shadow requires X11 on Linux." = "Local Shadow yêu cầu X11 trên Linux.";
 "Hands-free session" = "Phiên rảnh tay";
+"Automatic chooses an installed model based on memory and response time." = "Chế độ tự động chọn một mô hình đã cài đặt dựa trên bộ nhớ và thời gian phản hồi.";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "Lắng nghe và đọc cửa sổ đang hoạt động cho đến khi bạn nói “Stop”. Âm thanh và khung hình chỉ nằm trong bộ nhớ tạm.";
 "Press once and speak in English." = "Nhấn một lần và nói bằng tiếng Anh.";
 "Live on device" = "Trực tiếp trên thiết bị";

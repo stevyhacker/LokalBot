@@ -509,7 +509,18 @@ struct SettingsView: View {
                     Button("Allow") { permissions.request(.screenRecording) }
                 }
             }
-            ShadowLiveModelRow(storage: app.storage)
+            Picker(selection: $app.settings.shadowLiveModel) {
+                Text("Automatic").tag(ShadowLiveModel.automatic)
+                Text(verbatim: ShadowLiveModel.compact.label).tag(ShadowLiveModel.compact)
+                Text(verbatim: ShadowLiveModel.qwen4.label).tag(ShadowLiveModel.qwen4)
+            } label: {
+                SettingsLabel("Model", help: app.settings.shadowLiveModel == .automatic
+                    ? "Automatic chooses an installed model based on memory and response time." : nil)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("settings.shadowLiveModel")
+            .settingTarget("settings.shadowLiveModel", selected: app.focusedSettingID)
+            ShadowLiveModelRow(preference: app.settings.shadowLiveModel, storage: app.storage)
         }
         Toggle(isOn: $app.settings.shadowControlEnabled) {
             SettingsLabel(
@@ -1647,11 +1658,14 @@ private struct AgentReadAccessRows: View {
 }
 
 private struct ShadowLiveModelRow: View {
+    let preference: ShadowLiveModel
     let storage: StorageManager
+    @ObservedObject private var router = ShadowLiveRouter.shared
     @ObservedObject private var downloads = ModelDownloadManager.shared
 
     var body: some View {
-        if let entry = ModelCatalog.entry(id: "qwen3.5-2b"), let projector = entry.visionProjector {
+        let selected = router.resolve(preference, storage: storage) ?? .compact
+        if let entry = ModelCatalog.entry(id: selected.rawValue), let projector = entry.visionProjector {
             let parts = [entry, projector.catalogEntry]
             let missing = parts.filter { ModelCatalog.localURL(for: $0, storage: storage) == nil }
             LabeledContent {
@@ -1675,7 +1689,15 @@ private struct ShadowLiveModelRow: View {
                     }
                 }
             } label: {
-                SettingsLabel("Qwen3.5 2B · Vision", help: "Optional for pictures and colors. Without it, answers use visible text.")
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        Text(verbatim: "\(selected.label) ·")
+                        Text("Vision")
+                    }
+                    if preference == .automatic {
+                        SettingsHelp("Optional for pictures and colors. Without it, answers use visible text.")
+                    }
+                }
             }
             .controlSize(.small)
             if let error = missing.compactMap({ downloads.errors[$0.id] }).first {

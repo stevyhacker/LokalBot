@@ -15,11 +15,29 @@ enum ShadowLiveIntent: Equatable {
     case command(ShadowCommand)
     case unknown
 
-    static func composing(_ words: String) -> Bool {
+    static func nameCorrection(_ original: String, _ candidate: String, _ vocabulary: String) -> Bool {
+        guard parse(original, reviewing: true) == .edit,
+              parse(candidate, reviewing: true) == .edit else { return false }
+        func words(_ text: String) -> [String] {
+            text.split { !$0.isLetter && !$0.isNumber }.map { $0.lowercased() }
+        }
+        let before = words(original)
+        let after = words(candidate)
+        guard before.count == after.count, before.first == after.first else { return false }
+        let edits = before.indices.filter { before[$0] != after[$0] }
+        guard edits.count == 1, let index = edits.first else { return false }
+        let names = words(vocabulary)
+        return !names.contains(before[index]) && names.contains(after[index])
+    }
+
+    static func replying(_ words: String) -> Bool {
         [
-            "draft a reply", "draft a response", "draft a summary", "write a reply",
-            "write a response", "write a summary", "rewrite this", "compose a reply",
+            "draft a reply", "draft a response", "write a reply", "write a response", "compose a reply",
         ].contains(where: words.hasPrefix)
+    }
+
+    static func composing(_ words: String) -> Bool {
+        replying(words) || ["draft a summary", "write a summary", "rewrite this"].contains(where: words.hasPrefix)
     }
 
     static func parse(_ input: String, reviewing: Bool, last: ShadowControl? = nil) -> Self {

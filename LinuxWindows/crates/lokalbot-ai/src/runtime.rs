@@ -527,11 +527,15 @@ impl Installer {
     }
 
     fn installed(&self, asset: &RuntimeAsset) -> Option<(InstallRecord, PathBuf)> {
+        self.read_install(asset, true)
+    }
+
+    fn read_install(&self, asset: &RuntimeAsset, probe: bool) -> Option<(InstallRecord, PathBuf)> {
         let backend = asset.backend;
         let folder = self.folder(asset);
         let mut record: InstallRecord =
             serde_json::from_slice(&std::fs::read(folder.join("install.json")).ok()?).ok()?;
-        if record.probe < PROBE_VERSION {
+        if probe && record.probe < PROBE_VERSION {
             let binary = folder.join(&record.server);
             if binary.is_file() {
                 let (version, flags) = probe_capabilities(&binary);
@@ -2821,7 +2825,25 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn live_hardware_suitable(ram_mib: Option<u64>, vram_mib: Option<u64>) -> bool {
+    ram_mib.is_some_and(|ram| ram >= 48 * 1024 - 1024)
+        && vram_mib.is_some_and(|vram| vram >= 24_000)
+}
+
+fn next_slow_count(previous: u8, frames: usize, elapsed: Option<Duration>) -> u8 {
+    let Some(elapsed) = elapsed else {
+        return 2;
+    };
+    let budget = Duration::from_secs(if frames == 2 { 2 } else { 1 });
+    if elapsed >= budget {
+        previous.saturating_add(1).min(2)
+    } else {
+        0
+    }
+}
+
 struct Shared {
+    slow_live_replies: Mutex<u8>,
     installer: Arc<Installer>,
     servers: [LlamaServer; 5],
     reaper: std::sync::Once,
@@ -2899,6 +2921,7 @@ impl RuntimeManager {
         ];
         Self {
             shared: Arc::new(Shared {
+                slow_live_replies: Mutex::new(0),
                 installer,
                 servers,
                 reaper: std::sync::Once::new(),
@@ -2919,6 +2942,7 @@ impl RuntimeManager {
         let installer = &self.shared.installer;
         let mut current = installer.preference.lock();
         if current.trim() != preference.trim() {
+            *self.shared.slow_live_replies.lock() = 0;
             *current = preference.to_string();
             *installer.active.lock() = None;
             match installer.devices.try_lock() {
@@ -3232,9 +3256,52 @@ impl RuntimeManager {
         )
     }
 
-    pub(crate) fn installed_vision_server(&self) -> Result<Lease> {
-        let model = catalog::live_model();
-        let projector = &catalog::LIVE_PROJECTOR;
+    pub fn large_live_model_ready(&self) -> bool {
+        self.large_live_model_ready_for(inferd::detect_system_ram_mib())
+    }
+
+    fn large_live_model_ready_for(&self, ram_mib: Option<u64>) -> bool {
+        let installer = &self.shared.installer;
+        let preferred = LlamaBackend::preference(&installer.preference());
+        let saved = installer.saved_choice();
+        let Some(backend) = preferred
+            .or(*installer.active.lock())
+            .or_else(|| saved.as_ref().map(|item| item.backend))
+            .filter(|backend| backend.is_gpu())
+        else {
+            return false;
+        };
+        let Some((record, binary)) = ASSETS
+            .iter()
+            .filter(|asset| asset.backend == backend)
+            .find_map(|asset| installer.read_install(asset, false))
+        else {
+            return false;
+        };
+        if record.cuda_unverified || installer.devices_stale.load(Ordering::Acquire) {
+            return false;
+        }
+        let vram = installer
+            .devices
+            .try_lock()
+            .and_then(|devices| match devices.get(&binary) {
+                Some(device) => device.as_ref().ok()?.total_vram_mib(),
+                None => saved
+                    .filter(|item| item.backend == backend)
+                    .and_then(|item| {
+                        parse_vram_mib(item.device.as_deref()?).map(|(total, _)| total)
+                    }),
+            });
+        live_hardware_suitable(ram_mib, vram) && *self.shared.slow_live_replies.lock() < 2
+    }
+
+    pub(crate) fn observe_live_reply(&self, frames: usize, elapsed: Option<Duration>) {
+        let mut slow = self.shared.slow_live_replies.lock();
+        *slow = next_slow_count(*slow, frames, elapsed);
+    }
+
+    pub(crate) fn installed_vision_server(&self, pair: catalog::LivePair) -> Result<Lease> {
+        let [model, projector] = pair.entries();
         for entry in [model, projector] {
             if !catalog::verify_downloaded(self.paths(), entry)? {
                 return Err(AiError::ModelMissing(entry.display_name.into()).into());
@@ -3287,6 +3354,38 @@ impl RuntimeManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_automatic_needs_known_capacity_and_an_installed_accelerator() {
+        let plenty = Some(64 * 1024);
+        assert!(!live_hardware_suitable(None, plenty));
+        assert!(!live_hardware_suitable(plenty, None));
+        assert!(!live_hardware_suitable(Some(32 * 1024), plenty));
+        assert!(!live_hardware_suitable(plenty, Some(16 * 1024)));
+        assert!(live_hardware_suitable(Some(48 * 1024), Some(24 * 1024)));
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        let installer = &manager.shared.installer;
+        assert!(!manager.large_live_model_ready_for(plenty));
+        fixture_record(installer, LlamaBackend::Vulkan, None);
+        installer.save_choice(
+            LlamaBackend::Vulkan,
+            Some("GPU (24576 MiB, 23000 MiB free)".into()),
+        );
+        assert!(manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(1, Some(Duration::from_secs(1)));
+        manager.observe_live_reply(2, Some(Duration::from_millis(1999)));
+        manager.observe_live_reply(2, Some(Duration::from_secs(2)));
+        assert!(manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(0, Some(Duration::from_secs(1)));
+        assert!(!manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(0, Some(Duration::from_millis(800)));
+        assert!(manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(1, None);
+        assert!(!manager.large_live_model_ready_for(plenty));
+        manager.set_backend_preference("cpu");
+        assert!(!manager.large_live_model_ready_for(plenty));
+    }
 
     #[test]
     fn ports_and_arguments_follow_the_roles() {

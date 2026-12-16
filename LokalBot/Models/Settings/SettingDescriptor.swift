@@ -127,6 +127,8 @@ struct SettingDescriptor: Identifiable {
               aliases: "local guide offline commands private shortcut"),
         .init(id: "settings.shadowLiveEnabled", title: "Hands-free session", category: .ask,
               aliases: "local shadow live voice microphone window screen hands-free"),
+        .init(id: "settings.shadowLiveModel", title: "Model", category: .ask,
+              aliases: "local shadow hands free vision screen draft model automatic qwen3.5 2b qwen4 35b"),
         .init(id: "settings.shadowControlEnabled", title: "Allow document changes", category: .ask,
               aliases: "local shadow control formatting bold zoom insert"),
         .init(id: "settings.shadowMeetingsEnabled", title: "Allow meeting drafts", category: .ask,

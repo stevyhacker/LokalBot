@@ -145,11 +145,22 @@ pub(crate) fn shortcut(pressed: bool, cx: &mut App) {
     } else {
         Mode::Guide
     };
+    let runtime = engine.0.runtime();
+    let live_pair = if settings.shadow_live_enabled {
+        lokalbot_ai::catalog::LivePair::select(
+            settings.shadow_live_model,
+            || runtime.large_live_model_ready(),
+            |entry| lokalbot_ai::catalog::is_downloaded(runtime.paths(), entry),
+        )
+    } else {
+        None
+    };
     let options = Options {
         live: settings.shadow_live_enabled,
+        live_pair,
         domains: settings.excluded_domain_list(),
         mode,
-        runtime: engine.0.runtime().clone(),
+        runtime: runtime.clone(),
         excluded: settings.excluded_app_list(),
         speech: settings.transcription_model.clone(),
         microphone: (!settings.microphone_device.trim().is_empty())

@@ -281,8 +281,31 @@ impl Live<'_> {
                 && let Some(samples) = candidate.take()
             {
                 let voice = voice.clone();
-                self.speech
-                    .start(move |cancel| voice.recognize(samples, &cancel, None))?;
+                let draft = self
+                    .draft
+                    .as_ref()
+                    .filter(|item| item.source.is_some())
+                    .map(|item| item.review.text().to_owned());
+                self.speech.start(move |cancel| {
+                    let text = voice.recognize(&samples, &cancel, None)?;
+                    let Some(draft) = draft else { return Ok(text) };
+                    if interpret(&text, true, None) != Intent::Edit
+                        || super::sentence_edit(&draft, &text).is_some()
+                    {
+                        return Ok(text);
+                    }
+                    let names = super::revision_vocabulary(&draft);
+                    if !names.is_empty()
+                        && let Ok(candidate) = voice.recognize(&samples, &cancel, Some(&names))
+                        && super::dialog::name_correction(&text, &candidate, &names)
+                    {
+                        return Ok(candidate);
+                    }
+                    if cancel.cancelled() {
+                        return Err(Issue::Cancelled);
+                    }
+                    Ok(text)
+                })?;
             }
             for input in events.try_iter() {
                 match input {

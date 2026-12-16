@@ -2780,6 +2780,7 @@
 "No supported controls here." = "No control wey we support dey here.";
 "Local Shadow requires X11 on Linux." = "Local Shadow need X11 for Linux.";
 "Hands-free session" = "Session wey no need hand";
+"Automatic chooses an installed model based on memory and response time." = "Automatic mode dey choose model wey you don install based on memory and how fast e dey reply.";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "E go listen to you and read di active window till you talk “Stop”. Sound and pictures go stay for temporary memory only.";
 "Press once and speak in English." = "Press once and speak English.";
 "Live on device" = "Live for dis device";

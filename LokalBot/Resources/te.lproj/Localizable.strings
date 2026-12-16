@@ -2780,6 +2780,7 @@
 "No supported controls here." = "ఇక్కడ మద్దతు ఉన్న నియంత్రణలేవీ లేవు.";
 "Local Shadow requires X11 on Linux." = "Linuxలో Local Shadow కోసం X11 అవసరం.";
 "Hands-free session" = "హ్యాండ్స్-ఫ్రీ సెషన్";
+"Automatic chooses an installed model based on memory and response time." = "ఆటోమేటిక్ మోడ్ మెమరీ, ప్రతిస్పందన సమయం ఆధారంగా ఇన్‌స్టాల్ చేసిన మోడళ్లలో ఒకదాన్ని ఎంచుకుంటుంది.";
 "Listen and read the active window until you say “Stop”. Audio and frames stay in memory." = "మీరు “Stop” చెప్పేవరకు మీ మాటలు విని, సక్రియ విండోను చదువుతుంది. ఆడియో, ఫ్రేమ్‌లు మెమరీలో మాత్రమే ఉంటాయి.";
 "Press once and speak in English." = "ఒకసారి నొక్కి ఇంగ్లీషులో మాట్లాడండి.";
 "Live on device" = "పరికరంలో ప్రత్యక్షంగా";

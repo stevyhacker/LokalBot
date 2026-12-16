@@ -769,9 +769,23 @@ def run_memory(app):
 def run(app):
     time.sleep(2.6)
     if os.environ.get("SHADOW_LIVE"):
+        if os.environ.get("SHADOW_CASE") == "briefing":
+            from briefing import exercise_writer
+
+            exercise_writer(app, keys, record)
+            return
+        if os.environ.get("SHADOW_CASE") == "compare":
+            from comparison import compare
+
+            compare(app, keys, record)
+            return
         from live import exercise
 
         exercise(app, keys, count, record, select_text, memory_snapshot)
+        if os.environ.get("SHADOW_DIRECT_ONLY"):
+            from comparison import loaded
+
+            assert not loaded(app.pid), "A direct control loaded a generative model"
         assert all(row["success"] for row in trials)
         return
     if os.environ.get("SHADOW_MEMORY"):
@@ -827,6 +841,7 @@ def launch():
         shadowLocalEnabled=True,
         shadowLiveEnabled=bool(os.environ.get("SHADOW_LIVE"))
         and not os.environ.get("SHADOW_PREVIOUS"),
+        shadowLiveModel=os.environ.get("SHADOW_LIVE_MODEL", "automatic"),
         shadowControlEnabled=not os.environ.get("SHADOW_GUIDE"),
         shadowMeetingsEnabled=bool(os.environ.get("SHADOW_DRAFT")),
         builtInModelID="qwen3.5-2b-lokalbot-v4",
@@ -860,8 +875,14 @@ def launch():
             timeout=3,
         )
     (home / "settings.json").write_text(json.dumps(settings))
+    seed = os.environ.copy()
+    if os.environ.get("SHADOW_CASE") == "compare":
+        from comparison import sample_notes
+
+        seed["SHADOW_SAMPLE_NOTES"] = sample_notes(int(os.environ["SHADOW_VARIANT"]))
     subprocess.run(
         [binary + "examples/shadow_control"],
+        env=seed,
         stdin=subprocess.DEVNULL,
         stdout=log,
         stderr=log,

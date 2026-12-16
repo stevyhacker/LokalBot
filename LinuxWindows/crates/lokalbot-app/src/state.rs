@@ -1373,6 +1373,7 @@ impl AppData {
         }
         if before.shadow_local_enabled != self.settings.shadow_local_enabled
             || before.shadow_live_enabled != self.settings.shadow_live_enabled
+            || before.shadow_live_model != self.settings.shadow_live_model
             || before.shadow_control_enabled != self.settings.shadow_control_enabled
             || before.shadow_meetings_enabled != self.settings.shadow_meetings_enabled
             || before.microphone_device != self.settings.microphone_device

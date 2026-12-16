@@ -167,6 +167,15 @@ pub(super) fn table() -> Vec<SettingSpec> {
             "Keep the microphone and focused window active during a local session. Say Stop to end.",
         ),
         e(
+            "shadowLiveModel",
+            Ask,
+            "Local Shadow model",
+            Choice(&[c!("automatic"), c!("qwen3.5-2b"), c!("qwen4-35b-a3b")]),
+            Preference,
+            "shadow hands free vision screen draft model automatic",
+            "Model for hands-free screen answers and drafts. No model is downloaded by this setting.",
+        ),
+        e(
             "shadowControlEnabled",
             Ask,
             "Allow document changes",

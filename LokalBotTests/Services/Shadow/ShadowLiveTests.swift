@@ -95,6 +95,9 @@ final class ShadowLiveTests: XCTestCase {
         XCTAssertEqual(ShadowLiveIntent.parse("What changed?", reviewing: false), .ask)
         XCTAssertEqual(ShadowLiveIntent.parse("Write a reply to this.", reviewing: false), .ask)
         XCTAssertEqual(ShadowLiveIntent.parse("Draft a summary.", reviewing: false), .ask)
+        XCTAssertTrue(ShadowLiveIntent.replying("write a reply to this message"))
+        XCTAssertFalse(ShadowLiveIntent.replying("draft a summary of the reply"))
+        XCTAssertFalse(ShadowLiveIntent.replying("rewrite this response"))
         XCTAssertEqual(ShadowLiveIntent.parse("What is selected?", reviewing: false), .ask)
         XCTAssertEqual(ShadowLiveIntent.parse("Turn it on.", reviewing: false), .unknown)
         XCTAssertEqual(ShadowLiveIntent.parse("Turn it on.", reviewing: false, last: .bold), .command(.change(.bold, true)))
@@ -202,6 +205,107 @@ final class ShadowLiveTests: XCTestCase {
         XCTAssertEqual(ShadowLiveIntent.parse("Type Northwind.", reviewing: false), .command(.insert("Northwind.")))
         XCTAssertTrue(try scene.evidence("What about now?", vision: true, prior: "previous exchange").prompt.contains("previous exchange"))
         XCTAssertFalse(try scene.evidence("What changed?", vision: true, prior: "previous exchange").prompt.contains("previous exchange"))
+    }
+
+    func testGeneratedTextRemovesModelDelimitersBeforeReview() throws {
+        for output in ["  Ready. ", "</think>Ready.", "<think>other</think>\nReady."] {
+            XCTAssertEqual(try ShadowLocalDraft.generatedText(output), "Ready.")
+        }
+        for output in ["</think>", "<think>unfinished", "before</think>after", "</think></think>after"] {
+            XCTAssertThrowsError(try ShadowLocalDraft.generatedText(output))
+        }
+    }
+
+    func testNameHintsCanOnlyRepairOneWordOfARevision() {
+        let edit = "Remove the sentence about mirror. Keep the first sentence."
+        let fixed = "Remove the sentence about Mira. Keep the first sentence."
+        let names = "Mira, Friday, Cobalt, Insert"
+        XCTAssertTrue(ShadowLiveIntent.nameCorrection(edit, fixed, names))
+        XCTAssertFalse(ShadowLiveIntent.nameCorrection(edit, fixed, "Friday"))
+        for other in [
+            "Insert the draft.", "Stop.", "Open meeting.",
+            "Remove the sentence about Mira. Keep the last sentence.",
+            "Add the sentence about Mira. Keep the first sentence."
+        ] {
+            XCTAssertFalse(ShadowLiveIntent.nameCorrection(edit, other, names))
+            XCTAssertFalse(ShadowLiveIntent.nameCorrection(other, fixed, names))
+        }
+        XCTAssertFalse(ShadowLiveIntent.nameCorrection("Drop Friday", "Drop Mira", names))
+        XCTAssertFalse(ShadowLiveIntent.nameCorrection("Drop Mira", "Add Mira", "Add"))
+    }
+
+    func testShadowModelPreferenceDoesNotGrantAccess() throws {
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(legacy.shadowLiveModel, .automatic)
+        for model in ShadowLiveModel.allCases {
+            var value = legacy
+            value.shadowLiveModel = model
+            let data = try JSONEncoder().encode(value)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(json["shadowLiveModel"] as? String, model.rawValue)
+            let copy = try JSONDecoder().decode(AppSettings.self, from: data)
+            XCTAssertEqual(copy.shadowLiveModel, model)
+            XCTAssertFalse(copy.shadowLocalEnabled || copy.shadowLiveEnabled)
+            XCTAssertFalse(copy.shadowControlEnabled || copy.shadowMeetingsEnabled)
+        }
+    }
+
+    func testAutomaticUsesCompletePairsOnCapableHardwareAndRespectsPins() {
+        let router = ShadowLiveRouter()
+        let memory = UInt64(48) << 30
+        XCTAssertEqual(router.choose(.automatic, memory: memory, accelerated: true) { _ in true }, .qwen4)
+        XCTAssertEqual(router.choose(.automatic, memory: memory, accelerated: false) { _ in true }, .compact)
+        XCTAssertEqual(router.choose(.automatic, memory: memory / 2, accelerated: true) { _ in true }, .compact)
+        XCTAssertEqual(router.choose(.automatic, memory: memory, accelerated: true) { $0 == .compact }, .compact)
+        XCTAssertNil(router.choose(.automatic, memory: memory, accelerated: false) { $0 == .qwen4 })
+        XCTAssertNil(router.choose(.automatic, memory: memory, accelerated: true) { _ in false })
+        XCTAssertEqual(router.choose(.compact, memory: memory, accelerated: true) { _ in true }, .compact)
+        XCTAssertEqual(router.choose(.qwen4, memory: 0, accelerated: false) { _ in false }, .qwen4)
+    }
+
+    func testAutomaticDoesNotMixProjectorsOrUsePartialDownloads() throws {
+        let root = try temporaryRoot()
+        let storage = StorageManager(rootURL: root)
+        let folder = root.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let large = try XCTUnwrap(ModelCatalog.entry(id: ShadowLiveModel.qwen4.rawValue))
+        let small = try XCTUnwrap(ModelCatalog.entry(id: ShadowLiveModel.compact.rawValue))
+        let lens = try XCTUnwrap(small.visionProjector)
+        let missing = try XCTUnwrap(large.files.last)
+        let magic = Data("GGUF".utf8)
+        for file in large.files.dropLast() {
+            try magic.write(to: folder.appendingPathComponent(file.fileName))
+        }
+        try magic.write(to: folder.appendingPathComponent(lens.fileName))
+        XCTAssertNil(ModelCatalog.localURL(for: large, storage: storage))
+        try magic.write(to: folder.appendingPathComponent(missing.fileName))
+        XCTAssertNotNil(ModelCatalog.localURL(for: large, storage: storage))
+        XCTAssertNil(ModelCatalog.localVisionProjectorURL(for: large, storage: storage))
+        let router = ShadowLiveRouter()
+        XCTAssertNil(router.resolve(.automatic, storage: storage))
+        try magic.write(to: folder.appendingPathComponent(small.fileName))
+        XCTAssertEqual(router.resolve(.automatic, storage: storage), .compact)
+    }
+
+    func testRepeatedSlowRepliesChangeTheNextChoiceOnly() {
+        let router = ShadowLiveRouter()
+        func automatic() -> ShadowLiveModel? {
+            router.choose(.automatic, memory: UInt64(48) << 30, accelerated: true) { _ in true }
+        }
+        let session = automatic()
+        router.observe(model: session, frames: 1, elapsed: .seconds(1))
+        router.observe(model: session, frames: 2, elapsed: .milliseconds(1999))
+        router.observe(model: session, frames: 2, elapsed: .seconds(2))
+        XCTAssertEqual(automatic(), .qwen4)
+        router.observe(model: session, frames: 0, elapsed: .seconds(1))
+        XCTAssertEqual(session, .qwen4)
+        XCTAssertEqual(automatic(), .compact)
+        router.observe(model: .compact, frames: 1, elapsed: .milliseconds(800))
+        XCTAssertEqual(automatic(), .compact)
+        router.observe(model: .qwen4, frames: 1, elapsed: .milliseconds(800))
+        XCTAssertEqual(automatic(), .qwen4)
+        router.observe(model: .qwen4, frames: 1, elapsed: nil)
+        XCTAssertEqual(automatic(), .compact)
     }
 
     func testLiteralRevisionsWorkOnlyInLiveControlModeWithoutMeetingConsent() async throws {
