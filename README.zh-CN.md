@@ -459,7 +459,7 @@ LokalBot 是基于 [GPLv3](LICENSE) 协议的自由软件。自动补全引擎�
 
 免费代码签名由 [SignPath.io](https://signpath.io) 提供，证书由 [SignPath Foundation](https://signpath.org) 签发。
 
-- **范围：** 在本仓库 GitHub Actions 中构建的 Windows 发行版可执行文件（`lokalbot.exe`、`lokalbot-cli.exe`）以及 Inno Setup 安装程序（`LokalBot-<version>-windows-x86_64-setup.exe`）；上游第三方运行时 DLL 不会重新签名。
+- **范围：** 在本仓库 GitHub Actions 中构建的 Windows 发行版可执行文件（`lokalbot.exe`、`lokalbot-cli.exe`、`lokalbot-inferd.exe`）以及 Inno Setup 安装程序（`LokalBot-<version>-windows-x86_64-setup.exe`）。上游第三方运行时 DLL 不会重新签名。
 - **提交者与审核者：** `stevyhacker/LokalBot` 仓库维护者。
 - **批准者：** 仓库所有者（`@stevyhacker`），在 SignPath 中人工审核并批准正式版签名请求。
 - **隐私政策：** 除非用户或安装、操作本程序的人员明确请求，否则本程序不会向其他网络系统传输任何信息。详见 [PRIVACY.md](PRIVACY.md) 和 [lokalbot.com/privacy](https://www.lokalbot.com/privacy)。

@@ -435,7 +435,7 @@ LokalBot is free software under [GPLv3](LICENSE). Code in the Autocomplete engin
 
 Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
-- **Scope:** Windows release executables (`lokalbot.exe`, `lokalbot-cli.exe`) and the Inno Setup installer (`LokalBot-<version>-windows-x86_64-setup.exe`) built from this repository in GitHub Actions; upstream third-party runtime DLLs are not re-signed.
+- **Scope:** Windows release executables (`lokalbot.exe`, `lokalbot-cli.exe`, `lokalbot-inferd.exe`) and the Inno Setup installer (`LokalBot-<version>-windows-x86_64-setup.exe`) built from this repository in GitHub Actions. Upstream third-party runtime DLLs are not re-signed.
 - **Committers and reviewers:** repository maintainers of `stevyhacker/LokalBot`.
 - **Approvers:** repository owner (`@stevyhacker`), who manually reviews and approves production signing requests in SignPath.
 - **Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See [PRIVACY.md](PRIVACY.md) and [lokalbot.com/privacy](https://www.lokalbot.com/privacy).

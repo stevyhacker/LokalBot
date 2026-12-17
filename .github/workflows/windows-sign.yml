@@ -1,10 +1,8 @@
-# Signs the Windows release binaries (lokalbot.exe, lokalbot-cli.exe) and the
+# Signs lokalbot.exe, lokalbot-cli.exe, lokalbot-inferd.exe and the
 # Inno Setup installer through SignPath.io (SignPath Foundation OSS certificate).
 #
 # Called by release.yml on stable tags when the SIGNPATH_ENABLED repository
-# variable is `true`, or run manually via workflow_dispatch (defaulting to
-# SignPath's `test-signing` policy) to validate end-to-end signing without
-# cutting a release tag.
+# variable is `true`. Manual runs use only the `test-signing` policy.
 #
 # Builds stay secret-free in a separate job; this signing job runs only on
 # GitHub-hosted runners, signs ONLY LokalBot's own binaries (never upstream
@@ -46,13 +44,12 @@ on:
         type: string
         default: lokalbot
       signing_policy_slug:
-        description: SignPath signing policy slug (use test-signing for self-signed test runs)
+        description: SignPath self-signed test policy
         required: false
         type: choice
         default: test-signing
         options:
           - test-signing
-          - release-signing
 
 permissions:
   actions: read
@@ -87,11 +84,16 @@ jobs:
     name: Sign Windows binaries and installer
     needs: build-windows-test
     if: >-
-      always()
-      && github.repository == 'stevyhacker/LokalBot'
-      && (needs.build-windows-test.result == 'success' || needs.build-windows-test.result == 'skipped')
+      github.repository == 'stevyhacker/LokalBot'
+      && !cancelled()
+      && ((github.event_name == 'workflow_dispatch' && needs.build-windows-test.result == 'success'
+           && inputs.signing_policy_slug == 'test-signing')
+          || (github.event_name == 'push' && needs.build-windows-test.result == 'skipped'
+              && startsWith(github.ref, 'refs/tags/v') && github.ref_name == inputs.tag
+              && !contains(github.ref_name, '-') && vars.SIGNPATH_ENABLED == 'true'
+              && inputs.signing_policy_slug == 'release-signing'))
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh

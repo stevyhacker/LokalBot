@@ -719,12 +719,14 @@ jobs:
   linux-windows-publish:
     name: Sign and attach Linux and Windows updates
     if: >-
-      always()
-      && github.repository == 'stevyhacker/LokalBot'
+      github.repository == 'stevyhacker/LokalBot'
+      && !cancelled()
       && github.event_name == 'push'
       && needs.release.result == 'success'
       && needs.linux-windows.result == 'success'
-      && (needs.windows-sign.result == 'success' || needs.windows-sign.result == 'skipped')
+      && (needs.windows-sign.result == 'success'
+          || (needs.windows-sign.result == 'skipped'
+              && (vars.SIGNPATH_ENABLED != 'true' || contains(github.ref_name, '-'))))
     needs: [release, linux-windows, windows-sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
