@@ -124,7 +124,17 @@ final class ShadowLocalSession {
             session.microphone = try ShadowMicrophone(input: session.makeInput())
             session.warmup = Task { try await engine.prepareLocalCommand() }
             session.status("Listening… Release to run", symbol: "waveform")
-            try await Task.sleep(for: .seconds(15))
+            let startedMic = ContinuousClock.now
+            let deadline = startedMic + .seconds(15)
+            while ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+                try grant.check()
+                guard session.held && session.allowed() else { throw ShadowControlError.cancelled }
+                if ContinuousClock.now >= startedMic + .milliseconds(2_500),
+                   session.microphone?.hasAudio() != true {
+                    throw ShadowControlError.microphone
+                }
+            }
             throw ShadowControlError.cancelled
         }
     }

@@ -14,6 +14,7 @@ final class ShadowAudioBuffer: @unchecked Sendable {
               let converter = AVAudioConverter(from: format, to: output) else {
             throw ShadowControlError.microphone
         }
+        AudioChannelMapping.configureDiscreteInput(on: converter, from: format)
         self.converter = converter
         audio.reserveCapacity(16_000 * 15)
     }
@@ -56,6 +57,10 @@ final class ShadowAudioBuffer: @unchecked Sendable {
         audio.append(contentsOf: UnsafeBufferPointer(start: samples, count: Int(output.frameLength)))
     }
 
+    func hasAudio() -> Bool {
+        lock.withLock { !audio.isEmpty }
+    }
+
     func takePending() throws -> [Float] {
         try lock.withLock {
             guard !failed, !closed, audio.count <= 32_000 else { throw ShadowControlError.microphone }
@@ -93,6 +98,10 @@ final class ShadowMicrophone {
             cancel()
             throw ShadowControlError.microphone
         }
+    }
+
+    func hasAudio() -> Bool {
+        buffer.hasAudio()
     }
 
     func takePending() throws -> [Float] {

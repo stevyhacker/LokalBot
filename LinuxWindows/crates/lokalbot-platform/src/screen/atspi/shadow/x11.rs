@@ -7,6 +7,8 @@ use x11rb::rust_connection::RustConnection;
 use crate::FrontApp;
 use crate::shadow::{Issue, Result};
 
+const MOVE_TOLERANCE_SQ: i32 = 24 * 24;
+
 pub(crate) struct Watch {
     x: RustConnection,
     root: u32,
@@ -22,11 +24,7 @@ impl Watch {
             anyhow::ensure!((version.major_version, version.minor_version) >= (2, 1));
             let mask = EventMask {
                 deviceid: Device::ALL_MASTER.into(),
-                mask: vec![
-                    XIEventMask::RAW_KEY_PRESS
-                        | XIEventMask::RAW_BUTTON_PRESS
-                        | XIEventMask::RAW_MOTION,
-                ],
+                mask: vec![XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_BUTTON_PRESS],
             };
             x.xinput_xi_select_events(root, &[mask])?.check()?;
             let point = x.query_pointer(root)?.reply()?;
@@ -45,7 +43,14 @@ impl Watch {
             .query_pointer(self.root)
             .ok()
             .and_then(|query| query.reply().ok())
-            .is_some_and(|point| point.same_screen && (point.root_x, point.root_y) == self.position)
+            .is_some_and(|point| {
+                if !point.same_screen {
+                    return false;
+                }
+                let dx = i32::from(point.root_x) - i32::from(self.position.0);
+                let dy = i32::from(point.root_y) - i32::from(self.position.1);
+                dx * dx + dy * dy <= MOVE_TOLERANCE_SQ
+            })
             && matches!(self.x.poll_for_event(), Ok(None))
     }
 }

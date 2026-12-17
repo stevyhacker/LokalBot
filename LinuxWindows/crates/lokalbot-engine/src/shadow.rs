@@ -457,13 +457,22 @@ impl Options {
             return Err(Issue::Cancelled);
         }
         (io.show)(Display::Listening);
-        let deadline = Instant::now() + Duration::from_secs(MAX_SECONDS);
+        let listening = Instant::now();
+        let deadline = listening + Duration::from_secs(MAX_SECONDS);
         loop {
             match io.events.recv_timeout(Duration::from_millis(80)) {
                 Ok(Input::Released) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if Instant::now() < deadline => {
                     guard.check()?;
                     session.check_front()?;
+                    if microphone.error().is_some()
+                        || microphone
+                            .silent_for()
+                            .unwrap_or_else(|| listening.elapsed())
+                            > Duration::from_secs(2)
+                    {
+                        return Err(Issue::Unavailable);
+                    }
                 }
                 _ => return Err(Issue::Cancelled),
             }

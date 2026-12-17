@@ -63,6 +63,26 @@ final class ShadowLiveTests: XCTestCase {
         }
     }
 
+    func testSteadyFanAfterSpeechEscapesAndSoftTrailingWordResumes() {
+        var endpoint = ShadowSpeechEndpoint()
+        let fan = endpoint.feed(samples([(0.2, 20), (0.025, 45)]))
+        guard fan.count == 3, case .began = fan[0], case .candidate = fan[1], case .utterance = fan[2] else {
+            return XCTFail("Steady fan after speech must escape cleanly")
+        }
+        XCTAssertTrue(endpoint.feed(samples([(0.025, 60)])).isEmpty)
+        let follow = endpoint.feed(samples([(0.2, 15), (0.025, 20)]))
+        guard follow.count == 3, case .began = follow[0], case .candidate = follow[1], case .utterance = follow[2] else {
+            return XCTFail("Next utterance must end on raised noise floor")
+        }
+
+        var trailing = ShadowSpeechEndpoint()
+        let events = trailing.feed(samples([(0.08, 15), (0, 8), (0.005, 4), (0, 18)]))
+        guard events.count == 5, case .began = events[0], case .candidate = events[1],
+              case .resumed = events[2], case .candidate = events[3], case .utterance = events[4] else {
+            return XCTFail("Soft trailing word must cancel premature candidate")
+        }
+    }
+
     func testDrainingTheMicrophoneIsDestructiveAndBounded() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let raw = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8000))

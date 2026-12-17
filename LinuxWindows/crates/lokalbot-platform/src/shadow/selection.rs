@@ -1,5 +1,7 @@
 use super::{Issue, Result};
 use std::ops::Range;
+use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Selection {
@@ -36,23 +38,63 @@ impl Selection {
         if phrase.trim().is_empty() || phrase.len() > 160 {
             return Err(Issue::Unsupported);
         }
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let mut hits = text.char_indices().filter_map(|(start, _)| {
-            if text[..start].chars().next_back().is_some_and(word) {
+        let fold = |s: &str| -> String {
+            s.nfd()
+                .filter(|c| !is_combining_mark(*c))
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let parts: Vec<String> = phrase
+            .split_whitespace()
+            .map(fold)
+            .filter(|part| !part.is_empty())
+            .collect();
+        if parts.is_empty() {
+            return Err(Issue::Unsupported);
+        }
+        let is_word = |c: char| c.is_alphanumeric() || c == '_' || is_combining_mark(c);
+        let match_part = |mut s: &str, target: &str| -> Option<usize> {
+            let mut matched = String::new();
+            let mut consumed = 0usize;
+            for (idx, ch) in s.char_indices() {
+                if matched.len() == target.len() && !is_combining_mark(ch) {
+                    return Some(consumed);
+                }
+                if !is_combining_mark(ch) {
+                    let piece: String = ch
+                        .to_string()
+                        .nfd()
+                        .filter(|c| !is_combining_mark(*c))
+                        .flat_map(char::to_lowercase)
+                        .collect();
+                    matched.push_str(&piece);
+                    if !target.starts_with(&matched) {
+                        return None;
+                    }
+                }
+                consumed = idx + ch.len_utf8();
+            }
+            s = &s[consumed..];
+            let _ = s;
+            (matched == target).then_some(consumed)
+        };
+        let mut hits = text.char_indices().filter_map(|(start, ch)| {
+            if is_combining_mark(ch) {
+                return None;
+            }
+            if text[..start].chars().next_back().is_some_and(is_word) {
                 return None;
             }
             let mut rest = &text[start..];
-            for (i, part) in phrase.split_whitespace().enumerate() {
+            for (i, part) in parts.iter().enumerate() {
                 if i > 0 {
                     rest = rest.trim_start_matches(' ');
                 }
-                if !rest.get(..part.len())?.eq_ignore_ascii_case(part) {
-                    return None;
-                }
-                rest = &rest[part.len()..];
+                let used = match_part(rest, part)?;
+                rest = &rest[used..];
             }
             let stop = text.len() - rest.len();
-            if stop <= start || text[stop..].chars().next().is_some_and(word) {
+            if stop <= start || text[stop..].chars().next().is_some_and(is_word) {
                 return None;
             }
             Some(start..stop)
@@ -120,5 +162,10 @@ mod tests {
         assert_eq!(Selection::End.resolve("🌍", 0, true), Ok(2..2));
         assert_eq!(Selection::All.resolve("🌍", 0, false), Ok(0..1));
         assert_eq!(Selection::parse("select northwind?"), None);
+        let nfc = "Visit Café today";
+        assert_eq!(Selection::unique_phrase(nfc, "cafe"), Ok(6..11));
+        assert_eq!(Selection::unique_phrase(nfc, "cafe\u{0301}"), Ok(6..11));
+        let nfd = "Visit Cafe\u{0301} today";
+        assert_eq!(Selection::unique_phrase(nfd, "café"), Ok(6..12));
     }
 }

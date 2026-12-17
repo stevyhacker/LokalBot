@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use lokalbot_core::ActivitySample;
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, LPARAM, RECT, WAIT_TIMEOUT};
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
 };
@@ -15,7 +15,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-    QueryFullProcessImageNameW,
+    PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -66,9 +66,10 @@ impl ActivitySource for WindowsSource {
         let class = window_class(window);
         let mut title = window_title(window);
         let mut image = process_image(pid);
-        if image
-            .as_deref()
-            .is_some_and(|path| file_name(path).eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+        if class == "ApplicationFrameWindow"
+            && image.as_deref().is_some_and(|path| {
+                file_name(path).eq_ignore_ascii_case("ApplicationFrameHost.exe")
+            })
             && let Some(app_pid) = hosted_app_pid(window, pid)
         {
             pid = app_pid;
@@ -147,19 +148,31 @@ pub(crate) fn effective_app_for_pid(pid: u32) -> Option<(String, String)> {
     Some((friendly_name(&image), exe.to_lowercase()))
 }
 
+pub(crate) fn unwrap_hosted_pid(window: HWND, pid: u32) -> u32 {
+    if pid == 0 || window.0.is_null() {
+        return pid;
+    }
+    if window_class(window) == "ApplicationFrameWindow"
+        && process_image(pid)
+            .as_deref()
+            .is_some_and(|path| file_name(path).eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+        && let Some(app_pid) = hosted_app_pid(window, pid)
+    {
+        return app_pid;
+    }
+    pid
+}
+
 pub(crate) fn foreground_pid() -> Option<u32> {
     let window = unsafe { GetForegroundWindow() };
     if window.0.is_null() {
         return None;
     }
     let pid = window_pid(window);
-    let image = process_image(pid)?;
-    if file_name(&image).eq_ignore_ascii_case("ApplicationFrameHost.exe")
-        && let Some(app_pid) = hosted_app_pid(window, pid)
-    {
-        return Some(app_pid);
+    if process_image(pid).is_none() {
+        return None;
     }
-    Some(pid)
+    Some(unwrap_hosted_pid(window, pid))
 }
 
 pub(super) fn foreground_app_id() -> Option<String> {
@@ -167,14 +180,14 @@ pub(super) fn foreground_app_id() -> Option<String> {
     if window.0.is_null() {
         return None;
     }
-    let mut pid = window_pid(window);
-    let mut image = process_image(pid)?;
-    if file_name(&image).eq_ignore_ascii_case("ApplicationFrameHost.exe")
-        && let Some(app_pid) = hosted_app_pid(window, pid)
-    {
-        pid = app_pid;
-        image = process_image(pid).unwrap_or(image);
-    }
+    let raw_pid = window_pid(window);
+    let initial = process_image(raw_pid)?;
+    let pid = unwrap_hosted_pid(window, raw_pid);
+    let image = if pid != raw_pid {
+        process_image(pid).unwrap_or(initial)
+    } else {
+        initial
+    };
     Some(file_name(&image).to_lowercase())
 }
 
@@ -233,7 +246,7 @@ struct HostedSearch {
 unsafe extern "system" fn visit_child(child: HWND, lparam: LPARAM) -> BOOL {
     let search = unsafe { &mut *(lparam.0 as *mut HostedSearch) };
     let pid = window_pid(child);
-    if pid != 0 && pid != search.host {
+    if pid != 0 && pid != search.host && window_class(child) == "Windows.UI.Core.CoreWindow" {
         search.found = pid;
         return BOOL(0);
     }
@@ -337,12 +350,22 @@ fn is_shell_or_host_wrapper(pid: u32) -> bool {
 
 pub(crate) fn process_creation_time(pid: u32) -> Option<u64> {
     unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let process = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            false,
+            pid,
+        )
+        .ok()?;
+        let alive = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
         let mut creation = FILETIME::default();
         let mut exit = FILETIME::default();
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
-        let result = GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user);
+        let result = if alive {
+            GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user)
+        } else {
+            Err(windows::core::Error::empty())
+        };
         let _ = CloseHandle(process);
         result.ok()?;
         Some((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))

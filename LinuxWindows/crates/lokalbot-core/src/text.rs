@@ -85,8 +85,7 @@ pub fn redaction(text: &str) -> (String, usize) {
     if text.is_empty() {
         return (String::new(), 0);
     }
-    let mut output = text.to_string();
-    let mut count = 0;
+    let (mut output, mut count) = redact_url_credentials(text);
     for (expression, replacement) in redaction_rules() {
         let matches = expression.find_iter(&output).filter(|m| m.is_ok()).count();
         if matches == 0 {
@@ -122,18 +121,109 @@ pub fn redact(text: &str) -> String {
 type Rule = (fancy_regex::Regex, &'static str);
 type CheckedRule = (fancy_regex::Regex, &'static str, fn(&str) -> bool);
 
+fn scrub_url_credential_token(token: &str) -> Option<String> {
+    let scheme_pos = token.find("://")?;
+    let prefix = &token[..scheme_pos];
+    let scheme_start = prefix
+        .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
+        .map_or(0, |idx| idx + 1);
+    let scheme = &prefix[scheme_start..];
+    if !scheme
+        .bytes()
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    let after_scheme = scheme_pos + 3;
+    let rest = &token[after_scheme..];
+    let at_rel = rest.rfind('@')?;
+    let creds = &rest[..at_rel];
+    let colon_rel = creds.find(':')?;
+    let user = &creds[..colon_rel];
+    if user.is_empty() || user.contains('/') || user.contains('@') {
+        return None;
+    }
+    let pass = &creds[colon_rel + 1..];
+    if pass.is_empty() || pass.starts_with("[REDACTED") {
+        return None;
+    }
+    let pass_start = after_scheme + colon_rel + 1;
+    let at_abs = after_scheme + at_rel;
+    let mut out = String::with_capacity(token.len());
+    out.push_str(&token[..pass_start]);
+    out.push_str("[REDACTED]");
+    out.push_str(&token[at_abs..]);
+    Some(out)
+}
+
+pub fn redact_url_credentials(text: &str) -> (String, usize) {
+    if !text.contains("://") || !text.contains('@') {
+        return (text.to_string(), 0);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut count = 0;
+    let mut index = 0;
+    while index < text.len() {
+        let ch = text[index..].chars().next().unwrap();
+        if ch.is_whitespace() {
+            out.push(ch);
+            index += ch.len_utf8();
+            continue;
+        }
+        let start = index;
+        while index < text.len() {
+            let next = text[index..].chars().next().unwrap();
+            if next.is_whitespace() {
+                break;
+            }
+            index += next.len_utf8();
+        }
+        let token = &text[start..index];
+        if let Some(scrubbed) = scrub_url_credential_token(token) {
+            out.push_str(&scrubbed);
+            count += 1;
+        } else {
+            out.push_str(token);
+        }
+    }
+    (out, count)
+}
+
 fn redaction_rules() -> &'static [Rule] {
     static RULES: std::sync::OnceLock<Vec<Rule>> = std::sync::OnceLock::new();
     RULES.get_or_init(|| {
         [
             (
-                r#"(?i)\b((?:[A-Za-z0-9]+[_.-])*(?:api[\s_-]?key|access[\s_-]?token|auth[\s_-]?token|client[\s_-]?secret|password|passwd|secret|private[\s_-]?key|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|token))(\s*[:=]\s*)["']?(?!\[REDACTED)[^\s"',;]{6,}"#,
+                r#"(?i)\b((?:[A-Za-z0-9]+[_.-])*(?:api[\s_-]?key|access[\s_-]?token|auth[\s_-]?token|client[\s_-]?secret|password|passwd|secret|private[\s_-]?key|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?(?:key|signature)|token))(\s*[:=]\s*)["']?(?!\[REDACTED)[^\s"',;]{6,}"#,
                 "${1}${2}[REDACTED]",
             ),
-            (r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}", "Bearer [REDACTED]"),
-            (r"\bAKIA[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]"),
+            (
+                r#"(?i)\b((?:proxy-)?authorization\s*[:=]\s*["']?(?:Bearer|Basic|Token|ApiKey|API-Key|OAuth|Digest|Negotiate|Hawk|Mutual|HOBA|MAC|HMAC|SCRAM-SHA-[0-9]+)\s+)(?!\s*\[REDACTED)[^\s"',;&}]+"#,
+                "${1}[REDACTED]",
+            ),
+            (
+                r#"(?i)\b((?:proxy-)?authorization\s*[:=]\s*["']?AWS4-HMAC-SHA256\s+)(?!\s*\[REDACTED)[^\r\n"',;]+"#,
+                "${1}[REDACTED]",
+            ),
+            (
+                r#"(?i)\b((?:proxy-)?authorization\s*[:=]\s*["']?)(?!\s*(?:\[REDACTED|(?:Bearer|Basic|Token|ApiKey|API-Key|OAuth|Digest|Negotiate|Hawk|Mutual|HOBA|MAC|HMAC|AWS4-HMAC-SHA256|SCRAM-SHA-[0-9]+)\b))[^\r\n"',;]+"#,
+                "${1}[REDACTED]",
+            ),
+            (
+                r"(?i)\bBearer\s+(?!\[REDACTED)[A-Za-z0-9._~+/=-]{8,}",
+                "Bearer [REDACTED]",
+            ),
+            (
+                r#"(?i)([?&;](?:x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|x-goog-credential|sig|signature|sharedaccesssignature|access[_-]?token|api[_-]?key|apikey)=)(?!\[REDACTED)[^&\s"'<>#;]{8,}"#,
+                "${1}[REDACTED]",
+            ),
+            (r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b", "[REDACTED_AWS_KEY]"),
             (r"(?i)\bgh[pousr]_[A-Za-z0-9]{20,}\b", "[REDACTED_TOKEN]"),
             (r"\bsk-[A-Za-z0-9_-]{16,}\b", "[REDACTED_KEY]"),
+            (r"\bgsk_[A-Za-z0-9]{20,}\b", "[REDACTED_KEY]"),
+            (r"\bxai-[A-Za-z0-9_-]{20,}\b", "[REDACTED_KEY]"),
+            (r"\bvck_[A-Za-z0-9_-]{20,}\b", "[REDACTED_KEY]"),
             (r"\bgithub_pat_[A-Za-z0-9_]{22,}", "[REDACTED_TOKEN]"),
             (r"\bglpat-[A-Za-z0-9_-]{20,}", "[REDACTED_TOKEN]"),
             (r"\bxox[abposr]-[A-Za-z0-9-]{10,}", "[REDACTED_TOKEN]"),
@@ -145,7 +235,6 @@ fn redaction_rules() -> &'static [Rule] {
             (r"\bhf_[A-Za-z0-9]{30,}", "[REDACTED_TOKEN]"),
             (r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}", "[REDACTED_KEY]"),
             (r"\bpypi-[A-Za-z0-9_-]{50,}", "[REDACTED_TOKEN]"),
-            (r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+):(?!\[REDACTED)[^\s@/]+@", "${1}:[REDACTED]@"),
             (r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", "[REDACTED_JWT]"),
             (
                 r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
@@ -229,4 +318,51 @@ pub fn is_iban(candidate: &str) -> bool {
         remainder = (remainder * if value > 9 { 100 } else { 10 } + value) % 97;
     }
     remainder == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redaction_matches_auth_schemes_url_passwords_and_signed_urls() {
+        let (auth, _) =
+            redaction("Authorization: Basic dXNlcjpwYXNz\nAuthorization: CustomScheme topsecret99");
+        assert_eq!(
+            auth,
+            "Authorization: Basic [REDACTED]\nAuthorization: [REDACTED]"
+        );
+        assert_eq!(redaction(&auth).1, 0);
+
+        let (url, count) = redaction("http://alice:p/ss@w0rd@proxy.corp:8080/v1");
+        assert_eq!(url, "http://alice:[REDACTED]@proxy.corp:8080/v1");
+        assert_eq!(count, 1);
+        assert_eq!(redaction(&url).1, 0);
+
+        let (benign, benign_count) = redaction("https://example.com/a:b/user@host");
+        assert_eq!(benign, "https://example.com/a:b/user@host");
+        assert_eq!(benign_count, 0);
+
+        let (signed, _) = redaction(
+            "https://blob.example/file?sig=abcdef0123456789&X-Amz-Security-Token=tok987654321",
+        );
+        assert_eq!(
+            signed,
+            "https://blob.example/file?sig=[REDACTED]&X-Amz-Security-Token=[REDACTED]"
+        );
+
+        assert_eq!(redaction("ASIAABCDEFGHIJKLMNOP").0, "[REDACTED_AWS_KEY]");
+        assert_eq!(
+            redaction("gsk_abcdefghijklmnopqrstuvwxyz").0,
+            "[REDACTED_KEY]"
+        );
+        assert_eq!(
+            redaction("xai-abcdefghijklmnopqrstuvwxyz").0,
+            "[REDACTED_KEY]"
+        );
+        assert_eq!(
+            redaction("vck_abcdefghijklmnopqrstuvwxyz").0,
+            "[REDACTED_KEY]"
+        );
+    }
 }

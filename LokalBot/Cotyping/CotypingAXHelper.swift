@@ -1153,7 +1153,6 @@ enum CotypingAXHelper {
     private static func focusedElementForAcceptance(processID: pid_t) -> AXUIElement? {
         guard processID > 0 else { return nil }
         let systemRoot = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemRoot, acceptanceMessageTimeoutSeconds)
         if let element = focusedElementForAcceptance(from: systemRoot) {
             return element
         }

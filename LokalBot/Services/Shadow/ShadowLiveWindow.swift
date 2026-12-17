@@ -29,7 +29,7 @@ struct ShadowLiveWindow: Sendable {
             try Task.checkCancellation()
             try ShadowDocument.checkSession()
             guard CGPreflightScreenCaptureAccess() else { throw ShadowControlError.missingScreen }
-            let result = await ScreenAccessibilityReader.metadataOnly.capture(processID: pid)
+            let result = await ScreenAccessibilityReader.privacyOnly.capture(processID: pid)
             guard !result.timedOut, let snapshot = result.snapshot,
                   let title = snapshot.windowTitle, !title.isEmpty,
                   let rect = snapshot.windowFrame, rect.width > 0, rect.height > 0 else {

@@ -5,6 +5,9 @@ const SAMPLES: usize = SAMPLE_RATE as usize / 50;
 const LOOK_BACK: usize = 10;
 const DECODE: usize = 8;
 const RELEASE: usize = 18;
+const NOISE_ESCAPE_FRAMES: usize = 38;
+const NOISE_ESCAPE_RATIO: f32 = 0.3162;
+const NOISE_STEADY_RATIO: f32 = 2.0;
 
 pub(super) enum Speech {
     Began,
@@ -20,8 +23,13 @@ pub(super) struct Endpoint {
     before: VecDeque<f32>,
     segment: Vec<f32>,
     floor: f32,
+    peak: f32,
+    steady: usize,
+    steady_lo: f32,
+    steady_hi: f32,
     active: usize,
     silence: usize,
+    candidate_sent: bool,
     overflow: bool,
 }
 
@@ -38,16 +46,48 @@ impl Endpoint {
                     0.
                 };
             }
-            if let Some(event) = self.advance(frame) {
-                events.push(event);
-            }
+            self.advance(frame, &mut events);
         }
         events
     }
 
-    fn advance(&mut self, frame: [f32; SAMPLES]) -> Option<Speech> {
+    fn reset_utterance(&mut self) {
+        self.segment = Vec::new();
+        self.silence = 0;
+        self.active = 0;
+        self.peak = 0.0;
+        self.steady = 0;
+        self.steady_lo = 0.0;
+        self.steady_hi = 0.0;
+        self.candidate_sent = false;
+        self.overflow = false;
+    }
+
+    fn track_steady(&mut self, rms: f32) {
+        if self.peak <= 0.0 || rms > self.peak * NOISE_ESCAPE_RATIO {
+            self.steady = 0;
+            return;
+        }
+        if self.steady > 0 {
+            let lo = self.steady_lo.min(rms);
+            let hi = self.steady_hi.max(rms);
+            if hi <= (lo * NOISE_STEADY_RATIO).max(lo + 0.002) {
+                self.steady_lo = lo;
+                self.steady_hi = hi;
+                self.steady += 1;
+                return;
+            }
+        }
+        self.steady_lo = rms;
+        self.steady_hi = rms;
+        self.steady = 1;
+    }
+
+    fn advance(&mut self, frame: [f32; SAMPLES], events: &mut Vec<Speech>) {
         let rms = (frame.iter().map(|v| v * v).sum::<f32>() / SAMPLES as f32).sqrt();
-        let talking = rms >= (self.floor * 3. + 0.003).clamp(0.006, 0.045);
+        let onset = (self.floor * 3. + 0.003).max(0.006);
+        let resume = (self.floor * 2. + 0.002).max(0.004);
+        let talking = rms >= onset;
         if self.segment.is_empty() && !self.overflow {
             self.before.extend(frame);
             if self.before.len() > SAMPLES * LOOK_BACK {
@@ -56,19 +96,26 @@ impl Endpoint {
             if !talking {
                 self.floor += (rms - self.floor) * 0.035;
                 self.active = 0;
-                return None;
+                self.peak = 0.0;
+                return;
             }
             self.active += 1;
+            self.peak = self.peak.max(rms);
             if self.active == 3 {
                 self.segment.extend(self.before.drain(..));
-                return Some(Speech::Began);
+                self.steady = 0;
+                self.candidate_sent = false;
+                events.push(Speech::Began);
             }
-            return None;
+            return;
         }
-        let resumed = talking && self.silence >= DECODE;
-        if talking {
+        let resumed = self.silence >= DECODE && rms >= resume;
+        let voiced = talking || resumed;
+        if voiced {
             self.active += 1;
             self.silence = 0;
+            self.peak = self.peak.max(rms);
+            self.track_steady(rms);
         } else {
             self.silence += 1;
         }
@@ -81,24 +128,48 @@ impl Endpoint {
             }
         }
         if resumed {
-            return Some(Speech::Resumed);
+            self.candidate_sent = false;
+            events.push(Speech::Resumed);
+            return;
+        }
+        if voiced && self.steady >= NOISE_ESCAPE_FRAMES {
+            self.floor = self.floor.max(self.steady_hi);
+            let drop_frames = self.steady.saturating_sub(5);
+            let keep = self.segment.len().saturating_sub(drop_frames * SAMPLES);
+            let usable = self.active >= 6 && !self.overflow && keep > 0;
+            let snapshot = if usable {
+                self.segment[..keep].to_vec()
+            } else {
+                Vec::new()
+            };
+            let already_sent = self.candidate_sent;
+            self.reset_utterance();
+            if !usable {
+                events.push(Speech::Rejected);
+                return;
+            }
+            if !already_sent {
+                events.push(Speech::Candidate(snapshot));
+            }
+            events.push(Speech::Utterance);
+            return;
         }
         if self.silence == DECODE && self.active >= 6 && !self.overflow {
+            self.candidate_sent = true;
             let end = self.segment.len().saturating_sub((DECODE - 5) * SAMPLES);
-            return Some(Speech::Candidate(self.segment[..end].to_vec()));
+            events.push(Speech::Candidate(self.segment[..end].to_vec()));
+            return;
         }
         if self.silence < RELEASE {
-            return None;
+            return;
         }
-        self.segment = Vec::new();
         let usable = self.active >= 6 && !self.overflow;
-        self.silence = 0;
-        self.active = 0;
-        self.overflow = false;
+        self.reset_utterance();
         if !usable {
-            return Some(Speech::Rejected);
+            events.push(Speech::Rejected);
+        } else {
+            events.push(Speech::Utterance);
         }
-        Some(Speech::Utterance)
     }
 }
 
@@ -166,6 +237,38 @@ mod tests {
         assert!(matches!(
             endpoint.feed(input(&[(0.04, 20), (0., 18)])).as_slice(),
             [Speech::Began, Speech::Candidate(_), Speech::Utterance]
+        ));
+    }
+
+    #[test]
+    fn steady_fan_after_speech_escapes_and_raises_noise_floor() {
+        let mut endpoint = Endpoint::default();
+        let events = endpoint.feed(input(&[(0.2, 20), (0.025, 45)]));
+        assert!(matches!(
+            events.as_slice(),
+            [Speech::Began, Speech::Candidate(_), Speech::Utterance]
+        ));
+        assert!(endpoint.feed(input(&[(0.025, 60)])).is_empty());
+        let next = endpoint.feed(input(&[(0.2, 15), (0.025, 20)]));
+        assert!(matches!(
+            next.as_slice(),
+            [Speech::Began, Speech::Candidate(_), Speech::Utterance]
+        ));
+    }
+
+    #[test]
+    fn soft_trailing_word_cancels_early_candidate() {
+        let mut endpoint = Endpoint::default();
+        let events = endpoint.feed(input(&[(0.08, 15), (0., 8), (0.005, 4), (0., 18)]));
+        assert!(matches!(
+            events.as_slice(),
+            [
+                Speech::Began,
+                Speech::Candidate(_),
+                Speech::Resumed,
+                Speech::Candidate(_),
+                Speech::Utterance
+            ]
         ));
     }
 }

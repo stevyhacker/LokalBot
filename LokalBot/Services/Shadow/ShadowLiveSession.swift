@@ -126,9 +126,18 @@ final class ShadowLiveSession {
                   app.processIdentifier != pid else { return }
             Task { @MainActor in self?.finish(ShadowControlError.cancelled) }
         }
+        let origin = NSEvent.mouseLocation
         listener = NSEvent.addGlobalMonitorForEvents(
             matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .mouseMoved]
-        ) { [weak self] _ in self?.finish(ShadowControlError.cancelled) }
+        ) { [weak self] event in
+            if event.type == .mouseMoved {
+                let current = NSEvent.mouseLocation
+                let dx = current.x - origin.x
+                let dy = current.y - origin.y
+                guard dx * dx + dy * dy > 24 * 24 else { return }
+            }
+            self?.finish(ShadowControlError.cancelled)
+        }
     }
 
     private func finish(_ error: Error) {
@@ -208,7 +217,10 @@ final class ShadowLiveSession {
                 try verify(pid: pid)
                 verified = now
             }
-            guard now < checked + .seconds(2), now < received + .seconds(2), overlay.isVisible else {
+            guard now < received + .seconds(2) else {
+                throw ShadowControlError.microphone
+            }
+            guard now < checked + .seconds(2), overlay.isVisible else {
                 throw ShadowControlError.unavailable
             }
             let audio = try microphone.takePending()

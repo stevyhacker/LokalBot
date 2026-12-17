@@ -71,6 +71,7 @@ final class ScreenAccessibilityReader: @unchecked Sendable {
     static let metadataOnly = ScreenAccessibilityReader {
         CaptureEnvironment.current.accessibility.read(processID: $0, includeText: false).snapshot
     }
+    static let privacyOnly = ScreenAccessibilityReader.privacyRecheck { nil }
     static let windowOnly = ScreenAccessibilityReader {
         CaptureEnvironment.current.accessibility.readWindow(processID: $0).snapshot
     }

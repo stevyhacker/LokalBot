@@ -612,12 +612,15 @@ pub fn is_loopback_url(url: &str) -> bool {
     let Some(host) = host_of(url) else {
         return false;
     };
-    if host == "localhost" || host.ends_with(".localhost") {
+    let name = host.strip_suffix('.').unwrap_or(&host);
+    if name == "localhost" || name.ends_with(".localhost") {
         return true;
     }
-    match host.parse::<IpAddr>() {
+    match name.parse::<IpAddr>() {
         Ok(IpAddr::V4(v4)) => v4.is_loopback(),
-        Ok(IpAddr::V6(v6)) => v6.is_loopback(),
+        Ok(IpAddr::V6(v6)) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
         Err(_) => false,
     }
 }
@@ -941,6 +944,29 @@ mod tests {
         assert!(ensure_private_dir(&paths.control_dir()).is_err());
         assert!(set_meetings_access(&paths, true).is_err());
         assert!(!elsewhere.join(MEETINGS_MARKER).exists());
+    }
+
+    #[test]
+    fn loopback_url_handles_trailing_dot_and_ipv4_mapped_ipv6() {
+        for url in [
+            "http://localhost:11434",
+            "http://localhost.:11434",
+            "http://api.localhost.:8080",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+            "http://[::ffff:127.0.0.1]:8080",
+            "http://[::ffff:7f00:1]:8080",
+            "http://[0:0:0:0:0:ffff:127.0.0.1]:8080",
+        ] {
+            assert!(is_loopback_url(url), "{url}");
+        }
+        for url in [
+            "http://0.0.0.0:11434",
+            "http://[::ffff:10.0.0.1]:8080",
+            "http://localhost.example.com:8080",
+        ] {
+            assert!(!is_loopback_url(url), "{url}");
+        }
     }
 
     #[test]

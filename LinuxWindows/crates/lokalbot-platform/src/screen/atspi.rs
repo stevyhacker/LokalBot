@@ -923,6 +923,17 @@ fn accessibility_bus_address(session: &Connection) -> Result<String, String> {
     if !owned {
         return Err("the accessibility bus is not running".into());
     }
+    let _ = session.call_method(
+        Some("org.a11y.Bus"),
+        "/org/a11y/bus",
+        Some("org.freedesktop.DBus.Properties"),
+        "Set",
+        &(
+            "org.a11y.Status",
+            "IsEnabled",
+            zbus::zvariant::Value::Bool(true),
+        ),
+    );
     call(
         session,
         "org.a11y.Bus",

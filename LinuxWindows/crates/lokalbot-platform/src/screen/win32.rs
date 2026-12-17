@@ -241,9 +241,10 @@ impl WindowCapture for GdiCapture {
         let Some(rect) = visible_rect(window) else {
             return Ok(None);
         };
+        let pid = window_pid(window).map(|raw| crate::activity::unwrap_hosted_pid(window, raw));
         Ok(Some(FocusedWindow {
             id: window.0 as usize as u64,
-            pid: window_pid(window),
+            pid,
             title: window_title(window),
             rect: Some(rect),
         }))

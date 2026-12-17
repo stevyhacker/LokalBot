@@ -44,11 +44,40 @@ export function takeAgentCapability(): string | undefined {
   return store[AGENT_CAPABILITY];
 }
 
+const DISALLOWED_CLI_CAPABILITY_SUBCOMMANDS = new Set([
+  "secret", "config", "setup", "restart", "install-skill", "models", "reprocess", "mcp", "open",
+]);
+
+function splitPlainWords(input: string): string[] | null {
+  const words: string[] = [];
+  let current: string | null = null;
+  let quote: string | null = null;
+  for (const ch of input) {
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else current = (current ?? "") + ch;
+    } else if (ch === "\"" || ch === "'") {
+      quote = ch;
+      current ??= "";
+    } else if (ch === " ") {
+      if (current !== null) words.push(current);
+      current = null;
+    } else {
+      current = (current ?? "") + ch;
+    }
+  }
+  if (quote !== null) return null;
+  if (current !== null) words.push(current);
+  return words;
+}
+
 export function isPlainLokalBotCLICommand(command: string): boolean {
   const stripped = command.replace(/(\s+2>&1)?(\s*\|\s*(head|tail)(\s+-n\s+[0-9]+|\s+-[0-9]+))?\s*$/, "");
   if (!/^[A-Za-z0-9 \-_. ,:="'/]+$/.test(stripped)) return false;
-  const trimmed = stripped.trim();
-  return trimmed === "lokalbot-cli" || trimmed.startsWith("lokalbot-cli ");
+  const words = splitPlainWords(stripped.trim());
+  if (!words || words.length === 0 || words[0] !== "lokalbot-cli") return false;
+  if (words.length >= 2 && DISALLOWED_CLI_CAPABILITY_SUBCOMMANDS.has(words[1])) return false;
+  return true;
 }
 
 export function isSensitiveWorkspacePath(filePath: string, workspaceRoot: string): boolean {

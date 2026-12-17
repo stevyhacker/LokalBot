@@ -2,8 +2,8 @@ mod x11;
 mod zoom;
 
 use super::{
-    ACCESSIBLE, AtspiReader, COORD_SCREEN, CallError, Connection, Node, TEXT, has_state, is_secure,
-    role, state,
+    ACCESSIBLE, APPLICATION, AtspiReader, COORD_SCREEN, CallError, Connection, Node, TEXT,
+    has_state, is_secure, role, state,
 };
 use crate::shadow::{Commit, Control, Effect, Issue, Outcome, Result, Selection};
 use crate::{FrontApp, privacy, screen::WindowRect};
@@ -58,6 +58,34 @@ impl App {
             Some("/usr/bin/gedit") => Ok(Self::Gedit),
             Some("/usr/bin/evince") => Ok(Self::Evince),
             _ => Err(Issue::Unsupported),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InsertLength {
+    Utf8Bytes,
+    Utf16Units,
+    Characters,
+}
+
+impl InsertLength {
+    fn from_toolkit(name: Option<&str>) -> Self {
+        let lower = name.unwrap_or("").to_ascii_lowercase();
+        if lower.contains("gtk") {
+            Self::Utf8Bytes
+        } else if lower.contains("qt") {
+            Self::Utf16Units
+        } else {
+            Self::Characters
+        }
+    }
+
+    fn count(self, text: &str) -> i32 {
+        match self {
+            Self::Utf8Bytes => text.len() as i32,
+            Self::Utf16Units => text.encode_utf16().count() as i32,
+            Self::Characters => text.chars().count() as i32,
         }
     }
 }
@@ -143,7 +171,13 @@ impl Field {
         Ok(Outcome::Selected)
     }
 
-    fn insert(self, bus: &Connection, text: &str, commit: Commit<'_>) -> Result<Outcome> {
+    fn insert(
+        self,
+        bus: &Connection,
+        text: &str,
+        length: InsertLength,
+        commit: Commit<'_>,
+    ) -> Result<Outcome> {
         if self.selection.is_some()
             || text.chars().count() + self.text.chars().count() > MAX_FIELD as usize
         {
@@ -164,7 +198,7 @@ impl Field {
             bus,
             EDIT,
             "InsertText",
-            &(self.caret, text, text.len() as i32),
+            &(self.caret, text, length.count(text)),
         );
         verify(|| Field::read(bus, &self.node, true).is_ok_and(|field| field.text == expected))?;
         Ok(Outcome::Inserted)
@@ -176,6 +210,7 @@ struct Toggle {
     node: Node,
     control: Control,
     checked: bool,
+    action: i32,
 }
 
 impl Toggle {
@@ -186,15 +221,28 @@ impl Toggle {
             || has_state(&states, INDETERMINATE)
             || has_state(&states, state::DEFUNCT)
             || node.name(bus)? != control.name()
-            || node.property::<i32>(bus, ACTION, "NActions")? != 1
-            || node.call::<_, String>(bus, ACTION, "GetName", &0i32)? != "press"
         {
             return Err(Issue::Unsupported);
         }
+        let n_actions = node.property::<i32>(bus, ACTION, "NActions")?;
+        if n_actions < 1 {
+            return Err(Issue::Unsupported);
+        }
+        let mut action = None;
+        for index in 0..n_actions.min(16) {
+            if let Ok(name) = node.call::<_, String>(bus, ACTION, "GetName", &index)
+                && matches!(name.as_str(), "press" | "click")
+            {
+                action = Some(index);
+                break;
+            }
+        }
+        let action = action.ok_or(Issue::Unsupported)?;
         Ok(Self {
             node: node.clone(),
             control,
             checked: has_state(&states, CHECKED),
+            action,
         })
     }
 }
@@ -367,6 +415,7 @@ pub(crate) struct Target {
     bus: Connection,
     window: Node,
     app: App,
+    insert_length: InsertLength,
     scene: Scene,
     zoom: Option<zoom::Endpoint>,
 }
@@ -412,6 +461,9 @@ impl Target {
         {
             return Err(Issue::Changed);
         }
+        let toolkit_name: Option<String> =
+            found.app.property(&bus, APPLICATION, "ToolkitName").ok();
+        let insert_length = InsertLength::from_toolkit(toolkit_name.as_deref());
         let window = found.window;
         if !found.active && !x11::has_input_focus(&x, xid) {
             return Err(Issue::Changed);
@@ -424,6 +476,7 @@ impl Target {
             bus,
             window,
             app,
+            insert_length,
             scene,
             zoom,
         })
@@ -471,11 +524,12 @@ impl Target {
                     .select(bus, selection, commit);
             }
             Effect::Insert(text) => {
-                return self
-                    .scene
-                    .field
-                    .ok_or(Issue::Unsupported)?
-                    .insert(bus, &text, commit);
+                return self.scene.field.ok_or(Issue::Unsupported)?.insert(
+                    bus,
+                    &text,
+                    self.insert_length,
+                    commit,
+                );
             }
             Effect::Show(control) => {
                 let node = match control {
@@ -503,7 +557,8 @@ impl Target {
             return Ok(Outcome::AlreadySet(control, toggle.checked));
         }
         commit.authorize()?;
-        let _: std::result::Result<bool, _> = toggle.node.call(bus, ACTION, "DoAction", &0i32);
+        let _: std::result::Result<bool, _> =
+            toggle.node.call(bus, ACTION, "DoAction", &toggle.action);
         verify(|| {
             Toggle::read(bus, &toggle.node, control).is_ok_and(|t| t.checked != toggle.checked)
         })?;

@@ -115,6 +115,10 @@ final class TranscriptTests: XCTestCase {
 
     func testNormalizedTextDropsPunctuationOnlySegments() {
         XCTAssertEqual(Transcript.normalizedText("<|0.00|>.<|2.00|>"), "")
+        XCTAssertEqual(Transcript.normalizedText("[BLANK_AUDIO]"), "")
+        XCTAssertEqual(Transcript.normalizedText("(coughing) ♪"), "")
+        XCTAssertEqual(Transcript.normalizedText("[gunshot]"), "")
+        XCTAssertEqual(Transcript.normalizedText("(coughing) Hello (briefly) world"), "Hello (briefly) world")
     }
 
     func testMarkdownRenderingNormalizesSegmentText() {

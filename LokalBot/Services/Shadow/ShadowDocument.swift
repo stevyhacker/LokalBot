@@ -3,18 +3,27 @@ import Carbon.HIToolbox
 import Foundation
 
 struct ShadowInputSnapshot: Equatable, Sendable {
+    private static let moveTolerance: CGFloat = 24
     private let events: [UInt32]
+    private let pointer: CGPoint
 
     init() {
         let types: [CGEventType] = [
             .keyDown, .leftMouseDown, .otherMouseDown, .rightMouseDown,
-            .mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel,
+            .leftMouseDragged, .rightMouseDragged, .scrollWheel,
         ]
         events = types.map { CGEventSource.counterForEventType(.combinedSessionState, eventType: $0) }
+        pointer = CGEvent(source: nil)?.location ?? .zero
     }
 
     func check() throws {
-        guard self == Self() else { throw ShadowControlError.cancelled }
+        let current = Self()
+        guard events == current.events else { throw ShadowControlError.cancelled }
+        let dx = current.pointer.x - pointer.x
+        let dy = current.pointer.y - pointer.y
+        guard dx * dx + dy * dy <= Self.moveTolerance * Self.moveTolerance else {
+            throw ShadowControlError.cancelled
+        }
     }
 }
 

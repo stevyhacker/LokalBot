@@ -420,6 +420,30 @@ final class ScreenContextPrivacyTests: XCTestCase {
         }
     }
 
+    func testRedactionCoversAuthSchemesComplexURLPasswordsAndSignedURLs() {
+        let auth = ScreenContextPrivacy.redact(
+            "Authorization: Basic dXNlcjpwYXNz\nAuthorization: CustomScheme topsecret99")
+        XCTAssertEqual(auth.text, "Authorization: Basic [REDACTED]\nAuthorization: [REDACTED]")
+        XCTAssertEqual(ScreenContextPrivacy.redact(auth.text).count, 0)
+
+        let url = ScreenContextPrivacy.redact("http://alice:p/ss@w0rd@proxy.corp:8080/v1")
+        XCTAssertEqual(url.text, "http://alice:[REDACTED]@proxy.corp:8080/v1")
+        XCTAssertEqual(url.count, 1)
+        XCTAssertEqual(ScreenContextPrivacy.redact(url.text).count, 0)
+
+        let benign = ScreenContextPrivacy.redact("https://example.com/a:b/user@host")
+        XCTAssertEqual(benign.text, "https://example.com/a:b/user@host")
+        XCTAssertEqual(benign.count, 0)
+
+        let signed = ScreenContextPrivacy.redact("https://s3.example/doc?X-Amz-Signature=0123456789abcdef&foo=1")
+        XCTAssertEqual(signed.text, "https://s3.example/doc?X-Amz-Signature=[REDACTED]&foo=1")
+        XCTAssertEqual(ScreenContextPrivacy.redact(signed.text).count, 0)
+
+        XCTAssertEqual(ScreenContextPrivacy.redact("gsk_abcdefghijklmnopqrstuvwxyz").text, "[REDACTED_KEY]")
+        XCTAssertEqual(ScreenContextPrivacy.redact("xai-abcdefghijklmnopqrstuvwxyz").text, "[REDACTED_KEY]")
+        XCTAssertEqual(ScreenContextPrivacy.redact("vck_abcdefghijklmnopqrstuvwxyz").text, "[REDACTED_KEY]")
+    }
+
     func testScreenAccessibilityReaderNeverResolvesLokalBotItself() async {
         let calls = LockedCounter()
         let reader = ScreenAccessibilityReader(deadlineMilliseconds: 50) { _ in

@@ -844,6 +844,7 @@ final class MicRecorder {
             guard let newConverter = AVAudioConverter(from: buffer.format, to: recordingFormat) else {
                 throw RecorderError.unsupportedInputFormat
             }
+            AudioChannelMapping.configureDiscreteInput(on: newConverter, from: buffer.format)
             converter = newConverter
             converterInputFormat = buffer.format
         }

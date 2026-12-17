@@ -480,13 +480,21 @@ struct Transcript: Codable {
             of: #"<\|[^>]*\|>"#,
             with: " ",
             options: .regularExpression)
-        let collapsedWhitespace = withoutControlTokens.replacingOccurrences(
+        let withoutNoiseTags = withoutControlTokens.replacingOccurrences(
+            of: #"(?i)\[(?:blank[_\s]?audio|silence|music|applause|laughter|inaudible|no[_\s]?speech|sound|noise)\]|\((?:cough(?:ing|s)?|music|laughter|applause|silence|sighs?|sniffling|throat\s+clearing|background\s+noise|blank[_\s]?audio|inaudible|cheering)\)|\*(?:laughs?|coughs?|sighs?|music)\*|[♪♫]+"#,
+            with: " ",
+            options: .regularExpression)
+        let collapsedWhitespace = withoutNoiseTags.replacingOccurrences(
             of: #"\s+"#,
             with: " ",
             options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let outsideTags = collapsedWhitespace.replacingOccurrences(
+            of: #"\[[^\]]*\]|\([^)]*\)|\*[^*]*\*"#,
+            with: " ",
+            options: .regularExpression)
 
-        guard collapsedWhitespace.rangeOfCharacter(from: .alphanumerics) != nil else {
+        guard outsideTags.rangeOfCharacter(from: .alphanumerics) != nil else {
             return ""
         }
         return collapsedWhitespace

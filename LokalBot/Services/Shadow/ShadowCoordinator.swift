@@ -745,14 +745,18 @@ final class ShadowCoordinator: ObservableObject {
         }
         switch health.recoveryState {
         case .healthy:
-            if health.isEngineRunning {
+            if health.isEngineRunning,
+               current.timeIntervalSince(health.lastAudioWriteAt ?? startedAt) < 6 {
                 captureStatus = DictationCoordinator.idleMicrophoneStatus(
                     lastAudioWriteAt: health.lastAudioWriteAt,
                     startedAt: startedAt,
                     now: current)
             } else {
                 captureStatus = "Reconnecting microphone"
-                recorder.recoverCapture(reason: "The microphone stopped.")
+                recorder.recoverCapture(
+                    reason: health.isEngineRunning
+                        ? "No audio arrived from the microphone."
+                        : "The microphone stopped.")
             }
         case .recovering(let attempt):
             captureStatus = attempt == 0

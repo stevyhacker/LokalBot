@@ -319,12 +319,14 @@ mod keys {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
         KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, SendInput, VIRTUAL_KEY, VK_C,
-        VK_CONTROL, VK_INSERT, VK_LWIN, VK_MENU, VK_RETURN, VK_RWIN, VK_SHIFT, VK_TAB, VK_V,
+        VK_CONTROL, VK_INSERT, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL,
+        VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_TAB, VK_V,
     };
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
     use super::{MODIFIER_WAIT, PasteCombo};
 
-    const CHUNK: usize = 20;
+    const TYPE_PACE: Duration = Duration::from_millis(15);
     const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
     fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
@@ -369,9 +371,34 @@ mod keys {
         }
     }
 
+    fn release_dangling(sent_inputs: &[INPUT]) {
+        let mut held_vk: Vec<VIRTUAL_KEY> = Vec::new();
+        for input in sent_inputs {
+            if input.r#type != INPUT_KEYBOARD {
+                continue;
+            }
+            let ki = unsafe { input.Anonymous.ki };
+            if ki.dwFlags.contains(KEYEVENTF_UNICODE) || ki.wVk.0 == 0 {
+                continue;
+            }
+            if ki.dwFlags.contains(KEYEVENTF_KEYUP) {
+                if let Some(pos) = held_vk.iter().rposition(|&vk| vk == ki.wVk) {
+                    held_vk.remove(pos);
+                }
+            } else {
+                held_vk.push(ki.wVk);
+            }
+        }
+        if !held_vk.is_empty() {
+            let ups: Vec<INPUT> = held_vk.into_iter().rev().map(|vk| key(vk, true)).collect();
+            let _ = unsafe { SendInput(&ups, size_of::<INPUT>() as i32) };
+        }
+    }
+
     fn send(inputs: &[INPUT]) -> anyhow::Result<()> {
         let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
         if sent as usize != inputs.len() {
+            release_dangling(&inputs[..(sent as usize).min(inputs.len())]);
             anyhow::bail!(
                 "Windows accepted {sent} of {} key events: {}",
                 inputs.len(),
@@ -385,7 +412,19 @@ mod keys {
         (unsafe { GetAsyncKeyState(i32::from(vk.0)) } as u16 & 0x8000) != 0
     }
 
-    const MODIFIERS: [VIRTUAL_KEY; 5] = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN];
+    const MODIFIERS: [VIRTUAL_KEY; 11] = [
+        VK_SHIFT,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_CONTROL,
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_MENU,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LWIN,
+        VK_RWIN,
+    ];
 
     fn release_modifiers() -> anyhow::Result<()> {
         let deadline = Instant::now() + MODIFIER_WAIT;
@@ -429,35 +468,37 @@ mod keys {
 
     pub(super) fn type_text(text: &str) -> anyhow::Result<bool> {
         release_modifiers()?;
-        let mut batch: Vec<INPUT> = Vec::new();
-        let mut units_in_batch = 0;
-        let flush = |batch: &mut Vec<INPUT>| -> anyhow::Result<()> {
-            if !batch.is_empty() {
-                send(batch)?;
-                batch.clear();
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Ok(())
-        };
+        let initial_fg = unsafe { GetForegroundWindow() };
+        let mut first = true;
         for c in text.chars() {
-            match c {
-                '\r' => continue,
-                '\n' => batch.extend([key(VK_RETURN, false), key(VK_RETURN, true)]),
-                '\t' => batch.extend([key(VK_TAB, false), key(VK_TAB, true)]),
-                c => {
-                    let mut buffer = [0u16; 2];
-                    for &unit in c.encode_utf16(&mut buffer).iter() {
-                        batch.extend([unicode(unit, false), unicode(unit, true)]);
-                    }
+            if c == '\r' {
+                continue;
+            }
+            if !initial_fg.0.is_null() && unsafe { GetForegroundWindow() } != initial_fg {
+                anyhow::bail!("The focused window changed while typing.");
+            }
+            if !first {
+                std::thread::sleep(TYPE_PACE);
+                if !initial_fg.0.is_null() && unsafe { GetForegroundWindow() } != initial_fg {
+                    anyhow::bail!("The focused window changed while typing.");
                 }
             }
-            units_in_batch += c.len_utf16();
-            if units_in_batch >= CHUNK {
-                flush(&mut batch)?;
-                units_in_batch = 0;
+            first = false;
+            match c {
+                '\n' => send(&[key(VK_RETURN, false), key(VK_RETURN, true)])?,
+                '\t' => send(&[key(VK_TAB, false), key(VK_TAB, true)])?,
+                c => {
+                    let mut buffer = [0u16; 2];
+                    let units = c.encode_utf16(&mut buffer);
+                    let mut events = Vec::with_capacity(units.len() * 2);
+                    for &unit in units.iter() {
+                        events.push(unicode(unit, false));
+                        events.push(unicode(unit, true));
+                    }
+                    send(&events)?;
+                }
             }
         }
-        flush(&mut batch)?;
         Ok(true)
     }
 

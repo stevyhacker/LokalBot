@@ -1,15 +1,119 @@
+use std::time::{Duration, Instant};
+
 use anyhow::{Context as _, bail};
 use x11rb::connection::Connection as _;
 use x11rb::errors::ReplyError;
+use x11rb::protocol::Event;
 use x11rb::protocol::composite::{ConnectionExt as _, Redirect};
+use x11rb::protocol::damage::{ConnectionExt as _, Damage, ReportLevel};
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ConnectionExt as _, ImageFormat, ImageOrder, MapState, Visualid, Window,
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, ImageFormat,
+    ImageOrder, MapState, Visualid, Window,
 };
 use x11rb::rust_connection::RustConnection;
 
 use super::{CapturedImage, FocusedWindow, WindowCapture, WindowRect};
 
 const MAX_PROPERTY_WORDS: u32 = 2048;
+const REPAINT_WAIT: Duration = Duration::from_millis(150);
+const REPAINT_POLL: Duration = Duration::from_millis(10);
+
+#[derive(Debug, Default)]
+struct PaintTracker {
+    frame: Option<Paint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Paint {
+    window: Window,
+    client: [i32; 4],
+    size: [i32; 2],
+    covered: Option<[i32; 4]>,
+    painted: bool,
+}
+
+fn rect_union(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
+    let x1 = a[0].min(b[0]);
+    let y1 = a[1].min(b[1]);
+    let x2 = (a[0] + a[2]).max(b[0] + b[2]);
+    let y2 = (a[1] + a[3]).max(b[1] + b[3]);
+    [x1, y1, x2 - x1, y2 - y1]
+}
+
+fn rect_contains(outer: [i32; 4], inner: [i32; 4]) -> bool {
+    outer[0] <= inner[0]
+        && outer[1] <= inner[1]
+        && outer[0] + outer[2] >= inner[0] + inner[2]
+        && outer[1] + outer[3] >= inner[1] + inner[3]
+}
+
+impl PaintTracker {
+    fn track(&mut self, window: Window, client: [i32; 4], size: [i32; 2]) {
+        self.frame = Some(Paint {
+            window,
+            client,
+            size,
+            covered: None,
+            painted: false,
+        });
+    }
+
+    fn update_client(&mut self, window: Window, client: [i32; 4]) {
+        if let Some(paint) = &mut self.frame
+            && paint.window == window
+            && paint.client != client
+        {
+            paint.client = client;
+            paint.covered = None;
+            paint.painted = false;
+        }
+    }
+
+    fn on_damage(&mut self, window: Window, area: [i32; 4]) {
+        if let Some(paint) = &mut self.frame
+            && paint.window == window
+        {
+            let covered = paint.covered.map_or(area, |prev| rect_union(prev, area));
+            paint.covered = Some(covered);
+            if rect_contains(covered, paint.client) {
+                paint.painted = true;
+            }
+        }
+    }
+
+    fn on_map_change(&mut self, window: Window) {
+        if let Some(paint) = &mut self.frame
+            && paint.window == window
+        {
+            paint.covered = None;
+            paint.painted = false;
+        }
+    }
+
+    fn on_configure(&mut self, window: Window, width: i32, height: i32) {
+        if let Some(paint) = &mut self.frame
+            && paint.window == window
+        {
+            if paint.size != [width, height] {
+                paint.covered = None;
+                paint.painted = false;
+            }
+            paint.size = [width, height];
+        }
+    }
+
+    fn forget(&mut self, window: Window) {
+        if self.frame.as_ref().is_some_and(|p| p.window == window) {
+            self.frame = None;
+        }
+    }
+
+    fn painted(&self, window: Window) -> bool {
+        self.frame
+            .as_ref()
+            .is_some_and(|p| p.window == window && p.painted)
+    }
+}
 
 struct Session {
     conn: RustConnection,
@@ -21,6 +125,8 @@ struct Session {
     utf8_string: Atom,
     gtk_frame_extents: Atom,
     redirected: Option<Window>,
+    damage: Option<Damage>,
+    paint: PaintTracker,
 }
 
 impl Session {
@@ -41,6 +147,8 @@ impl Session {
             net_wm_pid: intern(b"_NET_WM_PID")?,
             utf8_string: intern(b"UTF8_STRING")?,
             redirected: None,
+            damage: None,
+            paint: PaintTracker::default(),
             gtk_frame_extents: intern(b"_GTK_FRAME_EXTENTS")?,
             conn,
             screen,
@@ -161,20 +269,99 @@ impl Session {
             .map(|v| (v.red_mask, v.green_mask, v.blue_mask))
     }
 
+    fn pump_paint_events(&mut self) -> anyhow::Result<()> {
+        let _ = self.conn.get_input_focus()?.reply()?;
+        while let Some(event) = self.conn.poll_for_event()? {
+            match event {
+                Event::DamageNotify(d) => {
+                    self.paint.on_damage(
+                        d.drawable,
+                        [
+                            i32::from(d.area.x),
+                            i32::from(d.area.y),
+                            i32::from(d.area.width),
+                            i32::from(d.area.height),
+                        ],
+                    );
+                    let _ = self
+                        .conn
+                        .damage_subtract(d.damage, x11rb::NONE, x11rb::NONE);
+                }
+                Event::MapNotify(m) => self.paint.on_map_change(m.window),
+                Event::UnmapNotify(u) => self.paint.on_map_change(u.window),
+                Event::ConfigureNotify(c) => {
+                    self.paint
+                        .on_configure(c.window, i32::from(c.width), i32::from(c.height));
+                }
+                Event::DestroyNotify(d) => {
+                    self.paint.forget(d.window);
+                    if self.redirected == Some(d.window) {
+                        self.redirected = None;
+                        self.damage = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.conn.flush()?;
+        Ok(())
+    }
+
     fn isolated(&mut self, window: Window) -> anyhow::Result<CapturedImage> {
+        let (outer, content) = self
+            .rects(window)?
+            .context("the window is no longer on screen")?;
+        let client = [
+            content.x - outer.x,
+            content.y - outer.y,
+            content.width as i32,
+            content.height as i32,
+        ];
         match self.redirected {
             Some(id) if id != window => bail!("the active document changed"),
-            Some(_) => {}
+            Some(_) => {
+                self.paint.update_client(window, client);
+            }
             None => {
                 let version = self.conn.composite_query_version(0, 4)?.reply()?;
                 if version.major_version == 0 && version.minor_version < 2 {
                     bail!("capturing the selected window requires X Composite 0.2");
                 }
+                let damage_version = self.conn.damage_query_version(1, 1)?.reply()?;
+                if damage_version.major_version < 1 {
+                    bail!("capturing the selected window requires X Damage 1.0");
+                }
                 self.conn
                     .composite_redirect_window(window, Redirect::AUTOMATIC)?
                     .check()?;
+                self.conn
+                    .change_window_attributes(
+                        window,
+                        &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+                    )?
+                    .check()?;
+                let damage_id = self.conn.generate_id()?;
+                self.conn
+                    .damage_create(damage_id, window, ReportLevel::BOUNDING_BOX)?
+                    .check()?;
+                self.conn.clear_area(true, window, 0, 0, 0, 0)?.check()?;
+                self.conn.flush()?;
                 self.redirected = Some(window);
+                self.damage = Some(damage_id);
+                self.paint
+                    .track(window, client, [outer.width as i32, outer.height as i32]);
             }
+        }
+        self.pump_paint_events()?;
+        if !self.paint.painted(window) {
+            let deadline = Instant::now() + REPAINT_WAIT;
+            while !self.paint.painted(window) && Instant::now() < deadline {
+                std::thread::sleep(REPAINT_POLL);
+                self.pump_paint_events()?;
+            }
+        }
+        if !self.paint.painted(window) {
+            bail!("the window has not repainted since redirection");
         }
         let pixmap = self.conn.generate_id()?;
         self.conn
@@ -182,6 +369,10 @@ impl Session {
             .check()?;
         let result = self.capture(window, pixmap);
         self.conn.free_pixmap(pixmap)?.check()?;
+        self.pump_paint_events()?;
+        if !self.paint.painted(window) {
+            bail!("the window resized or remapped during capture");
+        }
         result
     }
 
@@ -436,5 +627,27 @@ mod tests {
         let data = [0, 1, 2, 3];
         let image = convert(&data, 1, 1, 32, 32, true, (0xff0000, 0xff00, 0xff)).unwrap();
         assert_eq!(image.rgba, [1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn paint_tracker_requires_full_damage_and_resets_on_resize_or_remap() {
+        let mut tracker = PaintTracker::default();
+        assert!(!tracker.painted(7));
+        tracker.on_damage(7, [0, 0, 400, 320]);
+        assert!(!tracker.painted(7));
+        tracker.track(7, [0, 20, 400, 300], [400, 320]);
+        assert!(!tracker.painted(7));
+        tracker.on_damage(7, [0, 20, 200, 300]);
+        assert!(!tracker.painted(7));
+        tracker.on_damage(7, [200, 20, 200, 300]);
+        assert!(tracker.painted(7));
+        tracker.on_configure(7, 400, 320);
+        assert!(tracker.painted(7));
+        tracker.on_configure(7, 500, 320);
+        assert!(!tracker.painted(7));
+        tracker.on_damage(7, [0, 0, 500, 320]);
+        assert!(tracker.painted(7));
+        tracker.on_map_change(7);
+        assert!(!tracker.painted(7));
     }
 }

@@ -42,6 +42,7 @@ final class AudioPreviewTee {
               let converter = AVAudioConverter(from: sourceFormat, to: teeFormat) else {
             return nil
         }
+        AudioChannelMapping.configureDiscreteInput(on: converter, from: sourceFormat)
         self.teeFormat = teeFormat
         self.converter = converter
         do { journal = try AudioRecoveryJournal(previewURL: url, format: teeFormat) } catch {

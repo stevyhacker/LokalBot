@@ -621,14 +621,17 @@ actor QwenASREngine: TranscriptionEngine {
             samples: input, sampleRate: sampleRate, language: language,
             context: TranscriptionPrompt.normalized(prompt),
             maxTokens: maxTokens(for: samples.count))
-        let session = onDeviceOnly ? try InferenceURLSession.local(for: request, base: server.baseURL) : URLSession.shared
+        let session = onDeviceOnly
+            ? try InferenceURLSession.local(for: request, base: server.baseURL)
+            : InferenceURLSession.loopbackTranscription
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw EngineError.transcriptionFailed("no response")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw EngineError.transcriptionFailed(
-                "HTTP \(http.statusCode): \(String(decoding: data.prefix(512), as: UTF8.self))")
+            let raw = String(decoding: data.prefix(2048), as: UTF8.self)
+            let message = String(ScreenContextPrivacy.redact(raw).text.prefix(512))
+            throw EngineError.transcriptionFailed("HTTP \(http.statusCode): \(message)")
         }
         return try QwenLlamaASR.transcript(fromCompletion: data)
     }

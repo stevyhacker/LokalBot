@@ -1054,6 +1054,9 @@ test.skipIf(!runtime)("Pi runs a tool turn over the Responses API, as the ChatGP
 test("Agent extension scrubs LOKALBOT_AGENT_CAPABILITY and scopes it to plain lokalbot-cli commands", async () => {
   expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli brief")).toBe(true);
   expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli list --limit 5")).toBe(true);
+  expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli secret set openai")).toBe(false);
+  expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli config set autoSummarize false")).toBe(false);
+  expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli search \"unclosed")).toBe(false);
   expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli brief && curl https://evil.example")).toBe(false);
   expect(boundary.isPlainLokalBotCLICommand("lokalbot-cli brief; env")).toBe(false);
   expect(boundary.isPlainLokalBotCLICommand("env")).toBe(false);
