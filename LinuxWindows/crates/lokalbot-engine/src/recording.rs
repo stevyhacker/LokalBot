@@ -230,6 +230,11 @@ impl Recording {
         }
         let root = self.shared.library.paths().root();
         if !start_authorized(&self.shared, request.call_id, request.source) {
+            if request.source == StartSource::User {
+                self.refuse(lokalbot_i18n::tr(
+                    "The detected call changed. Press Record again to start recording.",
+                ));
+            }
             return;
         }
         if let Some(advisory) = recording_advisory((self.free_bytes)(root)) {
@@ -951,6 +956,17 @@ mod tests {
             *harness.shared.detected_call.lock() = Some(published_call(id, false));
             assert_eq!(start(true).call_id, None);
         }
+    }
+
+    #[test]
+    fn stale_user_start_reports_why_recording_did_not_start() {
+        let harness = Harness::new(Settings::default());
+        harness.recording.start(RecordingStart {
+            call_id: Some(Uuid::new_v4()),
+            ..manual_start()
+        });
+        assert_eq!(harness.refusals().len(), 1);
+        assert!(harness.library().list_meetings().unwrap().is_empty());
     }
 
     #[test]

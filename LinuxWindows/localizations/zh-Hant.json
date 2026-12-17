@@ -904,6 +904,7 @@
   "The cleanup scope changed. Review the updated counts before applying it.": "清理範圍已變更。套用之前請先確認更新後的數量。",
   "The configured Think model processes selected context on this PC.": "配置的 Think 模型處理此 PC 上選定的上下文。",
   "The correction could not be saved. {err}": "無法儲存更正。 {err}",
+  "The detected call changed. Press Record again to start recording.": "偵測到的通話已變更。請再次按「錄音」開始錄音。",
   "The dictation shortcut could not register {shortcut}. Another app may already use it.": "無法將 {shortcut} 註冊為聽寫快速鍵。其他 App 可能已在使用。",
   "The dictation shortcut is off. Try it here, or turn on the shortcut above.": "聽寫捷徑已關閉。在這裡嘗試一下，或打開上面的快捷方式。",
   "The download failed its integrity check and was discarded.": "下載內容未通過完整性檢查，已被捨棄。",

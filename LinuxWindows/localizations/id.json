@@ -904,6 +904,7 @@
   "The cleanup scope changed. Review the updated counts before applying it.": "Cakupan pembersihan berubah. Tinjau jumlah yang diperbarui sebelum menerapkannya.",
   "The configured Think model processes selected context on this PC.": "Model Think yang dikonfigurasi memproses konteks yang dipilih pada PC ini.",
   "The correction could not be saved. {err}": "Koreksi tidak dapat disimpan. {err}",
+  "The detected call changed. Press Record again to start recording.": "Panggilan yang terdeteksi berubah. Tekan Rekam lagi untuk mulai merekam.",
   "The dictation shortcut could not register {shortcut}. Another app may already use it.": "{shortcut} tidak dapat didaftarkan sebagai pintasan dikte. Aplikasi lain mungkin sudah menggunakannya.",
   "The dictation shortcut is off. Try it here, or turn on the shortcut above.": "Pintasan dikte tidak aktif. Coba di sini, atau aktifkan pintasan di atas.",
   "The download failed its integrity check and was discarded.": "Unduhan gagal dalam pemeriksaan integritas dan telah dibuang.",

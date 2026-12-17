@@ -904,6 +904,7 @@
   "The cleanup scope changed. Review the updated counts before applying it.": "साफसफाईची व्याप्ती बदलली आहे. लागू करण्यापूर्वी अपडेट केलेल्या संख्या तपासा.",
   "The configured Think model processes selected context on this PC.": "कॉन्फिगर केलेले Think मॉडेल या PC वर निवडलेल्या संदर्भावर प्रक्रिया करते.",
   "The correction could not be saved. {err}": "सुधारणा जतन करणे शक्य झाले नाही. {err}",
+  "The detected call changed. Press Record again to start recording.": "आढळलेला कॉल बदलला आहे. रेकॉर्डिंग सुरू करण्यासाठी पुन्हा रेकॉर्ड दाबा.",
   "The dictation shortcut could not register {shortcut}. Another app may already use it.": "{shortcut} श्रुतलेखन शॉर्टकट म्हणून नोंदवता आला नाही. दुसरे अॅप तो आधीच वापरत असेल.",
   "The dictation shortcut is off. Try it here, or turn on the shortcut above.": "श्रुतलेखन शॉर्टकट बंद आहे. येथे वापरून पहा किंवा वरील शॉर्टकट चालू करा.",
   "The download failed its integrity check and was discarded.": "डाउनलोड अखंडता तपासणीत अयशस्वी झाले आणि ते काढून टाकले.",

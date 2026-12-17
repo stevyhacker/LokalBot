@@ -904,6 +904,7 @@
   "The cleanup scope changed. Review the updated counts before applying it.": "정리 범위가 변경되었습니다. 적용하기 전에 업데이트된 개수를 검토하세요.",
   "The configured Think model processes selected context on this PC.": "구성된 Think 모델은 이 PC에서 선택된 컨텍스트를 처리합니다.",
   "The correction could not be saved. {err}": "수정 사항을 저장할 수 없습니다. {err}",
+  "The detected call changed. Press Record again to start recording.": "감지된 통화가 변경되었습니다. 녹음을 시작하려면 녹음 버튼을 다시 누르세요.",
   "The dictation shortcut could not register {shortcut}. Another app may already use it.": "{shortcut}을(를) 받아쓰기 단축키로 등록하지 못했습니다. 다른 앱에서 이미 사용 중일 수 있습니다.",
   "The dictation shortcut is off. Try it here, or turn on the shortcut above.": "받아쓰기 단축키가 꺼져 있습니다. 여기에서 시도해 보거나 위의 단축키를 켜세요.",
   "The download failed its integrity check and was discarded.": "다운로드가 무결성 검사를 통과하지 못해 삭제되었습니다.",

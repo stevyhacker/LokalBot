@@ -904,6 +904,7 @@
   "The cleanup scope changed. Review the updated counts before applying it.": "Объём очистки изменился. Проверьте обновлённые числа, прежде чем применять.",
   "The configured Think model processes selected context on this PC.": "Настроенная модель Think обрабатывает выбранный контекст на этом ПК.",
   "The correction could not be saved. {err}": "Не удалось сохранить исправление. {err}",
+  "The detected call changed. Press Record again to start recording.": "Обнаруженный звонок изменился. Нажмите «Записать» ещё раз, чтобы начать запись.",
   "The dictation shortcut could not register {shortcut}. Another app may already use it.": "Не удалось зарегистрировать {shortcut} как сочетание клавиш для диктовки. Возможно, его уже использует другое приложение.",
   "The dictation shortcut is off. Try it here, or turn on the shortcut above.": "Ярлык диктовки отключен. Попробуйте здесь или включите ярлык выше.",
   "The download failed its integrity check and was discarded.": "Загрузка не прошла проверку целостности и удалена.",

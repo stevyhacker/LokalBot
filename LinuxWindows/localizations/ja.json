@@ -904,6 +904,7 @@
   "The cleanup scope changed. Review the updated counts before applying it.": "クリーンアップの対象が変更されました。適用する前に、更新された件数を確認してください。",
   "The configured Think model processes selected context on this PC.": "構成された Think モデルは、この PC 上で選択されたコンテキストを処理します。",
   "The correction could not be saved. {err}": "修正内容を保存できませんでした。 {err}",
+  "The detected call changed. Press Record again to start recording.": "検出された通話が変わりました。録音を開始するには、もう一度「録音」を押してください。",
   "The dictation shortcut could not register {shortcut}. Another app may already use it.": "{shortcut} を音声入力のショートカットとして登録できませんでした。別のアプリがすでに使用している可能性があります。",
   "The dictation shortcut is off. Try it here, or turn on the shortcut above.": "ディクテーションのショートカットがオフになっています。ここで試すか、上のショートカットをオンにしてください。",
   "The download failed its integrity check and was discarded.": "ダウンロードは整合性チェックに失敗したため破棄されました。",
