@@ -409,6 +409,8 @@ actually uploads to.
 
 ### 7. Publish the GitHub Release
 
+Before pushing a stable tag with `SIGNPATH_ENABLED=true`, arrange for `@stevyhacker` to approve [both Windows signing requests](Docs/releasing/windows-signing.md#approve-each-production-request) in sequence. Each must complete within 30 minutes.
+
 Upload the DMG under its versioned name and the appcast as release assets so the
 feed at `releases/latest/download/appcast.xml` resolves:
 

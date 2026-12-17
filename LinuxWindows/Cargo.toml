@@ -8,7 +8,7 @@ version = "0.16.1"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
-rust-version = "1.99"
+rust-version = "1.100"
 repository = "https://github.com/stevyhacker/lokalbot"
 
 [workspace.dependencies]
@@ -44,7 +44,7 @@ log = "0.4"
 env_logger = "0.11"
 parking_lot = "0.12"
 crossbeam-channel = "0.5"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 clap = { version = "4", features = ["derive"] }
 ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 sha2 = "0.10"
@@ -53,13 +53,13 @@ regex = "1"
 memchr = "2"
 unicode-normalization = "0.1"
 tempfile = "3"
-llguidance = { version = "1.9.1", default-features = false, features = ["lark", "referencing", "ahash"] }
-toktrie = "1.9.1"
+llguidance = { version = "1.10.1", default-features = false, features = ["lark", "referencing", "ahash"] }
+toktrie = "1.10.1"
 
 # Companion sync (lokalbot-sync): Noise sessions and the UniFFI bindings the
 # Mac, iOS and Android apps call. Snow uses only the X25519, ChaChaPoly and
 # BLAKE2s primitives the protocol names.
-snow = { version = "0.10", default-features = false, features = ["use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
+snow = { version = "0.10.3", default-features = false, features = ["use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
 uniffi = { version = "0.32.2", default-features = false }
 if-addrs = "0.15"
 getrandom = "0.3"
