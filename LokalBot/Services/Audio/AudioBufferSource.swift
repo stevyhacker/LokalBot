@@ -12,17 +12,6 @@ protocol MicrophoneInput: AnyObject {
     func stop()
 }
 
-enum AudioChannelMapping {
-    static func configureDiscreteInput(on converter: AVAudioConverter, from format: AVAudioFormat) {
-        guard format.channelCount > 1,
-              let tag = format.channelLayout?.layoutTag,
-              tag == (kAudioChannelLayoutTag_DiscreteInOrder | format.channelCount) else { return }
-        let outChannels = Int(max(1, converter.outputFormat.channelCount))
-        let inMax = Int(format.channelCount) - 1
-        converter.channelMap = (0..<outChannels).map { NSNumber(value: min($0, inMax)) }
-    }
-}
-
 final class EngineMicrophoneInput: MicrophoneInput {
     let engine = AVAudioEngine()
 
