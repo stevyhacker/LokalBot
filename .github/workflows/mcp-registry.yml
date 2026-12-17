@@ -52,10 +52,10 @@ permissions:
 env:
   SERVER_JSON: Distribution/mcp-registry/server.json
   # The registry's publisher (its README's mcp-publisher), built from the Go
-  # module proxy, which checks the module against sum.golang.org. v1.8.6 was
-  # published on 2026-10-27, more than seven days before it was pinned here.
+  # module proxy, which checks the module against sum.golang.org. v1.8.23 was
+  # published on 2026-12-06, more than seven days before it was pinned here.
   PUBLISHER_MODULE: github.com/modelcontextprotocol/registry/cmd/publisher
-  PUBLISHER_VERSION: v1.8.6
+  PUBLISHER_VERSION: v1.8.23
 
 jobs:
   check:

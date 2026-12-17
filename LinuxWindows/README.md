@@ -369,7 +369,7 @@ use the full path above. Try it in a terminal with `lokalbot-cli brief`. Without
 
 ## Build from source
 
-Requires Rust 1.99.1 (pinned in `rust-toolchain.toml`).
+Requires Rust 1.100.1 (pinned in `rust-toolchain.toml`).
 
 ```bash
 # Ubuntu/Debian build dependencies

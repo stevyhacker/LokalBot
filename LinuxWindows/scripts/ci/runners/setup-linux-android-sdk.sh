@@ -9,7 +9,7 @@ PACKAGES=(
   platform-tools
   emulator
   "build-tools;37.0.0"
-  "platforms;android-37.0"
+  "platforms;android-37.1"
   "ndk;27.3.13750724"
   "system-images;android-36;google_apis;x86_64"
 )

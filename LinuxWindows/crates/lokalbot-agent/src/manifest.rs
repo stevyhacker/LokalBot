@@ -25,43 +25,43 @@ pub struct RuntimeManifest {
     pub approximate_installed_bytes: u64,
 }
 
-pub const BUN_VERSION: &str = "1.4.4";
-pub const PI_VERSION: &str = "1.5.2";
+pub const BUN_VERSION: &str = "1.4.5";
+pub const PI_VERSION: &str = "1.10.0";
 
 pub const PACKAGE_JSON_SHA256: &str =
-    "493e0f739297dd7e1906cfdc394aeb3e89ec4aa3a1910fe48a4e615952490665";
+    "f621c7273b3dc4ee9f6dce66407923bae591095d94c5b60614a60ad370cb018a";
 pub const LOCKFILE_SHA256: &str =
-    "82710b2df114f1a091d5f04b8f7a2d6e711d79ca8c4085e7c89cc9e8776ce230";
+    "b6da28fce33c662d61ba499de23098eaa15e16a1390965297da98063a041adb4";
 pub const PI_CLI_SHA256: &str = "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774";
 
 #[cfg(windows)]
 mod platform {
     pub const ASSET: &str = "bun-windows-x64";
     pub const ARCHIVE_SHA256: &str =
-        "cd2c0fccc78f3ede1f50ca827a15f063eda13d4d150a3d0674f4f6e323d864a5";
-    pub const ARCHIVE_SIZE: u64 = 54_731_706;
+        "815ab45ec7f549abf87e6869584b506eab088e24225683957b7e150b47d6de30";
+    pub const ARCHIVE_SIZE: u64 = 54_437_990;
     pub const BINARY: &str = "bun-windows-x64/bun.exe";
     pub const BINARY_SHA256: &str =
-        "cb1d8e6564e655e49d30cead359750a1cbbd12f42651caa4b62244d7bd93c244";
+        "e06ad0864463c68892ae71a2a64af7eae1585cac5dd9b80bc042f45605587cb1";
     pub const PI_TREE_SHA256: &str =
-        "a4630c4e76e6adeaa9eb8fbce0df7f4b46ea7a87701e447199c793613723221f";
+        "4f14cfe9bb45e4f455f4ffa903c4968a63b40d9b8e335512802ae65fd893c290";
     pub const DOWNLOAD_BYTES: u64 = 80_000_000;
-    pub const INSTALLED_BYTES: u64 = 231_000_000;
+    pub const INSTALLED_BYTES: u64 = 242_000_000;
 }
 
 #[cfg(not(windows))]
 mod platform {
     pub const ASSET: &str = "bun-linux-x64";
     pub const ARCHIVE_SHA256: &str =
-        "bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c";
-    pub const ARCHIVE_SIZE: u64 = 51_794_595;
+        "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb";
+    pub const ARCHIVE_SIZE: u64 = 51_336_055;
     pub const BINARY: &str = "bun-linux-x64/bun";
     pub const BINARY_SHA256: &str =
-        "10702245766b225e70bbf6235fd6b47214fd94b4760d00ffaed8ab0df57ac235";
+        "f05d28a3862f4b84395c7fa32480b835dd47482e80b7e7a49a115227f0c06083";
     pub const PI_TREE_SHA256: &str =
-        "1b3ef0bd494367a8465762f22a6dd90bd5e02196cac51acf1ce279a421e690c5";
+        "176f95cfd165a52d609ec5f9fb3c24d9c0f17c91ff5d1a06d7f3c567ef839859";
     pub const DOWNLOAD_BYTES: u64 = 77_000_000;
-    pub const INSTALLED_BYTES: u64 = 223_000_000;
+    pub const INSTALLED_BYTES: u64 = 234_000_000;
 }
 
 impl RuntimeManifest {
@@ -109,9 +109,9 @@ mod tests {
     #[test]
     fn manifest_pins_expected_versions() {
         let manifest = RuntimeManifest::current();
-        assert_eq!(BUN_VERSION, "1.4.4");
-        assert_eq!(PI_VERSION, "1.5.2");
-        assert!(manifest.bun.url.contains("bun-v1.4.4/bun-"));
+        assert_eq!(BUN_VERSION, "1.4.5");
+        assert_eq!(PI_VERSION, "1.10.0");
+        assert!(manifest.bun.url.contains("bun-v1.4.5/bun-"));
         assert!(manifest.bun.url.ends_with("-x64.zip"));
         for digest in [
             Some(manifest.bun.sha256.clone()),
