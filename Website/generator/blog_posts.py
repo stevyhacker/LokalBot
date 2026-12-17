@@ -711,30 +711,58 @@ o.bind(<span class="c-str">"SUPER + ALT + A"</span>, <span class="c-str">"Ask Lo
     {
         "slug": "raycast-extension",
         "published": "2026-10-02",
-        "title": "Search Your Meetings from Raycast",
-        "description": "The LokalBot Raycast extension searches local meeting titles, summaries, and transcripts from Raycast without opening the app or using the network.",
+        "updated": "2026-12-16",
+        "title": "Raycast Meeting Search, AI Answers and Draft Replies",
+        "description": "Search local meeting transcripts, ask questions, draft replies and browse recent meetings with LokalBot for Raycast. No Raycast AI or cloud inference required.",
         "eyebrow": "Integration",
         "h1": "Search your meetings from Raycast",
-        "lead": "Finding out what was said in a meeting shouldn't mean opening another app. The LokalBot extension, now in the Raycast Store, searches your meetings from Raycast.",
-        "read_time": "2 min read",
+        "lead": "Find a decision, ask what your team agreed to, or draft a reply without switching away from your work. The LokalBot extension for Raycast brings four commands to your private meeting library, including two that use LokalBot's on-device model.",
+        "read_time": "4 min read",
         "body": """
         <figure class="blog-figure">
           <img src="/assets/blog/raycast-quick-recall.webp" width="1600" height="1000" alt="Raycast's Quick Recall command listing meetings that mention onboarding, each match labeled title, summary, or transcript." loading="lazy" decoding="async" />
           <figcaption>Quick Recall in Raycast, with fictional demo data.</figcaption>
         </figure>
 
-        <h2>Two commands</h2>
+        <h2>Four commands, one meeting library</h2>
+        <p>Quick Recall and Recent Meetings are joined by Ask LokalBot and Draft Reply in the <a href="https://github.com/raycast/extensions/pull/34006" target="_blank" rel="noopener">December 15 extension update</a>. Use search when you want the original wording, Ask when you need a direct answer, and Draft Reply when you need to respond to someone. The examples below are fictional.</p>
+
+        <h3>Quick Recall — find the original wording</h3>
+        <p>Open Raycast, run <strong>Quick Recall</strong>, and enter a keyword such as <code>onboarding</code> or <code>pricing</code>. The command searches meeting titles, summaries and transcripts, returning up to 25 matches with snippets labeled by match type.</p>
+        <p>Use <strong>Reveal in Finder</strong> to open the meeting's local folder, or <strong>Copy Snippet</strong> to take the relevant excerpt into a ticket, document or message. This is keyword search, not a generated answer.</p>
+
+        <h3>Ask LokalBot — get an answer with meeting sources</h3>
+        <p>Run <strong>Ask LokalBot</strong> with a question such as “What did we decide about the onboarding rollout?” or “Who agreed to follow up with the customer?” LokalBot's local model uses matching meetings to answer the question. The result lists the meeting titles and dates it used, with actions to reveal their files in Finder.</p>
+        <p>Review those sources, then use <strong>Copy Answer</strong> or <strong>Paste Answer</strong>. If the library has no relevant evidence, the command can return a not-found result instead of an answer. Check important names, dates and commitments against the original meeting.</p>
+
+        <h3>Draft Reply — respond using what was discussed</h3>
+        <p>Imagine a colleague sends “Are we still on track for the onboarding rollout?” Select that message in Slack, Mail or another app, or copy it to your clipboard, then run <strong>Draft Reply</strong>. You can add an optional instruction such as <code>keep it short</code>.</p>
+        <p>The command first reads the selected text and falls back to the clipboard if it cannot obtain a selection. LokalBot uses relevant meeting evidence to draft a response. If no meeting matches, it returns no draft. Review the suggested reply and its meeting sources, then choose <strong>Paste Draft</strong> to insert it in the app you came from, or <strong>Copy Draft</strong> to copy it. It does not send the message for you.</p>
+        <p>For example, if a meeting confirms a phased rollout on Monday, a draft might say “Yes, we agreed to start the phased rollout on Monday.” If the meeting does not establish a date, do not treat a generated date as a commitment. Make sure the selection or clipboard contains the intended message before running the command.</p>
+
+        <h3>Recent Meetings — revisit the last conversation</h3>
+        <p>Run <strong>Recent Meetings</strong> without a search term to browse up to 20 of your latest captured meetings, with dates, capture sources, transcript and summary availability, and durations. For example, find yesterday's product sync and use <strong>Reveal in Finder</strong> to open its local files.</p>
+
+        <h2>Install and enable meeting access</h2>
+        <ol>
+          <li>Use an Apple silicon Mac running macOS 15 or later. <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">Install or update LokalBot</a>. Quick Recall and Recent Meetings require version 0.6.2 or later; Ask LokalBot and Draft Reply require a release newer than 0.10.10 and the LokalBot app running. The extension update was tested with LokalBot 0.14.0.</li>
+          <li>In LokalBot, open <strong>Settings → External Agents</strong>, turn on <strong>Allow external agents to read your LokalBot data</strong>, and tick <strong>Meetings</strong>. Older releases put this under Settings → Privacy → External agents and may call the switch “Allow external agents to read your meeting library”.</li>
+          <li>Install <a href="https://www.raycast.com/stevan_bogosavljevic/lokalbot" target="_blank" rel="noopener">LokalBot from the Raycast Store</a>, or search for LokalBot using Raycast's Store command. Search for any of the four command names in Raycast. If you only see the two original commands, check for the extension update.</li>
+          <li>Capture a meeting with LokalBot if your library is empty. Keep LokalBot running when using Ask LokalBot or Draft Reply. The first answer or draft after launch can take up to a minute while the local model loads.</li>
+        </ol>
+
+        <h2>Private by design</h2>
+        <p>All four commands use LokalBot's read-only <code>lokalbot-cli</code> helper to access the local meeting library. Ask LokalBot and Draft Reply use LokalBot's on-device model; the extension does not call Raycast AI or a remote inference service. Meeting content is not uploaded by the extension. No Raycast AI subscription or API key is needed for these commands.</p>
+        <p>Meeting access is opt-in. Turn off Meetings or the external-agent access switch in LokalBot to revoke it. Draft Reply reads selected or copied text when invoked. If Raycast cannot read a selection, copy the intended message before running the command. If Raycast cannot paste into your app, use Copy Draft and paste manually.</p>
+        <p>Once you copy or paste a snippet, answer or draft into another app, that app's privacy rules apply. Review what you share, especially when it contains confidential meeting information.</p>
+
+        <h2>Troubleshooting</h2>
         <ul>
-          <li><strong>Quick Recall.</strong> Type a word and see every meeting where it came up, from titles, summaries, or the transcript itself. Enter reveals the meeting's files in Finder and ⌘Enter copies the matching snippet.</li>
-          <li><strong>Recent Meetings.</strong> Lists your last 20 meetings.</li>
+          <li><strong>CLI not found:</strong> the extension looks for <code>lokalbot-cli</code> on PATH, then for <code>/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli</code>. If you installed LokalBot elsewhere, set <strong>CLI Path</strong> in the extension preferences to the actual helper path.</li>
+          <li><strong>Access disabled:</strong> check the external-agent switch and Meetings permission in LokalBot.</li>
+          <li><strong>Ask or Draft Reply fails:</strong> update LokalBot if the CLI is outdated, open the app if it is not running, or use Try Again if the local model is still loading.</li>
         </ul>
-
-        <h2>Local, like the app</h2>
-        <p>The extension makes no network requests. It reads your local LokalBot library, and only after you allow external agents to read your meeting library in LokalBot's privacy settings.</p>
-        <p>It needs the LokalBot app installed, which on Mac means Apple Silicon and macOS 15 or later.</p>
-
-        <h2>Install</h2>
-        <p>Get <a href="https://www.raycast.com/stevan_bogosavljevic/lokalbot" target="_blank" rel="noopener">LokalBot in the Raycast Store</a>. It's the first LokalBot extension for Raycast, so <a href="https://github.com/stevyhacker/lokalbot/issues/new/choose" target="_blank" rel="noopener">tell us</a> what's missing or annoying.</p>
+        <p><a href="https://www.raycast.com/stevan_bogosavljevic/lokalbot" target="_blank" rel="noopener">Install LokalBot for Raycast</a> to try the four commands. The extension is <a href="https://github.com/raycast/extensions/tree/main/extensions/lokalbot" target="_blank" rel="noopener">open source</a>; <a href="https://github.com/stevyhacker/lokalbot/issues/new/choose" target="_blank" rel="noopener">tell us</a> what would make it more useful in your workday.</p>
         """,
     },
     {
