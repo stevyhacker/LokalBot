@@ -172,6 +172,8 @@ release has none yet, use a CI run's artifacts (`lokalbot-linux-x86_64`, `lokalb
   `lokalbot` and `lokalbot-cli` into `~/.local/bin` and adds LokalBot to your applications menu.
   Runtime needs: a Vulkan or OpenGL driver (Mesa is fine), PulseAudio or PipeWire for system audio, and
   for the built-in models the GCC OpenMP runtime (`libgomp1` on Debian and Ubuntu, `libgomp` on Fedora and Arch).
+  Meeting detection needs `pactl` (`pulseaudio-utils` on Debian and Ubuntu). It ignores playback monitors,
+  so sharing system audio alone won't start a meeting or keep one active after the app releases the mic.
   Reading screen text in other scripts needs Tesseract (`tesseract-ocr` on Debian and Ubuntu, `tesseract` on
   Fedora and Arch), which the `.deb` and `.rpm` recommend; without it, screen text reads Latin letters with ocrs.
   The same release has packages that install into `/usr/bin` with their dependencies:
