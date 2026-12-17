@@ -19,7 +19,13 @@ actor ServerContextWindowCatalog {
     private var attempted: [String: Date] = [:]
 
     init(fetch: Fetch? = nil, defaults: UserDefaults? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.fetch = fetch ?? { try await ServerContextWindowCatalog.session.data(for: $0) }
+        self.fetch = fetch ?? {
+            let transport = InferenceURLSession.select(
+                for: $0.url,
+                direct: InferenceURLSession.loopbackHealth,
+                proxied: ServerContextWindowCatalog.session)
+            return try await transport.data(for: $0)
+        }
         self.defaults = defaults ?? Self.appDefaults
         self.now = now
     }

@@ -945,6 +945,71 @@ impl ThinkClient {
         }
     }
 
+    pub fn live_window(
+        runtime: &RuntimeManager,
+        pair: catalog::LivePair,
+        request: &ChatRequest,
+        frames: &[&[u8]],
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        anyhow::ensure!(
+            frames.len() <= 2
+                && frames
+                    .iter()
+                    .all(|image| !image.is_empty() && image.len() <= 2_097_152)
+        );
+        anyhow::ensure!(!cancel.load(Ordering::Acquire));
+        let started = std::time::Instant::now();
+        let reply = Self::complete_live_window(runtime, pair, request, frames, cancel);
+        if pair == catalog::LivePair::Qwen4 && !cancel.load(Ordering::Acquire) {
+            runtime
+                .observe_live_reply(frames.len(), reply.as_ref().ok().map(|_| started.elapsed()));
+        }
+        reply
+    }
+
+    fn complete_live_window(
+        runtime: &RuntimeManager,
+        pair: catalog::LivePair,
+        request: &ChatRequest,
+        frames: &[&[u8]],
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let lease = runtime.installed_vision_server(pair)?;
+        let model = pair.entries()[0];
+        let base = lease.base_url();
+        anyhow::ensure!(is_loopback_url(&base) && !cancel.load(Ordering::Acquire));
+        let client = Self::llama_server(&base, lease.token(), model.id);
+        let mut body = chat_body(
+            Dialect::LlamaServer,
+            model.id,
+            request,
+            client.request_reasoning(request),
+            model.request_overrides,
+        );
+        if !frames.is_empty() {
+            let mut parts = Vec::new();
+            for frame in frames {
+                let image = format!("data:image/jpeg;base64,{}", STANDARD.encode(frame));
+                parts.push(json!({"type":"image_url","image_url":{"url":image}}));
+            }
+            parts.push(json!({"type":"text","text":request.user_text()}));
+            body["messages"][1]["content"] = Value::Array(parts);
+        }
+        body["cache_prompt"] = json!(false);
+        let result = stream_chat_within(
+            &base,
+            Some(lease.token()),
+            &body,
+            Some(cancel),
+            &mut |_| {},
+            Duration::from_secs(30),
+        )?;
+        anyhow::ensure!(!result.cancelled && !cancel.load(Ordering::Acquire));
+        finish_text(result, request)
+    }
+
     pub fn stream(&self, request: &ChatRequest, on_delta: &mut dyn FnMut(&str)) -> Result<String> {
         let completion = self.stream_full(request, None, on_delta)?;
         finish_text(completion, request)

@@ -1,6 +1,40 @@
+import Darwin
 import Foundation
 
 enum PlanCLIProcess {
+    static let providerSecretEnvironmentKeys: Set<String> = [
+        "ANTHROPIC_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "GOOGLE_CLOUD_API_KEY",
+        "OPENROUTER_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "GROQ_API_KEY",
+        "XAI_API_KEY",
+        "VERCEL_AI_GATEWAY_API_KEY",
+    ]
+
+    static func strippingProviderSecrets(_ base: [String: String]) -> [String: String] {
+        base.filter { !providerSecretEnvironmentKeys.contains($0.key) }
+    }
+
+    static func isTrustedExecutable(atPath path: String) -> Bool {
+        guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return false }
+        let uid = geteuid()
+        func safeEntry(_ target: String) -> Bool {
+            var info = stat()
+            guard stat(target, &info) == 0 else { return false }
+            let ownerOK = info.st_uid == 0 || info.st_uid == uid
+            let notWorldWritable = (info.st_mode & S_IWOTH) == 0
+            return ownerOK && notWorldWritable
+        }
+        let parent = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        let resolvedParent = URL(fileURLWithPath: resolved).deletingLastPathComponent().path
+        return safeEntry(parent) && safeEntry(resolved) && safeEntry(resolvedParent)
+    }
     struct Output: Sendable {
         var status: Int32
         var stdout: Data
@@ -120,18 +154,18 @@ enum PlanCLIProcess {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) async -> URL? {
         let shell = environment["SHELL"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? "/bin/zsh"
-        guard FileManager.default.isExecutableFile(atPath: shell),
+        guard isTrustedExecutable(atPath: shell),
               let output = try? await run(
                 executable: URL(fileURLWithPath: shell),
                 arguments: ["-lc", "command -v \(command)"],
-                environment: environment,
+                environment: strippingProviderSecrets(environment),
                 timeout: .seconds(5),
                 programName: command,
                 notInstalledError: CancellationError(),
                 failedError: { _ in CancellationError() }) else { return nil }
         let path = String(decoding: output.stdout, as: UTF8.self)
             .split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-        guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        guard isTrustedExecutable(atPath: path) else { return nil }
         return URL(fileURLWithPath: path)
     }
 

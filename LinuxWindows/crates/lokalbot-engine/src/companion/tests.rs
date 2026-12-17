@@ -1270,6 +1270,25 @@ fn unknown_action_is_unmatched_and_changes_nothing() {
 }
 
 #[test]
+fn a_device_cannot_submit_or_approve_desktop_commands() {
+    let fixture = fixture();
+    let meeting = &fixture.design_review;
+    let before = action_status(&fixture.library, meeting, "act-deck");
+    for kind in [
+        "shadow.run",
+        "shadow.approve",
+        "shadow.listen",
+        "shadow.frame",
+        "shadow.confirm",
+    ] {
+        let op = set_status(meeting, "act-deck", Some("Click Bold"), "done")
+            .replace("action.setStatus", kind);
+        assert_eq!(ops::apply(&fixture.library, &op).result.status, "rejected");
+        assert_eq!(action_status(&fixture.library, meeting, "act-deck"), before);
+    }
+}
+
+#[test]
 fn malformed_ops_are_rejected() {
     let fixture = fixture();
     let meeting = &fixture.design_review;

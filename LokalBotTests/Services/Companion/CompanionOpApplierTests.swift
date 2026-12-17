@@ -61,6 +61,14 @@ final class CompanionOpApplierTests: XCTestCase {
         XCTAssertEqual(missingMeeting.result.status, .unmatched)
     }
 
+    func testDeviceCannotSubmitOrApproveDesktopCommands() throws {
+        for type in ["shadow.run", "shadow.approve", "shadow.listen", "shadow.frame", "shadow.confirm"] {
+            let operation = try op(actionID: "act-deck", text: "Click Bold", type: type)
+            XCTAssertEqual(applier.apply(operation).result.status, .rejected)
+            XCTAssertNil(savedStatus("act-deck"))
+        }
+    }
+
     func testMalformedOpsAreRejected() throws {
         XCTAssertEqual(applier.apply("{").result.status, .rejected)
         XCTAssertEqual(applier.apply(try op(actionID: "act-deck", status: "archived")).result.status, .rejected)

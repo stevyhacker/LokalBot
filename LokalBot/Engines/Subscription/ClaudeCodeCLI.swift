@@ -15,7 +15,7 @@ enum ClaudeCodeCLI {
 
     static func locate(environment: [String: String] = ProcessInfo.processInfo.environment,
                        home: String = NSHomeDirectory(),
-                       isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> URL? {
+                       isExecutable: (String) -> Bool = { PlanCLIProcess.isTrustedExecutable(atPath: $0) }) -> URL? {
         let pathDirectories = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         var seen: Set<String> = []
         for path in pathDirectories.map({ "\($0)/claude" }) + candidatePaths(home: home)
@@ -27,21 +27,21 @@ enum ClaudeCodeCLI {
 
     static func locateWithLoginShell(environment: [String: String] = ProcessInfo.processInfo.environment) async -> URL? {
         let shell = environment["SHELL"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? "/bin/zsh"
-        guard FileManager.default.isExecutableFile(atPath: shell),
+        guard PlanCLIProcess.isTrustedExecutable(atPath: shell),
               let output = try? await ClaudeCodeProcess.run(
                 executable: URL(fileURLWithPath: shell),
                 arguments: ["-lc", "command -v claude"],
-                environment: environment,
+                environment: PlanCLIProcess.strippingProviderSecrets(environment),
                 timeout: .seconds(5)) else { return nil }
         let path = String(decoding: output.stdout, as: UTF8.self)
             .split(separator: "\n").last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-        guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return nil }
+        guard PlanCLIProcess.isTrustedExecutable(atPath: path) else { return nil }
         return URL(fileURLWithPath: path)
     }
 
     static func environment(for executable: URL,
                             base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        var environment = base
+        var environment = PlanCLIProcess.strippingProviderSecrets(base)
         environment.removeValue(forKey: "CLAUDECODE")
         var path = [executable.deletingLastPathComponent().path]
         path += (base["PATH"] ?? "").split(separator: ":").map(String.init)

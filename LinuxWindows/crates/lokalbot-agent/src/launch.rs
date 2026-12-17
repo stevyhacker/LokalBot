@@ -70,6 +70,69 @@ pub const ENV_PRIVATE_ROOTS: &str = "LOKALBOT_AGENT_PRIVATE_ROOTS";
 pub const ENV_API_KEY: &str = "LOKALBOT_LLM_API_KEY";
 pub const ENV_WORKSPACE_KIND: &str = "LOKALBOT_AGENT_WORKSPACE_KIND";
 
+pub fn sanitized_base_environment<I, K, V>(base: I) -> BTreeMap<String, String>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: Into<String>,
+    V: Into<String>,
+{
+    const KEYS: &[&str] = &[
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TMPDIR",
+        "LANG",
+        "TERM",
+        "COLORTERM",
+        "TZ",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "LOKALBOT_STORAGE_ROOT",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "COMSPEC",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "COMMONPROGRAMFILES",
+        "TEMP",
+        "TMP",
+        "PATHEXT",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "OS",
+        "COMPUTERNAME",
+        "USERNAME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+    ];
+    const PREFIXES: &[&str] = &["LC_", "XDG_", "LOKALBOT_TEST_"];
+
+    let mut result = BTreeMap::new();
+    for (key, value) in base {
+        let key = key.into();
+        let value = value.into();
+        let allowed = if cfg!(windows) {
+            KEYS.iter().any(|k| k.eq_ignore_ascii_case(&key))
+                || PREFIXES
+                    .iter()
+                    .any(|p| key.len() >= p.len() && key[..p.len()].eq_ignore_ascii_case(p))
+        } else {
+            KEYS.contains(&key.as_str()) || PREFIXES.iter().any(|p| key.starts_with(p))
+        };
+        if allowed {
+            result.insert(key, value);
+        }
+    }
+    result
+}
+
 pub fn plan(inputs: PlanInputs<'_>) -> LaunchPlan {
     let mut arguments = vec![
         "--no-install".to_string(),
@@ -326,6 +389,39 @@ mod tests {
             tools: tools.as_deref(),
             base_environment: base,
         })
+    }
+
+    #[test]
+    fn sanitized_base_environment_strips_host_secrets_and_proxies() {
+        let env = sanitized_base_environment([
+            ("PATH", "/usr/bin"),
+            ("HOME", "/home/test"),
+            ("LC_ALL", "en_US.UTF-8"),
+            ("XDG_CONFIG_HOME", "/home/test/.config"),
+            ("LOKALBOT_TEST_FLAG", "1"),
+            ("OPENAI_API_KEY", "sk-secret"),
+            ("ANTHROPIC_API_KEY", "sk-ant-secret"),
+            ("AWS_SECRET_ACCESS_KEY", "aws-secret"),
+            ("GITHUB_TOKEN", "ghp_secret"),
+            ("HTTP_PROXY", "http://proxy.internal:8080"),
+        ]);
+        assert_eq!(env.get("PATH").map(String::as_str), Some("/usr/bin"));
+        assert_eq!(env.get("HOME").map(String::as_str), Some("/home/test"));
+        assert_eq!(env.get("LC_ALL").map(String::as_str), Some("en_US.UTF-8"));
+        assert_eq!(
+            env.get("XDG_CONFIG_HOME").map(String::as_str),
+            Some("/home/test/.config")
+        );
+        assert_eq!(env.get("LOKALBOT_TEST_FLAG").map(String::as_str), Some("1"));
+        for stripped in [
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "AWS_SECRET_ACCESS_KEY",
+            "GITHUB_TOKEN",
+            "HTTP_PROXY",
+        ] {
+            assert!(!env.contains_key(stripped), "{stripped}");
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@ use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 
 use lokalbot_core::{LibraryPaths, Settings};
+use lokalbot_infer_core::moe::{MoePlacement, moe_profile};
 
 use crate::catalog::{self, ModelEntry};
 use crate::download::{self, DownloadSpec};
@@ -22,42 +23,6 @@ pub mod inferd;
 pub const LLAMA_BUILD: &str = "b13368";
 pub const MAIN_MAX_CONCURRENT_REQUESTS: usize = 2;
 const KV_CACHE_TYPE: &str = "q8_0";
-const GPU_VRAM_HEADROOM_MIB: u64 = 1_280;
-const MIN_MOE_CACHE_MIB: u64 = 1_024;
-const MOE_CACHE_GRANULARITY_MIB: u64 = 512;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LargeMoeProfile {
-    full_offload_mib: u64,
-    base_resident_mib: u64,
-}
-
-fn large_moe_profile(model_id: &str) -> Option<LargeMoeProfile> {
-    match model_id {
-        "qwen4-35b-a3b" => Some(LargeMoeProfile {
-            full_offload_mib: 21_600,
-            base_resident_mib: 4_096,
-        }),
-        "qwen3.6-35b-a3b" | "inkling-2-mini" => Some(LargeMoeProfile {
-            full_offload_mib: 19_500,
-            base_resident_mib: 3_584,
-        }),
-        _ => None,
-    }
-}
-
-fn moe_cache_mib(model_id: &str, total_vram_mib: u64) -> Option<u64> {
-    let profile = large_moe_profile(model_id)?;
-    let usable = total_vram_mib.saturating_sub(GPU_VRAM_HEADROOM_MIB);
-    if usable >= profile.full_offload_mib {
-        return None;
-    }
-    let raw = usable
-        .saturating_sub(profile.base_resident_mib)
-        .max(MIN_MOE_CACHE_MIB);
-    let aligned = (raw / MOE_CACHE_GRANULARITY_MIB) * MOE_CACHE_GRANULARITY_MIB;
-    Some(aligned.max(MIN_MOE_CACHE_MIB))
-}
 
 fn parse_vram_mib(device_name: &str) -> Option<(u64, u64)> {
     for group in device_name.rsplit('(') {
@@ -307,6 +272,12 @@ impl Role {
                 "--image-max-tokens".into(),
                 "1120".into(),
             ],
+            Role::Main => vec![
+                "--mmproj".into(),
+                projector.to_string_lossy().into_owned(),
+                "--image-max-tokens".into(),
+                "384".into(),
+            ],
             Role::QwenAsr => vec!["--mmproj".into(), projector.to_string_lossy().into_owned()],
             _ => Vec::new(),
         }
@@ -394,7 +365,7 @@ impl Role {
     }
 
     fn model_spec_args(self, flags: &[String], model_id: &str) -> Vec<String> {
-        if self != Role::Main || large_moe_profile(model_id).is_none() {
+        if self != Role::Main || moe_profile(model_id).is_none() {
             return Vec::new();
         }
         if flags.iter().any(|f| f == "--spec-type") {
@@ -414,17 +385,11 @@ impl Role {
             return Vec::new();
         }
         let has = |flag: &str| flags.iter().any(|f| f == flag);
-        if !has("--cpu-moe") || !has("--moe-cache-mib") {
+        let placement = MoePlacement::for_discrete_gpu(model_id, total_vram_mib);
+        if !has("--cpu-moe") || (placement.cache_mib().is_some() && !has("--moe-cache-mib")) {
             return Vec::new();
         }
-        let Some(cache_mib) = total_vram_mib.and_then(|vram| moe_cache_mib(model_id, vram)) else {
-            return Vec::new();
-        };
-        vec![
-            "--cpu-moe".into(),
-            "--moe-cache-mib".into(),
-            cache_mib.to_string(),
-        ]
+        placement.llama_args()
     }
 }
 
@@ -521,11 +486,15 @@ impl Installer {
     }
 
     fn installed(&self, asset: &RuntimeAsset) -> Option<(InstallRecord, PathBuf)> {
+        self.read_install(asset, true)
+    }
+
+    fn read_install(&self, asset: &RuntimeAsset, probe: bool) -> Option<(InstallRecord, PathBuf)> {
         let backend = asset.backend;
         let folder = self.folder(asset);
         let mut record: InstallRecord =
             serde_json::from_slice(&std::fs::read(folder.join("install.json")).ok()?).ok()?;
-        if record.probe < PROBE_VERSION {
+        if probe && record.probe < PROBE_VERSION {
             let binary = folder.join(&record.server);
             if binary.is_file() {
                 let (version, flags) = probe_capabilities(&binary);
@@ -1473,6 +1442,42 @@ pub struct ServerMarker {
     pub owner_pid: Option<u32>,
     #[serde(default)]
     pub gpu_offloaded: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_vram_mib: Option<u64>,
+}
+
+impl ServerMarker {
+    fn matches_cuda_launch(
+        &self,
+        role: Role,
+        flags: &[String],
+        model_id: &str,
+        base_args: &[String],
+    ) -> bool {
+        if !self.gpu_offloaded
+            || (role == Role::Main
+                && moe_profile(model_id).is_some()
+                && self.total_vram_mib.is_none())
+        {
+            return false;
+        }
+        let Some(device) = self
+            .extra_args
+            .windows(2)
+            .find(|pair| pair[0] == "--device" && valid_cuda_device_id(&pair[1]))
+        else {
+            return false;
+        };
+        let mut expected = base_args.to_vec();
+        expected.extend(role.moe_cache_args(
+            flags,
+            LlamaBackend::Cuda,
+            model_id,
+            self.total_vram_mib,
+        ));
+        expected.extend(cuda_launch_args(&device[1]));
+        self.extra_args == expected
+    }
 }
 
 pub fn marker_path(paths: &LibraryPaths, port: u16) -> PathBuf {
@@ -2067,6 +2072,23 @@ impl ServerInner {
         projector_path: Option<&Path>,
         held_open: bool,
     ) -> Result<Lease> {
+        self.lease_with_runtime(
+            model_id,
+            model_path,
+            projector_path,
+            held_open,
+            self.role.downloads_runtime(),
+        )
+    }
+
+    fn lease_with_runtime(
+        self: &Arc<Self>,
+        model_id: &str,
+        model_path: &Path,
+        projector_path: Option<&Path>,
+        held_open: bool,
+        allow_download: bool,
+    ) -> Result<Lease> {
         enum Next {
             Lease,
             Forget,
@@ -2140,7 +2162,7 @@ impl ServerInner {
                     if let Phase::Running(running) = previous {
                         self.stop_running(*running);
                     }
-                    let started = self.start(model_id, model_path, projector_path);
+                    let started = self.start(model_id, model_path, projector_path, allow_download);
                     state = self.state.lock();
                     let result = match started {
                         Ok(running) => {
@@ -2178,10 +2200,11 @@ impl ServerInner {
         model_id: &str,
         model_path: &Path,
         projector_path: Option<&Path>,
+        allow_download: bool,
     ) -> Result<Running> {
         let installer = &self.installer;
         let never = AtomicBool::new(false);
-        let allow_download = self.role.downloads_runtime() && installer.preference() != "cuda";
+        let allow_download = allow_download && installer.preference() != "cuda";
         let (backend, record, binary) =
             installer.resolve(allow_download, &never, &mut |_, _| {})?;
         match self.launch(
@@ -2308,34 +2331,19 @@ impl ServerInner {
         let mut detected_vram_mib: Option<u64> = None;
         if backend == LlamaBackend::Cuda {
             if let Some(marker) = read_marker(paths, self.port)
-                && marker.gpu_offloaded
-                && let Some(device) = marker
-                    .extra_args
-                    .windows(2)
-                    .find(|pair| pair[0] == "--device")
-                    .map(|pair| pair[1].clone())
-                && valid_cuda_device_id(&device)
-            {
-                let mut expected = extra_args.clone();
-                if self.role == Role::Main
-                    && large_moe_profile(model_id).is_some()
-                    && let Some(cache) = marker_moe_cache_args(&marker.extra_args)
-                {
-                    expected.extend(cache);
-                }
-                expected.extend(cuda_launch_args(&device));
-                if let Some(running) = self.reclaim(
+                && marker.matches_cuda_launch(self.role, &record.flags, model_id, &extra_args)
+                && let Some(running) = self.reclaim(
                     model_id,
                     model_path,
                     projector_path,
                     expected_binary,
                     context,
-                    &expected,
+                    &marker.extra_args,
                     backend,
                     expected_unified,
-                )? {
-                    return Ok(running);
-                }
+                )?
+            {
+                return Ok(running);
             }
             let device = self.installer.device(binary, backend).context(
                 "CUDA found no usable GPU. Press Check again under Settings → Models → llama.cpp, or choose Automatic, Vulkan or CPU.",
@@ -2354,14 +2362,12 @@ impl ServerInner {
                 .device(binary, backend)
                 .ok()
                 .and_then(|device| device.total_vram_mib());
-            if self.role == Role::Main && large_moe_profile(model_id).is_some() {
-                extra_args.extend(self.role.moe_cache_args(
-                    &record.flags,
-                    backend,
-                    model_id,
-                    detected_vram_mib,
-                ));
-            }
+            extra_args.extend(self.role.moe_cache_args(
+                &record.flags,
+                backend,
+                model_id,
+                detected_vram_mib,
+            ));
         }
         if let Some(running) = self.reclaim(
             model_id,
@@ -2484,6 +2490,7 @@ impl ServerInner {
                 authentication_token: token.clone(),
                 owner_pid: Some(std::process::id()),
                 gpu_offloaded: false,
+                total_vram_mib: detected_vram_mib,
             },
         );
         log::info!(
@@ -2759,26 +2766,6 @@ fn valid_cuda_device_id(id: &str) -> bool {
         .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|c| c.is_ascii_digit()))
 }
 
-fn marker_moe_cache_args(args: &[String]) -> Option<Vec<String>> {
-    let idx = args.iter().position(|arg| arg == "--cpu-moe")?;
-    if args.get(idx + 1).map(String::as_str) != Some("--moe-cache-mib") {
-        return None;
-    }
-    let mib = args.get(idx + 2)?;
-    if mib
-        .parse::<u64>()
-        .ok()
-        .is_some_and(|v| v >= MIN_MOE_CACHE_MIB)
-    {
-        return Some(vec![
-            "--cpu-moe".into(),
-            "--moe-cache-mib".into(),
-            mib.clone(),
-        ]);
-    }
-    None
-}
-
 fn cuda_launch_args(device: &str) -> Vec<String> {
     [
         "--device",
@@ -2800,7 +2787,25 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn live_hardware_suitable(ram_mib: Option<u64>, vram_mib: Option<u64>) -> bool {
+    ram_mib.is_some_and(|ram| ram >= 48 * 1024 - 1024)
+        && vram_mib.is_some_and(|vram| vram >= 24_000)
+}
+
+fn next_slow_count(previous: u8, frames: usize, elapsed: Option<Duration>) -> u8 {
+    let Some(elapsed) = elapsed else {
+        return 2;
+    };
+    let budget = Duration::from_secs(if frames == 2 { 2 } else { 1 });
+    if elapsed >= budget {
+        previous.saturating_add(1).min(2)
+    } else {
+        0
+    }
+}
+
 struct Shared {
+    slow_live_replies: Mutex<u8>,
     installer: Arc<Installer>,
     servers: [LlamaServer; 5],
     reaper: std::sync::Once,
@@ -2878,6 +2883,7 @@ impl RuntimeManager {
         ];
         Self {
             shared: Arc::new(Shared {
+                slow_live_replies: Mutex::new(0),
                 installer,
                 servers,
                 reaper: std::sync::Once::new(),
@@ -2898,6 +2904,7 @@ impl RuntimeManager {
         let installer = &self.shared.installer;
         let mut current = installer.preference.lock();
         if current.trim() != preference.trim() {
+            *self.shared.slow_live_replies.lock() = 0;
             *current = preference.to_string();
             *installer.active.lock() = None;
             match installer.devices.try_lock() {
@@ -3192,6 +3199,100 @@ impl RuntimeManager {
         self.lease(Role::Autocomplete, model)
     }
 
+    pub fn installed_asr_server(
+        &self,
+        model_id: &str,
+        model_path: &Path,
+        projector_path: &Path,
+    ) -> Result<Lease> {
+        if !catalog::looks_like_gguf(model_path) || !catalog::looks_like_gguf(projector_path) {
+            return Err(AiError::ModelMissing(model_id.into()).into());
+        }
+        self.start_reaper();
+        self.server(Role::QwenAsr).inner.lease_with_runtime(
+            model_id,
+            model_path,
+            Some(projector_path),
+            false,
+            false,
+        )
+    }
+
+    pub fn large_live_model_ready(&self) -> bool {
+        self.large_live_model_ready_for(inferd::detect_system_ram_mib())
+    }
+
+    fn large_live_model_ready_for(&self, ram_mib: Option<u64>) -> bool {
+        let installer = &self.shared.installer;
+        let preferred = LlamaBackend::preference(&installer.preference());
+        let saved = installer.saved_choice();
+        let Some(backend) = preferred
+            .or(*installer.active.lock())
+            .or_else(|| saved.as_ref().map(|item| item.backend))
+            .filter(|backend| backend.is_gpu())
+        else {
+            return false;
+        };
+        let Some((record, binary)) = ASSETS
+            .iter()
+            .filter(|asset| asset.backend == backend)
+            .find_map(|asset| installer.read_install(asset, false))
+        else {
+            return false;
+        };
+        if record.cuda_unverified || installer.devices_stale.load(Ordering::Acquire) {
+            return false;
+        }
+        let vram = installer
+            .devices
+            .try_lock()
+            .and_then(|devices| match devices.get(&binary) {
+                Some(device) => device.as_ref().ok()?.total_vram_mib(),
+                None => saved
+                    .filter(|item| item.backend == backend)
+                    .and_then(|item| {
+                        parse_vram_mib(item.device.as_deref()?).map(|(total, _)| total)
+                    }),
+            });
+        live_hardware_suitable(ram_mib, vram) && *self.shared.slow_live_replies.lock() < 2
+    }
+
+    pub(crate) fn observe_live_reply(&self, frames: usize, elapsed: Option<Duration>) {
+        let mut slow = self.shared.slow_live_replies.lock();
+        *slow = next_slow_count(*slow, frames, elapsed);
+    }
+
+    pub(crate) fn installed_vision_server(&self, pair: catalog::LivePair) -> Result<Lease> {
+        let [model, projector] = pair.entries();
+        for entry in [model, projector] {
+            if !catalog::verify_downloaded(self.paths(), entry)? {
+                return Err(AiError::ModelMissing(entry.display_name.into()).into());
+            }
+        }
+        self.start_reaper();
+        self.server(Role::Main).inner.lease_with_runtime(
+            model.id,
+            &catalog::model_path(self.paths(), model),
+            Some(&catalog::model_path(self.paths(), projector)),
+            false,
+            false,
+        )
+    }
+
+    pub fn installed_main_server(&self, model: &ModelEntry) -> Result<Lease> {
+        if !catalog::verify_downloaded(self.paths(), model)? {
+            return Err(AiError::ModelMissing(model.display_name.into()).into());
+        }
+        self.start_reaper();
+        self.server(Role::Main).inner.lease_with_runtime(
+            model.id,
+            &catalog::model_path(self.paths(), model),
+            None,
+            false,
+            false,
+        )
+    }
+
     pub fn qwen_asr_server(
         &self,
         model_id: &str,
@@ -3215,6 +3316,38 @@ impl RuntimeManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_automatic_needs_known_capacity_and_an_installed_accelerator() {
+        let plenty = Some(64 * 1024);
+        assert!(!live_hardware_suitable(None, plenty));
+        assert!(!live_hardware_suitable(plenty, None));
+        assert!(!live_hardware_suitable(Some(32 * 1024), plenty));
+        assert!(!live_hardware_suitable(plenty, Some(16 * 1024)));
+        assert!(live_hardware_suitable(Some(48 * 1024), Some(24 * 1024)));
+        let dir = tempfile::tempdir().unwrap();
+        let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &Settings::default());
+        let installer = &manager.shared.installer;
+        assert!(!manager.large_live_model_ready_for(plenty));
+        fixture_record(installer, LlamaBackend::Vulkan, None);
+        installer.save_choice(
+            LlamaBackend::Vulkan,
+            Some("GPU (24576 MiB, 23000 MiB free)".into()),
+        );
+        assert!(manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(1, Some(Duration::from_secs(1)));
+        manager.observe_live_reply(2, Some(Duration::from_millis(1999)));
+        manager.observe_live_reply(2, Some(Duration::from_secs(2)));
+        assert!(manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(0, Some(Duration::from_secs(1)));
+        assert!(!manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(0, Some(Duration::from_millis(800)));
+        assert!(manager.large_live_model_ready_for(plenty));
+        manager.observe_live_reply(1, None);
+        assert!(!manager.large_live_model_ready_for(plenty));
+        manager.set_backend_preference("cpu");
+        assert!(!manager.large_live_model_ready_for(plenty));
+    }
 
     #[test]
     fn ports_and_arguments_follow_the_roles() {
@@ -3254,6 +3387,10 @@ mod tests {
             Role::Embedder
                 .projector_args(Path::new("/m/p.gguf"))
                 .is_empty()
+        );
+        assert_eq!(
+            Role::Main.projector_args(Path::new("/m/live.gguf")),
+            ["--mmproj", "/m/live.gguf", "--image-max-tokens", "384"]
         );
         let all: Vec<String> = CONDITIONAL_FLAGS.iter().map(|f| f.to_string()).collect();
         assert_eq!(
@@ -3323,7 +3460,7 @@ mod tests {
         );
         assert_eq!(
             Role::Main.moe_cache_args(&all, LlamaBackend::Vulkan, "qwen4-35b-a3b", Some(8_176)),
-            ["--cpu-moe", "--moe-cache-mib", "2560"]
+            ["--cpu-moe"]
         );
         assert!(
             Role::Main
@@ -3375,6 +3512,44 @@ mod tests {
             Role::Autocomplete.extra_args(&all, LlamaBackend::Cpu),
             ["--parallel", "1", "--cache-ram", "512", "--swa-full"]
         );
+    }
+
+    #[test]
+    fn qwen4_experts_stay_on_cpu_on_small_gpus() {
+        let both = ["--cpu-moe".into(), "--moe-cache-mib".into()];
+        for backend in [LlamaBackend::Cuda, LlamaBackend::Vulkan] {
+            let args = |flags: &[String], vram| {
+                Role::Main.moe_cache_args(flags, backend, "qwen4-35b-a3b", vram)
+            };
+            for vram in [4_096, 8_176, 8_192] {
+                assert_eq!(args(&both, Some(vram)), ["--cpu-moe"]);
+                assert_eq!(args(&both[..1], Some(vram)), ["--cpu-moe"]);
+                assert!(args(&both[1..], Some(vram)).is_empty());
+            }
+            assert!(args(&both, None).is_empty());
+            assert!(args(&both, Some(0)).is_empty());
+            assert_eq!(
+                args(&both, Some(8_193)),
+                ["--cpu-moe", "--moe-cache-mib", "2560"]
+            );
+            assert!(args(&both[..1], Some(16_384)).is_empty());
+            for model in ["inkling-2-mini", "qwen3.6-35b-a3b"] {
+                assert_eq!(
+                    Role::Main.moe_cache_args(&both, backend, model, Some(8_176)),
+                    ["--cpu-moe", "--moe-cache-mib", "3072"]
+                );
+            }
+            assert!(
+                Role::Main
+                    .moe_cache_args(&both, backend, "qwen3.5-2b", Some(8_176))
+                    .is_empty()
+            );
+            assert!(
+                Role::QwenAsr
+                    .moe_cache_args(&both, backend, "qwen4-35b-a3b", Some(8_176))
+                    .is_empty()
+            );
+        }
     }
 
     #[test]
@@ -3859,6 +4034,7 @@ mod tests {
                 authentication_token: "t".into(),
                 owner_pid: Some(std::process::id()),
                 gpu_offloaded: false,
+                total_vram_mib: None,
             })
             .unwrap(),
         )
@@ -4239,6 +4415,29 @@ mod tests {
     }
 
     #[test]
+    fn shadow_requires_an_installed_runtime_for_speech_and_drafts() {
+        for backend in ["cpu", "cuda", "vulkan", "auto"] {
+            let dir = tempfile::tempdir().unwrap();
+            let settings = Settings {
+                llama_backend: backend.into(),
+                ..Settings::default()
+            };
+            let manager = RuntimeManager::new(LibraryPaths::new(dir.path()), &settings);
+            for role in [Role::Main, Role::QwenAsr] {
+                let result = manager.server(role).inner.lease_with_runtime(
+                    "test",
+                    Path::new("missing.gguf"),
+                    None,
+                    false,
+                    false,
+                );
+                assert!(result.is_err());
+                assert!(!manager.shared.installer.root().exists());
+            }
+        }
+    }
+
+    #[test]
     fn all_cuda_roles_require_explicit_setup_without_hidden_downloads() {
         let dir = tempfile::tempdir().unwrap();
         let settings = Settings {
@@ -4250,7 +4449,12 @@ mod tests {
             let error = manager
                 .server(role)
                 .inner
-                .start("test", Path::new("missing.gguf"), None)
+                .start(
+                    "test",
+                    Path::new("missing.gguf"),
+                    None,
+                    role.downloads_runtime(),
+                )
                 .err()
                 .unwrap();
             assert!(
@@ -4313,6 +4517,33 @@ mod tests {
     }
 
     #[test]
+    fn cuda_reclaim_checks_expert_placement_against_reported_capacity() {
+        let flags = ["--cpu-moe".into(), "--moe-cache-mib".into()];
+        let model = "qwen4-35b-a3b";
+        let mut marker: ServerMarker = serde_json::from_value(serde_json::json!({
+            "pid": 123, "port": 17872, "binaryPath": "llama-server", "modelPath": "test.gguf",
+            "authenticationToken": "fixture", "contextTokens": 4096, "gpuOffloaded": true,
+            "extraArgs": ["--cpu-moe", "--moe-cache-mib", "2560"]
+        }))
+        .unwrap();
+        marker.extra_args.extend(cuda_launch_args("CUDA0"));
+        let matches = |m: &ServerMarker| m.matches_cuda_launch(Role::Main, &flags, model, &[]);
+        assert!(!matches(&marker));
+        marker.total_vram_mib = Some(8_192);
+        assert!(!matches(&marker));
+        marker.extra_args.drain(1..3);
+        assert!(matches(&marker));
+        marker.total_vram_mib = Some(16_384);
+        assert!(!matches(&marker));
+        marker
+            .extra_args
+            .splice(1..1, ["--moe-cache-mib".into(), "10752".into()]);
+        assert!(matches(&marker));
+        marker.extra_args[2] = "invalid".into();
+        assert!(!matches(&marker));
+    }
+
+    #[test]
     fn healthy_cuda_helper_is_reclaimed_before_a_failed_probe() {
         use std::io::{Read as _, Write as _};
         let dir = tempfile::tempdir().unwrap();
@@ -4353,6 +4584,7 @@ mod tests {
                 authentication_token: "test-token".into(),
                 owner_pid: Some(1),
                 gpu_offloaded: true,
+                total_vram_mib: None,
             },
         );
         let stop = Arc::new(AtomicBool::new(false));
@@ -4426,6 +4658,7 @@ mod tests {
                 authentication_token: "test-token".into(),
                 owner_pid: None,
                 gpu_offloaded: false,
+                total_vram_mib: None,
             },
         );
         let reclaimed = inner
@@ -4684,6 +4917,7 @@ mod tests {
             authentication_token: new_token(),
             owner_pid: Some(1),
             gpu_offloaded: false,
+            total_vram_mib: None,
         };
         write_marker(&paths, &marker);
         assert_eq!(read_marker(&paths, inner.port), Some(marker.clone()));

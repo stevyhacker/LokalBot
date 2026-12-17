@@ -6,11 +6,15 @@ pub mod privacy;
 mod atspi;
 #[cfg(target_os = "linux")]
 pub(crate) use atspi::BrowserCallReader;
+#[cfg(target_os = "linux")]
+pub(crate) use atspi::shadow as shadow_native;
 mod events;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
 mod uia;
+#[cfg(windows)]
+pub(crate) use uia::shadow as shadow_native;
 #[cfg(windows)]
 pub(crate) use uia::{BrowserCallReader, BrowserInterfaceReader};
 #[cfg(target_os = "linux")]
@@ -160,6 +164,14 @@ pub trait WindowCapture: Send {
     fn focused(&mut self) -> anyhow::Result<Option<FocusedWindow>>;
     fn capture(&mut self, window: &FocusedWindow) -> anyhow::Result<CapturedImage>;
     fn name(&self) -> &'static str;
+}
+
+#[cfg(windows)]
+pub(crate) use win32::capture_window_only;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn live_window_capture() -> Box<dyn WindowCapture> {
+    Box::new(x11::X11Capture::isolated())
 }
 
 pub fn window_capture() -> Box<dyn WindowCapture> {

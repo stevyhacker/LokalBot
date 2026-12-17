@@ -310,6 +310,7 @@ fn fold_diacritics(text: &str) -> String {
 enum Guard {
     Always,
     NotRedacted(usize),
+    NotContainingRedacted(usize),
     Checksum(fn(&str) -> bool),
 }
 
@@ -335,6 +336,9 @@ impl Rule {
             Guard::NotRedacted(group) => caps
                 .get(group)
                 .is_none_or(|m| !m.as_str().starts_with("[REDACTED")),
+            Guard::NotContainingRedacted(group) => caps
+                .get(group)
+                .is_none_or(|m| !m.as_str().contains("[REDACTED")),
             Guard::Checksum(check) => caps.get(0).is_some_and(|m| check(m.as_str())),
         }
     }
@@ -381,14 +385,34 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     use Guard::*;
     vec![
         Rule::new(
-            r#"(?i)\b((?:[A-Za-z0-9]+[_.-])*(?:api[\s_-]?key|access[\s_-]?token|auth[\s_-]?token|client[\s_-]?secret|password|passwd|secret|private[\s_-]?key|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|token))(\s*[:=]\s*)["']?([^\s"',;]{6,})"#,
+            r#"(?i)\b((?:[A-Za-z0-9]+[_.-])*(?:api[\s_-]?key|access[\s_-]?token|auth[\s_-]?token|client[\s_-]?secret|password|passwd|secret|private[\s_-]?key|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?(?:key|signature)|token))(\s*[:=]\s*)["']?([^\s"',;]{6,})"#,
             "${1}${2}[REDACTED]",
             NotRedacted(3),
         ),
         Rule::new(
-            r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}",
+            r#"(?i)\b((?:proxy-)?authorization\s*[:=]\s*["']?(?:Bearer|Basic|Token|ApiKey|API-Key|OAuth|Digest|Negotiate|Hawk|Mutual|HOBA|MAC|HMAC|SCRAM-SHA-[0-9]+)\s+)([^\s"',;&}]+)"#,
+            "${1}[REDACTED]",
+            NotRedacted(2),
+        ),
+        Rule::new(
+            r#"(?i)\b((?:proxy-)?authorization\s*[:=]\s*["']?AWS4-HMAC-SHA256\s+)([^\r\n"',;]+)"#,
+            "${1}[REDACTED]",
+            NotRedacted(2),
+        ),
+        Rule::new(
+            r#"(?i)\b((?:proxy-)?authorization\s*[:=]\s*["']?)([^\r\n"',;]+)"#,
+            "${1}[REDACTED]",
+            NotContainingRedacted(2),
+        ),
+        Rule::new(
+            r"(?i)\bBearer\s+([A-Za-z0-9._~+/=-]{8,})",
             "Bearer [REDACTED]",
-            Always,
+            NotRedacted(1),
+        ),
+        Rule::new(
+            r#"(?i)([?&;](?:x-amz-signature|x-amz-security-token|x-amz-credential|x-goog-signature|x-goog-credential|sig|signature|sharedaccesssignature|access[_-]?token|api[_-]?key|apikey)=)([^&\s"'<>#;]{8,})"#,
+            "${1}[REDACTED]",
+            NotRedacted(2),
         ),
         Rule::new(
             r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
@@ -401,6 +425,9 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             Always,
         ),
         Rule::new(r"\bsk-[A-Za-z0-9_-]{16,}\b", "[REDACTED_KEY]", Always),
+        Rule::new(r"\bgsk_[A-Za-z0-9]{20,}\b", "[REDACTED_KEY]", Always),
+        Rule::new(r"\bxai-[A-Za-z0-9_-]{20,}\b", "[REDACTED_KEY]", Always),
+        Rule::new(r"\bvck_[A-Za-z0-9_-]{20,}\b", "[REDACTED_KEY]", Always),
         Rule::new(
             r"\bgithub_pat_[A-Za-z0-9_]{22,}",
             "[REDACTED_TOKEN]",
@@ -433,11 +460,6 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
         ),
         Rule::new(r"\bpypi-[A-Za-z0-9_-]{50,}", "[REDACTED_TOKEN]", Always),
         Rule::new(
-            r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+):([^\s@/]+)@",
-            "${1}:[REDACTED]@",
-            NotRedacted(2),
-        ),
-        Rule::new(
             r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b",
             "[REDACTED_JWT]",
             Always,
@@ -469,8 +491,7 @@ pub fn redact(text: &str) -> (String, usize) {
     if text.is_empty() {
         return (String::new(), 0);
     }
-    let mut output = text.to_string();
-    let mut count = 0;
+    let (mut output, mut count) = lokalbot_core::text::redact_url_credentials(text);
     for rule in RULES.iter().chain(CHECKED_RULES.iter()) {
         let (next, matches) = rule.apply(&output);
         if matches > 0 {
@@ -579,6 +600,44 @@ mod tests {
             redact("password=[REDACTED]token=abcdefgh").0,
             "password=[REDACTED]token=[REDACTED]"
         );
+    }
+
+    #[test]
+    fn redaction_covers_auth_schemes_complex_url_passwords_and_signed_urls() {
+        let auth =
+            redact("Authorization: Basic dXNlcjpwYXNz and Authorization: CustomScheme topsecret99");
+        assert_eq!(
+            auth.0,
+            "Authorization: Basic [REDACTED] and Authorization: [REDACTED]"
+        );
+        assert!(!auth.0.contains("dXNlcjpwYXNz"));
+        assert!(!auth.0.contains("topsecret99"));
+        let idempotent = redact(&auth.0);
+        assert_eq!(idempotent.0, auth.0);
+        assert_eq!(idempotent.1, 0);
+
+        let url = redact("proxy http://alice:p/ss@w0rd@proxy.corp:8080/api failed");
+        assert_eq!(
+            url.0,
+            "proxy http://alice:[REDACTED]@proxy.corp:8080/api failed"
+        );
+        assert_eq!(redact(&url.0).1, 0);
+
+        let benign = redact("https://example.com/a:b/user@host");
+        assert_eq!(benign.0, "https://example.com/a:b/user@host");
+        assert_eq!(benign.1, 0);
+
+        let signed = redact("https://s3.example/doc?X-Amz-Signature=0123456789abcdef&foo=1");
+        assert_eq!(
+            signed.0,
+            "https://s3.example/doc?X-Amz-Signature=[REDACTED]&foo=1"
+        );
+        assert_eq!(redact(&signed.0).1, 0);
+
+        assert_eq!(redact("ASIAABCDEFGHIJKLMNOP").0, "[REDACTED_AWS_KEY]");
+        assert_eq!(redact("gsk_abcdefghijklmnopqrstuvwxyz").0, "[REDACTED_KEY]");
+        assert_eq!(redact("xai-abcdefghijklmnopqrstuvwxyz").0, "[REDACTED_KEY]");
+        assert_eq!(redact("vck_abcdefghijklmnopqrstuvwxyz").0, "[REDACTED_KEY]");
     }
 
     #[test]

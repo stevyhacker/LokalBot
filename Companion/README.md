@@ -15,6 +15,8 @@ your device; those recordings stay in private on-device storage with zero
 network traffic until you pair. The plan and its decisions are in
 [Docs/plans/companion-apps-plan-2026-10-30.md](../Docs/plans/companion-apps-plan-2026-10-30.md).
 
+[Local Shadow](../Docs/decisions/0025-shadow-mode.md#local-shadow) runs on the computer. Pairing an iPhone, iPad or Android device does not grant desktop control. Hands-free sessions stay on the active desktop. The companion protocol carries no Shadow audio, window frames, transcripts, commands, targets, previews or approvals. A paired device cannot start listening or confirm an insertion. Existing meeting sharing remains independent.
+
 ## Layout
 
 | Path | Role |

@@ -108,7 +108,7 @@ impl PiLauncher {
                 agent_capability: Some(&capability),
                 session: &request.session,
                 tools: shell.tools(),
-                base_environment: std::env::vars().collect(),
+                base_environment: crate::launch::sanitized_base_environment(std::env::vars()),
             });
             let client = RpcClient::new(sink, REQUEST_TIMEOUT);
             let reader = client.clone();

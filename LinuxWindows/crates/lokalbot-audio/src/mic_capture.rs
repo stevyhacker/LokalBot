@@ -119,6 +119,14 @@ impl MicCapture {
             .to_vec()
     }
 
+    pub fn dropped_buffers(&self) -> u64 {
+        self.state.dropped_buffers()
+    }
+
+    pub fn take_pending(&self) -> Vec<f32> {
+        std::mem::take(&mut *self.samples.lock())
+    }
+
     pub fn stop(mut self) -> Vec<f32> {
         self.shutdown();
         std::mem::take(&mut *self.samples.lock())

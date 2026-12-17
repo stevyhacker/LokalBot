@@ -11,6 +11,8 @@ use super::{
 };
 use crate::meeting::browser::{self, BrowserDocument, DocumentLabels, QuietWindows};
 
+pub(crate) mod shadow;
+
 const CALL_TIMEOUT: Duration = Duration::from_millis(250);
 const MAX_WHOLE_TEXT: i32 = 2_000;
 const MAX_RANGE: i32 = 24_000;
@@ -921,6 +923,17 @@ fn accessibility_bus_address(session: &Connection) -> Result<String, String> {
     if !owned {
         return Err("the accessibility bus is not running".into());
     }
+    let _ = session.call_method(
+        Some("org.a11y.Bus"),
+        "/org/a11y/bus",
+        Some("org.freedesktop.DBus.Properties"),
+        "Set",
+        &(
+            "org.a11y.Status",
+            "IsEnabled",
+            zbus::zvariant::Value::Bool(true),
+        ),
+    );
     call(
         session,
         "org.a11y.Bus",

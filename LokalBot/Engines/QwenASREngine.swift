@@ -132,11 +132,27 @@ actor QwenASREngine: TranscriptionEngine {
             return .ready
         }
 
-        func acquireServer(weights: QwenLlamaASR.Weights) async throws -> ServerLease<Server> {
+        func acquireServer(
+            weights: QwenLlamaASR.Weights, installedOnlyAt root: URL? = nil
+        ) async throws -> ServerLease<Server> {
             try Task.checkCancellation()
             activeUses += 1
             do {
-                let paths = try await ensureFiles(for: weights, progress: nil)
+                let paths: ServerPaths
+                if let root {
+                    for file in weights.files {
+                        guard await DownloadIntegrity.verifiedExisting(
+                            at: weights.url(for: file, appSupport: root),
+                            expectedBytes: file.bytes, expectedSHA256: file.sha256) else {
+                            throw ShadowControlError.missingSpeech
+                        }
+                    }
+                    paths = ServerPaths(
+                        model: weights.url(for: weights.model, appSupport: root),
+                        projector: weights.url(for: weights.projector, appSupport: root))
+                } else {
+                    paths = try await ensureFiles(for: weights, progress: nil)
+                }
                 try Task.checkCancellation()
                 guard let reservation = try await reserveServer(
                     weights: weights, paths: paths, waitIfBusy: true
@@ -567,8 +583,36 @@ actor QwenASREngine: TranscriptionEngine {
         return try await pinned(vote, segments: all, twice: true)
     }
 
+    nonisolated static func installedForCommands(
+        preferred: TranscriptionModelChoice, root: URL = AppDirectories.applicationSupport
+    ) throws -> QwenASREngine {
+        let engines: [QwenASREngine] = [.compactLokalBotV1, .accuracyLokalBotV3, .compact, .accuracy]
+        let ordered = engines.filter { $0.variant.choice == preferred } + engines
+        guard let engine = ordered.first(where: { $0.variant.weights.isDownloaded(appSupport: root) }) else {
+            throw ShadowControlError.missingSpeech
+        }
+        return engine
+    }
+
+    func prepareLocalCommand() async throws {
+        let lease = try await runtime.acquireServer(
+            weights: variant.weights, installedOnlyAt: AppDirectories.applicationSupport)
+        await runtime.releaseServer(lease)
+    }
+
+    func transcribeLocalCommand(samples: [Float], vocabulary: String? = nil) async throws -> String {
+        let lease = try await runtime.acquireServer(
+            weights: variant.weights, installedOnlyAt: AppDirectories.applicationSupport)
+        defer { Task { await runtime.releaseServer(lease) } }
+        try Task.checkCancellation()
+        return try await Self.transcribeWindow(
+            samples: samples, language: "English", prompt: vocabulary, server: lease.server,
+            onDeviceOnly: true)
+    }
+
     nonisolated static func transcribeWindow(
-        samples: [Float], language: String?, prompt: String?, server: LlamaServer
+        samples: [Float], language: String?, prompt: String?, server: LlamaServer,
+        onDeviceOnly: Bool = false
     ) async throws -> String {
         let input = samplesForInference(samples)
         let request = try QwenLlamaASR.makeRequest(
@@ -577,13 +621,17 @@ actor QwenASREngine: TranscriptionEngine {
             samples: input, sampleRate: sampleRate, language: language,
             context: TranscriptionPrompt.normalized(prompt),
             maxTokens: maxTokens(for: samples.count))
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let session = onDeviceOnly
+            ? try InferenceURLSession.local(for: request, base: server.baseURL)
+            : InferenceURLSession.loopbackTranscription
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw EngineError.transcriptionFailed("no response")
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw EngineError.transcriptionFailed(
-                "HTTP \(http.statusCode): \(String(decoding: data.prefix(512), as: UTF8.self))")
+            let raw = String(decoding: data.prefix(2048), as: UTF8.self)
+            let message = String(ScreenContextPrivacy.redact(raw).text.prefix(512))
+            throw EngineError.transcriptionFailed("HTTP \(http.statusCode): \(message)")
         }
         return try QwenLlamaASR.transcript(fromCompletion: data)
     }

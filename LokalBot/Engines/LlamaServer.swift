@@ -769,7 +769,7 @@ actor LlamaServer {
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.httpMethod = "POST"
         request.timeoutInterval = 2
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await InferenceURLSession.loopbackHealth.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
         return (try? JSONDecoder().decode([String: Bool].self, from: data))?["warmed"] == true
     }
@@ -779,7 +779,7 @@ actor LlamaServer {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/health")!)
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 2
-        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        guard let (_, response) = try? await InferenceURLSession.loopbackHealth.data(for: request) else { return false }
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
@@ -788,7 +788,7 @@ actor LlamaServer {
         var request = URLRequest(url: baseURL.appendingPathComponent("models"))
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 2
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await InferenceURLSession.loopbackHealth.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
         return Self.servesModel(at: url, names: Self.servedModelNames(from: data))
     }

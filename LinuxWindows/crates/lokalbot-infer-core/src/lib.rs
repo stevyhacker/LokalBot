@@ -2,6 +2,7 @@ pub mod arena;
 pub mod backend;
 pub mod draft;
 pub mod grammar;
+pub mod moe;
 pub mod prefix;
 pub mod scheduler;
 pub mod switch;

@@ -290,7 +290,10 @@ private struct MenuBarPanel: View {
         }
         if app.settings.shadowEnabled {
             Button { app.shadow.toggle() } label: {
-                MenuBarRowLabel(title: Text("Shadow Mode"), icon: "sparkles") {
+                MenuBarRowLabel(
+                    title: app.settings.shadowLocalEnabled ? Text("Local Shadow") : Text("Shadow Mode"),
+                    icon: app.settings.shadowLocalEnabled ? "scope" : "sparkles"
+                ) {
                     MenuBarShortcutText(label: app.settings.shadowShortcut.displayLabel)
                 }
             }

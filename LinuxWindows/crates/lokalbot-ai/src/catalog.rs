@@ -93,7 +93,8 @@ pub const PREVIOUS_COMPACT_FALLBACK_ID: &str = "qwen3.5-0.8b";
 pub const COMPACT_FALLBACK_ID: &str = "qwen3.5-2b-lokalbot-v4";
 pub const PREVIOUS_DEFAULT_THINK_ID: &str = "qwen3.5-4b";
 pub const DEFAULT_THINK_ID: &str = "qwen3.5-4b-lokalbot-v4";
-pub const RECOMMENDED_SUMMARIZATION_ID: &str = "qwen4-35b-a3b";
+pub const LIVE_QWEN4_MODEL_ID: &str = "qwen4-35b-a3b";
+pub const RECOMMENDED_SUMMARIZATION_ID: &str = LIVE_QWEN4_MODEL_ID;
 pub const PREVIOUS_QUALITY_AUTOCOMPLETE_ID: &str = "gemma4-e2b-base-q6";
 pub const PREVIOUS_V4_QUALITY_AUTOCOMPLETE_ID: &str = "gemma4-e2b-lokalbot-v4";
 pub const QUALITY_AUTOCOMPLETE_ID: &str = "gemma4-e2b-lokalbot-v4-q5";
@@ -205,7 +206,7 @@ static CATALOG: [ModelEntry; 21] = [
             },
         ],
         ..text(
-            RECOMMENDED_SUMMARIZATION_ID,
+            LIVE_QWEN4_MODEL_ID,
             "Qwen4 35B-A3B",
             "ggml-org/Qwen4-35B-A3B-GGUF",
             "06c1bf24df22f0045948928730f4ac8169a81f30",
@@ -502,6 +503,85 @@ static CATALOG: [ModelEntry; 21] = [
     },
 ];
 
+pub const LIVE_MODEL_ID: &str = "qwen3.5-2b";
+pub const LIVE_PROJECTOR_ID: &str = "qwen3.5-2b-mmproj";
+
+pub static LIVE_PROJECTOR: ModelEntry = ModelEntry {
+    kind: ModelKind::Projector,
+    custom_url: Some(
+        "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf",
+    ),
+    ..text(
+        LIVE_PROJECTOR_ID,
+        "Qwen3.5 2B vision projector",
+        "unsloth/Qwen3.5-2B-GGUF",
+        "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        "Qwen3.5-2B-mmproj-F16.gguf",
+        "F16",
+        668_227_264,
+        "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7",
+        "Interpret live window frames on this computer.",
+        false,
+        false,
+    )
+};
+
+pub const LIVE_QWEN4_PROJECTOR_ID: &str = "qwen4-35b-a3b-mmproj";
+
+pub static LIVE_QWEN4_PROJECTOR: ModelEntry = ModelEntry {
+    kind: ModelKind::Projector,
+    ..text(
+        LIVE_QWEN4_PROJECTOR_ID,
+        "Qwen4 35B-A3B vision projector",
+        "ggml-org/Qwen4-35B-A3B-GGUF",
+        "06c1bf24df22f0045948928730f4ac8169a81f30",
+        "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "Q8_0",
+        614_194_208,
+        "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491",
+        "Interpret live window frames on this computer.",
+        false,
+        false,
+    )
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LivePair {
+    Compact,
+    Qwen4,
+}
+
+impl LivePair {
+    pub fn entries(self) -> [&'static ModelEntry; 2] {
+        let (id, projector) = match self {
+            Self::Compact => (LIVE_MODEL_ID, &LIVE_PROJECTOR),
+            Self::Qwen4 => (LIVE_QWEN4_MODEL_ID, &LIVE_QWEN4_PROJECTOR),
+        };
+        [entry(id).expect("live model in catalog"), projector]
+    }
+
+    pub fn select(
+        preference: lokalbot_core::settings::ShadowLiveModel,
+        large_capable: impl FnOnce() -> bool,
+        installed: impl Fn(&ModelEntry) -> bool,
+    ) -> Option<Self> {
+        use lokalbot_core::settings::ShadowLiveModel;
+        match preference {
+            ShadowLiveModel::Compact => Some(Self::Compact),
+            ShadowLiveModel::Qwen4 => Some(Self::Qwen4),
+            ShadowLiveModel::Automatic => {
+                if Self::Qwen4.entries().into_iter().all(&installed) && large_capable() {
+                    Some(Self::Qwen4)
+                } else if Self::Compact.entries().into_iter().all(installed) {
+                    Some(Self::Compact)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
 pub const PROJECTOR_ID: &str = "embeddinggemma-2-mmproj-q8";
 
 static PROJECTOR: ModelEntry = ModelEntry {
@@ -641,6 +721,12 @@ pub fn all_entries() -> impl Iterator<Item = &'static ModelEntry> {
 }
 
 pub fn entry(id: &str) -> Option<&'static ModelEntry> {
+    if id == LIVE_QWEN4_PROJECTOR_ID {
+        return Some(&LIVE_QWEN4_PROJECTOR);
+    }
+    if id == LIVE_PROJECTOR_ID {
+        return Some(&LIVE_PROJECTOR);
+    }
     if id == PROJECTOR_ID {
         return Some(&PROJECTOR);
     }
@@ -1252,6 +1338,37 @@ mod tests {
         assert!(visible_auto.contains(&"qwen3.5-2b"));
         assert!(!visible_auto.contains(&"qwen3.6-35b-a3b"));
         assert!(!visible_auto.contains(&"qwen3.5-4b"));
+    }
+
+    #[test]
+    fn shadow_automatic_selects_complete_pairs_and_respects_pins() {
+        use lokalbot_core::settings::ShadowLiveModel::{Automatic, Compact, Qwen4};
+        let ready = LivePair::select(Automatic, || true, |_| true);
+        assert_eq!(ready, Some(LivePair::Qwen4));
+        for part in LivePair::Qwen4.entries() {
+            assert_eq!(entry(part.id).unwrap().sha256, part.sha256);
+            assert_eq!(
+                LivePair::select(Automatic, || true, |item| item.id != part.id),
+                Some(LivePair::Compact)
+            );
+        }
+        assert_eq!(
+            LivePair::select(Automatic, || false, |_| true),
+            Some(LivePair::Compact)
+        );
+        assert_eq!(
+            LivePair::select(Automatic, || false, |m| m.id != LIVE_PROJECTOR_ID),
+            None
+        );
+        assert_eq!(LivePair::select(Automatic, || true, |_| false), None);
+        assert_eq!(
+            LivePair::select(Compact, || true, |_| true),
+            Some(LivePair::Compact)
+        );
+        assert_eq!(
+            LivePair::select(Qwen4, || false, |_| false),
+            Some(LivePair::Qwen4)
+        );
     }
 
     #[test]

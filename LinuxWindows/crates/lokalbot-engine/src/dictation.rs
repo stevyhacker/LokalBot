@@ -48,14 +48,18 @@ pub struct Dictation {
 }
 
 const WORTH_TRANSCRIBING_SECONDS: f64 = 1.0;
+const STALLED_MICROPHONE_SECONDS: u64 = 12;
 
 fn report_lost_microphone(
     capture: &MicCapture,
+    elapsed: Duration,
     session: u64,
     commands: &Sender<Command>,
     reported: &mut bool,
 ) {
-    if !*reported && capture.error().is_some() {
+    let stalled =
+        capture.silent_for().unwrap_or(elapsed) >= Duration::from_secs(STALLED_MICROPHONE_SECONDS);
+    if !*reported && (capture.error().is_some() || stalled) {
         *reported = true;
         let _ = commands.send(Command::Dictation(DictationCommand::MicrophoneLost(
             session,
@@ -483,7 +487,13 @@ impl Dictation {
                 let mut lost = false;
                 while !stop.load(Ordering::Relaxed) {
                     if let State::Listening(listening) = &*state.lock() {
-                        report_lost_microphone(&listening.capture, session, &commands, &mut lost);
+                        report_lost_microphone(
+                            &listening.capture,
+                            listening.started.elapsed(),
+                            session,
+                            &commands,
+                            &mut lost,
+                        );
                         let live = listening.capture.has_audio();
                         if live && !announced {
                             announced = true;
@@ -565,7 +575,10 @@ impl Dictation {
         let (captured, error) = match &*self.state.lock() {
             State::Listening(listening) => (
                 listening.capture.seconds(),
-                listening.capture.error().unwrap_or_default(),
+                listening
+                    .capture
+                    .error()
+                    .unwrap_or_else(|| "No audio arrived from the microphone.".to_string()),
             ),
             _ => return,
         };
@@ -957,12 +970,46 @@ fn process(
         Some(settings.transcription_language.clone()).filter(|l| l != "auto" && !l.is_empty());
     let prompt = shared.speech.dictation_prompt(shared, settings);
     let mut asr_name = String::new();
-    let spoken = shared
+    let spoken = match shared
         .speech
         .with(shared, &settings.transcription_model, |t| {
             asr_name = t.display_name().to_string();
             t.transcribe_dictation_with_prompt(&job.samples, language.as_deref(), Some(&prompt))
-        })?;
+        }) {
+        Ok(text) => text,
+        Err(server_err) if lokalbot_speech::models::is_remote(&settings.transcription_model) => {
+            let paths = shared.library.paths();
+            let lang = settings.transcription_language.as_str();
+            let fallback = lokalbot_speech::models::transcription_models()
+                .iter()
+                .find(|model| {
+                    (lang.is_empty() || lang == "auto" || model.supports_language(lang))
+                        && lokalbot_speech::models::is_installed(paths, model)
+                })
+                .map(|model| model.id);
+            let Some(local_id) = fallback else {
+                return Err(server_err);
+            };
+            log::warn!(
+                "dictation remote transcription failed; falling back to local model={local_id}: {server_err:#}"
+            );
+            shared
+                .speech
+                .with(shared, local_id, |t| {
+                    asr_name = t.display_name().to_string();
+                    t.transcribe_dictation_with_prompt(
+                        &job.samples,
+                        language.as_deref(),
+                        Some(&prompt),
+                    )
+                })
+                .map_err(|local_err| {
+                    log::warn!("dictation local fallback failed model={local_id}: {local_err:#}");
+                    server_err
+                })?
+        }
+        Err(err) => return Err(err),
+    };
     if !is_current() {
         return Err(DictationError::Cancelled.into());
     }
@@ -1526,17 +1573,36 @@ mod tests {
         let (commands, received) = crossbeam_channel::unbounded();
         let mut reported = false;
         let working = MicCapture::ended(Vec::new(), None);
-        report_lost_microphone(&working, 3, &commands, &mut reported);
+        report_lost_microphone(
+            &working,
+            Duration::from_secs(1),
+            3,
+            &commands,
+            &mut reported,
+        );
         assert!(received.try_recv().is_err());
 
         let lost = MicCapture::ended(Vec::new(), Some("device unplugged".into()));
-        report_lost_microphone(&lost, 3, &commands, &mut reported);
-        report_lost_microphone(&lost, 3, &commands, &mut reported);
+        report_lost_microphone(&lost, Duration::from_secs(1), 3, &commands, &mut reported);
+        report_lost_microphone(&lost, Duration::from_secs(1), 3, &commands, &mut reported);
         assert!(matches!(
             received.try_recv(),
             Ok(Command::Dictation(DictationCommand::MicrophoneLost(3)))
         ));
         assert!(received.try_recv().is_err());
+
+        let mut stalled_reported = false;
+        report_lost_microphone(
+            &working,
+            Duration::from_secs(STALLED_MICROPHONE_SECONDS),
+            4,
+            &commands,
+            &mut stalled_reported,
+        );
+        assert!(matches!(
+            received.try_recv(),
+            Ok(Command::Dictation(DictationCommand::MicrophoneLost(4)))
+        ));
     }
 
     #[test]

@@ -14,6 +14,10 @@ struct SettingDescriptor: Identifiable {
         if id == "settings.effectiveScreenContextCaptureMode" { return settings.effectiveScreenContextCaptureMode.rawValue }
         if id == "settings.generationBudgetPreset" { return settings.generationBudgetPreset.displayName }
         if id == "settings.thinkReasoningLevel" { return settings.thinkReasoningLevel.displayName }
+        if id == "settings.shadowLiveModel" {
+            let model = settings.shadowLiveModel
+            return model == .automatic ? language.localized(model.label) : model.label
+        }
         if id == "settings.appTheme" { return language.localized(settings.appTheme.displayName) }
         if id == "settings.appLanguage" { return settings.appLanguage.pickerLabel(in: language) }
         if id == "settings.textSize" { return language.localized(settings.textSize.displayName) }
@@ -123,6 +127,16 @@ struct SettingDescriptor: Identifiable {
               aliases: "windowHandoffEnabled hand off handoff window screen agent codex claude code continue task"),
         .init(id: "settings.windowHandoffShortcut", title: "Hand off shortcut", category: .ask,
               aliases: "hand off handoff hotkey keyboard key combination change"),
+        .init(id: "settings.shadowLocalEnabled", title: "Use Local Shadow", category: .ask,
+              aliases: "local guide offline commands private shortcut"),
+        .init(id: "settings.shadowLiveEnabled", title: "Hands-free session", category: .ask,
+              aliases: "local shadow live voice microphone window screen hands-free"),
+        .init(id: "settings.shadowLiveModel", title: "Local Shadow model", category: .ask,
+              aliases: "local shadow hands free vision screen draft model automatic qwen3.5 2b qwen4 35b", label: "Model"),
+        .init(id: "settings.shadowControlEnabled", title: "Allow document changes", category: .ask,
+              aliases: "local shadow control formatting bold zoom insert"),
+        .init(id: "settings.shadowMeetingsEnabled", title: "Allow meeting drafts", category: .ask,
+              aliases: "local shadow meeting notes draft"),
         .init(id: "settings.shadowEnabled", title: "Enable Shadow Mode shortcut", category: .ask,
               aliases: "shadowEnabled shadow mode cursor voice screen vision assistant pointer clicky"),
         .init(id: "settings.shadowShortcut", title: "Shadow Mode shortcut", category: .ask,

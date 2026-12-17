@@ -187,6 +187,7 @@ impl Launch {
     pub fn command(&self, arguments: &[String]) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.prefix).args(arguments);
+        super::cli::strip_provider_secrets(&mut command);
         command.env_remove("CLAUDECODE");
         let mut path = vec![self.folder.clone()];
         if let Some(existing) = std::env::var_os("PATH") {

@@ -1244,7 +1244,17 @@ mod portal {
             .map_err(|err| ShortcutError::Failed(err.to_string()))?;
         match request.response() {
             Ok(bound) => {
-                for shortcut in bound.shortcuts() {
+                let bound_shortcuts = bound.shortcuts();
+                if !requested.is_empty()
+                    && bound_shortcuts
+                        .iter()
+                        .all(|shortcut| shortcut.trigger_description().trim().is_empty())
+                {
+                    return Err(ShortcutError::Failed(
+                        "The desktop portal returned without binding any shortcut trigger.".into(),
+                    ));
+                }
+                for shortcut in bound_shortcuts {
                     log::info!(
                         "shortcut {} bound to {}",
                         shortcut.id(),

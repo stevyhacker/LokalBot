@@ -34,6 +34,8 @@ pub struct ModelLoadSpec {
     pub context_tokens: u32,
     pub kv_quant: KvQuant,
     pub spec_mode: SpecMode,
+    #[serde(default)]
+    pub cpu_moe: bool,
     pub moe_cache_bytes: Option<u64>,
 }
 

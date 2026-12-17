@@ -34,6 +34,7 @@ mod screen;
 pub mod screen_vectors;
 pub mod secrets;
 mod selection;
+pub mod shadow;
 mod speak;
 mod speech;
 mod upcoming;
@@ -74,6 +75,7 @@ pub(crate) struct Shared {
     pub autocomplete_visible: AtomicBool,
     pub autocomplete_generating: AtomicBool,
     pub dictation_working: AtomicBool,
+    pub shadow_activity: shadow::Activity,
     pub dictation_state: Arc<Mutex<dictation::State>>,
     pub speech: Arc<speech::SpeechCache>,
     pub generation_metrics: resources::GenerationMetrics,
@@ -114,6 +116,7 @@ impl Shared {
             autocomplete_visible: AtomicBool::new(false),
             autocomplete_generating: AtomicBool::new(false),
             dictation_working: AtomicBool::new(false),
+            shadow_activity: shadow::Activity::default(),
             dictation_state: Default::default(),
             speech: Arc::new(speech::SpeechCache::default()),
             generation_metrics: Default::default(),

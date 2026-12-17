@@ -1,5 +1,19 @@
 import Foundation
 
+enum ShadowLiveModel: String, Codable, CaseIterable, Sendable {
+    case automatic
+    case compact = "qwen3.5-2b"
+    case qwen4 = "qwen4-35b-a3b"
+
+    var label: String {
+        switch self {
+        case .automatic: "Automatic"
+        case .compact: "Qwen3.5 2B"
+        case .qwen4: "Qwen4 35B-A3B"
+        }
+    }
+}
+
 enum OpenRouterDataPolicy: String, Codable, CaseIterable, Identifiable, Sendable {
     case privateOnly
     case accountPolicy
@@ -301,6 +315,11 @@ struct AppSettings: Codable, Equatable {
     var windowHandoffEnabled: Bool = false
     var windowHandoffShortcut: DictationShortcut = .windowHandoffDefault
     var shadowEnabled: Bool = false
+    var shadowLocalEnabled: Bool = false
+    var shadowLiveEnabled: Bool = false
+    var shadowLiveModel: ShadowLiveModel = .automatic
+    var shadowControlEnabled: Bool = false
+    var shadowMeetingsEnabled: Bool = false
     var shadowShortcut: DictationShortcut = .shadowDefault
     var shadowTriggerMode: DictationTriggerMode = .pushToTalk
     var shadowSpeakReplies: Bool = true
@@ -794,6 +813,11 @@ struct AppSettings: Codable, Equatable {
         case windowHandoffEnabled
         case windowHandoffShortcut
         case shadowEnabled
+        case shadowLocalEnabled
+        case shadowLiveEnabled
+        case shadowLiveModel
+        case shadowControlEnabled
+        case shadowMeetingsEnabled
         case shadowShortcut
         case shadowTriggerMode
         case shadowSpeakReplies
@@ -1046,6 +1070,11 @@ struct AppSettings: Codable, Equatable {
         try c.encode(windowHandoffEnabled, forKey: .windowHandoffEnabled)
         try c.encode(windowHandoffShortcut, forKey: .windowHandoffShortcut)
         try c.encode(shadowEnabled, forKey: .shadowEnabled)
+        try c.encode(shadowLocalEnabled, forKey: .shadowLocalEnabled)
+        try c.encode(shadowLiveEnabled, forKey: .shadowLiveEnabled)
+        try c.encode(shadowLiveModel, forKey: .shadowLiveModel)
+        try c.encode(shadowControlEnabled, forKey: .shadowControlEnabled)
+        try c.encode(shadowMeetingsEnabled, forKey: .shadowMeetingsEnabled)
         try c.encode(shadowShortcut, forKey: .shadowShortcut)
         try c.encode(shadowTriggerMode, forKey: .shadowTriggerMode)
         try c.encode(shadowSpeakReplies, forKey: .shadowSpeakReplies)
@@ -1286,6 +1315,11 @@ struct AppSettings: Codable, Equatable {
         windowHandoffShortcut = storedWindowHandoffShortcut.quickRecallProblem == nil
             ? storedWindowHandoffShortcut : defaults.windowHandoffShortcut
         shadowEnabled = decode(.shadowEnabled, defaults.shadowEnabled)
+        shadowLocalEnabled = decode(.shadowLocalEnabled, defaults.shadowLocalEnabled)
+        shadowLiveEnabled = decode(.shadowLiveEnabled, defaults.shadowLiveEnabled)
+        shadowLiveModel = decode(.shadowLiveModel, defaults.shadowLiveModel)
+        shadowControlEnabled = decode(.shadowControlEnabled, defaults.shadowControlEnabled)
+        shadowMeetingsEnabled = decode(.shadowMeetingsEnabled, defaults.shadowMeetingsEnabled)
         let storedShadowShortcut = decode(.shadowShortcut, defaults.shadowShortcut)
         shadowShortcut = storedShadowShortcut.problem == nil
             ? storedShadowShortcut : defaults.shadowShortcut

@@ -64,6 +64,8 @@ pub(super) struct UiaReader {
     client: Option<Client>,
 }
 
+pub(crate) mod shadow;
+
 impl UiaReader {
     pub(super) fn new() -> Self {
         Self { client: None }

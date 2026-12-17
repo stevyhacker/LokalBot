@@ -39,6 +39,15 @@ fn details(_: &Settings) -> String {
     lokalbot_i18n::tr("Open details").into()
 }
 
+pub fn shadow_model_label(model: lokalbot_core::settings::ShadowLiveModel) -> &'static str {
+    use lokalbot_core::settings::ShadowLiveModel;
+    match model {
+        ShadowLiveModel::Automatic => "Automatic",
+        ShadowLiveModel::Compact => "Qwen3.5 2B",
+        ShadowLiveModel::Qwen4 => "Qwen4 35B-A3B",
+    }
+}
+
 pub fn theme_label(theme: AppTheme) -> &'static str {
     match theme {
         AppTheme::System => lokalbot_i18n::tr("Match System"),
@@ -164,6 +173,41 @@ pub const ENTRIES: &[Entry] = &[
         category: Ask,
         aliases: "quick recall hotkey keyboard",
         value: |s| s.quick_recall_shortcut.clone(),
+    },
+    Entry {
+        id: "settings.shadowLocalEnabled",
+        title: "Use Local Shadow",
+        category: Ask,
+        aliases: "shadow local guide control command document keyboard",
+        value: |s| on_off(s.shadow_local_enabled),
+    },
+    Entry {
+        id: "settings.shadowLiveEnabled",
+        title: "Hands-free session",
+        category: Ask,
+        aliases: "shadow local voice microphone window live screen hands free",
+        value: |s| on_off(s.shadow_live_enabled),
+    },
+    Entry {
+        id: "settings.shadowLiveModel",
+        title: "Model",
+        category: Ask,
+        aliases: "local shadow hands free vision screen draft model automatic qwen3.5 2b qwen4 35b",
+        value: |s| lokalbot_i18n::tr(shadow_model_label(s.shadow_live_model)).into(),
+    },
+    Entry {
+        id: "settings.shadowControlEnabled",
+        title: "Allow document changes",
+        category: Ask,
+        aliases: "shadow local guide control command document keyboard",
+        value: |s| on_off(s.shadow_control_enabled),
+    },
+    Entry {
+        id: "settings.shadowMeetingsEnabled",
+        title: "Allow meeting drafts",
+        category: Ask,
+        aliases: "shadow local guide control command document keyboard",
+        value: |s| on_off(s.shadow_meetings_enabled),
     },
     Entry {
         id: "settings.selectionActionsEnabled",

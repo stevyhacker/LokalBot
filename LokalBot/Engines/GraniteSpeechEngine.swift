@@ -330,10 +330,11 @@ actor GraniteSpeechEngine: TranscriptionEngine {
             modelFileName: modelFileName,
             vocabularyPrompt: vocabularyPrompt)
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await InferenceURLSession.loopbackTranscription.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw EngineError.transcriptionFailed("no response") }
         guard (200..<300).contains(http.statusCode) else {
-            let message = String(decoding: data.prefix(512), as: UTF8.self)
+            let raw = String(decoding: data.prefix(2048), as: UTF8.self)
+            let message = String(ScreenContextPrivacy.redact(raw).text.prefix(512))
             throw EngineError.transcriptionFailed("HTTP \(http.statusCode): \(message)")
         }
         guard let payload = try? JSONDecoder().decode(TranscriptionResponse.self, from: data),

@@ -56,7 +56,8 @@ impl Reply {
                     text
                 }
             });
-        let detail: String = detail.chars().take(600).collect();
+        let (redacted, _) = lokalbot_core::text::redaction(&detail);
+        let detail: String = redacted.chars().take(600).collect();
         let detail = match &self.request_id {
             Some(id) => format!("{detail} (request ID: {id})"),
             None => detail,
@@ -70,8 +71,9 @@ impl Reply {
 }
 
 fn unreachable(base: &str, err: ureq::Error) -> anyhow::Error {
+    let (redacted, _) = lokalbot_core::text::redaction(&err.to_string());
     log::warn!(
-        "text engine transport failure host={} error={err}",
+        "text engine transport failure host={} error={redacted}",
         host_label(base)
     );
     AiError::ServerUnreachable(base.to_string()).into()

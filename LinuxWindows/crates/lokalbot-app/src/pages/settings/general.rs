@@ -242,7 +242,186 @@ impl SettingsPage {
         }
 
         let sources = self.ask_sources_section(&settings, cx);
-        vec![shortcut, selection_actions, sources]
+        let mut shadow = Section::new(lokalbot_i18n::tr("Local Shadow"));
+        let wayland = lokalbot_platform::session::is_wayland();
+        let apps = if cfg!(windows) {
+            "Word, LibreOffice Writer, Notepad"
+        } else {
+            "LibreOffice Writer, Evince, Mousepad, gedit"
+        };
+        for (id, title, help, enabled, update) in [
+            (
+                "settings.shadowLocalEnabled",
+                "Use Local Shadow",
+                if wayland {
+                    lokalbot_i18n::tr("Local Shadow requires X11 on Linux.").to_string()
+                } else if settings.shadow_live_enabled {
+                    format!("Ctrl+Alt+J · {} {apps}", lokalbot_i18n::tr("Press once and speak in English."))
+                } else {
+                    format!(
+                        "Ctrl+Alt+J · {} {} {apps}",
+                        lokalbot_i18n::tr("Tap to type. Hold to speak. Use English commands."),
+                        lokalbot_i18n::tr("No screenshots or cloud requests.")
+                    )
+                },
+                settings.shadow_local_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_local_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+            (
+                "settings.shadowLiveEnabled",
+                "Hands-free session",
+                lokalbot_i18n::tr("Listen and read the active window until you say “Stop”. Audio and frames stay in memory.").to_string(),
+                settings.shadow_live_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_live_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+            (
+                "settings.shadowControlEnabled",
+                "Allow document changes",
+                lokalbot_i18n::tr("Format text, zoom or insert reviewed text.").to_string(),
+                settings.shadow_control_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_control_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+            (
+                "settings.shadowMeetingsEnabled",
+                "Allow meeting drafts",
+                format!(
+                    "{} “Draft from meeting Northwind”",
+                    lokalbot_i18n::tr("Draft from the notes of one named meeting.")
+                ),
+                settings.shadow_meetings_enabled,
+                (|s: &mut lokalbot_core::Settings, on| {
+                    s.shadow_meetings_enabled = on;
+                }) as fn(&mut lokalbot_core::Settings, bool),
+            ),
+        ] {
+            let data = data.clone();
+            shadow = shadow.row(
+                id,
+                settings_row::row(
+                    id,
+                    lokalbot_i18n::tr(title),
+                    Some(help.into()),
+                    settings_row::switch(id, enabled, move |on, _, cx| {
+                        data.update(cx, |data, cx| data.update_settings(|s| update(s, on), cx))
+                    })
+                    .disabled(
+                        !enabled
+                            && (wayland
+                                || (id == "settings.shadowLiveEnabled" && !settings.shadow_local_enabled)
+                                || (id == "settings.shadowMeetingsEnabled"
+                                    && !settings.shadow_control_enabled)),
+                    ),
+                    self.is_focused(id),
+                    cx,
+                ),
+            );
+        }
+        if settings.shadow_live_enabled && !wayland {
+            use lokalbot_ai::catalog::LivePair;
+            use lokalbot_core::settings::ShadowLiveModel;
+            const MODES: [ShadowLiveModel; 3] = [
+                ShadowLiveModel::Automatic,
+                ShadowLiveModel::Compact,
+                ShadowLiveModel::Qwen4,
+            ];
+            let model_id = "settings.shadowLiveModel";
+            let target = data.clone();
+            shadow = shadow.row(
+                model_id,
+                settings_row::row(
+                    model_id,
+                    lokalbot_i18n::tr("Model"),
+                    (settings.shadow_live_model == ShadowLiveModel::Automatic)
+                        .then(|| lokalbot_i18n::tr("Automatic chooses an installed model based on memory and response time.").into()),
+                    settings_row::segmented(
+                        model_id,
+                        &MODES.map(catalog::shadow_model_label),
+                        MODES
+                            .iter()
+                            .position(|m| *m == settings.shadow_live_model)
+                            .unwrap_or(0),
+                        move |index, _, cx| {
+                            target.update(cx, |data, cx| {
+                                data.update_settings(|s| s.shadow_live_model = MODES[index], cx)
+                            });
+                        },
+                        cx,
+                    ),
+                    self.is_focused(model_id),
+                    cx,
+                ),
+            );
+            let state = data.read(cx);
+            let pair = LivePair::select(
+                settings.shadow_live_model,
+                || {
+                    cx.try_global::<crate::bridge::EngineHandle>()
+                        .is_some_and(|engine| engine.0.runtime().large_live_model_ready())
+                },
+                |entry| state.models.installed.iter().any(|id| id == entry.id),
+            );
+            let models = pair.unwrap_or(LivePair::Compact).entries();
+            let needed: Vec<_> = models
+                .into_iter()
+                .filter(|entry| !state.models.installed.iter().any(|id| id == entry.id))
+                .collect();
+            let progress = needed
+                .iter()
+                .find_map(|entry| state.downloads.get(entry.id).filter(|d| d.error.is_none()));
+            let id = "settings.shadowVisionModel";
+            let control = if needed.is_empty() {
+                settings_row::value(lokalbot_i18n::tr("Ready"), cx).into_any_element()
+            } else if let Some(download) = progress {
+                settings_row::value(
+                    lokalbot_i18n::format(
+                        "Downloading · {0}%",
+                        &[("0", format!("{}", (download.fraction() * 100.).round()))],
+                    ),
+                    cx,
+                )
+                .into_any_element()
+            } else {
+                let total = needed.iter().map(|entry| entry.size_bytes).sum();
+                let data = data.clone();
+                Button::new(id)
+                    .small()
+                    .outline()
+                    .label(lokalbot_i18n::format(
+                        "Download · {size}",
+                        &[("size", super::models::size_label(total))],
+                    ))
+                    .on_click(move |_, _, cx| {
+                        data.update(cx, |data, cx| {
+                            for entry in &needed {
+                                data.request(
+                                    crate::state::AppEvent::DownloadModel(entry.id.into()),
+                                    cx,
+                                );
+                            }
+                        })
+                    })
+                    .into_any_element()
+            };
+            shadow = shadow.row(
+                id,
+                settings_row::row(
+                    id,
+                    format!("{} · {}", models[0].display_name, lokalbot_i18n::tr("Vision")),
+                    (settings.shadow_live_model == ShadowLiveModel::Automatic)
+                        .then(|| lokalbot_i18n::tr("Optional for pictures and colors. Without it, answers use visible text.").into()),
+                    control,
+                    false,
+                    cx,
+                ),
+            );
+        }
+        vec![shortcut, selection_actions, shadow, sources]
     }
 
     fn ask_sources_section(

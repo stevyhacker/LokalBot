@@ -201,6 +201,23 @@ Turn on selection actions in **Settings → Ask** (**Settings → General** on W
 
 </details>
 
+**Talk to Local Shadow while you work.** In **Settings → Ask**, enable **Use Local Shadow** and **Hands-free session**. Install a local Qwen3-ASR speech model and a built-in writing model. For pictures and colors, install the optional vision model and its projector. On Mac, enable the Shadow Mode shortcut and allow Accessibility, Input Monitoring, Microphone and Screen Recording.
+
+Focus a document and press **⌃⇧ S** on Mac or **Ctrl+Alt+J** on Windows or Linux (X11) once. When **Listening** appears, ask “What’s on my screen?” or “Show me Northwind”. Ask “What changed?” as the window updates. The card shows answers and lets you interrupt with another request. Say **“Stop”** to finish. The session stays in one window and ends if you take over or switch apps.
+
+<details>
+<summary>Document changes, meeting drafts and supported apps</summary>
+
+Guide is read-only. Enable **Allow document changes** to try “Select Northwind”, “Make this bold” or “Zoom in” where supported. To place an answer at the caret, say “Insert that”. Review the destination and text, use “Next page” if needed, then say **“Insert the draft”** or **“Cancel draft”**. Insertion needs a separate spoken confirmation after the final preview. Saving and sending remain yours.
+
+With **Allow meeting drafts** enabled, try “Draft from meeting Northwind” using a meeting from your library. Check the title and date. Say “Keep only the first sentence” to revise, or “Open meeting” to cancel the draft and inspect the notes.
+
+With **Hands-free session** off, tap to type or hold to speak and release to submit. In that mode use the **Insert** button to approve text. Typed formatting, zoom and literal insertion need no model or screen capture. On Mac, turning off **Use Local Shadow** restores conversational Shadow and its provider settings.
+
+English commands work with native controls in TextEdit and Preview on Mac and [selected apps on Linux and Windows](LinuxWindows/README.md#local-shadow). The live view skips browsers, private windows and excluded apps. It needs local text recognition for screen answers. [Supported operations](Docs/decisions/0025-shadow-mode.md#local-shadow) · [Privacy](PRIVACY.md#shortcuts-writing-assistants-and-handoffs) · [Measured latency](Benchmarks/ShadowControl/LIVE.md)
+
+</details>
+
 <a id="draft-the-follow-up"></a>**Draft the follow-up.** Prepare local follow-up drafts, and get daily briefs and weekly work logs. You review and send them yourself.
 
 ### Recall & timeline

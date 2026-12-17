@@ -37,6 +37,7 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Agent Mode | ✓ | ✓ (Git Bash, or PowerShell without it) | Runs the pi coding agent with your Think model. Setup downloads Bun and pi (pinned and checksum-verified, about 75 MB on Linux and 80 MB on Windows). File changes and commands need your approval. |
 | Import recordings, merge meetings, meeting boundaries | ✓ | ✓ | Import an audio or video file from the Meetings header or by dropping it on the list: MP3, M4A/AAC, MP4/MOV, WAV, AIFF, CAF, FLAC, Ogg Vorbis and MKV (not Opus). Every audio track is mixed into the meeting's `system.wav`. Ctrl-click or Shift-click meetings to merge them into one timeline, with Undo; **Edit start and end…** keeps part of a recording and rebuilds its notes. A Mac reads the WAV tracks these write. |
 | Calendar | ✓ (private iCal/CalDAV links; Evolution Data Server, including GNOME Online Accounts) | ✓ (private iCal/CalDAV links) | Off until you turn it on in Settings → Meetings. Titles and stamps recordings like macOS, backs browser calls with the event's meeting link, splits back-to-back meetings, suggests attendee names for speakers, and lists today's meetings on Today with Join, Record and a pre-meeting brief from the local Think model. Links are kept in the system credential store. |
+| [Local Shadow](#local-shadow) | X11 with AT-SPI | UI Automation and supported native edit controls | Off by default. Guide, formatting, zoom and reviewed insertion have distinct requirements. |
 | Selection actions | X11; on Wayland, through the shortcuts portal on KDE Plasma and GNOME 48 or later, and a key bound to `lokalbot selection-actions` in your compositor elsewhere | ✓ | Accessibility first, then X11's primary selection when the frontmost app owns it, then Ctrl+C (never in terminals). Apps without accessibility get copy-only results. |
 | Spoken summaries | ✓ | ✓ | Read summaries and answers aloud, or export a WAV, with Kokoro 82M on this computer. |
 | Remembered speakers | ✓ | ✓ | Naming a speaker teaches an encrypted voice profile; later meetings offer the name for you to apply. Unlike on macOS, names aren't applied automatically: the matching thresholds haven't been calibrated on real calls with this voice model. |
@@ -47,6 +48,26 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Actions page, People and Projects curation, agent handoff | ✓ | ✓ | Threads, filters and batch status; merge people and projects; Open in Agent, Claude Code or Codex fills the prompt and never sends it. |
 | Sharing with phones and tablets | ✓ | ✓ | Off until you turn it on in Settings → Phones & tablets. A firewall must allow TCP port 17890. Paired devices can also send their recordings here, where they become meetings. |
 | Gmail in meeting briefs | — | — | macOS only for now: it needs a Google OAuth client registered for desktop apps. |
+
+## Local Shadow
+
+Open **Settings → Ask → Local Shadow** and enable **Use Local Shadow**. For a voice session, enable **Hands-free session**, focus a document and press **Ctrl+Alt+J** once. Wait for **Listening**. Try “What changed?”, “Show me Northwind” or “What color is the shape?” and interrupt with a follow-up at any time. Say “Stop” to finish. The microphone and window feed run only during the visible session. Switching windows or taking over also stops it.
+
+With hands-free mode off, tap the shortcut to type or hold it to speak and release to submit. Escape cancels pending work in both modes. Resolve shortcut conflicts before first use.
+
+| App | Native operations |
+| --- | --- |
+| LibreOffice Writer on X11 | Locate and toggle Bold, Italic or Underline on the Formatting toolbar. Select a unique phrase, clear the selection or insert reviewed text at a caret in the focused paragraph. |
+| Evince on X11 | Locate zoom and change the document zoom level. |
+| Mousepad or gedit on X11 | Select text, move to the start or end, or insert reviewed text at a caret in an editable multiline field. |
+| Word or LibreOffice Writer on Windows | Select a unique phrase or clear the selection. Locate or change formatting toggles and the status-bar zoom slider when exposed through UI Automation. |
+| Notepad on Windows | Selection, navigation and reviewed insertion in a supported native Edit or RichEdit field. |
+
+Guide is read-only. **Allow document changes** enables “Select Northwind”, “Make this bold”, “Turn it off”, “Clear the selection” and “Zoom out” in supported apps. Selection and navigation by voice require hands-free mode. An insert needs a collapsed caret. Say “Insert hello” or follow a screen answer with “Insert that”. **Allow meeting drafts** adds “Draft from meeting Northwind”. Review the destination and source, say “Keep only the first sentence” to revise and “Next page” to see more. Say “Insert the draft” after the final page or “Cancel draft”. “Open meeting” ends the session and opens the cited notes. In one-shot mode, click **Insert** to approve.
+
+Under **Hands-free session → Model**, leave **Automatic** selected to use an installed model for screen answers, drafts and rewrites. CPU-only PCs favor **Qwen3.5 2B**. A PC with roughly 48 GiB of RAM, a compatible GPU with at least 24,000 MiB of video memory and the full **Qwen4 35B-A3B** pair can use Qwen4. Repeated slow replies or a generation failure favor the compact model next session. Either manual choice requires its own weights and vision projector. Use **Download** to install missing files. See [routing and measured results](../Benchmarks/ShadowControl/AUTOMATIC.md).
+
+Typing direct commands needs no model. Voice uses installed Qwen3-ASR weights. Screen questions need local text recognition. Without a suitable vision pair, Automatic can use an installed local writer with visible text. No remote provider or paid account is required. Browser windows, excluded apps, sensitive fields and ambiguous actions are blocked. Unknown app paths, sandboxed packages, custom toolbars and localized control names can prevent native control. On Linux, use X11 with XInput 2.1, XRes and AT-SPI. Hands-free mode additionally requires the Composite extension. Wayland lacks the target and input checks used here. See [the design](../Docs/decisions/0025-shadow-mode.md#local-shadow) and [the voice benchmark](../Benchmarks/ShadowControl/LIVE.md).
 
 ## Think providers
 
