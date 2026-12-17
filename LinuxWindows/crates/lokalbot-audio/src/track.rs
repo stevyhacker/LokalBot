@@ -60,6 +60,7 @@ pub(crate) struct TrackState {
     level_at_ms: AtomicU64,
     last_audio_ms: AtomicU64,
     last_audible_ms: AtomicU64,
+    last_speech_ms: AtomicU64,
     dropped_buffers: AtomicU64,
     pub running: AtomicBool,
     pub attached: AtomicBool,
@@ -77,6 +78,7 @@ impl TrackState {
             level_at_ms: AtomicU64::new(NEVER),
             last_audio_ms: AtomicU64::new(NEVER),
             last_audible_ms: AtomicU64::new(NEVER),
+            last_speech_ms: AtomicU64::new(NEVER),
             dropped_buffers: AtomicU64::new(0),
             running: AtomicBool::new(false),
             attached: AtomicBool::new(false),
@@ -125,6 +127,11 @@ impl TrackState {
     pub fn since_audible_ms(&self) -> Option<u64> {
         let at = self.last_audible_ms.load(Ordering::Relaxed);
         (at != NEVER).then(|| self.now_ms().saturating_sub(at))
+    }
+
+    pub fn last_speech(&self) -> Option<Instant> {
+        let at = self.last_speech_ms.load(Ordering::Relaxed);
+        (at != NEVER).then(|| self.origin + Duration::from_millis(at))
     }
 
     pub fn has_audio(&self) -> bool {
@@ -366,6 +373,45 @@ impl LevelMeter {
 
 pub(crate) const WRITE_FAILED: &str = "Could not write audio";
 
+#[derive(Default)]
+struct SpeechMeter {
+    detector: earshot::Detector,
+    pending: Vec<f32>,
+    frame: u64,
+    voiced: std::collections::VecDeque<u64>,
+}
+
+impl SpeechMeter {
+    fn observe(&mut self, segment: &Segment<'_>, state: &TrackState, at: Instant) {
+        const REQUIRED: usize = 2 * earshot::SAMPLE_RATE / earshot::FRAME_SIZE;
+        const WINDOW: u64 = (10 * earshot::SAMPLE_RATE / earshot::FRAME_SIZE) as u64;
+        match segment {
+            Segment::Silence(frames) => {
+                self.frame += frames / earshot::FRAME_SIZE as u64;
+                self.pending.clear();
+                self.detector.reset();
+            }
+            Segment::Samples(samples) => {
+                self.pending.extend_from_slice(samples);
+                let (frames, remainder) = self.pending.as_chunks::<{ earshot::FRAME_SIZE }>();
+                for frame in frames {
+                    self.frame += 1;
+                    if self.detector.predict(frame.as_slice()).is_voice() {
+                        self.voiced.push_back(self.frame);
+                        if self.voiced.len() == REQUIRED
+                            && let Some(first) = self.voiced.pop_front()
+                            && self.frame - first < WINDOW
+                        {
+                            state.last_speech_ms.store(state.ms(at), Ordering::Relaxed);
+                        }
+                    }
+                }
+                self.pending.drain(..self.pending.len() - remainder.len());
+            }
+        }
+    }
+}
+
 fn run_writer(
     mut writer: WavWriter,
     rx: Receiver<TrackMessage>,
@@ -374,6 +420,7 @@ fn run_writer(
 ) -> io::Result<u64> {
     let mut timeline = Timeline::new(origin);
     let mut meter = LevelMeter::new();
+    let mut speech = SpeechMeter::default();
     let mut result: io::Result<()> = Ok(());
     let mut end = None;
     for message in rx.iter() {
@@ -383,6 +430,7 @@ fn run_writer(
                 if result.is_ok() {
                     let written = writer.frames();
                     result = timeline.place(&chunk, written, &mut |segment| {
+                        speech.observe(&segment, &state, chunk.received);
                         write_segment(&mut writer, segment)
                     });
                     if let Err(error) = &result {
@@ -511,6 +559,48 @@ mod tests {
         let resumed = out.samples.iter().position(|&s| s < -0.25).unwrap();
         assert!((resumed as i64 - 48_000).abs() <= 2, "{resumed}");
         assert!(out.samples[8_000..47_990].iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn reminder_distinguishes_sustained_speech_from_steady_noise_and_short_sounds() {
+        let mut speech = Vec::new();
+        crate::wav::WavReader::open(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../lokalbot-engine/assets/model-check-speech.wav"
+        )))
+        .unwrap()
+        .read_mono(usize::MAX, &mut speech)
+        .unwrap();
+        let mut seed = 42u32;
+        let noise: Vec<_> = (0..speech.len())
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed as i32 as f32 / i32::MAX as f32) * 0.05
+            })
+            .collect();
+        let detected = |samples: &[f32]| {
+            let dir = tempfile::tempdir().unwrap();
+            let start = Instant::now();
+            let writer = TrackWriter::create(&dir.path().join("test.wav"), start).unwrap();
+            let state = writer.state.clone();
+            let mut end = start;
+            for block in samples.chunks(320) {
+                end += Duration::from_secs_f64(block.len() as f64 / SAMPLE_RATE as f64);
+                writer
+                    .tx
+                    .send(TrackMessage::Audio(Chunk {
+                        samples: block.to_vec(),
+                        rate: SAMPLE_RATE,
+                        received: end,
+                    }))
+                    .unwrap();
+            }
+            writer.finish(end).unwrap();
+            state.last_speech().is_some()
+        };
+        assert!(!detected(&noise));
+        assert!(!detected(&speech[..8_000]));
+        assert!(detected(&speech));
     }
 
     #[test]

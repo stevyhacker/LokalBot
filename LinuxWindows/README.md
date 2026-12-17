@@ -48,6 +48,8 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Sharing with phones and tablets | ✓ | ✓ | Off until you turn it on in Settings → Phones & tablets. A firewall must allow TCP port 17890. Paired devices can also send their recordings here, where they become meetings. |
 | Gmail in meeting briefs | — | — | macOS only for now: it needs a Google OAuth client registered for desktop apps. |
 
+**Recording reminder.** After five minutes without sustained speech, a one-time notification offers **Stop recording**. Clicking the notification itself opens LokalBot. The separate 15-minute silence stop still applies.
+
 ## Think providers
 
 ### NVIDIA CUDA (experimental)

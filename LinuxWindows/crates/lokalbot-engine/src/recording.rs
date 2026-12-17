@@ -25,6 +25,25 @@ const SILENCE_MINIMUM_SOUND_SECONDS: f64 = 2.0;
 const SILENCE_LEVEL_THRESHOLD: f32 = 0.015;
 const SILENCE_TICK_SECONDS: f64 = 0.2;
 
+pub(crate) fn reminder_applies(id: Uuid, active: Option<Uuid>) -> bool {
+    active == Some(id)
+}
+
+#[derive(Default)]
+struct SpeechReminder {
+    sent: bool,
+}
+
+impl SpeechReminder {
+    fn due(&mut self, quiet: Duration) -> bool {
+        if self.sent || quiet < Duration::from_secs(5 * 60) {
+            return false;
+        }
+        self.sent = true;
+        true
+    }
+}
+
 struct SilenceWatch {
     last_activity: Instant,
     sound_seconds: f64,
@@ -315,6 +334,7 @@ impl Recording {
                 .name("lokalbot-recording-levels".into())
                 .spawn(move || {
                     let mut silence_watch = SilenceWatch::new(Instant::now());
+                    let mut reminder = SpeechReminder::default();
                     let mut silence_stop_sent = false;
                     while !stop.load(Ordering::Relaxed) {
                         let mut should_stop_for_silence = false;
@@ -338,6 +358,13 @@ impl Recording {
                             {
                                 silence_stop_sent = true;
                                 should_stop_for_silence = true;
+                            }
+                            if !silence_stop_sent
+                                && reminder.due(active.recorder.time_without_speech())
+                            {
+                                shared.emit(EngineEvent::Recording(
+                                    RecordingUpdate::SpeechReminder(watched_meeting_id),
+                                ));
                             }
                             shared.emit(EngineEvent::Recording(RecordingUpdate::Levels {
                                 mic: levels.mic,
@@ -869,6 +896,27 @@ mod tests {
                 needs_confirmation: false,
             },
         }
+    }
+
+    #[test]
+    fn reminder_stop_cannot_end_a_later_recording() {
+        let id = Uuid::new_v4();
+        assert!(reminder_applies(id, Some(id)));
+        assert!(!reminder_applies(id, Some(Uuid::new_v4())));
+        assert!(!reminder_applies(id, None));
+    }
+
+    #[test]
+    fn reminder_fires_once_after_five_minutes_without_sustained_speech() {
+        let mut reminder = SpeechReminder::default();
+        assert!(!reminder.due(Duration::from_secs(299)));
+        assert!(!reminder.due(Duration::ZERO));
+        assert!(!reminder.due(Duration::from_secs(299)));
+        assert!(reminder.due(Duration::from_secs(300)));
+        assert!(!reminder.due(Duration::from_secs(301)));
+        assert!(!reminder.due(Duration::ZERO));
+        assert!(!reminder.due(Duration::from_secs(300)));
+        assert!(SpeechReminder::default().due(Duration::from_secs(301)));
     }
 
     #[test]

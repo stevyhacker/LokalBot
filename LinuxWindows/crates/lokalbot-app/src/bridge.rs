@@ -554,6 +554,15 @@ fn apply_event(
                 }
                 data.reload(cx);
             }
+            RecordingUpdate::SpeechReminder(id) => {
+                if data
+                    .recording
+                    .meeting()
+                    .is_some_and(|meeting| meeting.id == id)
+                {
+                    crate::desktop::notify_recording_reminder(id, cx);
+                }
+            }
             RecordingUpdate::CaptureWarnings { warnings, notify } => {
                 let next: Vec<SharedString> = warnings
                     .iter()

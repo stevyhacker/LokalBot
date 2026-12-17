@@ -32,6 +32,7 @@ enum DesktopEvent {
         call_id: uuid::Uuid,
         title: String,
     },
+    StopFromReminder(uuid::Uuid),
     ShowUpdate,
     ShortcutsApplied(Vec<ShortcutOutcome>),
     ShortcutsUnavailable,
@@ -671,6 +672,9 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
         DesktopEvent::RecordDetected { call_id, title } => {
             crate::bridge::send(Command::AcceptDetectedRecording { call_id, title }, cx)
         }
+        DesktopEvent::StopFromReminder(id) => {
+            crate::bridge::send(Command::StopRecordingFromReminder(id), cx)
+        }
         DesktopEvent::ShowUpdate => data.update(cx, |data, cx| {
             data.open_settings(SettingsCategory::General, cx)
         }),
@@ -777,6 +781,34 @@ pub fn notify_meeting_detected(call_id: uuid::Uuid, title: String, cx: &mut App)
     });
 }
 
+fn reminder_action(action: &str, id: uuid::Uuid) -> Option<DesktopEvent> {
+    match action {
+        "stop" => Some(DesktopEvent::StopFromReminder(id)),
+        "default" => Some(DesktopEvent::Ipc(IpcCommand::Show)),
+        _ => None,
+    }
+}
+
+pub fn notify_recording_reminder(id: uuid::Uuid, cx: &mut App) {
+    let Some(desktop) = desktop(cx) else { return };
+    let tx = desktop.sender.clone();
+    std::thread::spawn(move || {
+        if let Err(err) = lokalbot_platform::notify::notify_with_timeout(
+            lokalbot_i18n::tr("Recording in progress"),
+            lokalbot_i18n::tr("No speech detected"),
+            &[("stop", lokalbot_i18n::tr("Stop recording"))],
+            Some(Box::new(move |action| {
+                if let Some(event) = reminder_action(&action, id) {
+                    let _ = tx.send_blocking(event);
+                }
+            })),
+            Some(lokalbot_platform::notify::MEETING_PROMPT_LIFETIME),
+        ) {
+            log::warn!("recording reminder notification failed: {err:#}");
+        }
+    });
+}
+
 pub fn notify_recording_saved(saved: lokalbot_engine::RecordingSaved) {
     std::thread::spawn(move || {
         if let Err(err) = lokalbot_platform::notify(
@@ -845,6 +877,19 @@ mod tests {
         assert!(syncs.begin(call));
         syncs.finish(call, shortcuts, true);
         syncs
+    }
+
+    #[test]
+    fn reminder_requires_an_explicit_stop_action() {
+        let id = uuid::Uuid::new_v4();
+        assert!(matches!(
+            reminder_action("default", id),
+            Some(DesktopEvent::Ipc(IpcCommand::Show))
+        ));
+        assert!(
+            matches!(reminder_action("stop", id), Some(DesktopEvent::StopFromReminder(target)) if target == id)
+        );
+        assert!(reminder_action("ignore", id).is_none());
     }
 
     #[test]
