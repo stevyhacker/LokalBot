@@ -433,7 +433,7 @@ LokalBot [GPLv3](LICENSE) altında özgür bir yazılımdır. Otomatik tamamlama
 
 Ücretsiz kod imzalama [SignPath.io](https://signpath.io) tarafından sağlanır, sertifika [SignPath Foundation](https://signpath.org) tarafından verilir.
 
-- **Kapsam:** GitHub Actions içinde bu depodan derlenen Windows sürüm yürütülebilir dosyaları (`lokalbot.exe`, `lokalbot-cli.exe`) ve Inno Setup kurucusu (`LokalBot-<version>-windows-x86_64-setup.exe`); yukarı akış üçüncü taraf çalışma zamanı DLL'leri yeniden imzalanmaz.
+- **Kapsam:** GitHub Actions içinde bu depodan derlenen Windows sürüm yürütülebilir dosyaları (`lokalbot.exe`, `lokalbot-cli.exe`, `lokalbot-inferd.exe`) ve Inno Setup kurucusu (`LokalBot-<version>-windows-x86_64-setup.exe`). Yukarı akış üçüncü taraf çalışma zamanı DLL'leri yeniden imzalanmaz.
 - **İşleyenler ve inceleyenler:** `stevyhacker/LokalBot` deposunun bakımcıları.
 - **Onaylayanlar:** üretim imzalama isteklerini SignPath'te elle inceleyen ve onaylayan depo sahibi (`@stevyhacker`).
 - **Gizlilik politikası:** Bu program, kullanıcı veya onu kuran ya da çalıştıran kişi tarafından açıkça istenmedikçe diğer ağ sistemlerine herhangi bir bilgi aktarmayacaktır. Bkz. [PRIVACY.md](PRIVACY.md) ve [lokalbot.com/privacy](https://www.lokalbot.com/privacy).

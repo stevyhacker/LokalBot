@@ -346,7 +346,10 @@ fn stop_reading_off_page(data: &Entity<AppData>, cx: &mut App) {
 pub fn handle_request(event: &AppEvent, cx: &mut App) -> bool {
     let command = match event {
         AppEvent::LearnSpeakerVoices => Command::LearnSpeakerVoices,
-        AppEvent::StartRecording => Command::StartRecording {
+        AppEvent::StartRecording {
+            follow_current_call,
+        } => Command::StartRecording {
+            follow_current_call: *follow_current_call,
             title: None,
             app_name: None,
         },

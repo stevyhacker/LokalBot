@@ -98,12 +98,13 @@ fn start_authorized(shared: &Shared, call_id: Option<Uuid>, source: StartSource)
         call.id == call_id
             && call.current
             && match source {
-                StartSource::Confirmed => mode != lokalbot_core::settings::AutoRecordMode::Manual,
+                StartSource::User | StartSource::Confirmed => {
+                    mode != lokalbot_core::settings::AutoRecordMode::Manual
+                }
                 StartSource::Detector | StartSource::CalendarHandoff => {
                     crate::detector::start_mode(mode, &call.meeting)
                         == lokalbot_core::settings::AutoRecordMode::Automatic
                 }
-                StartSource::User => false,
             }
     })
 }
@@ -229,6 +230,11 @@ impl Recording {
         }
         let root = self.shared.library.paths().root();
         if !start_authorized(&self.shared, request.call_id, request.source) {
+            if request.source == StartSource::User {
+                self.refuse(lokalbot_i18n::tr(
+                    "The detected call changed. Press Record again to start recording.",
+                ));
+            }
             return;
         }
         if let Some(advisory) = recording_advisory((self.free_bytes)(root)) {
@@ -404,12 +410,23 @@ impl Recording {
         self.active
             .lock()
             .as_ref()
+            .is_some_and(|active| active.call_id == Some(call_id))
+    }
+
+    pub fn can_handoff(&self, call_id: Uuid) -> bool {
+        self.active
+            .lock()
+            .as_ref()
             .is_some_and(|active| active.automatic && active.call_id == Some(call_id))
     }
 
     pub fn call_ended(&self) {
-        let automatic = self.active.lock().as_ref().is_some_and(|a| a.automatic);
-        if automatic {
+        if self
+            .active
+            .lock()
+            .as_ref()
+            .is_some_and(|a| a.call_id.is_some())
+        {
             *self.last_stopped_event.lock() = None;
             self.finish(true);
         }
@@ -887,6 +904,69 @@ mod tests {
         }
         assert!(!talking.observe(0.0, start + Duration::from_secs(15 * 60)));
         assert!(talking.observe(0.0, start + Duration::from_secs(15 * 60 + 12)));
+    }
+
+    #[test]
+    fn record_can_follow_only_the_current_call() {
+        let harness = Harness::new(Settings {
+            auto_record_mode: lokalbot_core::settings::AutoRecordMode::Ask,
+            ..Settings::default()
+        });
+        let id = Uuid::new_v4();
+        let allowed = || start_authorized(&harness.shared, Some(id), StartSource::User);
+        assert!(!allowed());
+        *harness.shared.detected_call.lock() = Some(published_call(id, true));
+        assert!(allowed());
+        *harness.shared.detected_call.lock() = Some(published_call(id, false));
+        assert!(!allowed());
+        *harness.shared.detected_call.lock() = Some(published_call(Uuid::new_v4(), true));
+        assert!(!allowed());
+    }
+
+    #[test]
+    fn record_uses_the_call_at_start_unless_independent_or_manual() {
+        use lokalbot_core::settings::AutoRecordMode;
+        for mode in [
+            AutoRecordMode::Ask,
+            AutoRecordMode::Automatic,
+            AutoRecordMode::Manual,
+        ] {
+            let harness = Harness::new(Settings {
+                auto_record_mode: mode,
+                ..Settings::default()
+            });
+            let start = |follow| crate::user_recording_start(&harness.shared, None, None, follow);
+            let before = start(true);
+            let id = Uuid::new_v4();
+            *harness.shared.detected_call.lock() = Some(published_call(id, true));
+            assert_eq!(before.call_id, None);
+            let restart = start(true);
+            assert_eq!(restart.source, StartSource::User);
+            assert_eq!(
+                restart.call_id,
+                (mode != AutoRecordMode::Manual).then_some(id)
+            );
+            assert_eq!(restart.app_name.as_deref(), Some("Teams"));
+            assert_eq!(start(false).call_id, None);
+            assert_eq!(
+                crate::user_recording_start(&harness.shared, None, Some("Zoom".into()), true)
+                    .call_id,
+                None
+            );
+            *harness.shared.detected_call.lock() = Some(published_call(id, false));
+            assert_eq!(start(true).call_id, None);
+        }
+    }
+
+    #[test]
+    fn stale_user_start_reports_why_recording_did_not_start() {
+        let harness = Harness::new(Settings::default());
+        harness.recording.start(RecordingStart {
+            call_id: Some(Uuid::new_v4()),
+            ..manual_start()
+        });
+        assert_eq!(harness.refusals().len(), 1);
+        assert!(harness.library().list_meetings().unwrap().is_empty());
     }
 
     #[test]

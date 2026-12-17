@@ -143,17 +143,19 @@ pub struct FocusedWindow {
 
 impl FocusedWindow {
     pub fn owns_pid(&self, pid: u32) -> bool {
-        if self.pid == Some(pid) {
-            return true;
-        }
         #[cfg(windows)]
-        if self.id != 0 {
-            return crate::activity::window_owns_pid(
-                windows::Win32::Foundation::HWND(self.id as usize as *mut std::ffi::c_void),
-                pid,
-            );
+        {
+            self.pid == Some(pid)
+                || (self.id != 0
+                    && crate::activity::window_owns_pid(
+                        windows::Win32::Foundation::HWND(self.id as usize as *mut std::ffi::c_void),
+                        pid,
+                    ))
         }
-        false
+        #[cfg(not(windows))]
+        {
+            self.pid == Some(pid)
+        }
     }
 }
 

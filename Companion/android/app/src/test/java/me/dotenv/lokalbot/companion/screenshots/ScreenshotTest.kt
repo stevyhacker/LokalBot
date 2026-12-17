@@ -122,6 +122,26 @@ class ScreenshotTest {
     fun phoneTimeline() = show("phone_timeline", AppNavigator(Destination.Timeline).apply { openDay(TestLibrary.yesterday.toString()) })
 
     @Test
+    @Config(qualifiers = "en-rGB-w411dp-h915dp-hdpi")
+    fun phoneTallTimelineDark() = show(
+        "phone_tall_timeline_dark",
+        AppNavigator(Destination.Timeline).apply { openDay(TestLibrary.yesterday.toString()) },
+        411,
+        915,
+        dark = true,
+    )
+
+    @Test
+    @Config(qualifiers = "en-rGB-w411dp-h915dp-hdpi")
+    fun phoneTimelineSessionsDark() = show(
+        "phone_timeline_sessions_dark",
+        AppNavigator(Destination.Timeline).apply { openDay(TestLibrary.today.toString()) },
+        411,
+        915,
+        dark = true,
+    )
+
+    @Test
     fun phoneAsk() = show("phone_ask_answer", AppNavigator(Destination.Ask)) {
         compose.onNodeWithText("What did Maya ask me?").performClick()
     }

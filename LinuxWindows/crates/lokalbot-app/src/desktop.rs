@@ -557,6 +557,7 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
         DesktopEvent::Tray(TrayEvent::Item(id)) => match id.as_str() {
             item_ids::RECORD => crate::bridge::send(
                 Command::StartRecording {
+                    follow_current_call: true,
                     title: None,
                     app_name: None,
                 },

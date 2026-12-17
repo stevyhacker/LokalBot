@@ -295,6 +295,12 @@ Android loads `UnpairedRecordingsStore` lazily on `Dispatchers.IO` instead of re
 
 Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/UnpairedRecordingsStore.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/MainActivity.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/CompanionRoot.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/settings/SettingsScreen.kt`, `Companion/ios/App/Screens/Settings/SettingsScreen.swift`, `Companion/ios/App/Screens/Settings/QRScannerView.swift`.
 
+### Single-pane Timeline never splits vertically and keeps sessions inline
+
+Material 3 Adaptive's `calculatePaneScaffoldDirective` sets `maxVerticalPartitions = 2` with a 24 dp spacer whenever a compact-width window reaches expanded height (900 dp or taller, which includes tall phones) or tabletop posture, and `SupportingPaneScaffoldDefaults.adaptStrategies()` defaults the supporting pane to `AdaptStrategy.Reflow`. Together those split Timeline into two stacked scrollable `LazyColumn` panes on tall phones. `rememberPaneDirective` forces `maxVerticalPartitions = 1` with `0.dp` vertical spacer across all layouts, and `TimelineScreen` sets `supportingPaneAdaptStrategy = AdaptStrategy.Hide`. When Timeline is in single-pane mode, `DayPane` renders sessions inline inside the same `LazyColumn` instead of behind a separate button, matching iOS while keeping the side-by-side `SessionRail` on medium and expanded widths.
+
+Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/adaptive/WindowLayout.kt` (`rememberPaneDirective`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/timeline/TimelineScreen.kt` (`TimelineScreen`, `DayPane`).
+
 ## Consequences
 
 - What a device receives or can ask about is decided only on the computer, by the declared record types and the shared classes; a new field, tool or Ask scope reaches a device only if it is added there, and the exclusion and empty-set tests must keep failing on a leak.

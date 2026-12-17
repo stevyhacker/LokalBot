@@ -28,7 +28,7 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Day memory (app and window activity) | X11, Hyprland, Sway, KDE; GNOME with the Window Calls extension | ✓ | Window titles are cleared after the retention window set in Settings → Screen & activity. |
 | Screen context (visible text, optional encrypted screenshots) | X11; Sway and Hyprland with `grim`; other Wayland desktops through the screenshot portal when it can capture just the active window | ✓ | Off until you choose it in Settings → Screen & activity. Text comes from accessibility (AT-SPI, UI Automation) and on-device OCR in your app and system languages: the recognizer built into Windows, or Tesseract on Linux, with ocrs as the fallback for Latin letters. Any download is offered in that same setting and starts only when you ask. Screenshots are AES-GCM encrypted with a key in the system credential store. |
 | Dictation (hold a shortcut, speak, release) | X11; on Wayland, KDE Plasma and GNOME 48 or later take the shortcut from LokalBot through the desktop's shortcuts portal, which may ask you to confirm it; on other Wayland desktops bind a key to `lokalbot dictate` in your compositor | ✓ | Transcribe inserts what you said; Compose rewrites it with the Think model. Pastes at the cursor, or copies to the clipboard and says why when it cannot. Players pause while you dictate and resume afterwards. On X11 and Windows the shortcut can be two modifier keys alone. |
-| Meeting detection | ✓ (PulseAudio source outputs) | ✓ (WASAPI capture sessions and UI Automation) | Asks with a notification by default. Choosing **Record** there, or **Record automatically**, stops that recording when the same call ends. **Wait before stopping** is the delay after the call's own evidence disappears. The Record button does not follow the call. Any recording still stops after 15 minutes with no one talking. Windows recognizes Yandex Telemost and MTS Link in the browser and in their desktop clients, plus the native eXpress client. Under Settings → Meetings, **Detect other browser calls** enables microphone-based detection for other sites, and **Additional call apps** lets you choose an application file and remove it from detection later. |
+| Meeting detection | ✓ (PulseAudio source outputs) | ✓ (WASAPI capture sessions and UI Automation) | Asks with a notification by default. Choosing **Record** there, or **Record automatically**, stops that recording when the same call ends. **Wait before stopping** is the delay after the call's own evidence disappears. In Ask and Automatic modes, **Record** (including the shortcut and tray) also follows a call already detected at start. Use **Record independently** from the arrow next to Record in Meetings or the command palette to keep recording after hang-up. Manual mode and starts without a current call stay independent. Any recording still stops after 15 minutes with no one talking. Windows recognizes Yandex Telemost and MTS Link in the browser and in their desktop clients, plus the native eXpress client. Under Settings → Meetings, **Detect other browser calls** enables microphone-based detection for other sites, and **Additional call apps** lets you choose an application file and remove it from detection later. |
 | System tray, launch at login | ✓ (StatusNotifierItem; GNOME needs the AppIndicator extension) | ✓ | |
 | `lokalbot-cli` + MCP for coding agents | ✓ | ✓ | Library access is read-only and off until you allow it in Settings → AI agents. Changing settings needs its own switch there, and anything that widens capture or sharing waits for your approval in the app. |
 | Signed automatic updates | ✓ (installed with `install.sh`, or run from the extracted folder) | ✓ (installed with the installer, or run from the extracted folder) | Checks GitHub daily; installs only when you choose Install and Relaunch. Package installs are told how to update with the package manager; other copies under `/usr`, `/opt` or Program Files are pointed at the download. On Windows, Installed apps (and winget) then shows the new version. |
@@ -100,10 +100,10 @@ remains opt-in pending broader hardware validation and performance comparisons.
 LokalBot first tries compatible system CUDA libraries. If the CUDA backend cannot
 use them, it downloads the pinned CUDA runtime, cuBLAS and cuBLASLt libraries into
 its own runtime folder. You do not need the CUDA compiler or full toolkit. A fresh
-download is at most about 646 MB (CUDA 13.5) or 786 MB (CUDA 12.8) on Linux, and
-630 MB (CUDA 13.5) or 731 MB (CUDA 12.4) on Windows. Reusing system libraries
-reduces that to the server archive: about 224 MB for CUDA 13.5, 219 MB for
-CUDA 12.8 and 358 MB for CUDA 12.4, excluding models. Settings estimates the CUDA
+download is at most about 641 MB (CUDA 13.5) or 798 MB (CUDA 12.8) on Linux, and
+626 MB (CUDA 13.5) or 745 MB (CUDA 12.4) on Windows. Reusing system libraries
+reduces that to the server archive: about 219 MB for CUDA 13.5, 231 MB for
+CUDA 12.8 and 371 MB for CUDA 12.4, excluding models. Settings estimates the CUDA
 13.5 size until setup has picked a build. Downloads are verified and an
 incomplete setup does not count as installed.
 
@@ -193,6 +193,8 @@ release has none yet, use a CI run's artifacts (`lokalbot-linux-x86_64`, `lokalb
   `lokalbot` and `lokalbot-cli` into `~/.local/bin` and adds LokalBot to your applications menu.
   Runtime needs: a Vulkan or OpenGL driver (Mesa is fine), PulseAudio or PipeWire for system audio, and
   for the built-in models the GCC OpenMP runtime (`libgomp1` on Debian and Ubuntu, `libgomp` on Fedora and Arch).
+  Meeting detection needs `pactl` (`pulseaudio-utils` on Debian and Ubuntu). It ignores playback monitors,
+  so sharing system audio alone won't start a meeting or keep one active after the app releases the mic.
   Reading screen text in other scripts needs Tesseract (`tesseract-ocr` on Debian and Ubuntu, `tesseract` on
   Fedora and Arch), which the `.deb` and `.rpm` recommend; without it, screen text reads Latin letters with ocrs.
   The same release has packages that install into `/usr/bin` with their dependencies:
@@ -388,7 +390,7 @@ use the full path above. Try it in a terminal with `lokalbot-cli brief`. Without
 
 ## Build from source
 
-Requires Rust 1.99.1 (pinned in `rust-toolchain.toml`).
+Requires Rust 1.100.1 (pinned in `rust-toolchain.toml`).
 
 ```bash
 # Ubuntu/Debian build dependencies

@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+WINDOWS_SIGN = (ROOT / ".github/workflows/windows-sign.yml").read_text(encoding="utf-8")
 
 
 def step(name: str) -> str:
@@ -171,21 +172,48 @@ class ReleaseSigningBoundaryTests(unittest.TestCase):
             self.assertIn("shasum -a 256 --check", text, rel)
             self.assertLess(text.index("shasum -a 256 --check"), text.index('chmod +x "$installer"'), rel)
 
+    def test_windows_sign_leaves_time_for_work_outside_both_signpath_waits(self):
+        sign = WINDOWS_SIGN.split("\n  sign:\n", 1)[1]
+        minutes = int(re.search(r"^    timeout-minutes: (\d+)$", sign, re.M).group(1))
+        waits = [int(t) for t in re.findall(r'wait-for-completion-timeout-in-seconds: "(\d+)"', sign)]
+        self.assertEqual(waits, [1800, 1800])
+        self.assertGreaterEqual(minutes * 60 - sum(waits), 30 * 60)
+
+    def test_windows_sign_reserves_production_for_enabled_stable_tags(self):
+        dispatch = WINDOWS_SIGN.split("  workflow_dispatch:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("default: test-signing", dispatch)
+        self.assertNotIn("release-signing", dispatch)
+        sign = WINDOWS_SIGN.split("\n  sign:\n", 1)[1].split("    steps:", 1)[0]
+        self.assertIn("inputs.signing_policy_slug == 'test-signing'", sign)
+        self.assertIn("inputs.signing_policy_slug == 'release-signing'", sign)
+        caller = WORKFLOW.split("\n  windows-sign:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("github.event_name == 'push'", caller)
+        self.assertIn("!contains(github.ref_name, '-')", caller)
+        self.assertIn("vars.SIGNPATH_ENABLED == 'true'", caller)
+        publish = WORKFLOW.split("\n  linux-windows-publish:\n", 1)[1].split("    steps:", 1)[0]
+        self.assertIn("needs.windows-sign.result == 'success'", publish)
+        self.assertIn("needs.windows-sign.result == 'skipped'", publish)
+        self.assertIn("vars.SIGNPATH_ENABLED != 'true' || contains(github.ref_name, '-')", publish)
+
     def test_windows_sign_and_signpath_config_cover_lokalbot_inferd(self):
         expected = ("lokalbot.exe", "lokalbot-cli.exe", "lokalbot-inferd.exe")
-        sign_wf = (ROOT / ".github/workflows/windows-sign.yml").read_text(encoding="utf-8")
-        stage = sign_wf.split("- name: Stage unsigned LokalBot executables\n", 1)[1].split("- name: ", 1)[0]
-        verify = sign_wf.split("- name: Verify signed executables, repack archive, and build installer\n", 1)[1].split("- name: ", 1)[0]
+        stage = WINDOWS_SIGN.split("- name: Stage unsigned LokalBot executables\n", 1)[1].split("- name: ", 1)[0]
+        verify = WINDOWS_SIGN.split("- name: Verify signed executables, repack archive, and build installer\n", 1)[1].split("- name: ", 1)[0]
         for exe in expected:
             self.assertIn(f"'{exe}'", stage)
             self.assertIn(f"'{exe}'", verify)
-        tree = ET.parse(ROOT / "LinuxWindows/packaging/windows/signpath/windows-binaries.xml")
+        configs = ROOT / "LinuxWindows/packaging/windows/signpath"
         ns = {"sp": "http://signpath.io/artifact-configuration/v1"}
-        pe_files = {
-            elem.attrib["path"]: elem.attrib.get("product-name")
-            for elem in tree.findall(".//sp:pe-file", ns)
-        }
-        self.assertEqual(pe_files, {exe: "LokalBot" for exe in expected})
+        for slug, rules in (
+            ("windows-binaries", {exe: "LokalBot" for exe in expected}),
+            ("windows-installer", {"LokalBot-*-windows-x86_64-setup.exe": None}),
+        ):
+            self.assertIn(f"artifact-configuration-slug: {slug}\n", WINDOWS_SIGN)
+            tree = ET.parse(configs / f"{slug}.xml")
+            files = tree.findall("sp:zip-file/sp:pe-file", ns)
+            self.assertEqual({f.attrib["path"]: f.get("product-name") for f in files}, rules)
+            for file in files:
+                self.assertIsNotNone(file.find("sp:authenticode-sign", ns), file.attrib["path"])
 
     def test_aur_package_installs_and_checks_lokalbot_inferd(self):
         pkgbuild = (ROOT / "LinuxWindows/packaging/aur/lokalbot-bin/PKGBUILD").read_text(encoding="utf-8")

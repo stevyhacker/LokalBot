@@ -364,6 +364,10 @@ final class DayDigestPresentationTests: XCTestCase {
         XCTAssertTrue(DayDigestView.Mode.standalone.showsOtherActivity)
     }
 
+    func testTimelineDoneSectionStartsExpandedByDefault() {
+        XCTAssertTrue(DayDigestView.doneExpandedByDefault)
+    }
+
     func testLegacyUnheadedOverviewAndUnicodeHyphenDecisionSentinel() {
         let markdown = """
             ## Day summary

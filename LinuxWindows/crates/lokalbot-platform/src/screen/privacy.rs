@@ -78,14 +78,10 @@ pub fn permits_content(
         return false;
     }
     let has_domain_rules = excluded_domains.iter().any(|rule| !rule.trim().is_empty());
-    if has_domain_rules
+    !(has_domain_rules
         && (observation.has_web_content || is_browser(&observation.app_name, &observation.app_id))
         && (sanitized_url(observation.source_url.as_deref()).is_none()
-            || observation.has_unattributed_web_content)
-    {
-        return false;
-    }
-    true
+            || observation.has_unattributed_web_content))
 }
 
 pub fn settled_focus(before: Option<bool>, after: Option<bool>) -> (bool, Option<bool>) {

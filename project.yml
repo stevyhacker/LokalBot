@@ -25,19 +25,19 @@ settings:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
-    exactVersion: 0.18.6   # Cohere Transcribe 2 / 2 Nano CoreML, vDSP mel, IOSurface drain fix; offline diarizer keeps exclusive segments explicitly
+    exactVersion: 0.18.7   # Cohere Transcribe 2 / 2 Nano memory leak, ANE pow and IOSurface KV fixes; TDT v3 custom vocabulary, offline diarizer fixes
   WhisperKit:
     url: https://github.com/argmaxinc/WhisperKit
     exactVersion: 1.1.1   # crash and model-download cancellation fixes
   Qwen3Speech:
     url: https://github.com/stevyhacker/speech-swift
-    revision: 228ec483f48ad7b2104165d4c2bd8a7e91dd1775  # v0.0.29 + MLX-LM 3.32.3 pin (soniqo/speech-swift#501) + MLX-free Qwen3ForcedAlignerCoreML product, branch lokalbot-mlx-free-aligner
+    revision: 86fa8e5a8f78559b729e2e212893e679ba8fd3d4  # v0.0.30 + MLX-LM 3.32.3 pin (soniqo/speech-swift#501) + MLX-free Qwen3ForcedAlignerCoreML product, branch lokalbot-mlx-free-aligner-v0.0.30
   ArgumentParser:
     url: https://github.com/apple/swift-argument-parser
     from: "1.3.0"
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.10.0    # release packaging signs the embedded framework with our Developer ID
+    exactVersion: 2.11.0    # release packaging signs the embedded framework with our Developer ID
   swift-log:
     url: https://github.com/apple/swift-log.git
     from: "1.5.0"
@@ -46,7 +46,7 @@ packages:
     from: "1.1.0"
   DigUp:
     url: https://github.com/stevyhacker/DigUp  # fork of ARahim3/DigUp
-    revision: 3adf7c95542bf6819f80247568bdb972279c2a22  # DigUpKit only (MIT): file crawling, reading, index and search
+    revision: 39b8aa381809d49bad6c0ac3c42d50bb4352bce2  # DigUpKit only (MIT) + Sparkle from 2.10.0, branch sparkle-2.x
   # Phones and tablets: the Rust crate LinuxWindows/crates/lokalbot-sync as a
   # local package (static XCFramework + UniFFI Swift), written by
   # Scripts/build/build-sync-xcframework.sh. Vendor/ is gitignored, and Xcode
@@ -61,7 +61,7 @@ packages:
   # external `zstd` program.
   zstd:
     url: https://github.com/facebook/zstd
-    exactVersion: 1.5.7
+    exactVersion: 1.6.0
 
 # Shared application body. Both `LokalBot` (prod) and `LokalBot Dev` build the
 # SAME sources from this template and differ only in identity-bearing settings
@@ -201,8 +201,8 @@ targetTemplates:
         CFBundleDisplayName: LokalBot
         CFBundleDevelopmentRegion: en
         CFBundleIconFile: AppIcon
-        CFBundleShortVersionString: "0.16.0"
-        CFBundleVersion: "76"
+        CFBundleShortVersionString: "0.16.1"
+        CFBundleVersion: "77"
         NSMicrophoneUsageDescription: >-
           LokalBot records your side of meetings from the microphone.
           Audio stays on this Mac unless you approve a transcription server;

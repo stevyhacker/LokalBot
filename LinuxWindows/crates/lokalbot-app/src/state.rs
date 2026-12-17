@@ -1418,7 +1418,15 @@ impl AppData {
     }
 
     pub fn start_recording(&mut self, cx: &mut Context<Self>) {
-        cx.emit(AppEvent::StartRecording);
+        cx.emit(AppEvent::StartRecording {
+            follow_current_call: true,
+        });
+    }
+
+    pub fn record_independently(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::StartRecording {
+            follow_current_call: false,
+        });
     }
 
     pub fn stop_recording(&mut self, cx: &mut Context<Self>) {
@@ -1457,7 +1465,9 @@ impl AppData {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppEvent {
     LearnSpeakerVoices,
-    StartRecording,
+    StartRecording {
+        follow_current_call: bool,
+    },
     StopRecording,
     SettingsChanged,
     AppearanceChanged,
