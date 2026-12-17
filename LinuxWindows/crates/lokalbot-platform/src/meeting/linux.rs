@@ -191,8 +191,7 @@ fn parse_sources(text: &str) -> HashMap<u32, SourceKind> {
                     .lines()
                     .find_map(|line| line.trim().strip_prefix(prefix).map(str::trim))
             };
-            let name = field("Name:")?;
-            let kind = if name.ends_with(".monitor") || field("Monitor of Sink:")? != "n/a" {
+            let kind = if field("Monitor of Sink:")? != "n/a" {
                 SourceKind::Monitor
             } else {
                 SourceKind::Input
@@ -336,6 +335,15 @@ Source #8
         assert!(remaining.capturing.is_empty());
         assert_eq!(both.capturing.len(), 1);
         assert_eq!(both.capturing[0].pid, 41);
+    }
+
+    #[test]
+    fn monitor_relationship_takes_precedence_over_the_source_name() {
+        let sources = parse_sources(
+            "Source #1\nName: conference.monitor\nMonitor of Sink: n/a\nSource #2\nName: playback\nMonitor of Sink: speakers\n",
+        );
+        assert!(matches!(sources.get(&1), Some(SourceKind::Input)));
+        assert!(matches!(sources.get(&2), Some(SourceKind::Monitor)));
     }
 
     #[test]
