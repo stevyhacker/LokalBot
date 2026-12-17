@@ -383,6 +383,7 @@ struct SpeechMeter {
 
 impl SpeechMeter {
     fn observe(&mut self, segment: &Segment<'_>, state: &TrackState, at: Instant) {
+        const _: () = assert!(SAMPLE_RATE as usize == earshot::SAMPLE_RATE);
         const REQUIRED: usize = 2 * earshot::SAMPLE_RATE / earshot::FRAME_SIZE;
         const WINDOW: u64 = (10 * earshot::SAMPLE_RATE / earshot::FRAME_SIZE) as u64;
         match segment {

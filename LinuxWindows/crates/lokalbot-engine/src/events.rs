@@ -414,6 +414,7 @@ pub enum RecordingUpdate {
         saved: Option<RecordingSaved>,
     },
     SpeechReminder(Uuid),
+    SpeechReminderDismissed(Uuid),
     CaptureWarnings {
         warnings: Vec<String>,
         notify: Vec<String>,

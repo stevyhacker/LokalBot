@@ -105,6 +105,40 @@ impl ShortcutSyncs {
     }
 }
 
+struct ReminderNotification<H> {
+    generation: u64,
+    handle: Option<H>,
+}
+
+impl<H> Default for ReminderNotification<H> {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            handle: None,
+        }
+    }
+}
+
+impl<H> ReminderNotification<H> {
+    fn begin(&mut self) -> (u64, Option<H>) {
+        self.generation = self.generation.wrapping_add(1);
+        (self.generation, self.handle.take())
+    }
+
+    fn finish(&mut self, generation: u64, handle: H) -> Option<H> {
+        if self.generation == generation {
+            self.handle.replace(handle)
+        } else {
+            Some(handle)
+        }
+    }
+
+    fn dismiss(&mut self) -> Option<H> {
+        self.generation = self.generation.wrapping_add(1);
+        self.handle.take()
+    }
+}
+
 pub struct Desktop {
     tray: Option<Tray>,
     tray_state: Mutex<Option<TrayMenuState>>,
@@ -117,6 +151,7 @@ pub struct Desktop {
     pub main_window: Mutex<Option<AnyWindowHandle>>,
     working_shortcuts: Mutex<std::collections::HashMap<&'static str, String>>,
     reported_shortcuts: Mutex<std::collections::HashMap<&'static str, String>>,
+    speech_reminder: Arc<Mutex<ReminderNotification<lokalbot_platform::NotificationHandle>>>,
 }
 
 impl Desktop {
@@ -205,6 +240,7 @@ pub fn start(data: &Entity<AppData>, root: &Path, cx: &mut App) {
         main_window: Mutex::new(None),
         working_shortcuts: Mutex::new(Default::default()),
         reported_shortcuts: Mutex::new(Default::default()),
+        speech_reminder: Arc::new(Mutex::new(ReminderNotification::default())),
     });
     cx.set_global(DesktopHandle(desktop.clone()));
 
@@ -793,8 +829,13 @@ fn reminder_action(action: &str, id: uuid::Uuid) -> Option<DesktopEvent> {
 pub fn notify_recording_reminder(id: uuid::Uuid, cx: &mut App) {
     let Some(desktop) = desktop(cx) else { return };
     let tx = desktop.sender.clone();
+    let reminder = desktop.speech_reminder.clone();
+    let (generation, previous) = reminder.lock().begin();
     std::thread::spawn(move || {
-        if let Err(err) = lokalbot_platform::notify::notify_with_timeout(
+        if let Some(previous) = previous {
+            previous.close();
+        }
+        match lokalbot_platform::notify::notify_with_timeout(
             lokalbot_i18n::tr("Recording in progress"),
             lokalbot_i18n::tr("No speech detected"),
             &[("stop", lokalbot_i18n::tr("Stop recording"))],
@@ -803,11 +844,25 @@ pub fn notify_recording_reminder(id: uuid::Uuid, cx: &mut App) {
                     let _ = tx.send_blocking(event);
                 }
             })),
-            Some(lokalbot_platform::notify::MEETING_PROMPT_LIFETIME),
+            None,
         ) {
-            log::warn!("recording reminder notification failed: {err:#}");
+            Ok(handle) => {
+                if let Some(stale) = reminder.lock().finish(generation, handle) {
+                    stale.close();
+                }
+            }
+            Err(err) => {
+                log::warn!("recording reminder notification failed: {err:#}");
+            }
         }
     });
+}
+
+pub fn dismiss_recording_reminder(cx: &mut App) {
+    let Some(desktop) = desktop(cx) else { return };
+    if let Some(handle) = desktop.speech_reminder.lock().dismiss() {
+        std::thread::spawn(move || handle.close());
+    }
 }
 
 pub fn notify_recording_saved(saved: lokalbot_engine::RecordingSaved) {
@@ -891,6 +946,29 @@ mod tests {
             matches!(reminder_action("stop", id), Some(DesktopEvent::StopFromReminder(target)) if target == id)
         );
         assert!(reminder_action("ignore", id).is_none());
+    }
+
+    #[test]
+    fn reminder_notification_closes_replaced_dismissed_and_late_handles() {
+        let mut tracker = ReminderNotification::default();
+        let (first, previous) = tracker.begin();
+        assert_eq!(previous, None);
+        assert_eq!(tracker.finish(first, 1u32), None);
+        assert_eq!(tracker.dismiss(), Some(1));
+        assert_eq!(tracker.dismiss(), None);
+
+        let (second, previous) = tracker.begin();
+        assert_eq!(previous, None);
+        assert_eq!(tracker.dismiss(), None);
+        assert_eq!(tracker.finish(second, 2), Some(2));
+
+        let (third, previous) = tracker.begin();
+        assert_eq!(previous, None);
+        assert_eq!(tracker.finish(third, 3), None);
+        let (fourth, previous) = tracker.begin();
+        assert_eq!(previous, Some(3));
+        assert_eq!(tracker.finish(fourth, 4), None);
+        assert_eq!(tracker.dismiss(), Some(4));
     }
 
     #[test]

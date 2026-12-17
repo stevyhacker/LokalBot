@@ -59,9 +59,9 @@ A missing host or document, or call controls that cannot be read, do not prove t
 
 Where: `LokalBot/Services/Recording/BrowserMeetingSession.swift` (`BrowserMeetingSession.lifecycleDecision`).
 
-### Windows and Linux offer to stop once after five minutes without sustained speech
+### Windows and Linux offer to stop after five minutes without sustained speech
 
-Steady room noise can keep the level meter active after a meeting ends. Each track writer runs Earshot on the existing 16 kHz mono samples. Its voice detector ships in the binary, so the reminder needs neither a model download nor a configured transcription engine. Two seconds of voiced frames within ten seconds on either track restart the five-minute timer. Short sounds do not. Only the explicit Stop recording action requests a stop, and the engine checks the recording ID again when handling it. The separate 15-minute level-based safety stop is unchanged.
+Steady room noise can keep the level meter active after a meeting ends. Each track writer runs Earshot on the existing 16 kHz mono samples. Its voice detector ships in the binary, so the reminder needs neither a model download nor a configured transcription engine. Two seconds of voiced frames within ten seconds on either track restart the five-minute timer, dismiss any open reminder and re-arm it for a later quiet stretch. Short sounds do not. The reminder stays open until acted on, speech returns or the recording stops; only the explicit Stop recording action requests a stop, and the engine checks the recording ID again when handling it. The separate 15-minute level-based safety stop is unchanged.
 
 Where: `LinuxWindows/crates/lokalbot-audio/src/track.rs` (`SpeechMeter`), `LinuxWindows/crates/lokalbot-engine/src/recording.rs` (`SpeechReminder`).
 

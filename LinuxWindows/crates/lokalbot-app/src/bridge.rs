@@ -489,6 +489,7 @@ fn apply_event(
                 meeting,
                 has_system_audio,
             } => {
+                crate::desktop::dismiss_recording_reminder(cx);
                 data.recording = RecordingState::Recording {
                     meeting,
                     started: Instant::now(),
@@ -538,6 +539,7 @@ fn apply_event(
             RecordingUpdate::Stopped {
                 warnings, saved, ..
             } => {
+                crate::desktop::dismiss_recording_reminder(cx);
                 if let Some(saved) = saved {
                     crate::desktop::notify_recording_saved(saved);
                 }
@@ -564,6 +566,15 @@ fn apply_event(
                     .is_some_and(|meeting| meeting.id == id)
                 {
                     crate::desktop::notify_recording_reminder(id, cx);
+                }
+            }
+            RecordingUpdate::SpeechReminderDismissed(id) => {
+                if data
+                    .recording
+                    .meeting()
+                    .is_some_and(|meeting| meeting.id == id)
+                {
+                    crate::desktop::dismiss_recording_reminder(cx);
                 }
             }
             RecordingUpdate::CaptureWarnings { warnings, notify } => {
