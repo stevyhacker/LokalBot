@@ -29,7 +29,11 @@ val copySampleLibrary = tasks.register<CopySampleLibrary>("copySampleLibrary") {
 
 android {
     namespace = "me.dotenv.lokalbot.companion"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "me.dotenv.lokalbot.companion"

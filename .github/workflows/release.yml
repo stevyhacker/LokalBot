@@ -460,14 +460,14 @@ jobs:
             --verbose=2 build/LokalBot.dmg
 
       # sign_update ships in Sparkle's release tarball; the SwiftPM checkout
-      # used for the app build doesn't expose it on PATH. Same 2.10.0 pin as
+      # used for the app build doesn't expose it on PATH. Same 2.11.0 pin as
       # project.yml so the signing tool matches the framework we embed.
       - name: Fetch Sparkle sign_update
         if: github.event_name == 'push'
         run: |
           curl -fsSL -o "$RUNNER_TEMP/Sparkle.tar.xz" \
-            https://github.com/sparkle-project/Sparkle/releases/download/2.10.0/Sparkle-2.10.0.tar.xz
-          echo 'c2bf58aa8387266ac179357b1415d6f2635f044da8be41042af32425dae6da0c  '"$RUNNER_TEMP/Sparkle.tar.xz" \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz
+          echo '34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e  '"$RUNNER_TEMP/Sparkle.tar.xz" \
             | shasum -a 256 --check
           mkdir -p "$RUNNER_TEMP/sparkle"
           tar -xJf "$RUNNER_TEMP/Sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle"
@@ -588,7 +588,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-android
           path: ${{ runner.temp }}/android
@@ -735,12 +735,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-linux-x86_64
           path: LinuxWindows/dist
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.windows-sign.result == 'success' && 'release-windows-x86_64-signed' || 'release-windows-x86_64' }}
           path: LinuxWindows/dist

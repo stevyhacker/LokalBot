@@ -165,13 +165,13 @@ jobs:
           wait
           df -h /
 
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
 
       # Release builds start clean: no compiled output is restored from a cache.
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           cache-disabled: ${{ inputs.tag != '' || runner.environment == 'self-hosted' }}
 
@@ -297,7 +297,7 @@ jobs:
 
       - name: Upload test, screenshot, lint and end-to-end reports
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: companion-android-reports
           path: |
@@ -311,7 +311,7 @@ jobs:
       # The mapping decodes a stack trace from this release's shrunk build.
       - name: Keep the unsigned release APK, App Bundle and R8 mapping
         if: inputs.tag != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-android
           path: |
@@ -323,7 +323,7 @@ jobs:
 
       - name: Upload debug APK
         if: inputs.tag == ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LokalBot-Companion-debug
           path: Companion/android/app/build/outputs/apk/debug/app-debug.apk

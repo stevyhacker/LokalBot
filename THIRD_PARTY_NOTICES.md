@@ -271,7 +271,7 @@ are used under MIT ([`LICENSES/MIT.txt`](LICENSES/MIT.txt)):
 | Crate | Compiled for | License | Source |
 | --- | --- | --- | --- |
 | core-foundation-sys 0.8.7 | macOS, iOS and iPadOS | MIT OR Apache-2.0. Copyright (c) 2012-2013 Mozilla Foundation | https://github.com/servo/core-foundation-rs |
-| android_system_properties 0.1.6 | Android | MIT OR Apache-2.0. Copyright (c) 2013 Nicolas Silva | https://github.com/nical/android_system_properties |
+| android_system_properties 0.1.7 | Android | MIT OR Apache-2.0. Copyright (c) 2013 Nicolas Silva | https://github.com/nical/android_system_properties |
 
 The iPhone and iPad app otherwise uses only Apple's SDKs. The Android app
 also includes:
