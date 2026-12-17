@@ -695,6 +695,7 @@
   "Receiving audio": "音声を受信しています",
   "Recent run history": "最近の実行履歴",
   "Recommended": "推奨",
+  "Record independently": "通話とは別に録音",
   "Record system audio": "システム音声を録音する",
   "Record {title}?": "{title} を記録しますか?",
   "Recording Now": "録音中…",
