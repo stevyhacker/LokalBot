@@ -8,6 +8,7 @@ pub enum Command {
     ClearWorkMemory,
     LearnSpeakerVoices,
     StartRecording {
+        follow_current_call: bool,
         title: Option<String>,
         app_name: Option<String>,
     },
