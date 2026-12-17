@@ -835,7 +835,7 @@ pub fn notify_recording_reminder(id: uuid::Uuid, cx: &mut App) {
         if let Some(previous) = previous {
             previous.close();
         }
-        match lokalbot_platform::notify::notify_with_timeout(
+        match lokalbot_platform::notify::notify_persistent(
             lokalbot_i18n::tr("Recording in progress"),
             lokalbot_i18n::tr("No speech detected"),
             &[("stop", lokalbot_i18n::tr("Stop recording"))],
@@ -844,10 +844,10 @@ pub fn notify_recording_reminder(id: uuid::Uuid, cx: &mut App) {
                     let _ = tx.send_blocking(event);
                 }
             })),
-            None,
         ) {
             Ok(handle) => {
-                if let Some(stale) = reminder.lock().finish(generation, handle) {
+                let stale = reminder.lock().finish(generation, handle);
+                if let Some(stale) = stale {
                     stale.close();
                 }
             }
@@ -860,7 +860,8 @@ pub fn notify_recording_reminder(id: uuid::Uuid, cx: &mut App) {
 
 pub fn dismiss_recording_reminder(cx: &mut App) {
     let Some(desktop) = desktop(cx) else { return };
-    if let Some(handle) = desktop.speech_reminder.lock().dismiss() {
+    let handle = desktop.speech_reminder.lock().dismiss();
+    if let Some(handle) = handle {
         std::thread::spawn(move || handle.close());
     }
 }
