@@ -1,10 +1,10 @@
 use crate::i18n::h_flex;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
+use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ExternalPaths, FontWeight, InteractiveElement as _, IntoElement,
@@ -214,6 +214,23 @@ impl MeetingsPage {
                 })
         };
 
+        let record_options = (!recording).then(|| {
+            let data = data_entity.clone();
+            Button::new("meetings-record-options")
+                .ghost()
+                .small()
+                .icon(Icon::new(Ico::ChevronDown))
+                .tooltip(lokalbot_i18n::tr("Record independently"))
+                .dropdown_menu(move |menu, _, _| {
+                    let data = data.clone();
+                    menu.item(
+                        PopupMenuItem::new(lokalbot_i18n::tr("Record independently")).on_click(
+                            move |_, _, cx| data.update(cx, AppData::record_independently),
+                        ),
+                    )
+                })
+        });
+
         let header = v_flex()
             .flex_none()
             .p(metric::PANEL_PADDING)
@@ -229,7 +246,8 @@ impl MeetingsPage {
                             .child(Input::new(&self.search).small().cleanable(true)),
                     )
                     .child(import_button)
-                    .child(record_button),
+                    .child(record_button)
+                    .children(record_options),
             )
             .when_some(importing, |this, name| {
                 this.child(

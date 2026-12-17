@@ -13,6 +13,7 @@ pub enum Placement {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CommandAction {
     ToggleRecording,
+    RecordIndependently,
     Go(Section),
     Actions,
     FollowUp,
@@ -258,6 +259,16 @@ pub fn commands(data: &AppData, in_workspace: bool, cx: &App) -> Vec<PaletteComm
         )
         .with_shortcut(dictation_shortcut),
     ];
+    if !recording {
+        list.push(command(
+            "recording.independent",
+            Ico::CircleDot,
+            "Record independently",
+            "Recording",
+            Background,
+            A::RecordIndependently,
+        ));
+    }
     if !data.recent_dictations.is_empty() {
         list.push(command(
             "dictation.copyLast",
@@ -388,6 +399,7 @@ pub fn run(command: &PaletteCommand, cx: &mut App) {
     log::debug!("running command {}", command.id);
     let data = AppData::global(cx);
     match &command.action {
+        A::RecordIndependently => data.update(cx, |data, cx| data.record_independently(cx)),
         A::ToggleRecording => data.update(cx, |data, cx| data.toggle_recording(cx)),
         A::Go(section) => {
             let section = *section;
