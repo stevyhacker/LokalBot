@@ -32,6 +32,7 @@ enum DesktopEvent {
         call_id: uuid::Uuid,
         title: String,
     },
+    StopFromReminder(uuid::Uuid),
     ShowUpdate,
     ShortcutsApplied(Vec<ShortcutOutcome>),
     ShortcutsUnavailable,
@@ -104,6 +105,40 @@ impl ShortcutSyncs {
     }
 }
 
+struct ReminderNotification<H> {
+    generation: u64,
+    handle: Option<H>,
+}
+
+impl<H> Default for ReminderNotification<H> {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            handle: None,
+        }
+    }
+}
+
+impl<H> ReminderNotification<H> {
+    fn begin(&mut self) -> (u64, Option<H>) {
+        self.generation = self.generation.wrapping_add(1);
+        (self.generation, self.handle.take())
+    }
+
+    fn finish(&mut self, generation: u64, handle: H) -> Option<H> {
+        if self.generation == generation {
+            self.handle.replace(handle)
+        } else {
+            Some(handle)
+        }
+    }
+
+    fn dismiss(&mut self) -> Option<H> {
+        self.generation = self.generation.wrapping_add(1);
+        self.handle.take()
+    }
+}
+
 pub struct Desktop {
     tray: Option<Tray>,
     tray_state: Mutex<Option<TrayMenuState>>,
@@ -116,6 +151,7 @@ pub struct Desktop {
     pub main_window: Mutex<Option<AnyWindowHandle>>,
     working_shortcuts: Mutex<std::collections::HashMap<&'static str, String>>,
     reported_shortcuts: Mutex<std::collections::HashMap<&'static str, String>>,
+    speech_reminder: Arc<Mutex<ReminderNotification<lokalbot_platform::NotificationHandle>>>,
 }
 
 impl Desktop {
@@ -204,6 +240,7 @@ pub fn start(data: &Entity<AppData>, root: &Path, cx: &mut App) {
         main_window: Mutex::new(None),
         working_shortcuts: Mutex::new(Default::default()),
         reported_shortcuts: Mutex::new(Default::default()),
+        speech_reminder: Arc::new(Mutex::new(ReminderNotification::default())),
     });
     cx.set_global(DesktopHandle(desktop.clone()));
 
@@ -672,6 +709,9 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
         DesktopEvent::RecordDetected { call_id, title } => {
             crate::bridge::send(Command::AcceptDetectedRecording { call_id, title }, cx)
         }
+        DesktopEvent::StopFromReminder(id) => {
+            crate::bridge::send(Command::StopRecordingFromReminder(id), cx)
+        }
         DesktopEvent::ShowUpdate => data.update(cx, |data, cx| {
             data.open_settings(SettingsCategory::General, cx)
         }),
@@ -778,6 +818,54 @@ pub fn notify_meeting_detected(call_id: uuid::Uuid, title: String, cx: &mut App)
     });
 }
 
+fn reminder_action(action: &str, id: uuid::Uuid) -> Option<DesktopEvent> {
+    match action {
+        "stop" => Some(DesktopEvent::StopFromReminder(id)),
+        "default" => Some(DesktopEvent::Ipc(IpcCommand::Show)),
+        _ => None,
+    }
+}
+
+pub fn notify_recording_reminder(id: uuid::Uuid, cx: &mut App) {
+    let Some(desktop) = desktop(cx) else { return };
+    let tx = desktop.sender.clone();
+    let reminder = desktop.speech_reminder.clone();
+    let (generation, previous) = reminder.lock().begin();
+    std::thread::spawn(move || {
+        if let Some(previous) = previous {
+            previous.close();
+        }
+        match lokalbot_platform::notify::notify_persistent(
+            lokalbot_i18n::tr("Recording in progress"),
+            lokalbot_i18n::tr("No speech detected"),
+            &[("stop", lokalbot_i18n::tr("Stop recording"))],
+            Some(Box::new(move |action| {
+                if let Some(event) = reminder_action(&action, id) {
+                    let _ = tx.send_blocking(event);
+                }
+            })),
+        ) {
+            Ok(handle) => {
+                let stale = reminder.lock().finish(generation, handle);
+                if let Some(stale) = stale {
+                    stale.close();
+                }
+            }
+            Err(err) => {
+                log::warn!("recording reminder notification failed: {err:#}");
+            }
+        }
+    });
+}
+
+pub fn dismiss_recording_reminder(cx: &mut App) {
+    let Some(desktop) = desktop(cx) else { return };
+    let handle = desktop.speech_reminder.lock().dismiss();
+    if let Some(handle) = handle {
+        std::thread::spawn(move || handle.close());
+    }
+}
+
 pub fn notify_recording_saved(saved: lokalbot_engine::RecordingSaved) {
     std::thread::spawn(move || {
         if let Err(err) = lokalbot_platform::notify(
@@ -846,6 +934,42 @@ mod tests {
         assert!(syncs.begin(call));
         syncs.finish(call, shortcuts, true);
         syncs
+    }
+
+    #[test]
+    fn reminder_requires_an_explicit_stop_action() {
+        let id = uuid::Uuid::new_v4();
+        assert!(matches!(
+            reminder_action("default", id),
+            Some(DesktopEvent::Ipc(IpcCommand::Show))
+        ));
+        assert!(
+            matches!(reminder_action("stop", id), Some(DesktopEvent::StopFromReminder(target)) if target == id)
+        );
+        assert!(reminder_action("ignore", id).is_none());
+    }
+
+    #[test]
+    fn reminder_notification_closes_replaced_dismissed_and_late_handles() {
+        let mut tracker = ReminderNotification::default();
+        let (first, previous) = tracker.begin();
+        assert_eq!(previous, None);
+        assert_eq!(tracker.finish(first, 1u32), None);
+        assert_eq!(tracker.dismiss(), Some(1));
+        assert_eq!(tracker.dismiss(), None);
+
+        let (second, previous) = tracker.begin();
+        assert_eq!(previous, None);
+        assert_eq!(tracker.dismiss(), None);
+        assert_eq!(tracker.finish(second, 2), Some(2));
+
+        let (third, previous) = tracker.begin();
+        assert_eq!(previous, None);
+        assert_eq!(tracker.finish(third, 3), None);
+        let (fourth, previous) = tracker.begin();
+        assert_eq!(previous, Some(3));
+        assert_eq!(tracker.finish(fourth, 4), None);
+        assert_eq!(tracker.dismiss(), Some(4));
     }
 
     #[test]

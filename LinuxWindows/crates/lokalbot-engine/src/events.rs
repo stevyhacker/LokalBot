@@ -13,6 +13,7 @@ pub enum Command {
         app_name: Option<String>,
     },
     StopRecording,
+    StopRecordingFromReminder(Uuid),
     StopRecordingForInactivity(Uuid),
     PrepareForQuit(crossbeam_channel::Sender<bool>),
     ProcessMeeting {
@@ -412,6 +413,8 @@ pub enum RecordingUpdate {
         warnings: Vec<String>,
         saved: Option<RecordingSaved>,
     },
+    SpeechReminder(Uuid),
+    SpeechReminderDismissed(Uuid),
     CaptureWarnings {
         warnings: Vec<String>,
         notify: Vec<String>,

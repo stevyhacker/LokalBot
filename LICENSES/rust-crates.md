@@ -23,7 +23,7 @@ are listed in `THIRD_PARTY_NOTICES.md`.
 
 | License | Crates |
 | --- | ---: |
-| MIT License | 727 |
+| MIT License | 728 |
 | Apache License 2.0 | 44 |
 | Mozilla Public License 2.0 | 26 |
 | Unicode License v3 | 21 |
@@ -12655,6 +12655,7 @@ Used by:
 - accesskit_windows 0.34.0 (https://github.com/AccessKit/accesskit). Authors: The AccessKit contributors
 - adobe-cmap-parser 0.4.1 (https://github.com/jrmuizel/adobe-cmap-parser). Authors: Jeff Muizelaar <jmuizelaar@mozilla.com>
 - dasp_sample 0.11.0 (https://github.com/rustaudio/sample.git). Authors: mitchmindtree <mitchell.nordine@gmail.com>
+- earshot 2.0.0 (https://github.com/pykeio/earshot). Authors: Carson M <carson@pyke.io>
 - gpu-descriptor-types 0.2.0 (https://github.com/zakarumych/gpu-descriptor). Authors: Zakarum <zakarumych@ya.ru>
 - gpu-descriptor 0.3.2 (https://github.com/zakarumych/gpu-descriptor). Authors: Zakarum <zakarumych@ya.ru>
 - harfrust 0.5.2 (https://github.com/harfbuzz/harfrust)
