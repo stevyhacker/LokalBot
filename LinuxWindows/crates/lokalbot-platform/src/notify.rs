@@ -234,6 +234,46 @@ fn build_windows_toast_xml(
     Ok(doc)
 }
 
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+enum ToastOutcome {
+    Action(String),
+    Dismissed,
+    Closed,
+    Expired,
+}
+
+#[cfg(any(windows, test))]
+fn wait_for_toast_outcome(
+    event_rx: &crossbeam_channel::Receiver<Option<String>>,
+    mut close_rx: crossbeam_channel::Receiver<()>,
+    timeout: Option<Duration>,
+) -> ToastOutcome {
+    let expiry = match timeout {
+        Some(timeout) => crossbeam_channel::after(timeout),
+        None => crossbeam_channel::never(),
+    };
+    loop {
+        crossbeam_channel::select! {
+            recv(event_rx) -> msg => {
+                return match msg {
+                    Ok(Some(action)) => ToastOutcome::Action(action),
+                    _ => ToastOutcome::Dismissed,
+                };
+            }
+            recv(close_rx) -> msg => {
+                if msg.is_ok() {
+                    return ToastOutcome::Closed;
+                }
+                close_rx = crossbeam_channel::never();
+            }
+            recv(expiry) -> _ => {
+                return ToastOutcome::Expired;
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 fn show(
     title: &str,
@@ -323,24 +363,25 @@ fn show(
 
             match setup() {
                 Ok((notifier, toast, event_rx)) => {
-                    let _ = sent.send(Ok(()));
+                    if sent.send(Ok(())).is_err() {
+                        let _ = notifier.Hide(&toast);
+                        close_windows_toast(&thread_app_id, &thread_tag);
+                        return;
+                    }
                     if let (Some(on_action), Some(event_rx), Some(close_rx)) =
                         (on_action, event_rx, close_rx)
                     {
-                        let expiry = match lifetime {
-                            Lifetime::After(timeout) => crossbeam_channel::after(timeout),
-                            Lifetime::Default | Lifetime::Never => crossbeam_channel::never(),
+                        let timeout = match lifetime {
+                            Lifetime::After(timeout) => Some(timeout),
+                            Lifetime::Default | Lifetime::Never => None,
                         };
-                        crossbeam_channel::select! {
-                            recv(event_rx) -> msg => {
-                                if let Ok(Some(action)) = msg {
-                                    on_action(action);
-                                }
-                            }
-                            recv(close_rx) -> _ => {
+                        match wait_for_toast_outcome(&event_rx, close_rx, timeout) {
+                            ToastOutcome::Action(action) => on_action(action),
+                            ToastOutcome::Dismissed => {}
+                            ToastOutcome::Closed => {
                                 let _ = notifier.Hide(&toast);
                             }
-                            recv(expiry) -> _ => {
+                            ToastOutcome::Expired => {
                                 let _ = notifier.Hide(&toast);
                                 close_windows_toast(&thread_app_id, &thread_tag);
                             }
@@ -470,6 +511,44 @@ mod tests {
         assert_eq!(
             notifications_unavailable_message("Zoom meeting"),
             "Notifications are unavailable. Choose Record Now in the LokalBot menu to record Zoom meeting."
+        );
+    }
+
+    #[test]
+    fn dropped_handle_does_not_close_toast_before_action_or_expiry() {
+        let (event_tx, event_rx) = crossbeam_channel::bounded(1);
+        let (close_tx, close_rx) = crossbeam_channel::bounded(1);
+        drop(close_tx);
+        let worker = std::thread::spawn(move || wait_for_toast_outcome(&event_rx, close_rx, None));
+        std::thread::sleep(Duration::from_millis(20));
+        event_tx.send(Some("record".to_string())).unwrap();
+        assert_eq!(
+            worker.join().unwrap(),
+            ToastOutcome::Action("record".to_string())
+        );
+
+        let (_event_tx, event_rx) = crossbeam_channel::bounded::<Option<String>>(1);
+        let (close_tx, close_rx) = crossbeam_channel::bounded(1);
+        drop(close_tx);
+        assert_eq!(
+            wait_for_toast_outcome(&event_rx, close_rx, Some(Duration::from_millis(20))),
+            ToastOutcome::Expired
+        );
+
+        let (_event_tx, event_rx) = crossbeam_channel::bounded::<Option<String>>(1);
+        let (close_tx, close_rx) = crossbeam_channel::bounded(1);
+        close_tx.send(()).unwrap();
+        assert_eq!(
+            wait_for_toast_outcome(&event_rx, close_rx, None),
+            ToastOutcome::Closed
+        );
+
+        let (event_tx, event_rx) = crossbeam_channel::bounded(1);
+        let (_close_tx, close_rx) = crossbeam_channel::bounded(1);
+        event_tx.send(None).unwrap();
+        assert_eq!(
+            wait_for_toast_outcome(&event_rx, close_rx, None),
+            ToastOutcome::Dismissed
         );
     }
 
