@@ -492,6 +492,7 @@ struct DictationShortcut: Equatable, Sendable {
     static let handyDefault = DictationShortcut(keyCode: 49, modifiers: .maskAlternate)
     static let quickRecallDefault = DictationShortcut(keyCode: 49, modifiers: [.maskControl, .maskShift])
     static let selectionActionsDefault = DictationShortcut(keyCode: 13, modifiers: [.maskControl, .maskShift])
+    static let cotypingForceActivateDefault = DictationShortcut(keyCode: 48, modifiers: [.maskControl, .maskShift])
     static let windowHandoffDefault = DictationShortcut(keyCode: 4, modifiers: [.maskControl, .maskShift])
     static let shadowDefault = DictationShortcut(keyCode: 1, modifiers: [.maskControl, .maskShift])
 

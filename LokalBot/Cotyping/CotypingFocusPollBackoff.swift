@@ -22,6 +22,10 @@ struct CotypingFocusPollBackoff: Sendable {
         Self.captureStride(idleCaptureCount: idleCaptureCount)
     }
 
+    var shouldSuspendPolling: Bool {
+        idleCaptureCount >= Self.idleCaptureCountCap
+    }
+
     mutating func recordCapture(didChange: Bool) {
         idleCaptureCount = didChange ? 0 : min(idleCaptureCount + 1, Self.idleCaptureCountCap)
     }

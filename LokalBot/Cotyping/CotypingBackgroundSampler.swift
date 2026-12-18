@@ -69,15 +69,26 @@ final class CotypingBackgroundSampler {
     }
 
     nonisolated static func averageLuminance(of image: CGImage) -> CGFloat? {
-        var pixel: [UInt8] = [0, 0, 0, 0]
-        guard let ctx = CGContext(
-            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = .medium
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return 0.299 * CGFloat(pixel[0]) / 255
-            + 0.587 * CGFloat(pixel[1]) / 255
-            + 0.114 * CGFloat(pixel[2]) / 255
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        let bytesPerRow = width * 4
+        var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                  data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var total: CGFloat = 0
+        let count = width * height
+        for index in 0..<count {
+            let offset = index * 4
+            total += CotypingGhostStyle.relativeLuminance(
+                red: CGFloat(pixels[offset]) / 255,
+                green: CGFloat(pixels[offset + 1]) / 255,
+                blue: CGFloat(pixels[offset + 2]) / 255)
+        }
+        return total / CGFloat(count)
     }
 }

@@ -43,6 +43,34 @@ enum CotypingLearningScope {
 
 struct CotypingLearningSnapshot: Codable, Equatable, Sendable {
     var examples: [CotypingLearningExample] = []
+    var personalization: CotypingPersonalizationSnapshot?
+
+    enum CodingKeys: String, CodingKey {
+        case examples
+        case personalization
+    }
+
+    init(
+        examples: [CotypingLearningExample] = [],
+        personalization: CotypingPersonalizationSnapshot? = nil
+    ) {
+        self.examples = examples
+        self.personalization = personalization
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        examples = try container.decodeIfPresent([CotypingLearningExample].self, forKey: .examples) ?? []
+        personalization = try container.decodeIfPresent(CotypingPersonalizationSnapshot.self, forKey: .personalization)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(examples, forKey: .examples)
+        if let personalization, !personalization.isEmpty {
+            try container.encode(personalization, forKey: .personalization)
+        }
+    }
 }
 
 struct CotypingAcceptedSuggestionBatch: Equatable, Sendable {
@@ -281,6 +309,7 @@ final class CotypingLearningStore: ObservableObject {
     private var snapshot: CotypingLearningSnapshot {
         didSet { exampleCount = snapshot.examples.count }
     }
+    private var booster = CotypingPersonalizationBooster()
 
     init(
         storageRoot: URL,
@@ -300,6 +329,7 @@ final class CotypingLearningStore: ObservableObject {
             key = try? KeychainSecrets.symmetricKey(account: Self.keychainAccount)
             self.snapshot = Self.load(from: url, key: key)
         }
+        self.booster = CotypingPersonalizationBooster(snapshot: self.snapshot.personalization ?? .init())
         self.persistence = persistence
             ?? EncryptedCotypingLearningPersistence(url: url, key: key)
         self.exampleCount = snapshot.examples.count
@@ -308,29 +338,45 @@ final class CotypingLearningStore: ObservableObject {
 
     func recordCompletedSuggestion(field: CotypingField, acceptedText rawText: String) {
         pruneExpiredExamples()
-        guard !isForgetting, CotypingLearningRanker.canLearn(from: field),
-              let acceptedText = CotypingLearningRanker.acceptedText(rawText) else { return }
-
-        let contextHint = CotypingLearningRanker.contextHint(for: field)
-        let prefixTail = CotypingLearningRanker.prefixTail(field.precedingText) ?? ""
-        guard ScreenContextPrivacy.redact(acceptedText).count == 0,
-              ScreenContextPrivacy.redact(prefixTail).count == 0,
-              contextHint.map({ ScreenContextPrivacy.redact($0).count == 0 }) ?? true else { return }
-
-        let example = CotypingLearningExample(
-            id: UUID(),
-            createdAt: now(),
-            appName: field.appName,
+        guard !isForgetting, !field.isSecure else { return }
+        let surface = CotypingSurfaceClassifier.classify(
             bundleID: field.bundleID,
-            surfaceClass: CotypingLearningRanker.surfaceKey(for: field.bundleID),
-            contextHint: contextHint,
-            prefixTail: prefixTail,
-            acceptedText: acceptedText,
-            scopeKey: field.learningScopeKey)
-        snapshot.examples.append(example)
-        if snapshot.examples.count > maxExamples {
-            snapshot.examples.removeFirst(snapshot.examples.count - maxExamples)
+            isIntegratedTerminal: field.isIntegratedTerminal)
+        var changed = false
+        if surface != .terminal,
+           let cleanedAccepted = CotypingLearningRanker.acceptedText(rawText) {
+            let beforeBooster = booster.snapshot
+            booster.record(precedingText: field.precedingText, acceptedText: cleanedAccepted, now: now())
+            if booster.snapshot != beforeBooster {
+                snapshot.personalization = booster.snapshot.isEmpty ? nil : booster.snapshot
+                changed = true
+            }
         }
+        if CotypingLearningRanker.canLearn(from: field),
+           let acceptedText = CotypingLearningRanker.acceptedText(rawText) {
+            let contextHint = CotypingLearningRanker.contextHint(for: field)
+            let prefixTail = CotypingLearningRanker.prefixTail(field.precedingText) ?? ""
+            if ScreenContextPrivacy.redact(acceptedText).count == 0,
+               ScreenContextPrivacy.redact(prefixTail).count == 0,
+               contextHint.map({ ScreenContextPrivacy.redact($0).count == 0 }) ?? true {
+                let example = CotypingLearningExample(
+                    id: UUID(),
+                    createdAt: now(),
+                    appName: field.appName,
+                    bundleID: field.bundleID,
+                    surfaceClass: CotypingLearningRanker.surfaceKey(for: field.bundleID),
+                    contextHint: contextHint,
+                    prefixTail: prefixTail,
+                    acceptedText: acceptedText,
+                    scopeKey: field.learningScopeKey)
+                snapshot.examples.append(example)
+                if snapshot.examples.count > maxExamples {
+                    snapshot.examples.removeFirst(snapshot.examples.count - maxExamples)
+                }
+                changed = true
+            }
+        }
+        guard changed else { return }
         revision &+= 1
         enqueuePersistence()
     }
@@ -340,10 +386,17 @@ final class CotypingLearningStore: ObservableObject {
         return CotypingLearningRanker.rankedExamples(snapshot.examples, for: field, limit: limit, now: now())
     }
 
+    func logitBoosts(for precedingText: String, memoryText: String? = nil) -> [CotypingLogitBoost] {
+        pruneExpiredExamples()
+        let memoryVocab = CotypingPersonalizationBooster.memoryVocabulary(from: memoryText)
+        return booster.logitBoosts(for: precedingText, memoryVocabulary: memoryVocab, now: now())
+    }
+
     func forgetAll() async throws {
         if let forgetTask { return try await forgetTask.value }
         isForgetting = true
         snapshot = .init()
+        booster.reset()
         revision &+= 1
         enqueuedRevision = revision
         let previous = persistenceTask
@@ -360,8 +413,11 @@ final class CotypingLearningStore: ObservableObject {
 
     private func pruneExpiredExamples() {
         let retained = snapshot.examples.filter { CotypingLearningRanker.isRetained($0, now: now()) }
-        guard retained.count != snapshot.examples.count else { return }
+        let examplesChanged = retained.count != snapshot.examples.count
+        let boosterChanged = booster.prune(now: now())
+        guard examplesChanged || boosterChanged else { return }
         snapshot.examples = retained
+        snapshot.personalization = booster.snapshot.isEmpty ? nil : booster.snapshot
         revision &+= 1
         enqueuePersistence()
     }

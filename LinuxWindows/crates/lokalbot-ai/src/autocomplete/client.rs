@@ -85,7 +85,9 @@ impl Completer {
             &request.word_prefix,
             request.preceding_ends_with_whitespace(),
         );
-        let gated = request.word_prefix.is_empty();
+        let has_non_space_prefix = !healed.required_prefix.is_empty()
+            && !healed.required_prefix.chars().all(char::is_whitespace);
+        let gated = !has_non_space_prefix;
         let mut decoder = Decoder::new(request, &healed.required_prefix, gated);
         let mut timings = Timings::default();
         let body = request_body(request, &healed, gated);
@@ -206,6 +208,17 @@ pub fn request_body(request: &Request, healed: &healing::Split, gated: bool) -> 
     });
     if !prefix.is_empty() {
         body["grammar"] = Value::String(healing::grammar(prefix));
+    }
+    if !request.logit_boosts.is_empty() {
+        let biases: Vec<Value> = request
+            .logit_boosts
+            .iter()
+            .filter(|(text, bias)| !text.is_empty() && bias.is_finite() && *bias > 0.05)
+            .map(|(text, bias)| json!([text, *bias]))
+            .collect();
+        if !biases.is_empty() {
+            body["logit_bias"] = Value::Array(biases);
+        }
     }
     body
 }
@@ -457,7 +470,9 @@ impl<'a> Decoder<'a> {
         }
         self.output.push_str(&text);
         self.tokens += 1;
-        if stop::verdict(&self.output, self.tokens).is_some() {
+        if stop::verdict_for_mode(&self.output, self.tokens, 2, self.request.current_word_only)
+            .is_some()
+        {
             return Flow::Stop;
         }
         let shown = self.output.trim_start();
@@ -564,6 +579,9 @@ mod tests {
             word_prefix: word_prefix.to_string(),
             word_prefix_is_valid_word: true,
             conditioning_preface: None,
+            current_word_only: false,
+            use_smart_quotes: false,
+            logit_boosts: Vec::new(),
         }
     }
 

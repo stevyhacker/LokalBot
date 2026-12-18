@@ -10,19 +10,34 @@ pub struct EmojiMatch {
     pub typed_length: usize,
     pub glyph: &'static str,
     pub shortcode: &'static str,
+    pub match_start: Option<usize>,
+    pub match_len: usize,
 }
 
 pub fn match_trailing(before: &str) -> Option<EmojiMatch> {
-    let token = scan_trailing_token(before)?;
-    if !token.closed && token.query.chars().count() < 2 {
-        return None;
+    matches_trailing(before, 1).into_iter().next()
+}
+
+pub fn matches_trailing(before: &str, limit: usize) -> Vec<EmojiMatch> {
+    if limit == 0 {
+        return Vec::new();
     }
-    let (shortcode, glyph) = best_match(token.query, token.closed)?;
-    Some(EmojiMatch {
-        typed_length: token.typed_length,
-        glyph,
-        shortcode,
-    })
+    let Some(token) = scan_trailing_token(before) else {
+        return Vec::new();
+    };
+    if !token.closed && token.query.chars().count() < 2 {
+        return Vec::new();
+    }
+    ranked_matches(token.query, token.closed, limit)
+        .into_iter()
+        .map(|(shortcode, glyph, match_start, match_len)| EmojiMatch {
+            typed_length: token.typed_length,
+            glyph,
+            shortcode,
+            match_start,
+            match_len,
+        })
+        .collect()
 }
 
 pub fn ghost(before: &str, suggestion: &str) -> Option<String> {
@@ -70,25 +85,86 @@ fn is_name_char(c: char) -> bool {
     is_word_char(c) || matches!(c, '_' | '+' | '-')
 }
 
-fn best_match(raw: &str, exact_only: bool) -> Option<(&'static str, &'static str)> {
+fn ranked_matches(
+    raw: &str,
+    exact_only: bool,
+    limit: usize,
+) -> Vec<(&'static str, &'static str, Option<usize>, usize)> {
     let query = raw.to_lowercase();
+    let mut results: Vec<(&'static str, &'static str, Option<usize>, usize)> = Vec::new();
+    let push = |results: &mut Vec<(&'static str, &'static str, Option<usize>, usize)>,
+                code: &'static str,
+                glyph: &'static str,
+                start: Option<usize>,
+                len: usize| {
+        if !results.iter().any(|(existing, _, _, _)| *existing == code) {
+            results.push((code, glyph, start, len));
+        }
+    };
     let resolved = SYNONYMS
         .iter()
         .find(|(word, _)| *word == query)
         .map_or(query.as_str(), |(_, code)| *code);
-    if let Some(entry) = CATALOG.iter().find(|(code, _)| *code == resolved) {
-        return Some(*entry);
+    if let Some((code, glyph)) = CATALOG.iter().find(|(code, _)| *code == resolved) {
+        let range = highlight_range(&query, code).unwrap_or((0, code.chars().count()));
+        push(&mut results, code, glyph, Some(range.0), range.1);
+    }
+    if let Some((code, glyph)) = CATALOG.iter().find(|(code, _)| *code == query) {
+        push(&mut results, code, glyph, Some(0), code.chars().count());
     }
     if exact_only {
-        return None;
+        results.truncate(limit);
+        return results;
     }
-    CATALOG
-        .iter()
-        .find(|(code, _)| code.starts_with(&query))
-        .copied()
+    let query_len = query.chars().count();
+    for (code, glyph) in CATALOG {
+        if code.starts_with(&query) {
+            push(&mut results, code, glyph, Some(0), query_len);
+            if results.len() >= limit {
+                return results;
+            }
+        }
+    }
+    for (alias, target) in SYNONYMS {
+        if alias.starts_with(&query)
+            && let Some((code, glyph)) = CATALOG.iter().find(|(code, _)| *code == target)
+        {
+            let range = highlight_range(&query, code);
+            push(
+                &mut results,
+                code,
+                glyph,
+                range.map(|r| r.0),
+                range.map_or(0, |r| r.1),
+            );
+            if results.len() >= limit {
+                return results;
+            }
+        }
+    }
+    for (code, glyph) in CATALOG {
+        if let Some((start, len)) = highlight_range(&query, code)
+            && start > 0
+        {
+            push(&mut results, code, glyph, Some(start), len);
+            if results.len() >= limit {
+                return results;
+            }
+        }
+    }
+    results
 }
 
-const SYNONYMS: [(&str, &str); 15] = [
+fn highlight_range(query: &str, code: &str) -> Option<(usize, usize)> {
+    if query.is_empty() {
+        return None;
+    }
+    let byte_idx = code.find(query)?;
+    let start = code[..byte_idx].chars().count();
+    Some((start, query.chars().count()))
+}
+
+const SYNONYMS: [(&str, &str); 24] = [
     ("thumbsup", "+1"),
     ("thumbsdown", "-1"),
     ("lol", "joy"),
@@ -104,6 +180,15 @@ const SYNONYMS: [(&str, &str); 15] = [
     ("congrats", "tada"),
     ("idea", "bulb"),
     ("done", "white_check_mark"),
+    ("command", "cmd"),
+    ("option", "opt"),
+    ("alt", "opt"),
+    ("control", "ctrl"),
+    ("escape", "esc"),
+    ("return", "ret"),
+    ("enter", "ret"),
+    ("delete", "del"),
+    ("backspace", "del"),
 ];
 
 #[rustfmt::skip]
@@ -142,6 +227,9 @@ const CATALOG: &[(&str, &str)] = &[
     ("snowflake", "❄️"), ("dog", "🐶"), ("cat", "🐱"),
     ("musical_note", "🎵"), ("notes", "🎶"), ("calendar", "📅"), ("email", "📧"),
     ("phone", "📱"), ("computer", "💻"), ("checkered_flag", "🏁"),
+    ("cmd", "⌘"), ("opt", "⌥"), ("shift", "⇧"), ("ctrl", "⌃"),
+    ("esc", "⎋"), ("tab", "⇥"), ("ret", "↩"), ("del", "⌫"), ("capslock", "⇪"),
+    ("up", "↑"), ("down", "↓"), ("left", "←"), ("right", "→"),
 ];
 
 #[cfg(test)]

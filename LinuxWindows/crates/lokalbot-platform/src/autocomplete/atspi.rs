@@ -19,7 +19,9 @@ use zbus::zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValu
 use super::geometry::{FieldStyle, Rect, Rgb};
 use super::policy::{self, FlickerGate, PollBackoff, ReadPolicy, reasons};
 use super::visible::{self, NodeKind, VisibleSource};
-use super::{Capability, Edit, FieldSnapshot, FocusHandler, FocusSnapshot, InsertTarget};
+use super::{
+    Capability, Edit, FieldSnapshot, FocusHandler, FocusSnapshot, InsertTarget, SelectionSnapshot,
+};
 
 pub(super) mod focused;
 
@@ -477,14 +479,16 @@ struct Fixed {
     editable: bool,
     single_line: bool,
     is_integrated_terminal: bool,
+    is_code_buffer: bool,
     window_relative: Option<(f32, f32)>,
     style: Option<FieldStyle>,
     refusal: Option<Refusal>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Refusal {
     Blocked(&'static str),
+    Selected(Box<SelectionSnapshot>),
     Unsupported(&'static str),
 }
 
@@ -749,7 +753,15 @@ impl Reader {
             },
         };
         let key = obj.key();
-        match fixed.refusal {
+        match fixed.refusal.clone() {
+            Some(Refusal::Selected(selection)) => {
+                return FocusSnapshot::blocked_selection(
+                    &fixed.app_name,
+                    &fixed.app_id,
+                    Some(key),
+                    *selection,
+                );
+            }
             Some(Refusal::Blocked(reason)) => {
                 return FocusSnapshot::blocked(&fixed.app_name, &fixed.app_id, reason, Some(key));
             }
@@ -768,9 +780,16 @@ impl Reader {
                     capability: Capability::Supported,
                     field: Some(field),
                     focus_key: Some(key),
+                    selection: None,
                 }
             }
             Err(refusal) => match refusal {
+                Refusal::Selected(selection) => FocusSnapshot::blocked_selection(
+                    &fixed.app_name,
+                    &fixed.app_id,
+                    Some(key),
+                    *selection,
+                ),
                 Refusal::Blocked(reason) => {
                     FocusSnapshot::blocked(&fixed.app_name, &fixed.app_id, reason, Some(key))
                 }
@@ -792,6 +811,7 @@ impl Reader {
             editable: false,
             single_line: false,
             is_integrated_terminal: false,
+            is_code_buffer: false,
             window_relative: None,
             style: None,
             refusal: None,
@@ -874,8 +894,10 @@ impl Reader {
         fixed.single_line = state::has(states, state::SINGLE_LINE)
             || (matches!(role, role::ENTRY | role::COMBO_BOX)
                 && !state::has(states, state::MULTI_LINE));
-        fixed.is_integrated_terminal =
-            policy::is_integrated_terminal(attributes.get("class").map_or("", String::as_str));
+        let dom_class = attributes.get("class").map_or("", String::as_str);
+        fixed.is_integrated_terminal = policy::is_integrated_terminal(dom_class);
+        fixed.is_code_buffer =
+            policy::is_code_buffer(&fixed.app_id, &fixed.app_name, dom_class, &description);
         let mut cursor = self.bus.parent(obj);
         let mut depth = 0;
         let mut frame: Option<Obj> = None;
@@ -1010,6 +1032,61 @@ impl Reader {
         if let Some((start, end)) = self.bus.selection(obj)
             && start != end
         {
+            let lo = start.min(end).max(0);
+            let hi = start.max(end).min(count);
+            if hi > lo
+                && hi - lo <= 96
+                && let Some(selected) = self.bus.text(obj, lo, hi)
+            {
+                let selected_clean = selected.replace('\u{fffc}', "");
+                if !selected_clean.trim().is_empty() {
+                    let before_start = (lo - 200).max(0);
+                    let after_end = (hi + 200).min(count);
+                    let before = self
+                        .bus
+                        .text(obj, before_start, lo)
+                        .unwrap_or_default()
+                        .replace('\u{fffc}', "");
+                    let after = self
+                        .bus
+                        .text(obj, hi, after_end)
+                        .unwrap_or_default()
+                        .replace('\u{fffc}', "");
+                    let (coords, offset) = placement(fixed.window_relative);
+                    let field_frame = self.bus.extents(obj, coords).map(offset);
+                    let char_rect = self.bus.character_extents(obj, lo, coords).map(offset);
+                    if let Some((selection_rect, caret_exact)) = match (char_rect, field_frame) {
+                        (Some(r), _) => Some((r, true)),
+                        (None, Some(frame)) => Some((
+                            Rect::new(frame.x + 4.0, frame.y, 1.0, frame.height.clamp(8.0, 22.0)),
+                            false,
+                        )),
+                        (None, None) => None,
+                    } {
+                        return Err(Refusal::Selected(Box::new(SelectionSnapshot {
+                            focus_key: obj.key(),
+                            app_name: fixed.app_name.clone(),
+                            app_id: fixed.app_id.clone(),
+                            pid: fixed.pid,
+                            window_title: fixed.window_title.clone(),
+                            selected_text: selected_clean,
+                            before,
+                            after,
+                            selection_rect,
+                            field_frame,
+                            caret_exact,
+                            style: fixed.style.clone(),
+                            target: InsertTarget {
+                                editable: fixed
+                                    .editable
+                                    .then(|| (obj.bus.clone(), obj.path.clone())),
+                                pid: fixed.pid,
+                                input_method: false,
+                            },
+                        })));
+                    }
+                }
+            }
             return Err(Refusal::Blocked(reasons::SELECTION));
         }
         let max_before = policy::MAX_BEFORE_UTF16 as i32;
@@ -1070,6 +1147,7 @@ impl Reader {
             field_frame,
             single_line: fixed.single_line,
             is_integrated_terminal: fixed.is_integrated_terminal,
+            is_code_buffer: fixed.is_code_buffer,
             url: fixed.url.clone(),
             visible_text: None,
             style: fixed.style.clone(),

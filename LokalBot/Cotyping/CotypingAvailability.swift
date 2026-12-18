@@ -6,6 +6,8 @@ enum CotypingAvailability {
         excludedApps: [String],
         excludedDomains: [String] = [],
         suggestInIntegratedTerminals: Bool = false,
+        appOverrides: [CotypingAppOverride] = [],
+        forceActivated: Bool = false,
         selfBundleID: String?,
         focus: CotypingFocus
     ) -> String? {
@@ -15,12 +17,29 @@ enum CotypingAvailability {
             return "Off in LokalBot."
         }
 
+        if let bundle = focus.bundleID?.lowercased(),
+           ScreenContextPrivacy.passwordManagerBundleIdentifiers.contains(bundle) {
+            return "Disabled in \(focus.appName.isEmpty ? "this app" : focus.appName)."
+        }
+
         if focus.isPrivateWindow
             || (focus.field?.windowTitle.map(ScreenContextPrivacy.isPrivateWindow(title:)) ?? false) {
             return "Disabled in private browser windows."
         }
 
-        if isExcluded(appName: focus.appName, bundleID: focus.bundleID, excluded: excludedApps) {
+        let appOverride = CotypingAppOverridePolicy.match(
+            in: appOverrides,
+            appName: focus.appName,
+            bundleID: focus.bundleID)
+        if appOverride?.mode == .disabled {
+            return "Disabled in \(focus.appName.isEmpty ? "this app" : focus.appName)."
+        }
+
+        let explicitlyAllowedByOverride = appOverride?.mode == .enabled
+            || appOverride?.completeInTerminal == true
+            || appOverride?.completeInCodeEditors == true
+        if !explicitlyAllowedByOverride,
+           isExcluded(appName: focus.appName, bundleID: focus.bundleID, excluded: excludedApps) {
             return "Disabled in \(focus.appName.isEmpty ? "this app" : focus.appName)."
         }
 
@@ -35,11 +54,31 @@ enum CotypingAvailability {
         }
 
         if CotypingSurfaceClassifier.classify(bundleID: focus.bundleID) == .terminal {
-            return "Not available in terminal apps."
+            let terminalAllowed = appOverride?.completeInTerminal == true
+                || appOverride?.mode == .enabled
+                || forceActivated
+            if !terminalAllowed {
+                return "Not available in terminal apps."
+            }
         }
 
-        if !suggestInIntegratedTerminals, focus.field?.isIntegratedTerminal == true {
-            return "Not available in the integrated terminal."
+        if focus.field?.isIntegratedTerminal == true {
+            let integratedAllowed = suggestInIntegratedTerminals
+                || appOverride?.completeInTerminal == true
+                || appOverride?.mode == .enabled
+                || forceActivated
+            if !integratedAllowed {
+                return "Not available in the integrated terminal."
+            }
+        }
+
+        if focus.field?.isCodeBuffer == true {
+            let codeEditorAllowed = appOverride?.completeInCodeEditors == true
+                || appOverride?.mode == .enabled
+                || forceActivated
+            if !codeEditorAllowed {
+                return "Code editor completions are off for \(focus.appName.isEmpty ? "this app" : focus.appName)."
+            }
         }
 
         switch focus.capability {
@@ -338,11 +377,23 @@ enum CotypingCodeFieldDetector {
 struct CotypingAppReadPolicy: Equatable, Sendable {
     var enabled = false
     var excludedApps: [String] = []
+    var appOverrides: [CotypingAppOverride] = []
     var selfBundleID: String?
 
     func allows(appName: String, bundleID: String?) -> Bool {
         guard enabled, !appName.isEmpty || bundleID?.isEmpty == false else { return false }
         if let selfBundleID, bundleID == selfBundleID { return false }
+        if let bundle = bundleID?.lowercased(),
+           ScreenContextPrivacy.passwordManagerBundleIdentifiers.contains(bundle) {
+            return false
+        }
+        if let override = CotypingAppOverridePolicy.match(
+            in: appOverrides, appName: appName, bundleID: bundleID) {
+            if override.mode == .disabled { return false }
+            if override.mode == .enabled || override.completeInTerminal || override.completeInCodeEditors {
+                return true
+            }
+        }
         return !CotypingAvailability.isExcluded(
             appName: appName, bundleID: bundleID, excluded: excludedApps)
     }

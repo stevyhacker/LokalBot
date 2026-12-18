@@ -17,8 +17,8 @@ use lokalbot_ai::autocomplete::server::{self, Route};
 use lokalbot_core::Settings;
 use lokalbot_core::cotyping_stats::UsageRange;
 use lokalbot_core::settings::{
-    AcceptGranularity, CotypingAcceptKey, CotypingBackend, CotypingEscapeBehavior,
-    CotypingFullAcceptKey,
+    AcceptGranularity, CotypingAcceptKey, CotypingAppMode, CotypingAppOverride, CotypingBackend,
+    CotypingEscapeBehavior, CotypingFullAcceptKey,
 };
 use lokalbot_engine::{AutocompleteCommand, Command};
 use lokalbot_platform::autocomplete::session::replaced_bytes;
@@ -247,6 +247,8 @@ fn screen_memory_state(settings: &Settings, inventory: &Inventory) -> ContextSta
 pub struct WritingState {
     languages: Entity<InputState>,
     notes: Entity<TextareaState>,
+    new_override_app: Entity<InputState>,
+    selected_override_id: Option<String>,
     pub(super) server: writing_server::ServerDraft,
     pub(super) range: UsageRange,
     pub(super) chart_words: bool,
@@ -274,9 +276,18 @@ impl WritingState {
                 ))
                 .default_value(settings.cotyping_extended_context.clone())
         });
+        let new_override_app = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(crate::i18n::placeholder(
+                "App name or ID (e.g. code, WindowsTerminal)",
+                window,
+                cx,
+            ))
+        });
         Self {
             languages,
             notes,
+            new_override_app,
+            selected_override_id: None,
             server: writing_server::ServerDraft::new(settings, window, cx),
             range: UsageRange::default(),
             chart_words: true,
@@ -432,6 +443,52 @@ impl SettingsPage {
         if let Some(feedback) = self.model_setup_feedback(cx) {
             section = section.row("settings-model-switch", feedback);
         }
+        let legacy_model = settings.cotyping_backend == CotypingBackend::OnDevice
+            && (settings.cotyping_built_in_model_id
+                == lokalbot_ai::catalog::PREVIOUS_QUALITY_AUTOCOMPLETE_ID
+                || settings.cotyping_built_in_model_id
+                    == lokalbot_ai::catalog::PREVIOUS_V4_QUALITY_AUTOCOMPLETE_ID);
+        if legacy_model {
+            let upgrade_data = self.data.clone();
+            section = section.row(
+                "settings.autocompleteLegacyModelUpgrade",
+                settings_row::content_row(
+                    "settings.autocompleteLegacyModelUpgrade",
+                    v_flex()
+                        .w_full()
+                        .gap(px(6.))
+                        .child(notice(
+                            Ico::Info,
+                            lokalbot_i18n::tr("A faster, smaller autocomplete model (Gemma 4 E2B LokalBot v4, 3.02 GB vs 3.85 GB) is available and uses noticeably less memory."),
+                            lb.text_secondary,
+                            cx,
+                        ))
+                        .child(
+                            h_flex().child(
+                                Button::new("settings-autocomplete-upgrade-v4")
+                                    .outline()
+                                    .small()
+                                    .label(lokalbot_i18n::tr("Switch to Gemma 4 E2B (LokalBot v4)"))
+                                    .on_click(move |_, _, cx| {
+                                        let target = lokalbot_ai::catalog::QUALITY_AUTOCOMPLETE_ID;
+                                        upgrade_data.update(cx, |data, cx| {
+                                            data.update_settings(
+                                                |s| s.cotyping_built_in_model_id = target.into(),
+                                                cx,
+                                            );
+                                        });
+                                        crate::bridge::send(
+                                            Command::DownloadModel(target.into()),
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                        ),
+                    false,
+                    cx,
+                ),
+            );
+        }
         match &route {
             Route::Unavailable(problem) if uses_server => {
                 section = section.row(
@@ -568,12 +625,16 @@ impl SettingsPage {
                     None,
                     settings_row::stepper(
                         "settings-cotyping-words",
-                        fill(
-                            lokalbot_i18n::tr("Up to %lld words"),
-                            &[&lokalbot_i18n::number(words as usize)],
-                        ),
-                        words > 2,
-                        words < 50,
+                        if settings.cotyping_current_word_only {
+                            lokalbot_i18n::tr("Current word only").to_string()
+                        } else {
+                            fill(
+                                lokalbot_i18n::tr("Up to %lld words"),
+                                &[&lokalbot_i18n::number(words as usize)],
+                            )
+                        },
+                        !settings.cotyping_current_word_only && words > 2,
+                        !settings.cotyping_current_word_only && words < 50,
                         move |step, _, cx| {
                             let next = (words as i32 + step).clamp(2, 50) as u32;
                             words_data.update(cx, |data, cx| {
@@ -583,6 +644,19 @@ impl SettingsPage {
                         cx,
                     ),
                     self.is_focused("settings.cotypingMaxWords"),
+                    cx,
+                ),
+            )
+            .row(
+                "settings.cotypingCurrentWordOnly",
+                self.toggle(
+                    "settings.cotypingCurrentWordOnly",
+                    lokalbot_i18n::tr("Current word only"),
+                    Some(lokalbot_i18n::tr(
+                        "Finish the word you are typing and never suggest the next word.",
+                    )),
+                    settings.cotyping_current_word_only,
+                    |s, v| s.cotyping_current_word_only = v,
                     cx,
                 ),
             )
@@ -681,8 +755,8 @@ impl SettingsPage {
                 "settings.cotypingAutoAcceptTrailingPunctuation",
                 self.toggle(
                     "settings.cotypingAutoAcceptTrailingPunctuation",
-                    lokalbot_i18n::tr("Take punctuation with the word"),
-                    Some(lokalbot_i18n::tr("When off, a full stop or comma after a word takes its own press, so you can still end the sentence differently.")),
+                    lokalbot_i18n::tr("Include trailing punctuation"),
+                    Some(lokalbot_i18n::tr("When off, trailing punctuation is left out when accepting a word or a full completion, so you can end the sentence differently.")),
                     settings.cotyping_auto_accept_trailing_punctuation,
                     |s, v| s.cotyping_auto_accept_trailing_punctuation = v,
                     cx,
@@ -723,7 +797,35 @@ impl SettingsPage {
                     |s, v| s.cotyping_multi_line = v,
                     cx,
                 ),
+            )
+            .row(
+                "settings.cotypingForceActivateEnabled",
+                self.toggle(
+                    "settings.cotypingForceActivateEnabled",
+                    lokalbot_i18n::tr("Enable force-activate shortcut"),
+                    Some(lokalbot_i18n::tr(
+                        "Trigger a suggestion on demand even while paused on battery or in an app where completions are off by default.",
+                    )),
+                    settings.cotyping_force_activate_enabled,
+                    |s, v| s.cotyping_force_activate_enabled = v,
+                    cx,
+                ),
             );
+        let suggestions = if settings.cotyping_force_activate_enabled {
+            suggestions.row(
+                "settings.cotypingForceActivateShortcut",
+                settings_row::row(
+                    "settings.cotypingForceActivateShortcut",
+                    lokalbot_i18n::tr("Force-activate shortcut"),
+                    None,
+                    self.cotyping_force_activate_shortcut.clone(),
+                    self.is_focused("settings.cotypingForceActivateShortcut"),
+                    cx,
+                ),
+            )
+        } else {
+            suggestions
+        };
         sections.push(suggestions);
 
         let inventory = self.context_inventory(cx);
@@ -874,47 +976,102 @@ impl SettingsPage {
         );
         sections.push(context);
 
-        sections.push(
-            Section::new(lokalbot_i18n::tr("Extras"))
-                .row(
+        let mut extras = Section::new(lokalbot_i18n::tr("Extras"))
+            .row(
+                "settings.cotypingAutocorrect",
+                self.toggle(
                     "settings.cotypingAutocorrect",
-                    self.toggle(
-                        "settings.cotypingAutocorrect",
-                        lokalbot_i18n::tr("Fix typos in the current word"),
-                        Some(if lokalbot_platform::autocomplete::spell::has_dictionaries() {
-                            lokalbot_i18n::tr("Offers a one-key correction for the word you are typing.")
-                        } else {
-                            lokalbot_i18n::tr("Needs a spelling dictionary on this computer, such as a Hunspell dictionary package for your language.")
-                        }),
-                        settings.cotyping_autocorrect,
-                        |s, v| s.cotyping_autocorrect = v,
-                        cx,
-                    ),
-                )
-                .row(
+                    lokalbot_i18n::tr("Fix typos in the current word"),
+                    Some(if lokalbot_platform::autocomplete::spell::has_dictionaries() {
+                        lokalbot_i18n::tr("Offers a one-key correction for the word you are typing.")
+                    } else {
+                        lokalbot_i18n::tr("Needs a spelling dictionary on this computer, such as a Hunspell dictionary package for your language.")
+                    }),
+                    settings.cotyping_autocorrect,
+                    |s, v| s.cotyping_autocorrect = v,
+                    cx,
+                ),
+            )
+            .row(
+                "settings.cotypingEmoji",
+                self.toggle(
                     "settings.cotypingEmoji",
-                    self.toggle(
-                        "settings.cotypingEmoji",
-                        lokalbot_i18n::tr("Suggest emoji"),
-                        Some(lokalbot_i18n::tr("Complete :shortcode: emoji.")),
-                        settings.cotyping_emoji,
-                        |s, v| s.cotyping_emoji = v,
-                        cx,
-                    ),
-                )
-                .row(
+                    lokalbot_i18n::tr("Suggest emoji"),
+                    Some(lokalbot_i18n::tr("Complete :shortcode: emoji.")),
+                    settings.cotyping_emoji,
+                    |s, v| s.cotyping_emoji = v,
+                    cx,
+                ),
+            )
+            .row(
+                "settings.cotypingMacros",
+                self.toggle(
                     "settings.cotypingMacros",
-                    self.toggle(
-                        "settings.cotypingMacros",
-                        lokalbot_i18n::tr("Macros"),
-                        Some(lokalbot_i18n::tr(
-                            "Complete /macros such as math, dates, units, and currency.",
-                        )),
-                        settings.cotyping_macros,
-                        |s, v| s.cotyping_macros = v,
-                        cx,
+                    lokalbot_i18n::tr("Macros"),
+                    Some(lokalbot_i18n::tr(
+                        "Complete /macros such as math, dates, units, and currency.",
+                    )),
+                    settings.cotyping_macros,
+                    |s, v| s.cotyping_macros = v,
+                    cx,
+                ),
+            )
+            .row(
+                "settings.cotypingSelectionSynonyms",
+                self.toggle(
+                    "settings.cotypingSelectionSynonyms",
+                    lokalbot_i18n::tr("Synonyms for selected words"),
+                    Some(lokalbot_i18n::tr(
+                        "Select a word or short phrase and hold still to see contextual synonyms right below it. Press 1–5 to replace your selection.",
+                    )),
+                    settings.cotyping_selection_synonyms,
+                    |s, v| s.cotyping_selection_synonyms = v,
+                    cx,
+                ),
+            );
+        if settings.cotyping_selection_synonyms {
+            extras = extras.row(
+                "settings.cotypingSelectionSynonymsDelayMs",
+                settings_row::row(
+                    "settings.cotypingSelectionSynonymsDelayMs",
+                    lokalbot_i18n::tr("Synonyms delay"),
+                    Some(
+                        lokalbot_i18n::tr("How long a selection stays put before showing synonyms")
+                            .into(),
                     ),
-                )
+                    h_flex()
+                        .gap(px(10.))
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(220.))
+                                .child(Slider::new(&self.synonyms_delay_slider)),
+                        )
+                        .child(
+                            div()
+                                .min_w(px(56.))
+                                .text_size(ty::BODY)
+                                .text_color(lb.text_secondary)
+                                .flex()
+                                .justify_end()
+                                .child(crate::ui::text::paragraph(lokalbot_i18n::format(
+                                    "{0} ms",
+                                    &[(
+                                        "0",
+                                        format!(
+                                            "{}",
+                                            settings.cotyping_selection_synonyms_delay_ms
+                                        ),
+                                    )],
+                                ))),
+                        ),
+                    self.is_focused("settings.cotypingSelectionSynonymsDelayMs"),
+                    cx,
+                ),
+            );
+        }
+        sections.push(
+            extras
                 .row(
                     "settings.cotypingMatchHostStyle",
                     self.toggle(
@@ -949,7 +1106,8 @@ impl SettingsPage {
             }
         };
         let skipped = lokalbot_core::settings::split_list(&settings.cotyping_excluded_apps).len()
-            + lokalbot_core::settings::split_list(&settings.cotyping_excluded_domains).len();
+            + lokalbot_core::settings::split_list(&settings.cotyping_excluded_domains).len()
+            + settings.cotyping_app_overrides.len();
         let model_name = writing_server::model_display_name(&settings);
         let change = self.change_button(super::status::Role::Autocomplete, cx);
         sections.push(
@@ -993,7 +1151,7 @@ impl SettingsPage {
                     "settings.autocompleteExclusions",
                     super::model_overview::drill_row(
                         "settings-autocomplete-exclusions",
-                        lokalbot_i18n::tr("Apps and sites to skip"),
+                        lokalbot_i18n::tr("App settings and exclusions"),
                         None,
                         Some(if skipped == 0 {
                             lokalbot_i18n::tr("None").to_string()
@@ -1192,7 +1350,254 @@ impl SettingsPage {
 
     fn autocomplete_exclusions_section(&mut self, cx: &mut Context<Self>) -> Section {
         let settings = self.data.read(cx).settings.clone();
+        let lb = cx.lb().clone();
+        let add_data = self.data.clone();
+        let add_input = self.writing.new_override_app.clone();
+        let page_entity = cx.entity();
+        let overrides = settings.cotyping_app_overrides.clone();
+        let active_id = self
+            .writing
+            .selected_override_id
+            .clone()
+            .filter(|id| {
+                overrides
+                    .iter()
+                    .any(|entry| entry.app_identifier.eq_ignore_ascii_case(id))
+            })
+            .or_else(|| overrides.first().map(|e| e.app_identifier.clone()));
+
+        let mut override_block = v_flex().w_full().gap(px(10.)).child(
+            h_flex()
+                .gap(px(8.))
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .child(Input::new(&self.writing.new_override_app).small()),
+                )
+                .child(
+                    Button::new("settings-cotyping-add-override")
+                        .outline()
+                        .small()
+                        .label(lokalbot_i18n::tr("Add app"))
+                        .on_click(move |_, window, cx| {
+                            let raw = add_input.read(cx).value().trim().to_string();
+                            if raw.is_empty()
+                                || lokalbot_platform::privacy::is_password_manager(&raw, &raw)
+                            {
+                                return;
+                            }
+                            let selected = raw.clone();
+                            add_data.update(cx, |data, cx| {
+                                data.update_settings(
+                                    |s| {
+                                        if !s
+                                            .cotyping_app_overrides
+                                            .iter()
+                                            .any(|e| e.app_identifier.eq_ignore_ascii_case(&raw))
+                                        {
+                                            s.cotyping_app_overrides.push(CotypingAppOverride {
+                                                app_identifier: raw.clone(),
+                                                display_name: raw.clone(),
+                                                mode: CotypingAppMode::Default,
+                                                complete_in_code_editors: false,
+                                                complete_in_terminal: false,
+                                            });
+                                        }
+                                    },
+                                    cx,
+                                );
+                            });
+                            add_input.update(cx, |input, cx| input.set_value("", window, cx));
+                            page_entity.update(cx, |page, cx| {
+                                page.writing.selected_override_id = Some(selected);
+                                cx.notify();
+                            });
+                        }),
+                ),
+        );
+
+        if !overrides.is_empty() {
+            let mut list_col = v_flex().w(px(190.)).gap(px(4.));
+            for (idx, entry) in overrides.iter().enumerate() {
+                let is_selected = active_id
+                    .as_deref()
+                    .is_some_and(|id| entry.app_identifier.eq_ignore_ascii_case(id));
+                let pick_id = entry.app_identifier.clone();
+                let pick_page = cx.entity();
+                list_col = list_col.child(
+                    Button::new(("settings-cotyping-override-item", idx))
+                        .ghost()
+                        .small()
+                        .w_full()
+                        .label(format!("{} ({})", entry.display_name, entry.mode.label()))
+                        .when(is_selected, |b| b.outline())
+                        .on_click(move |_, _, cx| {
+                            pick_page.update(cx, |page, cx| {
+                                page.writing.selected_override_id = Some(pick_id.clone());
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            let mut split = h_flex().w_full().gap(px(14.)).items_start().child(list_col);
+            if let Some((idx, entry)) = active_id.as_deref().and_then(|id| {
+                overrides
+                    .iter()
+                    .enumerate()
+                    .find(|(_, e)| e.app_identifier.eq_ignore_ascii_case(id))
+            }) {
+                let remove_id = entry.app_identifier.clone();
+                let remove_data = self.data.clone();
+                let mode_id = entry.app_identifier.clone();
+                let code_id = entry.app_identifier.clone();
+                let term_id = entry.app_identifier.clone();
+                let code_data = self.data.clone();
+                let term_data = self.data.clone();
+                let next_code = !entry.complete_in_code_editors;
+                let next_term = !entry.complete_in_terminal;
+                let mut mode_row = h_flex().gap(px(6.));
+                for mode in CotypingAppMode::ALL {
+                    let m_data = self.data.clone();
+                    let m_id = mode_id.clone();
+                    let selected_mode = entry.mode == mode;
+                    mode_row = mode_row.child(
+                        Button::new(("settings-cotyping-override-mode", idx * 10 + mode as usize))
+                            .xsmall()
+                            .when(selected_mode, |b| b.primary())
+                            .when(!selected_mode, |b| b.outline())
+                            .label(mode.label())
+                            .on_click(move |_, _, cx| {
+                                m_data.update(cx, |data, cx| {
+                                    data.update_settings(
+                                        |s| {
+                                            if let Some(target) =
+                                                s.cotyping_app_overrides.iter_mut().find(|e| {
+                                                    e.app_identifier.eq_ignore_ascii_case(&m_id)
+                                                })
+                                            {
+                                                target.mode = mode;
+                                            }
+                                        },
+                                        cx,
+                                    );
+                                });
+                            }),
+                    );
+                }
+                let detail = v_flex()
+                    .flex_1()
+                    .gap(px(8.))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .items_center()
+                            .child(
+                                v_flex()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(entry.display_name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(ty::SECONDARY)
+                                            .text_color(lb.text_secondary)
+                                            .child(entry.app_identifier.clone()),
+                                    ),
+                            )
+                            .child(
+                                Button::new("settings-cotyping-remove-override")
+                                    .ghost()
+                                    .xsmall()
+                                    .label(lokalbot_i18n::tr("Remove"))
+                                    .on_click(move |_, _, cx| {
+                                        remove_data.update(cx, |data, cx| {
+                                            data.update_settings(
+                                                |s| {
+                                                    s.cotyping_app_overrides.retain(|e| {
+                                                        !e.app_identifier
+                                                            .eq_ignore_ascii_case(&remove_id)
+                                                    });
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            ),
+                    )
+                    .child(mode_row)
+                    .child(
+                        h_flex()
+                            .gap(px(8.))
+                            .child(
+                                Button::new("settings-cotyping-override-code")
+                                    .xsmall()
+                                    .when(entry.complete_in_code_editors, |b| b.primary())
+                                    .when(!entry.complete_in_code_editors, |b| b.outline())
+                                    .label(lokalbot_i18n::tr("Complete in code editors"))
+                                    .on_click(move |_, _, cx| {
+                                        code_data.update(cx, |data, cx| {
+                                            data.update_settings(
+                                                |s| {
+                                                    if let Some(target) = s
+                                                        .cotyping_app_overrides
+                                                        .iter_mut()
+                                                        .find(|e| {
+                                                            e.app_identifier
+                                                                .eq_ignore_ascii_case(&code_id)
+                                                        })
+                                                    {
+                                                        target.complete_in_code_editors = next_code;
+                                                    }
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            )
+                            .child(
+                                Button::new("settings-cotyping-override-terminal")
+                                    .xsmall()
+                                    .when(entry.complete_in_terminal, |b| b.primary())
+                                    .when(!entry.complete_in_terminal, |b| b.outline())
+                                    .label(lokalbot_i18n::tr("Complete in terminals"))
+                                    .on_click(move |_, _, cx| {
+                                        term_data.update(cx, |data, cx| {
+                                            data.update_settings(
+                                                |s| {
+                                                    if let Some(target) = s
+                                                        .cotyping_app_overrides
+                                                        .iter_mut()
+                                                        .find(|e| {
+                                                            e.app_identifier
+                                                                .eq_ignore_ascii_case(&term_id)
+                                                        })
+                                                    {
+                                                        target.complete_in_terminal = next_term;
+                                                    }
+                                                },
+                                                cx,
+                                            );
+                                        });
+                                    }),
+                            ),
+                    );
+                split = split.child(detail);
+            }
+            override_block = override_block.child(split);
+        }
+
         Section::new(None)
+            .row(
+                "settings.cotypingAppOverrides",
+                settings_row::content_row(
+                    "settings.cotypingAppOverrides",
+                    override_block,
+                    self.is_focused("settings.cotypingAppOverrides"),
+                    cx,
+                ),
+            )
             .row(
                 "settings.cotypingExcludedApps",
                 settings_row::content_row(
@@ -1227,7 +1632,7 @@ impl SettingsPage {
                 settings_row::content_row(
                     "settings.cotypingExclusionsHelp",
                     settings_row::help(
-                        lokalbot_i18n::tr("Password managers, password fields and terminals are always skipped. Autocomplete never reads an excluded app or site."),
+                        lokalbot_i18n::tr("Password managers and password fields are always skipped. Terminals and code buffers stay off by default unless enabled in per-app settings."),
                         cx,
                     ),
                     false,

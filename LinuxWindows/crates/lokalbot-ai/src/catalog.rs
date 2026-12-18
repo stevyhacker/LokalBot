@@ -1005,11 +1005,12 @@ impl DefaultModelUpgradeOffer {
             }
         }
 
-        let has_legacy_autocomplete = installed
-            .iter()
-            .any(|id| id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID);
+        let has_legacy_autocomplete = installed.iter().any(|id| {
+            id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID || id == PREVIOUS_V4_QUALITY_AUTOCOMPLETE_ID
+        });
         if settings.cotyping_backend == CotypingBackend::OnDevice
-            && settings.cotyping_built_in_model_id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID
+            && (settings.cotyping_built_in_model_id == PREVIOUS_QUALITY_AUTOCOMPLETE_ID
+                || settings.cotyping_built_in_model_id == PREVIOUS_V4_QUALITY_AUTOCOMPLETE_ID)
             && (settings.cotyping_enabled || has_legacy_autocomplete)
             && let Some(next_autocomplete) = entry(QUALITY_AUTOCOMPLETE_ID)
         {

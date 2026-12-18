@@ -20,6 +20,7 @@ struct CotypingField: Equatable, Sendable {
     var inputFrameRect: CGRect?
     var isSecure: Bool
     var isIntegratedTerminal: Bool = false
+    var isCodeBuffer: Bool = false
     var caretIsExact: Bool
     var windowTitle: String?
     var fieldPlaceholder: String?
@@ -42,6 +43,21 @@ struct CotypingField: Equatable, Sendable {
     }
 }
 
+struct CotypingSelectionSnapshot: Equatable, Sendable {
+    let appName: String
+    let bundleID: String?
+    let processID: pid_t
+    let role: String
+    let focusIdentityKey: String?
+    let selectedText: String
+    let precedingText: String
+    let trailingText: String
+    let selectionRect: CGRect
+    let inputFrameRect: CGRect?
+    let fieldStyle: CotypingFieldStyle?
+    let caretIsExact: Bool
+}
+
 struct CotypingFocus: Equatable, Sendable {
     var appName: String
     var bundleID: String?
@@ -50,6 +66,7 @@ struct CotypingFocus: Equatable, Sendable {
     var focusIdentityKey: String?
     var host: String?
     var isPrivateWindow: Bool = false
+    var selection: CotypingSelectionSnapshot?
 
     static let none = CotypingFocus(
         appName: "", bundleID: nil,
@@ -67,6 +84,7 @@ struct CotypingConfiguration: Sendable, Equatable {
     var minP: Double
     var repeatPenalty: Double
     var seed: Int
+    var currentWordOnly: Bool = false
 
     static let standard = CotypingConfiguration(
         maxPrefixCharacters: 2500,
@@ -103,9 +121,22 @@ struct CotypingRequest: Sendable, Equatable {
 
     var conditioningPreface: String?
 
+    var currentWordOnly: Bool = false
+
+    var useSmartQuotes: Bool = false
+
+    var logitBoosts: [CotypingLogitBoost] = []
+
     var precedingEndsWithWhitespace: Bool {
         prefixText.last.map { $0.isWhitespace } ?? false
     }
+}
+
+struct CotypingPickerItem: Equatable, Sendable {
+    let label: String
+    let insertion: String
+    var detail: String?
+    var highlightRange: Range<Int>?
 }
 
 enum CotypingSuggestionKind: Equatable, Sendable {
@@ -113,6 +144,7 @@ enum CotypingSuggestionKind: Equatable, Sendable {
     case correction(typoWord: String)
     case emoji(shortcode: String)
     case macro(query: String)
+    case synonym(selectedText: String)
 }
 
 struct CotypingSession: Equatable, Sendable {
@@ -121,6 +153,7 @@ struct CotypingSession: Equatable, Sendable {
     var consumedCount: Int = 0
     var kind: CotypingSuggestionKind = .continuation
     var isOpenEnded = false
+    var pickerItems: [CotypingPickerItem] = []
 
     var acceptedText: String { String(fullText.prefix(consumedCount)) }
     var remainingText: String { String(fullText.dropFirst(consumedCount)) }

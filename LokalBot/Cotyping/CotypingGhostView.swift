@@ -6,6 +6,7 @@ final class CotypingGhostTextView: NSView {
         let text: String
         let offset: Int
         let origin: CGPoint
+        var highlightRange: Range<Int>?
     }
 
     struct Content: Equatable {
@@ -53,6 +54,19 @@ final class CotypingGhostTextView: NSView {
             .font: content.font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): content.color.cgColor,
         ])
+        if let range = line.highlightRange,
+           range.lowerBound >= 0,
+           range.upperBound <= line.text.count,
+           range.lowerBound < range.upperBound {
+            let start = line.text.index(line.text.startIndex, offsetBy: range.lowerBound)
+            let end = line.text.index(line.text.startIndex, offsetBy: range.upperBound)
+            let boldFont = NSFontManager.shared.convert(content.font, toHaveTrait: .boldFontMask)
+            text.addAttributes([
+                .font: boldFont,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): content.emphasisColor.cgColor,
+            ], range: NSRange(start..<end, in: line.text))
+            return text
+        }
         let emphasized = min(line.text.count, max(0, content.emphasisLength - line.offset))
         if emphasized > 0 {
             let end = line.text.index(line.text.startIndex, offsetBy: emphasized)

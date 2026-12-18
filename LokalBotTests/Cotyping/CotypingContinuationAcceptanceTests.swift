@@ -32,10 +32,16 @@ final class CotypingContinuationAcceptanceTests: XCTestCase {
 
     func testTheFullAcceptKeyTakesEverythingWhateverTheGranularity() {
         for granularity in CotypingAcceptGranularity.allCases {
-            let acceptance = plan(" up on the timeline.", after: "I wanted to follow", scope: .whole,
-                                  options: .init(granularity: granularity))
-            XCTAssertEqual(acceptance?.acceptedChunk, " up on the timeline.")
+            let trimmed = plan(" up on the timeline.", after: "I wanted to follow", scope: .whole,
+                               options: .init(granularity: granularity))
+            XCTAssertEqual(trimmed?.acceptedChunk, " up on the timeline")
+            let included = plan(" up on the timeline.", after: "I wanted to follow", scope: .whole,
+                                options: .init(granularity: granularity, autoAcceptTrailingPunctuation: true))
+            XCTAssertEqual(included?.acceptedChunk, " up on the timeline.")
         }
+        let lonePunctuation = plan(".", after: "I wanted to follow up on the timeline", scope: .whole,
+                                   options: .init(autoAcceptTrailingPunctuation: false))
+        XCTAssertEqual(lonePunctuation?.acceptedChunk, ".")
     }
 
     func testSpacingAndPunctuationFollowTheAcceptanceSettings() {
@@ -95,9 +101,12 @@ final class CotypingRehearsalTests: XCTestCase {
         XCTAssertEqual(second, draft + " up on")
         XCTAssertEqual(rehearsal.ghost, " the timeline.")
         let rest = try XCTUnwrap(rehearsal.accept(.whole, text: second, options: .init()))
-        XCTAssertEqual(rest, draft + " up on the timeline.")
+        XCTAssertEqual(rest, draft + " up on the timeline")
+        XCTAssertEqual(rehearsal.ghost, ".")
+        let finalDot = try XCTUnwrap(rehearsal.accept(.whole, text: rest, options: .init()))
+        XCTAssertEqual(finalDot, draft + " up on the timeline.")
         XCTAssertEqual(rehearsal.ghost, "")
-        XCTAssertEqual(rehearsal.textChanged(to: rest), .stale, "a finished suggestion asks for the next one")
+        XCTAssertEqual(rehearsal.textChanged(to: finalDot), .stale, "a finished suggestion asks for the next one")
     }
 
     func testOnePhrasePerAcceptStopsAtEachSentence() throws {

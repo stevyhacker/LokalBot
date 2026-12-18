@@ -13,7 +13,7 @@ use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
 use lokalbot_ai::autocomplete::memory::{MemoryGuard, Policy};
 use lokalbot_ai::autocomplete::server::ServerProblem;
 use lokalbot_ai::autocomplete::surface::SurfaceClass;
-use lokalbot_ai::autocomplete::{AcceptOptions, AcceptScope, SuggestionKind};
+use lokalbot_ai::autocomplete::{AcceptOptions, AcceptScope, PickerItem, SuggestionKind};
 use lokalbot_core::Settings;
 use lokalbot_core::settings::{CotypingAcceptKey, CotypingEscapeBehavior, CotypingFullAcceptKey};
 use lokalbot_engine::{
@@ -28,7 +28,7 @@ use lokalbot_platform::autocomplete::session::{
 };
 use lokalbot_platform::autocomplete::{
     self as platform, AcceptKeys, Capability, Edit, FieldSnapshot, FieldWatcher, FocusSnapshot,
-    InlineGhost, InterceptedKey, KeyInterceptor, Rect, Support,
+    InlineGhost, InterceptedKey, KeyInterceptor, Rect, SelectionSnapshot, Support,
 };
 
 use crate::state::{AppData, DictationPhase};
@@ -221,7 +221,9 @@ fn drawn_ghost(
 ) -> (String, String) {
     match kind {
         SuggestionKind::Macro { preview, .. } => (preview.clone(), preview.clone()),
-        SuggestionKind::Correction { .. } => (session.remaining.clone(), session.remaining.clone()),
+        SuggestionKind::Correction { .. } | SuggestionKind::Synonym { .. } => {
+            (session.remaining.clone(), session.remaining.clone())
+        }
         SuggestionKind::Emoji | SuggestionKind::Continuation => {
             match lokalbot_ai::autocomplete::emoji_ghost(&session.anchor, &session.remaining) {
                 Some(ghost) if *kind == SuggestionKind::Emoji => (ghost, session.remaining.clone()),
@@ -251,6 +253,7 @@ enum Event {
     Inserted { field_id: u64, ok: bool },
 }
 
+#[derive(Clone)]
 struct Current {
     id: u64,
     identity: String,
@@ -345,8 +348,12 @@ pub struct Autocomplete {
     next_id: u64,
     session: Option<GhostSession>,
     session_kind: SuggestionKind,
+    picker_items: Vec<PickerItem>,
     session_guard: Option<Arc<MemoryGuard>>,
     session_after: String,
+    synonym_task: Option<Task<()>>,
+    last_selection: Option<SelectionSnapshot>,
+    force_activated_focus_key: Option<String>,
     predicted_caret: Option<Rect>,
     held_inline_caret: Option<(u64, Rect)>,
     last_accept_at: Option<Instant>,
@@ -431,8 +438,12 @@ pub fn start(data: &Entity<AppData>, cx: &mut App) {
             next_id: 0,
             session: None,
             session_kind: SuggestionKind::Continuation,
+            picker_items: Vec::new(),
             session_guard: None,
             session_after: String::new(),
+            synonym_task: None,
+            last_selection: None,
+            force_activated_focus_key: None,
             predicted_caret: None,
             held_inline_caret: None,
             last_accept_at: None,
@@ -647,10 +658,153 @@ impl Autocomplete {
         cx.notify();
     }
 
+    pub fn force_activate(&mut self, cx: &mut Context<Self>) {
+        if !self.running || !self.settings(cx).cotyping_enabled {
+            return;
+        }
+        self.escape = EscapePause::default();
+        self.synonym_task = None;
+        if let Some(selection) = self.last_selection.clone()
+            && let Some(eligible) =
+                lokalbot_ai::autocomplete::synonyms::eligible_selection(&selection.selected_text)
+        {
+            self.next_id += 1;
+            let field_id = self.next_id;
+            self.current = Some(Current {
+                id: field_id,
+                identity: selection.focus_key.clone(),
+                field: Self::field_from_selection(&selection),
+            });
+            crate::bridge::send(
+                Command::Autocomplete(AutocompleteCommand::RequestSynonyms {
+                    field_id,
+                    app_name: selection.app_name,
+                    app_id: selection.app_id,
+                    before: selection.before,
+                    selected: eligible.to_string(),
+                    after: selection.after,
+                }),
+                cx,
+            );
+            return;
+        }
+        if let Some(current) = self.current.clone() {
+            self.force_activated_focus_key = Some(current.field.focus_key.clone());
+            let context = FieldContext {
+                field_id: current.id,
+                app_name: current.field.app_name,
+                app_id: current.field.app_id,
+                window_title: current.field.window_title,
+                before: current.field.before,
+                after: current.field.after,
+                visible_text: current.field.visible_text,
+                url: lokalbot_platform::privacy::sanitized_url(current.field.url.as_deref()),
+                single_line: current.field.single_line,
+                integrated_terminal: current.field.is_integrated_terminal,
+                field_frame: current.field.field_frame,
+                pid: current.field.pid,
+            };
+            self.clear_session(cx);
+            crate::bridge::send(
+                Command::Autocomplete(AutocompleteCommand::ForceActivate(context)),
+                cx,
+            );
+        }
+    }
+
+    fn field_from_selection(selection: &SelectionSnapshot) -> FieldSnapshot {
+        FieldSnapshot {
+            focus_key: selection.focus_key.clone(),
+            app_name: selection.app_name.clone(),
+            app_id: selection.app_id.clone(),
+            pid: selection.pid,
+            window_title: selection.window_title.clone(),
+            before: selection.before.clone(),
+            before_truncated: false,
+            after: selection.after.clone(),
+            caret: selection.selection_rect,
+            caret_exact: selection.caret_exact,
+            field_frame: selection.field_frame,
+            single_line: false,
+            is_integrated_terminal: false,
+            is_code_buffer: false,
+            url: None,
+            visible_text: None,
+            style: selection.style.clone(),
+            target: selection.target.clone(),
+        }
+    }
+
+    fn schedule_synonyms_if_needed(
+        &mut self,
+        selection: SelectionSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = self.settings(cx).clone();
+        if !settings.cotyping_selection_synonyms || self.paused || !self.running {
+            self.synonym_task = None;
+            return;
+        }
+        let Some(eligible) =
+            lokalbot_ai::autocomplete::synonyms::eligible_selection(&selection.selected_text)
+        else {
+            self.synonym_task = None;
+            return;
+        };
+        if let SuggestionKind::Synonym { selected } = &self.session_kind
+            && selected == eligible
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|c| c.identity == selection.focus_key)
+        {
+            return;
+        }
+        let delay = Duration::from_millis(u64::from(
+            settings
+                .cotyping_selection_synonyms_delay_ms
+                .clamp(200, 2_000),
+        ));
+        let eligible = eligible.to_string();
+        self.synonym_task = Some(cx.spawn(async move |this, cx| {
+            smol::Timer::after(delay).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(live) = this.last_selection.clone() else {
+                    return;
+                };
+                if live.focus_key != selection.focus_key
+                    || lokalbot_ai::autocomplete::synonyms::eligible_selection(&live.selected_text)
+                        != Some(eligible.as_str())
+                {
+                    return;
+                }
+                this.next_id += 1;
+                let field_id = this.next_id;
+                this.current = Some(Current {
+                    id: field_id,
+                    identity: live.focus_key.clone(),
+                    field: Self::field_from_selection(&live),
+                });
+                crate::bridge::send(
+                    Command::Autocomplete(AutocompleteCommand::RequestSynonyms {
+                        field_id,
+                        app_name: live.app_name,
+                        app_id: live.app_id,
+                        before: live.before,
+                        selected: eligible,
+                        after: live.after,
+                    }),
+                    cx,
+                );
+            });
+        }));
+    }
+
     fn handle(&mut self, event: Event, cx: &mut Context<Self>) {
         match event {
             Event::Focus(focus) => self.on_focus(*focus, cx),
             Event::Key(InterceptedKey::Escape) => self.on_escape(cx),
+            Event::Key(InterceptedKey::Digit(d)) => self.on_pick_number(usize::from(d - 1), cx),
             Event::Key(key) => self.on_accept_key(key, cx),
             Event::Inserted { field_id, ok } => {
                 if !ok {
@@ -700,10 +854,34 @@ impl Autocomplete {
             focus.capability,
             focus.field.as_ref().map_or(0, |f| f.before.chars().count())
         );
+        let force_active = self.force_activated_focus_key.as_ref().is_some_and(|key| {
+            focus.focus_key.as_deref() == Some(key.as_str())
+                || focus
+                    .field
+                    .as_ref()
+                    .is_some_and(|f| f.focus_key.as_str() == key.as_str())
+        });
+        if !force_active {
+            self.force_activated_focus_key = None;
+        }
+        if let Some(selection) = focus.selection.clone() {
+            let keep_synonym = matches!(self.session_kind, SuggestionKind::Synonym { ref selected }
+                if lokalbot_ai::autocomplete::synonyms::eligible_selection(&selection.selected_text) == Some(selected.as_str())
+                    && self.current.as_ref().is_some_and(|c| c.identity == selection.focus_key));
+            self.last_selection = Some(selection.clone());
+            if !keep_synonym {
+                self.clear_session(cx);
+                self.schedule_synonyms_if_needed(selection, cx);
+            }
+            return;
+        }
+        self.last_selection = None;
+        self.synonym_task = None;
         let field = match focus.field.clone() {
             Some(field)
                 if focus.capability == Capability::Supported
-                    && policy::disabled_reason(&self.policy, &focus).is_none() =>
+                    && policy::disabled_reason_with_force(&self.policy, &focus, force_active)
+                        .is_none() =>
             {
                 field
             }
@@ -900,6 +1078,7 @@ impl Autocomplete {
                         field_id,
                         text,
                         kind: SuggestionKind::Continuation,
+                        picker_items: Vec::new(),
                         guard: None,
                     },
                     cx,
@@ -934,14 +1113,19 @@ impl Autocomplete {
                 field_id,
                 text,
                 kind,
+                picker_items,
                 guard,
             } => {
-                if self.paused || !self.running {
+                let is_synonym = matches!(kind, SuggestionKind::Synonym { .. });
+                if (self.paused && self.force_activated_focus_key.is_none()) || !self.running {
                     return;
                 }
                 let Some(current) = self.current.as_ref().filter(|c| c.id == field_id) else {
                     return;
                 };
+                if is_synonym && self.last_selection.is_none() {
+                    return;
+                }
                 let field = current.field.clone();
                 let pending = self
                     .pending_insert
@@ -1030,6 +1214,7 @@ impl Autocomplete {
                 };
                 self.session = Some(session);
                 self.session_kind = kind;
+                self.picker_items = picker_items;
                 self.session_guard = guard;
                 self.present(cx);
             }
@@ -1076,7 +1261,9 @@ impl Autocomplete {
                 .sent
                 .fit(field_id, before, before_truncated, text, Instant::now())
                 .to_string(),
-            SuggestionKind::Macro { .. } | SuggestionKind::Correction { .. } => text.to_string(),
+            SuggestionKind::Macro { .. }
+            | SuggestionKind::Correction { .. }
+            | SuggestionKind::Synonym { .. } => text.to_string(),
         }
     }
 
@@ -1158,6 +1345,36 @@ impl Autocomplete {
         let appearance = self.appearance(cx);
         let sampled = self.background_luminance(&field, caret, appearance.dark);
         let mut final_mode = RenderMode::Pill;
+        if !self.picker_items.is_empty() && self.inline.is_none() {
+            for _ in 0..2 {
+                let Some(placement) = layout::place_picker(
+                    &self.picker_items,
+                    &field,
+                    caret,
+                    screen,
+                    scale,
+                    &appearance,
+                    cx,
+                ) else {
+                    self.clear_session(cx);
+                    return;
+                };
+                let now = self.overlay.show(placement.frame, placement.content, cx);
+                if (now - scale).abs() < 0.01 {
+                    break;
+                }
+                scale = now;
+            }
+            self.held_inline_caret = None;
+            if let Some(keys) = &self.keys {
+                keys.set_keys(self.accept_keys.with_picker_count(self.picker_items.len()));
+            }
+            self.set_keys_active(true);
+            return;
+        }
+        if let Some(keys) = &self.keys {
+            keys.set_keys(self.accept_keys.with_picker_count(0));
+        }
         for _ in 0..2 {
             let Some(placement) = layout::place(
                 &remaining,
@@ -1253,6 +1470,49 @@ impl Autocomplete {
         Some(luminance)
     }
 
+    fn on_pick_number(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.last_key = Some(Instant::now());
+        let Some(keys) = self.keys.clone() else {
+            return;
+        };
+        let key = InterceptedKey::Digit((index + 1).min(5) as u8);
+        let settings = self.settings(cx).clone();
+        let Some(item) = self.picker_items.get(index).cloned() else {
+            self.pass_through(&keys, key);
+            return;
+        };
+        let (Some(session), Some(current)) = (self.session.as_ref(), self.current.as_ref()) else {
+            self.pass_through(&keys, key);
+            return;
+        };
+        if session.field_id != current.id || !self.ghost_visible() {
+            self.pass_through(&keys, key);
+            return;
+        }
+        let Some(plan) = plan_acceptance(
+            &item.insertion,
+            &self.session_kind,
+            &session.anchor,
+            &self.session_after,
+            &settings,
+            true,
+        ) else {
+            self.pass_through(&keys, key);
+            self.clear_session(cx);
+            return;
+        };
+        let field_id = session.field_id;
+        if let Some(inserter) = &self.inserter {
+            let _ = inserter.jobs.send(InsertJob::Type {
+                field_id,
+                field: Box::new(current.field.clone()),
+                edit: plan.edit,
+            });
+        }
+        self.clear_session(cx);
+        crate::bridge::send(Command::Autocomplete(AutocompleteCommand::Dismiss), cx);
+    }
+
     fn on_accept_key(&mut self, key: InterceptedKey, cx: &mut Context<Self>) {
         log::debug!("autocomplete: {key:?} taken from the focused app");
         self.last_key = Some(Instant::now());
@@ -1275,10 +1535,13 @@ impl Autocomplete {
             if session.field_id != current.id || !self.ghost_visible() {
                 return None;
             }
-            if should_pass_tab_to_host(&settings, whole, &current.field) {
+            if should_pass_tab_to_host(&settings, whole, &current.field)
+                && !matches!(self.session_kind, SuggestionKind::Synonym { .. })
+            {
                 return None;
             }
-            let synced = current.field.before == session.anchor
+            let synced = matches!(self.session_kind, SuggestionKind::Synonym { .. })
+                || current.field.before == session.anchor
                 || session.awaiting.is_some()
                 || ((current.field.before_truncated || session.anchor_truncated)
                     && typed_since(&session.anchor, &current.field.before, true) == Some(""));
@@ -1472,7 +1735,12 @@ impl Autocomplete {
 
     fn clear_session(&mut self, cx: &mut Context<Self>) {
         self.session = None;
+        self.session_kind = SuggestionKind::Continuation;
+        self.picker_items.clear();
         self.session_guard = None;
+        if let Some(keys) = &self.keys {
+            keys.set_keys(self.accept_keys.with_picker_count(0));
+        }
         self.predicted_caret = None;
         self.held_inline_caret = None;
         self.last_accept_at = None;

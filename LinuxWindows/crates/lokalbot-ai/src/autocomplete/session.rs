@@ -4,11 +4,21 @@ use super::stop::ends_sentence;
 use super::text::is_control;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickerItem {
+    pub label: String,
+    pub insertion: String,
+    pub detail: Option<String>,
+    pub highlight_start: Option<usize>,
+    pub highlight_len: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SuggestionKind {
     Continuation,
     Emoji,
     Macro { query: String, preview: String },
     Correction { typo: String },
+    Synonym { selected: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +29,7 @@ pub struct Session {
     pub consumed: usize,
     pub kind: SuggestionKind,
     pub open_ended: bool,
+    pub picker_items: Vec<PickerItem>,
 }
 
 impl Session {
@@ -30,6 +41,7 @@ impl Session {
             consumed: 0,
             kind,
             open_ended: false,
+            picker_items: Vec::new(),
         }
     }
 

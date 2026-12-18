@@ -49,6 +49,7 @@ pub struct FieldSnapshot {
     pub field_frame: Option<Rect>,
     pub single_line: bool,
     pub is_integrated_terminal: bool,
+    pub is_code_buffer: bool,
     pub url: Option<String>,
     pub visible_text: Option<String>,
     pub style: Option<FieldStyle>,
@@ -64,6 +65,23 @@ pub struct InsertTarget {
     pub(crate) input_method: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SelectionSnapshot {
+    pub focus_key: String,
+    pub app_name: String,
+    pub app_id: String,
+    pub pid: u32,
+    pub window_title: String,
+    pub selected_text: String,
+    pub before: String,
+    pub after: String,
+    pub selection_rect: Rect,
+    pub field_frame: Option<Rect>,
+    pub caret_exact: bool,
+    pub style: Option<FieldStyle>,
+    pub target: InsertTarget,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FocusSnapshot {
     pub app_name: String,
@@ -71,6 +89,7 @@ pub struct FocusSnapshot {
     pub capability: Capability,
     pub field: Option<FieldSnapshot>,
     pub focus_key: Option<String>,
+    pub selection: Option<SelectionSnapshot>,
 }
 
 impl FocusSnapshot {
@@ -81,6 +100,7 @@ impl FocusSnapshot {
             capability: Capability::Unsupported(policy::reasons::NO_FIELD),
             field: None,
             focus_key: None,
+            selection: None,
         }
     }
 
@@ -91,6 +111,23 @@ impl FocusSnapshot {
             capability: Capability::Blocked(reason),
             field: None,
             focus_key: key,
+            selection: None,
+        }
+    }
+
+    fn blocked_selection(
+        app_name: &str,
+        app_id: &str,
+        key: Option<String>,
+        selection: SelectionSnapshot,
+    ) -> Self {
+        Self {
+            app_name: app_name.into(),
+            app_id: app_id.into(),
+            capability: Capability::Blocked(policy::reasons::SELECTION),
+            field: None,
+            focus_key: key,
+            selection: Some(selection),
         }
     }
 
@@ -101,6 +138,7 @@ impl FocusSnapshot {
             capability: Capability::Unsupported(reason),
             field: None,
             focus_key: None,
+            selection: None,
         }
     }
 }
@@ -364,12 +402,14 @@ pub enum InterceptedKey {
     Escape,
     RightArrow,
     Backtick,
+    Digit(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AcceptKeys {
     pub accept: InterceptedKey,
     pub full: Option<InterceptedKey>,
+    pub picker_count: u8,
 }
 
 impl Default for AcceptKeys {
@@ -377,6 +417,7 @@ impl Default for AcceptKeys {
         Self {
             accept: InterceptedKey::Tab,
             full: None,
+            picker_count: 0,
         }
     }
 }
@@ -396,17 +437,29 @@ impl AcceptKeys {
         Self {
             accept,
             full: full.filter(|key| *key != accept),
+            picker_count: 0,
         }
+    }
+
+    pub fn with_picker_count(mut self, count: usize) -> Self {
+        self.picker_count = count.min(5) as u8;
+        self
     }
 
     pub fn taken(&self) -> Vec<InterceptedKey> {
         let mut keys = vec![self.accept, InterceptedKey::Escape];
         keys.extend(self.full);
+        for digit in 1..=self.picker_count.min(5) {
+            keys.push(InterceptedKey::Digit(digit));
+        }
         keys
     }
 
     pub fn takes(&self, key: InterceptedKey) -> bool {
-        key == self.accept || key == InterceptedKey::Escape || self.full == Some(key)
+        if key == self.accept || key == InterceptedKey::Escape || self.full == Some(key) {
+            return true;
+        }
+        matches!(key, InterceptedKey::Digit(d) if d >= 1 && d <= self.picker_count.min(5))
     }
 
     pub fn is_full(&self, key: InterceptedKey) -> Option<bool> {
@@ -416,6 +469,15 @@ impl AcceptKeys {
             Some(true)
         } else {
             None
+        }
+    }
+
+    pub fn picker_index(&self, key: InterceptedKey) -> Option<usize> {
+        match key {
+            InterceptedKey::Digit(d) if d >= 1 && d <= self.picker_count.min(5) => {
+                Some(usize::from(d - 1))
+            }
+            _ => None,
         }
     }
 }
@@ -662,7 +724,7 @@ struct HookDispatchState {
     thread_id: u32,
     installed: bool,
     keys: AcceptKeys,
-    taken: [bool; 4],
+    taken: [bool; 9],
 }
 
 #[cfg(any(windows, test))]
@@ -678,6 +740,7 @@ fn key_slot(key: InterceptedKey) -> usize {
         InterceptedKey::Escape => 1,
         InterceptedKey::RightArrow => 2,
         InterceptedKey::Backtick => 3,
+        InterceptedKey::Digit(d) => 3 + usize::from(d.clamp(1, 5)),
     }
 }
 
@@ -722,7 +785,7 @@ fn dispatch_keyboard_hook_event<T>(
             if state.taken[slot] {
                 if released {
                     state.taken[slot] = false;
-                    let wake = (!active && state.taken == [false; 4]).then_some(state.thread_id);
+                    let wake = (!active && state.taken == [false; 9]).then_some(state.thread_id);
                     FirstPass::Done(HookDispatchOutcome {
                         take: true,
                         wake_thread: wake,
@@ -894,7 +957,7 @@ mod tests {
                 thread_id: 77,
                 installed: true,
                 keys: AcceptKeys::default(),
-                taken: [false; 4],
+                taken: [false; 9],
             });
         });
 

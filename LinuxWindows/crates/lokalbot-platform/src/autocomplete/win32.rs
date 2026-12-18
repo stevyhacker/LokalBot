@@ -69,6 +69,10 @@ fn intercepted(info: &KBDLLHOOKSTRUCT) -> Option<InterceptedKey> {
         VK_TAB => Some(InterceptedKey::Tab),
         VK_ESCAPE => Some(InterceptedKey::Escape),
         VK_RIGHT => Some(InterceptedKey::RightArrow),
+        vk if (0x61..=0x65).contains(&vk.0) => Some(InterceptedKey::Digit((vk.0 - 0x60) as u8)),
+        _ if (0x02..=0x06).contains(&info.scanCode) => {
+            Some(InterceptedKey::Digit((info.scanCode - 0x01) as u8))
+        }
         _ if info.scanCode == BACKTICK_SCAN_CODE => Some(InterceptedKey::Backtick),
         _ => None,
     }
@@ -82,6 +86,7 @@ fn virtual_key(key: InterceptedKey) -> VIRTUAL_KEY {
         InterceptedKey::Backtick => {
             VIRTUAL_KEY(unsafe { MapVirtualKeyW(BACKTICK_SCAN_CODE, MAPVK_VSC_TO_VK) } as u16)
         }
+        InterceptedKey::Digit(d) => VIRTUAL_KEY(0x30 + u16::from(d.clamp(1, 5))),
     }
 }
 
@@ -212,7 +217,7 @@ fn run(
                         thread_id,
                         installed: false,
                         keys: AcceptKeys::default(),
-                        taken: [false; 4],
+                        taken: [false; 9],
                     },
                     hook: None,
                 })

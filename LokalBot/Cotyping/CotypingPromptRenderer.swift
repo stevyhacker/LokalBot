@@ -14,7 +14,17 @@ enum CotypingPromptRenderer {
     static let maxPrefaceCharacters = 900
     static let maxClipboardLineCharacters = 180
     static let maxLearnedExampleCharacters = 120
+    static let maxTrailingContextCharacters = 160
     static let windowLabel = "Visible in this window:"
+    static let trailingContextLabel = "Continues into:"
+
+    static func sameParagraphTrailingContext(from trailingText: String) -> String? {
+        guard !trailingText.isEmpty else { return nil }
+        let firstLine = trailingText.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        let cleaned = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        return String(cleaned.prefix(maxTrailingContextCharacters))
+    }
 
     static func prompt(
         prefixText: String,
@@ -27,7 +37,8 @@ enum CotypingPromptRenderer {
         memoryContext: String? = nil,
         visibleContext: String? = nil,
         windowContext: String? = nil,
-        learnedExamples: [String] = []
+        learnedExamples: [String] = [],
+        trailingContext: String? = nil
     ) -> String {
         render(
             prefixText: prefixText,
@@ -40,7 +51,8 @@ enum CotypingPromptRenderer {
             memoryContext: memoryContext,
             visibleContext: visibleContext,
             windowContext: windowContext,
-            learnedExamples: learnedExamples).prompt
+            learnedExamples: learnedExamples,
+            trailingContext: trailingContext).prompt
     }
 
     static func render(
@@ -54,7 +66,8 @@ enum CotypingPromptRenderer {
         memoryContext: String? = nil,
         visibleContext: String? = nil,
         windowContext: String? = nil,
-        learnedExamples: [String] = []
+        learnedExamples: [String] = [],
+        trailingContext: String? = nil
     ) -> RenderedPrompt {
         let prefix = prefixText
 
@@ -92,6 +105,12 @@ enum CotypingPromptRenderer {
         }
         if let clip = nonEmpty(clipboardContext) {
             trailing.append("On the clipboard: \(String(clip.prefix(maxClipboardLineCharacters)))")
+        }
+        if let suffix = nonEmpty(trailingContext) {
+            let cleanSuffix = PromptContextSanitizer.sanitize(suffix, maxCharacters: maxTrailingContextCharacters)
+            if !cleanSuffix.isEmpty {
+                trailing.append("\(trailingContextLabel) \(cleanSuffix)")
+            }
         }
 
         let hasPreface = !leading.isEmpty || !profile.isEmpty || memoryLine != nil || !trailing.isEmpty

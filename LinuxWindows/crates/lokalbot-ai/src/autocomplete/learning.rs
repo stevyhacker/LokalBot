@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
+use super::booster::{PersonalizationBooster, PersonalizationSnapshot, memory_vocabulary};
 use super::normalize::looks_like_prompt_scaffolding;
 use super::surface::{self, SurfaceClass};
 use super::text::is_control;
@@ -106,6 +107,8 @@ mod uppercase_uuid {
 pub struct Snapshot {
     #[serde(default)]
     pub examples: Vec<Example>,
+    #[serde(default, skip_serializing_if = "PersonalizationSnapshot::is_empty")]
+    pub personalization: PersonalizationSnapshot,
 }
 
 fn is_retained(example: &Example, now: DateTime<Utc>) -> bool {
@@ -121,6 +124,7 @@ fn same_bundle(a: Option<&str>, b: &str) -> bool {
 #[derive(Default)]
 pub struct LearningStore {
     examples: Vec<Example>,
+    booster: PersonalizationBooster,
 }
 
 impl LearningStore {
@@ -139,6 +143,7 @@ impl LearningStore {
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             examples: self.examples.clone(),
+            personalization: self.booster.snapshot(),
         }
     }
 
@@ -146,32 +151,52 @@ impl LearningStore {
         let mut examples = snapshot.examples;
         examples.append(&mut self.examples);
         self.examples = examples;
+        if self.booster.snapshot().is_empty() && !snapshot.personalization.is_empty() {
+            self.booster = PersonalizationBooster::from_snapshot(snapshot.personalization);
+        }
         self.trim();
         self.prune(now);
     }
 
     pub fn record(&mut self, place: &Place, accepted: &str, now: DateTime<Utc>) -> bool {
         let pruned = self.prune(now);
-        let (true, Some(scope), Some(accepted)) = (
+        let mut changed = pruned;
+        if place.surface() != SurfaceClass::Terminal
+            && let Some(cleaned) = accepted_text(accepted)
+            && self.booster.record(&place.before, &cleaned, now)
+        {
+            changed = true;
+        }
+        if let (true, Some(scope), Some(accepted)) = (
             place.can_learn(),
             place.scope_key(),
             accepted_text(accepted),
-        ) else {
-            return pruned;
-        };
-        self.examples.push(Example {
-            id: Uuid::new_v4(),
-            created_at: now,
-            app_name: place.app_name.clone(),
-            bundle_id: Some(surface::normalized_app_id(&place.app_id)),
-            surface_class: place.surface().raw_name().to_string(),
-            context_hint: place.context_hint(),
-            prefix_tail: prefix_tail(&place.before).unwrap_or_default(),
-            accepted_text: accepted,
-            scope_key: Some(scope),
-        });
-        self.trim();
-        true
+        ) {
+            self.examples.push(Example {
+                id: Uuid::new_v4(),
+                created_at: now,
+                app_name: place.app_name.clone(),
+                bundle_id: Some(surface::normalized_app_id(&place.app_id)),
+                surface_class: place.surface().raw_name().to_string(),
+                context_hint: place.context_hint(),
+                prefix_tail: prefix_tail(&place.before).unwrap_or_default(),
+                accepted_text: accepted,
+                scope_key: Some(scope),
+            });
+            self.trim();
+            changed = true;
+        }
+        changed
+    }
+
+    pub fn logit_boosts(
+        &self,
+        before: &str,
+        memory_text: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Vec<(String, f32)> {
+        let vocab = memory_vocabulary(memory_text);
+        self.booster.logit_boosts(before, &vocab, now)
     }
 
     pub fn examples(&self, place: &Place, limit: usize, now: DateTime<Utc>) -> Vec<String> {
@@ -224,12 +249,14 @@ impl LearningStore {
 
     pub fn clear(&mut self) {
         self.examples.clear();
+        self.booster.reset();
     }
 
     pub fn prune(&mut self, now: DateTime<Utc>) -> bool {
         let before = self.examples.len();
         self.examples.retain(|e| is_retained(e, now));
-        self.examples.len() != before
+        let booster_pruned = self.booster.prune(now);
+        self.examples.len() != before || booster_pruned
     }
 
     fn trim(&mut self) {
@@ -412,6 +439,7 @@ mod tests {
                     example(now - Duration::days(RETENTION_DAYS)),
                     example(now + Duration::hours(1)),
                 ],
+                ..Snapshot::default()
             },
             now,
         );

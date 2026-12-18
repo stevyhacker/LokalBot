@@ -181,13 +181,19 @@ pub struct FieldStyle {
 }
 
 pub const GHOST_OPACITY: f32 = 0.4;
+pub const MID_TONE_GHOST_OPACITY: f32 = 0.55;
 pub const EMPHASIS_OPACITY: f32 = 0.62;
 const UNRELIABLE_CONTRAST: f32 = 2.0;
-const MIN_LEGIBLE_CONTRAST: f32 = 3.0;
+const MIN_LEGIBLE_CONTRAST: f32 = 2.1;
 const DARK_LUMINANCE_LIMIT: f32 = 0.18;
 
 fn contrast(a: f32, b: f32) -> f32 {
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+fn composited_luminance(foreground: Rgb, opacity: f32, background_luminance: f32) -> f32 {
+    let alpha = opacity.clamp(0.0, 1.0);
+    foreground.luminance() * alpha + background_luminance * (1.0 - alpha)
 }
 
 fn dim_hint(dark_background: bool) -> Paint {
@@ -201,6 +207,22 @@ fn dim_hint(dark_background: bool) -> Paint {
     }
 }
 
+fn dim_hint_for_luminance(background_luminance: f32) -> Paint {
+    let mid_tone = (0.08..=0.45).contains(&background_luminance);
+    Paint {
+        rgb: if background_luminance < DARK_LUMINANCE_LIMIT {
+            Rgb::WHITE
+        } else {
+            Rgb::BLACK
+        },
+        alpha: if mid_tone {
+            MID_TONE_GHOST_OPACITY
+        } else {
+            GHOST_OPACITY
+        },
+    }
+}
+
 pub fn ghost_paint(
     style: Option<&FieldStyle>,
     dark_environment: bool,
@@ -208,20 +230,25 @@ pub fn ghost_paint(
 ) -> Paint {
     let host = style.and_then(|s| s.color);
     if let Some(luminance) = sampled {
-        if let Some(host) = host
-            && contrast(host.luminance(), luminance) >= MIN_LEGIBLE_CONTRAST
-        {
-            return Paint {
-                rgb: host,
-                alpha: GHOST_OPACITY,
-            };
+        if let Some(host) = host {
+            let blended = composited_luminance(host, GHOST_OPACITY, luminance);
+            if contrast(blended, luminance) >= MIN_LEGIBLE_CONTRAST {
+                return Paint {
+                    rgb: host,
+                    alpha: GHOST_OPACITY,
+                };
+            }
         }
-        return dim_hint(luminance < DARK_LUMINANCE_LIMIT);
+        return dim_hint_for_luminance(luminance);
     }
     let background = style.and_then(|s| s.background);
     match (host, background) {
         (Some(host), Some(background))
-            if contrast(host.luminance(), background.luminance()) < UNRELIABLE_CONTRAST =>
+            if contrast(host.luminance(), background.luminance()) < UNRELIABLE_CONTRAST
+                || contrast(
+                    composited_luminance(host, GHOST_OPACITY, background.luminance()),
+                    background.luminance(),
+                ) < MIN_LEGIBLE_CONTRAST =>
         {
             if background == Rgb::WHITE
                 && dark_environment
@@ -232,14 +259,14 @@ pub fn ghost_paint(
                     alpha: GHOST_OPACITY,
                 }
             } else {
-                dim_hint(background.luminance() < DARK_LUMINANCE_LIMIT)
+                dim_hint_for_luminance(background.luminance())
             }
         }
         (Some(host), _) => Paint {
             rgb: host,
             alpha: GHOST_OPACITY,
         },
-        (None, Some(background)) => dim_hint(background.luminance() < DARK_LUMINANCE_LIMIT),
+        (None, Some(background)) => dim_hint_for_luminance(background.luminance()),
         (None, None) => dim_hint(dark_environment),
     }
 }
@@ -654,20 +681,33 @@ pub const REANCHOR_TOLERANCE: f32 = 1.5;
 pub const BACKWARD_DRIFT_HOLD_MS: u64 = 300;
 
 pub fn pill_frame_at_caret(caret: Rect, width: f32, height: f32, screen: Option<Rect>) -> Rect {
+    pill_frame_at_caret_rtl(caret, width, height, screen, false)
+}
+
+pub fn pill_frame_at_caret_rtl(
+    caret: Rect,
+    width: f32,
+    height: f32,
+    screen: Option<Rect>,
+    right_to_left: bool,
+) -> Rect {
     let width = width.max(8.0);
     let height = height.max(18.0);
-    let mut x = match screen {
-        Some(screen) => caret.x.min(screen.right() - width),
-        None => caret.x,
+    let raw_x = if right_to_left {
+        caret.right() - width
+    } else {
+        caret.x
     };
-    if let Some(screen) = screen {
-        x = x.max(screen.x + PILL_GAP);
-    }
+    let x = match screen {
+        Some(screen) => raw_x.clamp(screen.x, (screen.right() - width).max(screen.x)),
+        None => raw_x,
+    };
     let mut y = caret.bottom() + PILL_GAP;
-    if let Some(screen) = screen
-        && y + height > screen.bottom()
-    {
-        y = caret.y - PILL_GAP - height;
+    if let Some(screen) = screen {
+        if y + height > screen.bottom() {
+            y = caret.y - PILL_GAP - height;
+        }
+        y = y.clamp(screen.y, (screen.bottom() - height).max(screen.y));
     }
     Rect::new(x, y, width, height)
 }
@@ -680,19 +720,39 @@ pub fn pill_frame(
     height: f32,
     screen: Option<Rect>,
 ) -> Option<Rect> {
+    pill_frame_rtl(caret, caret_exact, field, width, height, screen, false)
+}
+
+pub fn pill_frame_rtl(
+    caret: Rect,
+    caret_exact: bool,
+    field: Option<Rect>,
+    width: f32,
+    height: f32,
+    screen: Option<Rect>,
+    right_to_left: bool,
+) -> Option<Rect> {
     if caret_exact {
-        return Some(pill_frame_at_caret(caret, width, height, screen));
+        return Some(pill_frame_at_caret_rtl(
+            caret,
+            width,
+            height,
+            screen,
+            right_to_left,
+        ));
     }
     let field = field?;
     let width = width.max(8.0);
     let height = height.max(18.0);
-    let mut x = match screen {
-        Some(screen) => field.x.min(screen.right() - width),
-        None => field.x,
+    let raw_x = if right_to_left {
+        field.right() - width
+    } else {
+        field.x
     };
-    if let Some(screen) = screen {
-        x = x.max(screen.x + PILL_GAP);
-    }
+    let x = match screen {
+        Some(screen) => raw_x.clamp(screen.x, (screen.right() - width).max(screen.x)),
+        None => raw_x,
+    };
     let below = Rect::new(x, field.bottom() + PILL_GAP, width, height);
     let Some(screen) = screen else {
         return Some(below);
@@ -701,7 +761,10 @@ pub fn pill_frame(
         return Some(below);
     }
     let above = Rect::new(x, field.y - PILL_GAP - height, width, height);
-    (above.y >= screen.y).then_some(above)
+    if above.y >= screen.y {
+        return Some(above);
+    }
+    None
 }
 
 pub fn should_hold_reanchor(
@@ -1098,5 +1161,25 @@ mod tests {
         assert!(cut[1].ends_with("..."));
         let long = pill_lines("abcdefghijklmnop", 64.0, 4, &mono);
         assert_eq!(long, ["abcdefgh", "ijklmnop"]);
+    }
+
+    #[test]
+    fn pill_frame_rtl_anchors_right_and_clamps_to_screen() {
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let caret = Rect::new(900.0, 400.0, 2.0, 18.0);
+        let rtl = pill_frame_at_caret_rtl(caret, 200.0, 30.0, Some(screen), true);
+        assert!((rtl.right() - caret.right()).abs() < 0.5);
+
+        let clamped = pill_frame_at_caret_rtl(
+            Rect::new(990.0, 790.0, 2.0, 18.0),
+            240.0,
+            120.0,
+            Some(screen),
+            false,
+        );
+        assert!(clamped.x >= screen.x);
+        assert!(clamped.right() <= screen.right());
+        assert!(clamped.y >= screen.y);
+        assert!(clamped.bottom() <= screen.bottom());
     }
 }

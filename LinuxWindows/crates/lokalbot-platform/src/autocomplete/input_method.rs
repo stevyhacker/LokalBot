@@ -192,6 +192,7 @@ pub(super) fn snapshot(
         field_frame: None,
         single_line: surface.single_line.unwrap_or(!content.multiline()),
         is_integrated_terminal: surface.is_integrated_terminal,
+        is_code_buffer: false,
         url: surface.url.clone(),
         visible_text: surface.visible_text.clone(),
         style: None,
@@ -207,6 +208,7 @@ pub(super) fn snapshot(
         capability: Capability::Supported,
         field: Some(field),
         focus_key: Some(key),
+        selection: None,
     }
 }
 

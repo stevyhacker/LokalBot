@@ -48,14 +48,27 @@ struct AutocompleteNotices: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject var server: RemoteCotypingEngine
     @State private var systemPredictionsOn = AutocompleteNotices.readSystemPredictions()
+    @State private var eventTapReport = CotypingEventTapDiagnostics.scan()
+
+    private var showsLegacyModelUpgrade: Bool {
+        guard app.settings.cotypingBackend == .onDevice else { return false }
+        return app.settings.cotypingBuiltInModelID == ModelCatalog.previousQualityCotypingID
+            || app.settings.cotypingBuiltInModelID == ModelCatalog.previousV4QualityCotypingID
+    }
 
     var body: some View {
         let readiness = AutocompleteReadiness(app: app, server: server)
         let showsPredictions = app.settings.cotypingEnabled && systemPredictionsOn
+        let showsTapWarning = app.settings.cotypingEnabled && eventTapReport.hasLeakWarning
         Group {
-            if showsPredictions || readiness.serverSetupProblem != nil || readiness.serverProblem != nil {
+            if showsPredictions || showsLegacyModelUpgrade || showsTapWarning
+                || readiness.serverSetupProblem != nil || readiness.serverProblem != nil {
                 Section {
                     if showsPredictions { systemPredictionsNotice }
+                    if showsLegacyModelUpgrade { legacyModelUpgradeNotice }
+                    if showsTapWarning, let message = eventTapReport.summaryMessage {
+                        eventTapLeakNotice(message: message)
+                    }
                     if let problem = readiness.serverSetupProblem {
                         Label { Text(verbatim: problem) } icon: { Image(systemName: "exclamationmark.triangle") }
                             .font(AppFont.scaled(.callout))
@@ -73,6 +86,7 @@ struct AutocompleteNotices: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             systemPredictionsOn = Self.readSystemPredictions()
+            eventTapReport = CotypingEventTapDiagnostics.scan()
         }
     }
 
@@ -97,6 +111,35 @@ struct AutocompleteNotices: View {
         .padding(.vertical, 2)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("autocomplete.systemPredictions")
+    }
+
+    private var legacyModelUpgradeNotice: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("A faster, smaller autocomplete model (Gemma 4 E2B LokalBot v4, 3.02 GB vs 3.85 GB) is available and uses noticeably less memory.",
+                  systemImage: "arrow.up.circle")
+                .font(AppFont.scaled(.callout))
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Switch to Gemma 4 E2B (LokalBot v4)") {
+                app.prepareRecommendedCotypingModel()
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("autocomplete.legacyModelUpgrade")
+    }
+
+    private func eventTapLeakNotice(message: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .workspaceTextRole(.warning)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Recheck keyboard hooks") {
+                eventTapReport = CotypingEventTapDiagnostics.scan()
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("autocomplete.eventTapWarning")
     }
 }
 
@@ -424,6 +467,7 @@ struct AutocompleteMeasurements: View {
     @EnvironmentObject private var app: AppState
     @ObservedObject var server: RemoteCotypingEngine
     @ObservedObject private var stats = CotypingStatsStore.shared
+    @State private var eventTapReport = CotypingEventTapDiagnostics.scan()
 
     var body: some View { usage }
 
@@ -476,6 +520,18 @@ struct AutocompleteMeasurements: View {
                 }
                 Button("Reset") { stats.clear() }
                     .disabled(stats.stats == CotypingStats())
+                Button("Check keyboard hooks") {
+                    eventTapReport = CotypingEventTapDiagnostics.scan()
+                }
+            }
+            if let message = eventTapReport.summaryMessage {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .workspaceTextRole(.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("External keyboard hooks active: \(eventTapReport.totalExternalKeyboardTaps)")
+                    .font(AppFont.scaled(.callout))
+                    .settingsSecondary()
             }
             SettingsHelp("Measured while you type in other apps: the wait from your last keystroke to a visible suggestion, whether accepted text arrived in the field, and whether you deleted or undid it straight away. Counts and timings only, kept on this Mac; no text, app names or window titles are stored.")
         }

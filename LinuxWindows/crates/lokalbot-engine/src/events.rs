@@ -321,6 +321,15 @@ pub struct FieldContext {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AutocompleteCommand {
     Context(FieldContext),
+    ForceActivate(FieldContext),
+    RequestSynonyms {
+        field_id: u64,
+        app_name: String,
+        app_id: String,
+        before: String,
+        selected: String,
+        after: String,
+    },
     Accepted {
         field_id: u64,
         text: String,
@@ -353,6 +362,7 @@ pub enum AutocompleteUpdate {
         field_id: u64,
         text: String,
         kind: lokalbot_ai::autocomplete::SuggestionKind,
+        picker_items: Vec<lokalbot_ai::autocomplete::PickerItem>,
         guard: Option<std::sync::Arc<lokalbot_ai::autocomplete::memory::MemoryGuard>>,
     },
     Clear,

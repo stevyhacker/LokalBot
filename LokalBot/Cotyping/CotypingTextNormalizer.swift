@@ -103,12 +103,22 @@ enum CotypingTextNormalizer {
            let first = normalized.first, first.isLetter || first.isNumber {
             normalized = " " + normalized
         }
-        normalized = insertingMissingSentenceBoundarySpaces(in: normalized)
+        normalized = insertingMissingSentenceBoundarySpaces(in: normalized, prefixText: request.prefixText)
+
+        if request.currentWordOnly {
+            normalized = truncateToCurrentWord(normalized)
+        }
 
         if beginsNewQuestion(normalized, prefixText: request.prefixText) {
             return CotypingNormalizationResult(text: "", suppression: .questionContinuation)
         }
         normalized = conservativeSingleLineContinuation(normalized, request: request)
+        if !request.forceWordContinuation, !request.currentWordOnly, !request.trailingText.isEmpty {
+            normalized = trimmingTrailingContextOverlap(normalized, trailingText: request.trailingText)
+        }
+        if request.useSmartQuotes {
+            normalized = CotypingSmartQuotes.apply(to: normalized, precedingText: request.prefixText)
+        }
         if containsPlaceholderText(normalized) {
             return CotypingNormalizationResult(text: "", suppression: .placeholderText)
         }
@@ -314,7 +324,60 @@ enum CotypingTextNormalizer {
         return count >= 3 ? start : nil
     }
 
-    private static func insertingMissingSentenceBoundarySpaces(in text: String) -> String {
+    private static func truncateToCurrentWord(_ text: String) -> String {
+        guard let first = text.first, !first.isWhitespace else { return "" }
+        var end = text.startIndex
+        while end < text.endIndex {
+            let character = text[end]
+            guard isCurrentWordTailCharacter(character) else { break }
+            end = text.index(after: end)
+        }
+        var result = String(text[..<end])
+        while let last = result.last, last == "'" || last == "\u{2019}" || last == "-" || last == "." {
+            result.removeLast()
+        }
+        return result
+    }
+
+    private static func isCurrentWordTailCharacter(_ character: Character) -> Bool {
+        character.isLetter || character.isNumber
+            || character == "'" || character == "\u{2019}"
+            || character == "-" || character == "_" || character == "."
+    }
+
+    private static func trimmingTrailingContextOverlap(_ completion: String, trailingText: String) -> String {
+        let trailingLine = trailingText
+            .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+            .first
+            .map(String.init) ?? ""
+        let trailingWords = trailingLine.split(whereSeparator: \.isWhitespace)
+        guard !trailingWords.isEmpty else { return completion }
+        let completionWords = completion.split(whereSeparator: \.isWhitespace)
+        guard !completionWords.isEmpty else { return completion }
+
+        let maxDepth = min(completionWords.count, min(trailingWords.count, 8))
+        var overlap = 0
+        for count in 1...maxDepth {
+            let tailSlice = completionWords.suffix(count)
+            let headSlice = trailingWords.prefix(count)
+            let matches = zip(tailSlice, headSlice).allSatisfy { lhs, rhs in
+                lhs.caseInsensitiveCompare(String(rhs)) == .orderedSame
+            }
+            if matches { overlap = count }
+        }
+        guard overlap > 0 else { return completion }
+        if overlap >= completionWords.count { return "" }
+        let cutWord = completionWords[completionWords.count - overlap]
+        var trimmed = String(completion[..<cutWord.startIndex])
+        if trailingLine.first?.isWhitespace == true {
+            trimmed = trimmingTrailingWhitespace(trimmed)
+        } else if !trimmed.isEmpty, trimmed.last?.isWhitespace == false {
+            trimmed += " "
+        }
+        return trimmed
+    }
+
+    private static func insertingMissingSentenceBoundarySpaces(in text: String, prefixText: String) -> String {
         guard text.contains(".") || text.contains("!") || text.contains("?") else { return text }
         var repaired = ""
         var index = text.startIndex
@@ -323,7 +386,7 @@ enum CotypingTextNormalizer {
             repaired.append(character)
             let next = text.index(after: index)
             if next < text.endIndex,
-               shouldInsertSentenceBoundarySpace(after: character, at: index, next: next, in: text) {
+               shouldInsertSentenceBoundarySpace(after: character, at: index, next: next, in: text, prefixText: prefixText) {
                 repaired.append(" ")
             }
             index = next
@@ -335,7 +398,8 @@ enum CotypingTextNormalizer {
         after character: Character,
         at index: String.Index,
         next: String.Index,
-        in text: String
+        in text: String,
+        prefixText: String
     ) -> Bool {
         let nextCharacter = text[next]
         guard !nextCharacter.isWhitespace,
@@ -344,7 +408,17 @@ enum CotypingTextNormalizer {
         }
         if character == "!" || character == "?" { return true }
         guard character == "." else { return false }
-        guard index > text.startIndex else { return true }
+        if index == text.startIndex {
+            if let prior = prefixText.last, prior.isNumber, nextCharacter.isNumber {
+                return false
+            }
+            let prefixTail = trailingURLLikeToken(in: prefixText)
+            if !prefixTail.isEmpty {
+                let combined = prefixTail + tokenAround(index: index, in: text)
+                if isLikelyURLDomainOrFileToken(combined) { return false }
+            }
+            return true
+        }
 
         let previous = text.index(before: index)
         let previousCharacter = text[previous]
@@ -353,6 +427,30 @@ enum CotypingTextNormalizer {
         if isContinuingDottedInitialism(in: text, periodIndex: index, nextIndex: next) { return false }
         if isLikelyURLDomainOrFileToken(around: index, in: text) { return false }
         return true
+    }
+
+    private static func trailingURLLikeToken(in text: String) -> String {
+        var start = text.endIndex
+        while start > text.startIndex {
+            let previous = text.index(before: start)
+            guard isURLLikeTokenCharacter(text[previous]) else { break }
+            start = previous
+        }
+        return String(text[start..<text.endIndex])
+    }
+
+    private static func isLikelyURLDomainOrFileToken(_ token: String) -> Bool {
+        guard token.contains(".") else { return false }
+        let lowercased = token.lowercased()
+        if lowercased.contains("://") || lowercased.contains("@") || lowercased.contains("/") {
+            return true
+        }
+        guard let rawSuffix = token.split(separator: ".").last else {
+            return false
+        }
+        let suffix = String(rawSuffix)
+        guard suffix == suffix.lowercased() else { return false }
+        return likelyDomainOrFileSuffixes.contains(suffix)
     }
 
     private static func isContinuingDottedInitialism(
@@ -404,15 +502,7 @@ enum CotypingTextNormalizer {
     }
 
     private static func isLikelyURLDomainOrFileToken(around index: String.Index, in text: String) -> Bool {
-        let token = tokenAround(index: index, in: text)
-        guard token.contains(".") else { return false }
-        let lowercased = token.lowercased()
-        if lowercased.contains("://") || lowercased.contains("@") || lowercased.contains("/") {
-            return true
-        }
-        guard lowercased == token else { return false }
-        guard let suffix = lowercased.split(separator: ".").last else { return false }
-        return likelyDomainOrFileSuffixes.contains(String(suffix))
+        isLikelyURLDomainOrFileToken(tokenAround(index: index, in: text))
     }
 
     private static func tokenAround(index: String.Index, in text: String) -> String {
@@ -549,7 +639,7 @@ enum CotypingTextNormalizer {
         "Text after the caret:", "Text after caret:",
         "User Profile Context:", "Your style preferences:",
         "Final instruction:", "Screen context:", "Screen content:",
-        "User's clipboard:", "Continuation:", "Application:", "Task:", "App:",
+        "User's clipboard:", "Continuation:", "Continues into:", "Application:", "Task:", "App:",
     ]
     private static let labelsByLengthDescending: [String] =
         scaffoldingLabels.sorted { $0.count > $1.count }
@@ -582,6 +672,7 @@ enum CotypingPromptLeakGuard {
         "visible in this window",
         "previously accepted completion",
         "on the clipboard",
+        "continues into",
     ].map(canonicalize)
 
     private static let legacyMarkerStems = [

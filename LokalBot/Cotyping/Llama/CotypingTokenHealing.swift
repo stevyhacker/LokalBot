@@ -81,6 +81,9 @@ enum CotypingTokenHealing {
                   prompt[..<start].contains(where: { !$0.isWhitespace }) else { return nil }
             return Split(healedPrompt: String(prompt[..<start]), requiredPrefix: String(prompt[start...]))
         }
+        if isStructuredDelimiter(last) {
+            return splitTrailingStructuredDelimiter(in: prompt)
+        }
         guard isWordCharacter(last) else { return nil }
 
         var wordStart = prompt.endIndex
@@ -91,6 +94,19 @@ enum CotypingTokenHealing {
         }
         let wordLength = prompt.distance(from: wordStart, to: prompt.endIndex)
         guard wordLength <= maxWordLength else { return nil }
+
+        if wordStart > prompt.startIndex {
+            let beforeWord = prompt.index(before: wordStart)
+            let delimiter = prompt[beforeWord]
+            if isStructuredDelimiter(delimiter),
+               beforeWord > prompt.startIndex,
+               !prompt[prompt.index(before: beforeWord)].isWhitespace,
+               shouldHealAcrossStructuredDelimiter(delimiter, at: beforeWord, in: prompt) {
+                let healed = String(prompt[..<beforeWord])
+                guard healed.contains(where: { !$0.isWhitespace }) else { return nil }
+                return Split(healedPrompt: healed, requiredPrefix: String(prompt[beforeWord...]))
+            }
+        }
 
         var cutStart = wordStart
         while cutStart > prompt.startIndex {
@@ -103,6 +119,59 @@ enum CotypingTokenHealing {
         let healed = String(prompt[..<cutStart])
         guard healed.contains(where: { !$0.isWhitespace }) else { return nil }
         return Split(healedPrompt: healed, requiredPrefix: String(prompt[cutStart...]))
+    }
+
+    static func endsWithStructuredDelimiter(_ text: String) -> Bool {
+        guard let last = text.last, isStructuredDelimiter(last) else { return false }
+        return splitTrailingStructuredDelimiter(in: text) != nil
+    }
+
+    private static func splitTrailingStructuredDelimiter(in prompt: String) -> Split? {
+        let delimiterIndex = prompt.index(before: prompt.endIndex)
+        guard delimiterIndex > prompt.startIndex else { return nil }
+        let priorIndex = prompt.index(before: delimiterIndex)
+        let prior = prompt[priorIndex]
+        guard !prior.isWhitespace else { return nil }
+        let delimiter = prompt[delimiterIndex]
+        if delimiter == "." {
+            let token = trailingNonWhitespaceToken(in: prompt[..<delimiterIndex])
+            let structuredPrior = prior.isNumber
+                || token.contains { $0 == "." || $0 == "/" || $0 == "@" || $0 == "_" || $0 == "-" || $0 == ":" }
+            guard structuredPrior else { return nil }
+        }
+        var cutStart = delimiterIndex
+        if delimiter == "/", prompt[..<delimiterIndex].hasSuffix(":/") {
+            cutStart = prompt.index(delimiterIndex, offsetBy: -2)
+        }
+        let healed = String(prompt[..<cutStart])
+        guard healed.contains(where: { !$0.isWhitespace }) else { return nil }
+        return Split(healedPrompt: healed, requiredPrefix: String(prompt[cutStart...]))
+    }
+
+    private static func shouldHealAcrossStructuredDelimiter(
+        _ delimiter: Character,
+        at delimiterIndex: String.Index,
+        in prompt: String
+    ) -> Bool {
+        guard delimiter == "." else { return true }
+        let token = trailingNonWhitespaceToken(in: prompt[..<delimiterIndex])
+        guard let before = token.last else { return false }
+        return before.isLetter || before.isNumber
+    }
+
+    private static func trailingNonWhitespaceToken(in slice: Substring) -> Substring {
+        var start = slice.endIndex
+        while start > slice.startIndex {
+            let prior = slice.index(before: start)
+            if slice[prior].isWhitespace { break }
+            start = prior
+        }
+        return slice[start..<slice.endIndex]
+    }
+
+    private static func isStructuredDelimiter(_ character: Character) -> Bool {
+        character == "." || character == "/" || character == "@"
+            || character == "_" || character == "-" || character == ":"
     }
 
     private static func isWordCharacter(_ character: Character) -> Bool {

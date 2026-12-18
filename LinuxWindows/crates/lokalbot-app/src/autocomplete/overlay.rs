@@ -13,6 +13,7 @@ pub struct GhostLine {
     pub offset: usize,
     pub x: f32,
     pub y: f32,
+    pub highlight: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -242,34 +243,66 @@ impl Render for GhostView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let content = &self.content;
         let lines = content.lines.iter().map(|line| {
-            let emphasized = content
-                .emphasis_chars
-                .saturating_sub(line.offset)
-                .min(line.text.chars().count());
-            let split = line
-                .text
-                .char_indices()
-                .nth(emphasized)
-                .map_or(line.text.len(), |(index, _)| index);
-            let (strong, rest) = line.text.split_at(split);
             let visible = |text: &str| SharedString::from(text.replace(' ', "\u{a0}"));
-            h_flex()
+            let mut row = h_flex()
                 .absolute()
                 .left(px(line.x))
                 .top(px(line.y))
                 .h(px(content.line_height))
                 .items_center()
-                .whitespace_nowrap()
-                .when(!strong.is_empty(), |this| {
-                    this.child(
+                .whitespace_nowrap();
+            if let Some((start_char, end_char)) = line.highlight {
+                let char_count = line.text.chars().count();
+                let lo = start_char.min(char_count);
+                let hi = end_char.clamp(lo, char_count);
+                let byte_at = |target: usize| {
+                    line.text
+                        .char_indices()
+                        .nth(target)
+                        .map_or(line.text.len(), |(index, _)| index)
+                };
+                let lo_b = byte_at(lo);
+                let hi_b = byte_at(hi);
+                let before = &line.text[..lo_b];
+                let mid = &line.text[lo_b..hi_b];
+                let after = &line.text[hi_b..];
+                if !before.is_empty() {
+                    row = row.child(div().text_color(content.color).child(visible(before)));
+                }
+                if !mid.is_empty() {
+                    row = row.child(
+                        div()
+                            .text_color(content.emphasis_color)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(visible(mid)),
+                    );
+                }
+                if !after.is_empty() {
+                    row = row.child(div().text_color(content.color).child(visible(after)));
+                }
+            } else {
+                let emphasized = content
+                    .emphasis_chars
+                    .saturating_sub(line.offset)
+                    .min(line.text.chars().count());
+                let split = line
+                    .text
+                    .char_indices()
+                    .nth(emphasized)
+                    .map_or(line.text.len(), |(index, _)| index);
+                let (strong, rest) = line.text.split_at(split);
+                if !strong.is_empty() {
+                    row = row.child(
                         div()
                             .text_color(content.emphasis_color)
                             .child(visible(strong)),
-                    )
-                })
-                .when(!rest.is_empty(), |this| {
-                    this.child(div().text_color(content.color).child(visible(rest)))
-                })
+                    );
+                }
+                if !rest.is_empty() {
+                    row = row.child(div().text_color(content.color).child(visible(rest)));
+                }
+            }
+            row
         });
         div()
             .size_full()

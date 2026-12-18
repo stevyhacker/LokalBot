@@ -3,6 +3,8 @@
 // (LICENSES/AGPL-3.0.txt). Modified for LokalBot since 23 June 2026.
 // See THIRD_PARTY_NOTICES.md.
 
+import AppKit
+import ApplicationServices
 import Combine
 import Foundation
 
@@ -13,6 +15,7 @@ final class CotypingFocusTracker: ObservableObject {
     var onChange: ((CotypingFocus) -> Void)?
 
     private var timer: Timer?
+    private var isTracking = false
     private var baseIntervalMs: Int
     private var scheduledIntervalMs: Int?
     private var pollBackoff = CotypingFocusPollBackoff()
@@ -23,6 +26,9 @@ final class CotypingFocusTracker: ObservableObject {
     private var timerCaptureRequested = false
     private var timerCaptureGeneration: UInt64 = 0
     private var captureLifecycleGeneration: UInt64 = 0
+    private var axObserver: AXObserver?
+    private var observedPID: pid_t?
+    private var axObserverWakeTask: Task<Void, Never>?
 
     nonisolated static let defaultIntervalMs = 200
 
@@ -35,10 +41,25 @@ final class CotypingFocusTracker: ObservableObject {
     }
 
     func start() {
-        guard timer == nil else { return }
+        guard !isTracking else { return }
+        isTracking = true
         pollBackoff.reset()
+        attachAXObserverIfNeeded()
         scheduleTimer()
         requestTimerCapture()
+    }
+
+    func wakeFromActivity() {
+        guard isTracking else { return }
+        attachAXObserverIfNeeded()
+        let wasSuspended = timer == nil
+        pollBackoff.reset()
+        if wasSuspended {
+            scheduleTimer()
+            requestTimerCapture()
+        } else {
+            rescheduleTimerIfNeeded()
+        }
     }
 
     private var effectiveIntervalMs: Int {
@@ -55,20 +76,33 @@ final class CotypingFocusTracker: ObservableObject {
         self.timer = timer
     }
 
+    private func suspendPollingTimer() {
+        timer?.invalidate()
+        timer = nil
+        scheduledIntervalMs = nil
+    }
+
     private func rescheduleTimerIfNeeded() {
-        guard timer != nil, scheduledIntervalMs != effectiveIntervalMs else { return }
+        guard isTracking else { return }
+        if pollBackoff.shouldSuspendPolling {
+            suspendPollingTimer()
+            return
+        }
+        guard timer == nil || scheduledIntervalMs != effectiveIntervalMs else { return }
         scheduleTimer()
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
+        isTracking = false
+        suspendPollingTimer()
+        detachAXObserver()
+        axObserverWakeTask?.cancel()
+        axObserverWakeTask = nil
         captureLifecycleGeneration &+= 1
         timerCaptureGeneration &+= 1
         timerCaptureTask?.cancel()
         timerCaptureTask = nil
         timerCaptureRequested = false
-        scheduledIntervalMs = nil
         lastCaptureUptimeNanoseconds = nil
         pollBackoff.reset()
         capabilityFlickerGate = CotypingFocusCapabilityFlickerGate()
@@ -78,12 +112,67 @@ final class CotypingFocusTracker: ObservableObject {
         }
     }
 
+    private func attachAXObserverIfNeeded() {
+        guard isTracking, CotypingAXHelper.isTrusted,
+              let frontmost = NSWorkspace.shared.frontmostApplication else { return }
+        let pid = frontmost.processIdentifier
+        guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { return }
+        guard observedPID != pid || axObserver == nil else { return }
+        detachAXObserver()
+        var observer: AXObserver?
+        let callback: AXObserverCallback = { _, _, _, refcon in
+            guard let refcon else { return }
+            let tracker = Unmanaged<CotypingFocusTracker>.fromOpaque(refcon).takeUnretainedValue()
+            Task { @MainActor [weak tracker] in
+                tracker?.handleAXObserverNotification()
+            }
+        }
+        guard AXObserverCreate(pid, callback, &observer) == .success, let observer else { return }
+        let appElement = AXUIElementCreateApplication(pid)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        let notifications = [
+            kAXFocusedUIElementChangedNotification,
+            kAXSelectedTextChangedNotification,
+            kAXFocusedWindowChangedNotification,
+        ]
+        var addedAny = false
+        for notification in notifications {
+            if AXObserverAddNotification(observer, appElement, notification as CFString, refcon) == .success {
+                addedAny = true
+            }
+        }
+        guard addedAny else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        axObserver = observer
+        observedPID = pid
+    }
+
+    private func detachAXObserver() {
+        guard let observer = axObserver else {
+            observedPID = nil
+            return
+        }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        axObserver = nil
+        observedPID = nil
+    }
+
+    private func handleAXObserverNotification() {
+        guard isTracking else { return }
+        axObserverWakeTask?.cancel()
+        axObserverWakeTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(35))
+            guard let self, !Task.isCancelled, self.isTracking else { return }
+            self.wakeFromActivity()
+        }
+    }
+
     private func handleTimerTick() {
         requestTimerCapture()
     }
 
     private func requestTimerCapture() {
-        guard timer != nil else { return }
+        guard isTracking, timer != nil else { return }
         if timerCaptureTask != nil {
             timerCaptureRequested = true
             return
@@ -100,13 +189,13 @@ final class CotypingFocusTracker: ObservableObject {
                     includeURL: false,
                     includeStyle: false)
                 guard !Task.isCancelled,
-                      self.timer != nil,
+                      self.isTracking,
                       self.timerCaptureGeneration == captureGeneration else { break }
                 if capture.completed {
                     self.pollBackoff.recordCapture(didChange: capture.focus != previous)
                     self.rescheduleTimerIfNeeded()
                 }
-            } while self.timerCaptureRequested
+            } while self.timerCaptureRequested && self.timer != nil
             if self.timerCaptureGeneration == captureGeneration {
                 self.timerCaptureTask = nil
             }
@@ -121,6 +210,7 @@ final class CotypingFocusTracker: ObservableObject {
         includeLearningScope: Bool = false,
         includeVisibleContext: Bool = false
     ) async -> CotypingFocus {
+        attachAXObserverIfNeeded()
         pollBackoff.reset()
         let latest = await captureFocus(
             includeSurface: includeSurface,

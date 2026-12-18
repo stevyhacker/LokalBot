@@ -22,8 +22,13 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
                 .qwenASR17BLokalBotV3: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR17BLokalBotV3),
                 .qwenASR06BLokalBotV1: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR06BLokalBotV1),
             ]
-            let hasLegacyAutocomplete = ModelCatalog.entry(id: ModelCatalog.previousQualityCotypingID)
-                .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
+            let hasLegacyAutocomplete = [
+                ModelCatalog.previousQualityCotypingID,
+                ModelCatalog.previousV4QualityCotypingID,
+            ].contains { id in
+                ModelCatalog.entry(id: id)
+                    .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
+            }
             let hasDefaultThink = ModelCatalog.entry(id: ModelCatalog.defaultSummarizationID)
                 .flatMap { ModelCatalog.localURL(for: $0, storage: storage) } != nil
             let hasCompactThink = ModelCatalog.entry(id: ModelCatalog.compactFallbackID)

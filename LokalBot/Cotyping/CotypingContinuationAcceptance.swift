@@ -36,7 +36,9 @@ struct CotypingContinuationAcceptance: Equatable, Sendable {
         let baseChunk: String
         switch scope {
         case .whole:
-            baseChunk = remaining
+            baseChunk = options.autoAcceptTrailingPunctuation
+                ? remaining
+                : CotypingAcceptanceChunker.wholeTrimmingTrailingPunctuation(in: remaining)
         case .chunk:
             switch options.granularity {
             case .word:

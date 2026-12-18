@@ -23,6 +23,11 @@ pub(super) enum Key {
     Escape,
     Right,
     Backtick,
+    Digit1,
+    Digit2,
+    Digit3,
+    Digit4,
+    Digit5,
 }
 
 impl From<InterceptedKey> for Key {
@@ -32,6 +37,11 @@ impl From<InterceptedKey> for Key {
             InterceptedKey::Escape => Self::Escape,
             InterceptedKey::RightArrow => Self::Right,
             InterceptedKey::Backtick => Self::Backtick,
+            InterceptedKey::Digit(1) => Self::Digit1,
+            InterceptedKey::Digit(2) => Self::Digit2,
+            InterceptedKey::Digit(3) => Self::Digit3,
+            InterceptedKey::Digit(4) => Self::Digit4,
+            InterceptedKey::Digit(_) => Self::Digit5,
         }
     }
 }
@@ -43,6 +53,11 @@ impl From<Key> for InterceptedKey {
             Key::Escape => Self::Escape,
             Key::Right => Self::RightArrow,
             Key::Backtick => Self::Backtick,
+            Key::Digit1 => Self::Digit(1),
+            Key::Digit2 => Self::Digit(2),
+            Key::Digit3 => Self::Digit(3),
+            Key::Digit4 => Self::Digit(4),
+            Key::Digit5 => Self::Digit(5),
         }
     }
 }
@@ -84,6 +99,8 @@ pub(super) enum Request {
     Keys {
         accept: Key,
         full: Option<Key>,
+        #[serde(default)]
+        picker_count: u8,
     },
     Grab {
         on: bool,
@@ -112,15 +129,17 @@ impl Request {
         Self::Keys {
             accept: keys.accept.into(),
             full: keys.full.map(Key::from),
+            picker_count: keys.picker_count,
         }
     }
 }
 
-pub(super) fn accept_keys(accept: Key, full: Option<Key>) -> AcceptKeys {
+pub(super) fn accept_keys(accept: Key, full: Option<Key>, picker_count: u8) -> AcceptKeys {
     let accept = InterceptedKey::from(accept);
     AcceptKeys {
         accept,
         full: full.map(InterceptedKey::from).filter(|key| *key != accept),
+        picker_count,
     }
 }
 
@@ -298,11 +317,16 @@ mod tests {
     #[test]
     fn accept_keys_survive_the_trip_and_a_doubled_key_counts_once() {
         let keys = AcceptKeys::default();
-        let Request::Keys { accept, full } = Request::keys(keys) else {
+        let Request::Keys {
+            accept,
+            full,
+            picker_count,
+        } = Request::keys(keys)
+        else {
             unreachable!()
         };
-        assert_eq!(accept_keys(accept, full), keys);
-        let same = accept_keys(Key::Right, Some(Key::Right));
+        assert_eq!(accept_keys(accept, full, picker_count), keys);
+        let same = accept_keys(Key::Right, Some(Key::Right), 0);
         assert_eq!(same.accept, InterceptedKey::RightArrow);
         assert_eq!(same.full, None);
     }

@@ -520,6 +520,7 @@ actor LlamaCotypingRuntime {
         prefixSearchWidth: Int = 1,
         minimumFirstWordProbability: Float = 0,
         hybridFallbackMinimum: Float = CotypingConfidenceDecision.hybridMinimum,
+        logitBoosts: [CotypingLogitBoost] = [],
         onLowConfidence: @Sendable () -> Void = {},
         onHybridFallback: @Sendable () -> Void = {},
         onToken: @Sendable (String) -> Bool
@@ -533,7 +534,8 @@ actor LlamaCotypingRuntime {
         let promptTokens = Self.boundedPromptTokens(
             promptTokens, contextSize: Int(llama_n_ctx(ctx)),
             outputReserve: maxTokens + requiredPrefixUTF8.count)
-        guard let sampler = makeSampler(samplerSpecs) else { return "" }
+        let resolvedBiases = resolveLogitBiases(logitBoosts, vocab: vocab)
+        guard let sampler = makeSampler(samplerSpecs, logitBiases: resolvedBiases) else { return "" }
         decodeAbortState.beginDecode()
         defer { decodeAbortState.endDecode() }
         defer { llama_sampler_free(sampler) }
@@ -1013,10 +1015,41 @@ actor LlamaCotypingRuntime {
         }
     }
 
-    private func makeSampler(_ specs: [LlamaSamplerSpec]) -> UnsafeMutablePointer<llama_sampler>? {
+    private func resolveLogitBiases(_ boosts: [CotypingLogitBoost], vocab: OpaquePointer) -> [llama_logit_bias] {
+        guard !boosts.isEmpty else { return [] }
+        var byToken: [Int32: Float] = [:]
+        for boost in boosts {
+            let clamped = min(CotypingPersonalizationBooster.maxBias, max(0, boost.bias))
+            guard clamped > 0.05 else { continue }
+            let tokens = tokenize(boost.text, addBOS: false)
+            guard let first = tokens.first, !llama_vocab_is_eog(vocab, first) else { continue }
+            if let existing = byToken[first] {
+                if clamped > existing { byToken[first] = clamped }
+            } else {
+                byToken[first] = clamped
+            }
+        }
+        return byToken.map { llama_logit_bias(token: $0.key, bias: $0.value) }
+    }
+
+    private func makeSampler(
+        _ specs: [LlamaSamplerSpec],
+        logitBiases: [llama_logit_bias] = []
+    ) -> UnsafeMutablePointer<llama_sampler>? {
         guard let vocab else { return nil }
         let params = llama_sampler_chain_default_params()
         guard let chain = llama_sampler_chain_init(params) else { return nil }
+        if !logitBiases.isEmpty {
+            logitBiases.withUnsafeBufferPointer { buffer in
+                if let base = buffer.baseAddress,
+                   let biasSampler = llama_sampler_init_logit_bias(
+                       llama_vocab_n_tokens(vocab),
+                       Int32(buffer.count),
+                       base) {
+                    llama_sampler_chain_add(chain, biasSampler)
+                }
+            }
+        }
         for spec in specs {
             let s: UnsafeMutablePointer<llama_sampler>?
             switch spec {

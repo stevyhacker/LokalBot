@@ -442,7 +442,8 @@ struct DefaultModelUpgradeOffer: Equatable {
         }
 
         if settings.cotypingBackend == .onDevice,
-           settings.cotypingBuiltInModelID == ModelCatalog.previousQualityCotypingID,
+           settings.cotypingBuiltInModelID == ModelCatalog.previousQualityCotypingID
+            || settings.cotypingBuiltInModelID == ModelCatalog.previousV4QualityCotypingID,
            settings.cotypingEnabled || availability.hasLegacyAutocompleteModel,
            let nextAutocomplete = ModelCatalog.entry(id: ModelCatalog.qualityCotypingID) {
             let token = "autocomplete:\(nextAutocomplete.id)"
