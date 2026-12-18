@@ -770,7 +770,7 @@ pub const ENTRIES: &[Entry] = &[
         id: "settings.cotypingAutoAcceptTrailingPunctuation",
         title: "Include trailing punctuation",
         category: Writing,
-        aliases: "autocomplete tab full stop comma period",
+        aliases: "autocomplete accept tab full stop comma period",
         value: |s| on_off(s.cotyping_auto_accept_trailing_punctuation),
     },
     Entry {

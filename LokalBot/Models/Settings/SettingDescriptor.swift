@@ -143,7 +143,7 @@ struct SettingDescriptor: Identifiable {
         .init(id: "settings.cotypingFullAcceptKey", title: "Accept the rest", category: .writing, aliases: "cotypingFullAcceptKey double tap whole entire suggestion backtick right arrow"),
         .init(id: "settings.cotypingAcceptGranularity", title: "Each accept takes", category: .writing, aliases: "cotypingAcceptGranularity", label: "Each press accepts"),
         .init(id: "settings.cotypingTabMovesToNextField", title: "Tab moves to next field", category: .writing, aliases: "autocomplete tab form focus next field single line"),
-        .init(id: "settings.cotypingAutoAcceptTrailingPunctuation", title: "Include trailing punctuation", category: .writing, aliases: "autocomplete tab full stop comma period", label: "Include trailing punctuation"),
+        .init(id: "settings.cotypingAutoAcceptTrailingPunctuation", title: "Include trailing punctuation", category: .writing, aliases: "autocomplete accept tab full stop comma period", label: "Include trailing punctuation"),
         .init(id: "settings.cotypingEscapeBehavior", title: "Escape on a suggestion", category: .writing, aliases: "autocomplete esc dismiss pause suggestion"),
         .init(id: "settings.cotypingUseAppContext", title: "Use app and window context", category: .writing, aliases: "cotypingUseAppContext", label: "App and window name"),
         .init(id: "settings.cotypingUseClipboard", title: "Use clipboard as temporary context", category: .writing, aliases: "cotypingUseClipboard", label: "Clipboard"),

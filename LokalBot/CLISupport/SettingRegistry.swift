@@ -763,7 +763,7 @@ enum SettingRegistry {
               aliases: "autocomplete tab form focus next field single line",
               summary: "In single-line fields outside chat apps and code editors, pass Tab to the app instead of accepting."),
         entry("cotypingAutoAcceptTrailingPunctuation", .writing, "Include trailing punctuation", .bool,
-              aliases: "autocomplete tab full stop comma period",
+              aliases: "autocomplete accept tab full stop comma period",
               summary: "Take punctuation attached to a word or full completion in the same press."),
         entry("cotypingEscapeBehavior", .writing, "Escape on a suggestion", .choice(["pause", "passThrough"]),
               aliases: "autocomplete esc dismiss pause suggestion",

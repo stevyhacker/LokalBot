@@ -1327,7 +1327,7 @@ pub(super) fn table() -> Vec<SettingSpec> {
             "Include trailing punctuation",
             Bool,
             Preference,
-            "autocomplete tab full stop comma period",
+            "autocomplete accept tab full stop comma period",
             "Take punctuation attached to the accepted word or full completion.",
         ),
         e(
