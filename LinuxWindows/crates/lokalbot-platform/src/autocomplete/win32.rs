@@ -265,7 +265,7 @@ fn sync_hook() {
         let want = state.dispatch.active.load(Ordering::SeqCst);
         match (want, state.hook) {
             (true, None) => HookAction::Install,
-            (false, Some(hook)) if state.dispatch.taken == [false; 4] => {
+            (false, Some(hook)) if state.dispatch.taken == [false; 9] => {
                 state.hook = None;
                 state.dispatch.installed = false;
                 HookAction::Remove(hook)
@@ -314,7 +314,7 @@ fn force_unhook() {
         let mut state = cell.try_borrow_mut().ok()?;
         let state = state.as_mut()?;
         state.dispatch.installed = false;
-        state.dispatch.taken = [false; 4];
+        state.dispatch.taken = [false; 9];
         state.hook.take()
     });
     if let Some(hook) = hook {
