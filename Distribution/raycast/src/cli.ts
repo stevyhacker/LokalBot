@@ -4,8 +4,8 @@ import { Toast, getPreferenceValues, open, showToast } from "@raycast/api";
 
 const execFileAsync = promisify(execFile);
 
-export const FALLBACK_CLI =
-  "/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli";
+export const APP_PATH = "/Applications/LokalBot.app";
+export const FALLBACK_CLI = `${APP_PATH}/Contents/Helpers/lokalbot-cli`;
 
 export class CliMissingError extends Error {}
 
@@ -25,7 +25,10 @@ export async function resolveCli(): Promise<string> {
   throw new CliMissingError("lokalbot-cli not found");
 }
 
-export async function runCli<T>(...args: string[]): Promise<T> {
+export async function runCliJson<T>(
+  args: string[],
+  options: { signal?: AbortSignal } = {},
+): Promise<T> {
   let cli: string;
   try {
     cli = await resolveCli();
@@ -36,8 +39,13 @@ export async function runCli<T>(...args: string[]): Promise<T> {
   }
   const { stdout } = await execFileAsync(cli, args, {
     maxBuffer: 32 * 1024 * 1024,
+    signal: options.signal,
   });
   return JSON.parse(stdout) as T;
+}
+
+export async function runCli<T>(...args: string[]): Promise<T> {
+  return runCliJson<T>(args);
 }
 
 export async function runCliPath(...args: string[]): Promise<string> {
@@ -133,10 +141,13 @@ export function runAskWith(
   });
 }
 
-export function describeAskError(outcome: AskOutcome): {
+export interface CliErrorDescription {
   title: string;
   message: string;
-} {
+  openApp?: boolean;
+}
+
+export function describeAskError(outcome: AskOutcome): CliErrorDescription {
   switch (outcome.code) {
     case "access_disabled":
       return {
@@ -159,4 +170,45 @@ export function describeAskError(outcome: AskOutcome): {
     default:
       return { title: "LokalBot could not answer", message: outcome.text };
   }
+}
+
+function cliErrorText(error: unknown): string {
+  if (error && typeof error === "object" && "stderr" in error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    if (typeof stderr === "string" && stderr.trim()) {
+      return stderr.trim();
+    }
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function describeFilesError(error: unknown): CliErrorDescription {
+  if (error instanceof CliMissingError) {
+    return { title: "LokalBot CLI not found", message: error.message };
+  }
+  const text = cliErrorText(error);
+  if (text.includes("[files_access_disabled]")) {
+    return {
+      title: "Turn on Files access",
+      message:
+        "In LokalBot, open Settings → External Agents, turn on “Allow external agents to read your LokalBot data”, and tick Files.",
+      openApp: true,
+    };
+  }
+  if (text.includes("[files_unavailable]")) {
+    return {
+      title: "No indexed folders yet",
+      message:
+        "In LokalBot, open Settings → Files, turn on Files, and choose folders to index.",
+      openApp: true,
+    };
+  }
+  if (/Unexpected argument 'search-files'/.test(text)) {
+    return {
+      title: "Update LokalBot",
+      message:
+        "Update LokalBot to the latest version to search indexed files from Raycast.",
+    };
+  }
+  return { title: "Search failed", message: text };
 }
