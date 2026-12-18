@@ -67,6 +67,15 @@ struct AppSettings: Codable, Equatable {
         var id: String { rawValue }
     }
 
+    enum MeetingAudioSource: String, Codable, CaseIterable, Equatable, Sendable {
+        case meetingApp
+        case virtualSpeaker
+
+        func resolve(_ requested: RecordingSystemAudioPolicy) -> RecordingSystemAudioPolicy {
+            requested == .meetingAppWhenAvailable && self == .virtualSpeaker ? .virtualSpeaker : requested
+        }
+    }
+
     enum SummarizerBackend: String, Codable, CaseIterable, Identifiable {
         case builtIn = "Built-in (no setup)"
         case appleIntelligence = "Apple Intelligence"
@@ -146,6 +155,10 @@ struct AppSettings: Codable, Equatable {
     }
 
     var autoRecordMode: AutoRecordMode = .ask
+    var meetingAudioSource: MeetingAudioSource = .meetingApp
+    var meetingSpeakerDeviceUID = ""
+    var meetingMicrophoneDeviceUID = ""
+    var virtualMeetingMicrophoneEnabled = false
     var detectOtherBrowserCalls = false
     var additionalCallApps: [AdditionalCallApp] = []
     var additionalCallBundleIDs: Set<String> { Set(additionalCallApps.map(\.id)) }
@@ -725,6 +738,10 @@ struct AppSettings: Codable, Equatable {
         case meetingSettingsVersion
         case echoCancellation
         case autoRecordMode
+        case meetingAudioSource
+        case meetingSpeakerDeviceUID
+        case meetingMicrophoneDeviceUID
+        case virtualMeetingMicrophoneEnabled
         case detectOtherBrowserCalls
         case additionalCallApps
         case startConfirmationSeconds
@@ -968,6 +985,10 @@ struct AppSettings: Codable, Equatable {
         try c.encode(Self.currentMeetingSettingsVersion, forKey: .meetingSettingsVersion)
         try c.encode(echoCancellation, forKey: .echoCancellation)
         try c.encode(autoRecordMode, forKey: .autoRecordMode)
+        try c.encode(meetingAudioSource, forKey: .meetingAudioSource)
+        try c.encode(meetingSpeakerDeviceUID, forKey: .meetingSpeakerDeviceUID)
+        try c.encode(meetingMicrophoneDeviceUID, forKey: .meetingMicrophoneDeviceUID)
+        try c.encode(virtualMeetingMicrophoneEnabled, forKey: .virtualMeetingMicrophoneEnabled)
         try c.encode(detectOtherBrowserCalls, forKey: .detectOtherBrowserCalls)
         try c.encode(additionalCallApps, forKey: .additionalCallApps)
         try c.encode(Self.normalizedStartConfirmationSeconds(startConfirmationSeconds),
@@ -1189,6 +1210,10 @@ struct AppSettings: Codable, Equatable {
         let meetingSettingsVersion = decode(.meetingSettingsVersion, 0)
         echoCancellation = decode(.echoCancellation, defaults.echoCancellation)
         autoRecordMode = decode(.autoRecordMode, defaults.autoRecordMode)
+        meetingAudioSource = decode(.meetingAudioSource, defaults.meetingAudioSource)
+        meetingSpeakerDeviceUID = decode(.meetingSpeakerDeviceUID, defaults.meetingSpeakerDeviceUID)
+        meetingMicrophoneDeviceUID = decode(.meetingMicrophoneDeviceUID, defaults.meetingMicrophoneDeviceUID)
+        virtualMeetingMicrophoneEnabled = decode(.virtualMeetingMicrophoneEnabled, defaults.virtualMeetingMicrophoneEnabled)
         detectOtherBrowserCalls = decode(.detectOtherBrowserCalls, defaults.detectOtherBrowserCalls)
         if let apps = try? c.decode([AdditionalCallApp].self, forKey: .additionalCallApps) {
             additionalCallApps = AdditionalCallApp.unique(apps)

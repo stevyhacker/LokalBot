@@ -21,6 +21,10 @@ struct SettingDescriptor: Identifiable {
         if id == "settings.cotypingFullAcceptKey" { return language.localized(settings.cotypingFullAcceptKey.pickerLabel) }
         if id == "settings.modelDownloadSource" { return language.localized(settings.modelDownloadSource.displayName) }
         if id == "settings.companionHistory" { return language.localized(settings.companionHistory.displayName) }
+        if id == "settings.meetingAudioSource" {
+            return language.localized(settings.meetingAudioSource == .virtualSpeaker
+                                      ? "LokalBot Speaker" : "Detected meeting app")
+        }
         guard let data = try? JSONEncoder().encode(settings),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = object[String(id.dropFirst("settings.".count))] else { return language.localized("Open details") }
@@ -163,6 +167,8 @@ struct SettingDescriptor: Identifiable {
         .init(id: "settings.cotypingEmoji", title: "Emoji autocomplete", category: .writing, aliases: "cotypingEmoji", label: "Suggest emoji"),
         .init(id: "settings.cotypingMacros", title: "Macros", category: .writing, aliases: "cotypingMacros"),
         .init(id: "settings.autoRecordMode", title: "When a meeting is detected", category: .recording, aliases: "autoRecordMode"),
+        .init(id: "settings.meetingAudioSource", title: "Other side audio source", category: .recording,
+              aliases: "virtual speaker audio output system audio"),
         .init(id: "settings.detectOtherBrowserCalls", title: "Detect other browser calls", category: .recording,
               aliases: "browser microphone corporate calls"),
         .init(id: "settings.additionalCallApps", title: "Additional call apps", category: .recording,

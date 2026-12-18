@@ -79,7 +79,9 @@ private struct TodayRecordingLevels: View {
                 MeetingWrappingRow(spacing: 14, lineSpacing: 4) {
                     Label("Mic · \(health.microphoneStatus)", systemImage: "mic")
                     HStack(spacing: 6) {
-                        Label("System · \(health.systemAudioStatus)", systemImage: "speaker.wave.2")
+                        Label(recording.isRecordingVirtualSpeaker
+                              ? "LokalBot Speaker · \(health.systemAudioStatus)"
+                              : "System · \(health.systemAudioStatus)", systemImage: "speaker.wave.2")
                         if let level = health.systemAudioLevel { meter(level) }
                     }
                 }

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreAudio
 
 struct AudioRecoverySilencePlan: Equatable {
     let duration: TimeInterval
@@ -292,6 +293,19 @@ final class MicRecorder {
         guard isRecording else { return false }
         if case .degraded = recovery { return true }
         return false
+    }
+
+    static func shouldSwitchInputDevice(
+        active: AudioDeviceID?, selected: AudioDeviceID?, recovery: RecoveryState
+    ) -> Bool {
+        recovery == .healthy && active != selected
+    }
+
+    func reconcileInputDevice(_ selected: AudioDeviceID?, recovery: RecoveryState) {
+        guard let input = input as? EngineMicrophoneInput,
+              Self.shouldSwitchInputDevice(active: input.deviceID, selected: selected,
+                                           recovery: recovery) else { return }
+        scheduleReconfigurationRetry(lastError: "The selected microphone changed.")
     }
 
     static let signalRMSThreshold: Float = 0.00003

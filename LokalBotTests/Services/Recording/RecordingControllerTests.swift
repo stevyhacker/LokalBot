@@ -12,6 +12,15 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertFalse(MicRecorder.shouldRearmAfterDeviceEvent(isRecording: true, recovery: .recovering(attempt: 2)))
     }
 
+    func testHealthyMicrophoneSwitchesFromFallbackWhenPreferredDeviceReturns() {
+        let fallback: UInt32 = 1
+        let preferred: UInt32 = 2
+        XCTAssertFalse(MicRecorder.shouldSwitchInputDevice(active: fallback, selected: fallback, recovery: .healthy))
+        XCTAssertTrue(MicRecorder.shouldSwitchInputDevice(active: fallback, selected: preferred, recovery: .healthy))
+        XCTAssertFalse(MicRecorder.shouldSwitchInputDevice(
+            active: fallback, selected: preferred, recovery: .recovering(attempt: 1)))
+    }
+
     func testADegradedMicrophoneKeepsBeingRetriedAtASlowPace() {
         let now = Date(timeIntervalSince1970: 10_000)
         XCTAssertTrue(RecordingController.shouldRetryDegradedMicrophone(lastAttemptAt: nil, now: now))
@@ -354,6 +363,32 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertNil(app)
         XCTAssertFalse(fallbackWasCalled)
         XCTAssertEqual(HeadlessCommandRunner.recordSystemAudioPolicy, .microphoneOnly)
+    }
+
+    func testVirtualSpeakerModeRequestsAudioWithoutAnAppAndPreservesMicOnly() throws {
+        let defaults = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(defaults.meetingAudioSource.resolve(.meetingAppWhenAvailable), .meetingAppWhenAvailable)
+        XCTAssertEqual(defaults.meetingMicrophoneDeviceUID, "")
+        XCTAssertEqual(defaults.meetingSpeakerDeviceUID, "")
+        XCTAssertFalse(defaults.virtualMeetingMicrophoneEnabled)
+
+        var settings = defaults
+        settings.meetingAudioSource = .virtualSpeaker
+        settings.meetingMicrophoneDeviceUID = "headset-microphone"
+        settings.meetingSpeakerDeviceUID = "headset-speaker"
+        settings.virtualMeetingMicrophoneEnabled = true
+        let restored = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(restored.meetingMicrophoneDeviceUID, "headset-microphone")
+        XCTAssertEqual(restored.meetingSpeakerDeviceUID, "headset-speaker")
+        XCTAssertTrue(restored.virtualMeetingMicrophoneEnabled)
+        let policy = restored.meetingAudioSource.resolve(.meetingAppWhenAvailable)
+        XCTAssertEqual(policy, .virtualSpeaker)
+        XCTAssertEqual(restored.meetingAudioSource.resolve(.microphoneOnly), .microphoneOnly)
+        XCTAssertTrue(policy.captureIntent(detectedApp: nil, meetingURL: nil).systemAudioRequested)
+        XCTAssertNil(policy.captureApp(detectedApp: nil) {
+            XCTFail("Virtual speaker capture must not look for a meeting process")
+            return nil
+        })
     }
 
     func testMeetingAudioPolicyUsesFallbackOnlyWhenNoAppWasDetected() {

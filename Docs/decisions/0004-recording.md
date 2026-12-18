@@ -352,3 +352,15 @@ Where: `LinuxWindows/crates/lokalbot-audio/src/decode.rs` (`CompressedReader::se
 - Never delete or shorten a recovery copy (CAF tee, journal chunk, interrupted WAV) until its replacement is proven to decode in full; after a crash it may be the only copy of the meeting.
 - Both tracks share one padded timeline and every reader uses plain file time; adding an offset anywhere, or reading a version-1 sidecar as padded, misplaces speech.
 - Capture fallbacks keep the recording going (microphone alone, whole output, a held always-open stream, unreadable call state), and silence from a tap or stream is not a failure; only positive end evidence, the silence watch or the user's Stop ends a recording.
+
+### The macOS virtual meeting speaker is an explicit audio source
+
+The optional LokalBot Speaker device receives only the audio routed to it by meeting apps. Playback forwards that input to the Mac's default output while the source is selected. Playback opens no recording files. Once recording starts, the recorder reads the same virtual input independently of call detection and of the playback route. An audio-only request that explicitly limited capture to the microphone keeps that limit. The traditional meeting-app source stays the default. Neither source falls back to global system capture. The HAL device is a separate installation and must not be used as the system output, where forwarding would feed its own input. Windows and Linux do not load this macOS HAL device.
+
+Where: `LokalBot/Services/Audio/VirtualMeetingSpeaker.swift`, `LokalBot/Services/Recording/RecordingController.swift`.
+
+### The virtual microphone uses a separate macOS audio device
+
+LokalBot Speaker receives meeting output from the call app. The optional LokalBot Microphone loopback carries the physical microphone signal in the other direction. Separate device instances keep these paths apart. Both routes follow the macOS default or a saved Core Audio device UID. A disconnected device falls back to the system default, and the routes reject both LokalBot virtual devices as hardware endpoints. Meeting recording uses the chosen physical microphone directly. The virtual microphone route runs while enabled, including outside recordings, so the call app can use it in a preview or a call.
+
+Where: `LokalBot/Services/Audio/VirtualMeetingSpeaker.swift`, `LokalBot/Services/Recording/RecordingController.swift`.

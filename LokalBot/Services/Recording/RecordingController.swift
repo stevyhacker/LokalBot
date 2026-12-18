@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import CoreAudio
 
 struct SystemAudioSamePIDRetryBudget: Equatable {
     static let maximumAttempts = 2
@@ -27,6 +28,9 @@ struct SystemAudioSamePIDRetryBudget: Equatable {
 enum RecordingSystemAudioPolicy: Equatable {
     case microphoneOnly
     case meetingAppWhenAvailable
+    case virtualSpeaker
+
+    var requestsSystemAudio: Bool { self != .microphoneOnly }
 
     func captureIntent(detectedApp: MeetingDetector.DetectedApp?, meetingURL: URL?) -> Meeting.CaptureIntent {
         let room = meetingURL.flatMap { ConferenceRoom($0.absoluteString) }
@@ -34,7 +38,7 @@ enum RecordingSystemAudioPolicy: Equatable {
             && detectedApp?.bundleID == MeetingDetector.telemostBundleID
             && detectedApp?.meetingURL == nil
         return .init(
-            systemAudioRequested: self == .meetingAppWhenAvailable,
+            systemAudioRequested: requestsSystemAudio,
             appBundleID: detectedApp?.bundleID,
             meetingURL: detectedDesktopTelemost ? nil : room.flatMap { URL(string: $0.url) })
     }
@@ -44,7 +48,7 @@ enum RecordingSystemAudioPolicy: Equatable {
         fallback: () -> MeetingDetector.DetectedApp?
     ) -> MeetingDetector.DetectedApp? {
         switch self {
-        case .microphoneOnly:
+        case .microphoneOnly, .virtualSpeaker:
             return nil
         case .meetingAppWhenAvailable:
             return detectedApp ?? fallback()
@@ -237,7 +241,21 @@ final class RecordingController: ObservableObject {
     private let onMeetingFinished: (Meeting) -> Void
     private let isInteractive: () -> Bool
 
-    private let micRecorder = MicRecorder()
+    private lazy var micRecorder = MicRecorder(makeInput: { [weak self] in
+        guard let microphone = try self?.meetingInputDevice() else {
+            return try MicRecorder.defaultInputFactory()
+        }
+        return try EngineMicrophoneInput(deviceID: microphone)
+    })
+
+    private func meetingInputDevice() throws -> AudioDeviceID? {
+        guard !settings.meetingMicrophoneDeviceUID.isEmpty || settings.virtualMeetingMicrophoneEnabled else { return nil }
+        guard let microphone = VirtualMeetingSpeaker.hardwareDevice(
+            .microphone, preferredUID: settings.meetingMicrophoneDeviceUID) else {
+            throw MicRecorder.RecorderError.inputUnavailable
+        }
+        return microphone
+    }
     private let systemRecorder = SystemAudioRecorder()
     private var speakerAudioClock: RecordingAudioClock?
     private var audioTimeline: RecordingAudioTimeline?
@@ -254,6 +272,9 @@ final class RecordingController: ObservableObject {
         var isHeld = false
     }
     private var systemAudioTarget: SystemAudioTarget?
+    private var isVirtualSpeakerAttached = false
+    private var hasSystemAudioAttachment: Bool { systemAudioTarget != nil || isVirtualSpeakerAttached }
+    var isRecordingVirtualSpeaker: Bool { isRecording && activeSystemAudioPolicy == .virtualSpeaker }
     private var awaitsVerifiedSystemAudio: Bool { systemAudioTarget?.isHeld ?? true }
     private var recordingHealthWatchdog: AnyCancellable?
     private let healthSampler = RecordingHealthSampler()
@@ -271,6 +292,7 @@ final class RecordingController: ObservableObject {
     static let degradedMicRetryInterval: TimeInterval = 30
     private static let systemAudioInitialGrace: TimeInterval = 5
     private static let systemAudioSilentGrace: TimeInterval = 8
+    private static let virtualSpeakerSignalGrace: TimeInterval = 20
     private static let provenSystemAudioSilentGrace: TimeInterval = 90
     private static let systemAudioReattachCooldown: TimeInterval = 10
     private var lastCalendarEventID: String?
@@ -340,14 +362,14 @@ final class RecordingController: ObservableObject {
             return RecordingMemoryHealthSnapshot(
                 isRecording: true, microphoneStatus: "Waiting for audio", microphoneLastWriteAt: nil,
                 microphoneDroppedBuffers: 0,
-                systemAudioStatus: systemAudioTarget == nil
+                systemAudioStatus: !hasSystemAudioAttachment
                     ? RecordingMemoryHealthSnapshot.notAttachedStatus : "Waiting for audio",
                 systemAudioLastWriteAt: nil, systemAudioDroppedBuffers: 0, lastRecoveryAt: latestRecoveryDate)
         }
         return RecordingMemoryHealthSnapshot.recording(
             microphone: sample.microphone,
             system: sample.system,
-            hasSystemTarget: systemAudioTarget != nil,
+            hasSystemTarget: hasSystemAudioAttachment,
             lastRecoveryAt: latestRecoveryDate,
             at: current)
     }
@@ -422,6 +444,7 @@ final class RecordingController: ObservableObject {
         status = .starting
         detectorSessionID = context?.detectorSessionID
         startedByUser = !Self.automaticStartSources.contains(source)
+        isVirtualSpeakerAttached = false
         activeSystemAudioPolicy = systemAudioPolicy
         audioMonitor.isRecordingActive = true
         audioMonitor.accept()
@@ -520,24 +543,28 @@ final class RecordingController: ObservableObject {
                     timeline: timeline)
                 try Task.checkCancellation()
 
-                var heldApp: MeetingDetector.DetectedApp?
-                let captureApp = systemAudioPolicy.captureApp(
-                    detectedApp: detectedApp,
-                    fallback: {
-                        switch meeting.captureIntent.flatMap(RecordingSystemAudioSource.find(for:)) {
-                        case .verified(let app): return app
-                        case .held(let app): heldApp = app; return nil
-                        case nil: return nil
-                        }
-                    })
-                if let captureApp {
-                    _ = startSystemAudioCapture(captureApp, meeting: &meeting, detectedApp: detectedApp)
-                } else if let heldApp {
-                    _ = startSystemAudioCapture(heldApp, meeting: &meeting, detectedApp: nil, held: true)
-                } else {
-                    lokalbotLog(
-                        "system audio capture pending detected=\(detectedApp != nil) "
-                            + "expectedURL=\(calendarEvent?.meetingURL?.absoluteString ?? "none")")
+                if systemAudioPolicy == .virtualSpeaker {
+                    attachVirtualSpeaker(to: &meeting)
+                } else if systemAudioPolicy == .meetingAppWhenAvailable {
+                    var heldApp: MeetingDetector.DetectedApp?
+                    let captureApp = systemAudioPolicy.captureApp(
+                        detectedApp: detectedApp,
+                        fallback: {
+                            switch meeting.captureIntent.flatMap(RecordingSystemAudioSource.find(for:)) {
+                            case .verified(let app): return app
+                            case .held(let app): heldApp = app; return nil
+                            case nil: return nil
+                            }
+                        })
+                    if let captureApp {
+                        _ = startSystemAudioCapture(captureApp, meeting: &meeting, detectedApp: detectedApp)
+                    } else if let heldApp {
+                        _ = startSystemAudioCapture(heldApp, meeting: &meeting, detectedApp: nil, held: true)
+                    } else {
+                        lokalbotLog(
+                            "system audio capture pending detected=\(detectedApp != nil) "
+                                + "expectedURL=\(calendarEvent?.meetingURL?.absoluteString ?? "none")")
+                    }
                 }
                 try Task.checkCancellation()
                 currentMeeting = meeting
@@ -620,6 +647,7 @@ final class RecordingController: ObservableObject {
         } catch { lokalbotLog("Recording timing could not be saved: \(error.localizedDescription)") }
         resetAudioClocks()
         systemAudioTarget = nil
+        isVirtualSpeakerAttached = false
         activeSystemAudioPolicy = nil
         audioMonitor.isRecordingActive = false
         audioMonitor.reseed()
@@ -662,15 +690,18 @@ final class RecordingController: ObservableObject {
     func joinDetectorSession(_ context: MeetingDetectionContext) -> Bool {
         guard isRecording, detectorSessionID == nil,
               let sessionID = context.detectorSessionID, let app = context.detectedApp,
-              Self.recordsSameCall(capturedBundleID: systemAudioTarget?.bundleID,
-                                   recordingURL: currentMeeting?.meetingURL, detected: app) else { return false }
+              Self.recordsSameCall(
+                capturedBundleID: activeSystemAudioPolicy == .virtualSpeaker
+                    ? currentMeeting?.captureIntent?.appBundleID : systemAudioTarget?.bundleID,
+                recordingURL: currentMeeting?.meetingURL, detected: app) else { return false }
         detectorSessionID = sessionID
         lokalbotLog("recording joined detector session app=\(app.bundleID)")
         return true
     }
 
     func considerDetectedSource(_ context: MeetingDetectionContext) {
-        guard isRecording, let meeting = currentMeeting, let app = context.detectedApp else { return }
+        guard activeSystemAudioPolicy == .meetingAppWhenAvailable,
+              isRecording, let meeting = currentMeeting, let app = context.detectedApp else { return }
         guard meeting.captureIntent?.accepts(appBundleID: app.bundleID, meetingURL: app.meetingURL) == true else { return }
         if awaitsVerifiedSystemAudio {
             systemAudioRecovery.offer(app, recordingID: meeting.id)
@@ -808,13 +839,27 @@ final class RecordingController: ObservableObject {
         }
         lokalbotLog(
             "calendar handoff split old=\(currentMeeting.calendarEventID ?? "?") new=\(nextEventID)")
+        let policy = activeSystemAudioPolicy ?? .meetingAppWhenAvailable
         isSplittingForCalendarHandoff = true
         defer { isSplittingForCalendarHandoff = false }
         stop()
         start(
             context: context,
             source: "calendar-handoff",
-            systemAudioPolicy: .meetingAppWhenAvailable)
+            systemAudioPolicy: policy)
+    }
+
+    private func attachVirtualSpeaker(to meeting: inout Meeting) {
+        do {
+            try systemRecorder.startVirtualSpeaker(
+                writingTo: meeting.folderURL(in: storage).appendingPathComponent("system.m4a"),
+                previewTee: meeting.folderURL(in: storage).appendingPathComponent(AudioPreviewTee.systemFileName),
+                timeline: audioTimeline)
+            isVirtualSpeakerAttached = true
+            meeting.hasSystemTrack = true
+        } catch {
+            lokalbotLog("LokalBot Speaker capture could not start: \(error.localizedDescription)")
+        }
     }
 
     @discardableResult
@@ -957,6 +1002,7 @@ final class RecordingController: ObservableObject {
         systemRecorder.stop()
         resetAudioClocks()
         systemAudioTarget = nil
+        isVirtualSpeakerAttached = false
         activeSystemAudioPolicy = nil
         audioMonitor.isRecordingActive = false
         audioMonitor.reseed()
@@ -1050,10 +1096,12 @@ final class RecordingController: ObservableObject {
         let time = Date()
         let elapsed = time.timeIntervalSince(meeting.startedAt)
         var messages = Self.captureWarnings(
-            systemAudioRequested: activeSystemAudioPolicy == .meetingAppWhenAvailable,
-            hasSystemTarget: systemAudioTarget != nil,
+            systemAudioRequested: activeSystemAudioPolicy?.requestsSystemAudio == true,
+            hasSystemTarget: hasSystemAudioAttachment,
             microphoneLastWrite: mic.lastAudioWriteAt, systemLastWrite: system.lastAudioWriteAt,
-            elapsed: elapsed, now: time)
+            elapsed: elapsed, now: time,
+            virtualSpeaker: activeSystemAudioPolicy == .virtualSpeaker,
+            systemLastAudibleWrite: system.lastAudibleWriteAt)
         if elapsed >= 5, !messages.isEmpty { healthReport.hadMissingAudio = true }
         if mic.writeError != nil || system.writeError != nil { healthReport.hadWriteFailure = true }
         if RecordingHealthReport.dropsAreNoticeable(microphone: mic.droppedBufferCount,
@@ -1097,10 +1145,13 @@ final class RecordingController: ObservableObject {
 
     static func captureWarnings(systemAudioRequested: Bool, hasSystemTarget: Bool,
                                 microphoneLastWrite: Date?, systemLastWrite: Date?,
-                                elapsed: TimeInterval, now: Date) -> [String] {
+                                elapsed: TimeInterval, now: Date, virtualSpeaker: Bool = false,
+                                systemLastAudibleWrite: Date? = nil) -> [String] {
         var warnings: [String] = []
         if systemAudioRequested, !hasSystemTarget {
-            warnings.append("Looking for meeting audio; microphone only. Recovery is still active.")
+            warnings.append(virtualSpeaker
+                ? String(localized: "LokalBot Speaker could not be attached. Only the microphone is recording.")
+                : "Looking for meeting audio; microphone only. Recovery is still active.")
         }
         if systemAudioRequested, hasSystemTarget, systemLastWrite == nil {
             warnings.append("Waiting for meeting audio to reach disk; microphone recording continues.")
@@ -1109,9 +1160,14 @@ final class RecordingController: ObservableObject {
         if microphoneLastWrite.map({ now.timeIntervalSince($0) < 5 }) != true {
             warnings.append("Microphone audio is not arriving. Trying to recover it.")
         }
-        if systemAudioRequested, hasSystemTarget,
-           systemLastWrite.map({ now.timeIntervalSince($0) < 5 }) != true {
-            warnings.append("Meeting audio is not arriving. Trying to recover it; the microphone continues.")
+        if systemAudioRequested, hasSystemTarget {
+            if systemLastWrite.map({ now.timeIntervalSince($0) < 5 }) != true {
+                warnings.append(virtualSpeaker
+                    ? String(localized: "LokalBot Speaker audio is not arriving. The microphone continues.")
+                    : "Meeting audio is not arriving. Trying to recover it; the microphone continues.")
+            } else if virtualSpeaker, elapsed >= virtualSpeakerSignalGrace, systemLastAudibleWrite == nil {
+                warnings.append(String(localized: "LokalBot Speaker has not received audible sound yet. Check the speaker selected in your meeting app."))
+            }
         }
         return warnings
     }
@@ -1140,7 +1196,10 @@ final class RecordingController: ObservableObject {
 
         switch health.recoveryState {
         case .healthy:
-            if health.isEngineRunning { didWarnAboutMicCaptureStall = false }
+            if health.isEngineRunning {
+                didWarnAboutMicCaptureStall = false
+                try? micRecorder.reconcileInputDevice(try meetingInputDevice(), recovery: health.recoveryState)
+            }
         case .recovering:
             return
         case .degraded(let errorDescription):
@@ -1183,8 +1242,33 @@ final class RecordingController: ObservableObject {
         }
     }
 
+    private func recoverVirtualSpeaker(health: SystemAudioRecorder.CaptureHealth) {
+        guard var meeting = currentMeeting else { return }
+        let now = Date()
+        guard now.timeIntervalSince(health.lastAudioWriteAt ?? meeting.startedAt) >= Self.systemAudioInitialGrace,
+              lastSystemAudioReattachAt.map({ now.timeIntervalSince($0) >= Self.systemAudioReattachCooldown }) != false
+        else { return }
+
+        lastSystemAudioReattachAt = now
+        if isVirtualSpeakerAttached {
+            do {
+                try systemRecorder.reattachVirtualSpeaker()
+            } catch {
+                lokalbotLog("LokalBot Speaker could not reconnect: \(error.localizedDescription)")
+            }
+        } else {
+            attachVirtualSpeaker(to: &meeting)
+            if isVirtualSpeakerAttached { currentMeeting = meeting }
+        }
+    }
+
     private func checkSystemAudioCapture(health: SystemAudioRecorder.CaptureHealth) {
-        guard isRecording, var target = systemAudioTarget, let meeting = currentMeeting else { return }
+        guard isRecording else { return }
+        if activeSystemAudioPolicy == .virtualSpeaker {
+            recoverVirtualSpeaker(health: health)
+            return
+        }
+        guard var target = systemAudioTarget, let meeting = currentMeeting else { return }
         let now = Date()
         let elapsed = now.timeIntervalSince(meeting.startedAt)
         guard elapsed >= Self.systemAudioInitialGrace else { return }
@@ -1372,7 +1456,7 @@ final class RecordingController: ObservableObject {
     }
 
     private func retargetSystemAudio(to app: MeetingDetector.DetectedApp) {
-        guard isRecording,
+        guard activeSystemAudioPolicy == .meetingAppWhenAvailable, isRecording,
               currentMeeting?.captureIntent?.accepts(appBundleID: app.bundleID, meetingURL: app.meetingURL) == true else { return }
         MeetingDetector.invalidateAudioProcessSnapshot()
         guard let candidate = MeetingDetector.currentCaptureTargetProcess(for: app) else { return }

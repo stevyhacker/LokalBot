@@ -28,6 +28,7 @@ final class SettingRegistryTests: XCTestCase {
     func testChoicesMatchTheRealEnums() throws {
         let expected: [String: [JSONValue]] = [
             "autoRecordMode": try stored(AppSettings.AutoRecordMode.allCases),
+            "meetingAudioSource": try stored(AppSettings.MeetingAudioSource.allCases),
             "appTheme": try stored(AppTheme.allCases),
             "appLanguage": try stored(AppLanguage.allCases),
             "textSize": try stored(AppTextSize.allCases),
