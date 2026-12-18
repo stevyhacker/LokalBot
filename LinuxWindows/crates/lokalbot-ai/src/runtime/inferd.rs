@@ -932,6 +932,9 @@ mod tests {
             word_prefix: String::new(),
             word_prefix_is_valid_word: false,
             conditioning_preface: None,
+            current_word_only: false,
+            use_smart_quotes: false,
+            logit_boosts: Vec::new(),
         };
         completer.prefill(&auto_req).unwrap();
         let completion = completer.complete(&auto_req, &|| false).unwrap();

@@ -122,6 +122,8 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
 
         let accumulator = TokenAccumulator()
         let hybrid = runtime.selectiveOneWordHybrid
+        let hasNonSpacePrefix = !healed.requiredPrefixUTF8.isEmpty
+            && !healed.requiredPrefixUTF8.allSatisfy { $0 == 0x20 || $0 == 0x09 }
         let raw = try await withTaskCancellationHandler {
             try await runtime.generate(
                 promptTokens: promptTokens,
@@ -129,9 +131,10 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
                 samplerSpecs: specs,
                 requiredPrefixUTF8: healed.requiredPrefixUTF8,
                 preferWordExtendingOvershoot: !request.wordPrefixIsValidWord,
-                prefixSearchWidth: !request.wordPrefixAtCaret.isEmpty && healingMode == .prefixSearch ? 4 : 1,
-                minimumFirstWordProbability: request.wordPrefixAtCaret.isEmpty ? minimumFirstWordProbability : 0,
+                prefixSearchWidth: hasNonSpacePrefix && healingMode == .prefixSearch ? 4 : 1,
+                minimumFirstWordProbability: hasNonSpacePrefix ? 0 : minimumFirstWordProbability,
                 hybridFallbackMinimum: replayHybridFallbackMinimum,
+                logitBoosts: request.logitBoosts,
                 onLowConfidence: { accumulator.markUnsure() },
                 onHybridFallback: { accumulator.markHybridFallback() }
             ) { piece in
@@ -140,7 +143,8 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
                 if !hybrid { onPartial?(CotypingTextNormalizer.normalizeDetailed(accumulator.raw, for: request)) }
                 if CotypingDecodeStopPolicy.verdict(
                     accumulated: accumulator.raw,
-                    tokensGenerated: accumulator.count) != nil {
+                    tokensGenerated: accumulator.count,
+                    currentWordOnly: request.currentWordOnly) != nil {
                     return false
                 }
                 return true
@@ -179,7 +183,9 @@ final class LocalLlamaCotypingEngine: CotypingCompleting {
     static func healedGeneration(
         for request: CotypingRequest
     ) -> (prompt: String, requiredPrefixUTF8: [UInt8]) {
-        guard !request.wordPrefixAtCaret.isEmpty || request.precedingEndsWithWhitespace,
+        guard !request.wordPrefixAtCaret.isEmpty
+            || request.precedingEndsWithWhitespace
+            || CotypingTokenHealing.endsWithStructuredDelimiter(request.prefixText),
               let split = CotypingTokenHealing.split(prompt: request.prompt) else {
             return (request.prompt, [])
         }

@@ -25,6 +25,7 @@ pub mod reasons {
     pub const NO_CARET: &str = "No caret in this field.";
     pub const TERMINAL: &str = "Not available in terminal apps.";
     pub const INTEGRATED_TERMINAL: &str = "Not available in the integrated terminal.";
+    pub const CODE_EDITOR: &str = "Code editor completions are off for this app.";
     pub const FILE_DIALOG: &str = "Open or save dialog.";
     pub const NO_FIELD: &str = "No focused text field.";
     pub const EXCLUDED_APP: &str = "Disabled in this app.";
@@ -40,6 +41,7 @@ pub struct ReadPolicy {
     pub enabled: bool,
     pub excluded_apps: Vec<String>,
     pub excluded_domains: Vec<String>,
+    pub app_overrides: Vec<lokalbot_core::settings::CotypingAppOverride>,
     pub capture_excluded_apps: Vec<String>,
     pub capture_excluded_domains: Vec<String>,
     pub visible_text: bool,
@@ -54,6 +56,7 @@ impl ReadPolicy {
             enabled,
             excluded_apps: settings.cotyping_excluded_app_list(),
             excluded_domains: settings.cotyping_excluded_domain_list(),
+            app_overrides: settings.cotyping_app_overrides.clone(),
             capture_excluded_apps: settings.excluded_app_list(),
             capture_excluded_domains: settings.excluded_domain_list(),
             visible_text: settings.cotyping_use_visible_context,
@@ -61,6 +64,16 @@ impl ReadPolicy {
             match_host_style: settings.cotyping_match_host_style,
             suggest_in_integrated_terminals: settings.cotyping_suggest_in_integrated_terminals,
         }
+    }
+
+    pub fn app_override<'a>(
+        &'a self,
+        app_name: &str,
+        app_id: &str,
+    ) -> Option<&'a lokalbot_core::settings::CotypingAppOverride> {
+        self.app_overrides
+            .iter()
+            .find(|entry| entry.matches(app_name, app_id))
     }
 
     pub fn allows_app(&self, app_name: &str, app_id: &str) -> bool {
@@ -73,10 +86,24 @@ impl ReadPolicy {
         if crate::privacy::is_password_manager(app_name, app_id) {
             return false;
         }
-        if is_terminal_app(app_name, app_id) {
+        let app_override = self.app_override(app_name, app_id);
+        if app_override
+            .is_some_and(|o| o.mode == lokalbot_core::settings::CotypingAppMode::Disabled)
+        {
             return false;
         }
-        !is_excluded(app_name, app_id, &self.excluded_apps)
+        let explicitly_allowed = app_override.is_some_and(|o| {
+            o.mode == lokalbot_core::settings::CotypingAppMode::Enabled
+                || o.complete_in_terminal
+                || o.complete_in_code_editors
+        });
+        if is_terminal_app(app_name, app_id) {
+            return app_override.is_some_and(|o| {
+                o.complete_in_terminal
+                    || o.mode == lokalbot_core::settings::CotypingAppMode::Enabled
+            });
+        }
+        explicitly_allowed || !is_excluded(app_name, app_id, &self.excluded_apps)
     }
 
     pub fn allows_visible_text(&self, field: &FieldSnapshot) -> bool {
@@ -148,6 +175,64 @@ pub fn is_integrated_terminal(dom_classes: &str) -> bool {
     dom_classes
         .split_whitespace()
         .any(|class| class.to_lowercase().starts_with("xterm"))
+}
+
+pub fn is_code_buffer(
+    app_id: &str,
+    app_name: &str,
+    class_name: &str,
+    control_description: &str,
+) -> bool {
+    let lower_id = app_id.to_ascii_lowercase();
+    let lower_name = app_name.to_ascii_lowercase();
+    let is_editor = [
+        "code",
+        "code - insiders",
+        "vscodium",
+        "cursor",
+        "windsurf",
+        "zed",
+        "sublime_text",
+        "idea",
+        "pycharm",
+        "webstorm",
+        "goland",
+        "clion",
+        "rustrover",
+        "neovide",
+    ]
+    .iter()
+    .any(|editor| lower_id.contains(editor) || lower_name.contains(editor));
+    if !is_editor {
+        return false;
+    }
+    let lower_class = class_name.to_ascii_lowercase();
+    if lower_class.contains("inputarea")
+        || lower_class.contains("monaco-editor")
+        || lower_class.contains("cm-content")
+    {
+        return true;
+    }
+    let lower_desc = control_description.to_ascii_lowercase();
+    lower_desc.contains("source code") || lower_desc.contains("code editor")
+}
+
+pub fn is_windows_file_dialog(window_class: &str, window_title: &str, automation_id: &str) -> bool {
+    if window_class == "#32770" {
+        let lower_title = window_title.trim().to_ascii_lowercase();
+        let file_title = lower_title == "open"
+            || lower_title == "save"
+            || lower_title == "save as"
+            || lower_title.starts_with("open ")
+            || lower_title.starts_with("save ")
+            || lower_title.contains("select file")
+            || lower_title.contains("choose file");
+        let file_control = automation_id == "1148"
+            || automation_id == "1001"
+            || automation_id.eq_ignore_ascii_case("FileNameControlHost");
+        return file_title || file_control;
+    }
+    automation_id.eq_ignore_ascii_case("FileNameControlHost")
 }
 
 pub fn is_terminal_app(app_name: &str, app_id: &str) -> bool {
@@ -793,18 +878,43 @@ pub fn is_host_disabled(host: Option<&str>, rules: &[String]) -> bool {
 }
 
 pub fn disabled_reason(policy: &ReadPolicy, focus: &FocusSnapshot) -> Option<&'static str> {
+    disabled_reason_with_force(policy, focus, false)
+}
+
+pub fn disabled_reason_with_force(
+    policy: &ReadPolicy,
+    focus: &FocusSnapshot,
+    force_activated: bool,
+) -> Option<&'static str> {
+    use lokalbot_core::settings::CotypingAppMode;
+
     if !policy.enabled {
         return Some("Autocomplete is off.");
     }
-    if is_terminal_app(&focus.app_name, &focus.app_id) {
-        return Some(reasons::TERMINAL);
+    if crate::privacy::is_password_manager(&focus.app_name, &focus.app_id) {
+        return Some(reasons::EXCLUDED_APP);
     }
-    if !policy.allows_app(&focus.app_name, &focus.app_id)
-        || crate::privacy::is_excluded_app(
+    let app_override = policy.app_override(&focus.app_name, &focus.app_id);
+    if app_override.is_some_and(|o| o.mode == CotypingAppMode::Disabled) {
+        return Some(reasons::EXCLUDED_APP);
+    }
+    if is_terminal_app(&focus.app_name, &focus.app_id) {
+        let terminal_allowed = force_activated
+            || app_override
+                .is_some_and(|o| o.complete_in_terminal || o.mode == CotypingAppMode::Enabled);
+        if !terminal_allowed {
+            return Some(reasons::TERMINAL);
+        }
+    } else if !policy.allows_app(&focus.app_name, &focus.app_id)
+        || (app_override.is_none_or(|o| {
+            o.mode != CotypingAppMode::Enabled
+                && !o.complete_in_code_editors
+                && !o.complete_in_terminal
+        }) && crate::privacy::is_excluded_app(
             &focus.app_name,
             &focus.app_id,
             &policy.capture_excluded_apps,
-        )
+        ))
     {
         return Some(reasons::EXCLUDED_APP);
     }
@@ -816,8 +926,22 @@ pub fn disabled_reason(policy: &ReadPolicy, focus: &FocusSnapshot) -> Option<&'s
     if crate::privacy::is_private_window(&field.window_title) {
         return Some(reasons::EXCLUDED_SITE);
     }
-    if field.is_integrated_terminal && !policy.suggest_in_integrated_terminals {
-        return Some(reasons::INTEGRATED_TERMINAL);
+    if field.is_integrated_terminal {
+        let integrated_allowed = policy.suggest_in_integrated_terminals
+            || force_activated
+            || app_override
+                .is_some_and(|o| o.complete_in_terminal || o.mode == CotypingAppMode::Enabled);
+        if !integrated_allowed {
+            return Some(reasons::INTEGRATED_TERMINAL);
+        }
+    }
+    if field.is_code_buffer {
+        let code_allowed = force_activated
+            || app_override
+                .is_some_and(|o| o.complete_in_code_editors || o.mode == CotypingAppMode::Enabled);
+        if !code_allowed {
+            return Some(reasons::CODE_EDITOR);
+        }
     }
     let host = field.url.as_deref().and_then(host_from_url);
     if is_host_disabled(host.as_deref(), &policy.excluded_domains)
@@ -917,6 +1041,10 @@ impl PollBackoff {
 
     pub fn reset(&mut self) {
         self.idle_captures = 0;
+    }
+
+    pub fn should_suspend(&self) -> bool {
+        self.idle_captures >= Self::IDLE_CAP
     }
 }
 
@@ -1196,6 +1324,7 @@ mod tests {
                 ..FieldSnapshot::default()
             }),
             focus_key: None,
+            selection: None,
         };
         assert_eq!(
             disabled_reason(&policy, &focus),
@@ -1236,6 +1365,7 @@ mod tests {
             capability: Capability::Supported,
             focus_key: Some(field.focus_key.clone()),
             field: Some(field),
+            selection: None,
         }
     }
 
@@ -1687,5 +1817,59 @@ mod tests {
             translate_for_leading_button(prev, already_offset, field_rect, 32.0),
             prev
         );
+    }
+
+    #[test]
+    fn per_app_overrides_and_file_dialogs_follow_policy() {
+        use lokalbot_core::settings::{CotypingAppMode, CotypingAppOverride};
+
+        let mut policy = policy();
+        let terminal = focus_of(field("Ghostty", "ghostty"));
+        assert_eq!(disabled_reason(&policy, &terminal), Some(reasons::TERMINAL));
+        assert_eq!(disabled_reason_with_force(&policy, &terminal, true), None);
+
+        policy.app_overrides.push(CotypingAppOverride {
+            app_identifier: "ghostty".into(),
+            display_name: "Ghostty".into(),
+            mode: CotypingAppMode::Default,
+            complete_in_code_editors: false,
+            complete_in_terminal: true,
+        });
+        assert_eq!(disabled_reason(&policy, &terminal), None);
+
+        let mut code_field = field("Code", "code");
+        code_field.is_code_buffer = true;
+        let code_focus = focus_of(code_field);
+        assert_eq!(
+            disabled_reason(&policy, &code_focus),
+            Some(reasons::CODE_EDITOR)
+        );
+        assert_eq!(disabled_reason_with_force(&policy, &code_focus, true), None);
+
+        let mut pw_policy = policy.clone();
+        pw_policy.app_overrides.push(CotypingAppOverride {
+            app_identifier: "keepassxc".into(),
+            display_name: "KeePassXC".into(),
+            mode: CotypingAppMode::Enabled,
+            complete_in_code_editors: true,
+            complete_in_terminal: true,
+        });
+        let pw_focus = focus_of(field("KeePassXC", "keepassxc"));
+        assert_eq!(
+            disabled_reason_with_force(&pw_policy, &pw_focus, true),
+            Some(reasons::EXCLUDED_APP)
+        );
+
+        assert!(is_windows_file_dialog("#32770", "Save As", "1148"));
+        assert!(is_windows_file_dialog(
+            "Dialog",
+            "Pick",
+            "FileNameControlHost"
+        ));
+        assert!(!is_windows_file_dialog(
+            "Chrome_WidgetWin_1",
+            "Docs",
+            "editor"
+        ));
     }
 }

@@ -38,9 +38,15 @@ final class AutocompleteRehearsalUITests: XCTestCase {
         editor.typeKey(.tab, modifierFlags: [])
         XCTAssertTrue(wait(editor, holds: Self.draft + " up"))
         editor.typeText("`")
-        XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening),
-                      "the full-accept key must insert the rest, not a backtick")
+        XCTAssertTrue(wait(editor, holds: Self.draft + String(Self.opening.dropLast())),
+                      "the full-accept key must insert the rest without trailing punctuation, not a backtick")
+        XCTAssertTrue(waitForGhost("."))
+        editor.typeText("`")
+        XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening))
         XCTAssertTrue(waitForGhost(Self.following))
+        app.buttons["Insert suggestion"].click()
+        XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening + String(Self.following.dropLast())))
+        XCTAssertTrue(waitForGhost("."))
         app.buttons["Insert suggestion"].click()
         XCTAssertTrue(wait(editor, holds: Self.draft + Self.opening + Self.following))
     }

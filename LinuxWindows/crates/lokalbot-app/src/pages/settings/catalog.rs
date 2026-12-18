@@ -704,6 +704,13 @@ pub const ENTRIES: &[Entry] = &[
         },
     },
     Entry {
+        id: "settings.cotypingCurrentWordOnly",
+        title: "Current word only",
+        category: Writing,
+        aliases: "autocomplete spelling finish word single word completion length",
+        value: |s| on_off(s.cotyping_current_word_only),
+    },
+    Entry {
         id: "settings.cotypingMultiLine",
         title: "Allow multi-line suggestions",
         category: Writing,
@@ -761,9 +768,9 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "settings.cotypingAutoAcceptTrailingPunctuation",
-        title: "Accept punctuation with the word",
+        title: "Include trailing punctuation",
         category: Writing,
-        aliases: "autocomplete tab full stop comma period",
+        aliases: "autocomplete accept tab full stop comma period",
         value: |s| on_off(s.cotyping_auto_accept_trailing_punctuation),
     },
     Entry {
@@ -919,6 +926,51 @@ pub const ENTRIES: &[Entry] = &[
                 &[("0", format!("{}", s.cotyping_excluded_domain_list().len()))],
             )
         },
+    },
+    Entry {
+        id: "settings.cotypingAppOverrides",
+        title: "Per-app autocomplete settings",
+        category: Writing,
+        aliases: "app settings code editors terminals per app override",
+        value: |s| {
+            lokalbot_i18n::format(
+                "{0} selected",
+                &[("0", format!("{}", s.cotyping_app_overrides.len()))],
+            )
+        },
+    },
+    Entry {
+        id: "settings.cotypingSelectionSynonyms",
+        title: "Synonyms for selected words",
+        category: Writing,
+        aliases: "autocomplete labs thesaurus alternatives selected word replace",
+        value: |s| on_off(s.cotyping_selection_synonyms),
+    },
+    Entry {
+        id: "settings.cotypingSelectionSynonymsDelayMs",
+        title: "Synonyms delay",
+        category: Writing,
+        aliases: "synonyms pause slider delay milliseconds",
+        value: |s| {
+            lokalbot_i18n::format(
+                "{0} ms",
+                &[("0", format!("{}", s.cotyping_selection_synonyms_delay_ms))],
+            )
+        },
+    },
+    Entry {
+        id: "settings.cotypingForceActivateEnabled",
+        title: "Enable force-activate shortcut",
+        category: Writing,
+        aliases: "autocomplete trigger manual shortcut battery paused",
+        value: |s| on_off(s.cotyping_force_activate_enabled),
+    },
+    Entry {
+        id: "settings.cotypingForceActivateShortcut",
+        title: "Force-activate shortcut",
+        category: Writing,
+        aliases: "autocomplete trigger manual hotkey",
+        value: |s| s.cotyping_force_activate_shortcut.clone(),
     },
     Entry {
         id: "settings.cotypingUserName",
@@ -1527,7 +1579,7 @@ pub fn label(id: &str) -> Option<&'static str> {
         "settings.cotypingMultiLine" => "Suggestions longer than one line",
         "settings.cotypingAcceptKey" => "Accept with",
         "settings.cotypingAcceptGranularity" => "Each press accepts",
-        "settings.cotypingAutoAcceptTrailingPunctuation" => "Take punctuation with the word",
+        "settings.cotypingAutoAcceptTrailingPunctuation" => "Include trailing punctuation",
         "settings.cotypingUseAppContext" => "App and window name",
         "settings.cotypingUseClipboard" => "Clipboard",
         "settings.cotypingUseVisibleContext" => "Text above where you type",

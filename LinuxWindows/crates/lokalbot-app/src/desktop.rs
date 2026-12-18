@@ -20,6 +20,7 @@ use crate::state::{AppData, AppEvent, DictationPhase, MeetingTab, SettingsCatego
 const DICTATION_ID: &str = "dictation";
 const QUICK_RECALL_ID: &str = "quick-recall";
 const SELECTION_ACTIONS_ID: &str = "selection-actions";
+const AUTOCOMPLETE_FORCE_ID: &str = "autocomplete-force";
 const DICTATION_CANCEL_ID: &str = "dictation-cancel";
 const DICTATION_CANCEL_HELD_ID: &str = "dictation-cancel-held";
 const TAP_THRESHOLD: Duration = Duration::from_millis(300);
@@ -74,6 +75,7 @@ struct WantedShortcuts {
     dictation: Option<Shortcut>,
     quick_recall: Option<Shortcut>,
     selection_actions: Option<Shortcut>,
+    autocomplete_force: Option<Shortcut>,
     mode: DictationTriggerMode,
     paused: bool,
 }
@@ -355,12 +357,18 @@ pub fn sync_shortcuts_later(cx: &mut App) {
     let selection_actions = (data.settings.selection_actions_enabled && !paused)
         .then(|| Shortcut::parse(&data.settings.selection_actions_shortcut).ok())
         .flatten();
+    let autocomplete_force = (data.settings.cotyping_force_activate_enabled && !paused)
+        .then(|| Shortcut::parse(&data.settings.cotyping_force_activate_shortcut).ok())
+        .flatten();
     let breaks_a_rule = [
         dictation.as_ref().and_then(|s| s.dictation_problem(None)),
         quick_recall
             .as_ref()
             .and_then(|s| s.quick_recall_problem(dictation.as_ref())),
         selection_actions
+            .as_ref()
+            .and_then(|s| s.selection_actions_problem(dictation.as_ref(), quick_recall.as_ref())),
+        autocomplete_force
             .as_ref()
             .and_then(|s| s.selection_actions_problem(dictation.as_ref(), quick_recall.as_ref())),
     ];
@@ -373,6 +381,7 @@ pub fn sync_shortcuts_later(cx: &mut App) {
         dictation,
         quick_recall,
         selection_actions,
+        autocomplete_force,
         mode,
         paused,
     };
@@ -399,6 +408,7 @@ pub fn sync_shortcuts_later(cx: &mut App) {
             (DICTATION_ID, dictation),
             (QUICK_RECALL_ID, quick_recall),
             (SELECTION_ACTIONS_ID, selection_actions),
+            (AUTOCOMPLETE_FORCE_ID, autocomplete_force),
         ]
         .into_iter()
         .zip(breaks_a_rule)
@@ -482,26 +492,21 @@ fn shortcuts_applied(data: &Entity<AppData>, outcomes: Vec<ShortcutOutcome>, cx:
             data.show_error(message, cx);
         }
         for (id, answer) in answers {
-            let quick_recall = id == QUICK_RECALL_ID;
             match answer {
                 RefusalAnswer::Leave => {}
                 RefusalAnswer::Restore(previous) => data.update_settings(
-                    |s| {
-                        if quick_recall {
-                            s.quick_recall_shortcut = previous
-                        } else {
-                            s.selection_actions_shortcut = previous
-                        }
+                    |s| match id {
+                        QUICK_RECALL_ID => s.quick_recall_shortcut = previous,
+                        AUTOCOMPLETE_FORCE_ID => s.cotyping_force_activate_shortcut = previous,
+                        _ => s.selection_actions_shortcut = previous,
                     },
                     cx,
                 ),
                 RefusalAnswer::TurnOff => data.update_settings(
-                    |s| {
-                        if quick_recall {
-                            s.quick_recall_enabled = false
-                        } else {
-                            s.selection_actions_enabled = false
-                        }
+                    |s| match id {
+                        QUICK_RECALL_ID => s.quick_recall_enabled = false,
+                        AUTOCOMPLETE_FORCE_ID => s.cotyping_force_activate_enabled = false,
+                        _ => s.selection_actions_enabled = false,
                     },
                     cx,
                 ),
@@ -661,6 +666,11 @@ fn handle(data: &Entity<AppData>, event: DesktopEvent, cx: &mut App) {
         DesktopEvent::Shortcut(event) => match event.id.as_str() {
             QUICK_RECALL_ID if event.pressed => crate::windows::quick_recall::open(cx),
             SELECTION_ACTIONS_ID if event.pressed => invoke_selection_actions(data, cx),
+            AUTOCOMPLETE_FORCE_ID if event.pressed => {
+                if let Some(autocomplete) = crate::autocomplete::global(cx) {
+                    autocomplete.update(cx, |autocomplete, cx| autocomplete.force_activate(cx));
+                }
+            }
             DICTATION_CANCEL_ID | DICTATION_CANCEL_HELD_ID if event.pressed => {
                 crate::bridge::send(Command::Dictation(DictationCommand::Cancel), cx)
             }
@@ -923,6 +933,7 @@ mod tests {
             dictation: Some(Shortcut::parse(dictation).unwrap()),
             quick_recall: None,
             selection_actions: None,
+            autocomplete_force: None,
             mode: DictationTriggerMode::PushToTalk,
             paused: false,
         }

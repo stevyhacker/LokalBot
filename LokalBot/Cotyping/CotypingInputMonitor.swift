@@ -27,13 +27,41 @@ struct CotypingInputEvent: Equatable, Sendable {
     }
 }
 
+enum CotypingNumberKeyResolver {
+    private static let topRowKeyCodes: [CGKeyCode: Int] = [
+        18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
+    ]
+    private static let numpadKeyCodes: [CGKeyCode: Int] = [
+        83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9,
+    ]
+
+    static func digit(keyCode: CGKeyCode, characters: String, flags: CGEventFlags) -> Int? {
+        guard !flags.contains(.maskCommand),
+              !flags.contains(.maskControl),
+              !flags.contains(.maskAlternate) else { return nil }
+        if let mapped = numpadKeyCodes[keyCode] {
+            return mapped
+        }
+        if characters.count == 1, let scalar = characters.unicodeScalars.first,
+           scalar.value >= 0x31, scalar.value <= 0x39 {
+            return Int(scalar.value - 0x30)
+        }
+        if !flags.contains(.maskShift), let mapped = topRowKeyCodes[keyCode] {
+            return mapped
+        }
+        return nil
+    }
+}
+
 @MainActor
 final class CotypingInputMonitor {
     var onKey: ((CotypingInputEvent) -> Void)?
     var onPointerDown: (() -> Void)?
     var onAcceptKey: ((CotypingAcceptScope, Bool) -> Bool)?
+    var onPickNumber: ((Int) -> Bool)?
     var onDismissKey: (() -> Bool)?
     var acceptGate: () -> Bool = { false }
+    var pickerCountProvider: () -> Int = { 0 }
     var acceptKeyCodeProvider: () -> CGKeyCode = { 48 }
     var fullAcceptKeyCodeProvider: () -> CGKeyCode? = { 50 }
 
@@ -220,6 +248,17 @@ final class CotypingInputMonitor {
         guard type == .keyDown, !suppressionController.isSynthetic(event) else { return false }
         guard acceptGate() else { return false }
         if Self.isPlainEscape(event) { return onDismissKey?() ?? false }
+        let pickerCount = pickerCountProvider()
+        if pickerCount > 0 {
+            let keyCode = CGKeyCode(event.getIntegerValueField(.keyboardEventKeycode))
+            if let digit = CotypingNumberKeyResolver.digit(
+                keyCode: keyCode,
+                characters: Self.characters(from: event),
+                flags: event.flags),
+               digit >= 1, digit <= pickerCount {
+                return onPickNumber?(digit - 1) ?? false
+            }
+        }
         guard let scope = acceptScope(for: event) else { return false }
         let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
         return onAcceptKey?(scope, isRepeat) ?? false

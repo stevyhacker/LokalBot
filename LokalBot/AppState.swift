@@ -267,6 +267,10 @@ final class AppState: ObservableObject {
                     || settings.selectionActionsShortcut != oldValue.selectionActionsShortcut {
                     applySelectionActionsSetting(replacing: oldValue.selectionActionsShortcut)
                 }
+                if settings.cotypingForceActivateEnabled != oldValue.cotypingForceActivateEnabled
+                    || settings.cotypingForceActivateShortcut != oldValue.cotypingForceActivateShortcut {
+                    applyCotypingForceActivateSetting(replacing: oldValue.cotypingForceActivateShortcut)
+                }
                 if settings.windowHandoffEnabled != oldValue.windowHandoffEnabled
                     || settings.windowHandoffShortcut != oldValue.windowHandoffShortcut {
                     applyWindowHandoffSetting(replacing: oldValue.windowHandoffShortcut)
@@ -327,6 +331,7 @@ final class AppState: ObservableObject {
         old.cotypingEnabled != new.cotypingEnabled
             || old.cotypingExcludedApps != new.cotypingExcludedApps
             || old.cotypingExcludedDomains != new.cotypingExcludedDomains
+            || old.cotypingAppOverrides != new.cotypingAppOverrides
             || old.cotypingUseVisibleContext != new.cotypingUseVisibleContext
             || old.cotypingUseWindowText != new.cotypingUseWindowText
             || old.excludedApps != new.excludedApps
@@ -728,6 +733,15 @@ final class AppState: ObservableObject {
             let controller = QuickRecallHotKeyController(
                 identifier: QuickRecallHotKeyController.selectionActionsIdentifier)
             controller.onInvoke = { [weak self] in self?.selectionActions.invoke() }
+            return controller
+        }
+    }
+    private var cachedCotypingForceActivateHotKey: QuickRecallHotKeyController?
+    var cotypingForceActivateHotKey: QuickRecallHotKeyController {
+        cached(&cachedCotypingForceActivateHotKey) {
+            let controller = QuickRecallHotKeyController(
+                identifier: QuickRecallHotKeyController.cotypingForceActivateIdentifier)
+            controller.onInvoke = { [weak self] in self?.cotyping.forceActivate() }
             return controller
         }
     }
@@ -1764,6 +1778,7 @@ final class AppState: ObservableObject {
         showAgentSetupIfRequested()
         applyQuickRecallSetting()
         applySelectionActionsSetting()
+        applyCotypingForceActivateSetting()
         applyWindowHandoffSetting()
         applyShadowSetting()
         applyDailyMemoryExportSetting()
@@ -2023,6 +2038,7 @@ final class AppState: ObservableObject {
         if cachedScreenshots != nil { names.insert("screenshots") }
         if cachedQuickRecallHotKey != nil { names.insert("quickRecallHotKey") }
         if cachedSelectionActionsHotKey != nil { names.insert("selectionActionsHotKey") }
+        if cachedCotypingForceActivateHotKey != nil { names.insert("cotypingForceActivateHotKey") }
         if cachedSelectionActions != nil { names.insert("selectionActions") }
         if cachedWindowHandoffHotKey != nil { names.insert("windowHandoffHotKey") }
         if cachedWindowHandoff != nil { names.insert("windowHandoff") }
@@ -2102,6 +2118,7 @@ final class AppState: ObservableObject {
             cachedScreenshots?.stop()
             cachedQuickRecallHotKey?.stop()
             cachedSelectionActionsHotKey?.stop()
+            cachedCotypingForceActivateHotKey?.stop()
             cachedSelectionActions?.stop()
             cachedWindowHandoffHotKey?.stop()
             cachedWindowHandoff?.stop()
@@ -2834,10 +2851,12 @@ final class AppState: ObservableObject {
         guard interactive else { return }
         quickRecallHotKey.isSuspended = recording
         selectionActionsHotKey.isSuspended = recording
+        cotypingForceActivateHotKey.isSuspended = recording
         windowHandoffHotKey.isSuspended = recording
         if !recording {
             applyQuickRecallSetting()
             applySelectionActionsSetting()
+            applyCotypingForceActivateSetting()
             applyWindowHandoffSetting()
             applyShadowSetting()
         }

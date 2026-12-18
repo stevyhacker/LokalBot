@@ -25,26 +25,40 @@ nonisolated enum CotypingOverlayGeometry {
     }
 
     static func mirrorFrame(
-        caret: CGRect, content: CGSize, visible: CGRect?
+        caret: CGRect, content: CGSize, visible: CGRect?, isRightToLeft: Bool = false
     ) -> CGRect {
         let width = max(content.width, 8)
         let height = max(content.height, 18)
-        var x = min(caret.minX, (visible?.maxX ?? caret.minX) - width)
-        if let visible { x = max(visible.minX + gap, x) }
+        let anchorX = isRightToLeft ? caret.maxX - width : caret.minX
+        var x = anchorX
+        if let visible {
+            x = min(x, visible.maxX - width - gap)
+            x = max(visible.minX + gap, x)
+        }
         var y = caret.minY - height - gap
-        if let visible, y < visible.minY { y = caret.maxY + gap }
+        if let visible, y < visible.minY + gap {
+            let above = caret.maxY + gap
+            y = min(above, visible.maxY - height - gap)
+            y = max(visible.minY + gap, y)
+        }
         return CGRect(x: x, y: y, width: width, height: height)
     }
 
     static func popupFrame(
-        caret: CGRect, caretIsExact: Bool, field: CGRect?, content: CGSize, visible: CGRect?
+        caret: CGRect, caretIsExact: Bool, field: CGRect?, content: CGSize, visible: CGRect?,
+        isRightToLeft: Bool = false
     ) -> CGRect? {
-        if caretIsExact { return mirrorFrame(caret: caret, content: content, visible: visible) }
+        if caretIsExact {
+            return mirrorFrame(caret: caret, content: content, visible: visible, isRightToLeft: isRightToLeft)
+        }
         guard let field = field?.standardized else { return nil }
         let width = max(content.width, 8)
         let height = max(content.height, 18)
-        var x = min(field.minX, (visible?.maxX ?? field.minX) - width)
-        if let visible { x = max(visible.minX + gap, x) }
+        var x = isRightToLeft ? field.maxX - width : field.minX
+        if let visible {
+            x = min(x, visible.maxX - width - gap)
+            x = max(visible.minX + gap, x)
+        }
         let below = CGRect(x: x, y: field.minY - gap - height, width: width, height: height)
         guard let visible, below.minY < visible.minY else { return below }
         let above = CGRect(x: x, y: field.maxY + gap, width: width, height: height)

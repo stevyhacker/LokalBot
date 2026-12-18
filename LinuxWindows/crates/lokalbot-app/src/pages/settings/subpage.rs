@@ -62,6 +62,7 @@ impl Subpage {
                 "settings.cotypingForgetLearned",
             ],
             Subpage::AutocompleteExclusions => &[
+                "settings.cotypingAppOverrides",
                 "settings.cotypingExcludedApps",
                 "settings.cotypingExcludedDomains",
                 "settings.cotypingSuggestInIntegratedTerminals",

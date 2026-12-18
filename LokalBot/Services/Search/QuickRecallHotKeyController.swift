@@ -6,6 +6,7 @@ final class QuickRecallHotKeyController {
     nonisolated static let askIdentifier: UInt32 = 1
     nonisolated static let selectionActionsIdentifier: UInt32 = 2
     nonisolated static let windowHandoffIdentifier: UInt32 = 3
+    nonisolated static let cotypingForceActivateIdentifier: UInt32 = 4
 
     var onInvoke: (() -> Void)?
 

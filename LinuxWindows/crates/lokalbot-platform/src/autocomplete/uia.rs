@@ -40,7 +40,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_TreeControlTypeId, UIA_ValuePatternId, UIA_WindowControlTypeId,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GWL_STYLE, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW,
+    GUITHREADINFO, GWL_STYLE, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW,
 };
 use windows_core::{BSTR, Ref, implement};
@@ -48,7 +48,9 @@ use windows_core::{BSTR, Ref, implement};
 use super::geometry::{FieldStyle, Rect, Rgb};
 use super::policy::{self, FlickerGate, PollBackoff, ReadPolicy, reasons};
 use super::visible::{self, NodeKind, VisibleSource};
-use super::{Capability, FieldSnapshot, FocusHandler, FocusSnapshot, InsertTarget};
+use super::{
+    Capability, FieldSnapshot, FocusHandler, FocusSnapshot, InsertTarget, SelectionSnapshot,
+};
 
 pub(super) mod focused;
 
@@ -176,13 +178,15 @@ struct Fixed {
     single_line: Option<bool>,
     leading_button_right: Option<f32>,
     is_integrated_terminal: bool,
+    is_code_buffer: bool,
     style: Option<FieldStyle>,
     refusal: Option<Refusal>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Refusal {
     Blocked(&'static str),
+    Selected(Box<SelectionSnapshot>),
     Unsupported(&'static str),
 }
 
@@ -426,7 +430,7 @@ impl Reader {
                 None => return FocusSnapshot::none(),
             },
         };
-        let refusal = match fixed.refusal {
+        let refusal = match fixed.refusal.clone() {
             Some(refusal) => Err(refusal),
             None => self.read_text(&element, &fixed),
         };
@@ -439,8 +443,15 @@ impl Reader {
                     capability: Capability::Supported,
                     field: Some(field),
                     focus_key: Some(fixed.key.clone()),
+                    selection: None,
                 }
             }
+            Err(Refusal::Selected(selection)) => FocusSnapshot::blocked_selection(
+                &fixed.app_name,
+                &fixed.app_id,
+                Some(fixed.key.clone()),
+                *selection,
+            ),
             Err(Refusal::Blocked(reason)) => FocusSnapshot::blocked(
                 &fixed.app_name,
                 &fixed.app_id,
@@ -466,6 +477,7 @@ impl Reader {
                 single_line: None,
                 leading_button_right: None,
                 is_integrated_terminal: false,
+                is_code_buffer: false,
                 style: None,
                 refusal: None,
             };
@@ -562,7 +574,14 @@ impl Reader {
                 fixed.leading_button_right = self.leading_button_right(element);
             }
             fixed.is_integrated_terminal = policy::is_integrated_terminal(&class_name);
+            fixed.is_code_buffer =
+                policy::is_code_buffer(&fixed.app_id, &fixed.app_name, &class_name, &kind);
             fixed.window_title = foreground_title(pid).unwrap_or_default();
+            let window_class = foreground_class(pid).unwrap_or_default();
+            if policy::is_windows_file_dialog(&window_class, &fixed.window_title, &automation_id) {
+                fixed.refusal = Some(Refusal::Unsupported(reasons::FILE_DIALOG));
+                return Some(fixed);
+            }
             if crate::privacy::is_browser(&fixed.app_name, &fixed.app_id) {
                 fixed.url = self.document_url(element);
             }
@@ -685,6 +704,9 @@ impl Reader {
                 )
                 .is_ok_and(|order| order != 0)
             {
+                if let Some(snapshot) = self.read_selection_snapshot(element, &caret, fixed) {
+                    return Err(Refusal::Selected(Box::new(snapshot)));
+                }
                 return Err(Refusal::Blocked(reasons::SELECTION));
             }
             let doc = pattern.DocumentRange().ok();
@@ -786,7 +808,7 @@ impl Reader {
             let after =
                 policy::bounded_after(&raw_after, !clamped_after_end && moved_on >= max_after);
 
-            let field_frame = element.CurrentBoundingRectangle().ok().and_then(|r| {
+            let raw_field_frame = element.CurrentBoundingRectangle().ok().and_then(|r| {
                 let rect = Rect::new(
                     r.left as f32,
                     r.top as f32,
@@ -795,6 +817,7 @@ impl Reader {
                 );
                 (rect.width > 0.0 && rect.height > 0.0).then_some(rect)
             });
+            let field_frame = self.visible_editor_frame(element, raw_field_frame);
             let mut empty_range = first_rect(caret.GetBoundingRectangles().ok());
             let mut previous = caret.Clone().ok().and_then(|previous| {
                 let moved = previous
@@ -892,9 +915,125 @@ impl Reader {
                 field_frame,
                 single_line,
                 is_integrated_terminal: fixed.is_integrated_terminal,
+                is_code_buffer: fixed.is_code_buffer,
                 url: fixed.url.clone(),
                 visible_text: None,
                 style,
+                target: InsertTarget { pid: fixed.pid },
+            })
+        }
+    }
+
+    fn visible_editor_frame(
+        &self,
+        element: &IUIAutomationElement,
+        raw: Option<Rect>,
+    ) -> Option<Rect> {
+        if raw.is_some_and(|r| r.width > 16.0 && r.height > 16.0) {
+            return raw;
+        }
+        unsafe {
+            let mut current = element.clone();
+            for _ in 0..8 {
+                let Ok(parent) = self.walker.GetParentElement(&current) else {
+                    break;
+                };
+                if let Ok(r) = parent.CurrentBoundingRectangle() {
+                    let rect = Rect::new(
+                        r.left as f32,
+                        r.top as f32,
+                        (r.right - r.left) as f32,
+                        (r.bottom - r.top) as f32,
+                    );
+                    if rect.width > 64.0 && rect.height > 16.0 {
+                        return Some(rect);
+                    }
+                }
+                current = parent;
+            }
+        }
+        raw
+    }
+
+    unsafe fn read_selection_snapshot(
+        &self,
+        element: &IUIAutomationElement,
+        selection: &IUIAutomationTextRange,
+        fixed: &Fixed,
+    ) -> Option<SelectionSnapshot> {
+        unsafe {
+            let selected_raw = selection.GetText(96).ok()?.to_string();
+            let (selected_clean, _) = policy::strip_non_text_glyphs(&selected_raw);
+            if selected_clean.trim().is_empty() || selected_clean.len() > 96 {
+                return None;
+            }
+            let before_range = selection.Clone().ok()?;
+            let _ = before_range.MoveEndpointByRange(
+                TextPatternRangeEndpoint_End,
+                selection,
+                TextPatternRangeEndpoint_Start,
+            );
+            let _ = before_range.MoveEndpointByUnit(
+                TextPatternRangeEndpoint_Start,
+                TextUnit_Character,
+                -200,
+            );
+            let after_range = selection.Clone().ok()?;
+            let _ = after_range.MoveEndpointByRange(
+                TextPatternRangeEndpoint_Start,
+                selection,
+                TextPatternRangeEndpoint_End,
+            );
+            let _ = after_range.MoveEndpointByUnit(
+                TextPatternRangeEndpoint_End,
+                TextUnit_Character,
+                200,
+            );
+            let (before, _) = policy::strip_non_text_glyphs(
+                &before_range
+                    .GetText(200)
+                    .ok()
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            let (after, _) = policy::strip_non_text_glyphs(
+                &after_range
+                    .GetText(200)
+                    .ok()
+                    .unwrap_or_default()
+                    .to_string(),
+            );
+            let field_frame = element.CurrentBoundingRectangle().ok().and_then(|r| {
+                let rect = Rect::new(
+                    r.left as f32,
+                    r.top as f32,
+                    (r.right - r.left) as f32,
+                    (r.bottom - r.top) as f32,
+                );
+                (rect.width > 0.0 && rect.height > 0.0).then_some(rect)
+            });
+            let exact = first_rect(selection.GetBoundingRectangles().ok());
+            let (selection_rect, caret_exact) = match (exact, field_frame) {
+                (Some(rect), _) => (rect, true),
+                (None, Some(frame)) => (
+                    Rect::new(frame.x + 4.0, frame.y, 1.0, frame.height.clamp(8.0, 22.0)),
+                    false,
+                ),
+                (None, None) => return None,
+            };
+            Some(SelectionSnapshot {
+                focus_key: fixed.key.clone(),
+                app_name: fixed.app_name.clone(),
+                app_id: fixed.app_id.clone(),
+                pid: fixed.pid,
+                window_title: fixed.window_title.clone(),
+                selected_text: selected_clean,
+                before,
+                after,
+                selection_rect,
+                field_frame,
+                caret_exact,
+                style: fixed.style.clone(),
                 target: InsertTarget { pid: fixed.pid },
             })
         }
@@ -1206,6 +1345,21 @@ fn foreground_title(pid: u32) -> Option<String> {
         let mut buffer = vec![0u16; length as usize + 1];
         let copied = GetWindowTextW(window, &mut buffer);
         Some(String::from_utf16_lossy(&buffer[..copied.max(0) as usize]))
+    }
+}
+
+fn foreground_class(pid: u32) -> Option<String> {
+    unsafe {
+        let window = GetForegroundWindow();
+        if !crate::activity::window_owns_pid(window, pid) {
+            return None;
+        }
+        let mut buffer = [0u16; 256];
+        let copied = GetClassNameW(window, &mut buffer);
+        if copied <= 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buffer[..copied as usize]))
     }
 }
 

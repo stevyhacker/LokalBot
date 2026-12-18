@@ -445,7 +445,7 @@ enum CotypingAXHelper {
                                  capability: .unsupported("Search field."), field: nil)
         }
         guard !cacheState.fileDialogs.value(forKey: focusIdentityKey, read: {
-            isInFileDialog(element)
+            isInFileDialog(element, bundleID: bundleID)
         }) else {
             return CotypingFocus(appName: appName, bundleID: bundleID,
                                  capability: .unsupported("Open or save dialog."), field: nil)
@@ -509,9 +509,21 @@ enum CotypingAXHelper {
         }
 
         if selection.length > 0 {
+            let selectionSnapshot = captureSelectionSnapshot(
+                element: element,
+                value: value,
+                selection: selection,
+                appName: appName,
+                bundleID: bundleID,
+                processID: pid,
+                role: role,
+                focusIdentityKey: focusIdentityKey,
+                usesMarkerSelection: usesMarkerSelection,
+                skipsBreaks: content.skipsBreaks)
             return CotypingFocus(appName: appName, bundleID: bundleID,
                                  capability: .blocked("Text selected."), field: nil,
-                                 focusIdentityKey: focusIdentityKey)
+                                 focusIdentityKey: focusIdentityKey,
+                                 selection: selectionSnapshot)
         }
 
         let nsValue = value as NSString
@@ -527,9 +539,13 @@ enum CotypingAXHelper {
             fieldText: value,
             isRightToLeft: CotypingTextDirectionDetector.isRightToLeft(preceding),
             allowBoundsForRange: !usesMarkerSelection && !content.skipsBreaks)
-        let inputFrameRect = CotypingAXGeometryResolver.elementFrame(element).map {
+        let rawInputFrameRect = CotypingAXGeometryResolver.elementFrame(element).map {
             CotypingAXGeometryResolver.cocoaRect(fromAX: $0)
         }
+        let inputFrameRect = resolveVisibleEditorFrame(
+            for: element,
+            rawFrame: rawInputFrameRect,
+            focusIdentityKey: focusIdentityKey)
         let surfaceCapture = resolveSurfaceCapture(
             element: element,
             processID: pid,
@@ -552,8 +568,17 @@ enum CotypingAXHelper {
                         ?? markerFieldStyleUnlessMissed(for: element, processID: pid, caretLocation: caret)
             }
             : nil
+        let domClassList = stringArrayAttribute(element, "AXDOMClassList")
         let isIntegratedTerminal = CotypingSurfaceClassifier.isIntegratedTerminal(
-            domClassList: stringArrayAttribute(element, "AXDOMClassList"))
+            domClassList: domClassList)
+        let surfaceClass = CotypingSurfaceClassifier.classify(
+            bundleID: bundleID,
+            isIntegratedTerminal: isIntegratedTerminal)
+        let isCodeBuffer = CotypingCodeEditorDetector.isCodeBuffer(
+            surfaceClass: surfaceClass,
+            role: role,
+            domClassList: domClassList,
+            roleDescription: roleDescription)
 
         var field = CotypingField(
             appName: appName, bundleID: bundleID, processID: pid, role: role,
@@ -561,7 +586,8 @@ enum CotypingAXHelper {
             precedingText: preceding, trailingText: trailing,
             selectionLength: selection.length, caretRect: caretRect,
             inputFrameRect: inputFrameRect,
-            isSecure: false, isIntegratedTerminal: isIntegratedTerminal, caretIsExact: exact,
+            isSecure: false, isIntegratedTerminal: isIntegratedTerminal,
+            isCodeBuffer: isCodeBuffer, caretIsExact: exact,
             windowTitle: surfaceTitle, fieldPlaceholder: surfacePlaceholder, fieldStyle: resolvedStyle,
             precedingTextIsTruncated: context.precedingIsTruncated,
             learningScopeKey: includeLearningScope
@@ -626,6 +652,51 @@ enum CotypingAXHelper {
         cacheState.withLock { cacheState.latchedSecureFieldKeys[latchKey] != nil }
     }
 
+    private static func captureSelectionSnapshot(
+        element: AXUIElement,
+        value: String,
+        selection: NSRange,
+        appName: String,
+        bundleID: String?,
+        processID: pid_t,
+        role: String,
+        focusIdentityKey: String,
+        usesMarkerSelection: Bool,
+        skipsBreaks: Bool
+    ) -> CotypingSelectionSnapshot? {
+        guard selection.length > 0, selection.length <= CotypingSynonyms.maximumLength * 2 else { return nil }
+        let nsValue = value as NSString
+        guard selection.location >= 0, NSMaxRange(selection) <= nsValue.length else { return nil }
+        let selected = nsValue.substring(with: selection)
+        guard let eligible = CotypingSynonyms.eligibleSelection(selected) else { return nil }
+        let beforeStart = max(0, selection.location - 200)
+        let afterEnd = min(nsValue.length, NSMaxRange(selection) + 200)
+        let preceding = nsValue.substring(with: NSRange(location: beforeStart, length: selection.location - beforeStart))
+        let trailing = nsValue.substring(with: NSRange(location: NSMaxRange(selection), length: afterEnd - NSMaxRange(selection)))
+        let (caretRect, exact) = CotypingAXGeometryResolver.caretRect(
+            element,
+            caretLocation: selection.location,
+            fieldText: value,
+            isRightToLeft: CotypingTextDirectionDetector.isRightToLeft(preceding),
+            allowBoundsForRange: !usesMarkerSelection && !skipsBreaks)
+        let inputFrameRect = CotypingAXGeometryResolver.elementFrame(element).map {
+            CotypingAXGeometryResolver.cocoaRect(fromAX: $0)
+        }
+        return CotypingSelectionSnapshot(
+            appName: appName,
+            bundleID: bundleID,
+            processID: processID,
+            role: role,
+            focusIdentityKey: focusIdentityKey,
+            selectedText: eligible,
+            precedingText: preceding,
+            trailingText: trailing,
+            selectionRect: caretRect,
+            inputFrameRect: inputFrameRect,
+            fieldStyle: nil,
+            caretIsExact: exact)
+    }
+
     private static func focusIdentityKey(
         for element: AXUIElement,
         processID: pid_t,
@@ -646,15 +717,16 @@ enum CotypingAXHelper {
     private static func primeWebAccessibilityIfNeeded(application: NSRunningApplication) {
         let pid = application.processIdentifier
         let bundleID = application.bundleIdentifier
+        let isElectron = isElectronEditor(bundleID: bundleID) || hasElectronFramework(application: application)
         let decision = cacheState.withLock {
             let isActivationEdge = pid != cacheState.lastFrontmostPrimePID
             cacheState.lastFrontmostPrimePID = pid
             guard pid > 0,
-                  needsWebAccessibilityPriming(bundleID: bundleID),
+                  isElectron || isChromiumBrowser(bundleID: bundleID),
                   !cacheState.unsupportedWebAccessibilityPIDs.contains(pid) else {
                 return (isActivationEdge, false)
             }
-            let reassertForElectronEditor = isActivationEdge && isElectronEditor(bundleID: bundleID)
+            let reassertForElectronEditor = isActivationEdge && isElectron
             let shouldPrime = !cacheState.primedWebAccessibilityPIDs.contains(pid) || reassertForElectronEditor
             return (isActivationEdge, shouldPrime)
         }
@@ -737,7 +809,7 @@ enum CotypingAXHelper {
 
     nonisolated static func isElectronEditor(bundleID: String?) -> Bool {
         guard let lowered = bundleID?.lowercased() else { return false }
-        return [
+        let exact: Set<String> = [
             "com.anthropic.claudefordesktop",
             "com.clickup.desktop-app",
             "com.microsoft.vscode",
@@ -745,7 +817,56 @@ enum CotypingAXHelper {
             "com.vscodium",
             "md.obsidian",
             "org.whispersystems.signal-desktop",
-        ].contains(lowered)
+            "com.tinyspeck.slackmacgap",
+            "notion.id",
+            "com.linear",
+            "com.todesktop.230313mzl4w4u92",
+            "com.exafunction.windsurf",
+            "net.whatsapp.whatsapp",
+        ]
+        if exact.contains(lowered) { return true }
+        return hasMatchingPrefix(lowered, in: [
+            "com.hnc.discord",
+            "im.beeper",
+            "com.granola.",
+            "com.microsoft.teams",
+            "com.bytemail.",
+            "com.orca.",
+            "com.yab.",
+            "com.goldfish.",
+        ])
+    }
+
+    private nonisolated static func hasElectronFramework(application: NSRunningApplication) -> Bool {
+        guard let bundleURL = application.bundleURL else { return false }
+        let framework = bundleURL
+            .appendingPathComponent("Contents/Frameworks/Electron Framework.framework", isDirectory: true)
+        return FileManager.default.fileExists(atPath: framework.path)
+    }
+
+    private static func resolveVisibleEditorFrame(
+        for element: AXUIElement,
+        rawFrame: CGRect?,
+        focusIdentityKey: String
+    ) -> CGRect? {
+        if let rawFrame, rawFrame.width > 16, rawFrame.height > 16 {
+            return rawFrame
+        }
+        guard isInWebArea(element, focusIdentityKey: focusIdentityKey) else { return rawFrame }
+        let containerRoles: Set<String> = ["AXGroup", "AXScrollArea", "AXTextArea", "AXWebArea"]
+        var current = element
+        for _ in 0..<8 {
+            guard let parent = parentElement(of: current) else { break }
+            if let parentRole = stringAttribute(parent, kAXRoleAttribute as String),
+               containerRoles.contains(parentRole),
+               let parentAXRect = CotypingAXGeometryResolver.elementFrame(parent),
+               parentAXRect.width > 64,
+               parentAXRect.height > 16 {
+                return CotypingAXGeometryResolver.cocoaRect(fromAX: parentAXRect)
+            }
+            current = parent
+        }
+        return rawFrame
     }
 
     private nonisolated static func hasMatchingPrefix(_ bundleID: String?, in prefixes: [String]) -> Bool {
@@ -1023,17 +1144,20 @@ enum CotypingAXHelper {
         return false
     }
 
-    private static func isInFileDialog(_ element: AXUIElement) -> Bool {
+    private static func isInFileDialog(_ element: AXUIElement, bundleID: String?) -> Bool {
+        if CotypingFileDialogDetector.isFileDialog(windowIdentifiers: [], bundleID: bundleID) {
+            return true
+        }
         guard let raw = copyAttribute(element, kAXWindowAttribute as String),
               CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
         let window = raw as! AXUIElement
         var identifiers = [stringAttribute(window, kAXIdentifierAttribute as String)]
-        if !CotypingFileDialogDetector.isFileDialog(windowIdentifiers: identifiers),
+        if !CotypingFileDialogDetector.isFileDialog(windowIdentifiers: identifiers, bundleID: bundleID),
            stringAttribute(window, kAXRoleAttribute as String) == kAXSheetRole as String,
            let parent = parentElement(of: window) {
             identifiers.append(stringAttribute(parent, kAXIdentifierAttribute as String))
         }
-        return CotypingFileDialogDetector.isFileDialog(windowIdentifiers: identifiers)
+        return CotypingFileDialogDetector.isFileDialog(windowIdentifiers: identifiers, bundleID: bundleID)
     }
 
     private static func learningScopeKey(near element: AXUIElement, bundleID: String?) -> String? {

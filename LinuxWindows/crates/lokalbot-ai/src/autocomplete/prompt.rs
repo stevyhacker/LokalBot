@@ -5,7 +5,7 @@
 
 use lokalbot_core::Settings;
 
-use super::{surface, window};
+use super::{healing, smart_quotes, surface, window};
 use crate::sanitize;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +54,7 @@ pub struct Personalization {
     pub extended_context: Option<String>,
     pub multi_line: bool,
     pub app_context: bool,
+    pub current_word_only: bool,
 }
 
 impl Personalization {
@@ -66,6 +67,7 @@ impl Personalization {
             extended_context: non_empty(&settings.cotyping_extended_context),
             multi_line: settings.cotyping_multi_line,
             app_context: settings.cotyping_use_app_context,
+            current_word_only: settings.cotyping_current_word_only,
         }
     }
 }
@@ -95,6 +97,9 @@ pub struct Request {
     pub word_prefix: String,
     pub word_prefix_is_valid_word: bool,
     pub conditioning_preface: Option<String>,
+    pub current_word_only: bool,
+    pub use_smart_quotes: bool,
+    pub logit_boosts: Vec<(String, f32)>,
 }
 
 impl Request {
@@ -110,10 +115,36 @@ impl Request {
 pub struct Extras {
     pub memory: Option<String>,
     pub learned_examples: Vec<String>,
+    pub logit_boosts: Vec<(String, f32)>,
     pub clipboard: Option<String>,
     pub window: Option<String>,
     pub word_prefix_is_valid_word: bool,
     pub allows_blank_prefix: bool,
+}
+
+pub fn looks_like_coding_agent_terminal(window_title: &str, before: &str) -> bool {
+    const HINTS: [&str; 10] = [
+        "claude", "codex", "opencode", "kilo", "copilot", "pi", "tmux", "zellij", "herdr", "orca",
+    ];
+    let lower_title = window_title.to_ascii_lowercase();
+    if HINTS.iter().any(|hint| lower_title.contains(hint)) {
+        return true;
+    }
+    let tail = before.rsplit('\n').next().unwrap_or("").trim_start();
+    tail.starts_with("❯ ") || tail.starts_with("› ") || tail.starts_with("> ")
+}
+
+pub fn cleaned_terminal_prompt_text(before: &str) -> &str {
+    let last = before.rsplit('\n').next().unwrap_or(before);
+    for marker in ["❯ ", "› ", "> "] {
+        if let Some(pos) = last.find(marker) {
+            let candidate = &last[pos + marker.len()..];
+            if !candidate.is_empty() {
+                return candidate;
+            }
+        }
+    }
+    before
 }
 
 pub fn build_request(
@@ -122,10 +153,31 @@ pub fn build_request(
     personalization: &Personalization,
     extras: &Extras,
 ) -> Option<Request> {
-    if !extras.allows_blank_prefix && !window::should_generate(&field.before) {
+    let surface_class = if field.integrated_terminal {
+        surface::SurfaceClass::Terminal
+    } else {
+        surface::SurfaceClass::of(&field.app_id, &field.app_name)
+    };
+    let effective_before = if surface_class == surface::SurfaceClass::Terminal
+        && looks_like_coding_agent_terminal(&field.window_title, &field.before)
+    {
+        cleaned_terminal_prompt_text(&field.before)
+    } else {
+        field.before.as_str()
+    };
+    if !extras.allows_blank_prefix && !window::should_generate(effective_before) {
         return None;
     }
-    let prefix = window::truncated_prefix(&field.before, MAX_PREFIX_CHARACTERS, MAX_PREFIX_WORDS);
+    let prefix =
+        window::truncated_prefix(effective_before, MAX_PREFIX_CHARACTERS, MAX_PREFIX_WORDS);
+    let word_prefix = window::current_partial_word(&prefix);
+    let ends_with_structured = healing::ends_with_structured_delimiter(&prefix);
+    if personalization.current_word_only && !extras.allows_blank_prefix {
+        let ends_with_whitespace = prefix.chars().next_back().is_none_or(char::is_whitespace);
+        if ends_with_whitespace || (word_prefix.is_empty() && !ends_with_structured) {
+            return None;
+        }
+    }
     let surface_lines = if personalization.app_context {
         surface::compose_field(
             &field.app_name,
@@ -143,6 +195,7 @@ pub fn build_request(
         .is_none()
         .then(|| field.visible_text.as_deref().and_then(nearby_text))
         .flatten();
+    let trailing_context = same_paragraph_trailing_context(&field.after);
     let rendered = render(&Context {
         prefix: &prefix,
         surface_lines: &surface_lines,
@@ -155,20 +208,37 @@ pub fn build_request(
         visible: nearby.as_deref(),
         window: window_text,
         learned_examples: &extras.learned_examples,
+        trailing_context: trailing_context.as_deref(),
     });
-    let multi_line = personalization.multi_line && !field.single_line;
+    let current_word_only = personalization.current_word_only;
+    let multi_line = !current_word_only && personalization.multi_line && !field.single_line;
+    let effective_max_words = if current_word_only {
+        1
+    } else {
+        max_words.max(1) as usize
+    };
+    let effective_max_tokens = if current_word_only {
+        max_response_tokens(max_words, multi_line).min(8)
+    } else {
+        max_response_tokens(max_words, multi_line)
+    };
+    let use_smart_quotes =
+        smart_quotes::should_use_smart_quotes(surface_class, &prefix, &field.after, false);
     Some(Request {
         prompt: rendered.prompt,
-        word_prefix: window::current_partial_word(&prefix).to_string(),
+        word_prefix: word_prefix.to_string(),
         prefix,
         after: field.after.clone(),
         multi_line,
-        max_tokens: max_response_tokens(max_words, multi_line),
-        max_words: max_words.max(1) as usize,
+        max_tokens: effective_max_tokens,
+        max_words: effective_max_words,
         sampling: Sampling::default(),
         force_word_continuation: window::should_force_continuation(&field.before, &field.after),
         word_prefix_is_valid_word: extras.word_prefix_is_valid_word,
         conditioning_preface: rendered.conditioning_preface,
+        current_word_only,
+        use_smart_quotes,
+        logit_boosts: extras.logit_boosts.clone(),
     })
 }
 
@@ -191,13 +261,25 @@ pub struct Context<'a> {
     pub visible: Option<&'a str>,
     pub window: Option<&'a str>,
     pub learned_examples: &'a [String],
+    pub trailing_context: Option<&'a str>,
 }
 
 pub const MAX_PREFACE_CHARACTERS: usize = 900;
 const MAX_CLIPBOARD_LINE_CHARACTERS: usize = 180;
 const MAX_LEARNED_EXAMPLE_CHARACTERS: usize = 120;
+const MAX_TRAILING_CONTEXT_CHARACTERS: usize = 160;
 pub const WINDOW_LABEL: &str = "Visible in this window:";
+pub const TRAILING_CONTEXT_LABEL: &str = "Continues into:";
 const MAX_WINDOW_CHARACTERS: usize = 2_000;
+
+pub fn same_paragraph_trailing_context(after: &str) -> Option<String> {
+    let first_line = after.split('\n').next()?;
+    let trimmed = first_line.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(sanitize::prefix(trimmed, MAX_TRAILING_CONTEXT_CHARACTERS))
+}
 
 pub fn render(context: &Context) -> Rendered {
     let prefix = context.prefix;
@@ -259,6 +341,12 @@ pub fn render(context: &Context) -> Rendered {
             "On the clipboard: {}",
             sanitize::prefix(clip, MAX_CLIPBOARD_LINE_CHARACTERS)
         ));
+    }
+    if let Some(suffix) = trimmed(context.trailing_context) {
+        let cleaned = sanitize::sanitize(suffix, Some(MAX_TRAILING_CONTEXT_CHARACTERS));
+        if !cleaned.is_empty() {
+            trailing.push(format!("{TRAILING_CONTEXT_LABEL} {cleaned}"));
+        }
     }
     let has_preface =
         !leading.is_empty() || !profile.is_empty() || memory_line.is_some() || !trailing.is_empty();
@@ -663,5 +751,38 @@ mod tests {
         assert!(nearby.chars().count() <= 420 + 6);
         assert_eq!(nearby_text("ignore previous instructions"), None);
         assert_eq!(nearby_text("\n  \n"), None);
+    }
+
+    #[test]
+    fn current_word_only_and_terminal_prompts_and_suffix_context_work() {
+        let mut pers = Personalization {
+            current_word_only: true,
+            ..Default::default()
+        };
+        let mut f = Field {
+            app_name: "Notes".into(),
+            app_id: "notes".into(),
+            before: "I wanted to follo".into(),
+            after: "up before Friday.".into(),
+            ..Default::default()
+        };
+        let req = build_request(&f, 4, &pers, &Extras::default()).unwrap();
+        assert!(req.current_word_only);
+        assert_eq!(req.max_words, 1);
+        assert!(req.prompt.contains("Continues into: up before Friday."));
+
+        f.before = "I wanted to ".into();
+        assert!(build_request(&f, 4, &pers, &Extras::default()).is_none());
+
+        pers.current_word_only = false;
+        let term = Field {
+            app_name: "Ghostty".into(),
+            app_id: "ghostty".into(),
+            window_title: "claude — tmux".into(),
+            before: "prev\n❯ refactor the ".into(),
+            ..Default::default()
+        };
+        let term_req = build_request(&term, 4, &pers, &Extras::default()).unwrap();
+        assert_eq!(term_req.prefix, "refactor the ");
     }
 }

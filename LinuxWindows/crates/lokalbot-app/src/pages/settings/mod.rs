@@ -225,6 +225,7 @@ pub struct SettingsPage {
     quick_recall_shortcut: Entity<ShortcutField>,
     dictation_shortcut: Entity<ShortcutField>,
     selection_actions_shortcut: Entity<ShortcutField>,
+    cotyping_force_activate_shortcut: Entity<ShortcutField>,
     digest_prompt: Entity<TextareaState>,
     cotyping_name: Entity<InputState>,
     cotyping_style: Entity<InputState>,
@@ -237,6 +238,7 @@ pub struct SettingsPage {
     cotyping_excluded_apps: Entity<RuleList>,
     cotyping_excluded_sites: Entity<RuleList>,
     debounce_slider: Entity<SliderState>,
+    synonyms_delay_slider: Entity<SliderState>,
     interval_slider: Entity<SliderState>,
     writing: writing::WritingState,
     overnight: overnight_review::OvernightState,
@@ -354,6 +356,23 @@ impl SettingsPage {
                 cx,
             )
         });
+        let cotyping_force_activate_shortcut = cx.new(|cx| {
+            ShortcutField::new(
+                settings.cotyping_force_activate_shortcut.clone(),
+                "Ctrl+Shift+Tab",
+                |candidate, cx| {
+                    let settings = &AppData::global(cx).read(cx).settings;
+                    let parse = |text: &str| Shortcut::parse(text).ok();
+                    let problem = parse(candidate)?.selection_actions_problem(
+                        parse(&settings.dictation_shortcut).as_ref(),
+                        parse(&settings.quick_recall_shortcut).as_ref(),
+                    )?;
+                    Some(lokalbot_i18n::tr(&problem.message()).to_string())
+                },
+                window,
+                cx,
+            )
+        });
         let digest_prompt = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(3)
@@ -433,6 +452,8 @@ impl SettingsPage {
                 .step(20.)
                 .default_value(settings.cotyping_debounce_ms as f32)
         });
+        let synonyms_delay_slider =
+            cx.new(|_| synonyms_delay_slider_state(settings.cotyping_selection_synonyms_delay_ms));
         let interval_slider = cx.new(|_| {
             SliderState::new()
                 .min(1.)
@@ -496,6 +517,25 @@ impl SettingsPage {
                     ShortcutEvent::Changed(value) => {
                         let value = value.clone();
                         this.update_settings(move |s| s.selection_actions_shortcut = value, cx);
+                    }
+                    ShortcutEvent::Recording(recording) => {
+                        let recording = *recording;
+                        this.data
+                            .update(cx, |data, cx| data.set_shortcut_recording(recording, cx));
+                        crate::desktop::sync_shortcuts_later(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &cotyping_force_activate_shortcut,
+                window,
+                |this, _, event: &ShortcutEvent, _, cx| match event {
+                    ShortcutEvent::Changed(value) => {
+                        let value = value.clone();
+                        this.update_settings(
+                            move |s| s.cotyping_force_activate_shortcut = value,
+                            cx,
+                        );
                     }
                     ShortcutEvent::Recording(recording) => {
                         let recording = *recording;
@@ -598,6 +638,15 @@ impl SettingsPage {
                 this.update_settings(move |s| s.cotyping_debounce_ms = ms, cx);
             },
         ));
+        subscriptions.push(cx.subscribe_in(
+            &synonyms_delay_slider,
+            window,
+            |this, _, event: &SliderEvent, _, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                let ms = (value.start().round() as u32).clamp(200, 2000);
+                this.update_settings(move |s| s.cotyping_selection_synonyms_delay_ms = ms, cx);
+            },
+        ));
         subscriptions.push(cx.observe(&practice, |this, _, cx| this.practice_sync(cx)));
         if let Some(autocomplete) = crate::autocomplete::global(cx) {
             subscriptions.push(cx.observe(&autocomplete, |_, _, cx| cx.notify()));
@@ -652,6 +701,7 @@ impl SettingsPage {
             quick_recall_shortcut,
             dictation_shortcut,
             selection_actions_shortcut,
+            cotyping_force_activate_shortcut,
             digest_prompt,
             cotyping_name,
             cotyping_style,
@@ -664,6 +714,7 @@ impl SettingsPage {
             cotyping_excluded_apps,
             cotyping_excluded_sites,
             debounce_slider,
+            synonyms_delay_slider,
             interval_slider,
             overnight: Default::default(),
             personal: Default::default(),
@@ -765,6 +816,12 @@ impl SettingsPage {
                 field.set_value(&settings.selection_actions_shortcut, cx)
             });
         }
+        if old.cotyping_force_activate_shortcut != settings.cotyping_force_activate_shortcut {
+            self.cotyping_force_activate_shortcut
+                .update(cx, |field, cx| {
+                    field.set_value(&settings.cotyping_force_activate_shortcut, cx)
+                });
+        }
         sync_text(
             &self.digest_prompt,
             &settings.day_digest_custom_prompt,
@@ -809,6 +866,14 @@ impl SettingsPage {
         sync_slider(
             &self.debounce_slider,
             settings.cotyping_debounce_ms as f32,
+            window,
+            cx,
+        );
+        sync_slider(
+            &self.synonyms_delay_slider,
+            settings
+                .cotyping_selection_synonyms_delay_ms
+                .clamp(200, 2000) as f32,
             window,
             cx,
         );
@@ -1803,5 +1868,28 @@ impl Render for SettingsPage {
                     .child(self.render_top_bar(title, cx))
                     .child(div().flex_1().min_h_0().child(body)),
             )
+    }
+}
+
+fn synonyms_delay_slider_state(delay_ms: u32) -> SliderState {
+    SliderState::new()
+        .max(2000.)
+        .min(200.)
+        .step(50.)
+        .default_value(delay_ms.clamp(200, 2000) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synonyms_delay_slider_sets_bounds_without_panicking() {
+        let low = synonyms_delay_slider_state(0);
+        let mid = synonyms_delay_slider_state(650);
+        let high = synonyms_delay_slider_state(5000);
+        assert_eq!(low.value().start(), 200.);
+        assert_eq!(mid.value().start(), 650.);
+        assert_eq!(high.value().start(), 2000.);
     }
 }

@@ -10,7 +10,27 @@ pub fn should_generate(before: &str) -> bool {
 }
 
 pub fn is_numbers_only(text: &str) -> bool {
-    text.chars().any(char::is_numeric) && !text.chars().any(char::is_alphabetic)
+    if !(text.chars().any(char::is_numeric) && !text.chars().any(char::is_alphabetic)) {
+        return false;
+    }
+    !is_section_number_heading(text)
+}
+
+pub fn is_section_number_heading(text: &str) -> bool {
+    if !matches!(text.chars().next_back(), Some(' ' | '\t')) {
+        return false;
+    }
+    let trimmed = text.trim();
+    if trimmed.is_empty() || !trimmed.contains('.') {
+        return false;
+    }
+    let core = trimmed.strip_suffix('.').unwrap_or(trimmed);
+    let parts: Vec<&str> = core.split('.').collect();
+    !parts.is_empty()
+        && parts.len() <= 4
+        && parts.iter().all(|part| {
+            !part.is_empty() && part.chars().count() <= 3 && part.chars().all(char::is_numeric)
+        })
 }
 
 pub fn truncated_prefix(before: &str, max_characters: usize, max_words: usize) -> String {

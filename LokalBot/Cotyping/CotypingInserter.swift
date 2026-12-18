@@ -83,21 +83,17 @@ final class CotypingInserter {
     func insert(_ text: String) -> Bool {
         let scrubbed = text.replacingOccurrences(of: "\r", with: "")
         guard !scrubbed.isEmpty else { return false }
-        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
-            return false
+        let chunks = Self.typingChunks(scrubbed)
+        guard !chunks.isEmpty else { return false }
+        var events: [CGEvent] = []
+        for chunk in chunks {
+            guard let pair = Self.unicodeEventPair(for: chunk) else { return false }
+            events.append(pair.down)
+            events.append(pair.up)
         }
-        let utf16 = Array(scrubbed.utf16)
-        utf16.withUnsafeBufferPointer { buffer in
-            guard let base = buffer.baseAddress else { return }
-            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-            up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-        }
-        suppressionController.registerSyntheticInsertion(expectedKeyDownCount: 1)
-        suppressionController.markSynthetic(down)
-        suppressionController.markSynthetic(up)
-        down.post(tap: .cghidEventTap)
-        up.post(tap: .cghidEventTap)
+        suppressionController.registerSyntheticInsertion(expectedKeyDownCount: chunks.count)
+        for event in events { suppressionController.markSynthetic(event) }
+        for event in events { event.post(tap: .cghidEventTap) }
         return true
     }
 
@@ -115,20 +111,14 @@ final class CotypingInserter {
             events.append(down)
             events.append(up)
         }
-        if !scrubbed.isEmpty {
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return false }
-            let utf16 = Array(scrubbed.utf16)
-            utf16.withUnsafeBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
-                down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-                up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-            }
-            events.append(down)
-            events.append(up)
+        let chunks = scrubbed.isEmpty ? [] : Self.typingChunks(scrubbed)
+        for chunk in chunks {
+            guard let pair = Self.unicodeEventPair(for: chunk) else { return false }
+            events.append(pair.down)
+            events.append(pair.up)
         }
         suppressionController.registerSyntheticInsertion(
-            expectedKeyDownCount: max(0, count) + (scrubbed.isEmpty ? 0 : 1))
+            expectedKeyDownCount: max(0, count) + chunks.count)
         for event in events { suppressionController.markSynthetic(event) }
         for event in events { event.post(tap: .cghidEventTap) }
         return true
@@ -148,23 +138,31 @@ final class CotypingInserter {
             events.append(down)
             events.append(up)
         }
-        if !scrubbed.isEmpty {
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return false }
-            let utf16 = Array(scrubbed.utf16)
-            utf16.withUnsafeBufferPointer { buffer in
-                guard let base = buffer.baseAddress else { return }
-                down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-                up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
-            }
-            events.append(down)
-            events.append(up)
+        let chunks = scrubbed.isEmpty ? [] : Self.typingChunks(scrubbed)
+        for chunk in chunks {
+            guard let pair = Self.unicodeEventPair(for: chunk) else { return false }
+            events.append(pair.down)
+            events.append(pair.up)
         }
         suppressionController.registerSyntheticInsertion(
-            expectedKeyDownCount: max(0, count) + (scrubbed.isEmpty ? 0 : 1))
+            expectedKeyDownCount: max(0, count) + chunks.count)
         for event in events { suppressionController.markSynthetic(event) }
         for event in events { event.post(tap: .cghidEventTap) }
         return true
+    }
+
+    private static func unicodeEventPair(for text: String) -> (down: CGEvent, up: CGEvent)? {
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else {
+            return nil
+        }
+        let utf16 = Array(text.utf16)
+        utf16.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            down.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+            up.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: base)
+        }
+        return (down, up)
     }
 
     @discardableResult
@@ -196,6 +194,16 @@ final class CotypingInserter {
         var currentLength = 0
         for character in text {
             let length = character.utf16.count
+            let isComplexEmoji = character.unicodeScalars.contains { $0.value > 0xFFFF || $0.value == 0x200D }
+            if isComplexEmoji {
+                if !current.isEmpty {
+                    chunks.append(current)
+                    current = ""
+                    currentLength = 0
+                }
+                chunks.append(String(character))
+                continue
+            }
             if currentLength > 0, currentLength + length > maximumUTF16 {
                 chunks.append(current)
                 current = ""

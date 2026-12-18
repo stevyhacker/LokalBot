@@ -28,6 +28,8 @@ extension CotypingCoordinator {
             excludedApps: settings.cotypingExcludedAppList,
             excludedDomains: settings.cotypingExcludedDomainList,
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
+            appOverrides: settings.cotypingAppOverrides,
+            forceActivated: isForceActivated(for: focus),
             selfBundleID: selfBundleID,
             focus: focus) == nil else {
             return
@@ -98,6 +100,33 @@ extension CotypingCoordinator {
         generation &+= 1
     }
 
+    func isForceActivated(for focus: CotypingFocus) -> Bool {
+        guard let pinned = forceActivatedFocusIdentity else { return false }
+        return focus.focusIdentityKey == pinned || focus.field?.focusIdentityKey == pinned
+    }
+
+    func forceActivate() {
+        let settings = settingsProvider()
+        guard settings.cotypingEnabled, isRunning else { return }
+        escapePause = nil
+        focusTracker.wakeFromActivity()
+        cancelPendingGenerationWork()
+        cancelSelectionSynonyms()
+        clearSuggestion()
+        let work = generation
+        generationTask = Task { [weak self] in
+            guard let self, !Task.isCancelled, work == self.generation else { return }
+            let live = await self.refreshFocusForPrediction(settings: settings)
+            guard !Task.isCancelled, work == self.generation, self.isRunning else { return }
+            self.forceActivatedFocusIdentity = live.focusIdentityKey ?? live.field?.focusIdentityKey
+            if let selection = live.selection, CotypingSynonyms.eligibleSelection(selection.selectedText) != nil {
+                self.requestSynonymsNow(for: selection)
+                return
+            }
+            await self.generate(work: work, forceActivated: true)
+        }
+    }
+
     private func replaceGenerationWork(for work: UInt64) {
         guard work == generation, isRunning else { return }
         generationTask?.cancel()
@@ -108,11 +137,12 @@ extension CotypingCoordinator {
                     self.generationTask = nil
                 }
             }
-            await self.generate(work: work)
+            let forceActive = self.isForceActivated(for: self.focusTracker.focus)
+            await self.generate(work: work, forceActivated: forceActive)
         }
     }
 
-    private func generate(work: UInt64) async {
+    private func generate(work: UInt64, forceActivated: Bool = false) async {
         guard work == generation, isRunning else { return }
         let settings = settingsProvider()
         if isMeetingRecordingActive() {
@@ -120,7 +150,7 @@ extension CotypingCoordinator {
             state = .disabled(CotypingMeetingPause.reason)
             return
         }
-        if isPausedForLowPowerMode {
+        if isPausedForLowPowerMode, !forceActivated {
             clearSuggestion()
             state = .disabled(CotypingLowPowerPause.reason)
             return
@@ -133,20 +163,41 @@ extension CotypingCoordinator {
             excludedApps: settings.cotypingExcludedAppList,
             excludedDomains: settings.cotypingExcludedDomainList,
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
+            appOverrides: settings.cotypingAppOverrides,
+            forceActivated: forceActivated,
             selfBundleID: selfBundleID, focus: focus) {
             state = .disabled(reason)
             return
         }
         guard let field = focus.field else { state = .idle; return }
-        guard !isPausedByEscape(in: field) else { state = .idle; return }
+        guard forceActivated || !isPausedByEscape(in: field) else { state = .idle; return }
         prepareVisualCaret(for: field, host: focus.host, settings: settings)
 
-        if settings.cotypingEmoji, let emoji = CotypingEmoji.match(trailing: field.precedingText) {
-            present(
-                CotypingSession(field: field, fullText: emoji.glyph, kind: .emoji(shortcode: emoji.shortcode)),
-                overlayText: "\(emoji.glyph) :\(emoji.shortcode):",
-                acceptanceText: emoji.glyph)
-            return
+        if settings.cotypingEmoji {
+            let emojiMatches = CotypingEmoji.matches(trailing: field.precedingText, limit: 5)
+            if let primary = emojiMatches.first {
+                if emojiMatches.count > 1 {
+                    let pickerItems = emojiMatches.map { match in
+                        CotypingPickerItem(
+                            label: match.glyph,
+                            insertion: match.glyph,
+                            detail: ":\(match.shortcode):",
+                            highlightRange: match.matchRange)
+                    }
+                    var session = CotypingSession(
+                        field: field,
+                        fullText: primary.glyph,
+                        kind: .emoji(shortcode: primary.shortcode))
+                    session.pickerItems = pickerItems
+                    presentPicker(session, items: pickerItems)
+                } else {
+                    present(
+                        CotypingSession(field: field, fullText: primary.glyph, kind: .emoji(shortcode: primary.shortcode)),
+                        overlayText: "\(primary.glyph) :\(primary.shortcode):",
+                        acceptanceText: primary.glyph)
+                }
+                return
+            }
         }
 
         if settings.cotypingMacros, let macro = CotypingMacro.match(trailing: field.precedingText) {
@@ -262,6 +313,7 @@ extension CotypingCoordinator {
         var cfg = config
         cfg.maxResponseTokens = settings.cotypingMaxResponseTokens
         cfg.maxResponseWords = settings.cotypingMaxWords
+        cfg.currentWordOnly = settings.cotypingCurrentWordOnly
         let clipboardSnippet = pinnedClipboardContext(
             for: field,
             config: cfg,
@@ -273,6 +325,13 @@ extension CotypingCoordinator {
                 for: rankingField,
                 limit: settings.cotypingLearningExamplesInPrompt)
             : []
+        let logitBoosts = settings.cotypingUseLocalLearning
+            ? learningStore.logitBoosts(for: field.precedingText, memoryText: memoryContext)
+            : (memoryContext != nil
+               ? CotypingPersonalizationBooster().logitBoosts(
+                   for: field.precedingText,
+                   memoryVocabulary: CotypingPersonalizationBooster.memoryVocabulary(from: memoryContext))
+               : [])
         return CotypingRequestBuilder.build(
             field: field, config: cfg,
             personalization: settings.cotypingPersonalization, generation: generation,
@@ -281,6 +340,7 @@ extension CotypingCoordinator {
             visibleContext: field.visibleContext?.nearbyText,
             windowContext: field.visibleContext?.windowText,
             learnedExamples: learnedExamples,
+            logitBoosts: logitBoosts,
             wordPrefixIsValidWord: wordPrefixIsValidWord(for: field.precedingText),
             allowsBlankPrefix: allowsBlankPrefix)
     }
@@ -347,6 +407,8 @@ extension CotypingCoordinator {
             excludedApps: settings.cotypingExcludedAppList,
             excludedDomains: settings.cotypingExcludedDomainList,
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
+            appOverrides: settings.cotypingAppOverrides,
+            forceActivated: isForceActivated(for: focus),
             selfBundleID: selfBundleID,
             focus: focus) {
             state = .disabled(reason)
@@ -400,8 +462,9 @@ extension CotypingCoordinator {
             return false
         }
         var fresh = CotypingSession(field: field, fullText: text, kind: .continuation)
-        fresh.isOpenEnded = CotypingSuggestionExtension.isOpenEnded(
-            text, wordLimit: settingsProvider().cotypingMaxWords)
+        fresh.isOpenEnded = !settingsProvider().cotypingCurrentWordOnly
+            && CotypingSuggestionExtension.isOpenEnded(
+                text, wordLimit: settingsProvider().cotypingMaxWords)
         suggestionAnchorCache.record(
             identityKey: CotypingFieldIdentity.suggestionAnchor(for: field),
             requestFingerprint: activeSuggestionRequestFingerprint ?? "",
@@ -583,6 +646,7 @@ extension CotypingCoordinator {
         var cfg = config
         cfg.maxResponseTokens = settings.cotypingMaxResponseTokens
         cfg.maxResponseWords = settings.cotypingMaxWords
+        cfg.currentWordOnly = settings.cotypingCurrentWordOnly
         var field = CotypingField(
             appName: "LokalBot", bundleID: selfBundleID, processID: 0, role: "AXTextArea",
             precedingText: precedingText, trailingText: trailingText, selectionLength: 0,

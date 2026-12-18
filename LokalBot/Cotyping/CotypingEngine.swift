@@ -24,14 +24,33 @@ enum CotypingRequestBuilder {
         visibleContext: String? = nil,
         windowContext: String? = nil,
         learnedExamples: [String] = [],
+        logitBoosts: [CotypingLogitBoost] = [],
         wordPrefixIsValidWord: Bool = true,
         allowsBlankPrefix: Bool = false
     ) -> CotypingRequest? {
-        guard allowsBlankPrefix || CotypingPrefixWindow.shouldGenerate(for: field.precedingText) else { return nil }
+        let surfaceClass = CotypingSurfaceClassifier.classify(
+            bundleID: field.bundleID,
+            isIntegratedTerminal: field.isIntegratedTerminal)
+        let effectivePrecedingText: String
+        if surfaceClass == .terminal,
+           CotypingTerminalPromptDetector.looksLikeCodingAgentTerminal(
+               windowTitle: field.windowTitle,
+               precedingText: field.precedingText) {
+            effectivePrecedingText = CotypingTerminalPromptDetector.cleanedPromptText(from: field.precedingText)
+        } else {
+            effectivePrecedingText = field.precedingText
+        }
+        guard allowsBlankPrefix || CotypingPrefixWindow.shouldGenerate(for: effectivePrecedingText) else { return nil }
         let prefix = CotypingPrefixWindow.truncatedPrefix(
-            from: field.precedingText,
+            from: effectivePrecedingText,
             maxCharacters: config.maxPrefixCharacters,
             maxWords: config.maxPrefixWords)
+        let wordPrefix = CotypingMidWord.currentPartialWord(in: prefix)
+        let endsWithStructured = CotypingTokenHealing.endsWithStructuredDelimiter(prefix)
+        if config.currentWordOnly, !allowsBlankPrefix {
+            let endsWithWhitespace = prefix.last.map(\.isWhitespace) ?? true
+            guard !endsWithWhitespace, !wordPrefix.isEmpty || endsWithStructured else { return nil }
+        }
         let surfaceLines: [String]
         if personalization.appContextEnabled,
            let surface = CotypingSurfaceComposer.compose(
@@ -43,6 +62,7 @@ enum CotypingRequestBuilder {
         } else {
             surfaceLines = []
         }
+        let trailingContext = CotypingPromptRenderer.sameParagraphTrailingContext(from: field.trailingText)
         let renderedPrompt = CotypingPromptRenderer.render(
             prefixText: prefix,
             surfaceLines: surfaceLines,
@@ -54,20 +74,27 @@ enum CotypingRequestBuilder {
             memoryContext: memoryContext,
             visibleContext: visibleContext,
             windowContext: windowContext,
-            learnedExamples: learnedExamples)
+            learnedExamples: learnedExamples,
+            trailingContext: trailingContext)
 #if LOKALBOT_TEST_HOOKS
         if TestHooks.filmsAutocomplete,
            let json = try? JSONSerialization.data(withJSONObject: ["prefix": prefix, "prompt": renderedPrompt.prompt]) {
             lokalbotLog("film: request \(String(decoding: json, as: UTF8.self))")
         }
 #endif
+        let effectiveMaxTokens = config.currentWordOnly ? min(config.maxResponseTokens, 8) : config.maxResponseTokens
+        let effectiveMaxWords = config.currentWordOnly ? 1 : config.maxResponseWords
+        let useSmartQuotes = CotypingSmartQuotes.shouldUseSmartQuotes(
+            surfaceClass: surfaceClass,
+            precedingText: prefix,
+            trailingText: field.trailingText)
         return CotypingRequest(
             prompt: renderedPrompt.prompt,
             prefixText: prefix,
             trailingText: field.trailingText,
-            isMultiLine: personalization.isMultiLine,
-            maxTokens: config.maxResponseTokens,
-            maxWords: config.maxResponseWords,
+            isMultiLine: config.currentWordOnly ? false : personalization.isMultiLine,
+            maxTokens: effectiveMaxTokens,
+            maxWords: effectiveMaxWords,
             temperature: config.temperature,
             topP: config.topP,
             topK: config.topK,
@@ -77,9 +104,12 @@ enum CotypingRequestBuilder {
             generation: generation,
             forceWordContinuation: CotypingMidWord.shouldForceContinuation(
                 precedingText: field.precedingText, trailingText: field.trailingText),
-            wordPrefixAtCaret: CotypingMidWord.currentPartialWord(in: prefix),
+            wordPrefixAtCaret: wordPrefix,
             wordPrefixIsValidWord: wordPrefixIsValidWord,
-            conditioningPreface: renderedPrompt.conditioningPreface)
+            conditioningPreface: renderedPrompt.conditioningPreface,
+            currentWordOnly: config.currentWordOnly,
+            useSmartQuotes: useSmartQuotes,
+            logitBoosts: logitBoosts)
     }
 }
 

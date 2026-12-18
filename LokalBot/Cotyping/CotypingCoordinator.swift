@@ -71,6 +71,9 @@ final class CotypingCoordinator: ObservableObject {
     var extensionTask: Task<Void, Never>?
     var caretRefreshTask: Task<Void, Never>?
     var extensionGeneration: UInt64 = 0
+    var synonymDwellTask: Task<Void, Never>?
+    var synonymGeneration: UInt64 = 0
+    var forceActivatedFocusIdentity: String?
     var escapePause: (fieldAnchor: String, until: Date)?
     var lastSuggestionActivity: ContinuousClock.Instant?
     var suggestionExpiryTask: Task<Void, Never>?
@@ -149,6 +152,7 @@ struct CotypingPrivacySettings: Equatable, Sendable {
         appReadPolicy = CotypingAppReadPolicy(
             enabled: settings.cotypingEnabled,
             excludedApps: settings.cotypingExcludedAppList,
+            appOverrides: settings.cotypingAppOverrides,
             selfBundleID: selfBundleID)
         excludedDomains = settings.cotypingExcludedDomainList
         memoryPolicy = CotypingMemoryContext.Policy(settings: settings)

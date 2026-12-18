@@ -6,6 +6,7 @@
 use std::sync::OnceLock;
 
 use super::prompt::{Request, WINDOW_LABEL};
+use super::smart_quotes;
 use super::text::{
     self, char_at, char_before, is_control, is_letter, is_newline, is_non_text_glyph,
     is_url_domain_or_file, is_url_like, is_word_char,
@@ -151,12 +152,22 @@ pub fn normalize_detailed(raw: &str, request: &Request) -> Normalized {
     {
         normalized.insert(0, ' ');
     }
-    normalized = insert_missing_sentence_boundary_spaces(&normalized);
+    normalized = insert_missing_sentence_boundary_spaces(&normalized, &request.prefix);
+
+    if request.current_word_only {
+        normalized = truncate_to_current_word(&normalized);
+    }
 
     if begins_new_question(&normalized, &request.prefix) {
         return Normalized::suppressed(Suppression::QuestionContinuation);
     }
     normalized = conservative_single_line_continuation(&normalized, request);
+    if !request.force_word_continuation && !request.current_word_only && !request.after.is_empty() {
+        normalized = trim_trailing_context_overlap(&normalized, &request.after);
+    }
+    if request.use_smart_quotes {
+        normalized = smart_quotes::apply(&normalized, &request.prefix);
+    }
     if contains_placeholder_text(&normalized) {
         return Normalized::suppressed(Suppression::PlaceholderText);
     }
@@ -339,7 +350,65 @@ fn strip_trailing_stylistic_ellipsis(text: &str) -> String {
     text[..start].trim_end().to_string()
 }
 
-fn insert_missing_sentence_boundary_spaces(text: &str) -> String {
+fn truncate_to_current_word(text: &str) -> String {
+    let Some(first) = text.chars().next() else {
+        return String::new();
+    };
+    if first.is_whitespace() {
+        return String::new();
+    }
+    let end = text
+        .char_indices()
+        .find(|(_, c)| !(is_word_char(*c) || matches!(*c, '\'' | '\u{2019}' | '-' | '_' | '.')))
+        .map_or(text.len(), |(i, _)| i);
+    text[..end]
+        .trim_end_matches(['\'', '\u{2019}', '-', '.'])
+        .to_string()
+}
+
+fn trim_trailing_context_overlap(completion: &str, trailing: &str) -> String {
+    let trailing_line = trailing.split('\n').next().unwrap_or("");
+    let trailing_words = word_spans(trailing_line);
+    if trailing_words.is_empty() {
+        return completion.to_string();
+    }
+    let completion_words = word_spans(completion);
+    if completion_words.is_empty() {
+        return completion.to_string();
+    }
+    let max_depth = completion_words.len().min(trailing_words.len()).min(8);
+    let mut overlap = 0;
+    for count in 1..=max_depth {
+        let tail = &completion_words[completion_words.len() - count..];
+        let head = &trailing_words[..count];
+        let matches = tail.iter().zip(head).all(|((cs, ce), (ts, te))| {
+            completion[*cs..*ce].to_lowercase() == trailing_line[*ts..*te].to_lowercase()
+        });
+        if matches {
+            overlap = count;
+        }
+    }
+    if overlap == 0 {
+        return completion.to_string();
+    }
+    if overlap >= completion_words.len() {
+        return String::new();
+    }
+    let cut = completion_words[completion_words.len() - overlap].0;
+    let mut trimmed = completion[..cut].to_string();
+    if trailing_line
+        .chars()
+        .next()
+        .is_some_and(char::is_whitespace)
+    {
+        trimmed = trimmed.trim_end().to_string();
+    } else if !trimmed.is_empty() && !trimmed.chars().next_back().is_some_and(char::is_whitespace) {
+        trimmed.push(' ');
+    }
+    trimmed
+}
+
+fn insert_missing_sentence_boundary_spaces(text: &str, prefix: &str) -> String {
     if !text.contains(['.', '!', '?']) {
         return text.to_string();
     }
@@ -347,14 +416,20 @@ fn insert_missing_sentence_boundary_spaces(text: &str) -> String {
     for (i, c) in text.char_indices() {
         repaired.push(c);
         let next = i + c.len_utf8();
-        if next < text.len() && should_insert_sentence_space(text, c, i, next) {
+        if next < text.len() && should_insert_sentence_space(text, c, i, next, prefix) {
             repaired.push(' ');
         }
     }
     repaired
 }
 
-fn should_insert_sentence_space(text: &str, c: char, index: usize, next: usize) -> bool {
+fn should_insert_sentence_space(
+    text: &str,
+    c: char,
+    index: usize,
+    next: usize,
+    prefix: &str,
+) -> bool {
     let Some(next_char) = char_at(text, next) else {
         return false;
     };
@@ -368,6 +443,16 @@ fn should_insert_sentence_space(text: &str, c: char, index: usize, next: usize) 
         return false;
     }
     let Some(previous) = char_before(text, index) else {
+        if prefix.chars().next_back().is_some_and(char::is_numeric) && next_char.is_numeric() {
+            return false;
+        }
+        let prefix_tail = trailing_url_token(prefix);
+        if !prefix_tail.is_empty() {
+            let combined = format!("{prefix_tail}{}", token_around(text, index));
+            if is_url_domain_or_file(&combined) {
+                return false;
+            }
+        }
         return true;
     };
     if previous.is_numeric() && next_char.is_numeric() {
@@ -380,6 +465,16 @@ fn should_insert_sentence_space(text: &str, c: char, index: usize, next: usize) 
         return false;
     }
     !is_url_domain_or_file(token_around(text, index))
+}
+
+fn trailing_url_token(text: &str) -> &str {
+    let start = text
+        .char_indices()
+        .rev()
+        .take_while(|(_, c)| is_url_like(*c))
+        .last()
+        .map_or(text.len(), |(i, _)| i);
+    &text[start..]
 }
 
 fn is_continuing_dotted_initialism(text: &str, period: usize, next: usize) -> bool {
@@ -557,7 +652,7 @@ fn word_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-const SCAFFOLDING_LABELS: [&str; 14] = [
+const SCAFFOLDING_LABELS: [&str; 15] = [
     "Text before the caret:",
     "Text before caret:",
     "Text after the caret:",
@@ -569,6 +664,7 @@ const SCAFFOLDING_LABELS: [&str; 14] = [
     "Screen content:",
     "User's clipboard:",
     "Continuation:",
+    "Continues into:",
     "Application:",
     "Task:",
     "App:",
@@ -590,7 +686,7 @@ fn strip_leading_scaffolding_labels(text: &str) -> String {
     }
 }
 
-const RENDERER_MARKER_STEMS: [&str; 14] = [
+const RENDERER_MARKER_STEMS: [&str; 15] = [
     "an email being written in",
     "a chat message being typed in",
     "text being typed in",
@@ -605,6 +701,7 @@ const RENDERER_MARKER_STEMS: [&str; 14] = [
     "visible in this window",
     "previously accepted completion",
     "on the clipboard",
+    "continues into",
 ];
 
 const LEGACY_MARKER_STEMS: [&str; 10] = [
@@ -909,6 +1006,9 @@ mod tests {
             word_prefix: String::new(),
             word_prefix_is_valid_word: true,
             conditioning_preface: None,
+            current_word_only: false,
+            use_smart_quotes: false,
+            logit_boosts: Vec::new(),
         }
     }
 
@@ -1321,5 +1421,38 @@ mod tests {
         assert!(is_safe_to_insert("می\u{200C}خواهم"));
         assert!(is_safe_to_insert("👨‍👩‍👧‍👦"));
         assert!(is_safe_to_insert("hello\u{200F}"));
+    }
+
+    #[test]
+    fn structured_dots_current_word_and_trailing_overlap_normalize_cleanly() {
+        let mut req = request("Edit CotypingEngine");
+        assert_eq!(detailed(".swift", &req).text, ".swift");
+
+        let mut domain = request("Visit https://lokalbot");
+        assert_eq!(detailed(".com/docs", &domain).text, ".com/docs");
+
+        let decimal = request("Version 2");
+        assert_eq!(detailed(".5", &decimal).text, ".5");
+
+        let sentence = request("It is done");
+        assert_eq!(detailed(".Next", &sentence).text, ".");
+
+        req = request("I wanted to follo");
+        req.current_word_only = true;
+        req.max_words = 1;
+        assert_eq!(detailed("w up tomorrow", &req).text, "w");
+
+        domain = request("We should ship ");
+        domain.after = "before Friday evening.".into();
+        assert_eq!(
+            detailed("the release before Friday", &domain).text,
+            "the release "
+        );
+
+        domain.after = " before Friday evening.".into();
+        assert_eq!(
+            detailed("the release before Friday", &domain).text,
+            "the release"
+        );
     }
 }

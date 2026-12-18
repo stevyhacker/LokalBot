@@ -19,6 +19,7 @@ extension CotypingCoordinator {
         if privacySettingsChanged || appReadPolicyChanged {
             contextEpoch &+= 1
             cancelPendingGenerationWork()
+            cancelSelectionSynonyms()
             acceptedSuggestionBatch.discardLearningRecord()
             clearSuggestion()
             activeMemoryContext = .empty
@@ -112,6 +113,7 @@ extension CotypingCoordinator {
 
     func refreshFocusSoon() {
         guard isRunning else { return }
+        focusTracker.wakeFromActivity()
         focusRefreshTask?.cancel()
         focusRefreshTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(80))
@@ -123,6 +125,8 @@ extension CotypingCoordinator {
     func stop(reason: String? = nil) {
         contextEpoch &+= 1
         cancelPendingGenerationWork()
+        cancelSelectionSynonyms()
+        forceActivatedFocusIdentity = nil
         clearSuggestion()
         focusRefreshTask?.cancel()
         focusRefreshTask = nil
@@ -157,6 +161,7 @@ extension CotypingCoordinator {
         guard isRunning else { return }
         if active {
             cancelPendingGenerationWork()
+            cancelSelectionSynonyms()
             clearSuggestion()
         }
         if let next = CotypingMeetingPause.transition(recordingActive: active, current: state) {
@@ -172,6 +177,7 @@ extension CotypingCoordinator {
         let paused = isPausedForLowPowerMode
         if paused {
             cancelPendingGenerationWork()
+            cancelSelectionSynonyms()
             clearSuggestion()
         }
         if !isMeetingRecordingActive(),
@@ -191,12 +197,19 @@ extension CotypingCoordinator {
         inputMonitor.onAcceptKey = { [weak self] scope, isRepeat in
             self?.acceptFromTap(scope, isRepeat: isRepeat) ?? false
         }
+        inputMonitor.onPickNumber = { [weak self] index in
+            self?.pickPickerItemFromTap(at: index) ?? false
+        }
         inputMonitor.onDismissKey = { [weak self] in self?.dismissFromTap() ?? false }
         inputMonitor.acceptGate = { [weak self] in
             guard let self else { return false }
             return CotypingAcceptanceOwnershipPolicy.shouldOwnAcceptKey(
                 overlayIsVisible: self.overlay.isVisible,
                 hasSession: self.session != nil)
+        }
+        inputMonitor.pickerCountProvider = { [weak self] in
+            guard let self, self.overlay.isShowingPicker else { return 0 }
+            return self.session?.pickerItems.count ?? 0
         }
         inputMonitor.acceptKeyCodeProvider = { [weak self] in
             self?.settingsProvider().cotypingAcceptKey.keyCode ?? 48
