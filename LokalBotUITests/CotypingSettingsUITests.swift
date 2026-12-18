@@ -36,7 +36,7 @@ final class CotypingSettingsUITests: XCTestCase {
         XCTAssertFalse(staticText("Private by design").exists)
         let insert = app.buttons.matching(NSPredicate(format: "label == 'Insert suggestion'")).firstMatch
         XCTAssertFalse(insert.exists, "The rehearsal no longer takes the top of the page")
-        XCTAssertTrue(UITestHarness.toggle("Take punctuation with the word", in: app).waitForExistence(timeout: 5),
+        XCTAssertTrue(UITestHarness.toggle("Include trailing punctuation", in: app).waitForExistence(timeout: 5),
                       "The settings come first")
         app.buttons["settings.header.writing.tryIt"].click()
         XCTAssertTrue(insert.waitForExistence(timeout: 5), "Try it… opens the rehearsal")
