@@ -452,17 +452,8 @@ impl SettingsPage {
                 .step(20.)
                 .default_value(settings.cotyping_debounce_ms as f32)
         });
-        let synonyms_delay_slider = cx.new(|_| {
-            SliderState::new()
-                .min(200.)
-                .max(2000.)
-                .step(50.)
-                .default_value(
-                    settings
-                        .cotyping_selection_synonyms_delay_ms
-                        .clamp(200, 2000) as f32,
-                )
-        });
+        let synonyms_delay_slider =
+            cx.new(|_| synonyms_delay_slider_state(settings.cotyping_selection_synonyms_delay_ms));
         let interval_slider = cx.new(|_| {
             SliderState::new()
                 .min(1.)
@@ -1877,5 +1868,28 @@ impl Render for SettingsPage {
                     .child(self.render_top_bar(title, cx))
                     .child(div().flex_1().min_h_0().child(body)),
             )
+    }
+}
+
+fn synonyms_delay_slider_state(delay_ms: u32) -> SliderState {
+    SliderState::new()
+        .max(2000.)
+        .min(200.)
+        .step(50.)
+        .default_value(delay_ms.clamp(200, 2000) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synonyms_delay_slider_sets_bounds_without_panicking() {
+        let low = synonyms_delay_slider_state(0);
+        let mid = synonyms_delay_slider_state(650);
+        let high = synonyms_delay_slider_state(5000);
+        assert_eq!(low.value().start(), 200.);
+        assert_eq!(mid.value().start(), 650.);
+        assert_eq!(high.value().start(), 2000.);
     }
 }
