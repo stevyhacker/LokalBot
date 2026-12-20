@@ -1,6 +1,7 @@
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -167,6 +168,7 @@ struct Output {
 
 struct PlayerSource {
     state: Arc<Mutex<State>>,
+    discard_block: Arc<AtomicBool>,
     block: Vec<f32>,
     index: usize,
 }
@@ -175,8 +177,9 @@ impl Iterator for PlayerSource {
     type Item = rodio::Sample;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.index >= self.block.len() {
+        if self.index >= self.block.len() || self.discard_block.load(Ordering::Acquire) {
             let mut state = self.state.lock();
+            self.discard_block.store(false, Ordering::Relaxed);
             state.render(&mut self.block);
             self.index = 0;
             if self.block.is_empty() {
@@ -209,6 +212,7 @@ impl rodio::Source for PlayerSource {
 
 pub struct Player {
     state: Arc<Mutex<State>>,
+    discard_block: Arc<AtomicBool>,
     output: Mutex<Option<Output>>,
     duration: f64,
 }
@@ -255,9 +259,19 @@ impl Player {
         };
         Ok(Player {
             state: Arc::new(Mutex::new(state)),
+            discard_block: Arc::new(AtomicBool::new(false)),
             output: Mutex::new(None),
             duration,
         })
+    }
+
+    fn source(&self) -> PlayerSource {
+        PlayerSource {
+            state: Arc::clone(&self.state),
+            discard_block: Arc::clone(&self.discard_block),
+            block: Vec::new(),
+            index: 0,
+        }
     }
 
     fn ensure_output(&self) -> Result<()> {
@@ -267,11 +281,7 @@ impl Player {
         }
         let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(0);
         let (ready_tx, ready_rx) = crossbeam_channel::bounded::<Result<(), String>>(1);
-        let source = PlayerSource {
-            state: Arc::clone(&self.state),
-            block: Vec::new(),
-            index: 0,
-        };
+        let source = self.source();
         std::thread::Builder::new()
             .name("lokalbot-playback".into())
             .spawn(
@@ -322,6 +332,7 @@ impl Player {
         state.set_frame(start);
         state.end_at = Some(((end * SAMPLE_RATE as f64) as u64).min(frames));
         state.playing = true;
+        self.discard_block.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -329,6 +340,7 @@ impl Player {
         let mut state = self.state.lock();
         state.playing = false;
         state.end_at = None;
+        self.discard_block.store(true, Ordering::Release);
     }
 
     pub fn toggle(&self) -> Result<()> {
@@ -349,6 +361,7 @@ impl Player {
             0
         };
         state.set_frame(frame);
+        self.discard_block.store(true, Ordering::Release);
     }
 
     pub fn set_speed(&self, speed: f32) {
@@ -426,6 +439,50 @@ mod tests {
         assert!((out[20_000] - 0.5 * 0.85).abs() < 1e-3);
         assert!(!player.is_playing());
         assert!((player.position() - 2.0).abs() < 1e-9);
+    }
+
+    fn offline_source(player: &Player) -> PlayerSource {
+        let (stop, _) = crossbeam_channel::bounded(0);
+        *player.output.lock() = Some(Output { _stop: stop });
+        player.source()
+    }
+
+    #[test]
+    fn switching_excerpts_discards_the_unread_part_of_the_old_block() {
+        let mut track = vec![-0.75; 4_000];
+        track[2_000..2_250].fill(0.5);
+        let (_dir, player) = player_with(&track, &vec![0.0; track.len()]);
+        let mut source = offline_source(&player);
+
+        for speed in [1.0, MIN_SPEED, MAX_SPEED] {
+            player.set_speed(speed);
+            player.play_range(0.0, 0.125).unwrap();
+            assert!(source.nth(100).unwrap() < 0.0);
+            player.play_range(0.125, 0.140625).unwrap();
+            let len = (250.0 / f64::from(speed)).ceil() as usize;
+            let reply: Vec<_> = source.by_ref().take(len).collect();
+            assert!(
+                reply.iter().all(|&sample| sample >= 0.0),
+                "old audio at {speed}x"
+            );
+            assert!(reply.iter().any(|&sample| sample > 0.0));
+            assert_eq!(source.next(), Some(0.0));
+            assert!(!player.is_playing());
+        }
+    }
+
+    #[test]
+    fn seek_and_pause_take_effect_inside_a_partly_played_block() {
+        let mut track = vec![-0.75; 4_000];
+        track[2_000..].fill(0.5);
+        let (_dir, player) = player_with(&track, &vec![0.0; track.len()]);
+        let mut source = offline_source(&player);
+        player.play().unwrap();
+        assert!(source.next().unwrap() < 0.0);
+        player.seek(0.125);
+        assert!(source.next().unwrap() > 0.0);
+        player.pause();
+        assert_eq!(source.next(), Some(0.0));
     }
 
     #[test]

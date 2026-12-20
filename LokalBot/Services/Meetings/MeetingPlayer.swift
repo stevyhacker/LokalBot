@@ -29,8 +29,10 @@ final class MeetingPlayer: NSObject, ObservableObject {
     private(set) var rawDuration: TimeInterval = 0
     private var players: [AVAudioPlayer] = []
     private var ticker: Timer?
-    private var excerpt: Excerpt?
+    @Published private var excerpt: Excerpt?
     private var loadGeneration = 0
+
+    var playingExcerptID: String? { excerpt?.id }
 
     var waveformSources: [WaveformAnalysis.Source] {
         players.compactMap { player in
@@ -168,12 +170,12 @@ final class MeetingPlayer: NSObject, ObservableObject {
         }
     }
 
-    func playExcerpt(from start: TimeInterval, to end: TimeInterval) {
+    func playExcerpt(from start: TimeInterval, to end: TimeInterval, id: String? = nil) {
         guard let range = excerptRange(from: start, to: end) else { return }
         let tracks = excerptTracks(in: range)
         guard !tracks.isEmpty else { return }
         pause()
-        let clip = Excerpt(start: range.lowerBound, end: range.upperBound)
+        let clip = Excerpt(id: id, start: range.lowerBound, end: range.upperBound)
         clip.pitch.rate = speed
         for track in tracks.sorted(by: { $0.duration > $1.duration }) {
             clip.schedule(track) { [weak self, weak clip] in
@@ -280,6 +282,7 @@ extension MeetingPlayer: AVAudioPlayerDelegate {
 
 @MainActor
 private final class Excerpt {
+    let id: String?
     let start: TimeInterval
     let end: TimeInterval
     let engine = AVAudioEngine()
@@ -288,7 +291,8 @@ private final class Excerpt {
     private var nodes: [AVAudioPlayerNode] = []
     private var remaining = 0
 
-    init(start: TimeInterval, end: TimeInterval) {
+    init(id: String?, start: TimeInterval, end: TimeInterval) {
+        self.id = id
         self.start = start
         self.end = end
         engine.attach(mixer)

@@ -4,7 +4,6 @@ struct ActionEvidencePassages: View {
     @EnvironmentObject private var app: AppState
     let reference: OutcomeActionReference
     @StateObject private var player = MeetingPlayer()
-    @State private var playingCitationID: String?
 
     var body: some View {
         let citations = reference.action.citations
@@ -68,14 +67,13 @@ struct ActionEvidencePassages: View {
     }
 
     private func playButton(_ citation: OutcomeSourceCitation) -> some View {
-        let isPlaying = player.isPlaying && playingCitationID == citation.id
+        let isPlaying = player.playingExcerptID == citation.id
         let stamp = Transcript.shortStamp(citation.start)
         return Button {
             if isPlaying {
                 player.pause()
             } else {
-                playingCitationID = citation.id
-                player.playExcerpt(from: citation.start, to: citation.end)
+                player.playExcerpt(from: citation.start, to: citation.end, id: citation.id)
             }
         } label: {
             HStack(spacing: 4) {
@@ -91,7 +89,7 @@ struct ActionEvidencePassages: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!player.isLoaded || citation.end <= citation.start)
+        .disabled(player.excerptRange(from: citation.start, to: citation.end) == nil)
         .help(citation.excerpt)
         .accessibilityLabel(isPlaying ? "Pause" : "Play from \(stamp)")
         .accessibilityIdentifier("actions.passage.play.\(citation.id)")

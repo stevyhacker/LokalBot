@@ -283,6 +283,20 @@ final class MeetingAudioAssetTests: XCTestCase {
     }
 
     @MainActor
+    func testCitationWithoutACompleteAudioFrameIsNeverReportedAsPlaying() throws {
+        let folder = try temporaryFolder()
+        try writeInt16WAVTone(to: folder.appendingPathComponent("mic.wav"), duration: 0.5)
+        let player = MeetingPlayer()
+        player.load(folder: folder, hasSystemTrack: false)
+        defer { player.stop() }
+
+        XCTAssertTrue(player.isLoaded)
+        player.playExcerpt(from: 0.25, to: 0.250001, id: "too-short")
+        XCTAssertNil(player.playingExcerptID)
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    @MainActor
     func testPlayerNotLoadedWhenNoTracks() throws {
         let player = MeetingPlayer()
         player.load(folder: try temporaryFolder(), hasSystemTrack: true)

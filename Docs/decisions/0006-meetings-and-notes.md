@@ -357,6 +357,8 @@ A short reply can end between two playhead updates. On macOS, each player node s
 
 On Windows and Linux the time stretcher can read ahead into the next turn. It receives silence past the selected end, and the player trims the last output block to the remaining playback time at the chosen speed.
 
+When a listener switches passages, the Windows and Linux player discards unread samples from the previous block before returning the next sample. On macOS, Action Evidence reads the citation ID from the clip that started. A rejected request leaves the previous clip and its pause button together.
+
 The playback paths are in `LokalBot/Services/Meetings/MeetingPlayer.swift` and `LinuxWindows/crates/lokalbot-audio/src/player.rs`.
 
 ### The audio reloads after a recording ends
