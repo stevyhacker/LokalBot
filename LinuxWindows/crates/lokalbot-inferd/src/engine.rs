@@ -14,7 +14,7 @@ use lokalbot_infer_core::{
     SpecDraftController, ThinkingAction, ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase,
     TokenBitmaskRef, Utf8StreamDecoder, WorkPhase,
 };
-use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan};
+use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan_with_draft};
 use lokalbot_infer_proto::{
     InferEvent, InferEventKind, InferRequest, InferStats, Priority, ResidencySnapshot, Role,
     SamplingParams, SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
@@ -373,7 +373,14 @@ fn ensure_model_loaded_locked<B: ModelBackend>(
             return Ok((model.handle, id.clone()));
         }
     }
-    let plan = build_launch_plan(request.role, &request.model_id, &state.hardware, false);
+    let draft_model_path = request.draft_model_path.as_deref().map(PathBuf::from);
+    let plan = build_launch_plan_with_draft(
+        request.role,
+        &request.model_id,
+        &state.hardware,
+        false,
+        draft_model_path.as_deref(),
+    );
     let context_tokens = match request.role {
         Role::Think => {
             if state.hardware.system_ram_mib < 16_384 {
@@ -390,6 +397,7 @@ fn ensure_model_loaded_locked<B: ModelBackend>(
         model_id: request.model_id.clone(),
         model_path: PathBuf::from(&request.model_path),
         projector_path: request.projector_path.as_ref().map(PathBuf::from),
+        draft_model_path,
         role: request.role,
         context_tokens,
         kv_quant: plan.kv_quant,
@@ -519,9 +527,12 @@ fn admit_job<B: ModelBackend>(
     };
     let fsm = ThinkingBudgetFsm::new(dialect, job.request.thinking_mode);
     let base_prompt = if !job.request.messages.is_empty() {
-        state
-            .backend
-            .apply_chat_template(handle, &job.request.messages, true)?
+        state.backend.apply_chat_template_with_effort(
+            handle,
+            &job.request.messages,
+            true,
+            job.request.reasoning_effort.as_deref(),
+        )?
     } else {
         job.request.prompt.clone()
     };
@@ -1050,7 +1061,19 @@ fn run_prefill_step<B: ModelBackend>(
             return Ok(true);
         }
         let pending_token = *slot.tokens.last().unwrap_or(&1);
-        let draft = if slot.request.flags.enable_speculative() {
+        let (backend_spec_mode, draft_limit) = {
+            let state = state_lock.lock();
+            (
+                state.backend.active_spec_mode(slot.handle),
+                state.backend.draft_block_limit(slot.handle),
+            )
+        };
+        let draft = if let Some(mode) = backend_spec_mode {
+            match draft_limit {
+                Some(limit) => SpecDraftController::with_mode_and_limit(mode, limit),
+                None => SpecDraftController::with_mode(mode),
+            }
+        } else if slot.request.flags.enable_speculative() {
             SpecDraftController::with_mode(SpecMode::NgramMod)
         } else {
             SpecDraftController::for_model(&slot.request.model_id, false)
@@ -1241,11 +1264,13 @@ fn run_decode_batch_step<B: ModelBackend>(
     let mut valid_indices: Vec<usize> = Vec::with_capacity(batch_indices.len());
     let mut steps: Vec<DecodeSlotStep> = Vec::with_capacity(batch_indices.len());
     let mut masks: Vec<Option<TokenBitmaskRef>> = Vec::with_capacity(batch_indices.len());
+    let mut single_slot_row_masks: Option<Vec<TokenBitmaskRef>> = None;
 
     for &idx in batch_indices {
         let slot = &mut active[idx];
         let SlotStage::Decode {
             pending_token,
+            thinking_tokens,
             answer_tokens,
             step_idx,
             history,
@@ -1258,15 +1283,107 @@ fn run_decode_batch_step<B: ModelBackend>(
         let max_steps = slot.request.max_answer_tokens.max(1);
         let remaining_after_one =
             max_steps.saturating_sub(*answer_tokens).saturating_sub(1) as usize;
+        let prompt_prefix = if *step_idx == 0 && slot.request.role == Role::Autocomplete {
+            slot.tokens
+                .get(slot.pos as usize..slot.tokens.len().saturating_sub(1))
+                .unwrap_or_default()
+                .to_vec()
+        } else {
+            Vec::new()
+        };
+        let can_propose_spec = prompt_prefix.is_empty()
+            && batch_indices.len() == 1
+            && slot.request.n_probs == 0
+            && draft.active_mode() != SpecMode::Disabled
+            && state.backend.supports_partial_kv_rollback(target_handle);
+        let spec_cap = if !can_propose_spec {
+            0
+        } else if slot.fsm.phase() == ThinkingPhase::Answer {
+            draft.current_draft_len().min(remaining_after_one)
+        } else if slot.fsm.phase() == ThinkingPhase::InThinking
+            && draft.active_mode() == SpecMode::DFlash2
+            && slot.matcher.is_none()
+        {
+            let think_cap = match slot.request.thinking_mode {
+                ThinkingMode::BudgetTokens(limit) => limit
+                    .saturating_sub(slot.fsm.thinking_tokens())
+                    .saturating_sub(1)
+                    as usize,
+                ThinkingMode::ModelDefault => {
+                    let default_cap = slot.model_context_tokens.saturating_sub(
+                        slot.prompt_tokens
+                            .saturating_add(max_steps)
+                            .saturating_add(slot.close_think_tokens_len),
+                    );
+                    default_cap
+                        .saturating_sub(*thinking_tokens)
+                        .saturating_sub(1) as usize
+                }
+                ThinkingMode::HardOff => 0,
+            };
+            draft.current_draft_len().min(think_cap)
+        } else {
+            0
+        };
+        let propose_raw = |state: &mut EngineState<B>, cap: usize| -> Vec<i32> {
+            if cap == 0 {
+                return Vec::new();
+            }
+            if draft.active_mode() == SpecMode::DFlash2 {
+                state
+                    .backend
+                    .propose_draft_tokens(
+                        target_handle,
+                        slot.slot_id,
+                        slot.pos,
+                        *pending_token,
+                        cap,
+                    )
+                    .unwrap_or_default()
+            } else {
+                drafter.propose_up_to(history, cap)
+            }
+        };
+
+        let mut proposals = Vec::new();
         let grammar_mask = if let Some(m) = slot.matcher.as_mut()
             && m.needs_mask()
         {
             if slot.fsm.grammar_active() {
-                match m.build_bitmask() {
-                    Ok(mask) => Some(mask),
-                    Err(err) => {
-                        completed.push((idx, Err(err)));
-                        continue;
+                if spec_cap > 0 {
+                    let raw = propose_raw(&mut state, spec_cap);
+                    if raw.is_empty() {
+                        match m.build_bitmask() {
+                            Ok(mask) => Some(mask),
+                            Err(err) => {
+                                completed.push((idx, Err(err)));
+                                continue;
+                            }
+                        }
+                    } else {
+                        match m.speculative_bitmasks(&raw) {
+                            Ok((valid, row_masks)) => {
+                                if !valid.is_empty() && row_masks.len() == valid.len() + 1 {
+                                    proposals = valid;
+                                    single_slot_row_masks = Some(row_masks);
+                                    None
+                                } else {
+                                    row_masks.into_iter().next()
+                                }
+                            }
+                            Err(err) => {
+                                completed.push((idx, Err(err)));
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    match m.build_bitmask() {
+                        Ok(mask) => Some(mask),
+                        Err(err) => {
+                            completed.push((idx, Err(err)));
+                            continue;
+                        }
                     }
                 }
             } else if slot.fsm.phase() == ThinkingPhase::WaitingOpen {
@@ -1296,28 +1413,10 @@ fn run_decode_batch_step<B: ModelBackend>(
                 None
             }
         } else {
+            if spec_cap > 0 {
+                proposals = propose_raw(&mut state, spec_cap);
+            }
             None
-        };
-        let prompt_prefix = if *step_idx == 0 && slot.request.role == Role::Autocomplete {
-            slot.tokens
-                .get(slot.pos as usize..slot.tokens.len().saturating_sub(1))
-                .unwrap_or_default()
-                .to_vec()
-        } else {
-            Vec::new()
-        };
-        let proposals = if prompt_prefix.is_empty()
-            && batch_indices.len() == 1
-            && slot.fsm.phase() == ThinkingPhase::Answer
-            && grammar_mask.is_none()
-            && slot.request.n_probs == 0
-            && draft.active_mode() != SpecMode::Disabled
-            && remaining_after_one > 0
-        {
-            let cap = draft.current_draft_len().min(remaining_after_one);
-            drafter.propose_up_to(history, cap)
-        } else {
-            Vec::new()
         };
         steps.push(DecodeSlotStep {
             slot: slot.slot_id,
@@ -1345,9 +1444,18 @@ fn run_decode_batch_step<B: ModelBackend>(
             Some(Arc::clone(&active[valid_indices[0]].abort_flag)),
         );
     }
-    let outcomes = state
-        .backend
-        .verify_and_sample(target_handle, &steps, &masks);
+    let outcomes = if let Some(row_masks) = single_slot_row_masks.as_deref()
+        && steps.len() == 1
+    {
+        state
+            .backend
+            .verify_and_sample_masked(target_handle, &steps[0], row_masks)
+            .map(|o| vec![o])
+    } else {
+        state
+            .backend
+            .verify_and_sample(target_handle, &steps, &masks)
+    };
     if valid_indices.len() == 1 {
         let _ = state.backend.set_abort_flag(target_handle, None);
     }

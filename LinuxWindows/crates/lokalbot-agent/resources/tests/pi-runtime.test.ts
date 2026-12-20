@@ -625,6 +625,21 @@ test("a template that takes an effort hears the chosen level, and Off as none", 
   expect(applyReasoningLevel(base, "low", "llama-server", "qwen3.5-4b").chat_template_kwargs).toBeUndefined();
 });
 
+test("Muse Glimmer clamps Off/Minimal to low and Max to xhigh without disabling thinking", () => {
+  const base = { model: "m", max_completion_tokens: 40_000 };
+  for (const level of ["off", "minimal"] as const) {
+    const clamped = applyReasoningLevel(base, level, "llama-server", "muse-glimmer-1.5-30b", false, true);
+    expect(clamped.thinking_budget_tokens).toBe(512);
+    expect(clamped.chat_template_kwargs).toEqual({ reasoning_effort: "low" });
+  }
+  const max = applyReasoningLevel(
+    { ...base, chat_template_kwargs: { keep: 1 } }, "max", "llama-server", "muse-glimmer-1.5-30b", false, true,
+  );
+  expect(max.thinking_budget_tokens).toBe(16_384);
+  expect(max.chat_template_kwargs).toEqual({ keep: 1, reasoning_effort: "xhigh" });
+  expect(applyReasoningLevel(base, "automatic", "llama-server", "muse-glimmer-1.5-30b", false, true)).toBe(base);
+});
+
 test("the level file is read fresh and anything unreadable is Automatic", async () => {
   const root = await mkdtemp(join(tmpdir(), "lokalbot-reasoning-"));
   try {

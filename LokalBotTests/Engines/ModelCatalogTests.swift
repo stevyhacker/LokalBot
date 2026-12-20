@@ -84,6 +84,35 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id).contains(entry.id))
     }
 
+    func testMuseGlimmer15IsIntegrityPinnedWithDFlash2DraftAndOptInOnly() throws {
+        let entry = try XCTUnwrap(ModelCatalog.entry(id: "muse-glimmer-1.5-30b"))
+        XCTAssertEqual(entry.displayName, "Muse Glimmer 1.5 30B")
+        XCTAssertEqual(entry.fileName, "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        XCTAssertEqual(entry.draftFileName, "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        XCTAssertEqual(entry.files.count, 2)
+        XCTAssertEqual(entry.sizeBytes, 17_570_253_632)
+        XCTAssertEqual(entry.primaryFileSizeBytes, 15_686_273_440)
+        XCTAssertEqual(entry.files.compactMap(\.sizeBytes).reduce(0, +), 17_570_253_632)
+        XCTAssertEqual(entry.expectedSHA256, "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91")
+        XCTAssertEqual(entry.additionalFiles.first?.sha256, "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2")
+        XCTAssertEqual(entry.visionProjector?.fileName, "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf")
+        XCTAssertEqual(entry.residentSizeGB, 19.0)
+        XCTAssertNotEqual(ModelCatalog.defaultSummarizationID, entry.id)
+        XCTAssertNotEqual(ModelCatalog.recommendedSummarizationID, entry.id)
+        XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id).contains(entry.id))
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("glimmer-draft-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let modelURL = dir.appendingPathComponent(entry.fileName)
+        let draftURL = dir.appendingPathComponent(try XCTUnwrap(entry.draftFileName))
+        try Data("gguf".utf8).write(to: modelURL)
+        XCTAssertNil(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL))
+        try Data("draft".utf8).write(to: draftURL)
+        XCTAssertEqual(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL), draftURL)
+    }
+
     func testExperimentalLFM26BArtifactIsIntegrityPinned() throws {
         let entry = try XCTUnwrap(ModelCatalog.entry(id: "lfm2.5-2.6b"))
         XCTAssertEqual(entry.fileName, "LFM2.5-2.6B-Q4_K_M.gguf")
@@ -328,6 +357,7 @@ final class ModelCatalogTests: XCTestCase {
             "qwen3.5-2b-lokalbot-v4",
             "gemma4-12b",
             "qwen4-35b-a3b",
+            "muse-glimmer-1.5-30b",
             "inkling-2-mini",
         ])
         XCTAssertEqual(ModelCatalog.keystrokeScaleEntries(custom: []).map(\.id), [

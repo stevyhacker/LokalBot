@@ -340,6 +340,7 @@ def main():
     ap.add_argument("--private-out", type=Path, required=True)
     ap.add_argument("--session", default="lokalbot-modeleval")
     ap.add_argument("--reuse-session", action="store_true")
+    ap.add_argument("--keep-session", action="store_true")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--gpu", default="T4")
     ap.add_argument("--gpu-list", nargs="+", default=None)
@@ -379,6 +380,7 @@ def main():
 
     t0 = time.monotonic()
     started_session = False
+    run_failed = False
     tunnel_proc = None
     exec_bridge = None
     gpu_vram_mib = 0
@@ -442,8 +444,8 @@ os.makedirs("/content/models", exist_ok=True)
 with tarfile.open("/content/bundle.tar.gz", "r:gz") as tf:
     tf.extractall("/content/bench")
 if not (Path("/content/llama_env.sh").exists() and list(Path("/content/llama").rglob("llama-server"))):
-    subprocess.run("curl -fL --retry 5 --retry-delay 2 -o /content/llama.tar.gz '{llama_bin_url}'", shell=True, check=True)
-    subprocess.run("curl -fL --retry 5 --retry-delay 2 -o /content/cudart.tar.gz '{llama_cudart_url}'", shell=True, check=True)
+    subprocess.run("curl -fL --http1.1 --retry 8 --retry-all-errors --retry-delay 3 -o /content/llama.tar.gz '{llama_bin_url}'", shell=True, check=True)
+    subprocess.run("curl -fL --http1.1 --retry 8 --retry-all-errors --retry-delay 3 -o /content/cudart.tar.gz '{llama_cudart_url}'", shell=True, check=True)
     subprocess.run("tar -xzf /content/llama.tar.gz -C /content/llama && tar -xzf /content/cudart.tar.gz -C /content/llama && rm -f /content/llama.tar.gz /content/cudart.tar.gz", shell=True, check=True)
     llama_dir = next(Path("/content/llama").rglob("llama-server")).parent
     so_dirs = sorted({{str(p.parent) for p in Path("/content/llama").rglob("*.so*")}})
@@ -495,18 +497,25 @@ print("INIT_OK", Path("/content/llama_env.sh").read_text(encoding="utf-8").split
             if skip_public:
                 print(f">>> Resuming {label}: public suites already complete in {pub_dir}", flush=True)
                 ensure_model_py = f"""
-import subprocess
+import subprocess, time
 from pathlib import Path
 for _f in {gguf_files!r}:
     mp = Path("/content/models") / _f["filename"]
     if not mp.exists():
-        subprocess.run("curl -fL --retry 5 --retry-delay 3 -C - -o '" + str(mp) + "' '" + _f["url"] + "'", shell=True, check=True)
+        for _att in range(1, 7):
+            p = subprocess.run("curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 3 -C - -o '" + str(mp) + ".part' '" + _f["url"] + "'", shell=True)
+            if p.returncode == 0:
+                Path(str(mp) + ".part").rename(mp)
+                break
+            time.sleep(5 * _att)
+        else:
+            raise RuntimeError("download failed for " + _f["filename"])
     print("MODEL_READY", mp.name, mp.stat().st_size, flush=True)
 """
                 run_retry(colab_exec_cmd(args.session), input_text=ensure_model_py, timeout=900)
             else:
                 stage_py = f"""
-import json, os, subprocess, sys, tarfile
+import json, os, subprocess, sys, tarfile, time
 from pathlib import Path
 
 log = open("/content/run_{label}.log", "w", encoding="utf-8")
@@ -522,11 +531,21 @@ try:
     for _f in {gguf_files!r}:
         mp = Path("/content/models") / _f["filename"]
         if not mp.exists():
+            part = Path(str(mp) + ".part")
             log.write(f">>> Downloading {{_f['filename']}} ...\\n")
             log.flush()
-            p = subprocess.run(f"curl -fL --retry 5 --retry-delay 3 -C - -o '{{mp}}' '{{_f['url']}}'", shell=True, stdout=log, stderr=subprocess.STDOUT)
-            if p.returncode != 0:
-                raise RuntimeError(f"download failed for {{_f['filename']}} ({{p.returncode}})")
+            last_rc = 1
+            for _att in range(1, 7):
+                p = subprocess.run(f"curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 3 -C - -o '{{part}}' '{{_f['url']}}'", shell=True, stdout=log, stderr=subprocess.STDOUT)
+                last_rc = p.returncode
+                if last_rc == 0:
+                    part.rename(mp)
+                    break
+                log.write(f"    [download retry {{_att}}/6] rc={{last_rc}}\\n")
+                log.flush()
+                time.sleep(5 * _att)
+            if not mp.exists():
+                raise RuntimeError(f"download failed for {{_f['filename']}} ({{last_rc}})")
     model_path = Path("/content/models/{gguf_file}")
     out_dir = Path("/content/out_{label}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -782,7 +801,12 @@ print("SERVER_OK", flush=True)
                     exec_bridge.stop()
                     exec_bridge = None
                 time.sleep(2)
-                shard_names = [f["filename"] for f in gguf_files]
+                future_filenames = {
+                    f["filename"]
+                    for later in models[idx:]
+                    for f in (later.get("gguf_files") or [{"filename": later["gguf_filename"]}])
+                }
+                shard_names = [f["filename"] for f in gguf_files if f["filename"] not in future_filenames]
                 cleanup_py = (
                     "import subprocess\nfrom pathlib import Path\n"
                     f"subprocess.run(['pkill', '-f', 'llama-server.*--port {args.port}'], check=False)\n"
@@ -791,6 +815,9 @@ print("SERVER_OK", flush=True)
                     "print('CLEANED')\n"
                 )
                 run_retry(colab_exec_cmd(args.session), input_text=cleanup_py, timeout=60)
+    except Exception:
+        run_failed = True
+        raise
     finally:
         if tunnel_proc is not None:
             tunnel_proc.terminate()
@@ -800,11 +827,11 @@ print("SERVER_OK", flush=True)
                 tunnel_proc.kill()
         if exec_bridge is not None:
             exec_bridge.stop()
-        if started_session:
+        if started_session and (run_failed or not args.keep_session):
             print(f">>> Stopping Colab session '{args.session}' ...", flush=True)
             subprocess.run([COLAB_BIN, "stop", "-s", args.session], check=False)
             time.sleep(3)
-        print(">>> Verifying Colab usage (expect Active assignments: 0) ...", flush=True)
+        print(">>> Verifying Colab usage ...", flush=True)
         subprocess.run([COLAB_BIN, "usage"], check=False)
 
     print(f"=== MODELEVAL COLAB RUN DONE in {(time.monotonic()-t0)/60:.1f} min ===", flush=True)

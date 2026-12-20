@@ -30,6 +30,8 @@ pub struct ModelLoadSpec {
     pub model_id: String,
     pub model_path: PathBuf,
     pub projector_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_model_path: Option<PathBuf>,
     pub role: Role,
     pub context_tokens: u32,
     pub kv_quant: KvQuant,
@@ -103,6 +105,21 @@ pub struct TokenBitmaskRef {
     pub words: Vec<u32>,
 }
 
+impl TokenBitmaskRef {
+    pub fn allows(&self, token: i32) -> bool {
+        if token < 0 {
+            return false;
+        }
+        let idx = token as usize;
+        if idx >= self.vocab_size as usize {
+            return false;
+        }
+        self.words
+            .get(idx / 32)
+            .is_some_and(|w| (w & (1u32 << (idx % 32))) != 0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AheadVerdict {
     pub proposed_tokens: Vec<i32>,
@@ -166,6 +183,17 @@ pub trait ModelBackend: Send {
         add_generation_prompt: bool,
     ) -> Result<String>;
 
+    fn apply_chat_template_with_effort(
+        &self,
+        handle: ModelHandle,
+        messages: &[ChatMessage],
+        add_generation_prompt: bool,
+        reasoning_effort: Option<&str>,
+    ) -> Result<String> {
+        let _ = reasoning_effort;
+        self.apply_chat_template(handle, messages, add_generation_prompt)
+    }
+
     fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>>;
 
     fn vocab_token_bytes(&mut self, handle: ModelHandle) -> Result<Arc<Vec<Vec<u8>>>> {
@@ -183,6 +211,28 @@ pub trait ModelBackend: Send {
     fn supports_partial_kv_rollback(&self, handle: ModelHandle) -> bool {
         let _ = handle;
         true
+    }
+
+    fn active_spec_mode(&self, handle: ModelHandle) -> Option<SpecMode> {
+        let _ = handle;
+        None
+    }
+
+    fn draft_block_limit(&self, handle: ModelHandle) -> Option<usize> {
+        let _ = handle;
+        None
+    }
+
+    fn propose_draft_tokens(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        pos0: u32,
+        last_token: i32,
+        limit: usize,
+    ) -> Result<Vec<i32>> {
+        let _ = (handle, slot, pos0, last_token, limit);
+        Ok(Vec::new())
     }
 
     fn copy_slot_kv(&mut self, _handle: ModelHandle, _from: SlotId, _to: SlotId) -> Result<bool> {
@@ -219,6 +269,29 @@ pub trait ModelBackend: Send {
         batch: &[DecodeSlotStep],
         grammar_masks: &[Option<TokenBitmaskRef>],
     ) -> Result<Vec<VerifyOutcome>>;
+
+    fn verify_and_sample_masked(
+        &mut self,
+        handle: ModelHandle,
+        step: &DecodeSlotStep,
+        row_masks: &[TokenBitmaskRef],
+    ) -> Result<VerifyOutcome> {
+        let single = match &step.rows {
+            DecodeRows::Exact { pending_token, .. }
+            | DecodeRows::FrontPrefetch { pending_token, .. } => DecodeSlotStep {
+                rows: DecodeRows::Exact {
+                    pending_token: *pending_token,
+                    acceptable_proposals: Vec::new(),
+                },
+                ..step.clone()
+            },
+        };
+        let mask = row_masks.first().cloned();
+        let mut outcomes = self.verify_and_sample(handle, &[single], &[mask])?;
+        outcomes
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("verify_and_sample returned empty outcomes"))
+    }
 
     fn save_prefix_anchor(
         &mut self,

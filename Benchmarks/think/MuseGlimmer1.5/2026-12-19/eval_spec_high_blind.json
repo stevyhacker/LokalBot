@@ -1,0 +1,112 @@
+{
+  "llama_tag": "b13523",
+  "description": "Muse Glimmer 1.5 30B (QAD INT4-Q4_K + DFlash-2) pushed to reasoning_effort=high on Golden6, Private28, and Blind21 (with TaskReasoning::Off / notesRepair pinned to low + 512 allowance), plus Blind21 paired comparison against Muse Glimmer 1.5 medium and shipped Qwen4-35B-A3B (low, high) on one Colab NVIDIA L4 24 GB GPU with llama.cpp b13523 CUDA 12.8.",
+  "models": [
+    {
+      "label": "muse-glimmer-1.5-high",
+      "model_id": "muse-glimmer-1.5-30b",
+      "gguf_files": [
+        {
+          "filename": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91"
+        },
+        {
+          "filename": "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2"
+        }
+      ],
+      "parallel": 2,
+      "ctx_per_slot": 16384,
+      "server_extra_args": "--kv-unified -ub 2048 --cache-type-k q8_0 --cache-type-v q8_0 --model-draft /content/models/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --spec-type draft-dflash2 --spec-draft-n-max 15 -ngld 999",
+      "extra_body": {},
+      "public_suites": [],
+      "public_reasoning_levels": ["high"],
+      "notes_suites": ["golden6", "private28", "blind21"],
+      "notes_reasoning_levels": ["high"],
+      "notes_overrides": {
+        "chat_template_kwargs": {
+          "reasoning_effort": "high"
+        },
+        "_off_overrides": {
+          "chat_template_kwargs": {
+            "reasoning_effort": "low"
+          }
+        },
+        "_off_max_tokens_add": 512
+      }
+    },
+    {
+      "label": "muse-glimmer-1.5-medium-blind21",
+      "model_id": "muse-glimmer-1.5-30b",
+      "gguf_files": [
+        {
+          "filename": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91"
+        },
+        {
+          "filename": "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2"
+        }
+      ],
+      "parallel": 2,
+      "ctx_per_slot": 16384,
+      "server_extra_args": "--kv-unified -ub 2048 --cache-type-k q8_0 --cache-type-v q8_0 --model-draft /content/models/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf --spec-type draft-dflash2 --spec-draft-n-max 15 -ngld 999",
+      "extra_body": {},
+      "public_suites": [],
+      "public_reasoning_levels": ["medium"],
+      "notes_suites": ["blind21"],
+      "notes_reasoning_levels": ["medium"],
+      "notes_overrides": {
+        "chat_template_kwargs": {
+          "reasoning_effort": "medium"
+        },
+        "_off_overrides": {
+          "chat_template_kwargs": {
+            "reasoning_effort": "low"
+          }
+        },
+        "_off_max_tokens_add": 512
+      }
+    },
+    {
+      "label": "qwen4-35b-a3b-blind21",
+      "model_id": "qwen4-35b-a3b",
+      "gguf_files": [
+        {
+          "filename": "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+          "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+          "sha256": "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"
+        },
+        {
+          "filename": "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+          "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf",
+          "sha256": "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"
+        },
+        {
+          "filename": "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+          "url": "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/06c1bf24df22f0045948928730f4ac8169a81f30/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf",
+          "sha256": "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7"
+        }
+      ],
+      "parallel": 2,
+      "ctx_per_slot": 16384,
+      "server_extra_args": "--kv-unified --min-p 0 --top-k 20 -ub 2048 --cache-type-k q8_0 --cache-type-v q8_0 --spec-type ngram-mod",
+      "extra_body": {
+        "min_p": 0.0,
+        "top_k": 20
+      },
+      "public_suites": [],
+      "public_reasoning_levels": ["low", "high"],
+      "notes_suites": ["blind21"],
+      "notes_reasoning_levels": ["low", "high"],
+      "notes_overrides": {
+        "min_p": 0.0,
+        "top_k": 20
+      }
+    }
+  ]
+}

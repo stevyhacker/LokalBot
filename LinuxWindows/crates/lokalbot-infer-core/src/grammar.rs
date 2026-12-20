@@ -300,83 +300,173 @@ impl GrammarMatcher {
                 primary_eos,
                 eog_tokens,
                 ..
+            } => build_llg_bitmask(matcher, *vocab_size, *primary_eos, eog_tokens),
+            Self::TokenHealPrefix {
+                remaining,
+                vocab_bytes,
+                eog_tokens,
+            } => build_prefix_bitmask(remaining, vocab_bytes, eog_tokens),
+        }
+    }
+
+    pub fn speculative_bitmasks(
+        &mut self,
+        proposals: &[i32],
+    ) -> Result<(Vec<i32>, Vec<TokenBitmaskRef>)> {
+        let first_mask = self.build_bitmask()?;
+        if proposals.is_empty() {
+            return Ok((Vec::new(), vec![first_mask]));
+        }
+        let mut accepted = Vec::with_capacity(proposals.len());
+        let mut masks = Vec::with_capacity(1 + proposals.len());
+        masks.push(first_mask);
+        match self {
+            Self::Llg {
+                matcher,
+                vocab_size,
+                primary_eos,
+                eog_tokens,
+                finished,
             } => {
-                let vob = matcher.compute_mask_or_eos()?;
-                let word_count = vocab_size.div_ceil(32);
-                let mut words = vec![0u32; word_count];
-                let raw_slice = vob.as_slice();
-                let copy_len = words.len().min(raw_slice.len());
-                words[..copy_len].copy_from_slice(&raw_slice[..copy_len]);
-                let rem = *vocab_size % 32;
-                if rem != 0
-                    && let Some(last) = words.last_mut()
-                {
-                    *last &= (1u32 << rem) - 1;
-                }
-                let eos_allowed = vob.is_allowed(*primary_eos);
-                for &eog in eog_tokens.iter() {
-                    if eog >= 0 && (eog as usize) < *vocab_size {
-                        let idx = eog as usize;
-                        if eos_allowed {
-                            words[idx / 32] |= 1u32 << (idx % 32);
-                        } else {
-                            words[idx / 32] &= !(1u32 << (idx % 32));
+                let was_finished = *finished;
+                let mut consumed = 0usize;
+                for &tok in proposals {
+                    if tok < 0 || eog_tokens.contains(&tok) {
+                        break;
+                    }
+                    if !masks.last().is_some_and(|m| m.allows(tok)) {
+                        break;
+                    }
+                    if matcher.consume_token(tok as u32).is_err() {
+                        break;
+                    }
+                    consumed += 1;
+                    match build_llg_bitmask(matcher, *vocab_size, *primary_eos, eog_tokens) {
+                        Ok(next_mask) => {
+                            accepted.push(tok);
+                            masks.push(next_mask);
                         }
+                        Err(_) => break,
                     }
                 }
-                if !words.iter().any(|&w| w != 0) {
-                    return Err(anyhow!("grammar mask allows no vocabulary tokens"));
+                if consumed > 0 {
+                    matcher.rollback(consumed)?;
+                    *finished = was_finished;
                 }
-                Ok(TokenBitmaskRef {
-                    vocab_size: *vocab_size as u32,
-                    words,
-                })
             }
             Self::TokenHealPrefix {
                 remaining,
                 vocab_bytes,
                 eog_tokens,
             } => {
-                let vocab_size = vocab_bytes.len();
-                let word_count = vocab_size.div_ceil(32);
-                let mut words = vec![0u32; word_count];
-                if remaining.is_empty() {
-                    words.fill(u32::MAX);
-                    let rem = vocab_size % 32;
-                    if rem != 0
-                        && let Some(last) = words.last_mut()
-                    {
-                        *last &= (1u32 << rem) - 1;
+                let saved_remaining = remaining.clone();
+                for &tok in proposals {
+                    if tok < 0 || eog_tokens.contains(&tok) {
+                        break;
                     }
-                    return Ok(TokenBitmaskRef {
-                        vocab_size: vocab_size as u32,
-                        words,
-                    });
-                }
-                let mut any_allowed = false;
-                for (idx, piece) in vocab_bytes.iter().enumerate() {
-                    if piece.is_empty() || eog_tokens.contains(&(idx as i32)) {
-                        continue;
+                    if !masks.last().is_some_and(|m| m.allows(tok)) {
+                        break;
                     }
-                    if remaining.starts_with(piece.as_slice())
-                        || piece.as_slice().starts_with(remaining.as_slice())
-                    {
-                        words[idx / 32] |= 1u32 << (idx % 32);
-                        any_allowed = true;
+                    let piece = vocab_bytes
+                        .get(tok as usize)
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    if consume_prefix_bytes(remaining, piece).is_err() {
+                        break;
+                    }
+                    match build_prefix_bitmask(remaining, vocab_bytes, eog_tokens) {
+                        Ok(next_mask) => {
+                            accepted.push(tok);
+                            masks.push(next_mask);
+                        }
+                        Err(_) => break,
                     }
                 }
-                if !any_allowed {
-                    return Err(anyhow!(
-                        "token-heal prefix grammar matched no vocabulary tokens"
-                    ));
-                }
-                Ok(TokenBitmaskRef {
-                    vocab_size: vocab_size as u32,
-                    words,
-                })
+                *remaining = saved_remaining;
+            }
+        }
+        Ok((accepted, masks))
+    }
+}
+
+fn build_llg_bitmask(
+    matcher: &mut LlgMatcher,
+    vocab_size: usize,
+    primary_eos: u32,
+    eog_tokens: &[i32],
+) -> Result<TokenBitmaskRef> {
+    let vob = matcher.compute_mask_or_eos()?;
+    let word_count = vocab_size.div_ceil(32);
+    let mut words = vec![0u32; word_count];
+    let raw_slice = vob.as_slice();
+    let copy_len = words.len().min(raw_slice.len());
+    words[..copy_len].copy_from_slice(&raw_slice[..copy_len]);
+    let rem = vocab_size % 32;
+    if rem != 0
+        && let Some(last) = words.last_mut()
+    {
+        *last &= (1u32 << rem) - 1;
+    }
+    let eos_allowed = vob.is_allowed(primary_eos);
+    for &eog in eog_tokens.iter() {
+        if eog >= 0 && (eog as usize) < vocab_size {
+            let idx = eog as usize;
+            if eos_allowed {
+                words[idx / 32] |= 1u32 << (idx % 32);
+            } else {
+                words[idx / 32] &= !(1u32 << (idx % 32));
             }
         }
     }
+    if !words.iter().any(|&w| w != 0) {
+        return Err(anyhow!("grammar mask allows no vocabulary tokens"));
+    }
+    Ok(TokenBitmaskRef {
+        vocab_size: vocab_size as u32,
+        words,
+    })
+}
+
+fn build_prefix_bitmask(
+    remaining: &[u8],
+    vocab_bytes: &[Vec<u8>],
+    eog_tokens: &[i32],
+) -> Result<TokenBitmaskRef> {
+    let vocab_size = vocab_bytes.len();
+    let word_count = vocab_size.div_ceil(32);
+    let mut words = vec![0u32; word_count];
+    if remaining.is_empty() {
+        words.fill(u32::MAX);
+        let rem = vocab_size % 32;
+        if rem != 0
+            && let Some(last) = words.last_mut()
+        {
+            *last &= (1u32 << rem) - 1;
+        }
+        return Ok(TokenBitmaskRef {
+            vocab_size: vocab_size as u32,
+            words,
+        });
+    }
+    let mut any_allowed = false;
+    for (idx, piece) in vocab_bytes.iter().enumerate() {
+        if piece.is_empty() || eog_tokens.contains(&(idx as i32)) {
+            continue;
+        }
+        if remaining.starts_with(piece.as_slice()) || piece.as_slice().starts_with(remaining) {
+            words[idx / 32] |= 1u32 << (idx % 32);
+            any_allowed = true;
+        }
+    }
+    if !any_allowed {
+        return Err(anyhow!(
+            "token-heal prefix grammar matched no vocabulary tokens"
+        ));
+    }
+    Ok(TokenBitmaskRef {
+        vocab_size: vocab_size as u32,
+        words,
+    })
 }
 
 fn consume_prefix_bytes(remaining: &mut Vec<u8>, piece: &[u8]) -> Result<()> {
@@ -943,5 +1033,74 @@ mod tests {
         assert!(defined.contains("abcdefghij"));
         assert!(defined.contains("abcdefghij_2"));
         assert!(defined.contains("abcdefghij_1025"));
+    }
+
+    #[test]
+    fn speculative_bitmasks_truncate_on_invalid_proposal_and_roll_back_cleanly() {
+        let factory = byte_factory();
+        let schema = serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ok"],
+            "properties": {
+                "ok": {"type": "boolean"}
+            }
+        });
+        let spec = GrammarSpec {
+            kind: GrammarKind::JsonSchema,
+            payload: Some(schema.to_string()),
+        };
+        let mut matcher = GrammarMatcher::from_spec(&factory, &spec).unwrap().unwrap();
+        let base_mask = matcher.build_bitmask().unwrap();
+
+        let full_json: Vec<i32> = br#"{"ok":true}"#.iter().map(|&b| i32::from(b)).collect();
+        let (accepted_all, masks_all) = matcher.speculative_bitmasks(&full_json).unwrap();
+        assert_eq!(accepted_all, full_json);
+        assert_eq!(masks_all.len(), full_json.len() + 1);
+        assert!(mask_allows(masks_all.last().unwrap(), 255));
+        assert!(!matcher.is_finished());
+        assert_eq!(matcher.build_bitmask().unwrap(), base_mask);
+
+        let with_bad: Vec<i32> = br#"{"ok":X}"#.iter().map(|&b| i32::from(b)).collect();
+        let (accepted_prefix, masks_prefix) = matcher.speculative_bitmasks(&with_bad).unwrap();
+        let expected_prefix: Vec<i32> = br#"{"ok":"#.iter().map(|&b| i32::from(b)).collect();
+        assert_eq!(accepted_prefix, expected_prefix);
+        assert_eq!(masks_prefix.len(), expected_prefix.len() + 1);
+        assert!(mask_allows(masks_prefix.last().unwrap(), i32::from(b't')));
+        assert!(!mask_allows(masks_prefix.last().unwrap(), i32::from(b'X')));
+        assert_eq!(matcher.build_bitmask().unwrap(), base_mask);
+
+        for &tok in &full_json {
+            let m = matcher.build_bitmask().unwrap();
+            assert!(mask_allows(&m, tok));
+            matcher.consume_token(tok, &[tok as u8]).unwrap();
+        }
+        assert!(mask_allows(&matcher.build_bitmask().unwrap(), 255));
+    }
+
+    #[test]
+    fn speculative_bitmasks_restore_token_heal_prefix_state() {
+        let vocab = vec![
+            b"<eos>".to_vec(),
+            b"he".to_vec(),
+            b"llo".to_vec(),
+            b"!".to_vec(),
+            b"zzz".to_vec(),
+        ];
+        let factory = GrammarFactory::new(Arc::new(vocab), vec![0]).unwrap();
+        let spec = GrammarSpec {
+            kind: GrammarKind::TokenHealPrefix,
+            payload: Some("hello".into()),
+        };
+        let mut matcher = GrammarMatcher::from_spec(&factory, &spec).unwrap().unwrap();
+        let base_mask = matcher.build_bitmask().unwrap();
+        let (accepted, masks) = matcher.speculative_bitmasks(&[1, 2, 3, 0]).unwrap();
+        assert_eq!(accepted, vec![1, 2, 3]);
+        assert_eq!(masks.len(), 4);
+        assert!(mask_allows(&masks[0], 1));
+        assert!(mask_allows(&masks[1], 2));
+        assert!(mask_allows(&masks[2], 3));
+        assert!(mask_allows(&masks[3], 4));
+        assert_eq!(matcher.build_bitmask().unwrap(), base_mask);
     }
 }

@@ -43,6 +43,15 @@ enum MainLLMRuntimePolicy {
         return ModelCatalog.entries.first(where: { $0.fileName == name })?.id
     }
 
+    static func draftModelURL(forModelURL url: URL) -> URL? {
+        let name = url.lastPathComponent
+        guard let draftFileName = ModelCatalog.entries.first(where: { $0.fileName == name })?.draftFileName else {
+            return nil
+        }
+        let candidate = url.deletingLastPathComponent().appendingPathComponent(draftFileName)
+        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+    }
+
     static func moeCacheMiB(
         forModelID modelID: String,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
@@ -55,12 +64,26 @@ enum MainLLMRuntimePolicy {
         return max(minimumMoECacheMiB, aligned)
     }
 
+    static func dflash2ExtraArguments(draftModelURL: URL) -> [String] {
+        [
+            "--model-draft", draftModelURL.path,
+            "--spec-type", "draft-dflash2",
+            "--spec-draft-n-max", "15",
+            "-ngld", "999",
+        ]
+    }
+
     static func modelExtraArguments(
         forModelID modelID: String,
+        draftModelURL: URL? = nil,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> [String] {
-        guard largeMoEProfile(forModelID: modelID) != nil else { return [] }
-        var args = ["--spec-type", "ngram-mod"]
+        var args: [String] = []
+        if let draftModelURL {
+            args.append(contentsOf: dflash2ExtraArguments(draftModelURL: draftModelURL))
+        } else if largeMoEProfile(forModelID: modelID) != nil {
+            args.append(contentsOf: ["--spec-type", "ngram-mod"])
+        }
         if let cacheMiB = moeCacheMiB(forModelID: modelID, physicalMemoryBytes: physicalMemoryBytes) {
             args.append(contentsOf: ["--cpu-moe", "--moe-cache-mib", String(cacheMiB)])
         }
@@ -69,10 +92,19 @@ enum MainLLMRuntimePolicy {
 
     static func modelExtraArguments(
         forModelURL url: URL,
+        draftModelURL: URL? = nil,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> [String] {
-        guard let modelID = catalogModelID(forModelURL: url) else { return [] }
-        return modelExtraArguments(forModelID: modelID, physicalMemoryBytes: physicalMemoryBytes)
+        if let modelID = catalogModelID(forModelURL: url) {
+            return modelExtraArguments(
+                forModelID: modelID,
+                draftModelURL: draftModelURL,
+                physicalMemoryBytes: physicalMemoryBytes)
+        }
+        if let draftModelURL {
+            return dflash2ExtraArguments(draftModelURL: draftModelURL)
+        }
+        return []
     }
 
     static func requestOverrides(for modelID: String) -> [String: Any] {
@@ -309,11 +341,17 @@ actor LlamaServer {
         failedUnified = (modelPath, .now.advanced(by: .seconds(3_600)))
     }
 
-    private func effectiveExtraArgs(modelAt url: URL, projectorAt projectorURL: URL?) -> [String] {
+    private func effectiveExtraArgs(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        draftAt draftModelURL: URL? = nil
+    ) -> [String] {
         var args = extraArgs
         if role == .main {
+            let resolvedDraft = draftModelURL ?? MainLLMRuntimePolicy.draftModelURL(forModelURL: url)
             args.append(contentsOf: MainLLMRuntimePolicy.modelExtraArguments(
                 forModelURL: url,
+                draftModelURL: resolvedDraft,
                 physicalMemoryBytes: physicalMemoryBytes))
         }
         if let projectorURL, !args.contains("--mmproj") {
@@ -396,12 +434,14 @@ actor LlamaServer {
             let authenticationToken = sessionAuthenticationToken
             let authenticationTokenURL = try writeAuthenticationTokenFile(authenticationToken)
             let launchEnvironment = ProcessInfo.processInfo.environment.merging(environment) { _, added in added }
+            let draftURL = role == .main ? MainLLMRuntimePolicy.draftModelURL(forModelURL: url) : nil
             let unifiedPlan = preferUnified ? UnifiedInferMode.launchPlan(
                 role: role,
                 llamaServerBinary: binary,
                 modelURL: url,
                 modelID: MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
                 projectorURL: projectorURL,
+                draftModelURL: draftURL,
                 port: port,
                 contextTokens: contextTokens,
                 authenticationTokenFileURL: authenticationTokenURL,
@@ -498,6 +538,13 @@ actor LlamaServer {
             projectorBytes = ModelResidency.weightBytes(
                 at: URL(fileURLWithPath: launchExtraArgs[projectorFlag + 1]))
         }
+        var draftBytes: Int64 = 0
+        if let draftFlag = launchExtraArgs.firstIndex(of: "--model-draft"),
+           launchExtraArgs.indices.contains(draftFlag + 1) {
+            draftBytes = ModelResidency.weightBytes(
+                at: URL(fileURLWithPath: launchExtraArgs[draftFlag + 1]))
+        }
+        let sidecarBytes = Self.saturatingAdd(projectorBytes, draftBytes)
         if role == .main,
            let modelID = MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
            let profile = MainLLMRuntimePolicy.largeMoEProfile(forModelID: modelID),
@@ -505,9 +552,9 @@ actor LlamaServer {
                forModelID: modelID,
                physicalMemoryBytes: physicalMemoryBytes) {
             let cachedTotal = Int64(profile.baseResidentMiB + cacheMiB) * 1_048_576
-            return Self.saturatingAdd(cachedTotal, projectorBytes)
+            return Self.saturatingAdd(cachedTotal, sidecarBytes)
         }
-        let total = Self.saturatingAdd(ModelResidency.weightBytes(at: url), projectorBytes)
+        let total = Self.saturatingAdd(ModelResidency.weightBytes(at: url), sidecarBytes)
         return Self.saturatingAdd(total, max(0, runtimeAllowanceBytes))
     }
 

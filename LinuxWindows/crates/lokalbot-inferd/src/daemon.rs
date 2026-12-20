@@ -329,6 +329,7 @@ mod tests {
                 model_id: "moe-a".into(),
                 model_path: PathBuf::from("/nonexistent/moe-a.gguf"),
                 projector_path: None,
+                draft_model_path: None,
                 role: Role::Think,
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Q8_0,
@@ -345,6 +346,7 @@ mod tests {
                 model_id: "embed-b".into(),
                 model_path: PathBuf::from("/nonexistent/embed-b.gguf"),
                 projector_path: None,
+                draft_model_path: None,
                 role: Role::Embedder,
                 context_tokens: 2_048,
                 kv_quant: KvQuant::Fp16,
@@ -362,6 +364,7 @@ mod tests {
                 model_id: "model-c".into(),
                 model_path: PathBuf::from("/nonexistent/model-c.gguf"),
                 projector_path: None,
+                draft_model_path: None,
                 role: Role::Think,
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Q8_0,
@@ -1254,6 +1257,7 @@ mod tests {
                 model_id: "busy-think".into(),
                 model_path: PathBuf::from("/nonexistent/think.gguf"),
                 projector_path: None,
+                draft_model_path: None,
                 role: lokalbot_infer_proto::Role::Think,
                 context_tokens: 32_768,
                 kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
@@ -1322,6 +1326,7 @@ mod tests {
                 model_id: "lfm2.5-1.2b".into(),
                 model_path: PathBuf::from("/nonexistent/lfm2.5.gguf"),
                 projector_path: None,
+                draft_model_path: None,
                 role: lokalbot_infer_proto::Role::Autocomplete,
                 context_tokens: 4_096,
                 kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
@@ -1633,5 +1638,68 @@ mod tests {
             "predicted_ms={predicted_ms} should exclude prompt_ms={}",
             stats.prompt_ms
         );
+    }
+
+    #[test]
+    fn dflash2_speculative_verification_accelerates_strict_json_schema_generation() {
+        use lokalbot_infer_core::ModelLoadSpec;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            GrammarKind, GrammarSpec, InferEventKind, InferRequest, KvQuant, Priority, Role,
+            SpecMode, ThinkingMode,
+        };
+
+        let exec = InMemoryGgmlExecutor::default().with_dflash2_proposals(vec![3, 4, 5, 6, 7]);
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap();
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "muse-glimmer-1.5-30b".into(),
+                model_path: PathBuf::from("/nonexistent/glimmer.gguf"),
+                projector_path: None,
+                draft_model_path: Some(PathBuf::from("/nonexistent/dflash-glimmer.gguf")),
+                role: Role::Think,
+                context_tokens: 32_768,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::DFlash2,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        let schema = r#"{"type":"object","additionalProperties":false,"required":["ok"],"properties":{"ok":{"type":"boolean"}}}"#;
+        let req = InferRequest {
+            request_id: 77,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: "muse-glimmer-1.5-30b".into(),
+            model_path: "/nonexistent/glimmer.gguf".into(),
+            prompt: "return json".into(),
+            grammar: GrammarSpec {
+                kind: GrammarKind::JsonSchema,
+                payload: Some(schema.into()),
+            },
+            max_answer_tokens: 16,
+            thinking_mode: ThinkingMode::HardOff,
+            ..Default::default()
+        };
+        let mut answer = String::new();
+        let mut done_stats = None;
+        engine
+            .submit(req, &mut |evt| match evt.kind {
+                InferEventKind::AnswerDelta => answer.push_str(&evt.text),
+                InferEventKind::Done => done_stats = Some(evt.stats),
+                _ => {}
+            })
+            .unwrap();
+        assert_eq!(answer, r#"{"ok":true}"#);
+        let stats = done_stats.expect("done stats");
+        assert_eq!(stats.draft_proposed, 5);
+        assert_eq!(stats.draft_accepted, 5);
+        engine.with_backend_ref(|b| {
+            assert_eq!(b.executor().draft_proposals_requested, 1);
+            assert_eq!(b.executor().masked_spec_steps_executed, 1);
+            assert_eq!(b.executor().decode_steps_executed, 1);
+        });
     }
 }

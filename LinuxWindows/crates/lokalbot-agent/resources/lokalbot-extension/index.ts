@@ -266,6 +266,10 @@ function isDefaultThinkingOffLlamaModel(model: string): boolean {
   return /^qwen3\.5-(?:2b|4b)-lokalbot-v\d+$/i.test(model.trim());
 }
 
+function isGlimmerEffortModel(model: string): boolean {
+  return /glimmer/i.test(model.trim());
+}
+
 export function applyReasoningLevel(
   payload: Record<string, unknown>,
   level: ReasoningLevel,
@@ -283,20 +287,25 @@ export function applyReasoningLevel(
   const effort = level === "off" ? "none" : level;
   switch (dialect) {
     case "llama-server": {
+      const glimmer = effortTemplate && isGlimmerEffortModel(model);
+      const effectiveLevel: Exclude<ReasoningLevel, "automatic"> = glimmer
+        ? (level === "off" || level === "minimal" ? "low" : level === "max" ? "xhigh" : level)
+        : level;
+      const effectiveEffort = effectiveLevel === "off" ? "none" : effectiveLevel;
       const ceiling = payload.max_tokens ?? payload.max_completion_tokens;
       const budget = typeof ceiling === "number"
-        ? Math.min(THINKING_BUDGETS[level], Math.floor(ceiling / 2))
-        : THINKING_BUDGETS[level];
+        ? Math.min(THINKING_BUDGETS[effectiveLevel], Math.floor(ceiling / 2))
+        : THINKING_BUDGETS[effectiveLevel];
       const shaped: Record<string, unknown> = { ...payload, thinking_budget_tokens: budget };
       const kwargs = (payload.chat_template_kwargs ?? {}) as Record<string, unknown>;
-      if (budget === 0) {
+      if (budget === 0 && !glimmer) {
         shaped.chat_template_kwargs = { ...kwargs, enable_thinking: false };
       } else if (isDefaultOff) {
         shaped.chat_template_kwargs = { ...kwargs, enable_thinking: true };
       }
       if (effortTemplate) {
         const shapedKwargs = (shaped.chat_template_kwargs ?? {}) as Record<string, unknown>;
-        shaped.chat_template_kwargs = { ...shapedKwargs, reasoning_effort: effort };
+        shaped.chat_template_kwargs = { ...shapedKwargs, reasoning_effort: effectiveEffort };
       }
       return shaped;
     }

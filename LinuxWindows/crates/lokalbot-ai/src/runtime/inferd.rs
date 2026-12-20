@@ -201,6 +201,35 @@ pub fn build_role_launch_plan(
     inferd_binary: &Path,
     total_vram_mib: Option<u64>,
 ) -> Option<UnifiedProcessLaunchPlan> {
+    build_role_launch_plan_with_draft(
+        role,
+        paths,
+        llama_server_binary,
+        model_id,
+        model_path,
+        None,
+        port,
+        context_tokens,
+        token_file,
+        inferd_binary,
+        total_vram_mib,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_role_launch_plan_with_draft(
+    role: super::Role,
+    paths: &LibraryPaths,
+    llama_server_binary: &Path,
+    model_id: &str,
+    model_path: &Path,
+    draft_model_path: Option<&Path>,
+    port: u16,
+    context_tokens: u32,
+    token_file: &Path,
+    inferd_binary: &Path,
+    total_vram_mib: Option<u64>,
+) -> Option<UnifiedProcessLaunchPlan> {
     let role_arg = cli_role_name(role)?;
     let lib_dir = llama_server_binary.parent()?.to_path_buf();
     let libllama = find_libllama_in_dir(&lib_dir)?;
@@ -230,6 +259,12 @@ pub fn build_role_launch_plan(
         "--token-file".into(),
         token_file.to_string_lossy().into_owned(),
     ];
+    if role == super::Role::Main
+        && let Some(draft_path) = draft_model_path
+    {
+        args.push("--draft-model".into());
+        args.push(draft_path.to_string_lossy().into_owned());
+    }
     if let Some(ram_mib) = detect_system_ram_mib() {
         args.push("--ram-mib".into());
         args.push(ram_mib.to_string());
@@ -355,6 +390,7 @@ pub struct UnifiedDaemonLaunchSpec {
     pub inferd_bin: PathBuf,
     pub libllama_path: Option<PathBuf>,
     pub model_path: Option<PathBuf>,
+    pub draft_model_path: Option<PathBuf>,
     pub model_id: String,
     pub context_tokens: u32,
     pub http_port: Option<u16>,
@@ -443,6 +479,9 @@ pub fn ensure_daemon_running(
     }
     if let Some(model) = &spec.model_path {
         cmd.arg("--model").arg(model);
+    }
+    if let Some(draft) = &spec.draft_model_path {
+        cmd.arg("--draft-model").arg(draft);
     }
 
     let mut child = cmd.spawn()?;
@@ -795,6 +834,28 @@ mod tests {
                 None,
             )
             .is_none()
+        );
+
+        let draft_path = dir.path().join("dflash-glimmer.gguf");
+        let dflash_plan = build_role_launch_plan_with_draft(
+            super::super::Role::Main,
+            &paths,
+            &llama_bin,
+            "muse-glimmer-1.5-30b",
+            &model_path,
+            Some(&draft_path),
+            17_872,
+            32_768,
+            &token_file,
+            &inferd_bin,
+            Some(24_576),
+        )
+        .unwrap();
+        assert!(
+            dflash_plan
+                .args
+                .windows(2)
+                .any(|w| { w[0] == "--draft-model" && w[1] == draft_path.to_string_lossy() })
         );
     }
 

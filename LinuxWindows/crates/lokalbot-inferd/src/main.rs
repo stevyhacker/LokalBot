@@ -9,7 +9,7 @@ use clap::Parser;
 use lokalbot_infer_core::{MemoryPlatform, ModelLoadSpec, RuntimeMode};
 use lokalbot_infer_ggml::{
     ComputeKind, GgmlBackend, HardwareProfile, InMemoryGgmlExecutor, LibLlamaExecutor,
-    LibLlamaLibrary, build_launch_plan,
+    LibLlamaLibrary, build_launch_plan_with_draft,
 };
 use lokalbot_infer_proto::Role;
 use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
@@ -39,6 +39,8 @@ struct Args {
     libllama: Option<PathBuf>,
     #[arg(long)]
     model: Option<PathBuf>,
+    #[arg(long)]
+    draft_model: Option<PathBuf>,
     #[arg(long, default_value = "default")]
     model_id: String,
     #[arg(long, default_value = "think")]
@@ -289,11 +291,18 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     )?);
     let preload_role = parse_role(&args.role);
     if let Some(model_path) = &args.model {
-        let plan = build_launch_plan(preload_role, &args.model_id, &hardware, false);
+        let plan = build_launch_plan_with_draft(
+            preload_role,
+            &args.model_id,
+            &hardware,
+            false,
+            args.draft_model.as_deref(),
+        );
         engine.preload_model(&ModelLoadSpec {
             model_id: args.model_id.clone(),
             model_path: model_path.clone(),
             projector_path: None,
+            draft_model_path: args.draft_model.clone(),
             role: preload_role,
             context_tokens: args.context_tokens,
             kv_quant: plan.kv_quant,
@@ -419,6 +428,24 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(parsed.token_file, Some(PathBuf::from("/tmp/inferd.token")));
+        assert_eq!(parsed.draft_model, None);
+
+        let with_draft = Args::try_parse_from([
+            "lokalbot-inferd",
+            "--socket",
+            "/tmp/inferd.sock",
+            "--marker",
+            "/tmp/inferd.pid.json",
+            "--model",
+            "/models/glimmer.gguf",
+            "--draft-model",
+            "/models/dflash-glimmer.gguf",
+        ])
+        .unwrap();
+        assert_eq!(
+            with_draft.draft_model,
+            Some(PathBuf::from("/models/dflash-glimmer.gguf"))
+        );
 
         let rejected = Args::try_parse_from([
             "lokalbot-inferd",

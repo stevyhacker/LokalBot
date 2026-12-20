@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use lokalbot_infer_core::{MACOS_WIRED_CAP_PERCENT, ModelArchClass};
 use lokalbot_infer_proto::{KvQuant, Role, SpecMode};
 use serde::{Deserialize, Serialize};
@@ -72,6 +74,16 @@ pub fn build_launch_plan(
     hardware: &HardwareProfile,
     has_weight_drafter: bool,
 ) -> GgmlLaunchPlan {
+    build_launch_plan_with_draft(role, model_id, hardware, has_weight_drafter, None)
+}
+
+pub fn build_launch_plan_with_draft(
+    role: Role,
+    model_id: &str,
+    hardware: &HardwareProfile,
+    has_weight_drafter: bool,
+    draft_model_path: Option<&Path>,
+) -> GgmlLaunchPlan {
     let mut cli_args = Vec::new();
     let split_decode_to_cpu = hardware.prefers_split_prefill_gpu_decode_cpu();
 
@@ -96,11 +108,26 @@ pub fn build_launch_plan(
                 "--reasoning".into(),
                 "auto".into(),
             ]);
-            let spec_mode =
-                ModelArchClass::from_model_id(model_id).default_spec_mode(has_weight_drafter);
-            if let Some(spec_flag) = spec_mode.llama_spec_type() {
-                cli_args.extend(["--spec-type".into(), spec_flag.into()]);
-            }
+            let spec_mode = if let Some(draft_path) = draft_model_path {
+                cli_args.extend([
+                    "--model-draft".into(),
+                    draft_path.to_string_lossy().into_owned(),
+                    "--spec-type".into(),
+                    "draft-dflash2".into(),
+                    "--spec-draft-n-max".into(),
+                    "15".into(),
+                    "-ngld".into(),
+                    "999".into(),
+                ]);
+                SpecMode::DFlash2
+            } else {
+                let mode =
+                    ModelArchClass::from_model_id(model_id).default_spec_mode(has_weight_drafter);
+                if let Some(spec_flag) = mode.llama_spec_type() {
+                    cli_args.extend(["--spec-type".into(), spec_flag.into()]);
+                }
+                mode
+            };
             let moe_cache_mib = recommended_moe_cache_mib(model_id, hardware);
             let cpu_moe = moe_cache_mib.is_some();
             if let Some(mib) = moe_cache_mib {
@@ -223,5 +250,42 @@ mod tests {
             false,
         );
         assert_eq!(autocomplete.flash_attn, Some("off"));
+    }
+
+    #[test]
+    fn think_plan_with_draft_model_selects_dflash2() {
+        let l4 = HardwareProfile::from_list_devices_line(
+            ComputeKind::Cuda,
+            "NVIDIA L4 (23034 MiB, 22481 MiB free)",
+            32_768,
+        );
+        let plan = build_launch_plan_with_draft(
+            Role::Think,
+            "muse-glimmer-1.5-30b",
+            &l4,
+            false,
+            Some(Path::new("/models/dflash-glimmer.gguf")),
+        );
+        assert_eq!(plan.spec_mode, SpecMode::DFlash2);
+        assert!(
+            plan.cli_args
+                .windows(2)
+                .any(|w| { w[0] == "--model-draft" && w[1] == "/models/dflash-glimmer.gguf" })
+        );
+        assert!(
+            plan.cli_args
+                .windows(2)
+                .any(|w| w[0] == "--spec-type" && w[1] == "draft-dflash2")
+        );
+        assert!(
+            plan.cli_args
+                .windows(2)
+                .any(|w| w[0] == "--spec-draft-n-max" && w[1] == "15")
+        );
+        assert!(
+            plan.cli_args
+                .windows(2)
+                .any(|w| w[0] == "-ngld" && w[1] == "999")
+        );
     }
 }

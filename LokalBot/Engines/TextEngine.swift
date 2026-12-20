@@ -1138,7 +1138,8 @@ struct OpenAICompatibleEngine: TextEngine {
                 body["temperature"] = max(0, temperature)
             }
             var template = body["chat_template_kwargs"] as? [String: Any] ?? [:]
-            if off {
+            let offBudget = off && (!templateTakesEffort || requestLevel == nil || requestLevel == .off)
+            if offBudget {
                 body["thinking_budget_tokens"] = 0
                 template["enable_thinking"] = false
             } else if let requestLevel {
@@ -1154,7 +1155,7 @@ struct OpenAICompatibleEngine: TextEngine {
             } else if !templateThinksByDefault {
                 template["enable_thinking"] = false
             }
-            if templateTakesEffort, let effort = off ? .off : requestLevel {
+            if templateTakesEffort, let effort = requestLevel ?? (off ? .off : nil) {
                 template["reasoning_effort"] = effort.effortValue
             }
             if !template.isEmpty { body["chat_template_kwargs"] = template }
