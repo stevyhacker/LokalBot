@@ -260,7 +260,8 @@ struct AutocompleteRehearsal: View {
     private var preview: some View {
         VStack(alignment: .leading, spacing: 10) {
             conversation
-            RehearsalTextEditor(text: $text, suggestion: rehearsal.ghost,
+            RehearsalTextEditor(text: Binding(get: { text }, set: updateText),
+                                suggestion: rehearsal.ghost,
                                 acceptKey: app.settings.cotypingAcceptKey,
                                 fullAcceptKey: app.settings.cotypingFullAcceptKey,
                                 focusRevision: focusRevision,
@@ -274,13 +275,6 @@ struct AutocompleteRehearsal: View {
                     RoundedRectangle(cornerRadius: Brand.Radius.control)
                         .strokeBorder(Color(nsColor: .separatorColor))
                         .allowsHitTesting(false)
-                }
-                .onChange(of: text) { _, updated in
-                    switch rehearsal.textChanged(to: updated) {
-                    case .stale: schedule()
-                    case .advanced: topUp()
-                    case .unchanged: break
-                    }
                 }
                 .onChange(of: contextGrants) { _, _ in
                     if contextUse != nil || !rehearsal.ghost.isEmpty || generating { schedule() }
@@ -433,11 +427,20 @@ struct AutocompleteRehearsal: View {
         }
     }
 
+    private func updateText(_ updated: String) {
+        guard updated != text else { return }
+        text = updated
+        if rehearsal.textChanged(to: updated) == .stale {
+            schedule()
+        } else {
+            topUp()
+        }
+    }
+
     private func accept(_ scope: CotypingAcceptScope) {
         guard let updated = rehearsal.accept(scope, text: text,
                                              options: .init(settings: app.settings)) else { return }
-        text = updated
-        topUp()
+        updateText(updated)
     }
 
     private func topUp() {

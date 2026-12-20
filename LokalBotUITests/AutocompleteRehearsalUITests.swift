@@ -62,6 +62,14 @@ final class AutocompleteRehearsalUITests: XCTestCase {
         XCTAssertEqual(editor.value as? String, Self.draft + " upx")
     }
 
+    func testTabImmediatelyAfterTypingAcceptsTheNextWord() throws {
+        let editor = try openRehearsal()
+        editor.typeText(" up")
+        editor.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(wait(editor, holds: Self.draft + " up on"))
+        XCTAssertTrue(waitForGhost(" the migration timeline we scoped yesterday."))
+    }
+
     func testMovingTheCaretLeavesTheSuggestionBehind() throws {
         let editor = try openRehearsal()
         editor.typeKey(.leftArrow, modifierFlags: [])
