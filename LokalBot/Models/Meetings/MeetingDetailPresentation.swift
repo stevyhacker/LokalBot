@@ -29,17 +29,38 @@ enum MeetingDetailPresentation {
         let needsName: Bool
     }
 
+    private enum Participant: Hashable {
+        case user
+        case calendar(String)
+        case named(String)
+        case voice(String)
+    }
+
     static func speakers(in transcript: Transcript?, presentation: MeetingSpeakerPresentation) -> [Speaker] {
         guard let transcript else { return [] }
         let roster = transcript.speakerRoster
         let unnamed = Set(unnamedSpeakerKeys(in: transcript))
-        var seen = Set<String>()
+        var seen = Set<Participant>()
+        var keys = Set<String>()
         let ordered = transcript.segments.compactMap { segment -> Speaker? in
             let key = Transcript.canonicalSpeakerKey(segment.speaker)
-            guard seen.insert(key).inserted else { return nil }
-            return Speaker(id: key, name: presentation.speaker(key, in: transcript),
+            guard !keys.contains(key), segment.speakerExcerpt != nil else { return nil }
+            keys.insert(key)
+            let name = presentation.speaker(key, in: transcript)
+            let isUser = roster[key]?.identity == .user
+            let person: Participant
+            if isUser {
+                person = .user
+            } else if transcript.speakerAliases[key] != nil, !Transcript.isPlaceholderSpeakerName(name) {
+                person = transcript.speakerCalendarIdentityIDs[key].map(Participant.calendar)
+                    ?? .named(Transcript.canonicalSpeakerKey(name))
+            } else {
+                person = .voice(key)
+            }
+            guard seen.insert(person).inserted else { return nil }
+            return Speaker(id: key, name: name,
                            colorIndex: presentation.colorIndex(for: key),
-                           isUser: roster[key]?.identity == .user, needsName: unnamed.contains(key))
+                           isUser: isUser, needsName: !isUser && unnamed.contains(key))
         }
         return ordered.filter(\.isUser) + ordered.filter { !$0.isUser }
     }
@@ -50,22 +71,24 @@ enum MeetingDetailPresentation {
         return transcript.segments.compactMap { segment in
             let speaker = Transcript.canonicalSpeakerKey(segment.speaker)
             guard segment.resolvedAttribution.source == .system || speaker.hasPrefix("them"),
-                  transcript.speakerAliases[speaker] == nil, seen.insert(speaker).inserted else { return nil }
+                  transcript.speakerAliases[speaker] == nil, !seen.contains(speaker),
+                  segment.speakerExcerpt != nil else { return nil }
+            seen.insert(speaker)
             return speaker
         }
     }
 
     static func speechSeconds(in transcript: Transcript?) -> [String: TimeInterval] {
         var result: [String: TimeInterval] = [:]
-        for segment in transcript?.segments ?? []
-        where segment.start.isFinite && segment.end.isFinite && segment.end > segment.start && segment.start >= 0 {
+        for segment in transcript?.segments ?? [] where segment.speakerExcerpt != nil {
             result[Transcript.canonicalSpeakerKey(segment.speaker), default: 0] += segment.end - segment.start
         }
         return result
     }
 
-    static func speechMinutes(_ seconds: TimeInterval) -> Int {
-        max(1, Int((seconds / 60).rounded()))
+    static func speechMinutes(_ seconds: TimeInterval) -> Int? {
+        guard seconds >= 60 else { return nil }
+        return Int(exactly: (seconds / 60).rounded())
     }
 
     struct Caption: Equatable {

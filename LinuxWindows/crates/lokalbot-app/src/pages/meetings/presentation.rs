@@ -5,7 +5,7 @@ use lokalbot_core::Transcript;
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_normalization::char::is_combining_mark;
 
-use super::model::{MeetingAction, Speakers};
+use super::model::{MeetingAction, ReviewSpeaker, SpeakerSample, Speakers};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Speaker {
@@ -16,45 +16,57 @@ pub struct Speaker {
     pub needs_name: bool,
 }
 
-pub fn speakers(transcript: Option<&Transcript>, names: &Speakers) -> Vec<Speaker> {
+#[derive(Hash, PartialEq, Eq)]
+enum Participant {
+    User,
+    Calendar(String),
+    Named(String),
+    Voice(String),
+}
+
+pub fn speakers(
+    transcript: Option<&Transcript>,
+    names: &Speakers,
+    review: &[ReviewSpeaker],
+) -> Vec<Speaker> {
     let Some(transcript) = transcript else {
         return Vec::new();
     };
-    let unnamed: HashSet<String> = unnamed_speaker_keys(transcript).into_iter().collect();
-    let mut seen = HashSet::new();
-    let ordered: Vec<Speaker> = transcript
-        .segments
+    let available: HashMap<_, _> = review
         .iter()
-        .filter_map(|segment| {
-            let key = Transcript::canonical_speaker_key(&segment.speaker);
-            if !seen.insert(key.clone()) {
+        .filter(|item| item.sample.is_some())
+        .map(|item| (item.key.as_str(), item))
+        .collect();
+    let mut seen = HashSet::new();
+    let ordered: Vec<Speaker> = names
+        .order
+        .iter()
+        .filter_map(|key| {
+            let item = available.get(key.as_str())?;
+            let person = if item.is_user {
+                Participant::User
+            } else if item.is_named {
+                match transcript.speaker_calendar_identity_ids.get(key) {
+                    Some(id) => Participant::Calendar(id.clone()),
+                    None => Participant::Named(item.name.trim().to_lowercase()),
+                }
+            } else {
+                Participant::Voice(key.clone())
+            };
+            if !seen.insert(person) {
                 return None;
             }
             Some(Speaker {
-                name: names.name(&key),
-                color: names.color_index(&key),
-                is_user: names.is_user(&key),
-                needs_name: unnamed.contains(&key),
-                key,
+                name: item.name.clone(),
+                color: names.color_index(key),
+                is_user: item.is_user,
+                needs_name: names.unnamed.contains(key),
+                key: key.clone(),
             })
         })
         .collect();
     let (users, others): (Vec<_>, Vec<_>) = ordered.into_iter().partition(|s| s.is_user);
     users.into_iter().chain(others).collect()
-}
-
-pub fn unnamed_speaker_keys(transcript: &Transcript) -> Vec<String> {
-    let mut seen = Vec::<String>::new();
-    for segment in &transcript.segments {
-        let key = Transcript::canonical_speaker_key(&segment.speaker);
-        let remote = key.starts_with("them")
-            || Transcript::resolved_attribution(segment).source
-                == lokalbot_core::AttributionSource::System;
-        if remote && !transcript.speaker_aliases.contains_key(&key) && !seen.contains(&key) {
-            seen.push(key);
-        }
-    }
-    seen
 }
 
 pub fn date_text(at: DateTime<Utc>, today: NaiveDate) -> String {
@@ -90,27 +102,15 @@ pub fn row_subtitle(time: &str, duration: &str, source: Option<&str>) -> String 
     )
 }
 
-pub fn speech_seconds(transcript: Option<&Transcript>) -> HashMap<String, f64> {
-    let mut result = HashMap::new();
-    for segment in transcript
-        .map(|t| t.segments.as_slice())
-        .unwrap_or_default()
-    {
-        if segment.start.is_finite()
-            && segment.end.is_finite()
-            && segment.end > segment.start
-            && segment.start >= 0.
-        {
-            *result
-                .entry(Transcript::canonical_speaker_key(&segment.speaker))
-                .or_insert(0.) += segment.end - segment.start;
-        }
+pub fn speech_duration(seconds: f64) -> String {
+    if seconds < 60. {
+        lokalbot_i18n::format("{0} s", &[("0", seconds.round().max(1.).to_string())])
+    } else {
+        lokalbot_i18n::mac(
+            "%lld min of speech",
+            &[&(seconds / 60.).round().to_string()],
+        )
     }
-    result
-}
-
-pub fn speech_minutes(seconds: f64) -> u64 {
-    ((seconds / 60.).round() as u64).max(1)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -305,7 +305,7 @@ pub struct NamingVoice {
     pub key: String,
     pub label: String,
     pub color: usize,
-    pub sample: Option<(f64, String)>,
+    pub sample: SpeakerSample,
     pub speech_seconds: f64,
     pub action_count: usize,
     pub recognized_name: Option<String>,
@@ -321,8 +321,7 @@ pub struct NamingKnown {
 
 pub fn naming_lists(
     speakers: &[Speaker],
-    review: &[super::model::ReviewSpeaker],
-    speech: &HashMap<String, f64>,
+    review: &[ReviewSpeaker],
     recognized: &HashMap<String, String>,
     recognized_before: &HashSet<String>,
 ) -> (Vec<NamingVoice>, Vec<NamingKnown>) {
@@ -331,12 +330,15 @@ pub fn naming_lists(
         .iter()
         .filter_map(|item| {
             let speaker = by_key.get(item.key.as_str())?;
-            speaker.needs_name.then(|| NamingVoice {
+            if !speaker.needs_name {
+                return None;
+            }
+            Some(NamingVoice {
                 key: item.key.clone(),
                 label: speaker.name.clone(),
                 color: speaker.color,
-                sample: item.sample.clone(),
-                speech_seconds: speech.get(&item.key).copied().unwrap_or(0.),
+                sample: item.sample.clone()?,
+                speech_seconds: item.speech_seconds,
                 action_count: item.action_count,
                 recognized_name: recognized.get(&item.key).cloned(),
             })
@@ -724,11 +726,12 @@ mod tests {
     }
 
     #[test]
-    fn any_speech_reads_as_at_least_a_minute() {
-        assert_eq!(speech_minutes(5.), 1);
-        assert_eq!(speech_minutes(89.), 1);
-        assert_eq!(speech_minutes(91.), 2);
-        assert_eq!(speech_minutes(720.), 12);
+    fn brief_speech_is_shown_in_seconds() {
+        assert_eq!(speech_duration(0.2), "1 s");
+        assert_eq!(speech_duration(5.), "5 s");
+        assert_eq!(speech_duration(89.), "1 min of speech");
+        assert_eq!(speech_duration(91.), "2 min of speech");
+        assert_eq!(speech_duration(720.), "12 min of speech");
     }
 
     #[test]
@@ -757,7 +760,11 @@ mod tests {
             key: key.into(),
             label: key.into(),
             color: 1,
-            sample: None,
+            sample: SpeakerSample {
+                start: 0.,
+                end: 60.,
+                text: "Hello".into(),
+            },
             speech_seconds: 60.,
             action_count: 0,
             recognized_name: recognized.map(str::to_string),
@@ -848,7 +855,12 @@ mod tests {
                 name: "Speaker 2".into(),
                 is_user: false,
                 is_named: false,
-                sample: Some((4., "Hello there all".into())),
+                sample: Some(SpeakerSample {
+                    start: 4.,
+                    end: 8.,
+                    text: "Hello there all".into(),
+                }),
+                speech_seconds: 125.,
                 action_count: 2,
             },
             super::super::model::ReviewSpeaker {
@@ -856,14 +868,18 @@ mod tests {
                 name: "Other speaker".into(),
                 is_user: false,
                 is_named: false,
-                sample: None,
+                sample: Some(SpeakerSample {
+                    start: 0.,
+                    end: 1.,
+                    text: "Hi".into(),
+                }),
+                speech_seconds: 1.,
                 action_count: 0,
             },
         ];
-        let speech = HashMap::from([("them 2".to_string(), 125.)]);
         let recognized = HashMap::from([("them".to_string(), "Marko".to_string())]);
         let before = HashSet::from(["them 3".to_string()]);
-        let (voices, known) = naming_lists(&speakers, &review, &speech, &recognized, &before);
+        let (voices, known) = naming_lists(&speakers, &review, &recognized, &before);
         assert_eq!(
             voices.iter().map(|v| v.key.as_str()).collect::<Vec<_>>(),
             ["them 2", "them"]

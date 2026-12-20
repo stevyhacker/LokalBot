@@ -204,7 +204,13 @@ struct MeetingSpeakerNamingSheet: View {
     }
 
     private func speechSummary(_ voice: MeetingSpeakerNamingVoice) -> Text {
-        let speech = Text("\(MeetingDetailPresentation.speechMinutes(voice.speechSeconds)) min of speech")
+        let speech: Text
+        if let minutes = MeetingDetailPresentation.speechMinutes(voice.speechSeconds) {
+            speech = Text("\(minutes) min of speech")
+        } else {
+            let duration = Duration.seconds(max(1, voice.speechSeconds.rounded()))
+            speech = Text(duration, format: .units(allowed: [.seconds], width: .abbreviated))
+        }
         guard voice.actionCount > 0 else { return speech }
         let actions = voice.actionCount == 1 ? Text("1 action") : Text("\(voice.actionCount) actions")
         return speech + Text(verbatim: " · ") + actions

@@ -69,14 +69,14 @@ final class MeetingSpeakerReviewItemTests: XCTestCase {
         XCTAssertNotEqual(items[0].id, items[1].id)
     }
 
-    func testContentQualityBeatsLongFillerAndReturnsNoMisleadingSample() {
+    func testContentQualityWinsButABriefReplyStillProvidesPlayback() {
         let segments: [Transcript.Segment] = [
             .init(start: 0, end: 20, speaker: "them", text: "Okay."),
             .init(start: 20, end: 26, speaker: "them", text: "I will review the redemption queue after this call."),
             .init(start: 26, end: 40, speaker: "them", text: String(repeating: "uh ", count: 30)),
         ]
         XCTAssertEqual(MeetingSpeakerReviewItem.bestSample(in: segments)?.start, 20)
-        XCTAssertNil(MeetingSpeakerReviewItem.bestSample(in: [segments[0], segments[2]]))
+        XCTAssertEqual(MeetingSpeakerReviewItem.bestSample(in: [segments[0], segments[2]])?.text, "Okay.")
     }
 
     func testActionLinkedSpeakersComeFirstWithoutGuessingAnOwner() {

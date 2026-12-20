@@ -1968,7 +1968,6 @@ impl MeetingsPage {
         super::naming::NamingSheet::open(
             self.data.clone(),
             doc,
-            self.player.is_some(),
             cx.entity().downgrade(),
             window,
             cx,

@@ -732,19 +732,19 @@ impl Render for NameSpeakerSheet {
             .gap(px(14.))
             .child(div().text_size(ty::QUESTION).font_weight(FontWeight::BOLD).text_color(lb.text).child(crate::ui::text::paragraph(lokalbot_i18n::tr("Name Speaker"))))
             .child(match &self.speaker.sample {
-                Some((start, text)) => v_flex()
+                Some(sample) => v_flex()
                     .gap(px(4.))
                     .p(px(12.))
                     .rounded(px(10.))
                     .bg(lb.group_fill)
                     .border_1()
                     .border_color(lb.group_stroke)
-                    .child(div().text_size(ty::BODY).text_color(lb.text).child(format!("“{text}”")))
+                    .child(div().text_size(ty::BODY).text_color(lb.text).child(format!("“{}”", sample.text)))
                     .child(
                         div()
                             .text_size(ty::CAPTION)
                             .text_color(lb.text_secondary)
-                            .child(lokalbot_core::time::stamp(*start)),
+                            .child(lokalbot_core::time::stamp(sample.start)),
                     )
                     .into_any_element(),
                 None => div()
