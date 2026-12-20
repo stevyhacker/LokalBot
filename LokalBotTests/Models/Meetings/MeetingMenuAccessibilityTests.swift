@@ -88,7 +88,7 @@ final class MeetingMenuAccessibilityTests: XCTestCase {
         let window = host(MeetingSpeakerNamingSheet(
             voices: [.init(id: "them", label: "Other speaker", colorIndex: 1, sample: nil, speechSeconds: 30,
                            actionCount: 1)],
-            known: [], suggestions: [], assignedCalendarIdentityIDs: [], canPlay: false, busy: false, notice: nil,
+            known: [], suggestions: [], assignedCalendarIdentityIDs: [], canPlay: { _ in false }, busy: false, notice: nil,
             onPlay: { _ in }, onChange: { _ in }, onSave: { _ in }, onCancel: {}),
                           size: CGSize(width: 600, height: 300))
         defer { window.close() }

@@ -4,14 +4,14 @@ use std::rc::Rc;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, Window, div, px, white,
+    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, WeakEntity, Window, div, px, white,
 };
 use lokalbot_core::calendar::SpeakerSuggestion;
 use lokalbot_core::{Meeting, Transcript};
@@ -34,7 +34,7 @@ pub(crate) struct NamingSheet {
     assigned: HashSet<String>,
     draft: NamingDraft,
     typed: HashMap<String, Entity<InputState>>,
-    can_play: bool,
+    scroll: ScrollHandle,
     busy: bool,
     notice: Option<String>,
     error: Option<SharedString>,
@@ -45,7 +45,6 @@ impl NamingSheet {
     pub(crate) fn open(
         data: Entity<AppData>,
         doc: Rc<MeetingDoc>,
-        can_play: bool,
         page: WeakEntity<MeetingsPage>,
         window: &mut Window,
         cx: &mut App,
@@ -59,9 +58,8 @@ impl NamingSheet {
             .map(|(label, found)| (label.clone(), found.name.clone()))
             .collect();
         let (voices, known) = presentation::naming_lists(
-            &doc.speakers,
+            &doc.speakers.header,
             &doc.review,
-            &doc.speech,
             &recognized,
             &doc.recognized_before,
         );
@@ -81,7 +79,7 @@ impl NamingSheet {
             assigned,
             draft,
             typed: HashMap::new(),
-            can_play,
+            scroll: ScrollHandle::new(),
             busy: false,
             notice: doc.speaker_notice.clone(),
             error: None,
@@ -136,10 +134,12 @@ impl NamingSheet {
         cx.notify();
     }
 
-    fn play(&mut self, start: f64, cx: &mut Context<Self>) {
-        let _ = self
-            .page
-            .update(cx, |page, cx| page.play_excerpt(start, start + 12., cx));
+    fn play(&mut self, start: f64, end: f64, cx: &mut Context<Self>) {
+        let _ = self.page.update(cx, |page, cx| {
+            if page.selected == Some(self.meeting.id) {
+                page.play_excerpt(start, end, cx);
+            }
+        });
     }
 
     fn change(&mut self, speaker: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,10 +227,7 @@ impl NamingSheet {
     }
 
     fn speech_summary(voice: &NamingVoice) -> String {
-        let speech = lokalbot_i18n::mac(
-            "%lld min of speech",
-            &[&presentation::speech_minutes(voice.speech_seconds).to_string()],
-        );
+        let speech = presentation::speech_duration(voice.speech_seconds);
         match voice.action_count {
             0 => speech,
             1 => format!("{speech} · {}", lokalbot_i18n::tr("1 action")),
@@ -261,10 +258,15 @@ impl NamingSheet {
             .into_any_element()
     }
 
-    fn voice_row(&self, ix: usize, voice: &NamingVoice, cx: &mut Context<Self>) -> AnyElement {
+    fn voice_row(
+        &self,
+        ix: usize,
+        voice: &NamingVoice,
+        duration: Option<f64>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let lb = cx.lb().clone();
-        let can_play = voice.sample.is_some() && self.can_play;
-        let start = voice.sample.as_ref().map(|(start, _)| *start).unwrap_or(0.);
+        let playback = duration.and_then(|duration| voice.sample.playback_range(duration));
         let named: Vec<&SpeakerSuggestion> = self
             .suggestions
             .iter()
@@ -344,14 +346,19 @@ impl NamingSheet {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(!can_play, |this| this.opacity(0.4))
-                    .when(can_play, |this| {
+                    .when(playback.is_none(), |this| this.opacity(0.4))
+                    .when_some(playback, |this, (start, end)| {
                         this.cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| this.play(start, cx)))
+                            .on_click(cx.listener(move |this, _, _, cx| this.play(start, end, cx)))
                     })
                     .child(crate::ui::waveform::play_glyph(px(10.), white()))
-                    .tooltip(|window, cx| {
-                        Tooltip::new(lokalbot_i18n::tr("Play Voice")).build(window, cx)
+                    .tooltip(move |window, cx| {
+                        let label = if playback.is_some() {
+                            "Play Voice"
+                        } else {
+                            "No recording available"
+                        };
+                        Tooltip::new(lokalbot_i18n::tr(label)).build(window, cx)
                     }),
             )
             .child(
@@ -385,15 +392,13 @@ impl NamingSheet {
                                     .child(Self::speech_summary(voice)),
                             ),
                     )
-                    .when_some(voice.sample.clone(), |this, (_, text)| {
-                        this.child(
-                            div()
-                                .text_size(ty::BODY)
-                                .text_color(lb.text)
-                                .line_clamp(3)
-                                .child(format!("“{text}”")),
-                        )
-                    })
+                    .child(
+                        div()
+                            .text_size(ty::BODY)
+                            .text_color(lb.text)
+                            .line_clamp(3)
+                            .child(format!("“{}”", voice.sample.text)),
+                    )
                     .child(
                         h_flex()
                             .flex_wrap()
@@ -495,17 +500,31 @@ fn name_chip(
         .child(div().truncate().child(label))
 }
 
+fn voice_list(scroll: &ScrollHandle, rows: Vec<AnyElement>) -> impl IntoElement + Styled + use<> {
+    div()
+        .id("meeting-naming-list")
+        .max_h(px(420.))
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(v_flex().w_full().pr(px(18.)).children(rows))
+}
+
 impl Render for NamingSheet {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lb = cx.lb().clone();
-        let voices = self.voices.clone();
-        let known = self.known.clone();
+        let duration = self.page.upgrade().and_then(|entity| {
+            let page = entity.read(cx);
+            page.player
+                .as_ref()
+                .filter(|_| page.selected == Some(self.meeting.id))
+                .map(|player| player.duration())
+        });
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (ix, voice) in voices.iter().enumerate() {
-            rows.push(self.voice_row(ix, voice, cx));
+        for (ix, voice) in self.voices.iter().enumerate() {
+            rows.push(self.voice_row(ix, voice, duration, cx));
             rows.push(ui::divider(cx).into_any_element());
         }
-        for (ix, speaker) in known.iter().enumerate() {
+        for (ix, speaker) in self.known.iter().enumerate() {
             rows.push(self.known_row(ix, speaker, cx));
             rows.push(ui::divider(cx).into_any_element());
         }
@@ -542,11 +561,9 @@ impl Render for NamingSheet {
                     ),
             )
             .child(
-                div()
-                    .id("meeting-naming-list")
-                    .max_h(px(420.))
-                    .overflow_y_scrollbar()
-                    .child(v_flex().w_full().children(rows)),
+                div().relative()
+                    .child(voice_list(&self.scroll, rows))
+                    .child(Scrollbar::vertical(&self.scroll).mode(ScrollbarMode::Always)),
             )
             .child(
                 h_flex()
@@ -577,5 +594,18 @@ impl Render for NamingSheet {
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_height_cap_belongs_to_the_scrolling_viewport() {
+        let rows = vec![div().h(px(850.)).into_any_element()];
+        let mut list = voice_list(&ScrollHandle::new(), rows);
+        assert!(list.style().max_size.height.is_some());
+        assert_eq!(list.style().overflow.y, Some(gpui_kit::Overflow::Scroll));
     }
 }

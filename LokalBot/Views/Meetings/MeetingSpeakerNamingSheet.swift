@@ -5,7 +5,7 @@ struct MeetingSpeakerNamingSheet: View {
     let known: [MeetingSpeakerNamingKnown]
     let suggestions: [MeetingSpeakerSuggestion]
     let assignedCalendarIdentityIDs: Set<String>
-    let canPlay: Bool
+    let canPlay: (Transcript.Segment) -> Bool
     let busy: Bool
     let notice: String?
     let onPlay: (Transcript.Segment) -> Void
@@ -20,7 +20,7 @@ struct MeetingSpeakerNamingSheet: View {
 
     init(voices: [MeetingSpeakerNamingVoice], known: [MeetingSpeakerNamingKnown],
          suggestions: [MeetingSpeakerSuggestion], assignedCalendarIdentityIDs: Set<String>,
-         canPlay: Bool, busy: Bool, notice: String?,
+         canPlay: @escaping (Transcript.Segment) -> Bool, busy: Bool, notice: String?,
          onPlay: @escaping (Transcript.Segment) -> Void, onChange: @escaping (String) -> Void,
          onSave: @escaping ([MeetingSpeakerNamingChoice]) -> Void, onCancel: @escaping () -> Void) {
         self.voices = voices
@@ -100,7 +100,8 @@ struct MeetingSpeakerNamingSheet: View {
     }
 
     private func voiceRow(_ voice: MeetingSpeakerNamingVoice) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let playable = voice.sample.map(canPlay) == true
+        return HStack(alignment: .top, spacing: 12) {
             Button {
                 if let sample = voice.sample { onPlay(sample) }
             } label: {
@@ -111,8 +112,8 @@ struct MeetingSpeakerNamingSheet: View {
                     .background(Brand.tealFill, in: Circle())
             }
             .buttonStyle(.plain)
-            .disabled(voice.sample == nil || !canPlay)
-            .opacity(voice.sample == nil || !canPlay ? 0.4 : 1)
+            .disabled(!playable)
+            .opacity(playable ? 1 : 0.4)
             .help("Play Voice")
             .accessibilityLabel("Play Voice")
             .accessibilityValue(voice.label)
@@ -204,7 +205,13 @@ struct MeetingSpeakerNamingSheet: View {
     }
 
     private func speechSummary(_ voice: MeetingSpeakerNamingVoice) -> Text {
-        let speech = Text("\(MeetingDetailPresentation.speechMinutes(voice.speechSeconds)) min of speech")
+        let speech: Text
+        if let minutes = MeetingDetailPresentation.speechMinutes(voice.speechSeconds) {
+            speech = Text("\(minutes) min of speech")
+        } else {
+            let duration = Duration.seconds(max(1, voice.speechSeconds.rounded()))
+            speech = Text(duration, format: .units(allowed: [.seconds], width: .abbreviated))
+        }
         guard voice.actionCount > 0 else { return speech }
         let actions = voice.actionCount == 1 ? Text("1 action") : Text("\(voice.actionCount) actions")
         return speech + Text(verbatim: " · ") + actions

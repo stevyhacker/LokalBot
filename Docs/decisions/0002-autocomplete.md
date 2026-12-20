@@ -531,6 +531,12 @@ Drawing into a caret-width rectangle indents every continuation line beneath the
 
 Where: `LokalBot/Support/RehearsalTextEditor.swift` (`RehearsalTextEditor.draw`).
 
+### The practice editor advances the suggestion with each edit
+
+AppKit can deliver several keystrokes between SwiftUI updates. Waiting for a view change to advance the suggestion could leave the last typed character visible twice. The editor binding now updates the draft and the remaining suggestion together, so an immediate Tab accepts the next word. Applying the updated draft back to the native editor must not count as another edit.
+
+Where: `LokalBot/Views/Autocomplete/AutocompleteExperienceView.swift` (`AutocompleteRehearsal.updateText`) and `LokalBot/Support/RehearsalTextEditor.swift` (`Coordinator.textDidChange`).
+
 ### On Windows the ghost is a plain `WS_POPUP` sized at the target monitor's DPI before painting
 
 GPUI creates pop-ups as overlapped windows, which Windows gives a caption and border, so the client area sat inside the ghost's frame, its text was shifted and clipped, and DWM drew a thin border. A plain `WS_POPUP` without DWM's frame, rounded corners and border is exactly the ghost's frame; it is never activated, lets clicks through, stays out of the taskbar and Alt+Tab and, when asked, out of screenshots and recordings. On cross-monitor moves `place_overlay` moves the window to the target monitor before applying its new pixel size so GPUI's `WM_DPICHANGED` handler cannot overwrite the height with the old scaled rect, `Overlay::move_native` resizes before refreshing `GhostView`, and `layout::place` expands tight WinUI 3 caret boxes symmetrically to at least `1.35 × font_size` so DirectWrite's line layer never clips descenders.

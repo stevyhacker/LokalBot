@@ -351,6 +351,16 @@ Where: `LinuxWindows/crates/lokalbot-engine/src/exports/meeting_notes.rs` (`expo
 
 Where: `LokalBot/Services/Meetings/MeetingPlayer.swift` (`MeetingPlayer`), `LokalBot/Services/Meetings/MeetingAudioAsset.swift`.
 
+### Speaker previews stop at the last selected audio frame
+
+A short reply can end between two playhead updates. On macOS, each player node schedules only the selected frames at its track's sample rate. The mixer preserves both gains and applies the playback speed to the combined audio. The timer only updates the playhead during a preview.
+
+On Windows and Linux the time stretcher can read ahead into the next turn. It receives silence past the selected end, and the player trims the last output block to the remaining playback time at the chosen speed.
+
+When a listener switches passages, the Windows and Linux player discards unread samples from the previous block before returning the next sample. On macOS, Action Evidence reads the citation ID from the clip that started. A rejected request leaves the previous clip and its pause button together.
+
+The playback paths are in `LokalBot/Services/Meetings/MeetingPlayer.swift` and `LinuxWindows/crates/lokalbot-audio/src/player.rs`.
+
 ### The audio reloads after a recording ends
 
 A player opened while the recording was still being written knows only its first part.

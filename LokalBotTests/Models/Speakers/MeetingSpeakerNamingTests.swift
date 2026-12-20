@@ -31,7 +31,7 @@ final class MeetingSpeakerNamingTests: XCTestCase {
         let transcript = transcript
         return MeetingSpeakerNaming.lists(
             speakers: MeetingDetailPresentation.speakers(
-                in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)),
+                in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).header,
             reviewItems: MeetingSpeakerReviewItem.prioritized(
                 MeetingSpeakerReviewItem.items(in: transcript), actions: actions),
             speechSeconds: MeetingDetailPresentation.speechSeconds(in: transcript),
@@ -46,6 +46,47 @@ final class MeetingSpeakerNamingTests: XCTestCase {
         XCTAssertEqual(result.voices.first?.sample?.start, 40)
         XCTAssertEqual(result.known.map(\.name), ["Maya Chen"], "you are not offered for renaming here")
         XCTAssertEqual(result.known.first?.wasRecognized, true)
+    }
+
+    func testSplitSpeakersAppearOnceButDistinctGuestsAndVoiceKeysRemainSeparate() {
+        let transcript = Transcript(segments: [
+            segment(0, 1, "them 1", "Ready"),
+            segment(1, 2, "local 1", "Yes", user: true),
+            segment(2, 3, "local 2", "Let's start", user: true),
+            segment(3, 4, "them 2", "Thanks"),
+            segment(4, 5, "them 3", "Me too"),
+            segment(5, 6, "them 4", "One more thing"),
+            segment(6, 7, "them 5", "All set"),
+        ], engine: "fixture",
+           speakerAliases: ["them 1": "Ana", "them 2": "ana", "them 3": "Sam", "them 4": "Sam", "them 5": "Sam"],
+           speakerCalendarIdentityIDs: ["them 3": "guest-1", "them 4": "guest-2", "them 5": "guest-1"])
+        let speakers = MeetingDetailPresentation.speakers(
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).header
+        let review = MeetingSpeakerReviewItem.items(in: transcript)
+        let lists = MeetingSpeakerNaming.lists(speakers: speakers, reviewItems: review,
+                                              speechSeconds: MeetingDetailPresentation.speechSeconds(in: transcript))
+        XCTAssertEqual(speakers.map(\.id), ["local 1", "them 1", "them 3", "them 4"])
+        XCTAssertEqual(lists.known.map(\.id), ["them 1", "them 3", "them 4"])
+        XCTAssertEqual(review.count, 7)
+    }
+
+    func testNamingOffersBriefRepliesAndSkipsUnusableTurns() {
+        let transcript = Transcript(segments: [
+            segment(0, 1, "them 1", "Yes."),
+            segment(1, 3, "them 2", "<|en|> Thank you."),
+            segment(3, 4, "them 3", "我听到了"),
+            segment(4, 5, "them 4", "<|empty|> ..."),
+            segment(-1, 1, "them 5", "Before the recording"),
+            segment(5, .infinity, "them 6", "Invalid end time"),
+        ], engine: "fixture")
+        let speakers = MeetingDetailPresentation.speakers(
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).header
+        let lists = MeetingSpeakerNaming.lists(speakers: speakers,
+                                              reviewItems: MeetingSpeakerReviewItem.items(in: transcript),
+                                              speechSeconds: MeetingDetailPresentation.speechSeconds(in: transcript))
+        XCTAssertEqual(speakers.filter(\.needsName).map(\.id), ["them 1", "them 2", "them 3"])
+        XCTAssertEqual(lists.voices.map(\.id), ["them 1", "them 2", "them 3"])
+        XCTAssertEqual(lists.voices.compactMap { $0.sample?.text }, ["Yes.", "Thank you.", "我听到了"])
     }
 
     func testVoicesLinkedToActionsComeFirst() {

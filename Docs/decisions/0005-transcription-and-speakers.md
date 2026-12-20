@@ -523,6 +523,18 @@ Stored keys, aliases, owners, prompts and exports keep the canonical names ("Me"
 
 Where: `LokalBot/Views/Meetings/MeetingSpeakerPresentation.swift` (`SpeakerDisplayName`).
 
+### One participant can have several voice labels
+
+The meeting header shows the user once. The header and naming dialog group other named voices by calendar identity when available, otherwise by the case-insensitive name. Distinct calendar guests with the same name stay separate. Unnamed voices keep their own labels. The transcript retains every voice key so a person can correct an individual attribution there.
+
+Speaker review prefers a clear excerpt and falls back to a brief reply with valid timing and visible speech. A voice with no such turn is omitted from the list and its count. If the recording has expired, people can still assign names from the transcript. Playback stops at the end of the turn or after twelve seconds, whichever comes first.
+
+The action owner menu uses every attributed speaker in the transcript. A named participant remains selectable as an owner even if the speaker review has no usable excerpt for them.
+
+The same synthetic meeting shows the [header](../../LinuxWindows/docs/screenshots/meetings/linux-speakers.png) and the [first](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers.png) and [last](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers-scrolled.png) rows in the Linux dialog. Previously, the [header repeated names](../../LinuxWindows/docs/screenshots/meetings/linux-speakers-before.png) and the [dialog had no playable examples or scrolling](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers-before.png).
+
+Where: `LokalBot/Models/Meetings/MeetingDetailPresentation.swift`, `LokalBot/Models/Speakers/MeetingSpeakerReviewItem.swift`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/model.rs` and `presentation.rs`.
+
 ## Consequences
 
 - Many numbers here (Qwen window lengths, language shares, the 1 s word tolerance, echo gains, the cluster threshold, voice-match scores) come from named runs under `Benchmarks/transcribe/` or from real calls; changing one means measuring again, not tuning by feel.
