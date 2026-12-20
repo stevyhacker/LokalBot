@@ -24,25 +24,38 @@ enum Participant {
     Voice(String),
 }
 
+#[derive(Default)]
+pub struct SpeakerLists {
+    pub header: Vec<Speaker>,
+    pub owners: Vec<Speaker>,
+}
+
 pub fn speakers(
     transcript: Option<&Transcript>,
     names: &Speakers,
     review: &[ReviewSpeaker],
-) -> Vec<Speaker> {
+) -> SpeakerLists {
     let Some(transcript) = transcript else {
-        return Vec::new();
+        return SpeakerLists::default();
     };
-    let available: HashMap<_, _> = review
+    let by_key: HashMap<_, _> = review
         .iter()
-        .filter(|item| item.sample.is_some())
         .map(|item| (item.key.as_str(), item))
         .collect();
+    let mut lists = SpeakerLists::default();
     let mut seen = HashSet::new();
-    let ordered: Vec<Speaker> = names
-        .order
-        .iter()
-        .filter_map(|key| {
-            let item = available.get(key.as_str())?;
+    for key in &names.order {
+        let Some(item) = by_key.get(key.as_str()) else {
+            continue;
+        };
+        let speaker = Speaker {
+            name: item.name.clone(),
+            color: names.color_index(key),
+            is_user: item.is_user,
+            needs_name: names.unnamed.contains(key) && item.sample.is_some(),
+            key: key.clone(),
+        };
+        if item.sample.is_some() {
             let person = if item.is_user {
                 Participant::User
             } else if item.is_named {
@@ -53,20 +66,14 @@ pub fn speakers(
             } else {
                 Participant::Voice(key.clone())
             };
-            if !seen.insert(person) {
-                return None;
+            if seen.insert(person) {
+                lists.header.push(speaker.clone());
             }
-            Some(Speaker {
-                name: item.name.clone(),
-                color: names.color_index(key),
-                is_user: item.is_user,
-                needs_name: names.unnamed.contains(key),
-                key: key.clone(),
-            })
-        })
-        .collect();
-    let (users, others): (Vec<_>, Vec<_>) = ordered.into_iter().partition(|s| s.is_user);
-    users.into_iter().chain(others).collect()
+        }
+        lists.owners.push(speaker);
+    }
+    lists.header.sort_by_key(|s| !s.is_user);
+    lists
 }
 
 pub fn date_text(at: DateTime<Utc>, today: NaiveDate) -> String {

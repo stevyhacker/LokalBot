@@ -38,7 +38,7 @@ pub struct MeetingDoc {
     pub previous_decisions: Vec<Decision>,
     pub previous_questions: Vec<String>,
     pub has_previous_projection: bool,
-    pub speakers: Vec<super::presentation::Speaker>,
+    pub speakers: super::presentation::SpeakerLists,
     pub stored_names: HashMap<String, String>,
     pub suggestions: Vec<lokalbot_core::calendar::SpeakerSuggestion>,
     pub invited: Vec<String>,
@@ -84,7 +84,7 @@ impl MeetingDoc {
     }
 
     pub fn unnamed(&self) -> impl Iterator<Item = &super::presentation::Speaker> {
-        self.speakers.iter().filter(|s| s.needs_name)
+        self.speakers.header.iter().filter(|s| s.needs_name)
     }
 
     pub fn has_summary(&self) -> bool {
@@ -476,9 +476,9 @@ pub fn load(library: &Library, meeting: Meeting) -> MeetingDoc {
     let recovery_needs_attention = lokalbot_core::audio_files::recovery_needs_attention(&folder);
     let additional_audio = meeting.additional_saved_audio_duration();
     let screen = library.meeting_screen_context(&meeting);
-    let header_speakers = super::presentation::speakers(transcript.as_ref(), &speakers, &review);
+    let speakers = super::presentation::speakers(transcript.as_ref(), &speakers, &review);
     let stored_names =
-        super::presentation::stored_speaker_names(transcript.as_ref(), &header_speakers);
+        super::presentation::stored_speaker_names(transcript.as_ref(), &speakers.owners);
     let guests = lokalbot_core::calendar::resolved_meeting_identities(&meeting);
     let hints = meeting.participant_name_hints.clone().unwrap_or_default();
     let suggestions = lokalbot_core::calendar::SpeakerSuggestion::choices(&guests, &hints);
@@ -514,7 +514,7 @@ pub fn load(library: &Library, meeting: Meeting) -> MeetingDoc {
         previous_decisions,
         previous_questions,
         has_previous_projection,
-        speakers: header_speakers,
+        speakers,
         stored_names,
         suggestions,
         invited,
@@ -888,6 +888,23 @@ mod tests {
     }
 
     #[test]
+    fn a_named_owner_remains_selectable_without_a_voice_sample() {
+        let t = Transcript {
+            segments: vec![turn("them 1", 1., 1., "Maya"), turn("them 2", 2., 4., " ")],
+            speaker_aliases: [("them 1".into(), "Maya".into())].into(),
+            ..Default::default()
+        };
+        let names = Speakers::new(Some(&t));
+        let review = review_speakers(&t, &names, &[]);
+        let speakers = presentation::speakers(Some(&t), &names, &review);
+        let stored = presentation::stored_speaker_names(Some(&t), &speakers.owners);
+        let options =
+            presentation::owner_options(Some("Maya"), false, &speakers.owners, &stored, &[]);
+        assert!(options.iter().any(|o| o.value == "Maya" && o.is_selected));
+        assert!(speakers.header.is_empty());
+    }
+
+    #[test]
     fn speaker_header_groups_people_without_losing_transcript_keys() {
         let t = Transcript {
             segments: vec![
@@ -919,7 +936,7 @@ mod tests {
         };
         let names = Speakers::new(Some(&t));
         let review = review_speakers(&t, &names, &[]);
-        let header = presentation::speakers(Some(&t), &names, &review);
+        let header = presentation::speakers(Some(&t), &names, &review).header;
         assert_eq!(
             header.iter().map(|s| s.key.as_str()).collect::<Vec<_>>(),
             ["local 1", "them 1", "them 3", "them 4"]
@@ -952,7 +969,7 @@ mod tests {
         };
         let names = Speakers::new(Some(&t));
         let review = review_speakers(&t, &names, &[]);
-        let header = presentation::speakers(Some(&t), &names, &review);
+        let header = presentation::speakers(Some(&t), &names, &review).header;
         let (voices, _) =
             presentation::naming_lists(&header, &review, &HashMap::new(), &HashSet::new());
         assert_eq!(header.iter().filter(|s| s.needs_name).count(), 3);

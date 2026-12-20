@@ -231,7 +231,7 @@ private struct MeetingWorkspaceDetail: View {
                 VStack(alignment: .leading, spacing: 14) {
                     MeetingDetailHeader(
                         meeting: meeting,
-                        speakers: derived.speakers,
+                        speakers: derived.speakers.header,
                         searchQuery: visibleSearchQuery,
                         activeMatch: activeSearchMatch,
                         canNameSpeakers: !savingSpeakerIdentity,
@@ -377,6 +377,7 @@ private struct MeetingWorkspaceDetail: View {
                 identityState: speakerIdentityState,
                 notice: speakerIdentityNotice,
                 busy: savingSpeakerIdentity,
+                canPlay: draft.sample.map(canPlaySpeakerSample) == true,
                 onPlay: { player.playExcerpt(from: $0.start, to: min($0.end, $0.start + 12)) },
                 onPlayEvidence: { player.playExcerpt(from: $0, to: $0 + 12) },
                 onAction: { action, name, profileID in
@@ -948,7 +949,7 @@ private struct MeetingWorkspaceDetail: View {
                     showsOwner: showsOwner,
                     ownerOptions: MeetingDetailPresentation.ownerOptions(
                         owner: reference.owner, isForUser: reference.isForUser,
-                        speakers: derived.speakers, storedNames: derived.storedNames, invited: invited),
+                        speakers: derived.speakers.owners, storedNames: derived.storedNames, invited: invited),
                     canNameSpeakers: !derived.unnamed.isEmpty,
                     searchQuery: visibleSearchQuery,
                     activeMatch: activeSearchMatch,
@@ -1462,6 +1463,10 @@ private struct MeetingWorkspaceDetail: View {
         return MeetingSpeakerIdentityService.recognizedSpeakers(in: speakerIdentityState, transcript: transcript)
     }
 
+    private func canPlaySpeakerSample(_ sample: Transcript.Segment) -> Bool {
+        player.excerptRange(from: sample.start, to: min(sample.end, sample.start + 12)) != nil
+    }
+
     private var namingSheet: some View {
         let actions = shownProjection?.actionReferences.map(\.effectiveAction) ?? []
         let recognized = Dictionary(recognizedSpeakers.map { ($0.label, $0.match.name) },
@@ -1469,9 +1474,9 @@ private struct MeetingWorkspaceDetail: View {
         let recognizedBefore = Set((speakerIdentityState?.assignments ?? [])
             .filter { $0.origin == .profileAutomatic && $0.name != nil }.map(\.label))
         let lists = MeetingSpeakerNaming.lists(
-            speakers: derived.speakers,
+            speakers: derived.speakers.header,
             reviewItems: MeetingSpeakerReviewItem.prioritized(reviewSpeakers, actions: actions),
-            speechSeconds: derived.speechSeconds,
+            speechSeconds: derived.speakers.speechSeconds,
             recognized: recognized,
             recognizedSpeakers: recognizedBefore)
         return MeetingSpeakerNamingSheet(
@@ -1479,7 +1484,7 @@ private struct MeetingWorkspaceDetail: View {
             known: lists.known,
             suggestions: MeetingSpeakerSuggestion.choices(calendar: calendarSpeakerCandidates, hints: speakerNameHints),
             assignedCalendarIdentityIDs: assignedCalendarIdentityIDs,
-            canPlay: player.isLoaded,
+            canPlay: canPlaySpeakerSample,
             busy: savingSpeakerIdentity,
             notice: speakerIdentityNotice,
             onPlay: { player.playExcerpt(from: $0.start, to: min($0.end, $0.start + 12)) },
@@ -1892,9 +1897,8 @@ private final class MeetingPaneWidths {
 }
 
 private struct MeetingTranscriptDerived {
-    var speakers: [MeetingDetailPresentation.Speaker] = []
+    var speakers = MeetingDetailPresentation.SpeakerLists()
     var unnamed: Set<String> = []
-    var speechSeconds: [String: TimeInterval] = [:]
     var storedNames: [String: String] = [:]
     var playhead = MeetingDetailPresentation.PlayheadIndex()
     var turnStarts: Set<Int> = []
@@ -1903,9 +1907,8 @@ private struct MeetingTranscriptDerived {
 
     init(transcript: Transcript?, display: Transcript.DisplayIndex, presentation: MeetingSpeakerPresentation) {
         speakers = MeetingDetailPresentation.speakers(in: transcript, presentation: presentation)
-        unnamed = Set(speakers.filter(\.needsName).map(\.id))
-        speechSeconds = MeetingDetailPresentation.speechSeconds(in: transcript)
-        storedNames = MeetingDetailPresentation.storedSpeakerNames(in: transcript, speakers: speakers)
+        unnamed = Set(speakers.header.filter(\.needsName).map(\.id))
+        storedNames = MeetingDetailPresentation.storedSpeakerNames(in: transcript, speakers: speakers.owners)
         playhead = .init(display: display)
         turnStarts = Set(display.segments.filter(\.beginsSpeakerTurn).map(\.id))
     }
@@ -2032,6 +2035,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
     let identityState: MeetingSpeakerIdentityState?
     let notice: String?
     let busy: Bool
+    let canPlay: Bool
     let onPlay: (Transcript.Segment) -> Void
     let onPlayEvidence: (Double) -> Void
     let onAction: (SpeakerAliasDecision.Action, String?, UUID?) -> Void
@@ -2055,6 +2059,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
         identityState: MeetingSpeakerIdentityState?,
         notice: String?,
         busy: Bool,
+        canPlay: Bool,
         onPlay: @escaping (Transcript.Segment) -> Void,
         onPlayEvidence: @escaping (Double) -> Void,
         onAction: @escaping (SpeakerAliasDecision.Action, String?, UUID?) -> Void,
@@ -2070,6 +2075,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
         self.identityState = identityState
         self.notice = notice
         self.busy = busy
+        self.canPlay = canPlay
         self.onPlay = onPlay
         self.onPlayEvidence = onPlayEvidence
         self.onAction = onAction
@@ -2092,6 +2098,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
                     }
                     .primaryActionButton()
                     .buttonBorderShape(.circle)
+                    .disabled(!canPlay)
                     .help("Play Voice")
                     .accessibilityLabel("Play Voice")
                     .accessibilityIdentifier("speaker.rename.playVoice")

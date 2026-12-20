@@ -31,7 +31,7 @@ final class MeetingSpeakerNamingTests: XCTestCase {
         let transcript = transcript
         return MeetingSpeakerNaming.lists(
             speakers: MeetingDetailPresentation.speakers(
-                in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)),
+                in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).header,
             reviewItems: MeetingSpeakerReviewItem.prioritized(
                 MeetingSpeakerReviewItem.items(in: transcript), actions: actions),
             speechSeconds: MeetingDetailPresentation.speechSeconds(in: transcript),
@@ -61,7 +61,7 @@ final class MeetingSpeakerNamingTests: XCTestCase {
            speakerAliases: ["them 1": "Ana", "them 2": "ana", "them 3": "Sam", "them 4": "Sam", "them 5": "Sam"],
            speakerCalendarIdentityIDs: ["them 3": "guest-1", "them 4": "guest-2", "them 5": "guest-1"])
         let speakers = MeetingDetailPresentation.speakers(
-            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript))
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).header
         let review = MeetingSpeakerReviewItem.items(in: transcript)
         let lists = MeetingSpeakerNaming.lists(speakers: speakers, reviewItems: review,
                                               speechSeconds: MeetingDetailPresentation.speechSeconds(in: transcript))
@@ -80,7 +80,7 @@ final class MeetingSpeakerNamingTests: XCTestCase {
             segment(5, .infinity, "them 6", "Invalid end time"),
         ], engine: "fixture")
         let speakers = MeetingDetailPresentation.speakers(
-            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript))
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).header
         let lists = MeetingSpeakerNaming.lists(speakers: speakers,
                                               reviewItems: MeetingSpeakerReviewItem.items(in: transcript),
                                               speechSeconds: MeetingDetailPresentation.speechSeconds(in: transcript))

@@ -36,33 +36,43 @@ enum MeetingDetailPresentation {
         case voice(String)
     }
 
-    static func speakers(in transcript: Transcript?, presentation: MeetingSpeakerPresentation) -> [Speaker] {
-        guard let transcript else { return [] }
+    struct SpeakerLists {
+        var header: [Speaker] = []
+        var owners: [Speaker] = []
+        var speechSeconds: [String: TimeInterval] = [:]
+    }
+
+    static func speakers(in transcript: Transcript?, presentation: MeetingSpeakerPresentation) -> SpeakerLists {
+        guard let transcript else { return SpeakerLists() }
         let roster = transcript.speakerRoster
+        let speech = speechSeconds(in: transcript)
         let unnamed = Set(unnamedSpeakerKeys(in: transcript))
-        var seen = Set<Participant>()
         var keys = Set<String>()
-        let ordered = transcript.segments.compactMap { segment -> Speaker? in
+        let owners = transcript.segments.compactMap { segment -> Speaker? in
             let key = Transcript.canonicalSpeakerKey(segment.speaker)
-            guard !keys.contains(key), segment.speakerExcerpt != nil else { return nil }
-            keys.insert(key)
-            let name = presentation.speaker(key, in: transcript)
+            guard keys.insert(key).inserted else { return nil }
             let isUser = roster[key]?.identity == .user
-            let person: Participant
-            if isUser {
-                person = .user
-            } else if transcript.speakerAliases[key] != nil, !Transcript.isPlaceholderSpeakerName(name) {
-                person = transcript.speakerCalendarIdentityIDs[key].map(Participant.calendar)
-                    ?? .named(Transcript.canonicalSpeakerKey(name))
-            } else {
-                person = .voice(key)
-            }
-            guard seen.insert(person).inserted else { return nil }
-            return Speaker(id: key, name: name,
+            return Speaker(id: key, name: presentation.speaker(key, in: transcript),
                            colorIndex: presentation.colorIndex(for: key),
                            isUser: isUser, needsName: !isUser && unnamed.contains(key))
         }
-        return ordered.filter(\.isUser) + ordered.filter { !$0.isUser }
+        var seen = Set<Participant>()
+        let ordered = owners.filter { speaker in
+            let key = speaker.id
+            guard speech[key] != nil else { return false }
+            let person: Participant
+            if speaker.isUser {
+                person = .user
+            } else if transcript.speakerAliases[key] != nil, !Transcript.isPlaceholderSpeakerName(speaker.name) {
+                person = transcript.speakerCalendarIdentityIDs[key].map(Participant.calendar)
+                    ?? .named(Transcript.canonicalSpeakerKey(speaker.name))
+            } else {
+                person = .voice(key)
+            }
+            return seen.insert(person).inserted
+        }
+        return SpeakerLists(header: ordered.filter(\.isUser) + ordered.filter { !$0.isUser },
+                            owners: owners, speechSeconds: speech)
     }
 
     static func unnamedSpeakerKeys(in transcript: Transcript?) -> [String] {

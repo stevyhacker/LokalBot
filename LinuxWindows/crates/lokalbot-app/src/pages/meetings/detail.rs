@@ -260,7 +260,7 @@ impl MeetingsPage {
     }
 
     fn render_speaker_line(&self, doc: &MeetingDoc, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if doc.speakers.is_empty() {
+        if doc.speakers.header.is_empty() {
             return None;
         }
         let lb = cx.lb().clone();
@@ -271,7 +271,7 @@ impl MeetingsPage {
             .gap_x(px(14.))
             .gap_y(px(5.))
             .items_center();
-        for (ix, speaker) in doc.speakers.iter().enumerate() {
+        for (ix, speaker) in doc.speakers.header.iter().enumerate() {
             let needs_name = speaker.needs_name;
             let key = speaker.key.clone();
             let tooltip: SharedString = if needs_name {
@@ -1173,7 +1173,7 @@ impl MeetingsPage {
         let options = presentation::owner_options(
             action.owner.as_deref(),
             action.is_for_user,
-            &doc.speakers,
+            &doc.speakers.owners,
             &doc.stored_names,
             &doc.invited,
         );

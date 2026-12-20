@@ -529,6 +529,8 @@ The meeting header shows the user once. The header and naming dialog group other
 
 Speaker review prefers a clear excerpt and falls back to a brief reply with valid timing and visible speech. A voice with no such turn is omitted from the list and its count. If the recording has expired, people can still assign names from the transcript. Playback stops at the end of the turn or after twelve seconds, whichever comes first.
 
+The action owner menu uses every attributed speaker in the transcript. A named participant remains selectable as an owner even if the speaker review has no usable excerpt for them.
+
 The same synthetic meeting shows the [header](../../LinuxWindows/docs/screenshots/meetings/linux-speakers.png) and the [first](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers.png) and [last](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers-scrolled.png) rows in the Linux dialog. Previously, the [header repeated names](../../LinuxWindows/docs/screenshots/meetings/linux-speakers-before.png) and the [dialog had no playable examples or scrolling](../../LinuxWindows/docs/screenshots/meetings/linux-name-speakers-before.png).
 
 Where: `LokalBot/Models/Meetings/MeetingDetailPresentation.swift`, `LokalBot/Models/Speakers/MeetingSpeakerReviewItem.swift`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/model.rs` and `presentation.rs`.

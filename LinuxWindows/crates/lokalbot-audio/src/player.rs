@@ -80,13 +80,26 @@ impl Mix {
         self.cache
             .extend(mixed.into_iter().map(|s| s.clamp(-1.0, 1.0)));
     }
-}
 
-impl SampleSource for Mix {
     fn read(&mut self, start: i64, out: &mut [f32]) {
         self.fill_cache(start, out.len());
         let offset = (start - self.cache_start) as usize;
         out.copy_from_slice(&self.cache[offset..offset + out.len()]);
+    }
+}
+
+struct BoundedMix<'a> {
+    mix: &'a mut Mix,
+    end: i64,
+}
+
+impl SampleSource for BoundedMix<'_> {
+    fn read(&mut self, start: i64, out: &mut [f32]) {
+        let len = (self.end - start).clamp(0, out.len() as i64) as usize;
+        if len > 0 {
+            self.mix.read(start, &mut out[..len]);
+        }
+        out[len..].fill(0.0);
     }
 }
 
@@ -127,9 +140,16 @@ impl State {
         }
         match self.stretch.as_mut() {
             Some(wsola) => {
-                while out.len() < BLOCK {
-                    wsola.render(&mut self.mix, self.speed as f64, out);
+                let speed = f64::from(self.speed);
+                let remaining = ((end as f64 - wsola.position()) / speed).ceil() as usize;
+                let mut source = BoundedMix {
+                    mix: &mut self.mix,
+                    end: end as i64,
+                };
+                while out.len() < BLOCK.min(remaining) {
+                    wsola.render(&mut source, speed, out);
                 }
+                out.truncate(remaining);
             }
             None => {
                 let len = BLOCK.min((end - self.position) as usize);
@@ -406,6 +426,39 @@ mod tests {
         assert!((out[20_000] - 0.5 * 0.85).abs() < 1e-3);
         assert!(!player.is_playing());
         assert!((player.position() - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_short_excerpt_never_mixes_the_next_turn_at_any_speed() {
+        let start = 1_617;
+        let end = start + 701;
+        let mut track = vec![-0.75; 4_000];
+        track[start..end].fill(0.25);
+        let (_dir, player) = player_with(&track, &vec![0.0; track.len()]);
+        for speed in [MIN_SPEED, 1.0, 1.25, 1.5, MAX_SPEED] {
+            player.set_speed(speed);
+            {
+                let mut state = player.state.lock();
+                state.set_frame(start as u64);
+                state.end_at = Some(end as u64);
+                state.playing = true;
+            }
+            let samples = drain(&player, 10);
+            assert!(
+                samples.iter().all(|&s| s >= 0.0),
+                "adjacent turn at {speed}x"
+            );
+            assert!(
+                samples.iter().any(|&s| s > 0.1),
+                "missing reply at {speed}x"
+            );
+            assert_eq!(
+                samples.len(),
+                ((end - start) as f64 / f64::from(speed)).ceil() as usize
+            );
+            assert_eq!(player.state.lock().current_frame(), end as u64);
+            assert!(!player.is_playing());
+        }
     }
 
     #[test]

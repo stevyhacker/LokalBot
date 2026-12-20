@@ -254,6 +254,35 @@ final class MeetingAudioAssetTests: XCTestCase {
     }
 
     @MainActor
+    func testExcerptSchedulesOnlyTheSelectedFramesForEachTrack() throws {
+        let folder = try temporaryFolder()
+        try writeInt16WAVTone(to: folder.appendingPathComponent("mic.wav"), duration: 0.5)
+        try writeTone(to: folder.appendingPathComponent("system.m4a"), frequency: 660, duration: 1,
+                      sampleRate: 48_000, channels: 2)
+        let player = MeetingPlayer()
+        player.load(folder: folder, hasSystemTrack: true, contentRange: .init(start: 0.25, end: 0.75))
+        defer { player.stop() }
+
+        for speed: Float in [0.75, 1, 2] {
+            player.speed = speed
+            let range = try XCTUnwrap(player.excerptRange(from: 0.2, to: 0.28125))
+            let tracks = player.excerptTracks(in: range)
+            XCTAssertEqual(tracks.map(\.first).sorted(), [4_000, 12_000])
+            XCTAssertEqual(tracks.map(\.count).sorted(), [500, 1_500])
+            for (gain, expected) in zip(tracks.map(\.gain).sorted(), [Float(0.55), Float(0.85)]) {
+                XCTAssertEqual(gain, expected, accuracy: 0.001)
+            }
+            let tail = try XCTUnwrap(player.excerptRange(from: 0.46875, to: 1))
+            XCTAssertEqual(player.excerptTracks(in: tail).map(\.count).sorted(), [500, 13_500])
+        }
+        XCTAssertNil(player.excerptRange(from: 0, to: 0.25))
+        XCTAssertNil(player.excerptRange(from: 0.75, to: 1))
+        XCTAssertNil(player.excerptRange(from: .nan, to: 1))
+        player.playExcerpt(from: 0, to: 0.25)
+        XCTAssertFalse(player.isPlaying)
+    }
+
+    @MainActor
     func testPlayerNotLoadedWhenNoTracks() throws {
         let player = MeetingPlayer()
         player.load(folder: try temporaryFolder(), hasSystemTrack: true)

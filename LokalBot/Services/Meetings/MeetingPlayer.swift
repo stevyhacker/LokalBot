@@ -29,7 +29,7 @@ final class MeetingPlayer: NSObject, ObservableObject {
     private(set) var rawDuration: TimeInterval = 0
     private var players: [AVAudioPlayer] = []
     private var ticker: Timer?
-    private var excerptEnd: TimeInterval?
+    private var excerpt: Excerpt?
     private var loadGeneration = 0
 
     var waveformSources: [WaveformAnalysis.Source] {
@@ -90,6 +90,7 @@ final class MeetingPlayer: NSObject, ObservableObject {
     }
 
     func setPlaybackRange(_ range: Meeting.ContentRange?) {
+        if excerpt != nil { pause() }
         if let range, range.isValid, rawDuration > 0, range.start < rawDuration {
             windowStart = max(0, range.start)
             windowEnd = min(rawDuration, max(windowStart + 0.05, range.end))
@@ -118,7 +119,7 @@ final class MeetingPlayer: NSObject, ObservableObject {
     }
 
     func play(at time: TimeInterval? = nil) {
-        excerptEnd = nil
+        if excerpt != nil { pause() }
         guard !players.isEmpty else { return }
         let bounds = activeRange
         let outOfBounds = currentTime >= bounds.end || currentTime < bounds.start
@@ -140,19 +141,70 @@ final class MeetingPlayer: NSObject, ObservableObject {
         startTicker()
     }
 
+    struct ExcerptTrack {
+        let file: AVAudioFile
+        let first: AVAudioFramePosition
+        let count: AVAudioFrameCount
+        let gain: Float
+
+        var duration: TimeInterval { Double(count) / file.processingFormat.sampleRate }
+    }
+
+    func excerptRange(from start: TimeInterval, to end: TimeInterval) -> Range<TimeInterval>? {
+        guard isLoaded, start.isFinite, end.isFinite, start >= 0 else { return nil }
+        let lower = max(start, activeRange.start)
+        let upper = min(end, activeRange.end)
+        return upper > lower ? lower..<upper : nil
+    }
+
+    func excerptTracks(in range: Range<TimeInterval>) -> [ExcerptTrack] {
+        return players.compactMap { player in
+            guard let url = player.url, let file = try? AVAudioFile(forReading: url) else { return nil }
+            let rate = file.processingFormat.sampleRate
+            guard let first = AVAudioFramePosition(exactly: (range.lowerBound * rate).rounded(.up)),
+                  let limit = AVAudioFramePosition(exactly: (range.upperBound * rate).rounded(.down)),
+                  let count = AVAudioFrameCount(exactly: min(file.length, limit) - first), count > 0 else { return nil }
+            return ExcerptTrack(file: file, first: first, count: count, gain: player.volume)
+        }
+    }
+
     func playExcerpt(from start: TimeInterval, to end: TimeInterval) {
-        guard start.isFinite, end.isFinite, start >= 0, end > start, start < duration else { return }
-        play(at: start)
-        excerptEnd = min(end, duration)
+        guard let range = excerptRange(from: start, to: end) else { return }
+        let tracks = excerptTracks(in: range)
+        guard !tracks.isEmpty else { return }
+        pause()
+        let clip = Excerpt(start: range.lowerBound, end: range.upperBound)
+        clip.pitch.rate = speed
+        for track in tracks.sorted(by: { $0.duration > $1.duration }) {
+            clip.schedule(track) { [weak self, weak clip] in
+                guard let self, let clip, self.excerpt === clip else { return }
+                self.pause()
+            }
+        }
+        do {
+            try clip.play()
+        } catch {
+            return
+        }
+        excerpt = clip
+        currentTime = clip.start
+        isPlaying = true
+        startTicker()
     }
 
     private func applySpeed() {
+        excerpt?.pitch.rate = speed
         for player in players where player.enableRate { player.rate = speed }
     }
 
     func pause() {
-        excerptEnd = nil
         for player in players { player.pause() }
+        if let clip = excerpt {
+            excerpt = nil
+            currentTime = clip.time
+            clip.engine.stop()
+            setPlayheads(to: currentTime)
+        }
         isPlaying = false
         stopTicker()
     }
@@ -168,7 +220,8 @@ final class MeetingPlayer: NSObject, ObservableObject {
     }
 
     func stop() {
-        excerptEnd = nil
+        excerpt?.engine.stop()
+        excerpt = nil
         loadGeneration &+= 1
         for player in players { player.stop() }
         players = []
@@ -190,14 +243,18 @@ final class MeetingPlayer: NSObject, ObservableObject {
         stopTicker()
         ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, let timelinePlayer = self.timelinePlayer else { return }
+                guard let self, self.isPlaying else { return }
+                if let clip = self.excerpt {
+                    self.currentTime = clip.time
+                    return
+                }
+                guard let timelinePlayer = self.timelinePlayer else { return }
                 let bounds = self.activeRange
                 self.currentTime = min(max(bounds.start, timelinePlayer.currentTime), bounds.end)
-                let stopBoundary = self.excerptEnd.map { min($0, bounds.end) } ?? bounds.end
-                if stopBoundary > bounds.start, timelinePlayer.currentTime >= stopBoundary {
+                if bounds.end > bounds.start, timelinePlayer.currentTime >= bounds.end {
                     self.pause()
-                    self.setPlayheads(to: stopBoundary)
-                    self.currentTime = stopBoundary
+                    self.setPlayheads(to: bounds.end)
+                    self.currentTime = bounds.end
                 }
             }
         }
@@ -212,11 +269,62 @@ final class MeetingPlayer: NSObject, ObservableObject {
 extension MeetingPlayer: AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
-            if players.allSatisfy({ !$0.isPlaying }) {
+            if excerpt == nil, isPlaying, players.allSatisfy({ !$0.isPlaying }) {
                 isPlaying = false
                 currentTime = activeRange.end
                 stopTicker()
             }
         }
+    }
+}
+
+@MainActor
+private final class Excerpt {
+    let start: TimeInterval
+    let end: TimeInterval
+    let engine = AVAudioEngine()
+    let pitch = AVAudioUnitTimePitch()
+    private let mixer = AVAudioMixerNode()
+    private var nodes: [AVAudioPlayerNode] = []
+    private var remaining = 0
+
+    init(start: TimeInterval, end: TimeInterval) {
+        self.start = start
+        self.end = end
+        engine.attach(mixer)
+        engine.attach(pitch)
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)
+        engine.connect(mixer, to: pitch, format: format)
+        engine.connect(pitch, to: engine.mainMixerNode, format: format)
+    }
+
+    var time: TimeInterval {
+        if remaining == 0 { return end }
+        guard let node = nodes.first, let render = node.lastRenderTime,
+              let time = node.playerTime(forNodeTime: render), time.sampleRate > 0 else { return start }
+        return min(end, start + max(0, Double(time.sampleTime) / time.sampleRate))
+    }
+
+    func schedule(_ track: MeetingPlayer.ExcerptTrack, finished: @escaping @MainActor @Sendable () -> Void) {
+        let node = AVAudioPlayerNode()
+        nodes.append(node)
+        engine.attach(node)
+        engine.connect(node, to: mixer, format: track.file.processingFormat)
+        node.volume = track.gain
+        remaining += 1
+        node.scheduleSegment(track.file, startingFrame: track.first, frameCount: track.count,
+                             at: nil, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.remaining -= 1
+                if self.remaining == 0 { finished() }
+            }
+        }
+    }
+
+    func play() throws {
+        try engine.start()
+        let anchor = AVAudioTime(hostTime: mach_absolute_time() + AVAudioTime.hostTime(forSeconds: 0.05))
+        for node in nodes { node.play(at: anchor) }
     }
 }

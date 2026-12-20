@@ -61,7 +61,7 @@ final class MeetingDetailPresentationTests: XCTestCase {
     func testSpeakersPutYouFirstThenOrderOfSpeakingAndFlagUnnamedCallVoices() {
         let transcript = transcript
         let speakers = MeetingDetailPresentation.speakers(
-            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript))
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).header
         XCTAssertEqual(speakers.map(\.id), ["me", "them 1", "them 2"])
         XCTAssertEqual(speakers.map(\.name), ["You", "Maya Chen", "Speaker 2"])
         XCTAssertEqual(speakers.map(\.isUser), [true, false, false])
@@ -69,7 +69,7 @@ final class MeetingDetailPresentationTests: XCTestCase {
         XCTAssertEqual(speakers.first?.colorIndex, 0)
         XCTAssertEqual(MeetingDetailPresentation.unnamedSpeakerKeys(in: transcript), ["them 2"])
         XCTAssertTrue(MeetingDetailPresentation.speakers(
-            in: nil, presentation: MeetingSpeakerPresentation(transcript: nil)).isEmpty)
+            in: nil, presentation: MeetingSpeakerPresentation(transcript: nil)).header.isEmpty)
     }
 
     func testSpeechTimeSumsEachSpeakersSegmentsAndRoundsToWholeMinutes() {
@@ -256,10 +256,25 @@ final class MeetingDetailPresentationTests: XCTestCase {
         XCTAssertEqual(urgency(day(-1), .done), .later, "finished work is never overdue")
     }
 
+    func testNamedOwnerWithoutASampleStaysSelectableAndOutOfSpeakerReview() {
+        let transcript = Transcript(segments: [
+            segment(1, 1, "them 1", "Maya"),
+            segment(2, 4, "them 2", " "),
+        ], engine: "fixture", speakerAliases: ["them 1": "Maya"])
+        let speakers = MeetingDetailPresentation.speakers(
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript))
+        let options = MeetingDetailPresentation.ownerOptions(
+            owner: "Maya", isForUser: false, speakers: speakers.owners,
+            storedNames: MeetingDetailPresentation.storedSpeakerNames(in: transcript, speakers: speakers.owners),
+            invited: [])
+        XCTAssertEqual(options.filter(\.isSelected).map(\.title), ["Maya"])
+        XCTAssertTrue(speakers.header.isEmpty)
+    }
+
     func testOwnerOptionsOfferYouThisMeetingsSpeakersInvitedPeopleAndNoOwner() {
         let transcript = transcript
         let speakers = MeetingDetailPresentation.speakers(
-            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript))
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).owners
         let stored = MeetingDetailPresentation.storedSpeakerNames(in: transcript, speakers: speakers)
         XCTAssertEqual(stored, ["me": "Me", "them 1": "Maya Chen", "them 2": "Them 2"])
         let options = MeetingDetailPresentation.ownerOptions(
@@ -274,7 +289,7 @@ final class MeetingDetailPresentationTests: XCTestCase {
     func testOwnerOptionsSelectExactlyOneChoice() {
         let transcript = transcript
         let speakers = MeetingDetailPresentation.speakers(
-            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript))
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).owners
         func selected(_ owner: String?, mine: Bool = false) -> [String] {
             MeetingDetailPresentation.ownerOptions(
                 owner: owner, isForUser: mine, speakers: speakers,
@@ -294,7 +309,7 @@ final class MeetingDetailPresentationTests: XCTestCase {
             segment(10, 20, "them", "Please benchmark the synthetic failover."),
         ], engine: "fixture", speakerAliases: ["them": "Ana Petrović"])
         let speakers = MeetingDetailPresentation.speakers(
-            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript))
+            in: transcript, presentation: MeetingSpeakerPresentation(transcript: transcript)).owners
         let options = MeetingDetailPresentation.ownerOptions(
             owner: "Them", isForUser: false, speakers: speakers,
             storedNames: MeetingDetailPresentation.storedSpeakerNames(in: transcript, speakers: speakers),

@@ -58,7 +58,7 @@ impl NamingSheet {
             .map(|(label, found)| (label.clone(), found.name.clone()))
             .collect();
         let (voices, known) = presentation::naming_lists(
-            &doc.speakers,
+            &doc.speakers.header,
             &doc.review,
             &recognized,
             &doc.recognized_before,
