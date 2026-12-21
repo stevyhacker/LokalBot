@@ -208,6 +208,26 @@ impl SyncClient {
         })
     }
 
+    pub fn rename_meeting(&self, meeting_id: String, title: String) -> Result<()> {
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() || title.chars().any(char::is_control) {
+            return Err(SyncError::invalid("Enter a meeting title."));
+        }
+        let mut store = self.store.lock();
+        let meeting = store
+            .body(MEETING, &meeting_id)?
+            .filter(|body| body["mergedInto"].is_null())
+            .ok_or_else(|| SyncError::invalid("There is no such meeting."))?;
+        if meeting["title"] == title {
+            return Ok(());
+        }
+        let paired = store.pairing()?.is_some();
+        if !paired && !store.is_sample()? {
+            return Err(SyncError::not_paired());
+        }
+        store.rename_meeting(&meeting_id, meeting, title, paired)
+    }
+
     pub fn set_action_status(
         &self,
         meeting_id: String,

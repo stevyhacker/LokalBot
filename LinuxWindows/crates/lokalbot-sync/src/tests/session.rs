@@ -257,6 +257,126 @@ fn records_an_op_rebuilt_arrive_before_its_result() {
 }
 
 #[test]
+fn offline_renames_coalesce_and_roll_back_to_the_latest_host_title_on_rejection() {
+    let host = Host::new();
+    host.delegate.on_op(|_, _| OpOutcome {
+        status: "rejected".into(),
+        message: None,
+    });
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    let meeting = || {
+        serde_json::from_str::<Value>(&phone.client.meeting(DESIGN_REVIEW.into()).unwrap().unwrap())
+            .unwrap()
+    };
+    let mut host_record = meeting();
+    assert!(
+        phone
+            .client
+            .rename_meeting(DESIGN_REVIEW.into(), "  ".into())
+            .is_err()
+    );
+    for title in ["First", "  Meeting   about\nZircon "] {
+        phone
+            .client
+            .rename_meeting(DESIGN_REVIEW.into(), title.into())
+            .unwrap();
+    }
+    assert_eq!(phone.client.status().unwrap().pending_ops, 1);
+    assert_eq!(meeting()["titlePending"], true);
+    assert_eq!(
+        phone.action(DESIGN_REVIEW, DECK)["meetingTitle"],
+        "Meeting about Zircon"
+    );
+    assert_eq!(
+        phone.client.search("Zircon".into(), 5).unwrap()[0].title,
+        "Meeting about Zircon"
+    );
+    host_record["title"] = "New desktop title".into();
+    host.server
+        .publish(
+            "meeting".into(),
+            DESIGN_REVIEW.into(),
+            host_record.to_string(),
+        )
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    assert_eq!(meeting()["title"], "New desktop title");
+    assert_eq!(meeting()["titleSyncFailed"], true);
+    assert!(phone.client.search("Zircon".into(), 5).unwrap().is_empty());
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+    let ops = host.delegate.ops.lock();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0]["type"], "meeting.rename");
+    assert_eq!(ops[0]["title"], "Meeting about Zircon");
+}
+
+#[test]
+fn a_newer_title_published_before_confirmation_wins_over_the_local_edit() {
+    let host = Host::new();
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    let mut latest: Value =
+        serde_json::from_str(&phone.client.meeting(DESIGN_REVIEW.into()).unwrap().unwrap())
+            .unwrap();
+    latest["title"] = "Later desktop edit".into();
+    host.delegate.on_op(move |server, _| {
+        server
+            .publish("meeting".into(), DESIGN_REVIEW.into(), latest.to_string())
+            .unwrap();
+        OpOutcome {
+            status: "applied".into(),
+            message: None,
+        }
+    });
+    phone
+        .client
+        .rename_meeting(DESIGN_REVIEW.into(), "Zircon".into())
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    assert_eq!(
+        phone.action(DESIGN_REVIEW, DECK)["meetingTitle"],
+        "Later desktop edit"
+    );
+    assert!(phone.client.search("Zircon".into(), 5).unwrap().is_empty());
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+}
+
+#[test]
+fn withdrawn_meetings_cannot_be_renamed_and_sample_renames_stay_local() {
+    let host = Host::new();
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    phone
+        .client
+        .rename_meeting(DESIGN_REVIEW.into(), "Unshared".into())
+        .unwrap();
+    host.server
+        .remove("meeting".into(), DESIGN_REVIEW.into())
+        .unwrap();
+    phone.client.sync(vec![]).unwrap();
+    assert!(host.delegate.ops.lock().is_empty());
+    assert!(
+        phone
+            .client
+            .meeting(DESIGN_REVIEW.into())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(phone.client.status().unwrap().pending_ops, 0);
+    let sample = Phone::sample();
+    sample
+        .client
+        .rename_meeting(DESIGN_REVIEW.into(), "Zircon".into())
+        .unwrap();
+    assert_eq!(
+        sample.client.search("Zircon".into(), 5).unwrap()[0].title,
+        "Zircon"
+    );
+    assert_eq!(sample.client.status().unwrap().pending_ops, 0);
+}
+
+#[test]
 fn a_status_change_from_the_phone_reaches_the_mac() {
     let host = Host::new();
     apply_status_ops(&host);

@@ -383,6 +383,32 @@ impl Library {
         write_json(&self.meeting_dir(meeting).join(META_FILE), meeting)
     }
 
+    pub fn rename_meeting(&self, meeting: &Meeting, title: &str) -> Result<()> {
+        if self.is_read_only() {
+            bail!("the library is open read-only");
+        }
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if title.is_empty() || title.chars().any(char::is_control) {
+            bail!("Enter a meeting title.");
+        }
+        let path = self.meeting_dir(meeting).join(META_FILE);
+        let updated =
+            crate::evidence::with_meeting_mutation(self.paths().root(), &[meeting], || {
+                let mut current = read_json::<Meeting>(&path)?
+                    .filter(|m| m.id == meeting.id && !m.is_live() && !m.is_merged_source())
+                    .context("This meeting is no longer available.")?;
+                current.relative_path.clone_from(&meeting.relative_path);
+                current.title = title;
+                current.title_edited = Some(true);
+                self.save_meeting(&current)?;
+                Ok(current)
+            })?;
+        if let Err(err) = self.reindex_meeting(&updated) {
+            log::warn!("could not index the renamed meeting: {err:#}");
+        }
+        Ok(())
+    }
+
     pub fn meeting_dir(&self, meeting: &Meeting) -> PathBuf {
         self.paths().meeting_dir(&meeting.relative_path)
     }

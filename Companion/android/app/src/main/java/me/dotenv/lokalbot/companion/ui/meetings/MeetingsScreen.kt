@@ -57,7 +57,7 @@ import me.dotenv.lokalbot.companion.ui.recording.DeleteRecordingDialog
 import me.dotenv.lokalbot.companion.ui.recording.DeviceRecordingRow
 import me.dotenv.lokalbot.companion.ui.recording.LocalRecordAction
 import me.dotenv.lokalbot.companion.ui.recording.RecordIconButton
-import me.dotenv.lokalbot.companion.ui.recording.RenameRecordingDialog
+import me.dotenv.lokalbot.companion.ui.recording.RenameTitleDialog
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 
 @Composable
@@ -165,7 +165,9 @@ private fun MeetingList(repository: CompanionRepository, pane: ListPaneState) {
         )
     }
     renaming?.let { id ->
-        RenameRecordingDialog(
+        RenameTitleDialog(
+            heading = stringResource(R.string.recording_rename_title),
+            allowEmpty = true,
             title = recordings.firstOrNull { it.recording.id == id }?.recording?.title.orEmpty(),
             onSave = {
                 renaming = null

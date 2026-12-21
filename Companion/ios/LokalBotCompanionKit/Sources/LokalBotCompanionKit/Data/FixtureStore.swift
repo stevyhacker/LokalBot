@@ -24,6 +24,7 @@ public actor FixtureStore: CompanionStore {
     private var configuration: Configuration
     private var records: [String: [String: (version: Int, body: RecordBody)]] = [:]
     private var pendingActions: Set<String> = []
+    private var pendingTitles: Set<String> = []
     private var queue: [AskRequest] = []
     private var history: [AskExchange] = []
     private var syncStatus: SyncStatus
@@ -87,8 +88,9 @@ public actor FixtureStore: CompanionStore {
     }
 
     private func markingPending(_ meeting: Meeting) -> Meeting {
-        guard !pendingActions.isEmpty else { return meeting }
         var meeting = meeting
+        if pendingTitles.contains(meeting.id) { meeting.titlePending = true }
+        guard !pendingActions.isEmpty else { return meeting }
         for index in meeting.actions.indices where pendingActions.contains(Self.actionKey(meeting.id, meeting.actions[index].id)) {
             meeting.actions[index].pending = true
         }
@@ -210,6 +212,17 @@ public actor FixtureStore: CompanionStore {
             + (end < text.endIndex ? "…" : "")
     }
 
+    public func renameMeeting(meetingID: String, title: String) throws {
+        let kind = RecordKind.meeting.rawValue
+        guard let record = records[kind]?[meetingID], case .meeting(var meeting) = record.body,
+              meeting.mergedInto == nil else {
+            throw CompanionStoreError.failed("This meeting is no longer available.")
+        }
+        meeting.title = title
+        records[kind]?[meetingID] = (record.version, .meeting(meeting))
+        if configuration.keepsChangesPending { pendingTitles.insert(meetingID) }
+    }
+
     public func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) throws {
         guard case .meeting(var meeting)? = records[RecordKind.meeting.rawValue]?[meetingID]?.body,
               let index = meeting.actions.firstIndex(where: { $0.id == actionID }),
@@ -307,7 +320,8 @@ public actor FixtureStore: CompanionStore {
         }
         guard configuration.macReachable else { throw CompanionStoreError.unreachable }
         try await Task.sleep(for: .milliseconds(400))
-        let applied = pendingActions.count
+        let applied = pendingActions.count + pendingTitles.count
+        pendingTitles.removeAll()
         pendingActions.removeAll()
         syncStatus.lastSyncAt = configuration.now()
         syncStatus.pendingOps = 0
@@ -403,6 +417,7 @@ public actor FixtureStore: CompanionStore {
         }
         records = [:]
         pendingActions = []
+        pendingTitles = []
         queue = []
         history = []
         syncStatus = .unpaired
@@ -411,7 +426,7 @@ public actor FixtureStore: CompanionStore {
 
     public func status() -> SyncStatus {
         var status = syncStatus
-        status.pendingOps = pendingActions.count
+        status.pendingOps = pendingActions.count + pendingTitles.count
         return status
     }
 

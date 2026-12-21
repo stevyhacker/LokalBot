@@ -1365,7 +1365,12 @@ final class AppState: ObservableObject {
             root: storage.rootURL,
             activityDatabaseURL: activityStore.databaseURL,
             factory: CompanionServerFactory.live,
-            opApplier: CompanionOpApplier(outcomes: outcomeIndex, meetings: { [weak self] in self?.meetings ?? [] }),
+            opApplier: CompanionOpApplier(
+                outcomes: outcomeIndex, meetings: { [weak self] in self?.meetings ?? [] },
+                rename: { [weak self] id, title in
+                    guard let self else { throw CancellationError() }
+                    try self.renameMeeting(id, to: title)
+                }),
             askResponder: CompanionAskResponder(dependencies: .init(
                 settings: { [store = settingsStore] in store.current },
                 makeEngine: { [weak self] in
@@ -1883,6 +1888,7 @@ final class AppState: ObservableObject {
     }
 
     func meetingArtifactsWritten(_ meeting: Meeting) {
+        let meeting = meetings.first { $0.id == meeting.id && $0.titleEdited == true } ?? meeting
         outcomeIndex.refresh(meeting: meeting)
         reindexSearchInBackground(meeting)
         if settings.semanticSearchEnabled {
@@ -2497,6 +2503,28 @@ final class AppState: ObservableObject {
         }
     }
 
+    func renameMeeting(_ id: Meeting.ID, to title: String) throws {
+        let title = Meeting.cleanedTitle(title)
+        guard !title.isEmpty, !title.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw TextEngineError.badResponse("Enter a meeting title.")
+        }
+        guard let index = meetings.firstIndex(where: { $0.id == id }),
+              meetings[index].endedAt != nil, !meetings[index].isMergedSource else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        var updated = try storage.savedMeeting(for: meetings[index])
+        guard updated.endedAt != nil, !updated.isMergedSource else { throw CocoaError(.fileNoSuchFile) }
+        guard updated.displayTitle != title else { return }
+        updated.title = title
+        updated.titleEdited = true
+        try withPrimaryEvidenceChange(for: [updated], .revision) {
+            try storage.saveMeta(updated)
+            meetings[index] = updated
+        }
+        outcomeIndex.refresh(meeting: updated)
+        reindexSearchInBackground(updated)
+    }
+
     func setMeetingBoundaries(_ range: Meeting.ContentRange, for meeting: Meeting) throws {
         if let stage = pipeline.stages[meeting.id], !stage.isFailure {
             throw TextEngineError.badResponse("Wait for meeting processing to finish before changing its boundaries.")
@@ -2519,7 +2547,7 @@ final class AppState: ObservableObject {
             (range.start <= 0.05 && clampedEnd >= duration - 0.05)
             ? nil
             : .init(start: range.start, end: clampedEnd)
-        var updated = meeting
+        var updated = meetings.first { $0.id == meeting.id } ?? meeting
         updated.contentRange = effectiveRange
         updated.contentRangeSource = effectiveRange == nil ? nil : .userReviewed
         let existing = try? pipeline.loadTranscript(from: folder)

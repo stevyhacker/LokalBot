@@ -50,6 +50,9 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    computer on the same Wi-Fi (discovered via Bonjour/mDNS) or from anywhere
    with Tailscale on both devices. It keeps a full local copy, so synced
    meetings, actions, Timeline, and digests stay readable offline.
+   To rename a meeting, open it and tap the pencil. The title changes
+   immediately and syncs when the computer is reachable again. On a computer,
+   right-click the meeting or open its **More** menu and choose **Rename**.
 4. **Ask with citations.** Questions asked on the phone are answered by your
    computer's Ask engine using your model and approvals. When your computer is
    unreachable, the phone searches its local copy or queues the question.

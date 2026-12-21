@@ -2,6 +2,7 @@ package me.dotenv.lokalbot.companion.ui.meetings
 
 import androidx.lifecycle.viewModelScope
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -132,6 +133,9 @@ data class MeetingDetailState(
 
 class MeetingDetailViewModel(repository: CompanionRepository, private val meetingId: String) : LibraryViewModel(repository) {
 
+    private val _renameFailed = MutableStateFlow(false)
+    val renameFailed = _renameFailed.asStateFlow()
+
     val state: StateFlow<MeetingDetailState> = library(MeetingDetailState(repository.today())) {
         val meeting = repository.meeting(meetingId)
         MeetingDetailState(
@@ -141,6 +145,19 @@ class MeetingDetailViewModel(repository: CompanionRepository, private val meetin
             pendingActionIds = meeting?.actions.orEmpty().filter { it.pending }.map { it.id }.toSet(),
             loaded = true,
         )
+    }
+
+    fun rename(title: String) {
+        viewModelScope.launch {
+            _renameFailed.value = false
+            try {
+                repository.renameMeeting(meetingId, title)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _renameFailed.value = true
+            }
+        }
     }
 
     fun setStatus(actionId: String, status: ActionStatus) {

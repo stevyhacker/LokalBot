@@ -15,6 +15,7 @@ public protocol CompanionStore: Sendable {
     func project(id: String) async throws -> Project?
     func search(_ query: String, limit: Int) async throws -> [SearchHit]
 
+    func renameMeeting(meetingID: String, title: String) async throws
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws
 
     func ask(_ request: AskRequest, extraAddresses: [String],

@@ -135,6 +135,8 @@
     <string name="meeting_no_actions">No action items were extracted from this meeting.</string>
     <string name="meeting_no_decisions">No cited decisions were extracted.</string>
     <string name="meeting_notes_title">Your notes</string>
+    <string name="meeting_rename">Rename meeting</string>
+    <string name="meeting_rename_failed">Couldn’t save the new title. Try renaming the meeting again.</string>
     <string name="meeting_notes_caption">Notes are written on your computer and synced here.</string>
     <string name="meeting_missing_title">This meeting is no longer here</string>
     <string name="meeting_missing_message">It may have been deleted or merged on your computer.</string>

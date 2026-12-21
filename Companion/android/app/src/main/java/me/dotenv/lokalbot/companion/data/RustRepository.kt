@@ -166,6 +166,12 @@ class RustRepository(
         }
     }
 
+    override suspend fun renameMeeting(meetingId: String, title: String) {
+        core { client.renameMeeting(meetingId, title) }
+        changed()
+        if (!isSample) scope.launch { sync() }
+    }
+
     override suspend fun setActionStatus(meetingId: String, actionId: String, status: ActionStatus) {
         core { client.setActionStatus(meetingId, actionId, status.wireName) }
         changed()
@@ -226,7 +232,7 @@ class RustRepository(
                 val outcome = try {
                     val addresses = discover(fingerprint())
                     val report = coreCancellable { token -> client.syncCancellable(addresses, token) }
-                    if (report.received > 0u || report.deleted > 0u || report.opsApplied > 0u) changed()
+                    if (startingStatus.pendingOps > 0 || report.received > 0u || report.deleted > 0u || report.opsApplied > 0u) changed()
                     SyncOutcome.Synced(report.received.toInt(), report.deleted.toInt(), report.address)
                 } catch (e: SyncException) {
                     Log.w(TAG, "sync failed: ${e::class.simpleName}: ${e.message}")

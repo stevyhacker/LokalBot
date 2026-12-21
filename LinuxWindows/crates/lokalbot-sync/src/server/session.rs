@@ -496,7 +496,19 @@ impl Worker<'_> {
             log::info!("companion session: ignored an op without opId");
             return Ok(());
         };
-        let outcome = if op.get("type").and_then(Value::as_str) == Some("action.setStatus") {
+        let supported = match op["type"].as_str() {
+            Some("action.setStatus") => true,
+            Some("meeting.rename") => {
+                let key = op["meetingId"].as_str().unwrap_or_default();
+                self.inner
+                    .store
+                    .lock()
+                    .envelope(crate::records::MEETING, key)?
+                    .is_some_and(|record| !record.deleted && record.body["mergedInto"].is_null())
+            }
+            _ => false,
+        };
+        let outcome = if supported {
             self.inner.delegate.apply_op(op.to_string())
         } else {
             OpOutcome {

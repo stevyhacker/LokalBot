@@ -13,6 +13,8 @@ struct MeetingDetailScreen: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model: MeetingDetailModel
     @State private var appliedFocus = false
+    @State private var renaming = false
+    @State private var titleDraft = ""
 
     init(meetingID: String, focus: Double?) {
         self.meetingID = meetingID
@@ -53,6 +55,21 @@ struct MeetingDetailScreen: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
+        .alert("Rename Meeting", isPresented: $renaming) {
+            TextField("Title", text: $titleDraft)
+            Button("Save") {
+                let title = titleDraft
+                Task {
+                    do {
+                        try await session.renameMeeting(meetingID, to: title)
+                    } catch {
+                        session.notice = error.localizedDescription
+                    }
+                }
+            }
+            .disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || titleDraft == model.meeting?.title)
+            Button("Cancel", role: .cancel) {}
+        }
         .refreshable { await session.syncNow() }
         .task(id: session.revision) {
             await model.load(session)
@@ -90,6 +107,15 @@ struct MeetingDetailScreen: View {
             ToolbarItem(placement: .principal) { tabs.fixedSize() }
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            if let meeting = model.meeting {
+                Button {
+                    titleDraft = meeting.title
+                    renaming = true
+                } label: {
+                    Label("Rename Meeting", systemImage: "pencil")
+                }
+                .accessibilityIdentifier("meeting.rename")
+            }
             if supportsMultipleWindows {
                 Button {
                     openWindow(id: MeetingWindow.id, value: meetingID)
@@ -198,6 +224,13 @@ struct MeetingHeader: View {
                 .font(LBTokens.Typography.pageTitle)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
+            if meeting.titlePending == true {
+                Label("Waiting for your computer", systemImage: "clock")
+                    .font(LBTokens.Typography.secondary)
+            } else if meeting.titleSyncFailed == true {
+                Text("Your computer couldn’t save the new title. Try renaming the meeting again.")
+                    .workspaceTextRole(.warning)
+            }
             FlowLayout(spacing: 7, lineSpacing: 7) {
                 BrandChip(icon: "calendar", format.meetingDate(meeting))
                 BrandChip(icon: "clock", LBFormat.meetingDuration(meeting.durationSeconds))

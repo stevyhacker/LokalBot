@@ -92,7 +92,8 @@ final class SearchIndex {
             return
         }
 
-        var documents = [Document(text: "\(meeting.title) \(meeting.appName)",
+        let title = (try? storage.savedMeeting(for: meeting))?.title ?? meeting.title
+        var documents = [Document(text: "\(title) \(meeting.appName)",
                                   kind: .title, start: 0, speaker: "")]
 
         if let data = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),

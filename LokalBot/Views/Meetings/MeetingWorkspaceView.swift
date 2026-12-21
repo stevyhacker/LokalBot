@@ -166,6 +166,7 @@ private struct MeetingWorkspaceDetail: View {
     @State private var calendarSpeakerCandidates: [CalendarParticipantIdentity] = []
     @State private var exportError: String?
     @State private var editingBoundaries = false
+    @State private var renamingMeeting = false
     @State private var audioSelection: Meeting.ContentRange?
     @State private var isExtractingSelection = false
     @State private var undoMergeConfirmation = false
@@ -451,6 +452,7 @@ private struct MeetingWorkspaceDetail: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Meeting workspace")
         .accessibilityIdentifier("meeting.detail.workspace")
+        .sheet(isPresented: $renamingMeeting) { MeetingRenameSheet(meeting: meeting) }
         .sheet(isPresented: $editingBoundaries) {
             MeetingBoundaryEditor(meeting: meeting) { try app.setMeetingBoundaries($0, for: meeting) }
         }
@@ -539,6 +541,7 @@ private struct MeetingWorkspaceDetail: View {
     private var meetingActionMenuItems: [WorkspaceMenu.Item] {
         let hasNotes = summary?.isEmpty == false || transcript?.segments.isEmpty == false
         var items: [WorkspaceMenu.Item] = [
+            .init(title: "Rename…", identifier: "toolbar.renameMeeting", action: { renamingMeeting = true }),
             .init(title: "Draft follow-up…", identifier: "toolbar.followUp",
                   enabled: projection != nil && partialNotes == nil, action: { app.draftFollowUp(for: meeting) }),
             .init(title: "Hand off my actions to Agent", identifier: "toolbar.handOffActions",

@@ -3,6 +3,7 @@ import Foundation
 struct Meeting: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var title: String
+    var titleEdited: Bool?
     var appName: String
     var startedAt: Date
     var endedAt: Date?
@@ -127,6 +128,7 @@ struct Meeting: Identifiable, Codable, Equatable, Sendable {
 
     var displayTitle: String {
         var cleanedTitle = Self.cleanedTitle(title)
+        if titleEdited == true, !cleanedTitle.isEmpty { return cleanedTitle }
         while isMergedMeeting, cleanedTitle.hasPrefix("Merged: "),
               cleanedTitle.range(of: #" \+ \d+ more$"#, options: .regularExpression) != nil {
             cleanedTitle = String(cleanedTitle.dropFirst("Merged: ".count))
@@ -143,7 +145,7 @@ struct Meeting: Identifiable, Codable, Equatable, Sendable {
         return app.isEmpty ? "Meeting at \(time)" : "\(app) at \(time)"
     }
 
-    private static func cleanedTitle(_ value: String) -> String {
+    static func cleanedTitle(_ value: String) -> String {
         value.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }

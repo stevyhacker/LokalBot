@@ -1385,13 +1385,19 @@ impl Page for MeetingsPage {
                                 let _ = p.update(cx, |this, cx| f(this, window, cx));
                             })
                         };
-                        let mut menu = menu.item(
-                            item(
-                                lokalbot_i18n::tr("Draft follow-up…"),
-                                |this, window, cx| this.open_follow_up(window, cx),
-                            )
-                            .disabled(!can_follow_up),
-                        );
+                        let mut menu = menu
+                            .item(item(lokalbot_i18n::tr("Rename…"), |this, window, cx| {
+                                if let Some(id) = this.selected {
+                                    dialogs::RenameSheet::open(this.data.clone(), id, window, cx);
+                                }
+                            }))
+                            .item(
+                                item(
+                                    lokalbot_i18n::tr("Draft follow-up…"),
+                                    |this, window, cx| this.open_follow_up(window, cx),
+                                )
+                                .disabled(!can_follow_up),
+                            );
                         let targets = crate::agent_handoff::for_meetings();
                         if !targets.is_empty() {
                             let data = handoff_data.clone();
