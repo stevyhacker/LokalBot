@@ -1213,11 +1213,47 @@ fn action_status(library: &Library, meeting: &Meeting, id: &str) -> &'static str
 }
 
 #[test]
+fn rename_only_accepts_shared_completed_meetings() {
+    let fixture = fixture();
+    let rename = |meeting: &Meeting, chosen: &Sharing, title: &str| {
+        ops::apply(
+            &fixture.library,
+            chosen,
+            &json!({
+                "type": "meeting.rename", "meetingId": key(meeting), "title": title
+            })
+            .to_string(),
+        )
+        .result
+        .status
+    };
+    let mut chosen = sharing();
+    for meeting in [&fixture.sample, &fixture.live, &fixture.merged_source] {
+        assert_eq!(rename(meeting, &chosen, "Updated"), "unmatched");
+    }
+    chosen.history = HistoryWindow::Days30;
+    assert_eq!(rename(&fixture.older, &chosen, "Updated"), "unmatched");
+    let meeting = &fixture.design_review;
+    chosen.data_classes.meetings = false;
+    assert_eq!(rename(meeting, &chosen, "Updated"), "rejected");
+    chosen.data_classes.meetings = true;
+    chosen.enabled = false;
+    assert_eq!(rename(meeting, &chosen, "Updated"), "rejected");
+    chosen.enabled = true;
+    assert_eq!(rename(meeting, &chosen, "   "), "rejected");
+    assert_eq!(
+        fixture.library.meeting(meeting.id).unwrap().unwrap().title,
+        meeting.title
+    );
+}
+
+#[test]
 fn set_status_by_id() {
     let fixture = fixture();
     let meeting = &fixture.design_review;
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(meeting, "act-deck", None, "done"),
     );
     assert_eq!(outcome.result.status, "applied");
@@ -1243,6 +1279,7 @@ fn set_status_falls_back_to_the_text_snapshot() {
     let meeting = &fixture.design_review;
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(
             meeting,
             "act-gone",
@@ -1263,6 +1300,7 @@ fn unknown_action_is_unmatched_and_changes_nothing() {
     let meeting = &fixture.design_review;
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(meeting, "act-gone", Some("Something else"), "done"),
     );
     assert_eq!(outcome.result.status, "unmatched");
@@ -1279,7 +1317,7 @@ fn malformed_ops_are_rejected() {
         set_status(meeting, "act-deck", None, "archived"),
         json!({"type": "action.setStatus", "meetingId": "nope", "actionId": "a", "status": "done"}).to_string(),
     ] {
-        assert_eq!(ops::apply(&fixture.library, &op).result.status, "rejected", "{op}");
+        assert_eq!(ops::apply(&fixture.library, &sharing(), &op).result.status, "rejected", "{op}");
     }
 }
 
@@ -1288,6 +1326,7 @@ fn sample_meetings_cannot_be_changed_from_a_device() {
     let fixture = fixture();
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(&fixture.sample, "act", None, "done"),
     );
     assert_eq!(outcome.result.status, "unmatched");
@@ -1910,6 +1949,7 @@ fn status_change_is_republished_before_returning() {
     publisher.flush();
     let outcome = ops::apply(
         &fixture.library,
+        &sharing(),
         &set_status(&fixture.design_review, "act-deck", None, "done"),
     );
     assert_eq!(outcome.result.status, "applied");
@@ -2152,6 +2192,8 @@ impl Environment for TestEnvironment {
     fn recording_stored(&self, meeting_id: Uuid) {
         self.recordings_stored.lock().push(meeting_id);
     }
+
+    fn library_changed(&self) {}
 }
 
 struct Harness {
@@ -2359,6 +2401,26 @@ fn a_phone_pairs_syncs_changes_status_asks_and_is_removed() {
         .clone();
     assert_eq!(deck["status"], "done");
 
+    phone
+        .rename_meeting(design.clone(), "Meeting about Zircon".into())
+        .unwrap();
+    assert_eq!(phone.sync(vec![address(port)]).unwrap().ops_applied, 1);
+    let saved = harness
+        .fixture
+        .library
+        .meeting(harness.fixture.design_review.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.display_title(), "Meeting about Zircon");
+    let renamed: Value =
+        serde_json::from_str(&phone.meeting(design.clone()).unwrap().unwrap()).unwrap();
+    assert_eq!(renamed["title"], "Meeting about Zircon");
+    assert_eq!(renamed["titlePending"], false);
+    assert_eq!(
+        phone.search("Zircon".into(), 5).unwrap()[0].title,
+        "Meeting about Zircon"
+    );
+
     let upper = lokalbot_core::ids::uuid_upper(&harness.fixture.design_review.id);
     *harness.engine.reply.lock() = format!("Three steps [meeting:{upper}@00:12:04].");
     let streamed = Arc::new(Mutex::new(String::new()));
@@ -2386,7 +2448,14 @@ fn a_phone_pairs_syncs_changes_status_asks_and_is_removed() {
         matches!(refused, Err(SyncError::Revoked { .. })),
         "{refused:?}"
     );
-    assert!(phone.meeting(design).unwrap().is_none());
+    assert!(phone.meeting(design.clone()).unwrap().is_none());
+
+    let tablet = harness.phone("tablet");
+    harness.pair(&tablet, true).unwrap();
+    tablet.sync(vec![address(port)]).unwrap();
+    let received: Value = serde_json::from_str(&tablet.meeting(design).unwrap().unwrap()).unwrap();
+    assert_eq!(received["title"], "Meeting about Zircon");
+    assert!(received.get("titlePending").is_none());
 
     let mut off = chosen;
     off.enabled = false;

@@ -613,7 +613,20 @@ impl MeetingsPage {
                                     ),
                                 )
                             } else {
+                                let rename_data = data.clone();
                                 menu.item(
+                                    PopupMenuItem::new(lokalbot_i18n::tr("Rename…"))
+                                        .disabled(live)
+                                        .on_click(move |_, window, cx| {
+                                            dialogs::RenameSheet::open(
+                                                rename_data.clone(),
+                                                id,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
+                                .item(
                                     PopupMenuItem::new(lokalbot_i18n::tr("Delete meeting…"))
                                         .disabled(live)
                                         .on_click(move |_, window, cx| {

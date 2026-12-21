@@ -147,18 +147,29 @@ impl ServerDelegate for Delegate {
                 message: Some("No such meeting.".into()),
             };
         };
-        let Some(action) = meeting["actions"].as_array_mut().and_then(|actions| {
-            let by_id = actions.iter().position(|a| a["id"] == action_id.as_str());
-            let index =
-                by_id.or_else(|| actions.iter().position(|a| a["text"] == text.as_str()))?;
-            actions.get_mut(index)
-        }) else {
-            return OpOutcome {
-                status: "unmatched".into(),
-                message: Some("No such action item.".into()),
+        if op["type"] == "meeting.rename" {
+            let title = field("title");
+            if title.trim().is_empty() {
+                return OpOutcome {
+                    status: "rejected".into(),
+                    message: None,
+                };
+            }
+            meeting["title"] = Value::String(title);
+        } else {
+            let Some(action) = meeting["actions"].as_array_mut().and_then(|actions| {
+                let by_id = actions.iter().position(|a| a["id"] == action_id.as_str());
+                let index =
+                    by_id.or_else(|| actions.iter().position(|a| a["text"] == text.as_str()))?;
+                actions.get_mut(index)
+            }) else {
+                return OpOutcome {
+                    status: "unmatched".into(),
+                    message: Some("No such action item.".into()),
+                };
             };
-        };
-        action["status"] = Value::String(status);
+            action["status"] = Value::String(status);
+        }
         let body = meeting.to_string();
         drop(meetings);
         match self

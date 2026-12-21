@@ -11,6 +11,8 @@ pub struct Meeting {
     #[serde(with = "uuid_upper_serde")]
     pub id: Uuid,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_edited: Option<bool>,
     pub app_name: String,
     #[serde(with = "iso_seconds")]
     pub started_at: DateTime<Utc>,
@@ -159,6 +161,7 @@ impl Meeting {
         Self {
             id: Uuid::new_v4(),
             title: title.to_string(),
+            title_edited: None,
             app_name: app_name.to_string(),
             started_at,
             ended_at: None,
@@ -240,6 +243,9 @@ impl Meeting {
 
     pub fn display_title(&self) -> String {
         let trimmed = self.title.trim();
+        if self.title_edited == Some(true) && !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
         let lower = trimmed.to_lowercase();
         let generic = trimmed.is_empty()
             || GENERIC_TITLES.contains(&lower.as_str())

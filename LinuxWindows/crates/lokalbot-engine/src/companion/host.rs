@@ -53,6 +53,7 @@ pub(super) trait Environment: Send + Sync {
     fn announces(&self) -> bool;
     fn advertiser(&self) -> Box<dyn Advertiser>;
     fn recording_stored(&self, meeting_id: Uuid);
+    fn library_changed(&self);
 }
 
 pub(super) struct LiveEnvironment {
@@ -97,6 +98,10 @@ impl Environment for LiveEnvironment {
         if !self.pipeline.enqueue(meeting_id, true, summarize, false) {
             log::warn!("device recording not queued meeting={meeting_id}");
         }
+        self.library_changed();
+    }
+
+    fn library_changed(&self) {
         self.shared.emit(crate::EngineEvent::LibraryChanged);
     }
 }
@@ -225,11 +230,13 @@ impl ServerDelegate for Delegate {
         let Some(publisher) = bridge.publisher.read().clone() else {
             return turned_off();
         };
-        let outcome = ops::apply(&bridge.library, &op_json);
+        let sharing = Sharing::new(&bridge.environment.settings());
+        let outcome = ops::apply(&bridge.library, &sharing, &op_json);
         if outcome.result.status == "applied"
             && let Some(meeting_id) = outcome.meeting_id
         {
             publisher.republish_now(meeting_id, REPUBLISH_TIMEOUT);
+            bridge.environment.library_changed();
         }
         outcome.result
     }

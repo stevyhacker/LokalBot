@@ -42,6 +42,7 @@ class FixtureRepository(
     private val people: Map<String, Person>
     private val projects: Map<String, Project>
     private val localStatus = mutableMapOf<Pair<String, String>, ActionStatus>()
+    private val localTitles = mutableMapOf<String, String>()
     private val history = mutableListOf<AskExchange>()
     private val queued = mutableListOf<AskRequest>()
     private val answerer: SampleAnswerer
@@ -131,6 +132,13 @@ class FixtureRepository(
     override suspend fun search(query: String, limit: Int): List<SearchHit> =
         LocalSearch.search(query, meetings(limit = Int.MAX_VALUE), transcripts, days.values.toList(), limit)
 
+    override suspend fun renameMeeting(meetingId: String, title: String) {
+        val name = title.trim().replace(Regex("\\s+"), " ")
+        require(name.isNotEmpty() && meetings[meetingId]?.let { it.mergedInto == null } == true)
+        synchronized(lock) { localTitles[meetingId] = name }
+        _revision.value += 1
+    }
+
     override suspend fun setActionStatus(meetingId: String, actionId: String, status: ActionStatus) {
         val original = meetings[meetingId]?.actions?.firstOrNull { it.id == actionId }?.status
         synchronized(lock) {
@@ -195,12 +203,13 @@ class FixtureRepository(
         failed = 0,
     )
 
-    private fun withLocalStatus(meeting: Meeting): Meeting {
-        val overrides = synchronized(lock) { localStatus.filterKeys { it.first == meeting.id } }
-        if (overrides.isEmpty()) return meeting
-        return meeting.copy(actions = meeting.actions.map { action ->
-            overrides[meeting.id to action.id]?.let { action.copy(status = it, pending = true) } ?: action
-        })
+    private fun withLocalStatus(meeting: Meeting): Meeting = synchronized(lock) {
+        meeting.copy(
+            title = localTitles[meeting.id] ?: meeting.title,
+            actions = meeting.actions.map { action ->
+                localStatus[meeting.id to action.id]?.let { action.copy(status = it, pending = true) } ?: action
+            },
+        )
     }
 
     companion object {

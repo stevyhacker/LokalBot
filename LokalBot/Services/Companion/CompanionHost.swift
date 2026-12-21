@@ -298,9 +298,9 @@ final class CompanionHost: ObservableObject {
         }
     }
 
-    fileprivate func applyOp(_ json: String) -> (CompanionOpResult, CompanionPublisher?) {
-        let outcome = opApplier.apply(json)
-        return (outcome.result, outcome.result.status == .applied ? running?.publisher : nil)
+    fileprivate func applyOp(_ json: String) -> (CompanionOpApplier.Outcome, CompanionPublisher?) {
+        let outcome = opApplier.apply(json, sharing: running?.sharing)
+        return (outcome, outcome.result.status == .applied ? running?.publisher : nil)
     }
 
     fileprivate func answer(_ json: String, output: CompanionAskOutput) {
@@ -369,14 +369,13 @@ final class CompanionHost: ObservableObject {
 
         func applyOp(_ json: String) -> CompanionOpResult {
             let applied = runOnMain(timeout: timeouts.opApply) { $0.applyOp(json) }
-            guard let (result, publisher) = applied else {
+            guard let (outcome, publisher) = applied else {
                 return CompanionOpResult(status: .deferred)
             }
-            if let publisher, let meetingID = (try? JSONDecoder().decode(
-                CompanionSetStatusOp.self, from: Data(json.utf8))).flatMap({ UUID(uuidString: $0.meetingId) }) {
+            if let publisher, let meetingID = outcome.meetingID {
                 publisher.republishNow(meetingID: meetingID)
             }
-            return result
+            return outcome.result
         }
 
         func ask(_ requestJSON: String, output: CompanionAskOutput) {

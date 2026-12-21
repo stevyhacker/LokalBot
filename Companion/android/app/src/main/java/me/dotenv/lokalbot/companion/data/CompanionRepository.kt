@@ -63,6 +63,7 @@ interface CompanionRepository : RecordingSink {
     suspend fun project(id: String): Project?
     suspend fun search(query: String, limit: Int = 40): List<SearchHit>
 
+    suspend fun renameMeeting(meetingId: String, title: String)
     suspend fun setActionStatus(meetingId: String, actionId: String, status: ActionStatus)
 
     fun ask(request: AskRequest): Flow<AskEvent>

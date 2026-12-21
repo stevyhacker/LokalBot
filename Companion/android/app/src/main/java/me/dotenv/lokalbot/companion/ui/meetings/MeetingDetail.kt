@@ -22,11 +22,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,6 +73,7 @@ import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.chipChrome
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.format.Formats
+import me.dotenv.lokalbot.companion.ui.recording.RenameTitleDialog
 import me.dotenv.lokalbot.companion.ui.text.Markdown
 import me.dotenv.lokalbot.companion.ui.theme.BrandColors
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
@@ -101,6 +104,19 @@ fun MeetingDetail(
         return
     }
     val navigator = LocalAppNavigator.current
+    val renameFailed by viewModel.renameFailed.collectAsStateWithLifecycle()
+    var renaming by rememberSaveable(meetingId) { mutableStateOf(false) }
+    if (renaming) {
+        RenameTitleDialog(
+            title = meeting.title,
+            heading = stringResource(R.string.meeting_rename),
+            onSave = {
+                renaming = false
+                viewModel.rename(it)
+            },
+            onDismiss = { renaming = false },
+        )
+    }
     var tab by rememberSaveable(meetingId) { mutableStateOf(MeetingTab.Summary) }
     var highlightAt by rememberSaveable(meetingId) { mutableStateOf<Double?>(null) }
     var evidence by remember { mutableStateOf<Citation?>(null) }
@@ -141,6 +157,8 @@ fun MeetingDetail(
                 MeetingHeader(
                     meeting,
                     onBack = onBack,
+                    onRename = { renaming = true },
+                    renameFailed = renameFailed,
                     onPerson = navigator::openPerson,
                     onProject = navigator::openProject,
                 )
@@ -218,11 +236,28 @@ fun segmentIndexAt(transcript: Transcript, at: Double): Int {
 }
 
 @Composable
-private fun MeetingHeader(meeting: Meeting, onBack: (() -> Unit)?, onPerson: (String) -> Unit, onProject: (String) -> Unit) {
+private fun MeetingHeader(
+    meeting: Meeting,
+    onBack: (() -> Unit)?,
+    onRename: () -> Unit,
+    renameFailed: Boolean,
+    onPerson: (String) -> Unit,
+    onProject: (String) -> Unit,
+) {
     val formats = LocalFormats.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (onBack != null) Box(Modifier.padding(start = 0.dp)) { BackButton(onBack) }
-        Text(meeting.title, style = LokalBotType.pageTitle)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(meeting.title, style = LokalBotType.pageTitle, modifier = Modifier.weight(1f))
+            IconButton(onClick = onRename) {
+                Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.meeting_rename))
+            }
+        }
+        if (renameFailed || meeting.titleSyncFailed) {
+            Text(stringResource(R.string.meeting_rename_failed), style = LokalBotType.secondary, color = LokalBotTheme.palette.attentionText)
+        } else if (meeting.titlePending) {
+            Text(stringResource(R.string.action_waiting_for_mac), style = LokalBotType.secondary)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             BrandChip("${formats.shortDay(meeting.day)} · ${formats.meetingTime(meeting)}", icon = Icons.Outlined.CalendarToday)
             Formats.meetingDuration(meeting.durationSeconds)?.let { BrandChip(it, icon = Icons.Outlined.Schedule) }

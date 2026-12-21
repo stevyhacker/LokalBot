@@ -27,6 +27,7 @@ public final class CompanionSession {
     public private(set) var uploadProgress: [String: Double] = [:]
     var askingIDs: Set<String> = []
     private var answeringQueued = false
+    private var editedDuringSync = false
 
     public var discoverAddresses: @MainActor () async -> [String] = { [] }
     public var onQueuedAnswer: @MainActor (AskRequest, AskResult) -> Void = { _, _ in }
@@ -113,6 +114,10 @@ public final class CompanionSession {
             lastSyncError = error.localizedDescription
         }
         isSyncing = false
+        if editedDuringSync {
+            editedDuringSync = false
+            Task { await syncNow() }
+        }
         guard synced else { return }
         Task { await uploadRecordings() }
         await answerQueuedQuestions(addresses: addresses)
@@ -188,10 +193,24 @@ public final class CompanionSession {
         await recordingsDidChange()
     }
 
+    public func renameMeeting(_ meetingID: String, to title: String) async throws {
+        let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !title.isEmpty else { throw CompanionStoreError.failed("Enter a meeting title.") }
+        try await store.renameMeeting(meetingID: meetingID, title: title)
+        libraryEdited()
+    }
+
     public func setActionStatus(_ status: ActionStatus, meetingID: String, actionID: String) async throws {
         try await store.setActionStatus(meetingID: meetingID, actionID: actionID, status: status)
+        libraryEdited()
+    }
+
+    private func libraryEdited() {
         revision += 1
-        if mode == .paired {
+        guard mode == .paired else { return }
+        if isSyncing {
+            editedDuringSync = true
+        } else {
             Task { await syncNow() }
         }
     }

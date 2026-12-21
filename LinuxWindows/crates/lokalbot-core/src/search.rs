@@ -340,8 +340,12 @@ impl Library {
             return Ok(());
         }
 
+        let current =
+            crate::library::read_json::<Meeting>(&folder.join(crate::library::META_FILE))?
+                .filter(|saved| saved.id == meeting.id);
+        let title = &current.as_ref().unwrap_or(meeting).title;
         let mut documents = vec![Document {
-            text: format!("{} {}", meeting.title, meeting.app_name),
+            text: format!("{} {}", title, meeting.app_name),
             kind: DocKind::Title,
             start: 0.0,
             speaker: String::new(),
@@ -914,6 +918,58 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn renaming_preserves_artifacts_and_replaces_the_searchable_title() {
+        let (_dir, library, mut meeting) = semantic_library();
+        assert!(library.rename_meeting(&meeting, "Live").is_err());
+        meeting.ended_at = Some(meeting.started_at + chrono::Duration::minutes(30));
+        meeting.calendar_title = Some("Calendar".into());
+        library.save_meeting(&meeting).unwrap();
+        let notes = library.notes(&meeting).unwrap();
+        let transcript = library.transcript(&meeting).unwrap();
+        assert!(library.rename_meeting(&meeting, "\t   \n").is_err());
+        library
+            .rename_meeting(&meeting, "  Meeting  about\nZircon / 設計  ")
+            .unwrap();
+        let updated = library.meeting(meeting.id).unwrap().unwrap();
+        assert_eq!(updated.display_title(), "Meeting about Zircon / 設計");
+        assert_eq!(updated.relative_path, meeting.relative_path);
+        assert_eq!(updated.calendar_title, meeting.calendar_title);
+        assert_eq!(library.notes(&updated).unwrap(), notes);
+        assert_eq!(library.transcript(&updated).unwrap(), transcript);
+        assert!(
+            !library
+                .search(&SearchQuery::new("Zircon", 10))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            library
+                .search(&SearchQuery::new("Design", 10))
+                .unwrap()
+                .is_empty()
+        );
+        library.save_notes(&meeting, "Delayed notes").unwrap();
+        library.reindex_meeting(&meeting).unwrap();
+        assert_eq!(
+            library
+                .search(&SearchQuery::new("Delayed", 10))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            library
+                .search(&SearchQuery::new("Zircon", 10))
+                .unwrap()
+                .len(),
+            1
+        );
+        library.delete_meeting(&updated).unwrap();
+        assert!(library.rename_meeting(&meeting, "Gone").is_err());
+        assert!(!library.meeting_dir(&meeting).exists());
     }
 
     #[test]

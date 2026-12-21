@@ -7,6 +7,7 @@ struct MeetingListView: View {
     @State private var contentMatches: Set<UUID> = []
     @State private var searchTask: Task<Void, Never>?
     @State private var mergeDraft: MeetingMergeDraft?
+    @State private var renaming: Meeting?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -115,6 +116,10 @@ struct MeetingListView: View {
             }
         }
         .contextMenu(forSelectionType: Meeting.ID.self) { ids in
+            if ids.count == 1, let meeting = app.meetings.first(where: { ids.contains($0.id) && $0.endedAt != nil }) {
+                Button("Rename…", systemImage: "pencil") { renaming = meeting }
+                    .accessibilityIdentifier("meeting.rename")
+            }
             Button("Merge \(ids.count) meetings…", systemImage: "rectangle.3.group") {
                 let meetings = app.meetings.filter { ids.contains($0.id) }
                 guard canMerge(meetings) else { return }
@@ -133,6 +138,7 @@ struct MeetingListView: View {
         .task { app.selectDefaultMeetingIfNeeded(); searchContent() }
         .onChange(of: query) { app.evidenceMeetingID = nil; searchContent() }
         .onDisappear { searchTask?.cancel() }
+        .sheet(item: $renaming) { MeetingRenameSheet(meeting: $0) }
         .sheet(item: $mergeDraft) { draft in
             MeetingMergeSheet(meetings: draft.meetings, storage: app.storage)
                 .environmentObject(app)
@@ -262,6 +268,50 @@ struct MeetingListView: View {
         return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
     }
 
+}
+
+struct MeetingRenameSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+    @State private var title: String
+    @State private var errorMessage: String?
+    let meeting: Meeting
+
+    init(meeting: Meeting) {
+        self.meeting = meeting
+        _title = State(initialValue: meeting.displayTitle)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Rename").font(AppFont.scaled(.headline))
+            TextField("Title", text: $title)
+                .focused($focused)
+                .accessibilityIdentifier("meeting.rename.title")
+            if let errorMessage {
+                Text(errorMessage).foregroundStyle(Brand.error)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save") {
+                    do {
+                        try app.renameMeeting(meeting.id, to: title)
+                        dismiss()
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .disabled(Meeting.cleanedTitle(title).isEmpty || Meeting.cleanedTitle(title) == meeting.displayTitle)
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("meeting.rename.save")
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+        .onAppear { focused = true }
+    }
 }
 
 struct MeetingRowView: View {

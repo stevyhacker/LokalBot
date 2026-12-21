@@ -130,6 +130,8 @@ public struct ProjectRef: Codable, Sendable, Hashable, Identifiable {
 public struct Meeting: Codable, Sendable, Hashable, Identifiable {
     public var id: String
     public var title: String
+    public var titlePending: Bool?
+    public var titleSyncFailed: Bool?
     public var startedAt: Date
     public var endedAt: Date
     public var day: String

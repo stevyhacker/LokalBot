@@ -89,6 +89,16 @@ final class StorageManager {
         return relative
     }
 
+    func savedMeeting(for meeting: Meeting) throws -> Meeting {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let url = meeting.folderURL(in: self).appendingPathComponent("meta.json")
+        var saved = try decoder.decode(Meeting.self, from: Data(contentsOf: url))
+        guard saved.id == meeting.id else { throw CocoaError(.fileNoSuchFile) }
+        saved.relativePath = meeting.relativePath
+        return saved
+    }
+
     func saveMeta(_ meeting: Meeting) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

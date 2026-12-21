@@ -3,12 +3,12 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension as _, Transaction, params};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::error::Result;
 use crate::keys::KEY_LEN;
 use crate::messages::Envelope;
-use crate::records::{DAY, MEETING, TRANSCRIPT, str_field};
+use crate::records::{DAY, MEETING, TRANSCRIPT, now_iso, str_field};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS records (
@@ -462,6 +462,42 @@ impl ClientStore {
         Ok(())
     }
 
+    pub fn rename_meeting(
+        &mut self,
+        id: &str,
+        mut meeting: Value,
+        title: String,
+        paired: bool,
+    ) -> Result<()> {
+        let tx = self.db.transaction()?;
+        if paired {
+            let op_id = uuid::Uuid::new_v4().to_string();
+            let now = now_iso();
+            let op = json!({
+                "type": "meeting.rename", "opId": op_id, "meetingId": id,
+                "title": title, "at": now,
+            });
+            tx.execute(
+                "DELETE FROM ops WHERE meeting_id = ?1 AND json_extract(body, '$.type') = 'meeting.rename' AND sent = 0",
+                [id],
+            )?;
+            tx.execute(
+                "INSERT INTO ops (op_id, meeting_id, action_id, status, body, created_at)
+                 VALUES (?1, ?2, '', '', ?3, ?4)",
+                params![op_id, id, op.to_string(), now],
+            )?;
+            if meeting["titlePending"] != true {
+                meeting["titleBeforeRename"] = meeting["title"].clone();
+            }
+            meeting["titlePending"] = true.into();
+        }
+        meeting["title"] = title.into();
+        meeting["titleSyncFailed"] = false.into();
+        save_title(&tx, id, &meeting)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn queue_op(
         &mut self,
         meeting_id: &str,
@@ -473,7 +509,7 @@ impl ClientStore {
         let op_id = str_field(op, "opId").unwrap_or_default();
         let tx = self.db.transaction()?;
         tx.execute(
-            "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND sent = 0",
+            "DELETE FROM ops WHERE meeting_id = ?1 AND action_id = ?2 AND json_extract(body, '$.type') = 'action.setStatus' AND sent = 0",
             params![meeting_id, action_id],
         )?;
         tx.execute(
@@ -525,17 +561,36 @@ impl ClientStore {
         message: Option<&str>,
         now: &str,
     ) -> Result<()> {
-        let op: Option<(String, String, String)> = self
+        let op: Option<(String, String, String, String)> = self
             .db
             .query_row(
-                "SELECT meeting_id, action_id, status FROM ops WHERE op_id = ?1",
+                "SELECT meeting_id, action_id, status, json_extract(body, '$.type') FROM ops WHERE op_id = ?1",
                 [op_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((meeting_id, action_id, requested)) = op else {
+        let Some((meeting_id, action_id, requested, kind)) = op else {
             return Ok(());
         };
+        if kind == "meeting.rename" {
+            let meeting = self.body(MEETING, &meeting_id)?;
+            let tx = self.db.transaction()?;
+            tx.execute("DELETE FROM ops WHERE op_id = ?1", [op_id])?;
+            if let Some(Value::Object(mut meeting)) = meeting
+                && pending_title(&tx, &meeting_id)?.is_none()
+            {
+                let original = meeting.remove("titleBeforeRename");
+                let synced = meeting.remove("syncedTitle");
+                if let Some(title) = synced.or_else(|| original.filter(|_| result != "applied")) {
+                    meeting.insert("title".into(), title);
+                }
+                meeting.insert("titlePending".into(), false.into());
+                meeting.insert("titleSyncFailed".into(), (result != "applied").into());
+                save_title(&tx, &meeting_id, &Value::Object(meeting))?;
+            }
+            tx.commit()?;
+            return Ok(());
+        }
         let meeting_version = self.version(MEETING, &meeting_id)?.unwrap_or(0) as i64;
         let tx = self.db.transaction()?;
         tx.execute("DELETE FROM ops WHERE op_id = ?1", [op_id])?;
@@ -660,6 +715,25 @@ impl ClientStore {
     }
 }
 
+fn pending_title(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT json_extract(body, '$.title') FROM ops WHERE meeting_id = ?1
+             AND json_extract(body, '$.type') = 'meeting.rename' ORDER BY id DESC LIMIT 1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn save_title(tx: &Transaction<'_>, id: &str, body: &Value) -> Result<()> {
+    tx.execute(
+        "UPDATE records SET body = ?2 WHERE kind = 'meeting' AND key = ?1 AND deleted = 0",
+        params![id, body.to_string()],
+    )?;
+    super::search::reindex(tx, MEETING, id, Some(body))
+}
+
 fn upsert(tx: &Transaction<'_>, envelope: &Envelope) -> Result<bool> {
     let stored: Option<i64> = tx
         .query_row(
@@ -671,11 +745,23 @@ fn upsert(tx: &Transaction<'_>, envelope: &Envelope) -> Result<bool> {
     if stored.is_some_and(|version| version as u64 >= envelope.version) {
         return Ok(false);
     }
-    let body = if envelope.deleted {
+    let mut body = if envelope.deleted {
         Value::Object(Default::default())
     } else {
         envelope.body.clone()
     };
+    if envelope.kind == MEETING {
+        if envelope.deleted {
+            tx.execute(
+                "DELETE FROM ops WHERE meeting_id = ?1 AND json_extract(body, '$.type') = 'meeting.rename'",
+                [&envelope.key],
+            )?;
+        } else if let Some(title) = pending_title(tx, &envelope.key)? {
+            body["syncedTitle"] = body["title"].clone();
+            body["titlePending"] = true.into();
+            body["title"] = title.into();
+        }
+    }
     tx.execute(
         "INSERT INTO records (kind, key, version, seq, deleted, sort_key, body) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
          ON CONFLICT(kind, key) DO UPDATE SET version = excluded.version, seq = excluded.seq, \

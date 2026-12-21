@@ -187,6 +187,10 @@ final class RustStore: CompanionStore, @unchecked Sendable {
         }
     }
 
+    func renameMeeting(meetingID: String, title: String) async throws {
+        try await read { try $0.renameMeeting(meetingId: meetingID, title: title) }
+    }
+
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws {
         try await read { try $0.setActionStatus(meetingId: meetingID, actionId: actionID, status: status.rawValue) }
     }
