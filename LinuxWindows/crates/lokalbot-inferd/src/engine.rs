@@ -809,11 +809,7 @@ fn admit_job<B: ModelBackend>(
         }
     } else {
         let pending_token = *tokens.last().unwrap_or(&1);
-        let draft = if job.request.flags.enable_speculative() {
-            SpecDraftController::with_mode(SpecMode::NgramMod)
-        } else {
-            SpecDraftController::for_model(&job.request.model_id, false)
-        };
+        let draft = build_draft_controller(&state.backend, handle, &job.request);
         let elapsed_ms = started.elapsed().as_secs_f64() * 1_000.0;
         SlotStage::Decode {
             pending_token,
@@ -1061,22 +1057,9 @@ fn run_prefill_step<B: ModelBackend>(
             return Ok(true);
         }
         let pending_token = *slot.tokens.last().unwrap_or(&1);
-        let (backend_spec_mode, draft_limit) = {
+        let draft = {
             let state = state_lock.lock();
-            (
-                state.backend.active_spec_mode(slot.handle),
-                state.backend.draft_block_limit(slot.handle),
-            )
-        };
-        let draft = if let Some(mode) = backend_spec_mode {
-            match draft_limit {
-                Some(limit) => SpecDraftController::with_mode_and_limit(mode, limit),
-                None => SpecDraftController::with_mode(mode),
-            }
-        } else if slot.request.flags.enable_speculative() {
-            SpecDraftController::with_mode(SpecMode::NgramMod)
-        } else {
-            SpecDraftController::for_model(&slot.request.model_id, false)
+            build_draft_controller(&state.backend, slot.handle, &slot.request)
         };
         slot.stage = SlotStage::Decode {
             pending_token,
@@ -1095,6 +1078,23 @@ fn run_prefill_step<B: ModelBackend>(
         };
     }
     Ok(false)
+}
+
+fn build_draft_controller<B: ModelBackend>(
+    backend: &B,
+    handle: ModelHandle,
+    request: &InferRequest,
+) -> SpecDraftController {
+    if let Some(mode) = backend.active_spec_mode(handle) {
+        match backend.draft_block_limit(handle) {
+            Some(limit) => SpecDraftController::with_mode_and_limit(mode, limit),
+            None => SpecDraftController::with_mode(mode),
+        }
+    } else if request.flags.enable_speculative() {
+        SpecDraftController::with_mode(SpecMode::NgramMod)
+    } else {
+        SpecDraftController::for_model(&request.model_id, false)
+    }
 }
 
 fn flush_slot_tail(slot: &mut ActiveSlot) {
@@ -1302,7 +1302,6 @@ fn run_decode_batch_step<B: ModelBackend>(
             draft.current_draft_len().min(remaining_after_one)
         } else if slot.fsm.phase() == ThinkingPhase::InThinking
             && draft.active_mode() == SpecMode::DFlash2
-            && slot.matcher.is_none()
         {
             let think_cap = match slot.request.thinking_mode {
                 ThinkingMode::BudgetTokens(limit) => limit
@@ -1410,6 +1409,35 @@ fn run_decode_batch_step<B: ModelBackend>(
                     }
                 }
             } else {
+                if spec_cap > 0 {
+                    let raw = propose_raw(&mut state, spec_cap);
+                    let mut sim_fsm = slot.fsm.clone();
+                    let mut sim_utf8 = slot.utf8.clone();
+                    for tok in raw {
+                        if state.backend.is_eog(target_handle, tok) {
+                            break;
+                        }
+                        let Ok(bytes) = state.backend.token_to_bytes(target_handle, tok, true)
+                        else {
+                            break;
+                        };
+                        let piece = sim_utf8.push(&bytes);
+                        if !piece.is_empty() {
+                            let action = sim_fsm.on_token(&piece);
+                            if sim_fsm.phase() != ThinkingPhase::InThinking
+                                || matches!(
+                                    action,
+                                    ThinkingAction::EmitAnswer(_)
+                                        | ThinkingAction::EmitThinkingAndAnswer { .. }
+                                        | ThinkingAction::InjectCloseAndSwitchToAnswer(_)
+                                )
+                            {
+                                break;
+                            }
+                        }
+                        proposals.push(tok);
+                    }
+                }
                 None
             }
         } else {

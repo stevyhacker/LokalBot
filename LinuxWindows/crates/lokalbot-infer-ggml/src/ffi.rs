@@ -1950,6 +1950,13 @@ impl GgmlExecutor for LibLlamaExecutor {
         } else {
             MAX_DECODE_OUTPUT_ROWS
         };
+        cparams.n_outputs_max_per_seq = if is_embedder {
+            cparams.n_batch
+        } else if spec.draft_model_path.is_some() || spec.spec_mode != SpecMode::Disabled {
+            MAX_DECODE_OUTPUT_ROWS.min(17)
+        } else {
+            1
+        };
         cparams.n_seq_max = if is_embedder {
             if cparams.n_batch.is_multiple_of(4) {
                 4
@@ -2468,21 +2475,31 @@ impl GgmlExecutor for LibLlamaExecutor {
                 dflash.batch_draft,
             )
         };
-        if rc != 0 {
-            return Ok(Vec::new());
+        let result = if rc == 0 {
+            let lattice_ptr = unsafe { (fns.get_embeddings_nextn)(dflash.ctx_dft) };
+            if lattice_ptr.is_null() {
+                Vec::new()
+            } else {
+                let lattice_len = n_block_tokens.saturating_mul(dflash.n_embd_dec);
+                let lattice = unsafe { std::slice::from_raw_parts(lattice_ptr, lattice_len) };
+                walk_dflash2_lattice(
+                    lattice,
+                    n_block_tokens,
+                    dflash.n_embd_dec,
+                    dflash.selector_top_k,
+                )
+            }
+        } else {
+            Vec::new()
+        };
+        let mem_dft = unsafe { (self.library.fn_get_memory)(dflash.ctx_dft) };
+        if !mem_dft.is_null() {
+            let p0 = if pos0 == 0 { -1 } else { pos0 as i32 };
+            unsafe {
+                let _ = (self.library.fn_memory_seq_rm)(mem_dft, seq_id, p0, -1);
+            }
         }
-        let lattice_ptr = unsafe { (fns.get_embeddings_nextn)(dflash.ctx_dft) };
-        if lattice_ptr.is_null() {
-            return Ok(Vec::new());
-        }
-        let lattice_len = n_block_tokens.saturating_mul(dflash.n_embd_dec);
-        let lattice = unsafe { std::slice::from_raw_parts(lattice_ptr, lattice_len) };
-        Ok(walk_dflash2_lattice(
-            lattice,
-            n_block_tokens,
-            dflash.n_embd_dec,
-            dflash.selector_top_k,
-        ))
+        Ok(result)
     }
 
     fn copy_slot_kv(&mut self, handle: ModelHandle, from: SlotId, to: SlotId) -> Result<bool> {

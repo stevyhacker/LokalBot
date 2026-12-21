@@ -92,6 +92,7 @@ pub enum ThinkingAction {
     Suppress,
 }
 
+#[derive(Clone, Debug)]
 pub struct ThinkingBudgetFsm {
     dialect: ThinkingDialect,
     mode: ThinkingMode,

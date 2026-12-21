@@ -312,6 +312,12 @@ fn handle_http_connection<H: IpcHandler>(
                 obj.insert("predicted_ms".into(), json!(predicted_ms));
                 obj.insert("predicted_per_second".into(), json!(final_stats.decode_tps));
             }
+            if final_stats.draft_proposed > 0
+                && let Some(obj) = timings.as_object_mut()
+            {
+                obj.insert("draft_n".into(), json!(final_stats.draft_proposed));
+                obj.insert("draft_n_accepted".into(), json!(final_stats.draft_accepted));
+            }
             let response = json!({
                 "id": format!("chatcmpl-{request_id}"),
                 "object": "chat.completion",
@@ -1213,6 +1219,12 @@ fn handle_streaming_chat<H: IpcHandler>(
             f64::from(final_stats.generated_tokens) * 1_000.0 / final_stats.decode_tps;
         obj.insert("predicted_ms".into(), json!(predicted_ms));
         obj.insert("predicted_per_second".into(), json!(final_stats.decode_tps));
+    }
+    if final_stats.draft_proposed > 0
+        && let Some(obj) = timings.as_object_mut()
+    {
+        obj.insert("draft_n".into(), json!(final_stats.draft_proposed));
+        obj.insert("draft_n_accepted".into(), json!(final_stats.draft_accepted));
     }
     let terminal = json!({
         "id": chunk_id,

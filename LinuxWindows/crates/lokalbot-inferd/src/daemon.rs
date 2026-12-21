@@ -1686,7 +1686,7 @@ mod tests {
         let mut answer = String::new();
         let mut done_stats = None;
         engine
-            .submit(req, &mut |evt| match evt.kind {
+            .submit(req.clone(), &mut |evt| match evt.kind {
                 InferEventKind::AnswerDelta => answer.push_str(&evt.text),
                 InferEventKind::Done => done_stats = Some(evt.stats),
                 _ => {}
@@ -1696,10 +1696,27 @@ mod tests {
         let stats = done_stats.expect("done stats");
         assert_eq!(stats.draft_proposed, 5);
         assert_eq!(stats.draft_accepted, 5);
+
+        let mut cached_answer = String::new();
+        let mut cached_stats = None;
+        let mut repeat_req = req;
+        repeat_req.request_id = 78;
+        engine
+            .submit(repeat_req, &mut |evt| match evt.kind {
+                InferEventKind::AnswerDelta => cached_answer.push_str(&evt.text),
+                InferEventKind::Done => cached_stats = Some(evt.stats),
+                _ => {}
+            })
+            .unwrap();
+        assert_eq!(cached_answer, r#"{"ok":true}"#);
+        let cached = cached_stats.expect("cached done stats");
+        assert!(cached.cached_tokens > 0);
+        assert_eq!(cached.draft_proposed, 5);
+        assert_eq!(cached.draft_accepted, 5);
         engine.with_backend_ref(|b| {
-            assert_eq!(b.executor().draft_proposals_requested, 1);
-            assert_eq!(b.executor().masked_spec_steps_executed, 1);
-            assert_eq!(b.executor().decode_steps_executed, 1);
+            assert_eq!(b.executor().draft_proposals_requested, 2);
+            assert_eq!(b.executor().masked_spec_steps_executed, 2);
+            assert_eq!(b.executor().decode_steps_executed, 2);
         });
     }
 }
