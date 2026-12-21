@@ -6,9 +6,14 @@ import android.os.Looper
 import android.provider.OpenableColumns
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import com.google.common.truth.Truth.assertThat
 import java.io.FileNotFoundException
 import java.time.Duration
+import kotlinx.coroutines.runBlocking
+import me.dotenv.lokalbot.companion.CompanionApp
+import me.dotenv.lokalbot.companion.data.ShareFiles
 import me.dotenv.lokalbot.companion.data.model.ActionStatus
 import me.dotenv.lokalbot.companion.data.model.Citation
 import me.dotenv.lokalbot.companion.data.model.Meeting
@@ -16,13 +21,16 @@ import me.dotenv.lokalbot.companion.data.model.MeetingAction
 import me.dotenv.lokalbot.companion.data.model.Transcript
 import me.dotenv.lokalbot.companion.data.model.TranscriptSegment
 import me.dotenv.lokalbot.companion.ui.components.InlineShareLimit
+import me.dotenv.lokalbot.companion.ui.components.ShareContentProvider
 import me.dotenv.lokalbot.companion.ui.components.sendIntent
 import me.dotenv.lokalbot.sync.MeetingShareContent
 import me.dotenv.lokalbot.sync.ShareFormat
 import me.dotenv.lokalbot.sync.ShareStatus
 import org.junit.Assert.assertThrows
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 
 @RunWith(AndroidJUnit4::class)
@@ -42,6 +50,11 @@ class MeetingShareTest {
         ),
     )
     private val transcript = Transcript(meeting.id, listOf(TranscriptSegment(13.0, text = "Private turn", speaker = "Sam")))
+
+    @Before
+    fun startCleanupScheduler() {
+        if (!WorkManager.isInitialized()) WorkManager.initialize(context, Configuration.Builder().build())
+    }
 
     @Test
     fun availableFormatsNeedActualContentAndAMatchingSharedTranscript() {
@@ -109,8 +122,43 @@ class MeetingShareTest {
         assertThrows(FileNotFoundException::class.java) { provider.openFile(uri, "w") }
         val received = resolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
         assertThat(received).isEqualTo(output.text)
+        val staged = ShareFiles.Attachments.active(context).single().file
+        assertThat(staged.readText()).isEqualTo(output.text)
+        val restarted = Robolectric.setupContentProvider(ShareContentProvider::class.java, uri.authority!!)
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(restarted.openFile(uri, "r")).bufferedReader().use {
+            assertThat(it.readText()).isEqualTo(output.text)
+        }
         assertThat(resolver.getType(uri.buildUpon().appendPath("other").build())).isNull()
+        assertThat(restarted.getType(uri.buildUpon().query("other").build())).isNull()
+        assertThat(restarted.getType(uri.buildUpon().path("/" + uri.pathSegments.first() + "/other.html").build())).isNull()
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(16))
         assertThat(resolver.getType(uri)).isNull()
+        assertThrows(FileNotFoundException::class.java) { restarted.openFile(uri, "r") }
+        assertThat(staged.exists()).isFalse()
+    }
+
+    @Test
+    fun onlyTheEightNewestSharesAreAvailableAndExportsAreSeparate() {
+        val snapshot = ShareFiles.Exports.stage(context, "draft.md", "Never attached")
+        val attachments = (1..9).map { index ->
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1))
+            MeetingShareContent("Text $index", null, "meeting.md").sendIntent(context).clipData!!.getItemAt(0).uri
+        }
+        val resolver = context.contentResolver
+        assertThat(resolver.getType(attachments.first())).isNull()
+        for (uri in attachments.drop(1)) assertThat(resolver.getType(uri)).isEqualTo("text/markdown")
+        val draft = attachments.last().buildUpon().path("/" + snapshot.id + "/draft.md").build()
+        assertThat(resolver.getType(draft)).isNull()
+        assertThat(snapshot.file.readText()).isEqualTo("Never attached")
+        assertThrows(IllegalArgumentException::class.java) { ShareFiles.Attachments.stage(context, "../draft.md", "Oops") }
+    }
+
+    @Test
+    fun removingTheLibraryClearsBothKindsOfTemporaryCopy() {
+        val attachment = ShareFiles.Attachments.stage(context, "meeting.md", "Shared")
+        val pending = ShareFiles.Exports.stage(context, "digest.md", "Pending")
+        runBlocking { (context as CompanionApp).container.removeLibrary() }
+        assertThat(attachment.file.exists()).isFalse()
+        assertThat(pending.file.exists()).isFalse()
     }
 }

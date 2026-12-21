@@ -57,6 +57,19 @@ fn slack_recap_omits_attribution_by_default_and_includes_it_when_opted_in() {
 }
 
 #[test]
+fn recap_preserves_inline_breaks_without_spacing_adjacent_words() {
+    let mut input = meeting();
+    input.summary = Some(
+        "## Overview\nFirst line  \nSecond line\\\nfirst**second** and *third  \nfourth*".into(),
+    );
+    let recap = render_meeting_share(input, ShareFormat::Recap, false).text;
+    assert!(
+        recap.contains("First line\nSecond line\nfirstsecond and third\nfourth"),
+        "{recap}"
+    );
+}
+
+#[test]
 fn documents_keep_full_detail_and_replace_only_the_structured_outcomes() {
     let md = render_meeting_share(meeting(), ShareFormat::Markdown, false);
     assert!(md.text.contains("## Details\n\nMore about the rollout."));

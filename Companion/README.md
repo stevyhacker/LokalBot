@@ -71,7 +71,9 @@ Protocol references live in [protocol.md](protocol/protocol.md),
 Open a meeting and tap **Share**. The preview starts with the recap. Choose
 action items, summary, notes, or transcript to share just that part. Only
 content already on the device is available. You can copy text or use the
-system share sheet. Android offers long text as a file.
+system share sheet. Android offers long text as a file. Its temporary
+attachments and pending saves expire after 15 minutes. If a picker stays
+open longer, start the export again.
 
 Choose **Markdown** or **HTML** to save or send a document. Your notes and
 the transcript start off. Select either to include it and review the result

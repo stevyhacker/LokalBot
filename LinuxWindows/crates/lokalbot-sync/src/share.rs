@@ -409,6 +409,16 @@ fn bullets(sections: &mut Vec<String>, heading: &str, values: &[String]) {
     }
 }
 
+fn inline_text(node: &Node) -> String {
+    if matches!(node, Node::Break(_)) {
+        return "\n".into();
+    }
+    match node.children() {
+        Some(children) => children.iter().map(inline_text).collect(),
+        None => node.to_string(),
+    }
+}
+
 fn plain_block(node: &Node) -> String {
     match node {
         Node::List(list) => list
@@ -438,9 +448,9 @@ fn plain_block(node: &Node) -> String {
                 .collect::<Vec<_>>()
                 .join(separator)
         }
-        Node::Heading(_) => format!("*{}*", node.to_string().trim()),
+        Node::Heading(_) => format!("*{}*", inline_text(node).trim()),
         _ => {
-            let value = node.to_string();
+            let value = inline_text(node);
             let value = value.trim();
             if let Some((text, stamp)) = value.rsplit_once(" — [")
                 && let Some(stamp) = stamp.strip_suffix(']')

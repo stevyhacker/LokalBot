@@ -331,7 +331,11 @@ The desktop and companion apps project a meeting into the same display fields in
 
 The review opens with personal notes and the transcript excluded. Choosing either section alone or enabling it for a document includes it for that share. A companion requires a transcript record for the same meeting and the meeting's transcript flag. A citation never substitutes for a missing transcript. Desktop quick copies use the same defaults and the existing attribution preference. The review can override that preference for one share. HTML uses the same sections as its Markdown preview, escapes embedded markup, and loads no external resources.
 
-Android sends a read-only URI for documents and long text. A non-exported provider keeps up to eight attachments in memory for up to 15 minutes each. This avoids persistent copies in a cache and the system transaction size limit. An explicit save writes to the destination the user picked.
+On Windows and Linux, switching meetings can leave the previous document visible while the next one loads. Share commands require the loaded document to match the selection, including when a menu is already open. Saving replaces the chosen file only after writing and syncing the temporary file. A failed write, sync or rename also removes the temporary file.
+
+Android can reclaim the app while a recipient opens a document or while the system picker is visible. The app keeps the reviewed bytes in its private cache outside backups. A non-exported provider serves only the exact, read-only URI for each of the last eight attachments. The picker has a separate pending file. The activity registers the result handler before showing any screen, including App Lock, and saves only the pending file's random identifier. Saving or cancelling removes that file. A missing or expired snapshot reports a failure without opening the destination.
+
+Both kinds of temporary file expire after 15 minutes. Access checks elapsed time and the wall clock, and cleanup runs through WorkManager, on startup and on access. Removing or replacing the paired library clears both caches, including when unsent recordings must stay on the phone.
 
 The Day Digest share control passes only the synced digest Markdown and its date to the same file controls. It has no need for Timeline data or a broader sync scope.
 

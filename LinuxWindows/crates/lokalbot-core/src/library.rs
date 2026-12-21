@@ -843,11 +843,21 @@ pub(crate) fn sort_keys(value: serde_json::Value) -> serde_json::Value {
 }
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_with(path, |file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    })
+}
+
+fn write_atomic_with(
+    path: &Path,
+    write_and_sync: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(dir)?;
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = dir.join(format!(".{file_name}.{}.tmp", Uuid::new_v4().simple()));
-    {
+    let staged = {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -856,10 +866,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             options.mode(0o600);
         }
         let mut file = options.open(&tmp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    match fs::rename(&tmp, path) {
+        write_and_sync(&mut file)
+    };
+    match staged.and_then(|()| fs::rename(&tmp, path)) {
         Ok(()) => Ok(()),
         Err(err) => {
             let _ = fs::remove_file(&tmp);
@@ -871,6 +880,21 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_atomic_writes_leave_only_the_original_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meeting.md");
+        fs::write(&path, "original").unwrap();
+        let failure = write_atomic_with(&path, |file| {
+            file.write_all(b"private notes")?;
+            Err(std::io::Error::other("sync failed"))
+        })
+        .unwrap_err();
+        assert_eq!(failure.to_string(), "sync failed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn a_file_where_a_month_folder_belongs_is_an_error() {

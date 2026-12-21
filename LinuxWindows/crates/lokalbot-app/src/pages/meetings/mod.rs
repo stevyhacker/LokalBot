@@ -846,7 +846,9 @@ impl MeetingsPage {
     }
 
     fn export_audio(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+        let Some(doc) = selected_document(self.doc.as_ref(), self.selected) else {
+            return;
+        };
         if self.exporting_audio || !doc.has_audio {
             return;
         }
@@ -948,7 +950,9 @@ impl MeetingsPage {
     }
 
     fn copy_share(&mut self, format: ShareFormat, message: &'static str, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.as_ref() else { return };
+        let Some(doc) = selected_document(self.doc.as_ref(), self.selected) else {
+            return;
+        };
         let id = doc.meeting.id;
         let input = recap::input(doc, None, format == ShareFormat::Transcript);
         let attribution = self.include_recap_attribution;
@@ -981,9 +985,11 @@ impl MeetingsPage {
 
     fn review_share(&mut self, format: ShareFormat, window: &mut Window, cx: &mut Context<Self>) {
         self.copy_task = None;
-        let Some(doc) = self.doc.clone() else { return };
-        let notes = self.share_notes(&doc, cx);
-        share::ShareSheet::open(self.data.clone(), doc, notes, format, window, cx);
+        let Some(doc) = selected_document(self.doc.as_ref(), self.selected) else {
+            return;
+        };
+        let notes = self.share_notes(doc, cx);
+        share::ShareSheet::open(self.data.clone(), doc.clone(), notes, format, window, cx);
     }
 
     fn toggle_recap_attribution(&mut self, cx: &mut Context<Self>) {
@@ -1056,6 +1062,13 @@ fn tabs_geometry(page: Bounds<Pixels>, back: Option<Bounds<Pixels>>) -> (Pixels,
         None => x,
     };
     (x, segment)
+}
+
+fn selected_document(
+    doc: Option<&Rc<MeetingDoc>>,
+    selected: Option<Uuid>,
+) -> Option<&Rc<MeetingDoc>> {
+    doc.filter(|doc| Some(doc.meeting.id) == selected)
 }
 
 fn doc_has_journal(doc: &Option<Rc<MeetingDoc>>) -> bool {
@@ -1162,8 +1175,9 @@ impl Page for MeetingsPage {
             .page_bounds
             .get()
             .is_some_and(|b| b.size.width < px(900.));
-        let has_summary = self.doc.as_ref().is_some_and(|d| d.has_summary());
-        let can_follow_up = self.doc.as_ref().is_some_and(|d| {
+        let document = selected_document(self.doc.as_ref(), self.selected);
+        let has_summary = document.is_some_and(|d| d.has_summary());
+        let can_follow_up = document.is_some_and(|d| {
             use crate::state::ProcessingStage as Stage;
             d.outcomes.as_ref().is_some_and(|o| !o.is_empty())
                 && d.partial_progress.is_none()
@@ -1177,20 +1191,14 @@ impl Page for MeetingsPage {
                     )
                 )
         });
-        let has_transcript = self.doc.as_ref().is_some_and(|d| d.has_transcript());
+        let has_transcript = document.is_some_and(|d| d.has_transcript());
         let has_notes = has_summary || has_transcript;
-        let has_recap_content = self.doc.as_deref().is_some_and(recap::has_recap);
-        let has_default_document = has_recap_content
-            || self
-                .doc
-                .as_ref()
-                .is_some_and(|d| !d.shown_actions().is_empty());
+        let has_recap_content = document.is_some_and(|d| recap::has_recap(d));
+        let has_default_document =
+            has_recap_content || document.is_some_and(|d| !d.shown_actions().is_empty());
         let has_document = has_default_document
             || has_transcript
-            || self
-                .doc
-                .as_ref()
-                .is_some_and(|d| !self.share_notes(d, cx).trim().is_empty());
+            || document.is_some_and(|d| !self.share_notes(d, cx).trim().is_empty());
         let include_attribution = self.include_recap_attribution;
         let handoff_data = self.data.clone();
         let handoff_meeting = self.doc.as_ref().map(|d| d.meeting.clone());
@@ -1202,7 +1210,8 @@ impl Page for MeetingsPage {
             .doc
             .as_ref()
             .is_some_and(|d| d.meeting.is_merged_meeting());
-        let has_audio = self.doc.as_ref().is_some_and(|d| d.has_audio);
+        let has_audio = document.is_some_and(|d| d.has_audio);
+        let has_path = document.is_some();
         let exporting_audio = self.exporting_audio;
         let spoken = self.spoken_menu_items(cx);
         let page = cx.entity().downgrade();
@@ -1330,11 +1339,11 @@ impl Page for MeetingsPage {
                                 )
                                 .disabled(exporting_audio || !has_audio),
                             );
-                        spoken.add_export(menu, p.clone()).separator().item(item(
-                            lokalbot_i18n::tr("Copy meeting path"),
-                            |this, cx| {
+                        spoken.add_export(menu, p.clone()).separator().item(
+                            item(lokalbot_i18n::tr("Copy meeting path"), |this, cx| {
                                 if let Some(path) =
-                                    this.doc.as_ref().map(|d| d.folder.display().to_string())
+                                    selected_document(this.doc.as_ref(), this.selected)
+                                        .map(|d| d.folder.display().to_string())
                                 {
                                     this.copy_task = None;
                                     this.copy_text(
@@ -1343,8 +1352,9 @@ impl Page for MeetingsPage {
                                         cx,
                                     );
                                 }
-                            },
-                        ))
+                            })
+                            .disabled(!has_path),
+                        )
                     }),
             )
             .child(
@@ -1554,6 +1564,24 @@ mod tests {
 
     fn page(width: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(225.), px(52.)), size(px(width), px(700.)))
+    }
+
+    #[test]
+    fn sharing_waits_for_the_selected_meeting_to_load() {
+        use lokalbot_core::{Library, LibraryPaths};
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(LibraryPaths::new(dir.path())).unwrap();
+        let meeting = library
+            .create_meeting("First", "Zoom", chrono::Utc::now())
+            .unwrap();
+        let first = Some(meeting.id);
+        let second = Some(Uuid::new_v4());
+        let doc = Rc::new(model::load(&library, meeting));
+        assert!(selected_document(Some(&doc), first).is_some());
+        assert!(selected_document(Some(&doc), second).is_none());
+        assert!(selected_document(Some(&doc), None).is_none());
+        assert!(selected_document(None, second).is_none());
     }
 
     #[test]

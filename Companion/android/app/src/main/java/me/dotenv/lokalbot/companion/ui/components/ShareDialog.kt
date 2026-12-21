@@ -5,8 +5,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.PersistableBundle
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -107,6 +105,7 @@ internal fun ShareDialog(
 @Composable
 private fun ShareControls(output: MeetingShareContent, label: String) {
     val context = LocalContext.current
+    val exportDocument = LocalDocumentExport.current
     val scope = rememberCoroutineScope()
     var copied by remember(output) { mutableStateOf(false) }
     val filename = output.attachmentName
@@ -138,17 +137,7 @@ private fun ShareControls(output: MeetingShareContent, label: String) {
             }) { Text(stringResource(if (copied) R.string.ask_copied else R.string.ask_copy)) }
         }
         if (filename != null) {
-            val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(output.mimeType)) { uri ->
-                if (uri != null) {
-                    perform {
-                        withContext(Dispatchers.IO) {
-                            checkNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(output.text) }
-                        }
-                        notice(R.string.share_saved)
-                    }
-                }
-            }
-            TextButton(onClick = { perform { save.launch(filename) } }) { Text(stringResource(R.string.share_export)) }
+            TextButton(onClick = { perform { exportDocument(output) } }) { Text(stringResource(R.string.share_export)) }
         }
         Button(onClick = {
             perform {
