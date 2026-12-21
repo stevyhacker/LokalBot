@@ -393,11 +393,43 @@ impl Role {
         args
     }
 
+    #[cfg(test)]
     fn model_spec_args(self, flags: &[String], model_id: &str) -> Vec<String> {
-        if self != Role::Main || large_moe_profile(model_id).is_none() {
+        self.model_spec_args_with_draft(flags, model_id, None)
+    }
+
+    fn model_spec_args_with_draft(
+        self,
+        flags: &[String],
+        model_id: &str,
+        draft_model_path: Option<&Path>,
+    ) -> Vec<String> {
+        if self != Role::Main {
             return Vec::new();
         }
-        if flags.iter().any(|f| f == "--spec-type") {
+        let has = |flag: &str| flags.iter().any(|f| f == flag);
+        if let Some(draft_path) = draft_model_path {
+            if has("--model-draft") && has("--spec-type") {
+                let mut args = vec![
+                    "--model-draft".into(),
+                    draft_path.to_string_lossy().into_owned(),
+                    "--spec-type".into(),
+                    "draft-dflash2".into(),
+                ];
+                if has("--spec-draft-n-max") {
+                    args.extend(["--spec-draft-n-max".into(), "15".into()]);
+                }
+                if has("-ngld") {
+                    args.extend(["-ngld".into(), "999".into()]);
+                }
+                return args;
+            }
+            return Vec::new();
+        }
+        if large_moe_profile(model_id).is_none() {
+            return Vec::new();
+        }
+        if has("--spec-type") {
             return vec!["--spec-type".into(), "ngram-mod".into()];
         }
         Vec::new()
@@ -455,7 +487,7 @@ struct InstallRecord {
     cuda_unverified: bool,
 }
 
-const PROBE_VERSION: u32 = 5;
+const PROBE_VERSION: u32 = 6;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -466,7 +498,7 @@ struct BackendChoice {
     device: Option<String>,
 }
 
-const CONDITIONAL_FLAGS: [&str; 14] = [
+const CONDITIONAL_FLAGS: [&str; 17] = [
     "--reasoning",
     "--cache-ram",
     "--no-ui",
@@ -479,6 +511,9 @@ const CONDITIONAL_FLAGS: [&str; 14] = [
     "--cache-type-k",
     "--cache-type-v",
     "--spec-type",
+    "--model-draft",
+    "--spec-draft-n-max",
+    "-ngld",
     "--cpu-moe",
     "--moe-cache-mib",
 ];
@@ -2281,8 +2316,15 @@ impl ServerInner {
         prefer_unified: bool,
     ) -> Result<Running> {
         let paths = &self.installer.paths;
+        let draft_path = (self.role == Role::Main)
+            .then(|| catalog::draft_model_path(model_path, model_id))
+            .flatten();
         let mut extra_args = self.role.extra_args(&record.flags, backend);
-        extra_args.extend(self.role.model_spec_args(&record.flags, model_id));
+        extra_args.extend(self.role.model_spec_args_with_draft(
+            &record.flags,
+            model_id,
+            draft_path.as_deref(),
+        ));
         let default_projector = (self.role == Role::MediaEmbedder)
             .then(|| catalog::model_path(paths, catalog::projector_entry()));
         if let Some(projector) = projector_path.or(default_projector.as_deref()) {
@@ -2394,12 +2436,13 @@ impl ServerInner {
             })?;
         let _token_file_guard = TokenFileGuard(token_file.clone());
         let unified_plan = inferd_binary.as_deref().and_then(|inferd_bin| {
-            inferd::build_role_launch_plan(
+            inferd::build_role_launch_plan_with_draft(
                 self.role,
                 paths,
                 binary,
                 model_id,
                 model_path,
+                draft_path.as_deref(),
                 self.port,
                 context,
                 &token_file,
@@ -3301,6 +3344,23 @@ mod tests {
         assert_eq!(
             Role::Main.model_spec_args(&all, "qwen4-35b-a3b"),
             ["--spec-type", "ngram-mod"]
+        );
+        assert_eq!(
+            Role::Main.model_spec_args_with_draft(
+                &all,
+                "muse-glimmer-1.5-30b",
+                Some(Path::new("/m/dflash-glimmer.gguf"))
+            ),
+            [
+                "--model-draft",
+                "/m/dflash-glimmer.gguf",
+                "--spec-type",
+                "draft-dflash2",
+                "--spec-draft-n-max",
+                "15",
+                "-ngld",
+                "999"
+            ]
         );
         assert!(
             Role::Main

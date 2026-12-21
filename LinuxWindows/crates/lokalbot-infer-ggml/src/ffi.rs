@@ -12,11 +12,12 @@ use lokalbot_infer_core::{
     MemoryBudget, ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef,
     VerifyOutcome,
 };
-use lokalbot_infer_proto::{ChatMessage, KvQuant, Role, SamplingParams};
+use lokalbot_infer_proto::{ChatMessage, KvQuant, Role, SamplingParams, SpecMode};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{
     GgmlExecutor, format_chatml_fallback, format_gemma_turn_fallback, format_gemma4_fallback,
+    format_muse_glimmer_fallback,
 };
 
 const GGML_TYPE_F16: c_int = 1;
@@ -27,6 +28,10 @@ const LLAMA_FLASH_ATTN_TYPE_DISABLED: c_int = 0;
 const LLAMA_FLASH_ATTN_TYPE_ENABLED: c_int = 1;
 const MAX_DECODE_OUTPUT_ROWS: u32 = 32;
 const PINNED_LLAMA_VERSION: &str = "1.2.0";
+const LLAMA_DFLASH_VARIANT_DFLASH2: c_int = 1;
+const LLAMA_PROCESS_TYPE_DECODE: c_int = 1;
+const DFLASH2_DEFAULT_BLOCK_SIZE: usize = 16;
+const DFLASH2_STATE_MAGIC: &[u8; 4] = b"LBD2";
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp v1.2.0");
@@ -115,6 +120,14 @@ pub struct LlamaChatMessage {
     pub content: *const c_char,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LlamaEmbd {
+    data: *const f32,
+    n_rows: usize,
+    n_embd: usize,
+}
+
 const _: () = {
     use std::mem::{align_of, offset_of, size_of};
 
@@ -193,6 +206,12 @@ const _: () = {
     assert!(align_of::<LlamaChatMessage>() == 8);
     assert!(offset_of!(LlamaChatMessage, role) == 0);
     assert!(offset_of!(LlamaChatMessage, content) == 8);
+
+    assert!(size_of::<LlamaEmbd>() == 24);
+    assert!(align_of::<LlamaEmbd>() == 8);
+    assert!(offset_of!(LlamaEmbd, data) == 0);
+    assert!(offset_of!(LlamaEmbd, n_rows) == 8);
+    assert!(offset_of!(LlamaEmbd, n_embd) == 16);
 };
 
 type FnVersion = unsafe extern "C" fn() -> *const c_char;
@@ -242,6 +261,156 @@ type FnChatApplyTemplate = unsafe extern "C" fn(
     *mut c_char,
     i32,
 ) -> i32;
+type FnModelDFlashVariant = unsafe extern "C" fn(*const c_void) -> c_int;
+type FnModelDFlashSelectorTopK = unsafe extern "C" fn(*const c_void) -> i32;
+type FnModelTargetLayerIds = unsafe extern "C" fn(*const c_void) -> *const i32;
+type FnModelTargetLayerIdsN = unsafe extern "C" fn(*const c_void) -> u32;
+type FnModelNEmbd = unsafe extern "C" fn(*const c_void) -> i32;
+type FnModelMetaValStr =
+    unsafe extern "C" fn(*const c_void, *const c_char, *mut c_char, usize) -> i32;
+type FnVocabMask = unsafe extern "C" fn(*const c_void) -> i32;
+type FnModelNSwa = unsafe extern "C" fn(*const c_void) -> i32;
+type FnModelNLayer = unsafe extern "C" fn(*const c_void) -> i32;
+type FnModelNLayerSwa = unsafe extern "C" fn(*const c_void) -> i32;
+type FnNRsSeq = unsafe extern "C" fn(*const c_void) -> u32;
+type FnNUbatch = unsafe extern "C" fn(*const c_void) -> u32;
+type FnNCtxSeq = unsafe extern "C" fn(*const c_void) -> u32;
+type FnMemorySeqPosMax = unsafe extern "C" fn(*mut c_void, i32) -> i32;
+type FnSetEmbeddingsLayerInp = unsafe extern "C" fn(*mut c_void, u32, bool);
+type FnGetEmbeddingsLayerInp = unsafe extern "C" fn(*mut c_void, u32) -> *const f32;
+type FnSetEmbeddingsLayerInpDev = unsafe extern "C" fn(*mut c_void, bool);
+type FnSupportsEmbdRow = unsafe extern "C" fn(*const c_void) -> bool;
+type FnSetEmbeddingsNextn = unsafe extern "C" fn(*mut c_void, bool, bool);
+type FnGetEmbeddingsNextn = unsafe extern "C" fn(*mut c_void) -> *const f32;
+type FnSetCausalAttn = unsafe extern "C" fn(*mut c_void, bool);
+type FnBatchExtInit = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type FnBatchExtFree = unsafe extern "C" fn(*mut c_void);
+type FnBatchExtClear = unsafe extern "C" fn(*mut c_void);
+type FnBatchExtAddToken = unsafe extern "C" fn(*mut c_void, i32, i32) -> i32;
+type FnBatchExtAddEmbd = unsafe extern "C" fn(*mut c_void, i32, LlamaEmbd) -> i32;
+type FnBatchExtAddEmbdRow = unsafe extern "C" fn(*mut c_void, i32, i32) -> i32;
+type FnBatchExtSetPos = unsafe extern "C" fn(*mut c_void, i32, *const i32) -> bool;
+type FnBatchExtSetOutputLogits = unsafe extern "C" fn(*mut c_void, i32, bool) -> bool;
+type FnProcess = unsafe extern "C" fn(*mut c_void, c_int, *mut c_void) -> i32;
+
+#[derive(Clone, Copy)]
+struct DFlash2Fns {
+    model_dflash_variant: FnModelDFlashVariant,
+    model_dflash_selector_top_k: FnModelDFlashSelectorTopK,
+    model_target_layer_ids: FnModelTargetLayerIds,
+    model_target_layer_ids_n: FnModelTargetLayerIdsN,
+    model_n_embd: FnModelNEmbd,
+    model_meta_val_str: FnModelMetaValStr,
+    vocab_mask: FnVocabMask,
+    model_n_swa: FnModelNSwa,
+    model_n_layer: FnModelNLayer,
+    model_n_layer_swa: FnModelNLayerSwa,
+    n_rs_seq: FnNRsSeq,
+    n_ubatch: FnNUbatch,
+    n_ctx_seq: FnNCtxSeq,
+    memory_seq_pos_max: FnMemorySeqPosMax,
+    set_embeddings_layer_inp: FnSetEmbeddingsLayerInp,
+    get_embeddings_layer_inp: FnGetEmbeddingsLayerInp,
+    set_embeddings_layer_inp_dev: FnSetEmbeddingsLayerInpDev,
+    supports_embd_row: FnSupportsEmbdRow,
+    set_embeddings_nextn: FnSetEmbeddingsNextn,
+    get_embeddings_nextn: FnGetEmbeddingsNextn,
+    set_causal_attn: FnSetCausalAttn,
+    batch_ext_init: FnBatchExtInit,
+    batch_ext_free: FnBatchExtFree,
+    batch_ext_clear: FnBatchExtClear,
+    batch_ext_add_token: FnBatchExtAddToken,
+    batch_ext_add_embd: FnBatchExtAddEmbd,
+    batch_ext_add_embd_row: FnBatchExtAddEmbdRow,
+    batch_ext_set_pos: FnBatchExtSetPos,
+    batch_ext_set_output_logits: FnBatchExtSetOutputLogits,
+    process: FnProcess,
+}
+
+impl DFlash2Fns {
+    fn resolve(library: &Library) -> Option<Self> {
+        unsafe {
+            Some(Self {
+                model_dflash_variant: *library
+                    .get::<FnModelDFlashVariant>(b"llama_model_dflash_variant\0")
+                    .ok()?,
+                model_dflash_selector_top_k: *library
+                    .get::<FnModelDFlashSelectorTopK>(b"llama_model_dflash_selector_top_k\0")
+                    .ok()?,
+                model_target_layer_ids: *library
+                    .get::<FnModelTargetLayerIds>(b"llama_model_target_layer_ids\0")
+                    .ok()?,
+                model_target_layer_ids_n: *library
+                    .get::<FnModelTargetLayerIdsN>(b"llama_model_target_layer_ids_n\0")
+                    .ok()?,
+                model_n_embd: *library.get::<FnModelNEmbd>(b"llama_model_n_embd\0").ok()?,
+                model_meta_val_str: *library
+                    .get::<FnModelMetaValStr>(b"llama_model_meta_val_str\0")
+                    .ok()?,
+                vocab_mask: *library.get::<FnVocabMask>(b"llama_vocab_mask\0").ok()?,
+                model_n_swa: *library.get::<FnModelNSwa>(b"llama_model_n_swa\0").ok()?,
+                model_n_layer: *library
+                    .get::<FnModelNLayer>(b"llama_model_n_layer\0")
+                    .ok()?,
+                model_n_layer_swa: *library
+                    .get::<FnModelNLayerSwa>(b"llama_model_n_layer_swa\0")
+                    .ok()?,
+                n_rs_seq: *library.get::<FnNRsSeq>(b"llama_n_rs_seq\0").ok()?,
+                n_ubatch: *library.get::<FnNUbatch>(b"llama_n_ubatch\0").ok()?,
+                n_ctx_seq: *library.get::<FnNCtxSeq>(b"llama_n_ctx_seq\0").ok()?,
+                memory_seq_pos_max: *library
+                    .get::<FnMemorySeqPosMax>(b"llama_memory_seq_pos_max\0")
+                    .ok()?,
+                set_embeddings_layer_inp: *library
+                    .get::<FnSetEmbeddingsLayerInp>(b"llama_set_embeddings_layer_inp\0")
+                    .ok()?,
+                get_embeddings_layer_inp: *library
+                    .get::<FnGetEmbeddingsLayerInp>(b"llama_get_embeddings_layer_inp\0")
+                    .ok()?,
+                set_embeddings_layer_inp_dev: *library
+                    .get::<FnSetEmbeddingsLayerInpDev>(b"llama_set_embeddings_layer_inp_dev\0")
+                    .ok()?,
+                supports_embd_row: *library
+                    .get::<FnSupportsEmbdRow>(b"llama_supports_embd_row\0")
+                    .ok()?,
+                set_embeddings_nextn: *library
+                    .get::<FnSetEmbeddingsNextn>(b"llama_set_embeddings_nextn\0")
+                    .ok()?,
+                get_embeddings_nextn: *library
+                    .get::<FnGetEmbeddingsNextn>(b"llama_get_embeddings_nextn\0")
+                    .ok()?,
+                set_causal_attn: *library
+                    .get::<FnSetCausalAttn>(b"llama_set_causal_attn\0")
+                    .ok()?,
+                batch_ext_init: *library
+                    .get::<FnBatchExtInit>(b"llama_batch_ext_init\0")
+                    .ok()?,
+                batch_ext_free: *library
+                    .get::<FnBatchExtFree>(b"llama_batch_ext_free\0")
+                    .ok()?,
+                batch_ext_clear: *library
+                    .get::<FnBatchExtClear>(b"llama_batch_ext_clear\0")
+                    .ok()?,
+                batch_ext_add_token: *library
+                    .get::<FnBatchExtAddToken>(b"llama_batch_ext_add_token\0")
+                    .ok()?,
+                batch_ext_add_embd: *library
+                    .get::<FnBatchExtAddEmbd>(b"llama_batch_ext_add_embd\0")
+                    .ok()?,
+                batch_ext_add_embd_row: *library
+                    .get::<FnBatchExtAddEmbdRow>(b"llama_batch_ext_add_embd_row\0")
+                    .ok()?,
+                batch_ext_set_pos: *library
+                    .get::<FnBatchExtSetPos>(b"llama_batch_ext_set_pos\0")
+                    .ok()?,
+                batch_ext_set_output_logits: *library
+                    .get::<FnBatchExtSetOutputLogits>(b"llama_batch_ext_set_output_logits\0")
+                    .ok()?,
+                process: *library.get::<FnProcess>(b"llama_process\0").ok()?,
+            })
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LibLlamaCapabilities {
@@ -305,6 +474,7 @@ pub struct LibLlamaLibrary {
     fn_state_seq_get_size: FnStateSeqGetSize,
     fn_state_seq_get_data: FnStateSeqGetData,
     fn_state_seq_set_data: FnStateSeqSetData,
+    dflash2: Option<DFlash2Fns>,
 }
 
 impl LibLlamaLibrary {
@@ -431,6 +601,7 @@ impl LibLlamaLibrary {
                 *library.get::<FnStateSeqSetData>(b"llama_state_seq_set_data\0")?,
             )
         };
+        let dflash2 = DFlash2Fns::resolve(&library);
         Ok(Self {
             path: path.to_path_buf(),
             library,
@@ -449,6 +620,7 @@ impl LibLlamaLibrary {
             fn_state_seq_get_size,
             fn_state_seq_get_data,
             fn_state_seq_set_data,
+            dflash2,
         })
     }
 
@@ -462,6 +634,10 @@ impl LibLlamaLibrary {
 
     pub fn has_vulkan_backend(&self) -> bool {
         self.has_vulkan_backend
+    }
+
+    pub fn supports_dflash2(&self) -> bool {
+        self.dflash2.is_some()
     }
 
     pub fn init_backend(&self) -> Result<()> {
@@ -683,6 +859,166 @@ unsafe extern "C" fn abort_callback_trampoline(user_data: *mut c_void) -> bool {
     flag.load(Ordering::Acquire)
 }
 
+struct RawDraftGuard<'a> {
+    library: &'a LibLlamaLibrary,
+    fns: DFlash2Fns,
+    model_dft: *mut c_void,
+    ctx_dft: *mut c_void,
+    batch_inject: *mut c_void,
+    batch_draft: *mut c_void,
+}
+
+impl<'a> RawDraftGuard<'a> {
+    fn new(library: &'a LibLlamaLibrary, fns: DFlash2Fns, model_dft: *mut c_void) -> Self {
+        Self {
+            library,
+            fns,
+            model_dft,
+            ctx_dft: ptr::null_mut(),
+            batch_inject: ptr::null_mut(),
+            batch_draft: ptr::null_mut(),
+        }
+    }
+
+    fn set_ctx(&mut self, ctx_dft: *mut c_void) {
+        self.ctx_dft = ctx_dft;
+    }
+
+    fn set_batch_inject(&mut self, batch: *mut c_void) {
+        self.batch_inject = batch;
+    }
+
+    fn set_batch_draft(&mut self, batch: *mut c_void) {
+        self.batch_draft = batch;
+    }
+
+    fn disarm(mut self) -> (*mut c_void, *mut c_void, *mut c_void, *mut c_void) {
+        let tuple = (
+            self.model_dft,
+            self.ctx_dft,
+            self.batch_inject,
+            self.batch_draft,
+        );
+        self.model_dft = ptr::null_mut();
+        self.ctx_dft = ptr::null_mut();
+        self.batch_inject = ptr::null_mut();
+        self.batch_draft = ptr::null_mut();
+        tuple
+    }
+}
+
+impl Drop for RawDraftGuard<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.batch_draft.is_null() {
+                (self.fns.batch_ext_free)(self.batch_draft);
+            }
+            if !self.batch_inject.is_null() {
+                (self.fns.batch_ext_free)(self.batch_inject);
+            }
+            if !self.ctx_dft.is_null()
+                && let Ok(free_ctx) = self.library.library.get::<FnContextFree>(b"llama_free\0")
+            {
+                free_ctx(self.ctx_dft);
+            }
+            if !self.model_dft.is_null()
+                && let Ok(free_model) = self
+                    .library
+                    .library
+                    .get::<FnModelFree>(b"llama_model_free\0")
+            {
+                free_model(self.model_dft);
+            }
+        }
+    }
+}
+
+struct DFlash2State {
+    fns: DFlash2Fns,
+    model_dft: *mut c_void,
+    ctx_dft: *mut c_void,
+    batch_inject: *mut c_void,
+    batch_draft: *mut c_void,
+    target_layer_ids: Vec<i32>,
+    n_embd_tgt: usize,
+    n_embd_dec: usize,
+    n_embd_enc: usize,
+    block_size: usize,
+    selector_top_k: usize,
+    mask_token_id: i32,
+    use_dev_features: bool,
+    swa_bound: i32,
+    n_ubatch_dft: usize,
+    n_ctx_seq_dft: u32,
+    features_buf: Vec<f32>,
+}
+
+fn walk_dflash2_lattice(
+    lattice: &[f32],
+    n_block_tokens: usize,
+    n_embd_dec: usize,
+    selector_top_k: usize,
+) -> Vec<i32> {
+    if n_block_tokens <= 1
+        || selector_top_k == 0
+        || n_embd_dec < selector_top_k.saturating_add(selector_top_k.saturating_mul(selector_top_k))
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(n_block_tokens - 1);
+    let mut predecessor: usize = 0;
+    for i in 1..n_block_tokens {
+        let Some(row_start) = i.checked_mul(n_embd_dec) else {
+            break;
+        };
+        let Some(row_end) = row_start.checked_add(n_embd_dec) else {
+            break;
+        };
+        let Some(row) = lattice.get(row_start..row_end) else {
+            break;
+        };
+        let scores_start = selector_top_k + predecessor * selector_top_k;
+        let scores = &row[scores_start..scores_start + selector_top_k];
+        let mut best_k = 0usize;
+        let mut best_score = scores[0];
+        for (k, &score) in scores.iter().enumerate().skip(1) {
+            if score > best_score {
+                best_score = score;
+                best_k = k;
+            }
+        }
+        predecessor = best_k;
+        out.push(row[predecessor] as i32);
+    }
+    out
+}
+
+fn pack_dual_slot_state(target: &[u8], draft: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(DFLASH2_STATE_MAGIC.len() + 8 + target.len() + draft.len());
+    out.extend_from_slice(DFLASH2_STATE_MAGIC);
+    out.extend_from_slice(&(target.len() as u64).to_le_bytes());
+    out.extend_from_slice(target);
+    out.extend_from_slice(draft);
+    out
+}
+
+fn unpack_dual_slot_state(packed: &[u8]) -> Result<(&[u8], &[u8])> {
+    let header_len = DFLASH2_STATE_MAGIC.len() + 8;
+    if packed.len() < header_len || &packed[..DFLASH2_STATE_MAGIC.len()] != DFLASH2_STATE_MAGIC {
+        return Err(anyhow!("invalid packed DFlash-2 slot state header"));
+    }
+    let len_bytes: [u8; 8] = packed[DFLASH2_STATE_MAGIC.len()..header_len]
+        .try_into()
+        .map_err(|_| anyhow!("truncated packed DFlash-2 slot state length"))?;
+    let target_len = usize::try_from(u64::from_le_bytes(len_bytes))
+        .map_err(|_| anyhow!("packed DFlash-2 target state length overflow"))?;
+    let split = header_len
+        .checked_add(target_len)
+        .filter(|&end| end <= packed.len())
+        .ok_or_else(|| anyhow!("truncated packed DFlash-2 slot state payload"))?;
+    Ok((&packed[header_len..split], &packed[split..]))
+}
+
 struct LiveLlamaModel {
     model: *mut c_void,
     ctx: *mut c_void,
@@ -698,6 +1034,7 @@ struct LiveLlamaModel {
     abort_flag: Option<Arc<AtomicBool>>,
     vocab_pieces_cache: Option<Arc<Vec<String>>>,
     vocab_bytes_cache: Option<Arc<Vec<Vec<u8>>>>,
+    dflash2: Option<DFlash2State>,
     rng_state: u64,
 }
 
@@ -731,6 +1068,21 @@ impl LibLlamaExecutor {
 
     fn free_live_model(&self, mut live: LiveLlamaModel) {
         unsafe {
+            if let Some(dflash) = live.dflash2.take() {
+                (self.library.fn_set_abort_callback)(dflash.ctx_dft, None, ptr::null_mut());
+                (dflash.fns.batch_ext_free)(dflash.batch_draft);
+                (dflash.fns.batch_ext_free)(dflash.batch_inject);
+                if let Ok(free_ctx) = self.library.library.get::<FnContextFree>(b"llama_free\0") {
+                    free_ctx(dflash.ctx_dft);
+                }
+                if let Ok(free_model) = self
+                    .library
+                    .library
+                    .get::<FnModelFree>(b"llama_model_free\0")
+                {
+                    free_model(dflash.model_dft);
+                }
+            }
             (self.library.fn_set_abort_callback)(live.ctx, None, ptr::null_mut());
             if let Ok(free_ctx) = self.library.library.get::<FnContextFree>(b"llama_free\0") {
                 free_ctx(live.ctx);
@@ -744,6 +1096,408 @@ impl LibLlamaExecutor {
             }
         }
         live.abort_flag = None;
+    }
+
+    fn init_dflash2_state(
+        &self,
+        draft_path: &Path,
+        model_tgt: *mut c_void,
+        ctx_tgt: *mut c_void,
+        target_cparams: &LlamaContextParams,
+        budget: &MemoryBudget,
+    ) -> Result<DFlash2State> {
+        if !draft_path.is_file() {
+            return Err(anyhow!(
+                "draft model file does not exist: {}",
+                draft_path.display()
+            ));
+        }
+        let fns = self.library.dflash2.ok_or_else(|| {
+            anyhow!(
+                "DFlash-2 symbols are not available in {}",
+                self.library.path.display()
+            )
+        })?;
+        let c_path = CString::new(draft_path.to_string_lossy().as_bytes())?;
+        let mut dft_mparams = unsafe {
+            let f = *self
+                .library
+                .library
+                .get::<FnModelDefaultParams>(b"llama_model_default_params\0")?;
+            f()
+        };
+        dft_mparams.n_gpu_layers =
+            if budget.gpu_bytes > 0 && self.library.capabilities().supports_gpu_offload {
+                999
+            } else {
+                0
+            };
+        let model_dft = unsafe {
+            let load = *self
+                .library
+                .library
+                .get::<FnModelLoadFromFile>(b"llama_model_load_from_file\0")?;
+            load(c_path.as_ptr(), dft_mparams)
+        };
+        if model_dft.is_null() {
+            return Err(anyhow!(
+                "llama_model_load_from_file returned null for draft model {}",
+                draft_path.display()
+            ));
+        }
+        let mut draft_guard = RawDraftGuard::new(&self.library, fns, model_dft);
+
+        let variant = unsafe { (fns.model_dflash_variant)(model_dft) };
+        if variant != LLAMA_DFLASH_VARIANT_DFLASH2 {
+            return Err(anyhow!(
+                "draft model {} is not a DFlash-2 model (variant={variant})",
+                draft_path.display()
+            ));
+        }
+        let selector_top_k_raw = unsafe { (fns.model_dflash_selector_top_k)(model_dft) };
+        if selector_top_k_raw <= 0 {
+            return Err(anyhow!(
+                "DFlash-2 draft model {} has invalid selector_top_k={selector_top_k_raw}",
+                draft_path.display()
+            ));
+        }
+        let selector_top_k = selector_top_k_raw as usize;
+
+        let target_layer_ids_n = unsafe { (fns.model_target_layer_ids_n)(model_dft) } as usize;
+        let target_layer_ids_ptr = unsafe { (fns.model_target_layer_ids)(model_dft) };
+        if target_layer_ids_n == 0 || target_layer_ids_ptr.is_null() {
+            return Err(anyhow!(
+                "DFlash-2 draft model {} has no target_layer_ids",
+                draft_path.display()
+            ));
+        }
+        let target_layer_ids =
+            unsafe { std::slice::from_raw_parts(target_layer_ids_ptr, target_layer_ids_n) }
+                .to_vec();
+        if target_layer_ids.iter().any(|&lid| lid < 0) {
+            return Err(anyhow!(
+                "DFlash-2 draft model {} contains negative target layer id",
+                draft_path.display()
+            ));
+        }
+
+        let n_embd_tgt_raw = unsafe { (fns.model_n_embd)(model_tgt) };
+        let n_embd_dec_raw = unsafe { (fns.model_n_embd)(model_dft) };
+        if n_embd_tgt_raw <= 0 || n_embd_dec_raw <= 0 {
+            return Err(anyhow!(
+                "DFlash-2 invalid embedding dimensions tgt={n_embd_tgt_raw} dec={n_embd_dec_raw}"
+            ));
+        }
+        let n_embd_tgt = n_embd_tgt_raw as usize;
+        let n_embd_dec = n_embd_dec_raw as usize;
+        let n_embd_enc = target_layer_ids
+            .len()
+            .checked_mul(n_embd_tgt)
+            .ok_or_else(|| anyhow!("DFlash-2 feature width overflow"))?;
+        let min_lattice_width = selector_top_k.saturating_add(selector_top_k * selector_top_k);
+        if n_embd_dec < min_lattice_width {
+            return Err(anyhow!(
+                "DFlash-2 n_embd_dec={n_embd_dec} smaller than lattice width {min_lattice_width}"
+            ));
+        }
+
+        let read_meta = |key: &CStr| -> Option<String> {
+            let mut buf = [0u8; 64];
+            let rc = unsafe {
+                (fns.model_meta_val_str)(
+                    model_dft,
+                    key.as_ptr(),
+                    buf.as_mut_ptr() as *mut c_char,
+                    buf.len(),
+                )
+            };
+            if rc >= 0 {
+                let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                Some(String::from_utf8_lossy(&buf[..end]).into_owned())
+            } else {
+                None
+            }
+        };
+        let block_size = read_meta(c"dflash.block_size")
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .filter(|&v| v >= 2)
+            .unwrap_or(DFLASH2_DEFAULT_BLOCK_SIZE);
+        let causal_attn = read_meta(c"dflash.attention.causal")
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("true"));
+
+        let vocab_dft = unsafe {
+            let get_vocab = *self
+                .library
+                .library
+                .get::<FnModelGetVocab>(b"llama_model_get_vocab\0")?;
+            get_vocab(model_dft)
+        };
+        if vocab_dft.is_null() {
+            return Err(anyhow!(
+                "llama_model_get_vocab returned null for draft model"
+            ));
+        }
+        let mask_token_id = unsafe { (fns.vocab_mask)(vocab_dft) };
+
+        let n_swa_dft = unsafe { (fns.model_n_swa)(model_dft) };
+        let has_hyper_conn = unsafe {
+            (fns.model_meta_val_str)(
+                model_dft,
+                c"dflash.hyper_connection.count".as_ptr(),
+                ptr::null_mut(),
+                0,
+            ) >= 0
+        };
+        let swa_bound = if n_swa_dft > 1 && has_hyper_conn {
+            let n_layer = unsafe { (fns.model_n_layer)(model_dft) };
+            let n_layer_swa = unsafe { (fns.model_n_layer_swa)(model_dft) };
+            if n_layer == n_layer_swa {
+                let n_rs_seq = unsafe { (fns.n_rs_seq)(ctx_tgt) } as i32;
+                n_swa_dft - 1 + n_rs_seq
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+
+        let mut dft_cparams = unsafe {
+            let f = *self
+                .library
+                .library
+                .get::<FnContextDefaultParams>(b"llama_context_default_params\0")?;
+            f()
+        };
+        dft_cparams.n_ctx = target_cparams.n_ctx;
+        dft_cparams.n_batch = target_cparams.n_batch;
+        dft_cparams.n_ubatch = target_cparams.n_ubatch;
+        dft_cparams.n_seq_max = target_cparams.n_seq_max;
+        dft_cparams.kv_unified = target_cparams.kv_unified;
+        dft_cparams.flash_attn_type = target_cparams.flash_attn_type;
+        dft_cparams.type_k = target_cparams.type_k;
+        dft_cparams.type_v = target_cparams.type_v;
+        dft_cparams.n_threads = target_cparams.n_threads;
+        dft_cparams.n_threads_batch = target_cparams.n_threads_batch;
+        dft_cparams.embeddings = false;
+        dft_cparams.swa_full = false;
+        dft_cparams.ctx_other = ctx_tgt;
+
+        let ctx_dft = unsafe {
+            let init = *self
+                .library
+                .library
+                .get::<FnInitFromModel>(b"llama_init_from_model\0")?;
+            init(model_dft, dft_cparams)
+        };
+        if ctx_dft.is_null() {
+            return Err(anyhow!(
+                "llama_init_from_model returned null for DFlash-2 draft model {}",
+                draft_path.display()
+            ));
+        }
+        draft_guard.set_ctx(ctx_dft);
+
+        unsafe {
+            for &lid in &target_layer_ids {
+                (fns.set_embeddings_layer_inp)(ctx_tgt, lid as u32, true);
+            }
+        }
+        let ascending = target_layer_ids.windows(2).all(|w| w[0] < w[1]);
+        let env_allows_dev = std::env::var("LLAMA_DFLASH_DEV")
+            .ok()
+            .as_deref()
+            .is_none_or(|v| v.trim() != "0");
+        let mut use_dev_features = ascending && env_allows_dev;
+        if use_dev_features {
+            unsafe {
+                (fns.set_embeddings_layer_inp_dev)(ctx_tgt, true);
+                use_dev_features = (fns.supports_embd_row)(ctx_dft);
+                if !use_dev_features {
+                    (fns.set_embeddings_layer_inp_dev)(ctx_tgt, false);
+                }
+            }
+        }
+        unsafe {
+            (fns.set_embeddings_nextn)(ctx_dft, true, false);
+            (fns.set_causal_attn)(ctx_dft, causal_attn);
+        }
+
+        let batch_inject = unsafe { (fns.batch_ext_init)(ctx_dft) };
+        if batch_inject.is_null() {
+            return Err(anyhow!(
+                "llama_batch_ext_init failed for DFlash-2 inject batch"
+            ));
+        }
+        draft_guard.set_batch_inject(batch_inject);
+
+        let batch_draft = unsafe { (fns.batch_ext_init)(ctx_dft) };
+        if batch_draft.is_null() {
+            return Err(anyhow!(
+                "llama_batch_ext_init failed for DFlash-2 draft batch"
+            ));
+        }
+        draft_guard.set_batch_draft(batch_draft);
+
+        let n_ubatch_dft = unsafe { (fns.n_ubatch)(ctx_dft) }.max(1) as usize;
+        let n_ctx_seq_dft = unsafe { (fns.n_ctx_seq)(ctx_dft) };
+        let (model_dft, ctx_dft, batch_inject, batch_draft) = draft_guard.disarm();
+
+        Ok(DFlash2State {
+            fns,
+            model_dft,
+            ctx_dft,
+            batch_inject,
+            batch_draft,
+            target_layer_ids,
+            n_embd_tgt,
+            n_embd_dec,
+            n_embd_enc,
+            block_size,
+            selector_top_k,
+            mask_token_id,
+            use_dev_features,
+            swa_bound,
+            n_ubatch_dft,
+            n_ctx_seq_dft,
+            features_buf: Vec::new(),
+        })
+    }
+
+    fn inject_dflash2_rows(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        row_start: usize,
+        n_rows: usize,
+        pos_start: u32,
+    ) -> Result<()> {
+        if n_rows == 0 {
+            return Ok(());
+        }
+        let live = self
+            .models
+            .get_mut(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let ctx_tgt = live.ctx;
+        let Some(dflash) = live.dflash2.as_mut() else {
+            return Ok(());
+        };
+        let fns = dflash.fns;
+        let seq_id = i32::from(slot.0);
+        let mut start_offset = 0usize;
+        if dflash.swa_bound > 0 {
+            let pos_max = i64::from(pos_start) + (n_rows as i64 - 1);
+            start_offset = n_rows;
+            while start_offset > 0
+                && pos_max - (i64::from(pos_start) + (start_offset as i64 - 1))
+                    < i64::from(dflash.swa_bound)
+            {
+                start_offset -= 1;
+            }
+            if start_offset > 0 {
+                let p_first = pos_start.saturating_add(start_offset as u32) as i32;
+                let mem_dft = unsafe { (self.library.fn_get_memory)(dflash.ctx_dft) };
+                if !mem_dft.is_null() {
+                    let p_last = unsafe { (fns.memory_seq_pos_max)(mem_dft, seq_id) };
+                    if p_last >= 0 && p_first != p_last + 1 {
+                        unsafe {
+                            let _ = (self.library.fn_memory_seq_rm)(mem_dft, seq_id, -1, -1);
+                        }
+                    }
+                }
+            }
+        }
+        let n_ubatch = dflash.n_ubatch_dft.max(1);
+        let mut offset = start_offset;
+        while offset < n_rows {
+            let n_chunk = (n_rows - offset).min(n_ubatch);
+            if dflash.use_dev_features {
+                unsafe { (fns.batch_ext_clear)(dflash.batch_inject) };
+                for i in 0..n_chunk {
+                    let row = i32::try_from(row_start + offset + i)
+                        .context("DFlash-2 row index exceeds i32")?;
+                    let p = pos_start.saturating_add((offset + i) as u32) as i32;
+                    let idx =
+                        unsafe { (fns.batch_ext_add_embd_row)(dflash.batch_inject, seq_id, row) };
+                    if idx < 0 {
+                        return Err(anyhow!(
+                            "llama_batch_ext_add_embd_row returned {idx} for row {row}"
+                        ));
+                    }
+                    let pos_arr = [p, p, p, 0];
+                    unsafe {
+                        let _ = (fns.batch_ext_set_pos)(dflash.batch_inject, idx, pos_arr.as_ptr());
+                        let _ = (fns.batch_ext_set_output_logits)(dflash.batch_inject, idx, false);
+                    }
+                }
+                let rc = unsafe {
+                    (fns.process)(
+                        dflash.ctx_dft,
+                        LLAMA_PROCESS_TYPE_DECODE,
+                        dflash.batch_inject,
+                    )
+                };
+                if rc != 0 {
+                    return Err(anyhow!(
+                        "DFlash-2 device feature injection failed with rc={rc}"
+                    ));
+                }
+            } else {
+                dflash.features_buf.resize(n_chunk * dflash.n_embd_enc, 0.0);
+                for (k, &lid) in dflash.target_layer_ids.iter().enumerate() {
+                    let layer_ptr = unsafe { (fns.get_embeddings_layer_inp)(ctx_tgt, lid as u32) };
+                    if layer_ptr.is_null() {
+                        return Err(anyhow!(
+                            "DFlash-2 target layer {lid} input embeddings were null"
+                        ));
+                    }
+                    for i in 0..n_chunk {
+                        let dst_offset = i * dflash.n_embd_enc + k * dflash.n_embd_tgt;
+                        let src_offset = (row_start + offset + i) * dflash.n_embd_tgt;
+                        unsafe {
+                            ptr::copy_nonoverlapping(
+                                layer_ptr.add(src_offset),
+                                dflash.features_buf.as_mut_ptr().add(dst_offset),
+                                dflash.n_embd_tgt,
+                            );
+                        }
+                    }
+                }
+                unsafe { (fns.batch_ext_clear)(dflash.batch_inject) };
+                for i in 0..n_chunk {
+                    let p = pos_start.saturating_add((offset + i) as u32) as i32;
+                    let embd = LlamaEmbd {
+                        data: unsafe { dflash.features_buf.as_ptr().add(i * dflash.n_embd_enc) },
+                        n_rows: 1,
+                        n_embd: dflash.n_embd_enc,
+                    };
+                    let idx =
+                        unsafe { (fns.batch_ext_add_embd)(dflash.batch_inject, seq_id, embd) };
+                    if idx < 0 {
+                        return Err(anyhow!("llama_batch_ext_add_embd returned {idx}"));
+                    }
+                    let pos_arr = [p, p, p, 0];
+                    unsafe {
+                        let _ = (fns.batch_ext_set_pos)(dflash.batch_inject, idx, pos_arr.as_ptr());
+                        let _ = (fns.batch_ext_set_output_logits)(dflash.batch_inject, idx, false);
+                    }
+                }
+                let rc = unsafe {
+                    (fns.process)(
+                        dflash.ctx_dft,
+                        LLAMA_PROCESS_TYPE_DECODE,
+                        dflash.batch_inject,
+                    )
+                };
+                if rc != 0 {
+                    return Err(anyhow!(
+                        "DFlash-2 host feature injection failed with rc={rc}"
+                    ));
+                }
+            }
+            offset += n_chunk;
+        }
+        Ok(())
     }
 
     fn kv_ggml_types(quant: KvQuant) -> (c_int, c_int) {
@@ -984,6 +1738,155 @@ impl LibLlamaExecutor {
             top_logprobs,
         }
     }
+
+    fn step_decode_with_row_masks(
+        &mut self,
+        handle: ModelHandle,
+        step: &DecodeSlotStep,
+        row_masks: Option<&[TokenBitmaskRef]>,
+    ) -> Result<VerifyOutcome> {
+        let (ctx, vocab_size, can_speculate) = {
+            let live = self
+                .models
+                .get(&handle)
+                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+            (live.ctx, live.vocab_size, live.supports_partial_kv_rollback)
+        };
+        let (pending_token, proposals): (i32, &[i32]) = match &step.rows {
+            DecodeRows::Exact {
+                pending_token,
+                acceptable_proposals,
+            } => (*pending_token, acceptable_proposals.as_slice()),
+            DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[]),
+        };
+        let capped_len = match row_masks {
+            None => proposals.len().min(16),
+            Some(masks) => proposals.len().min(16).min(masks.len().saturating_sub(1)),
+        };
+        let use_spec =
+            can_speculate && step.n_probs == 0 && step.prompt_prefix.is_empty() && capped_len > 0;
+        if !use_spec {
+            let mut tail;
+            let tokens = if step.prompt_prefix.is_empty() {
+                std::slice::from_ref(&pending_token)
+            } else {
+                tail = step.prompt_prefix.clone();
+                tail.push(pending_token);
+                &tail[..]
+            };
+            self.decode_tokens(ctx, step.slot, tokens, step.position, true, false)?;
+            let logits_ptr = unsafe { (self.library.fn_get_logits_ith)(ctx, -1) };
+            if logits_ptr.is_null() {
+                return Err(anyhow!("llama_get_logits_ith returned null"));
+            }
+            let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
+            let mask0 = row_masks.and_then(|m| m.first());
+            let sampled = {
+                let live = self
+                    .models
+                    .get_mut(&handle)
+                    .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+                Self::sample_logits(
+                    logits,
+                    &step.sampling,
+                    mask0,
+                    step.n_probs,
+                    step.compute_confidence,
+                    &mut live.rng_state,
+                )
+            };
+            self.inject_dflash2_rows(handle, step.slot, 0, tokens.len(), step.position)?;
+            return Ok(VerifyOutcome {
+                slot: step.slot,
+                committed_tokens: vec![pending_token],
+                emitted_token: sampled.token,
+                first_word_confidence: Some(sampled.confidence),
+                emitted_logprob: Some(sampled.logprob),
+                top_logprobs: sampled.top_logprobs,
+                verdict: AheadVerdict {
+                    proposed_tokens: Vec::new(),
+                    accepted_prefix: 0,
+                    front_lookahead_hits: 0,
+                },
+            });
+        }
+
+        let capped = &proposals[..capped_len];
+        let mut batch_tokens = Vec::with_capacity(1 + capped.len());
+        batch_tokens.push(pending_token);
+        batch_tokens.extend_from_slice(capped);
+        self.decode_tokens(ctx, step.slot, &batch_tokens, step.position, false, true)?;
+
+        let get_logits = self.library.fn_get_logits_ith;
+        let mut accepted = 0usize;
+        let mut first_confidence = None;
+        let mut emitted = 0i32;
+        for row in 0..batch_tokens.len() {
+            let logits_ptr = unsafe { get_logits(ctx, row as i32) };
+            if logits_ptr.is_null() {
+                return Err(anyhow!("llama_get_logits_ith({row}) returned null"));
+            }
+            let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
+            let row_mask = row_masks.and_then(|m| m.get(row));
+            let sampled = {
+                let live = self
+                    .models
+                    .get_mut(&handle)
+                    .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+                Self::sample_logits(
+                    logits,
+                    &step.sampling,
+                    row_mask,
+                    0,
+                    step.compute_confidence && row == 0,
+                    &mut live.rng_state,
+                )
+            };
+            if row == 0 {
+                first_confidence = Some(sampled.confidence);
+            }
+            if row < capped.len()
+                && sampled.token == capped[row]
+                && !self.is_eog(handle, sampled.token)
+            {
+                accepted += 1;
+            } else {
+                emitted = sampled.token;
+                break;
+            }
+        }
+        let kept = 1 + accepted;
+        self.inject_dflash2_rows(handle, step.slot, 0, kept, step.position)?;
+        if kept < batch_tokens.len() {
+            let rollback_pos = step.position.saturating_add(kept as u32);
+            let rolled_back = unsafe {
+                let mem = (self.library.fn_get_memory)(ctx);
+                !mem.is_null()
+                    && (self.library.fn_memory_seq_rm)(
+                        mem,
+                        i32::from(step.slot.0),
+                        rollback_pos as i32,
+                        -1,
+                    )
+            };
+            if !rolled_back && let Some(live) = self.models.get_mut(&handle) {
+                live.supports_partial_kv_rollback = false;
+            }
+        }
+        Ok(VerifyOutcome {
+            slot: step.slot,
+            committed_tokens: batch_tokens[..kept].to_vec(),
+            emitted_token: emitted,
+            first_word_confidence: first_confidence,
+            emitted_logprob: None,
+            top_logprobs: Vec::new(),
+            verdict: AheadVerdict {
+                proposed_tokens: capped.to_vec(),
+                accepted_prefix: accepted as u32,
+                front_lookahead_hits: 0,
+            },
+        })
+    }
 }
 
 impl GgmlExecutor for LibLlamaExecutor {
@@ -1046,6 +1949,13 @@ impl GgmlExecutor for LibLlamaExecutor {
             cparams.n_batch
         } else {
             MAX_DECODE_OUTPUT_ROWS
+        };
+        cparams.n_outputs_max_per_seq = if is_embedder {
+            cparams.n_batch
+        } else if spec.draft_model_path.is_some() || spec.spec_mode != SpecMode::Disabled {
+            MAX_DECODE_OUTPUT_ROWS.min(17)
+        } else {
+            1
         };
         cparams.n_seq_max = if is_embedder {
             if cparams.n_batch.is_multiple_of(4) {
@@ -1164,6 +2074,12 @@ impl GgmlExecutor for LibLlamaExecutor {
             .as_deref()
             .map_or(ThinkingDialect::None, ThinkingDialect::from_chat_template);
 
+        let dflash2 = if !is_embedder && let Some(draft_path) = spec.draft_model_path.as_deref() {
+            Some(self.init_dflash2_state(draft_path, model, ctx, &cparams, budget)?)
+        } else {
+            None
+        };
+
         let (model, ctx) = raw_guard.disarm();
         if let Some(previous) = self.models.insert(
             handle,
@@ -1182,6 +2098,7 @@ impl GgmlExecutor for LibLlamaExecutor {
                 abort_flag: None,
                 vocab_pieces_cache: None,
                 vocab_bytes_cache: None,
+                dflash2,
                 rng_state: 0x9E37_79B9_7F4A_7C15,
             },
         ) {
@@ -1289,12 +2206,32 @@ impl GgmlExecutor for LibLlamaExecutor {
         messages: &[ChatMessage],
         add_generation_prompt: bool,
     ) -> Result<String> {
+        self.apply_chat_template_with_effort(handle, messages, add_generation_prompt, None)
+    }
+
+    fn apply_chat_template_with_effort(
+        &self,
+        handle: ModelHandle,
+        messages: &[ChatMessage],
+        add_generation_prompt: bool,
+        reasoning_effort: Option<&str>,
+    ) -> Result<String> {
         let live = self
             .models
             .get(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         if messages.is_empty() {
             return Ok(String::new());
+        }
+        if live.chat_template.as_deref().is_some_and(|t| {
+            t.contains("<|start|>assistant to=self<|message|>")
+                || t.contains("reasoning_effort_map")
+        }) {
+            return Ok(format_muse_glimmer_fallback(
+                messages,
+                add_generation_prompt,
+                reasoning_effort,
+            ));
         }
         let mut c_roles = Vec::with_capacity(messages.len());
         let mut c_contents = Vec::with_capacity(messages.len());
@@ -1466,6 +2403,105 @@ impl GgmlExecutor for LibLlamaExecutor {
             .is_some_and(|live| live.supports_partial_kv_rollback)
     }
 
+    fn active_spec_mode(&self, handle: ModelHandle) -> Option<SpecMode> {
+        self.models
+            .get(&handle)
+            .and_then(|live| live.dflash2.as_ref().map(|_| SpecMode::DFlash2))
+    }
+
+    fn draft_block_limit(&self, handle: ModelHandle) -> Option<usize> {
+        self.models.get(&handle).and_then(|live| {
+            live.dflash2
+                .as_ref()
+                .map(|d| d.block_size.saturating_sub(1))
+        })
+    }
+
+    fn propose_draft_tokens(
+        &mut self,
+        handle: ModelHandle,
+        slot: SlotId,
+        pos0: u32,
+        last_token: i32,
+        limit: usize,
+    ) -> Result<Vec<i32>> {
+        let live = self
+            .models
+            .get_mut(&handle)
+            .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
+        let Some(dflash) = live.dflash2.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let n_draft = limit.min(dflash.block_size.saturating_sub(1));
+        if n_draft == 0 {
+            return Ok(Vec::new());
+        }
+        let n_block_tokens = n_draft + 1;
+        if n_block_tokens > dflash.n_ubatch_dft
+            || u64::from(pos0) + (n_block_tokens as u64) > u64::from(dflash.n_ctx_seq_dft)
+        {
+            return Ok(Vec::new());
+        }
+        let fns = dflash.fns;
+        let seq_id = i32::from(slot.0);
+        if pos0 > 0 {
+            let mem_dft = unsafe { (self.library.fn_get_memory)(dflash.ctx_dft) };
+            if mem_dft.is_null() || unsafe { (fns.memory_seq_pos_max)(mem_dft, seq_id) } < 0 {
+                return Ok(Vec::new());
+            }
+        }
+        unsafe { (fns.batch_ext_clear)(dflash.batch_draft) };
+        for i in 0..n_block_tokens {
+            let tok = if i == 0 {
+                last_token
+            } else {
+                dflash.mask_token_id
+            };
+            let idx = unsafe { (fns.batch_ext_add_token)(dflash.batch_draft, seq_id, tok) };
+            if idx < 0 {
+                return Ok(Vec::new());
+            }
+            let p = pos0.saturating_add(i as u32) as i32;
+            let pos_arr = [p, p, p, 0];
+            unsafe {
+                let _ = (fns.batch_ext_set_pos)(dflash.batch_draft, idx, pos_arr.as_ptr());
+                let _ = (fns.batch_ext_set_output_logits)(dflash.batch_draft, idx, false);
+            }
+        }
+        let rc = unsafe {
+            (fns.process)(
+                dflash.ctx_dft,
+                LLAMA_PROCESS_TYPE_DECODE,
+                dflash.batch_draft,
+            )
+        };
+        let result = if rc == 0 {
+            let lattice_ptr = unsafe { (fns.get_embeddings_nextn)(dflash.ctx_dft) };
+            if lattice_ptr.is_null() {
+                Vec::new()
+            } else {
+                let lattice_len = n_block_tokens.saturating_mul(dflash.n_embd_dec);
+                let lattice = unsafe { std::slice::from_raw_parts(lattice_ptr, lattice_len) };
+                walk_dflash2_lattice(
+                    lattice,
+                    n_block_tokens,
+                    dflash.n_embd_dec,
+                    dflash.selector_top_k,
+                )
+            }
+        } else {
+            Vec::new()
+        };
+        let mem_dft = unsafe { (self.library.fn_get_memory)(dflash.ctx_dft) };
+        if !mem_dft.is_null() {
+            let p0 = if pos0 == 0 { -1 } else { pos0 as i32 };
+            unsafe {
+                let _ = (self.library.fn_memory_seq_rm)(mem_dft, seq_id, p0, -1);
+            }
+        }
+        Ok(result)
+    }
+
     fn copy_slot_kv(&mut self, handle: ModelHandle, from: SlotId, to: SlotId) -> Result<bool> {
         let live = self
             .models
@@ -1480,6 +2516,22 @@ impl GgmlExecutor for LibLlamaExecutor {
                 return Ok(false);
             }
             (self.library.fn_memory_seq_cp)(mem, i32::from(from.0), i32::from(to.0), -1, -1);
+            if let Some(dflash) = &live.dflash2 {
+                let mem_dft = (self.library.fn_get_memory)(dflash.ctx_dft);
+                if mem_dft.is_null()
+                    || !(self.library.fn_memory_seq_rm)(mem_dft, i32::from(to.0), -1, -1)
+                {
+                    let _ = (self.library.fn_memory_seq_rm)(mem, i32::from(to.0), -1, -1);
+                    return Ok(false);
+                }
+                (self.library.fn_memory_seq_cp)(
+                    mem_dft,
+                    i32::from(from.0),
+                    i32::from(to.0),
+                    -1,
+                    -1,
+                );
+            }
         }
         Ok(true)
     }
@@ -1494,6 +2546,12 @@ impl GgmlExecutor for LibLlamaExecutor {
             let mem = (self.library.fn_get_memory)(live.ctx);
             if !mem.is_null() {
                 let _ = (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), p0, -1);
+            }
+            if let Some(dflash) = &live.dflash2 {
+                let mem_dft = (self.library.fn_get_memory)(dflash.ctx_dft);
+                if !mem_dft.is_null() {
+                    let _ = (self.library.fn_memory_seq_rm)(mem_dft, i32::from(slot.0), p0, -1);
+                }
             }
         }
         Ok(())
@@ -1515,6 +2573,12 @@ impl GgmlExecutor for LibLlamaExecutor {
                 if !mem.is_null() {
                     let _ = (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), -1, -1);
                 }
+                if let Some(dflash) = &live.dflash2 {
+                    let mem_dft = (self.library.fn_get_memory)(dflash.ctx_dft);
+                    if !mem_dft.is_null() {
+                        let _ = (self.library.fn_memory_seq_rm)(mem_dft, i32::from(slot.0), -1, -1);
+                    }
+                }
             }
             return Ok(true);
         }
@@ -1523,8 +2587,22 @@ impl GgmlExecutor for LibLlamaExecutor {
         }
         let ok = unsafe {
             let mem = (self.library.fn_get_memory)(live.ctx);
-            !mem.is_null()
-                && (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), from_pos as i32, -1)
+            let tgt_ok = !mem.is_null()
+                && (self.library.fn_memory_seq_rm)(mem, i32::from(slot.0), from_pos as i32, -1);
+            let dft_ok = match &live.dflash2 {
+                Some(dflash) => {
+                    let mem_dft = (self.library.fn_get_memory)(dflash.ctx_dft);
+                    !mem_dft.is_null()
+                        && (self.library.fn_memory_seq_rm)(
+                            mem_dft,
+                            i32::from(slot.0),
+                            from_pos as i32,
+                            -1,
+                        )
+                }
+                None => true,
+            };
+            tgt_ok && dft_ok
         };
         Ok(ok)
     }
@@ -1536,12 +2614,19 @@ impl GgmlExecutor for LibLlamaExecutor {
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         let set_cb = self.library.fn_set_abort_callback;
         let ctx = live.ctx;
+        let ctx_dft = live.dflash2.as_ref().map(|d| d.ctx_dft);
         replace_abort_flag(&mut live.abort_flag, flag, |ptr| match ptr {
             Some(user_data) => unsafe {
                 set_cb(ctx, Some(abort_callback_trampoline), user_data);
+                if let Some(dft) = ctx_dft {
+                    set_cb(dft, Some(abort_callback_trampoline), user_data);
+                }
             },
             None => unsafe {
                 set_cb(ctx, None, ptr::null_mut());
+                if let Some(dft) = ctx_dft {
+                    set_cb(dft, None, ptr::null_mut());
+                }
             },
         });
         Ok(())
@@ -1560,7 +2645,8 @@ impl GgmlExecutor for LibLlamaExecutor {
             .get(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?
             .ctx;
-        self.decode_tokens(ctx, slot, chunk, pos_start, request_last_logits, false)
+        self.decode_tokens(ctx, slot, chunk, pos_start, request_last_logits, false)?;
+        self.inject_dflash2_rows(handle, slot, 0, chunk.len(), pos_start)
     }
 
     fn step_decode(
@@ -1569,140 +2655,16 @@ impl GgmlExecutor for LibLlamaExecutor {
         step: &DecodeSlotStep,
         grammar_mask: Option<&TokenBitmaskRef>,
     ) -> Result<VerifyOutcome> {
-        let (ctx, vocab_size, can_speculate) = {
-            let live = self
-                .models
-                .get(&handle)
-                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-            (live.ctx, live.vocab_size, live.supports_partial_kv_rollback)
-        };
-        let (pending_token, proposals): (i32, &[i32]) = match &step.rows {
-            DecodeRows::Exact {
-                pending_token,
-                acceptable_proposals,
-            } => (*pending_token, acceptable_proposals.as_slice()),
-            DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[]),
-        };
-        let use_spec = can_speculate
-            && grammar_mask.is_none()
-            && step.n_probs == 0
-            && step.prompt_prefix.is_empty()
-            && !proposals.is_empty();
-        if !use_spec {
-            let mut tail;
-            let tokens = if step.prompt_prefix.is_empty() {
-                std::slice::from_ref(&pending_token)
-            } else {
-                tail = step.prompt_prefix.clone();
-                tail.push(pending_token);
-                &tail[..]
-            };
-            self.decode_tokens(ctx, step.slot, tokens, step.position, true, false)?;
-            let logits_ptr = unsafe { (self.library.fn_get_logits_ith)(ctx, -1) };
-            if logits_ptr.is_null() {
-                return Err(anyhow!("llama_get_logits_ith returned null"));
-            }
-            let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
-            let live = self
-                .models
-                .get_mut(&handle)
-                .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-            let sampled = Self::sample_logits(
-                logits,
-                &step.sampling,
-                grammar_mask,
-                step.n_probs,
-                step.compute_confidence,
-                &mut live.rng_state,
-            );
-            return Ok(VerifyOutcome {
-                slot: step.slot,
-                committed_tokens: vec![pending_token],
-                emitted_token: sampled.token,
-                first_word_confidence: Some(sampled.confidence),
-                emitted_logprob: Some(sampled.logprob),
-                top_logprobs: sampled.top_logprobs,
-                verdict: AheadVerdict {
-                    proposed_tokens: Vec::new(),
-                    accepted_prefix: 0,
-                    front_lookahead_hits: 0,
-                },
-            });
-        }
+        self.step_decode_with_row_masks(handle, step, grammar_mask.map(std::slice::from_ref))
+    }
 
-        let capped = &proposals[..proposals.len().min(16)];
-        let mut batch_tokens = Vec::with_capacity(1 + capped.len());
-        batch_tokens.push(pending_token);
-        batch_tokens.extend_from_slice(capped);
-        self.decode_tokens(ctx, step.slot, &batch_tokens, step.position, false, true)?;
-
-        let get_logits = self.library.fn_get_logits_ith;
-        let mut accepted = 0usize;
-        let mut first_confidence = None;
-        let mut emitted = 0i32;
-        for row in 0..batch_tokens.len() {
-            let logits_ptr = unsafe { get_logits(ctx, row as i32) };
-            if logits_ptr.is_null() {
-                return Err(anyhow!("llama_get_logits_ith({row}) returned null"));
-            }
-            let logits = unsafe { std::slice::from_raw_parts(logits_ptr, vocab_size) };
-            let sampled = {
-                let live = self
-                    .models
-                    .get_mut(&handle)
-                    .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
-                Self::sample_logits(
-                    logits,
-                    &step.sampling,
-                    None,
-                    0,
-                    step.compute_confidence && row == 0,
-                    &mut live.rng_state,
-                )
-            };
-            if row == 0 {
-                first_confidence = Some(sampled.confidence);
-            }
-            if row < capped.len()
-                && sampled.token == capped[row]
-                && !self.is_eog(handle, sampled.token)
-            {
-                accepted += 1;
-            } else {
-                emitted = sampled.token;
-                break;
-            }
-        }
-        let kept = 1 + accepted;
-        if kept < batch_tokens.len() {
-            let rollback_pos = step.position.saturating_add(kept as u32);
-            let rolled_back = unsafe {
-                let mem = (self.library.fn_get_memory)(ctx);
-                !mem.is_null()
-                    && (self.library.fn_memory_seq_rm)(
-                        mem,
-                        i32::from(step.slot.0),
-                        rollback_pos as i32,
-                        -1,
-                    )
-            };
-            if !rolled_back && let Some(live) = self.models.get_mut(&handle) {
-                live.supports_partial_kv_rollback = false;
-            }
-        }
-        Ok(VerifyOutcome {
-            slot: step.slot,
-            committed_tokens: batch_tokens[..kept].to_vec(),
-            emitted_token: emitted,
-            first_word_confidence: first_confidence,
-            emitted_logprob: None,
-            top_logprobs: Vec::new(),
-            verdict: AheadVerdict {
-                proposed_tokens: capped.to_vec(),
-                accepted_prefix: accepted as u32,
-                front_lookahead_hits: 0,
-            },
-        })
+    fn step_decode_masked(
+        &mut self,
+        handle: ModelHandle,
+        step: &DecodeSlotStep,
+        row_masks: &[TokenBitmaskRef],
+    ) -> Result<VerifyOutcome> {
+        self.step_decode_with_row_masks(handle, step, Some(row_masks))
     }
 
     fn step_decode_batch(
@@ -1807,6 +2769,9 @@ impl GgmlExecutor for LibLlamaExecutor {
                 },
             });
         }
+        for (idx, step) in steps.iter().enumerate() {
+            self.inject_dflash2_rows(handle, step.slot, idx, 1, step.position)?;
+        }
         Ok(outcomes)
     }
 
@@ -1825,6 +2790,25 @@ impl GgmlExecutor for LibLlamaExecutor {
                 return Err(anyhow!("llama_state_seq_get_data failed for slot {seq_id}"));
             }
             buf.truncate(written);
+            if let Some(dflash) = &live.dflash2 {
+                let dft_size = (self.library.fn_state_seq_get_size)(dflash.ctx_dft, seq_id);
+                let mut dft_buf = vec![0u8; dft_size];
+                if dft_size > 0 {
+                    let dft_written = (self.library.fn_state_seq_get_data)(
+                        dflash.ctx_dft,
+                        dft_buf.as_mut_ptr(),
+                        dft_buf.len(),
+                        seq_id,
+                    );
+                    if dft_written > dft_size {
+                        return Err(anyhow!(
+                            "DFlash-2 llama_state_seq_get_data failed for slot {seq_id}"
+                        ));
+                    }
+                    dft_buf.truncate(dft_written);
+                }
+                return Ok(pack_dual_slot_state(&buf, &dft_buf));
+            }
             Ok(buf)
         }
     }
@@ -1840,6 +2824,39 @@ impl GgmlExecutor for LibLlamaExecutor {
             .get(&handle)
             .ok_or_else(|| anyhow!("unknown model handle {}", handle.0))?;
         let seq_id = i32::from(slot.0);
+        if let Some(dflash) = &live.dflash2 {
+            let (tgt_state, dft_state) = unpack_dual_slot_state(state)?;
+            unsafe {
+                let read = (self.library.fn_state_seq_set_data)(
+                    live.ctx,
+                    tgt_state.as_ptr(),
+                    tgt_state.len(),
+                    seq_id,
+                );
+                if read == 0 || read != tgt_state.len() {
+                    return Err(anyhow!("llama_state_seq_set_data failed for slot {seq_id}"));
+                }
+                if dft_state.is_empty() {
+                    let mem_dft = (self.library.fn_get_memory)(dflash.ctx_dft);
+                    if !mem_dft.is_null() {
+                        let _ = (self.library.fn_memory_seq_rm)(mem_dft, seq_id, -1, -1);
+                    }
+                } else {
+                    let dft_read = (self.library.fn_state_seq_set_data)(
+                        dflash.ctx_dft,
+                        dft_state.as_ptr(),
+                        dft_state.len(),
+                        seq_id,
+                    );
+                    if dft_read == 0 || dft_read != dft_state.len() {
+                        return Err(anyhow!(
+                            "DFlash-2 llama_state_seq_set_data failed for slot {seq_id}"
+                        ));
+                    }
+                }
+            }
+            return Ok(());
+        }
         unsafe {
             let read =
                 (self.library.fn_state_seq_set_data)(live.ctx, state.as_ptr(), state.len(), seq_id);
@@ -2177,6 +3194,7 @@ mod tests {
         let caps = lib.capabilities();
         assert!(is_compatible_llama_version(&caps.llama_version));
         assert_eq!(caps.core_symbols_resolved, REQUIRED_CORE_SYMBOLS.len());
+        assert!(lib.supports_dflash2());
         assert!(caps.supports_mmap);
         assert!(caps.max_parallel_sequences > 0);
         assert!(lib.time_us().unwrap() >= 0);
@@ -2363,5 +3381,50 @@ mod tests {
         fn assert_send<T: Send>() {}
         assert_send::<LiveLlamaModel>();
         assert_send::<LibLlamaExecutor>();
+    }
+
+    #[test]
+    fn walk_dflash2_lattice_follows_greedy_selector_chain() {
+        let top_k = 3usize;
+        let n_embd_dec = top_k + top_k * top_k;
+        let mut lattice = vec![0.0f32; 4 * n_embd_dec];
+
+        let row1 = &mut lattice[n_embd_dec..2 * n_embd_dec];
+        row1[0..3].copy_from_slice(&[101.0, 102.0, 103.0]);
+        row1[3..6].copy_from_slice(&[0.2, 2.5, 0.9]);
+
+        let row2 = &mut lattice[2 * n_embd_dec..3 * n_embd_dec];
+        row2[0..3].copy_from_slice(&[201.0, 202.0, 203.0]);
+        row2[3..6].copy_from_slice(&[9.0, 0.0, 0.0]);
+        row2[6..9].copy_from_slice(&[0.1, 0.4, 3.7]);
+
+        let row3 = &mut lattice[3 * n_embd_dec..4 * n_embd_dec];
+        row3[0..3].copy_from_slice(&[301.0, 302.0, 303.0]);
+        row3[9..12].copy_from_slice(&[4.2, 1.0, -0.5]);
+
+        assert_eq!(
+            walk_dflash2_lattice(&lattice, 4, n_embd_dec, top_k),
+            vec![102, 203, 301]
+        );
+        assert!(walk_dflash2_lattice(&lattice, 1, n_embd_dec, top_k).is_empty());
+        assert!(walk_dflash2_lattice(&lattice, 4, top_k, top_k).is_empty());
+    }
+
+    #[test]
+    fn pack_and_unpack_dual_slot_state_round_trip() {
+        let tgt = b"target-kv-bytes";
+        let dft = b"draft-kv-bytes";
+        let packed = pack_dual_slot_state(tgt, dft);
+        let (u_tgt, u_dft) = unpack_dual_slot_state(&packed).unwrap();
+        assert_eq!(u_tgt, tgt);
+        assert_eq!(u_dft, dft);
+
+        let empty_dft = pack_dual_slot_state(tgt, b"");
+        let (u_tgt2, u_dft2) = unpack_dual_slot_state(&empty_dft).unwrap();
+        assert_eq!(u_tgt2, tgt);
+        assert!(u_dft2.is_empty());
+
+        assert!(unpack_dual_slot_state(b"BAD!").is_err());
+        assert!(unpack_dual_slot_state(&packed[..10]).is_err());
     }
 }

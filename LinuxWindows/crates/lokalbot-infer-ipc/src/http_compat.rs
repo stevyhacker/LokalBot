@@ -312,6 +312,12 @@ fn handle_http_connection<H: IpcHandler>(
                 obj.insert("predicted_ms".into(), json!(predicted_ms));
                 obj.insert("predicted_per_second".into(), json!(final_stats.decode_tps));
             }
+            if final_stats.draft_proposed > 0
+                && let Some(obj) = timings.as_object_mut()
+            {
+                obj.insert("draft_n".into(), json!(final_stats.draft_proposed));
+                obj.insert("draft_n_accepted".into(), json!(final_stats.draft_accepted));
+            }
             let response = json!({
                 "id": format!("chatcmpl-{request_id}"),
                 "object": "chat.completion",
@@ -588,19 +594,18 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
             }
         })
         .unwrap_or_default();
+    let reasoning_effort = payload
+        .get("chat_template_kwargs")
+        .and_then(|k| k.get("reasoning_effort"))
+        .or_else(|| payload.get("reasoning_effort"))
+        .and_then(Value::as_str)
+        .map(String::from);
     let disable_thinking = payload
         .get("chat_template_kwargs")
         .and_then(|k| k.get("enable_thinking"))
         .and_then(Value::as_bool)
         == Some(false)
-        || matches!(
-            payload
-                .get("chat_template_kwargs")
-                .and_then(|k| k.get("reasoning_effort"))
-                .or_else(|| payload.get("reasoning_effort"))
-                .and_then(Value::as_str),
-            Some("none" | "off")
-        );
+        || matches!(reasoning_effort.as_deref(), Some("none" | "off"));
     let thinking_mode = if disable_thinking {
         ThinkingMode::HardOff
     } else if let Some(budget) = payload
@@ -672,6 +677,7 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
         model_id: model_id.clone(),
         model_path: model_id,
         projector_path: None,
+        reasoning_effort,
         prompt,
         messages,
         conversation_id: None,
@@ -861,6 +867,8 @@ fn llama_completion_payload_to_request(request_id: u64, payload: &Value) -> Infe
         model_id: model_id.clone(),
         model_path: model_id,
         projector_path: None,
+        draft_model_path: None,
+        reasoning_effort: None,
         prompt,
         prompt_suffix_tokens,
         messages: Vec::new(),
@@ -989,6 +997,7 @@ fn completion_payload_to_request(request_id: u64, payload: &Value) -> InferReque
         model_id: model_id.clone(),
         model_path: model_id,
         projector_path: None,
+        reasoning_effort: None,
         prompt,
         messages: Vec::new(),
         conversation_id: None,
@@ -1210,6 +1219,12 @@ fn handle_streaming_chat<H: IpcHandler>(
             f64::from(final_stats.generated_tokens) * 1_000.0 / final_stats.decode_tps;
         obj.insert("predicted_ms".into(), json!(predicted_ms));
         obj.insert("predicted_per_second".into(), json!(final_stats.decode_tps));
+    }
+    if final_stats.draft_proposed > 0
+        && let Some(obj) = timings.as_object_mut()
+    {
+        obj.insert("draft_n".into(), json!(final_stats.draft_proposed));
+        obj.insert("draft_n_accepted".into(), json!(final_stats.draft_accepted));
     }
     let terminal = json!({
         "id": chunk_id,

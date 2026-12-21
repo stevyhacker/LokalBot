@@ -7,12 +7,15 @@ pub enum ThinkingDialect {
     QwenThinkTag,
     GemmaChannelThought,
     InklingContentThinking,
+    MuseGlimmer,
 }
 
 impl ThinkingDialect {
     pub fn from_model_id(model_id: &str) -> Self {
         let lower = model_id.to_ascii_lowercase();
-        if lower.contains("inkling") {
+        if lower.contains("glimmer") {
+            Self::MuseGlimmer
+        } else if lower.contains("inkling") {
             Self::InklingContentThinking
         } else if lower.contains("gemma") {
             Self::GemmaChannelThought
@@ -22,7 +25,9 @@ impl ThinkingDialect {
     }
 
     pub fn from_chat_template(template: &str) -> Self {
-        if template.contains("<|content_thinking|>") {
+        if template.contains("<|start|>assistant to=self<|message|>") {
+            Self::MuseGlimmer
+        } else if template.contains("<|content_thinking|>") {
             Self::InklingContentThinking
         } else if template.contains("<|channel>thought") || template.contains("<|thought>") {
             Self::GemmaChannelThought
@@ -39,6 +44,7 @@ impl ThinkingDialect {
             Self::QwenThinkTag => "<think>",
             Self::GemmaChannelThought => "<|channel>thought\n",
             Self::InklingContentThinking => "<|content_thinking|>",
+            Self::MuseGlimmer => " to=self<|message|>",
         }
     }
 
@@ -48,6 +54,7 @@ impl ThinkingDialect {
             Self::QwenThinkTag => "</think>\n",
             Self::GemmaChannelThought => "<channel|>",
             Self::InklingContentThinking => "<|end_message|>",
+            Self::MuseGlimmer => "<|eom|><|start|>assistant to=user<|message|>",
         }
     }
 
@@ -57,6 +64,14 @@ impl ThinkingDialect {
             Self::QwenThinkTag => "<think>\n\n</think>\n",
             Self::GemmaChannelThought => "<|channel>thought\n<channel|>",
             Self::InklingContentThinking => "",
+            Self::MuseGlimmer => " to=user<|message|>",
+        }
+    }
+
+    pub fn answer_open_marker(self) -> &'static str {
+        match self {
+            Self::MuseGlimmer => " to=user<|message|>",
+            _ => "",
         }
     }
 }
@@ -77,6 +92,7 @@ pub enum ThinkingAction {
     Suppress,
 }
 
+#[derive(Clone, Debug)]
 pub struct ThinkingBudgetFsm {
     dialect: ThinkingDialect,
     mode: ThinkingMode,
@@ -245,6 +261,30 @@ impl ThinkingBudgetFsm {
                 if open.starts_with(&self.pending_open) {
                     return ThinkingAction::Suppress;
                 }
+                let answer_open = self.dialect.answer_open_marker();
+                if !answer_open.is_empty() {
+                    if self.pending_open == answer_open {
+                        self.pending_open.clear();
+                        self.phase = ThinkingPhase::Answer;
+                        return ThinkingAction::Suppress;
+                    }
+                    if let Some(rest) = self
+                        .pending_open
+                        .strip_prefix(answer_open)
+                        .map(str::to_owned)
+                    {
+                        self.pending_open.clear();
+                        self.phase = ThinkingPhase::Answer;
+                        return if rest.is_empty() {
+                            ThinkingAction::Suppress
+                        } else {
+                            ThinkingAction::EmitAnswer(rest)
+                        };
+                    }
+                    if answer_open.starts_with(&self.pending_open) {
+                        return ThinkingAction::Suppress;
+                    }
+                }
                 let flushed = std::mem::take(&mut self.pending_open);
                 self.phase = ThinkingPhase::Answer;
                 ThinkingAction::EmitAnswer(flushed)
@@ -377,5 +417,52 @@ mod tests {
         let fsm = ThinkingBudgetFsm::new(ThinkingDialect::None, ThinkingMode::HardOff);
         assert_eq!(fsm.prompt_prefix(), "");
         assert!(fsm.grammar_active());
+    }
+
+    #[test]
+    fn muse_glimmer_dialect_parses_self_thinking_user_answer_and_direct_answer() {
+        assert_eq!(
+            ThinkingDialect::from_model_id("muse-glimmer-1.5-30b"),
+            ThinkingDialect::MuseGlimmer
+        );
+        assert_eq!(
+            ThinkingDialect::from_chat_template("<|start|>assistant to=self<|message|>"),
+            ThinkingDialect::MuseGlimmer
+        );
+
+        let mut fsm =
+            ThinkingBudgetFsm::new(ThinkingDialect::MuseGlimmer, ThinkingMode::ModelDefault);
+        assert_eq!(fsm.on_token(" to="), ThinkingAction::Suppress);
+        assert_eq!(fsm.on_token("self"), ThinkingAction::Suppress);
+        assert_eq!(fsm.on_token("<|message|>"), ThinkingAction::Suppress);
+        assert_eq!(fsm.phase(), ThinkingPhase::InThinking);
+        assert!(!fsm.grammar_active());
+        assert_eq!(
+            fsm.on_token("plan step"),
+            ThinkingAction::EmitThinking("plan step".into())
+        );
+        assert_eq!(fsm.on_token("<|eom|>"), ThinkingAction::Suppress);
+        assert_eq!(fsm.on_token("<|start|>assistant"), ThinkingAction::Suppress);
+        assert_eq!(
+            fsm.on_token(" to=user<|message|>"),
+            ThinkingAction::Suppress
+        );
+        assert_eq!(fsm.phase(), ThinkingPhase::Answer);
+        assert!(fsm.grammar_active());
+        assert_eq!(
+            fsm.on_token("{\"ok\":true}"),
+            ThinkingAction::EmitAnswer("{\"ok\":true}".into())
+        );
+
+        let mut direct =
+            ThinkingBudgetFsm::new(ThinkingDialect::MuseGlimmer, ThinkingMode::ModelDefault);
+        assert_eq!(direct.on_token(" to="), ThinkingAction::Suppress);
+        assert_eq!(direct.on_token("user<|message|>"), ThinkingAction::Suppress);
+        assert_eq!(direct.phase(), ThinkingPhase::Answer);
+        assert!(direct.grammar_active());
+
+        let hard_off = ThinkingBudgetFsm::new(ThinkingDialect::MuseGlimmer, ThinkingMode::HardOff);
+        assert_eq!(hard_off.prompt_prefix(), " to=user<|message|>");
+        assert!(hard_off.grammar_active());
     }
 }

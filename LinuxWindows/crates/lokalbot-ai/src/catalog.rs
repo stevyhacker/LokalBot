@@ -30,6 +30,7 @@ pub struct ModelEntry {
     pub size_bytes: u64,
     pub sha256: &'static str,
     pub additional_shards: &'static [ModelShard],
+    pub draft_file: Option<&'static str>,
     pub blurb: &'static str,
     pub kind: ModelKind,
     pub think: bool,
@@ -128,6 +129,7 @@ const fn text(
         size_bytes,
         sha256,
         additional_shards: &[],
+        draft_file: None,
         blurb,
         kind: ModelKind::Text,
         think,
@@ -141,7 +143,7 @@ const fn text(
     }
 }
 
-static CATALOG: [ModelEntry; 21] = [
+static CATALOG: [ModelEntry; 22] = [
     ModelEntry {
         license: Some("Apache 2.0"),
         default_thinking_off: true,
@@ -214,6 +216,28 @@ static CATALOG: [ModelEntry; 21] = [
             32_897_838_496,
             "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
             "High-performance local option; ~3B active, ~23 GB in VRAM (lazy PLE on disk). Needs a 24-32 GB GPU or 32 GB+ RAM.",
+            true,
+            false,
+        )
+    },
+    ModelEntry {
+        license: Some("Apache 2.0"),
+        additional_shards: &[ModelShard {
+            file: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+            size_bytes: 1_883_980_192,
+            sha256: "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+        }],
+        draft_file: Some("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf"),
+        ..text(
+            "muse-glimmer-1.5-30b",
+            "Muse Glimmer 1.5 30B",
+            "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+            "916bf4e6737f6e99751310a7d4c569f21da516aa",
+            "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+            "INT4-Q4_K",
+            17_570_253_632,
+            "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+            "30B dense model with DFlash-2 speculative drafter (~19 GB VRAM). Strong real-meeting notes. Needs a 24 GB GPU or 32 GB+ RAM.",
             true,
             false,
         )
@@ -595,6 +619,7 @@ fn custom_entry(stored: StoredEntry) -> Option<ModelEntry> {
         size_bytes,
         sha256: leaked(&sha256),
         additional_shards: &[],
+        draft_file: None,
         blurb: leaked(&stored.blurb),
         kind: ModelKind::Text,
         think: true,
@@ -754,6 +779,18 @@ pub fn download_model(
 
 pub fn model_path(paths: &LibraryPaths, entry: &ModelEntry) -> PathBuf {
     paths.models_dir().join(entry.file)
+}
+
+pub fn draft_model_path(model_path: &Path, model_id: &str) -> Option<PathBuf> {
+    let draft_file = entry(model_id).and_then(|e| e.draft_file).or_else(|| {
+        let name = model_path.file_name()?.to_str()?;
+        CATALOG
+            .iter()
+            .find(|e| e.file == name)
+            .and_then(|e| e.draft_file)
+    })?;
+    let candidate = model_path.parent()?.join(draft_file);
+    candidate.is_file().then_some(candidate)
 }
 
 pub fn is_downloaded(paths: &LibraryPaths, entry: &ModelEntry) -> bool {
@@ -1201,6 +1238,7 @@ mod tests {
                 "qwen3.5-2b-lokalbot-v4",
                 "gemma4-12b",
                 "qwen4-35b-a3b",
+                "muse-glimmer-1.5-30b",
                 "inkling-2-mini",
             ]
         );
@@ -1333,6 +1371,38 @@ mod tests {
         for preset in PRESETS {
             assert!(preset.think != inkling.id && preset.autocomplete != inkling.id);
         }
+    }
+
+    #[test]
+    fn muse_glimmer_is_pinned_with_dflash2_sidecar_and_opt_in_only() {
+        let glimmer = entry("muse-glimmer-1.5-30b").unwrap();
+        assert_eq!(glimmer.display_name, "Muse Glimmer 1.5 30B");
+        assert_eq!(glimmer.size_bytes, 17_570_253_632);
+        assert_eq!(glimmer.primary_size_bytes(), 15_686_273_440);
+        assert_eq!(glimmer.additional_shards.len(), 1);
+        assert_eq!(
+            glimmer.draft_file,
+            Some("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        );
+        assert_eq!(glimmer.license, Some("Apache 2.0"));
+        assert!(glimmer.think && !glimmer.autocomplete && !glimmer.legacy);
+        assert!(think_entries().any(|e| e.id == glimmer.id));
+        assert!(!autocomplete_entries(None).any(|e| e.id == glimmer.id));
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = LibraryPaths::new(dir.path());
+        let specs = download_specs(&paths, glimmer);
+        assert_eq!(specs.len(), 2);
+        let model_file = &specs[0].dest;
+        let draft_file = &specs[1].dest;
+        std::fs::create_dir_all(model_file.parent().unwrap()).unwrap();
+        std::fs::write(model_file, b"GGUF").unwrap();
+        assert_eq!(draft_model_path(model_file, glimmer.id), None);
+        std::fs::write(draft_file, b"DFLASH").unwrap();
+        assert_eq!(
+            draft_model_path(model_file, glimmer.id),
+            Some(draft_file.clone())
+        );
     }
 
     #[test]

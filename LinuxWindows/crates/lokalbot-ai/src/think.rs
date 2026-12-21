@@ -1276,6 +1276,9 @@ impl ReasoningSupport {
                 Self::new(&adjustable, Some(High))
             }
             "inkling-2-mini" => Self::new(&adjustable, Some(High)).taking_effort(),
+            "muse-glimmer-1.5-30b" => {
+                Self::new(&[Low, Medium, High, Xhigh], Some(Xhigh)).taking_effort()
+            }
             "qwen3.5-0.8b"
             | "qwen3.5-2b"
             | "gemma4-e4b"
@@ -1395,10 +1398,15 @@ impl ReasoningSupport {
             let reasons_by_default = self
                 .default_level
                 .is_some_and(|d| level_rank(d) > level_rank(ReasoningLevel::Off));
-            return (reasoning == TaskReasoning::Off
-                && reasons_by_default
-                && self.levels.contains(&ReasoningLevel::Off))
-            .then_some(ReasoningLevel::Off);
+            if reasoning == TaskReasoning::Off && reasons_by_default {
+                if self.levels.contains(&ReasoningLevel::Off) {
+                    return Some(ReasoningLevel::Off);
+                }
+                if self.template_takes_effort {
+                    return self.levels.first().copied();
+                }
+            }
+            return None;
         }
         self.clamp(match reasoning {
             TaskReasoning::Off => ReasoningLevel::Off,
@@ -1418,6 +1426,12 @@ impl ReasoningSupport {
         answer: Option<u32>,
     ) -> u32 {
         if reasoning == TaskReasoning::Off {
+            if self.template_takes_effort
+                && let Some(chosen) = self.request_level(level, TaskReasoning::Off)
+                && level_rank(chosen) > level_rank(ReasoningLevel::Off)
+            {
+                return chosen.budget_tokens().unwrap_or(0);
+            }
             return 0;
         }
         if let Some(chosen) = self.request_level(level, reasoning) {
@@ -1615,7 +1629,9 @@ pub(crate) fn chat_body(
             if let Some(t) = temperature {
                 body["temperature"] = json!(t);
             }
-            if off {
+            let off_budget =
+                off && (!reasoning.takes_effort || level.is_none_or(|l| l == ReasoningLevel::Off));
+            if off_budget {
                 body["thinking_budget_tokens"] = json!(0);
                 body["chat_template_kwargs"] = json!({"enable_thinking": false});
             } else if let Some(level) = level {
@@ -1632,11 +1648,7 @@ pub(crate) fn chat_body(
                 body["chat_template_kwargs"] = json!({"enable_thinking": false});
             }
             if reasoning.takes_effort
-                && let Some(effort) = if off {
-                    Some(ReasoningLevel::Off)
-                } else {
-                    level
-                }
+                && let Some(effort) = level.or(off.then_some(ReasoningLevel::Off))
             {
                 body["chat_template_kwargs"]["reasoning_effort"] = json!(effort_value(effort));
             }
@@ -3029,6 +3041,56 @@ mod tests {
     }
 
     #[test]
+    fn muse_glimmer_floors_off_to_low_with_headroom_and_never_sends_none() {
+        use ReasoningLevel::*;
+        let request = ChatRequest::new("s", "u").max_tokens(1_000);
+        let off_task = ChatRequest::new("s", "u")
+            .max_tokens(896)
+            .reasoning(TaskReasoning::Off);
+
+        let automatic = llama_body("muse-glimmer-1.5-30b", Automatic, &request);
+        assert_eq!(automatic["thinking_budget_tokens"], 1_000);
+        assert_eq!(automatic["max_tokens"], 2_000);
+        assert!(automatic.get("chat_template_kwargs").is_none());
+
+        for (level, task, expected_max) in [
+            (Automatic, &off_task, 896 + 512),
+            (High, &off_task, 896 + 512),
+            (Off, &request, 1_000 + 512),
+        ] {
+            let body = llama_body("muse-glimmer-1.5-30b", level, task);
+            assert_eq!(body["thinking_budget_tokens"], 512, "{level:?}");
+            assert_eq!(body["max_tokens"], expected_max, "{level:?}");
+            assert_eq!(
+                body["chat_template_kwargs"],
+                json!({"reasoning_effort": "low"}),
+                "{level:?}"
+            );
+        }
+
+        for (level, effort, budget) in [
+            (Low, "low", 512),
+            (Medium, "medium", 4_096),
+            (High, "high", 8_192),
+            (Xhigh, "xhigh", 16_384),
+            (Max, "xhigh", 16_384),
+        ] {
+            let body = llama_body("muse-glimmer-1.5-30b", level, &request);
+            assert_eq!(body["thinking_budget_tokens"], budget, "{level:?}");
+            assert_eq!(
+                body["chat_template_kwargs"],
+                json!({"reasoning_effort": effort}),
+                "{level:?}"
+            );
+        }
+
+        let support = ReasoningSupport::built_in(catalog::entry("muse-glimmer-1.5-30b").unwrap());
+        assert_eq!(support.levels, vec![Low, Medium, High, Xhigh]);
+        assert_eq!(support.default_level, Some(Xhigh));
+        assert!(support.template_takes_effort);
+    }
+
+    #[test]
     fn only_inkling_gets_a_reasoning_effort() {
         use ReasoningLevel::*;
         let requests = [
@@ -3037,9 +3099,11 @@ mod tests {
                 .max_tokens(1_000)
                 .reasoning(TaskReasoning::Off),
         ];
-        for entry in catalog::all_entries()
-            .filter(|e| e.kind == catalog::ModelKind::Text && e.think && e.id != "inkling-2-mini")
-        {
+        for entry in catalog::all_entries().filter(|e| {
+            e.kind == catalog::ModelKind::Text
+                && e.think
+                && !matches!(e.id, "inkling-2-mini" | "muse-glimmer-1.5-30b")
+        }) {
             for level in [Automatic, Off, Low, Medium, High, Max] {
                 for request in &requests {
                     let body = llama_body(entry.id, level, request);
@@ -3062,6 +3126,9 @@ mod tests {
             ..Settings::default()
         };
         assert!(reasoning_template_takes_effort(&built_in("inkling-2-mini")));
+        assert!(reasoning_template_takes_effort(&built_in(
+            "muse-glimmer-1.5-30b"
+        )));
         assert!(!reasoning_template_takes_effort(&built_in("qwen4-35b-a3b")));
         assert!(!reasoning_template_takes_effort(&built_in(
             "qwen3.6-35b-a3b"

@@ -79,8 +79,9 @@ struct ReasoningSupport: Equatable, Sendable {
 
     func requestLevel(_ level: ThinkReasoningLevel, reasoning: TaskReasoning) -> ThinkReasoningLevel? {
         guard level != .automatic else {
-            guard reasoning == .off, let defaultLevel, defaultLevel > .off, levels.contains(.off) else { return nil }
-            return .off
+            guard reasoning == .off, let defaultLevel, defaultLevel > .off else { return nil }
+            if levels.contains(.off) { return .off }
+            return templateTakesEffort ? levels.first : nil
         }
         return clamp(reasoning == .off ? .off : level)
     }
@@ -88,7 +89,14 @@ struct ReasoningSupport: Equatable, Sendable {
     var thinksByDefault: Bool { defaultLevel.map { $0 > .off } ?? true }
 
     func reasoningAllowance(_ level: ThinkReasoningLevel, reasoning: TaskReasoning, answerTokens: Int?) -> Int {
-        guard reasoning == .modelDefault else { return 0 }
+        if reasoning == .off {
+            if templateTakesEffort,
+               let chosen = requestLevel(level, reasoning: .off),
+               chosen > .off {
+                return max(0, chosen.budgetTokens ?? 0)
+            }
+            return 0
+        }
         if let chosen = requestLevel(level, reasoning: reasoning) { return max(0, chosen.budgetTokens ?? 0) }
         guard thinksByDefault else { return 0 }
         let cap = MainLLMRuntimePolicy.highReasoningBudgetTokens
@@ -206,6 +214,8 @@ extension ReasoningSupport {
             return .init(levels: adjustable, defaultLevel: .high)
         case "inkling-2-mini":
             return .init(levels: adjustable, defaultLevel: .high, templateTakesEffort: true)
+        case "muse-glimmer-1.5-30b":
+            return .init(levels: [.low, .medium, .high, .xhigh], defaultLevel: .xhigh, templateTakesEffort: true)
         case "qwen3.5-0.8b", "qwen3.5-2b", "gemma4-e4b", "gemma4-e4b-q5-xl", "gemma4-12b",
              "lfm2.5-1.2b-instruct", "granite-4.1-3b":
             return .init(levels: adjustable, defaultLevel: .off)

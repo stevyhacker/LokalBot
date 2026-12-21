@@ -202,6 +202,32 @@ final class UnifiedInferClientTests: XCTestCase {
             supportDirectory: dir))
         XCTAssertTrue(qwen4Plan.arguments.contains("qwen4-35b-a3b"))
         XCTAssertFalse(qwen4Plan.arguments.contains("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"))
+
+        let draftURL = dir.appendingPathComponent("dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        let dflashPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: customModel,
+            modelID: "muse-glimmer-1.5-30b",
+            projectorURL: nil,
+            draftModelURL: draftURL,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 48 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        let draftFlagIdx = try XCTUnwrap(dflashPlan.arguments.firstIndex(of: "--draft-model"))
+        XCTAssertEqual(dflashPlan.arguments[draftFlagIdx + 1], draftURL.path)
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(forModelURL: customModel, draftModelURL: draftURL),
+            [
+                "--model-draft", draftURL.path,
+                "--spec-type", "draft-dflash2",
+                "--spec-draft-n-max", "15",
+                "-ngld", "999",
+            ])
     }
 
     func testIsUnifiedEnabledSkipsSettingEvaluationWhenEnvironmentDecides() {

@@ -50,12 +50,13 @@ struct ModelCatalog {
         let disablesThinking: Bool
         let visionProjector: VisionProjector?
         let additionalFiles: [FileShard]
+        let draftFileName: String?
         let isLegacy: Bool
         let residentSizeGB: Double?
 
         enum CodingKeys: String, CodingKey {
             case id, displayName, fileName, url, sha256, sizeBytes, sizeGB, blurb,
-                 disablesThinking, visionProjector, additionalFiles, isLegacy, residentSizeGB
+                 disablesThinking, visionProjector, additionalFiles, draftFileName, isLegacy, residentSizeGB
         }
 
         init(id: String, displayName: String, fileName: String, url: String,
@@ -64,6 +65,7 @@ struct ModelCatalog {
              disablesThinking: Bool,
              visionProjector: VisionProjector? = nil,
              additionalFiles: [FileShard] = [],
+             draftFileName: String? = nil,
              isLegacy: Bool = false,
              residentSizeGB: Double? = nil) {
             self.id = id
@@ -77,6 +79,7 @@ struct ModelCatalog {
             self.disablesThinking = disablesThinking
             self.visionProjector = visionProjector
             self.additionalFiles = additionalFiles
+            self.draftFileName = draftFileName
             self.isLegacy = isLegacy
             self.residentSizeGB = residentSizeGB
         }
@@ -94,6 +97,7 @@ struct ModelCatalog {
             disablesThinking = try c.decode(Bool.self, forKey: .disablesThinking)
             visionProjector = try c.decodeIfPresent(VisionProjector.self, forKey: .visionProjector)
             additionalFiles = try c.decodeIfPresent([FileShard].self, forKey: .additionalFiles) ?? []
+            draftFileName = try c.decodeIfPresent(String.self, forKey: .draftFileName)
             isLegacy = try c.decodeIfPresent(Bool.self, forKey: .isLegacy) ?? false
             residentSizeGB = try c.decodeIfPresent(Double.self, forKey: .residentSizeGB)
         }
@@ -111,6 +115,7 @@ struct ModelCatalog {
             try c.encode(disablesThinking, forKey: .disablesThinking)
             try c.encodeIfPresent(visionProjector, forKey: .visionProjector)
             if !additionalFiles.isEmpty { try c.encode(additionalFiles, forKey: .additionalFiles) }
+            try c.encodeIfPresent(draftFileName, forKey: .draftFileName)
             if isLegacy { try c.encode(isLegacy, forKey: .isLegacy) }
             try c.encodeIfPresent(residentSizeGB, forKey: .residentSizeGB)
         }
@@ -256,6 +261,29 @@ struct ModelCatalog {
                       sizeBytes: 4_897_230_240),
               ],
               residentSizeGB: 18.0),
+        Entry(id: "muse-glimmer-1.5-30b", displayName: "Muse Glimmer 1.5 30B",
+              fileName: "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+              url: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+              sha256: "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+              sizeBytes: 17_570_253_632,
+              sizeGB: 17.57, blurb: "30B dense model with DFlash-2 speculative drafter (~19 GB in memory). Strong real-meeting notes. 32 GB+ Macs.",
+              disablesThinking: false,
+              visionProjector: VisionProjector(
+                  id: "muse-glimmer-1.5-30b-mmproj",
+                  fileName: "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+                  url: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+                  sha256: "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+                  sizeBytes: 1_664_293_760,
+                  sizeGB: 1.66),
+              additionalFiles: [
+                  FileShard(
+                      fileName: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                      url: "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+                      sha256: "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+                      sizeBytes: 1_883_980_192),
+              ],
+              draftFileName: "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+              residentSizeGB: 19.0),
         Entry(id: "inkling-2-mini", displayName: "Inkling 2 Mini",
               fileName: "Inkling-2-Mini-IQ4_NL.gguf",
               url: "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/e8a2cecf0e78914f07cc27b9be711a9b2c7561d9/Inkling-2-Mini-IQ4_NL.gguf",

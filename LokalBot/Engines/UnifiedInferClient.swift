@@ -84,6 +84,7 @@ enum UnifiedInferMode {
         modelURL: URL,
         modelID: String? = nil,
         projectorURL: URL?,
+        draftModelURL: URL? = nil,
         port: Int,
         contextTokens: Int,
         authenticationTokenFileURL: URL,
@@ -112,7 +113,7 @@ enum UnifiedInferMode {
             ?? MainLLMRuntimePolicy.catalogModelID(forModelURL: modelURL)
             ?? modelURL.lastPathComponent
         let ramMiB = max(1, physicalMemoryBytes / 1_048_576)
-        let arguments = [
+        var arguments = [
             "--socket", socketURL.path,
             "--marker", markerURL.path,
             "--http-port", String(port),
@@ -125,6 +126,9 @@ enum UnifiedInferMode {
             "--ram-mib", String(ramMiB),
             "--token-file", authenticationTokenFileURL.path,
         ]
+        if role == .main, let draftModelURL {
+            arguments.append(contentsOf: ["--draft-model", draftModelURL.path])
+        }
         var dyldPath = libDir.path
         if let existing = environment["DYLD_LIBRARY_PATH"], !existing.isEmpty {
             dyldPath += ":" + existing

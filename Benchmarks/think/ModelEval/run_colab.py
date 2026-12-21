@@ -333,6 +333,72 @@ def wait_health(endpoint: str, headers: dict, timeout: int = 45) -> bool:
     return False
 
 
+def gguf_file_identity(entry: dict) -> tuple[str, str, str]:
+    return (
+        entry["filename"],
+        entry.get("url", ""),
+        entry.get("sha256", "").lower(),
+    )
+
+
+def files_to_remove_after_model(current_files: list[dict], remaining_models: list[dict]) -> list[str]:
+    future_identities = {
+        gguf_file_identity(f)
+        for later in remaining_models
+        for f in (
+            later.get("gguf_files")
+            or [{
+                "filename": later["gguf_filename"],
+                "url": later.get("gguf_url", ""),
+                "sha256": later.get("gguf_sha256", ""),
+            }]
+        )
+    }
+    return [f["filename"] for f in current_files if gguf_file_identity(f) not in future_identities]
+
+
+def remote_ensure_ggufs_snippet(gguf_files: list[dict], log_expr: str = "sys.stdout") -> str:
+    return f"""
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as _rf:
+        for _chunk in iter(lambda: _rf.read(8 * 1024 * 1024), b""):
+            h.update(_chunk)
+    return h.hexdigest().lower()
+
+for _f in {gguf_files!r}:
+    mp = Path("/content/models") / _f["filename"]
+    expected_sha = (_f.get("sha256") or "").strip().lower()
+    if mp.exists() and expected_sha:
+        actual_sha = _sha256_file(mp)
+        if actual_sha != expected_sha:
+            {log_expr}.write(f">>> Digest mismatch on cached {{mp.name}} ({{actual_sha[:12]}} != {{expected_sha[:12]}}), re-downloading...\\n")
+            {log_expr}.flush()
+            mp.unlink(missing_ok=True)
+    if not mp.exists():
+        part = Path(str(mp) + ".part")
+        {log_expr}.write(f">>> Downloading {{_f['filename']}} ...\\n")
+        {log_expr}.flush()
+        last_rc = 1
+        for _att in range(1, 7):
+            p = subprocess.run(f"curl -fL --http1.1 --retry 5 --retry-all-errors --retry-delay 3 -C - -o '{{part}}' '{{_f['url']}}'", shell=True, stdout={log_expr}, stderr=subprocess.STDOUT)
+            last_rc = p.returncode
+            if last_rc == 0:
+                part.rename(mp)
+                break
+            {log_expr}.write(f"    [download retry {{_att}}/6] rc={{last_rc}}\\n")
+            {log_expr}.flush()
+            time.sleep(5 * _att)
+        if not mp.exists():
+            raise RuntimeError(f"download failed for {{_f['filename']}} ({{last_rc}})")
+    if expected_sha:
+        actual_sha = _sha256_file(mp)
+        if actual_sha != expected_sha:
+            mp.unlink(missing_ok=True)
+            raise RuntimeError(f"SHA-256 mismatch for {{mp.name}}: got {{actual_sha}}, expected {{expected_sha}}")
+"""
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--spec", type=Path, required=True)
@@ -340,6 +406,7 @@ def main():
     ap.add_argument("--private-out", type=Path, required=True)
     ap.add_argument("--session", default="lokalbot-modeleval")
     ap.add_argument("--reuse-session", action="store_true")
+    ap.add_argument("--keep-session", action="store_true")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--gpu", default="T4")
     ap.add_argument("--gpu-list", nargs="+", default=None)
@@ -379,6 +446,7 @@ def main():
 
     t0 = time.monotonic()
     started_session = False
+    run_failed = False
     tunnel_proc = None
     exec_bridge = None
     gpu_vram_mib = 0
@@ -442,8 +510,8 @@ os.makedirs("/content/models", exist_ok=True)
 with tarfile.open("/content/bundle.tar.gz", "r:gz") as tf:
     tf.extractall("/content/bench")
 if not (Path("/content/llama_env.sh").exists() and list(Path("/content/llama").rglob("llama-server"))):
-    subprocess.run("curl -fL --retry 5 --retry-delay 2 -o /content/llama.tar.gz '{llama_bin_url}'", shell=True, check=True)
-    subprocess.run("curl -fL --retry 5 --retry-delay 2 -o /content/cudart.tar.gz '{llama_cudart_url}'", shell=True, check=True)
+    subprocess.run("curl -fL --http1.1 --retry 8 --retry-all-errors --retry-delay 3 -o /content/llama.tar.gz '{llama_bin_url}'", shell=True, check=True)
+    subprocess.run("curl -fL --http1.1 --retry 8 --retry-all-errors --retry-delay 3 -o /content/cudart.tar.gz '{llama_cudart_url}'", shell=True, check=True)
     subprocess.run("tar -xzf /content/llama.tar.gz -C /content/llama && tar -xzf /content/cudart.tar.gz -C /content/llama && rm -f /content/llama.tar.gz /content/cudart.tar.gz", shell=True, check=True)
     llama_dir = next(Path("/content/llama").rglob("llama-server")).parent
     so_dirs = sorted({{str(p.parent) for p in Path("/content/llama").rglob("*.so*")}})
@@ -494,19 +562,21 @@ print("INIT_OK", Path("/content/llama_env.sh").read_text(encoding="utf-8").split
             skip_public = args.resume and (pub_dir / "PUBLIC_DONE").exists()
             if skip_public:
                 print(f">>> Resuming {label}: public suites already complete in {pub_dir}", flush=True)
-                ensure_model_py = f"""
-import subprocess
-from pathlib import Path
-for _f in {gguf_files!r}:
-    mp = Path("/content/models") / _f["filename"]
-    if not mp.exists():
-        subprocess.run("curl -fL --retry 5 --retry-delay 3 -C - -o '" + str(mp) + "' '" + _f["url"] + "'", shell=True, check=True)
-    print("MODEL_READY", mp.name, mp.stat().st_size, flush=True)
-"""
+                ensure_model_py = (
+                    "import hashlib, subprocess, sys, time\nfrom pathlib import Path\n"
+                    + remote_ensure_ggufs_snippet(gguf_files, log_expr="sys.stdout")
+                    + f"\nfor _f in {gguf_files!r}:\n"
+                    + "    mp = Path('/content/models') / _f['filename']\n"
+                    + "    print('MODEL_READY', mp.name, mp.stat().st_size, flush=True)\n"
+                )
                 run_retry(colab_exec_cmd(args.session), input_text=ensure_model_py, timeout=900)
             else:
+                ensure_block = "\n".join(
+                    ("    " + ln if ln else "")
+                    for ln in remote_ensure_ggufs_snippet(gguf_files, log_expr="log").splitlines()
+                )
                 stage_py = f"""
-import json, os, subprocess, sys, tarfile
+import hashlib, json, os, subprocess, sys, tarfile, time
 from pathlib import Path
 
 log = open("/content/run_{label}.log", "w", encoding="utf-8")
@@ -519,14 +589,7 @@ try:
             llama_dir = ln.split("=", 1)[1].strip('"')
         elif ln.startswith("export LD_LIBRARY_PATH="):
             env["LD_LIBRARY_PATH"] = ln.split("=", 1)[1].strip('"')
-    for _f in {gguf_files!r}:
-        mp = Path("/content/models") / _f["filename"]
-        if not mp.exists():
-            log.write(f">>> Downloading {{_f['filename']}} ...\\n")
-            log.flush()
-            p = subprocess.run(f"curl -fL --retry 5 --retry-delay 3 -C - -o '{{mp}}' '{{_f['url']}}'", shell=True, stdout=log, stderr=subprocess.STDOUT)
-            if p.returncode != 0:
-                raise RuntimeError(f"download failed for {{_f['filename']}} ({{p.returncode}})")
+{ensure_block}
     model_path = Path("/content/models/{gguf_file}")
     out_dir = Path("/content/out_{label}")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -782,7 +845,7 @@ print("SERVER_OK", flush=True)
                     exec_bridge.stop()
                     exec_bridge = None
                 time.sleep(2)
-                shard_names = [f["filename"] for f in gguf_files]
+                shard_names = files_to_remove_after_model(gguf_files, models[idx:])
                 cleanup_py = (
                     "import subprocess\nfrom pathlib import Path\n"
                     f"subprocess.run(['pkill', '-f', 'llama-server.*--port {args.port}'], check=False)\n"
@@ -791,6 +854,9 @@ print("SERVER_OK", flush=True)
                     "print('CLEANED')\n"
                 )
                 run_retry(colab_exec_cmd(args.session), input_text=cleanup_py, timeout=60)
+    except Exception:
+        run_failed = True
+        raise
     finally:
         if tunnel_proc is not None:
             tunnel_proc.terminate()
@@ -800,11 +866,11 @@ print("SERVER_OK", flush=True)
                 tunnel_proc.kill()
         if exec_bridge is not None:
             exec_bridge.stop()
-        if started_session:
+        if started_session and (run_failed or not args.keep_session):
             print(f">>> Stopping Colab session '{args.session}' ...", flush=True)
             subprocess.run([COLAB_BIN, "stop", "-s", args.session], check=False)
             time.sleep(3)
-        print(">>> Verifying Colab usage (expect Active assignments: 0) ...", flush=True)
+        print(">>> Verifying Colab usage ...", flush=True)
         subprocess.run([COLAB_BIN, "usage"], check=False)
 
     print(f"=== MODELEVAL COLAB RUN DONE in {(time.monotonic()-t0)/60:.1f} min ===", flush=True)

@@ -673,7 +673,7 @@ fn the_level_file_says_whether_the_model_thinks_by_default() {
 
 #[test]
 fn the_level_file_says_whether_the_template_takes_an_effort() {
-    let effort_template = |model: &str| {
+    let effort_template = |model: &str, expected_level: &str| {
         let mut h = Harness::new();
         {
             let mut settings = h.env.settings.write();
@@ -683,14 +683,15 @@ fn the_level_file_says_whether_the_template_takes_an_effort() {
         h.start();
         let text = std::fs::read_to_string(h.session.reasoning_level_file()).unwrap();
         let file: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(file["level"], "off", "{model}");
+        assert_eq!(file["level"], expected_level, "{model}");
         assert_eq!(file["defaultOff"], false, "{model}");
         h.session.shutdown();
         file["effortTemplate"].as_bool().unwrap()
     };
-    assert!(effort_template("inkling-2-mini"));
-    assert!(!effort_template("qwen4-35b-a3b"));
-    assert!(!effort_template("qwen3.6-35b-a3b"));
+    assert!(effort_template("inkling-2-mini", "off"));
+    assert!(effort_template("muse-glimmer-1.5-30b", "low"));
+    assert!(!effort_template("qwen4-35b-a3b", "off"));
+    assert!(!effort_template("qwen3.6-35b-a3b", "off"));
 }
 
 #[test]

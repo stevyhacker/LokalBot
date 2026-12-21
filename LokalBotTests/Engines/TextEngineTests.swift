@@ -210,6 +210,51 @@ final class TextEngineTests: XCTestCase {
         XCTAssertEqual(kwargs(qwen)?["enable_thinking"] as? Bool, false)
     }
 
+    func testMuseGlimmerFloorsOffToLowWithHeadroomAndNeverSendsNone() throws {
+        func body(_ level: ThinkReasoningLevel, _ options: TextGenerationOptions) throws -> [String: Any] {
+            let engine = OpenAICompatibleEngine(
+                baseURL: URL(string: "http://127.0.0.1:17872/v1")!,
+                model: "muse-glimmer-1.5-30b",
+                chatDialect: .llamaServer,
+                reasoningLevel: level,
+                reasoningSupport: .known(provider: .builtIn, model: "muse-glimmer-1.5-30b"))
+            let request = try engine.makeChatRequest(system: "s", prompt: "p", context: [], schema: nil,
+                                                     options: options)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        }
+        func kwargs(_ body: [String: Any]) -> [String: Any]? { body["chat_template_kwargs"] as? [String: Any] }
+
+        let notes = try body(.automatic, .init(maxTokens: 4_096))
+        XCTAssertNil(kwargs(notes))
+        XCTAssertEqual(notes["thinking_budget_tokens"] as? Int, 4_096)
+        XCTAssertEqual(notes["max_tokens"] as? Int, 8_192)
+
+        for level in [ThinkReasoningLevel.automatic, .high, .off] {
+            let quick = try body(level, .init(maxTokens: 1_000, reasoning: .off))
+            XCTAssertEqual(kwargs(quick)?["reasoning_effort"] as? String, "low")
+            XCTAssertNil(kwargs(quick)?["enable_thinking"])
+            XCTAssertEqual(quick["thinking_budget_tokens"] as? Int, 512)
+            XCTAssertEqual(quick["max_tokens"] as? Int, 1_512)
+        }
+
+        let high = try body(.high, .init(maxTokens: 1_000))
+        XCTAssertEqual(kwargs(high)?["reasoning_effort"] as? String, "high")
+        XCTAssertNil(kwargs(high)?["enable_thinking"])
+        XCTAssertEqual(high["thinking_budget_tokens"] as? Int, 8_192)
+        XCTAssertEqual(high["max_tokens"] as? Int, 9_192)
+
+        let xhigh = try body(.xhigh, .init(maxTokens: 1_000))
+        XCTAssertEqual(kwargs(xhigh)?["reasoning_effort"] as? String, "xhigh")
+        XCTAssertEqual(xhigh["thinking_budget_tokens"] as? Int, 16_384)
+        XCTAssertEqual(xhigh["max_tokens"] as? Int, 17_384)
+
+        let clamped = try body(.off, .init(maxTokens: 1_000))
+        XCTAssertEqual(kwargs(clamped)?["reasoning_effort"] as? String, "low")
+        XCTAssertNil(kwargs(clamped)?["enable_thinking"])
+        XCTAssertEqual(clamped["thinking_budget_tokens"] as? Int, 512)
+        XCTAssertEqual(clamped["max_tokens"] as? Int, 1_512)
+    }
+
     func testOllamaRequestsSetTheirPlannedContextAndDisableThinkingForAnOffTask() {
         let plain = OllamaEngine.chatBody(model: "m", system: "s", user: "u", schema: nil, options: nil)
         let plainOptions = plain["options"] as? [String: Any]
@@ -484,6 +529,10 @@ final class TextEngineTests: XCTestCase {
             ReasoningSupport.known(provider: .builtIn, model: model).defaultLevel
         }
         XCTAssertTrue(ReasoningSupport.known(provider: .builtIn, model: "inkling-2-mini").templateTakesEffort)
+        let glimmer = ReasoningSupport.known(provider: .builtIn, model: "muse-glimmer-1.5-30b")
+        XCTAssertEqual(glimmer.levels, [.low, .medium, .high, .xhigh])
+        XCTAssertEqual(glimmer.defaultLevel, .xhigh)
+        XCTAssertTrue(glimmer.templateTakesEffort)
         XCTAssertFalse(ReasoningSupport.known(provider: .builtIn, model: "qwen3.5-4b").templateTakesEffort)
         XCTAssertFalse(ReasoningSupport.known(provider: .builtIn, model: "qwen4-35b-a3b").templateTakesEffort)
         for model in ["qwen3.5-4b", "qwen4-35b-a3b", "qwen3.6-35b-a3b", "qwen3.6-27b", "lfm2.5-2.6b", "inkling-2-mini"] {
