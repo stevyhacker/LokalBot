@@ -11,6 +11,43 @@ import urllib.error
 import urllib.request
 
 
+def apply_request_overrides(sent_json: dict, overrides: dict) -> dict:
+    if not overrides:
+        return sent_json
+    kwargs = sent_json.get("chat_template_kwargs")
+    is_raw_off_req = (
+        sent_json.get("thinking_budget_tokens") == 0
+        or (isinstance(kwargs, dict) and kwargs.get("enable_thinking") is False)
+    )
+    override_kwargs = overrides.get("chat_template_kwargs")
+    override_effort = override_kwargs.get("reasoning_effort") if isinstance(override_kwargs, dict) else None
+    is_floored_off_req = (
+        not is_raw_off_req
+        and sent_json.get("thinking_budget_tokens") == 512
+        and isinstance(kwargs, dict)
+        and kwargs.get("reasoning_effort") == "low"
+        and override_effort not in (None, "low")
+    )
+    off_overrides = overrides.get("_off_overrides")
+    off_max_add = overrides.get("_off_max_tokens_add")
+    for k, v in overrides.items():
+        if k.startswith("_"):
+            continue
+        sent_json[k] = v
+    if is_raw_off_req or is_floored_off_req:
+        if isinstance(off_overrides, dict):
+            for k, v in off_overrides.items():
+                sent_json[k] = v
+        if (
+            is_raw_off_req
+            and isinstance(off_max_add, int)
+            and off_max_add > 0
+            and isinstance(sent_json.get("max_tokens"), int)
+        ):
+            sent_json["max_tokens"] += off_max_add
+    return sent_json
+
+
 class LoggingProxyServer:
     def __init__(self, upstream: str, log_path: Path, overrides: dict | None = None, listen_port: int = 0):
         self.upstream = upstream.rstrip("/")
@@ -33,25 +70,7 @@ class LoggingProxyServer:
                     try:
                         sent_json = json.loads(raw_body)
                         if outer.overrides:
-                            is_off_req = (
-                                sent_json.get("thinking_budget_tokens") == 0
-                                or (
-                                    isinstance(sent_json.get("chat_template_kwargs"), dict)
-                                    and sent_json["chat_template_kwargs"].get("enable_thinking") is False
-                                )
-                            )
-                            off_overrides = outer.overrides.get("_off_overrides")
-                            off_max_add = outer.overrides.get("_off_max_tokens_add")
-                            for k, v in outer.overrides.items():
-                                if k.startswith("_"):
-                                    continue
-                                sent_json[k] = v
-                            if is_off_req:
-                                if isinstance(off_overrides, dict):
-                                    for k, v in off_overrides.items():
-                                        sent_json[k] = v
-                                if isinstance(off_max_add, int) and off_max_add > 0 and isinstance(sent_json.get("max_tokens"), int):
-                                    sent_json["max_tokens"] += off_max_add
+                            apply_request_overrides(sent_json, outer.overrides)
                             send_body = json.dumps(sent_json, ensure_ascii=False).encode("utf-8")
                     except Exception:
                         sent_json = None

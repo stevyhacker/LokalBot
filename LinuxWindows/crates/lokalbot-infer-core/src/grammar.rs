@@ -326,10 +326,9 @@ impl GrammarMatcher {
                 vocab_size,
                 primary_eos,
                 eog_tokens,
-                finished,
+                ..
             } => {
-                let was_finished = *finished;
-                let mut consumed = 0usize;
+                let mut spec_matcher = matcher.deep_clone();
                 for &tok in proposals {
                     if tok < 0 || eog_tokens.contains(&tok) {
                         break;
@@ -337,21 +336,21 @@ impl GrammarMatcher {
                     if !masks.last().is_some_and(|m| m.allows(tok)) {
                         break;
                     }
-                    if matcher.consume_token(tok as u32).is_err() {
+                    if spec_matcher.consume_token(tok as u32).is_err() {
                         break;
                     }
-                    consumed += 1;
-                    match build_llg_bitmask(matcher, *vocab_size, *primary_eos, eog_tokens) {
+                    match build_llg_bitmask(
+                        &mut spec_matcher,
+                        *vocab_size,
+                        *primary_eos,
+                        eog_tokens,
+                    ) {
                         Ok(next_mask) => {
                             accepted.push(tok);
                             masks.push(next_mask);
                         }
                         Err(_) => break,
                     }
-                }
-                if consumed > 0 {
-                    matcher.rollback(consumed)?;
-                    *finished = was_finished;
                 }
             }
             Self::TokenHealPrefix {
@@ -1102,5 +1101,30 @@ mod tests {
         assert!(mask_allows(&masks[2], 3));
         assert!(mask_allows(&masks[3], 4));
         assert_eq!(matcher.build_bitmask().unwrap(), base_mask);
+    }
+
+    #[test]
+    fn speculative_bitmasks_handle_lark_max_tokens_without_rollback_failure() {
+        let factory = byte_factory();
+        let spec = GrammarSpec {
+            kind: GrammarKind::Lark,
+            payload: Some("start: num\nnum[max_tokens=5]: /[0-9]+/".into()),
+        };
+        let mut matcher = GrammarMatcher::from_spec(&factory, &spec).unwrap().unwrap();
+        let base_mask = matcher.build_bitmask().unwrap();
+
+        let digits: Vec<i32> = b"12345".iter().map(|&b| i32::from(b)).collect();
+        let (accepted, masks) = matcher.speculative_bitmasks(&digits).unwrap();
+        assert_eq!(accepted, digits);
+        assert_eq!(masks.len(), digits.len() + 1);
+        assert!(!matcher.is_finished());
+        assert_eq!(matcher.build_bitmask().unwrap(), base_mask);
+
+        for &tok in &digits {
+            let m = matcher.build_bitmask().unwrap();
+            assert!(mask_allows(&m, tok));
+            matcher.consume_token(tok, &[tok as u8]).unwrap();
+        }
+        assert!(mask_allows(&matcher.build_bitmask().unwrap(), 255));
     }
 }

@@ -271,8 +271,14 @@ fn preload_model_locked<B: ModelBackend>(
         state.arena.touch(&spec.model_id);
         return Ok(model.handle);
     }
-    let base_bytes = std::fs::metadata(&spec.model_path)
+    let main_bytes = std::fs::metadata(&spec.model_path)
         .map_or(512 * 1_048_576, |m| m.len().max(64 * 1_048_576));
+    let draft_bytes = spec
+        .draft_model_path
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map_or(0, |m| m.len());
+    let base_bytes = main_bytes.saturating_add(draft_bytes);
     let elastic_cache_bytes = spec.moe_cache_bytes.unwrap_or(0);
     let incoming_total = base_bytes.saturating_add(elastic_cache_bytes);
     let actions = state.arena.plan_fit(&spec.model_id, incoming_total);
@@ -1265,6 +1271,15 @@ fn run_decode_batch_step<B: ModelBackend>(
     let mut steps: Vec<DecodeSlotStep> = Vec::with_capacity(batch_indices.len());
     let mut masks: Vec<Option<TokenBitmaskRef>> = Vec::with_capacity(batch_indices.len());
     let mut single_slot_row_masks: Option<Vec<TokenBitmaskRef>> = None;
+    let abort_installed = if batch_indices.len() == 1 {
+        let _ = state.backend.set_abort_flag(
+            target_handle,
+            Some(Arc::clone(&active[batch_indices[0]].abort_flag)),
+        );
+        true
+    } else {
+        false
+    };
 
     for &idx in batch_indices {
         let slot = &mut active[idx];
@@ -1463,15 +1478,12 @@ fn run_decode_batch_step<B: ModelBackend>(
     }
 
     if valid_indices.is_empty() {
+        if abort_installed {
+            let _ = state.backend.set_abort_flag(target_handle, None);
+        }
         return completed;
     }
 
-    if valid_indices.len() == 1 {
-        let _ = state.backend.set_abort_flag(
-            target_handle,
-            Some(Arc::clone(&active[valid_indices[0]].abort_flag)),
-        );
-    }
     let outcomes = if let Some(row_masks) = single_slot_row_masks.as_deref()
         && steps.len() == 1
     {
@@ -1484,7 +1496,7 @@ fn run_decode_batch_step<B: ModelBackend>(
             .backend
             .verify_and_sample(target_handle, &steps, &masks)
     };
-    if valid_indices.len() == 1 {
+    if abort_installed {
         let _ = state.backend.set_abort_flag(target_handle, None);
     }
 

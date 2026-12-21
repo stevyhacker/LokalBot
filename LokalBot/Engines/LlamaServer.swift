@@ -538,8 +538,13 @@ actor LlamaServer {
             projectorBytes = ModelResidency.weightBytes(
                 at: URL(fileURLWithPath: launchExtraArgs[projectorFlag + 1]))
         }
+        let catalogCoversDraft = ModelCatalog.entries
+            .first(where: { $0.fileName == url.lastPathComponent })?
+            .residentSizeGB
+            .map { $0.isFinite && $0 > 0 } ?? false
         var draftBytes: Int64 = 0
-        if let draftFlag = launchExtraArgs.firstIndex(of: "--model-draft"),
+        if !catalogCoversDraft,
+           let draftFlag = launchExtraArgs.firstIndex(of: "--model-draft"),
            launchExtraArgs.indices.contains(draftFlag + 1) {
             draftBytes = ModelResidency.weightBytes(
                 at: URL(fileURLWithPath: launchExtraArgs[draftFlag + 1]))

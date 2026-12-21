@@ -1719,4 +1719,55 @@ mod tests {
             assert_eq!(b.executor().decode_steps_executed, 2);
         });
     }
+
+    #[test]
+    fn preload_arena_accounting_includes_draft_model_bytes() {
+        use lokalbot_infer_core::ModelLoadSpec;
+        use lokalbot_infer_proto::{KvQuant, Role, SpecMode};
+
+        let dir = tempfile::tempdir().unwrap();
+        let main_path = dir.path().join("main.gguf");
+        let draft_path = dir.path().join("draft.gguf");
+        let second_path = dir.path().join("second.gguf");
+        let main_file = std::fs::File::create(&main_path).unwrap();
+        main_file.set_len(128 * 1_048_576).unwrap();
+        let draft_file = std::fs::File::create(&draft_path).unwrap();
+        draft_file.set_len(96 * 1_048_576).unwrap();
+        let second_file = std::fs::File::create(&second_path).unwrap();
+        second_file.set_len(128 * 1_048_576).unwrap();
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 300 * 1_048_576).unwrap();
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "glimmer".into(),
+                model_path: main_path,
+                projector_path: None,
+                draft_model_path: Some(draft_path),
+                role: Role::Think,
+                context_tokens: 4_096,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::DFlash2,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "second".into(),
+                model_path: second_path,
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Autocomplete,
+                context_tokens: 4_096,
+                kv_quant: KvQuant::Fp16,
+                spec_mode: SpecMode::Disabled,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        assert_eq!(engine.loaded_models(), vec!["second".to_string()]);
+    }
 }
