@@ -41,16 +41,39 @@ IAM_CREDENTIALS_BASE = "https://iamcredentials.googleapis.com/v1/projects/-/serv
 
 PLAY_NOTES_LIMIT = 500
 VALID_STATUSES = ("completed", "draft", "halted", "inProgress")
+APPLE_MOBILE_TAG = re.compile(r"\s*\(([^()]*\b(?:iOS|iPhone|iPad|iPadOS)\b[^()]*)\)", re.IGNORECASE)
+APPLE_MOBILE_TERM = re.compile(r"\b(?:iOS|iPhone|iPad|iPadOS|App Store)\b", re.IGNORECASE)
 
 
 def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
 
 
+def _strip_apple_mobile_references(line: str) -> str | None:
+    dropped = False
+
+    def rewrite_tag(match: re.Match[str]) -> str:
+        nonlocal dropped
+        parts = [p.strip() for p in re.split(r",|\band\b", match.group(1), flags=re.IGNORECASE) if p.strip()]
+        kept = [p for p in parts if not APPLE_MOBILE_TERM.search(p)]
+        if not kept:
+            dropped = True
+            return ""
+        if len(kept) == 1:
+            return f" ({kept[0]})"
+        return f" ({', '.join(kept[:-1])} and {kept[-1]})"
+
+    cleaned = APPLE_MOBILE_TAG.sub(rewrite_tag, line)
+    if dropped or APPLE_MOBILE_TERM.search(cleaned):
+        return None
+    return cleaned
+
+
 def format_release_notes(markdown: str, version: str, *, limit: int = PLAY_NOTES_LIMIT) -> str:
     """Turn GitHub Release markdown into plain text fitting Google Play's 500-char cap."""
     text = re.sub(r"<!--.*?-->", "", markdown, flags=re.DOTALL)
     lines: list[str] = []
+    pending_heading: str | None = None
     for raw in text.splitlines():
         line = raw.strip()
         if not line:
@@ -60,14 +83,20 @@ def format_release_notes(markdown: str, version: str, *, limit: int = PLAY_NOTES
         if line.startswith("#"):
             heading = re.sub(r"^#+\s*", "", line).strip()
             if heading:
-                lines.append(heading)
+                pending_heading = heading
             continue
         line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
         line = re.sub(r"\*\*([^*]+)\*\*", r"\1", line)
         line = line.replace("`", "")
         if line.startswith("- "):
             line = "• " + line[2:].strip()
-        lines.append(line)
+        cleaned = _strip_apple_mobile_references(line)
+        if cleaned is None:
+            continue
+        if pending_heading is not None:
+            lines.append(pending_heading)
+            pending_heading = None
+        lines.append(cleaned)
 
     combined = "\n".join(lines).strip()
     if not combined:
