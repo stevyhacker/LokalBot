@@ -177,6 +177,12 @@ The CoreML export replaced the MLX 4-bit aligner after attributing as well on id
 
 Where: `LokalBot/Engines/QwenWordAligner.swift` (`QwenWordAligner`), `LokalBotTests/Services/Transcription/WordAttributionTests.swift` (`testAlignerLanguagesAndPinnedSnapshot`).
 
+### Cohere Transcribe 2 Nano uses v3 + v5_int8 and native CoreML word timestamps without Qwen's forced aligner
+
+FluidAudio 0.18.8 ships `cohere_encoder_v3` (fixing the Neural Engine fp16 `pow` RMSNorm bug from #1242 and exposing alignment block states), `cohere_cross_kv` + `cohere_decoder_cache_external_v5_int8` (76 MB INT8 decoder), and `cohere_alignment_head` (54 MB FP32 CTC/boundary head) in 509.9 MB total. On Apple M4 Max (`Benchmarks/transcribe/CohereTranscribe2/2026-12-20/REPORT.md`), the CoreML `q8 + v5_int8` build matched Colab PyTorch `fp16` accuracy within 0.00–0.11 pp across AMI-400 and Guard EN/DE/FR/ES while running at 61.3× RT on the core suite (96.3× RT on long English), adding 12 ms per clip for word timestamps with zero monotonicity or bounds failures across supported languages. `CohereEngine.transcribe2Nano` therefore runs in `.alignedWords` mode with `providesWordTimings = true` and `allowsForcedAlignment = false`, so diarized meetings split speakers word by word without downloading or running the 1.1 GB Qwen aligner, and preparation removes superseded `cohere_encoder.mlmodelc` and `cohere_decoder_cache_external_v3.mlmodelc` bundles after verifying the upgraded snapshot. `Qwen3-ASR-1.7B-LokalBot-v3` remains the default because Cohere Transcribe 2 is restricted to 14 languages (94%+ WER on Serbian), drops English sentences in inter-sentential `EN+DE` windows, and accepts no custom vocabulary prompt.
+
+Where: `LokalBot/Engines/TranscriptionEngine.swift` (`CohereEngine`), `LokalBot/Engines/TranscriptionModelStore.swift` (`TranscriptionModelStore.isDownloaded`), `LokalBot/Resources/ModelAssets/pinned-speech-models.json` (`cohere2Nano`), `LokalBotTests/Engines/Cohere2NanoTests.swift`.
+
 ### Each aligner pass runs in its own autorelease pool
 
 Each CoreML pass returns about 12 MB of autoreleased `MLMultiArray`s, mostly logits, and a track aligns in one task; without a pool per pass they piled up, and the footprint grew from 0.8 GB to 4.6 GB over 101 minutes of audio. An opt-in hardware test checks that many passes over segments of different lengths keep the footprint flat.

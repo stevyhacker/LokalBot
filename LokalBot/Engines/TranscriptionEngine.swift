@@ -129,7 +129,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_744_416
         case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
         case .parakeetUltra: 630_000_000
-        case .cohere2Nano: 529_794_507
+        case .cohere2Nano: 509_944_000
         case .parakeetV3: 600_000_000
         case .parakeetV2: 460_000_000
         case .graniteSpeech: 2_000_000_000
@@ -144,7 +144,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     var blurb: String {
         switch self {
         case .parakeetUltra: "0.63 GB · 25 European languages, fast multilingual transcription"
-        case .cohere2Nano: "0.53 GB · 14 languages, fast CoreML, auto language detection (no vocab prompts)"
+        case .cohere2Nano: "0.51 GB · 14 languages, fast CoreML, auto language detection, word timestamps (no vocab prompts)"
         case .parakeetV3: "0.6 GB · 25 European languages, ~190× realtime"
         case .parakeetV2: "0.46 GB · English only, slightly higher recall"
         case .qwenASR17BLokalBotV3: "2.52 GB · llama.cpp, 52 languages/dialects, default LokalBot fine-tune"
@@ -722,14 +722,21 @@ actor CohereEngine: TranscriptionEngine {
         var decoderVariant: CoherePipeline.DecoderVariant {
             switch self {
             case .legacy: .v2
-            case .transcribe2Nano: .v3
+            case .transcribe2Nano: .v5Int8
+            }
+        }
+
+        var supportsWordTimestamps: Bool {
+            switch self {
+            case .legacy: false
+            case .transcribe2Nano: true
             }
         }
 
         var estimatedMemoryBytes: UInt64 {
             switch self {
             case .legacy: ModelRuntimeRegistry.gibibytes(2.1)
-            case .transcribe2Nano: ModelRuntimeRegistry.gibibytes(0.6)
+            case .transcribe2Nano: ModelRuntimeRegistry.gibibytes(0.9)
             }
         }
 
@@ -737,6 +744,23 @@ actor CohereEngine: TranscriptionEngine {
             switch self {
             case .legacy: false
             case .transcribe2Nano: true
+            }
+        }
+
+        var checkpointIdentity: String {
+            switch self {
+            case .legacy: displayName
+            case .transcribe2Nano: "cohere-transcribe-2.0-nano-v5-int8"
+            }
+        }
+
+        var supersededComponents: [String] {
+            switch self {
+            case .legacy: []
+            case .transcribe2Nano: [
+                ModelNames.CohereTranscribe.encoderCompiledFile,
+                ModelNames.CohereTranscribe.decoderCacheExternalV3CompiledFile,
+            ]
             }
         }
 
@@ -759,14 +783,39 @@ actor CohereEngine: TranscriptionEngine {
             let parsed = trimmed.flatMap { CohereAsrConfig.Language(rawValue: $0) }
             return supportsAutoLanguage ? parsed : (parsed ?? .english)
         }
+
+        @discardableResult
+        func removeSupersededComponents(in directory: URL) -> [String] {
+            let fileManager = FileManager.default
+            var removed: [String] = []
+            for component in supersededComponents {
+                let target = directory.appendingPathComponent(component)
+                let values = try? target.resourceValues(forKeys: [.isSymbolicLinkKey])
+                guard values?.isSymbolicLink != true, fileManager.fileExists(atPath: target.path) else { continue }
+                do {
+                    try fileManager.removeItem(at: target)
+                    removed.append(component)
+                } catch {
+                    lokalbotLog("cohere could not remove superseded component=\(component): \(error.localizedDescription)")
+                }
+            }
+            return removed
+        }
     }
 
     static let shared = CohereEngine(variant: .legacy)
     static let transcribe2Nano = CohereEngine(variant: .transcribe2Nano)
+    static let wordAttributionMaxGapSeconds: TimeInterval = 5
+    static let wordAttributionMaxWindowSeconds: TimeInterval = 30
 
     nonisolated let variant: Variant
     nonisolated var displayName: String { variant.displayName }
+    nonisolated var checkpointIdentity: String { variant.checkpointIdentity }
     nonisolated let supportsStreaming = false
+    nonisolated var speakerAttribution: SpeakerAttributionStrategy {
+        variant.supportsWordTimestamps ? .alignedWords : .regions
+    }
+    nonisolated var providesWordTimings: Bool { variant.supportsWordTimestamps }
 
     private var models: CoherePipeline.LoadedModels?
     private let preparation = AsyncSingleFlight()
@@ -802,6 +851,7 @@ actor CohereEngine: TranscriptionEngine {
             let base = AppDirectories.fluidAudioRoot
             let repoDir = base.appendingPathComponent(variant.repository.folderName)
             try await PinnedModelSnapshot.catalog(variant.snapshotName).prepare(in: repoDir, progress: progress)
+            variant.removeSupersededComponents(in: repoDir)
             reportPreparationUpdate(.init(fractionCompleted: nil, status: "Loading..."),
                                     to: progress)
             models = try await CoherePipeline.loadModels(
@@ -809,7 +859,8 @@ actor CohereEngine: TranscriptionEngine {
                 decoderDir: repoDir,
                 vocabDir: repoDir,
                 model: variant.model,
-                decoderVariant: variant.decoderVariant)
+                decoderVariant: variant.decoderVariant,
+                wordTimestamps: variant.supportsWordTimestamps)
             try Task.checkCancellation()
             await ModelRuntimeRegistry.shared.register(
                 id: runtimeID, role: "Transcribe", label: variant.displayName,
@@ -828,6 +879,26 @@ actor CohereEngine: TranscriptionEngine {
     }
 
     func transcribe(audio url: URL, language: String?) async throws -> Transcript {
+        try await transcribeTimed(audio: url, language: language, mergeSpans: false).transcript
+    }
+
+    func transcribeForWordAttribution(
+        audio url: URL,
+        language: String?,
+        prompt: String?
+    ) async throws -> WordTimedTranscript {
+        try variant.choice.validateLanguage(language)
+        guard variant.supportsWordTimestamps else {
+            return WordTimedTranscript(try await transcribe(audio: url, language: language))
+        }
+        return try await transcribeTimed(audio: url, language: language, mergeSpans: true)
+    }
+
+    private func transcribeTimed(
+        audio url: URL,
+        language: String?,
+        mergeSpans: Bool
+    ) async throws -> WordTimedTranscript {
         try variant.choice.validateLanguage(language)
         activeUses += 1
         defer { finishUse() }
@@ -836,27 +907,55 @@ actor CohereEngine: TranscriptionEngine {
         let lang = variant.resolvedLanguage(language)
         let languageLabel = lang?.rawValue ?? "auto"
         let sampleRate = CohereAsrConfig.sampleRate
-        let maxVADSpan: TimeInterval? = variant.supportsAutoLanguage ? 30 : nil
+        let maxVADSpan: TimeInterval? = variant.supportsAutoLanguage ? Self.wordAttributionMaxWindowSeconds : nil
 
-        if let spans = await SpeechActivity.shared.vadSpans(in: url, maxSegmentSeconds: maxVADSpan) {
-            guard !spans.isEmpty else {
-                return Transcript(segments: [], engine: variant.vadSegmentedEngine)
+        if let rawSpans = await SpeechActivity.shared.vadSpans(in: url, maxSegmentSeconds: maxVADSpan) {
+            guard !rawSpans.isEmpty else {
+                return WordTimedTranscript(
+                    segments: [], engine: variant.vadSegmentedEngine,
+                    trackLanguage: lang?.rawValue, allowsForcedAlignment: false)
             }
+            let spans = mergeSpans
+                ? QwenASREngine.merged(
+                    rawSpans,
+                    maxGap: Self.wordAttributionMaxGapSeconds,
+                    maxLength: Self.wordAttributionMaxWindowSeconds)
+                : rawSpans
             let started = Date()
-            let segments = try await SpanTranscription.segments(in: url, spans: spans) { samples, _ in
-                try await self.pipeline.transcribe(
-                    audio: samples, models: models, language: lang, transcriptMode: .verbatim).text
+            let reader = try SpanAudioReader(url: url)
+            var segments: [WordTimedTranscript.Segment] = []
+            for span in spans {
+                try Task.checkCancellation()
+                let samples = try reader.samples(from: span.start, to: span.end)
+                guard !samples.isEmpty else { continue }
+                let result = try await pipeline.transcribe(
+                    audio: samples, models: models, language: lang, transcriptMode: .verbatim)
+                let rawWords = variant.supportsWordTimestamps
+                    ? result.wordTimings?.map { AlignedWordTiming(text: $0.word, start: $0.startTime, end: $0.endTime) }
+                    : nil
+                if let timed = Self.wordTimedSegment(
+                    text: result.text,
+                    wordTimings: rawWords,
+                    start: span.start,
+                    end: span.end,
+                    timingPrecision: span.timingPrecision) {
+                    segments.append(timed)
+                }
             }
             if !segments.isEmpty {
                 let total = spans.last?.end ?? 0
                 let elapsed = Date().timeIntervalSince(started)
+                let timedCount = segments.filter { $0.words != nil }.count
                 lokalbotLog(
                     "cohere profile model=\(variant.choice.rawValue) mode=vad-segmented "
                         + "duration=\(Self.formatSeconds(total)) regions=\(spans.count) "
-                        + "segments=\(segments.count) elapsed=\(Self.formatSeconds(elapsed)) "
+                        + "segments=\(segments.count) word-timed=\(timedCount)/\(segments.count) "
+                        + "elapsed=\(Self.formatSeconds(elapsed)) "
                         + "rtfx=\(Self.formatMultiplier(elapsed > 0 ? total / elapsed : 0)) "
                         + "language=\(languageLabel)")
-                return Transcript(segments: segments, engine: variant.vadSegmentedEngine)
+                return WordTimedTranscript(
+                    segments: segments, engine: variant.vadSegmentedEngine,
+                    trackLanguage: lang?.rawValue, allowsForcedAlignment: false)
             }
         }
 
@@ -877,16 +976,81 @@ actor CohereEngine: TranscriptionEngine {
         let pipelineSeconds = Date().timeIntervalSince(pipelineStarted)
         let totalSeconds = conversionSeconds + pipelineSeconds
         let rtfx = totalSeconds > 0 ? duration / totalSeconds : 0
+        let rawWords = variant.supportsWordTimestamps
+            ? result.wordTimings?.map { AlignedWordTiming(text: $0.word, start: $0.startTime, end: $0.endTime) }
+            : nil
+        let segments: [WordTimedTranscript.Segment]
+        if let timed = Self.wordTimedSegment(
+            text: result.text,
+            wordTimings: rawWords,
+            start: 0,
+            end: duration,
+            timingPrecision: .coarse) {
+            segments = [timed]
+        } else {
+            segments = ParakeetEngine.singleSegment(
+                text: result.text, duration: duration, speaker: "speaker"
+            ).map { WordTimedTranscript.Segment(segment: $0, words: nil) }
+        }
+        let timedCount = segments.filter { $0.words != nil }.count
         lokalbotLog(
             "cohere profile model=\(variant.choice.rawValue) mode=whole-track "
                 + "duration=\(Self.formatSeconds(duration)) convert=\(Self.formatSeconds(conversionSeconds)) "
                 + "pipeline=\(Self.formatSeconds(pipelineSeconds)) encoder=\(Self.formatSeconds(result.encoderSeconds)) "
-                + "decoder=\(Self.formatSeconds(result.decoderSeconds)) total=\(Self.formatSeconds(totalSeconds)) "
+                + "decoder=\(Self.formatSeconds(result.decoderSeconds)) align=\(Self.formatSeconds(result.alignmentSeconds)) "
+                + "word-timed=\(timedCount)/\(segments.count) total=\(Self.formatSeconds(totalSeconds)) "
                 + "rtfx=\(Self.formatMultiplier(rtfx)) language=\(languageLabel)")
-        return Transcript(
-            segments: ParakeetEngine.singleSegment(text: result.text, duration: duration,
-                                                   speaker: "speaker"),
-            engine: variant.transcriptEngine)
+        return WordTimedTranscript(
+            segments: segments, engine: variant.transcriptEngine,
+            trackLanguage: lang?.rawValue, allowsForcedAlignment: false)
+    }
+
+    nonisolated static func wordTimedSegment(
+        text: String,
+        wordTimings: [AlignedWordTiming]?,
+        start: TimeInterval,
+        end: TimeInterval,
+        timingPrecision: Transcript.Segment.TimingPrecision
+    ) -> WordTimedTranscript.Segment? {
+        let normalized = Transcript.normalizedText(text)
+        guard !normalized.isEmpty, start.isFinite, end.isFinite, end > start else { return nil }
+        let segment = Transcript.Segment(
+            start: start, end: end, speaker: "speaker", text: normalized,
+            confidence: nil, timingPrecision: timingPrecision)
+        let words = alignedWords(from: wordTimings, offset: start, limit: end, in: normalized)
+        return WordTimedTranscript.Segment(segment: segment, words: words)
+    }
+
+    nonisolated static func alignedWords(
+        from wordTimings: [AlignedWordTiming]?,
+        offset: TimeInterval,
+        limit: TimeInterval,
+        in text: String
+    ) -> [AlignedWordTiming]? {
+        guard let wordTimings, !wordTimings.isEmpty, offset.isFinite, limit.isFinite, limit > offset else {
+            return nil
+        }
+        var mapped: [AlignedWordTiming] = []
+        mapped.reserveCapacity(wordTimings.count)
+        for timing in wordTimings {
+            let trimmed = timing.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = trimmed.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? trimmed
+            let core = key.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+            guard !core.isEmpty, timing.start.isFinite, timing.end.isFinite else { continue }
+            var wordStart = min(max(offset, offset + timing.start), limit)
+            var wordEnd = min(max(wordStart, offset + timing.end), limit)
+            if wordEnd <= wordStart {
+                wordEnd = min(limit, wordStart + 0.01)
+                wordStart = min(wordStart, max(offset, wordEnd - 0.01))
+            }
+            guard wordEnd > wordStart else { continue }
+            mapped.append(AlignedWordTiming(text: trimmed, start: wordStart, end: wordEnd))
+        }
+        guard !mapped.isEmpty,
+              AttributedTrackTranscriber.wordStarts(mapped.map(\.text), in: text) != nil else {
+            return nil
+        }
+        return mapped
     }
 
     private func finishUse() {

@@ -139,7 +139,7 @@ struct TranscriptionModelStore {
         case .cohere2Nano:
             return requiredFilesPresent(
                 at: cohereDirectory(.cohereTranscribe2NanoCoreml, environment: environment),
-                requiredFiles: ModelNames.CohereTranscribe.requiredModels)
+                requiredFiles: ModelNames.CohereTranscribe.requiredModelsNanoWithWordTimestamps)
         case .funASRNano:
             return (try? FunASRNanoModel.load(directory: funASRNanoDirectory)) != nil
         case .senseVoice:

@@ -342,9 +342,23 @@ final class TranscriptionModelStoreTests: XCTestCase {
 
     private func writeFluidAudioCohere2Nano(in environment: TranscriptionModelStore.Environment) throws {
         let directory = environment.fluidAudioRoot.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
+        for fileName in ModelNames.CohereTranscribe.requiredModelsNanoWithWordTimestamps {
+            try writeEmptyFile(directory.appendingPathComponent(fileName))
+        }
+    }
+
+    func testLegacyCohere2NanoV3CacheRequiresUpgradeBeforeReportingDownloaded() throws {
+        let (root, environment) = try makeEnvironment()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let directory = environment.fluidAudioRoot.appendingPathComponent(Repo.cohereTranscribe2NanoCoreml.folderName)
         for fileName in ModelNames.CohereTranscribe.requiredModels {
             try writeEmptyFile(directory.appendingPathComponent(fileName))
         }
+        XCTAssertFalse(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
+
+        try writeFluidAudioCohere2Nano(in: environment)
+        XCTAssertTrue(TranscriptionModelStore.isDownloaded(.cohere2Nano, environment: environment))
     }
 
     func testCohere2NanoDownloadDetectionAndDeletionStayIsolatedFromLegacyCohere() throws {

@@ -25,7 +25,7 @@ settings:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
-    exactVersion: 0.18.7   # Cohere Transcribe 2 / 2 Nano memory leak, ANE pow and IOSurface KV fixes; TDT v3 custom vocabulary, offline diarizer fixes
+    exactVersion: 0.18.8   # Cohere Transcribe 2 / 2 Nano cross-attention KV cache, INT8 Nano decoder, native CoreML word timestamps, ANE pow fixes
   WhisperKit:
     url: https://github.com/argmaxinc/WhisperKit
     exactVersion: 1.1.1   # crash and model-download cancellation fixes
