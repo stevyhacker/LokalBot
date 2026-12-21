@@ -21,6 +21,15 @@ fn parse_pairing_payload(payload: string) -> PairingInfo   // { mac_name, mac_ke
 fn protocol_version() -> u32                     // 1
 ```
 
+## Local meeting export
+
+`render_meeting_share(meeting: MeetingShare, format: ShareFormat, include_attribution: bool) -> MeetingShareContent`
+formats display fields supplied by the caller. It returns the final text, a
+suggested filename for Markdown and HTML, and a Markdown preview for HTML.
+The caller supplies notes or transcript turns only when selected. Empty
+content has no filename and cannot be shared. This function operates entirely
+on its arguments and adds no records or operations to the sync protocol.
+
 ## Host (Mac): `SyncServer`
 
 ```text

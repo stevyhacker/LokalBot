@@ -8,6 +8,7 @@ mod pairing;
 mod recordings;
 mod search;
 mod session;
+mod share;
 mod wire;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

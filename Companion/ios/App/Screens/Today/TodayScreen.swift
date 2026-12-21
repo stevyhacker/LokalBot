@@ -100,6 +100,7 @@ struct TodayScreen: View {
                 }
                 Spacer(minLength: 8)
                 if let record = model.digestRecord, let day = DayKey(record.date) {
+                    DigestShareButton(record: record)
                     NavigationLink(value: DayRoute(day: day)) {
                         Text("Open Day")
                     }

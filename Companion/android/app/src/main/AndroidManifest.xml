@@ -56,6 +56,12 @@
             </intent-filter>
         </activity>
 
+        <provider
+            android:name=".ui.components.ShareContentProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".recording.RecordingService"
             android:exported="false"

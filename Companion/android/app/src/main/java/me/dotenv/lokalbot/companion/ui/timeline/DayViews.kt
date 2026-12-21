@@ -17,9 +17,15 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,8 +36,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import me.dotenv.lokalbot.companion.R
+import me.dotenv.lokalbot.companion.data.model.DayRecord
 import me.dotenv.lokalbot.companion.data.model.DayTimeline
 import me.dotenv.lokalbot.companion.data.model.Digest
+import me.dotenv.lokalbot.companion.data.parseDayOrNull
+import me.dotenv.lokalbot.companion.ui.components.ShareDialog
 import me.dotenv.lokalbot.companion.ui.components.BarLegend
 import me.dotenv.lokalbot.companion.ui.components.MarkdownText
 import me.dotenv.lokalbot.companion.ui.components.ProportionBar
@@ -42,6 +51,21 @@ import me.dotenv.lokalbot.companion.ui.components.rememberSegments
 import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
+import me.dotenv.lokalbot.sync.MeetingShareContent
+
+@Composable
+internal fun DigestShareButton(day: DayRecord?) {
+    val markdown = day?.digest?.markdown?.takeIf { it.isNotBlank() } ?: return
+    val date = parseDayOrNull(day.date) ?: return
+    val label = stringResource(R.string.digest_share)
+    var sharing by remember(date, markdown) { mutableStateOf(false) }
+    IconButton(onClick = { sharing = true }) {
+        Icon(Icons.Outlined.Share, contentDescription = label)
+    }
+    if (sharing) {
+        ShareDialog(label, MeetingShareContent(markdown, null, "$date.md"), onDismiss = { sharing = false })
+    }
+}
 
 @Composable
 fun DigestView(digest: Digest, modifier: Modifier = Modifier) {

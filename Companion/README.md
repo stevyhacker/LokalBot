@@ -66,6 +66,22 @@ Protocol references live in [protocol.md](protocol/protocol.md),
    or dead battery loses only the last moments; a cut-short recording is
    recovered automatically at the next launch.
 
+## Share a meeting or Day Digest
+
+Open a meeting and tap **Share**. The preview starts with the recap. Choose
+action items, summary, notes, or transcript to share just that part. Only
+content already on the device is available. You can copy text or use the
+system share sheet. Android offers long text as a file.
+
+Choose **Markdown** or **HTML** to save or send a document. Your notes and
+the transcript start off. Select either to include it and review the result
+before exporting. The optional LokalBot credit is off by default. On desktop
+use **Share → Review…** for these options or use the direct copy commands.
+
+In **Today** or **Timeline**, tap **Share** next to a Day Digest to review,
+copy, save, or send its synced Markdown. The file is named for the day shown,
+including when Today displays an earlier digest.
+
 ## Building
 
 Everything needs Rust (`rustup`; the toolchain is pinned in

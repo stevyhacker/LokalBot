@@ -325,6 +325,16 @@ Where: `LokalBot/Services/Calendar/UpcomingMeetingPreparation.swift` (`UpcomingM
 
 ## Follow-ups and note export
 
+### Meeting shares use one local renderer
+
+The desktop and companion apps project a meeting into the same display fields in `lokalbot-sync/src/share.rs`. Swift and Kotlin use the existing UniFFI bindings. Rendering requires no sync session, model, or disk access. Each app supplies the reviewed actions and speaker labels available on that device. Structured decisions, actions and open questions replace their generated sections so an older checklist cannot contradict a correction. The recap omits completed work and the full document keeps it checked. Summary alone preserves the saved wording.
+
+The review opens with personal notes and the transcript excluded. Choosing either section alone or enabling it for a document includes it for that share. A companion requires a transcript record for the same meeting and the meeting's transcript flag. A citation never substitutes for a missing transcript. Desktop quick copies use the same defaults and the existing attribution preference. The review can override that preference for one share. HTML uses the same sections as its Markdown preview, escapes embedded markup, and loads no external resources.
+
+Android sends a read-only URI for documents and long text. A non-exported provider keeps up to eight attachments in memory for up to 15 minutes each. This avoids persistent copies in a cache and the system transaction size limit. An explicit save writes to the destination the user picked.
+
+The Day Digest share control passes only the synced digest Markdown and its date to the same file controls. It has no need for Timeline data or a broader sync scope.
+
 ### Follow-up drafts are explicit, grounded, local and never sent
 
 A follow-up email draft is written only when the user asks, only from the meeting's recap, decisions, corrected actions and open questions, and LokalBot never sends it: the user reviews it, copies it or saves it with the meeting. Only a Think model running on this computer may write it: `FollowUpDraftGenerator.generate` takes any engine, but `FollowUpDraftSheet` refuses unless Think runs on this Mac (`UpcomingMeetingLocalGenerationPolicy`), and the port's `AskWorker.write_follow_up` does the same. The outline stays available either way.

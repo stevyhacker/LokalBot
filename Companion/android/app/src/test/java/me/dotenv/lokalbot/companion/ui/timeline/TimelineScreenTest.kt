@@ -1,5 +1,6 @@
 package me.dotenv.lokalbot.companion.ui.timeline
 
+import android.content.ClipboardManager
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.adaptive.HingeInfo
 import androidx.compose.material3.adaptive.Posture
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,6 +21,7 @@ import androidx.window.core.layout.WindowSizeClass
 import androidx.window.core.layout.computeWindowSizeClass
 import com.google.common.truth.Truth.assertThat
 import kotlin.math.abs
+import kotlinx.coroutines.runBlocking
 import me.dotenv.lokalbot.companion.TestLibrary
 import me.dotenv.lokalbot.companion.ui.LokalBotApp
 import me.dotenv.lokalbot.companion.ui.navigation.AppNavigator
@@ -77,6 +81,21 @@ class TimelineScreenTest {
     }
 
     @Test
+    fun digestOffersTheSyncedMarkdownOnly() {
+        showTimeline(411, 891)
+        compose.onNodeWithContentDescription("Share Day Digest").performClick()
+        compose.onNodeWithText("${TestLibrary.yesterday}.md").assertIsDisplayed()
+        compose.onNodeWithText("Copy").performClick()
+        compose.onNodeWithText("Copied").assertIsDisplayed()
+        val expected = runBlocking { TestLibrary.repository().day(TestLibrary.yesterday.toString())?.digest?.markdown }
+        val clipboard = compose.activity.getSystemService(ClipboardManager::class.java)
+        assertThat(clipboard.primaryClip!!.getItemAt(0).text.toString()).isEqualTo(expected)
+        compose.onNodeWithText("Export").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Done").performClick()
+        compose.onNodeWithText("Export").assertDoesNotExist()
+    }
+
+    @Test
     @Config(qualifiers = "en-rGB-w411dp-h915dp-hdpi")
     fun `tall phone shows sessions directly under overview when day has no digest`() {
         showTimeline(411, 915, day = TestLibrary.today.toString())
@@ -84,6 +103,7 @@ class TimelineScreenTest {
         compose.onAllNodes(verticalScrollable).assertCountEquals(1)
         compose.onNodeWithText("Sessions").assertIsDisplayed()
         compose.onNodeWithText("Export PR review").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Share Day Digest").assertDoesNotExist()
     }
 
     @Test

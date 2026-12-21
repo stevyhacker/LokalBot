@@ -1,0 +1,39 @@
+:root { color-scheme: light dark; --paper: #fff; --ink: #1b2932; --muted: #526371; --rule: #d7e1e4; --accent: #057266; --wash: #eff7f5 }
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #10191f; --ink: #ecf2f4; --muted: #a7b6c3; --rule: #304047; --accent: #62ddc6; --wash: #1a2a30 }
+}
+body { background: var(--paper); color: var(--ink); margin: 0; font: 16px/1.6 system-ui, sans-serif }
+main { max-width: 46rem; margin: auto; padding: clamp(20px, 5vw, 56px); overflow-wrap: anywhere }
+header { border-top: 4px solid var(--accent); padding-top: 1.5rem }
+h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.25rem); line-height: 1.15; letter-spacing: -.025em }
+header p, footer, time { font-size: .88rem; color: var(--muted) }
+header p { margin: .65rem 0 0 }
+section, details, footer { border-top: 1px solid var(--rule); padding-top: 1.25rem; margin-top: 1.5rem }
+section > h2:first-child, summary { color: var(--accent); font-size: .85rem; font-weight: 700; text-transform: uppercase; letter-spacing: .075em; margin: 0 0 .75rem }
+section h1, section h2, section h3 { font-size: 1.1rem; margin: 1.25rem 0 .4rem }
+p, ul, ol { margin: .5rem 0 }
+ul, ol { padding-inline-start: 1.3rem }
+li { margin-block: .35rem; padding-inline-start: .2rem }
+li::marker, a { color: var(--accent) }
+li:has(> input) { list-style: none }
+input { margin-inline: -1.5rem .55rem; accent-color: var(--accent) }
+li:has(> input:checked) { color: var(--muted); text-decoration: line-through }
+blockquote, pre { background: var(--wash); padding: .6rem 1rem; margin: .75rem 0; border-inline-start: 3px solid var(--accent); white-space: pre-wrap }
+table { width: 100%; border-collapse: collapse; text-align: start }
+td, th { padding: .5rem; border: 1px solid var(--rule) }
+summary { cursor: pointer }
+.turn { display: grid; grid-template-columns: 5rem minmax(0, 8rem) 1fr; gap: .75rem; align-items: baseline; margin: .65rem 0 }
+time { font-variant-numeric: tabular-nums }
+.turn b { color: var(--accent) }
+.turn span { white-space: pre-wrap }
+@media (max-width: 36rem) {
+  .turn { grid-template-columns: auto 1fr; row-gap: 0 }
+  .turn span { grid-column: 1 / -1 }
+}
+@media print {
+  :root { color-scheme: light; --paper: white; --ink: black; --muted: #444; --rule: #bbb; --accent: #075950; --wash: white }
+  main { padding: 0; max-width: none }
+  h1, h2, h3, summary { break-after: avoid }
+  li, tr, .turn { break-inside: avoid }
+  details::details-content { content-visibility: visible }
+}

@@ -338,6 +338,10 @@ struct TimelineDayPane: View {
             HStack(spacing: 8) {
                 Image(systemName: "sparkles").foregroundStyle(Brand.teal).accessibilityHidden(true)
                 Text("Day Digest").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if let record = model.record {
+                    DigestShareButton(record: record)
+                }
             }
             Group {
                 if let digest = model.record?.digest {

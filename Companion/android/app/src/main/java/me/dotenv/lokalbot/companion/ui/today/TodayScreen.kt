@@ -3,6 +3,7 @@ package me.dotenv.lokalbot.companion.ui.today
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -50,6 +51,7 @@ import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTokens
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 import me.dotenv.lokalbot.companion.ui.timeline.DayOverview
+import me.dotenv.lokalbot.companion.ui.timeline.DigestShareButton
 import me.dotenv.lokalbot.companion.ui.timeline.DigestView
 
 private val TodayMaxWidth = 956.dp
@@ -179,6 +181,8 @@ private fun DigestSection(state: TodayState, writtenAt: String) {
             Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = palette.accentText, modifier = Modifier.size(18.dp))
             Text(stringResource(R.string.digest_title), style = LokalBotType.section, modifier = Modifier.semantics { heading() })
             if (state.digestIsYesterday) BrandChip(stringResource(R.string.day_yesterday), compact = true)
+            Spacer(modifier = Modifier.weight(1f))
+            DigestShareButton(state.digestDay)
         }
         val digest = state.digestDay?.digest
         Column(

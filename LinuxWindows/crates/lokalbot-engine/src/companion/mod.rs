@@ -25,6 +25,7 @@ use crate::Shared;
 use crate::models::Models;
 use crate::pipeline::Pipeline;
 
+pub use builder::{rewriting_screen_citations, shareable_summary};
 pub use sharing::{HistoryWindow, clamped_port};
 
 use sharing::Sharing;
