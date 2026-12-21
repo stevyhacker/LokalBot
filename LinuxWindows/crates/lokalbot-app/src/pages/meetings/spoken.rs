@@ -35,7 +35,9 @@ impl MeetingsPage {
     }
 
     fn export_spoken_summary(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+        let Some(doc) = super::selected_document(self.doc.as_ref(), self.selected) else {
+            return;
+        };
         let Some(text) = doc.summary.clone().filter(|s| !s.trim().is_empty()) else {
             return;
         };
@@ -63,7 +65,8 @@ impl MeetingsPage {
 
     pub(super) fn spoken_menu_items(&self, cx: &gpui_kit::App) -> SpokenMenu {
         SpokenMenu {
-            has_summary: self.doc.as_ref().is_some_and(|d| d.has_summary()),
+            has_summary: super::selected_document(self.doc.as_ref(), self.selected)
+                .is_some_and(|d| d.has_summary()),
             reading: self.reading_summary(cx),
             exporting: self.data.read(cx).speech.exporting,
         }

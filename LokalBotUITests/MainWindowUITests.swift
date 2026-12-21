@@ -890,7 +890,8 @@ final class MainWindowUITests: XCTestCase {
         selectMeeting(fixture.designReview)
         XCTAssertTrue(identified("meeting.ask").exists)
         identified("meeting.export").click()
-        for label in ["Copy summary", "Copy transcript", "Copy as Markdown", "Export as Markdown…",
+        for label in ["Review…", "Copy recap for Slack / Email", "Copy summary", "Copy transcript",
+                      "Copy as Markdown", "Export as Markdown…", "Export as HTML…",
                       "Export audio…", "Export spoken summary…", "Copy meeting path"] {
             XCTAssertTrue(app.menuItems[label].waitForExistence(timeout: 3), "Missing share action: \(label)")
         }

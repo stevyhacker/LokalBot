@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -105,6 +106,11 @@ fun MeetingDetail(
     }
     val navigator = LocalAppNavigator.current
     val renameFailed by viewModel.renameFailed.collectAsStateWithLifecycle()
+    val shareFormats = remember(meeting, state.transcript) { meeting.shareFormats(state.transcript) }
+    var sharing by remember(meetingId) { mutableStateOf(false) }
+    if (sharing && shareFormats.isNotEmpty()) {
+        MeetingShareDialog(meeting, state.transcript, shareFormats) { sharing = false }
+    }
     var renaming by rememberSaveable(meetingId) { mutableStateOf(false) }
     if (renaming) {
         RenameTitleDialog(
@@ -158,6 +164,7 @@ fun MeetingDetail(
                     meeting,
                     onBack = onBack,
                     onRename = { renaming = true },
+                    onShare = { sharing = true }.takeIf { shareFormats.isNotEmpty() },
                     renameFailed = renameFailed,
                     onPerson = navigator::openPerson,
                     onProject = navigator::openProject,
@@ -240,6 +247,7 @@ private fun MeetingHeader(
     meeting: Meeting,
     onBack: (() -> Unit)?,
     onRename: () -> Unit,
+    onShare: (() -> Unit)?,
     renameFailed: Boolean,
     onPerson: (String) -> Unit,
     onProject: (String) -> Unit,
@@ -251,6 +259,11 @@ private fun MeetingHeader(
             Text(meeting.title, style = LokalBotType.pageTitle, modifier = Modifier.weight(1f))
             IconButton(onClick = onRename) {
                 Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.meeting_rename))
+            }
+            if (onShare != null) {
+                IconButton(onClick = onShare) {
+                    Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.meeting_share))
+                }
             }
         }
         if (renameFailed || meeting.titleSyncFailed) {

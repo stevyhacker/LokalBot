@@ -243,6 +243,11 @@ def go_to(section):
 def open_every_screen(meeting_title):
     step("Open every screen, because code shrinking can break any of them")
     tap(meeting_title, then="Transcript")
+    tap("Share meeting", then="Copy")
+    tap("Recap", then="HTML")
+    tap("HTML", then="Include the transcript")
+    wait_for("Export")
+    tap("Done", then="Transcript")
     tap("Transcript", then="Quick round", then_contains=True)
     shell("input keyevent 4")
     for section in ("Today", "Actions", "Timeline", "People", "Projects", "Settings"):

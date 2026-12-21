@@ -1,4 +1,5 @@
 import LokalBotCompanionKit
+import LokalBotSync
 import SwiftUI
 
 struct MeetingDetailScreen: View {
@@ -14,6 +15,7 @@ struct MeetingDetailScreen: View {
     @State private var model: MeetingDetailModel
     @State private var appliedFocus = false
     @State private var renaming = false
+    @State private var sharing = false
     @State private var titleDraft = ""
 
     init(meetingID: String, focus: Double?) {
@@ -75,6 +77,17 @@ struct MeetingDetailScreen: View {
             await model.load(session)
             applyFocusOnce()
         }
+        .sheet(isPresented: $sharing) {
+            if let meeting = model.meeting, meeting.id == meetingID {
+                let source = meeting.shareInput(transcript: model.transcript)
+                MeetingShareSheet(source: source)
+                    .id(source)
+                    .presentationDragIndicator(.visible)
+            }
+        }
+        .onChange(of: model.meeting?.id) {
+            if model.meeting?.id != meetingID { sharing = false }
+        }
         .sheet(item: $model.focusedExcerpt) { citation in
             ExcerptSheet(citation: citation, meeting: model.meeting)
                 .presentationDetents([.medium])
@@ -115,6 +128,13 @@ struct MeetingDetailScreen: View {
                     Label("Rename Meeting", systemImage: "pencil")
                 }
                 .accessibilityIdentifier("meeting.rename")
+                Button {
+                    sharing = true
+                } label: {
+                    Label("Share Meeting", systemImage: "square.and.arrow.up")
+                }
+                .disabled(!meeting.canShare(transcript: model.transcript))
+                .accessibilityIdentifier("meeting.share")
             }
             if supportsMultipleWindows {
                 Button {
@@ -357,5 +377,39 @@ struct ExcerptSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
+    }
+}
+
+extension Meeting {
+    func canShare(transcript: Transcript?) -> Bool {
+        let hasText = [summaryMarkdown, notesMarkdown].contains {
+            $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        }
+        return hasText || !actions.isEmpty || !decisions.isEmpty || !openQuestions.isEmpty
+            || (hasTranscript && transcript?.meetingId == id && transcript?.segments.isEmpty == false)
+    }
+
+    func shareInput(transcript: Transcript?) -> MeetingShare {
+        let turns = hasTranscript && transcript?.meetingId == id ? transcript?.segments ?? [] : []
+        return MeetingShare(
+            title: title,
+            date: LBFormat.current.meetingDate(self),
+            duration: LBFormat.meetingDuration(durationSeconds),
+            appName: appName,
+            summary: summaryMarkdown,
+            decisions: decisions.map(\.text),
+            actions: actions.map { action in
+                let status: ShareStatus = switch action.status {
+                case .open: .open
+                case .done: .done
+                case .deferred: .deferred
+                }
+                let owner = action.ownerUnclear ? nil : action.owner
+                return ShareAction(text: action.text, owner: action.ownerIsUser ? "Me" : owner,
+                                   due: action.dueDate ?? action.dueText, status: status)
+            },
+            openQuestions: openQuestions.map(\.text),
+            notes: notesMarkdown,
+            transcript: turns.map { ShareTurn(start: $0.start, speaker: $0.speaker, text: $0.text) })
     }
 }

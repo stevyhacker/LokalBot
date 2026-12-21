@@ -258,7 +258,7 @@ mod tests {
             Event::Key { key: Key::Tab }
         );
         assert!(inbox.next::<Event>().is_none());
-        drop(helper);
+        helper.shutdown(std::net::Shutdown::Write).unwrap();
         assert!(
             !inbox.fill(&mut app).unwrap(),
             "a closed side reads as gone"

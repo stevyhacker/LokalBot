@@ -8,6 +8,7 @@ mod pairing;
 mod recordings;
 mod search;
 mod session;
+mod share;
 mod wire;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -329,7 +330,12 @@ impl Phone {
 
     pub fn paired(host: &Host) -> Self {
         let phone = Self::new();
-        phone.client.pair(host.offer()).unwrap();
+        let offer = host.offer();
+        match phone.client.pair(offer.clone()) {
+            Err(crate::SyncError::Unreachable(_)) => phone.client.pair(offer),
+            result => result,
+        }
+        .unwrap();
         phone
     }
 

@@ -1,5 +1,33 @@
 import LokalBotCompanionKit
+import LokalBotSync
 import SwiftUI
+
+struct DigestShareButton: View {
+    let record: DayRecord
+    @State private var sharing = false
+
+    var body: some View {
+        if let day = DayKey(record.date), let text = record.digest?.markdown,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Button {
+                sharing = true
+            } label: {
+                Label("Share Day Digest", systemImage: "square.and.arrow.up")
+                    .labelStyle(.iconOnly)
+            }
+            .accessibilityIdentifier("digest.share")
+            .sheet(isPresented: $sharing) {
+                let content = MeetingShareContent(text: text, preview: nil, filename: "\(day).md")
+                ShareReviewSheet(title: "Day Digest", content: content, format: .markdown) {
+                    EmptyView()
+                } options: {
+                    EmptyView()
+                }
+                .presentationDragIndicator(.visible)
+            }
+        }
+    }
+}
 
 struct DayDigestView: View {
     let digest: DayDigest

@@ -815,50 +815,6 @@ pub fn row_detail(meeting: &Meeting, live: bool) -> String {
     super::presentation::row_subtitle(&time, &duration, source.as_deref())
 }
 
-pub fn meeting_markdown(doc: &MeetingDoc) -> String {
-    let meeting = &doc.meeting;
-    let mut out = format!("# {}\n\n", meeting.display_title());
-    let mut meta = vec![
-        format!("**Date:** {}", date_label(meeting.started_at)),
-        format!("**Duration:** {}", duration_label(meeting)),
-    ];
-    if !meeting.is_merged_meeting() {
-        meta.push(format!("**App:** {}", meeting.app_name));
-    }
-    out.push_str(&meta.join(" · "));
-    out.push_str("\n\n");
-    if !doc.notes.trim().is_empty() {
-        out.push_str("## Your notes\n\n");
-        out.push_str(doc.notes.trim());
-        out.push_str("\n\n");
-    }
-    if let Some(summary) = doc.summary.as_deref().filter(|s| !s.trim().is_empty()) {
-        out.push_str(summary.trim());
-        out.push_str("\n\n");
-    }
-    if let Some(transcript) = doc.transcript.as_ref().filter(|t| !t.segments.is_empty()) {
-        out.push_str("## Transcript\n\n");
-        out.push_str(&transcript.markdown());
-        out.push('\n');
-    }
-    out
-}
-
-pub fn transcript_text(doc: &MeetingDoc) -> String {
-    doc.rows
-        .iter()
-        .map(|row| {
-            format!(
-                "[{}] {}: {}",
-                lokalbot_core::time::stamp(row.start),
-                row.name,
-                row.text
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 pub(super) fn deletable(ids: Vec<uuid::Uuid>, recording: Option<uuid::Uuid>) -> Vec<uuid::Uuid> {
     ids.into_iter()
         .filter(|id| Some(*id) != recording)

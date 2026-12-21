@@ -23,6 +23,7 @@ targets:
     type: application
     platform: iOS
     sources:
+      - path: ../../LokalBot/Views/Meetings/MeetingShareSheet.swift
       - path: App
         excludes:
           - Info.plist

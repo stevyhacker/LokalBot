@@ -256,7 +256,7 @@ private fun DayPane(
         state.record?.digest?.let { digest ->
             item(key = "digest") {
                 CenteredColumn(DayMaxWidth, sectionTop) {
-                    WorkspaceSection(stringResource(R.string.digest_title)) {
+                    WorkspaceSection(stringResource(R.string.digest_title), trailing = { DigestShareButton(state.record) }) {
                         DigestView(digest)
                         digest.generatedAt?.let {
                             Text(stringResource(R.string.digest_updated, formats.time(it)), style = LokalBotType.caption, color = LokalBotTheme.supportingText)

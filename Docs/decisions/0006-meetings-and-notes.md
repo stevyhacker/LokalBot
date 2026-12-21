@@ -325,6 +325,20 @@ Where: `LokalBot/Services/Calendar/UpcomingMeetingPreparation.swift` (`UpcomingM
 
 ## Follow-ups and note export
 
+### Meeting shares use one local renderer
+
+The desktop and companion apps project a meeting into the same display fields in `lokalbot-sync/src/share.rs`. Swift and Kotlin use the existing UniFFI bindings. Rendering requires no sync session, model, or disk access. Each app supplies the reviewed actions and speaker labels available on that device. Structured decisions, actions and open questions replace their generated sections so an older checklist cannot contradict a correction. The recap omits completed work and the full document keeps it checked. Summary alone preserves the saved wording.
+
+The review opens with personal notes and the transcript excluded. Choosing either section alone or enabling it for a document includes it for that share. A companion requires a transcript record for the same meeting and the meeting's transcript flag. A citation never substitutes for a missing transcript. Desktop quick copies use the same defaults and the existing attribution preference. The review can override that preference for one share. HTML uses the same sections as its Markdown preview, escapes embedded markup, and loads no external resources.
+
+On Windows and Linux, switching meetings can leave the previous document visible while the next one loads. Share commands require the loaded document to match the selection, including when a menu is already open. Saving replaces the chosen file only after writing and syncing the temporary file. A failed write, sync or rename also removes the temporary file.
+
+Android can reclaim the app while a recipient opens a document or while the system picker is visible. The app keeps the reviewed bytes in its private cache outside backups. A non-exported provider serves only the exact, read-only URI for each of the last eight attachments. The picker has a separate pending file. The activity registers the result handler before showing any screen, including App Lock, and saves only the pending file's random identifier. Saving or cancelling removes that file. A missing or expired snapshot reports a failure without opening the destination.
+
+Both kinds of temporary file expire after 15 minutes. Access checks elapsed time and the wall clock, and cleanup runs through WorkManager, on startup and on access. Removing or replacing the paired library clears both caches, including when unsent recordings must stay on the phone.
+
+The Day Digest share control passes only the synced digest Markdown and its date to the same file controls. It has no need for Timeline data or a broader sync scope.
+
 ### Follow-up drafts are explicit, grounded, local and never sent
 
 A follow-up email draft is written only when the user asks, only from the meeting's recap, decisions, corrected actions and open questions, and LokalBot never sends it: the user reviews it, copies it or saves it with the meeting. Only a Think model running on this computer may write it: `FollowUpDraftGenerator.generate` takes any engine, but `FollowUpDraftSheet` refuses unless Think runs on this Mac (`UpcomingMeetingLocalGenerationPolicy`), and the port's `AskWorker.write_follow_up` does the same. The outline stays available either way.

@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import UniformTypeIdentifiers
+import LokalBotSync
 
 struct MeetingLibraryDetailView: View {
     @EnvironmentObject var app: AppState
@@ -165,6 +166,16 @@ private struct MeetingWorkspaceDetail: View {
     @State private var speakerNameHints: [String] = []
     @State private var calendarSpeakerCandidates: [CalendarParticipantIdentity] = []
     @State private var exportError: String?
+    @State private var shareRequest: ShareRequest?
+    @State private var copyFeedback = false
+    @State private var copyTask: Task<Void, Never>?
+
+    private struct ShareRequest: Identifiable {
+        let id = UUID()
+        let input: MeetingShare
+        let format: ShareFormat
+    }
+
     @State private var editingBoundaries = false
     @State private var renamingMeeting = false
     @State private var audioSelection: Meeting.ContentRange?
@@ -409,6 +420,7 @@ private struct MeetingWorkspaceDetail: View {
                 onCancel: { speakerRenameDraft = nil })
         }
         .onDisappear {
+            copyTask?.cancel()
             reviewLoadTask?.cancel()
             correctionReloadTask?.cancel()
             app.meetingPlaybackPositions[meeting.id] = player.currentTime
@@ -452,6 +464,22 @@ private struct MeetingWorkspaceDetail: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Meeting workspace")
         .accessibilityIdentifier("meeting.detail.workspace")
+        .sheet(item: $shareRequest) { request in
+            MeetingShareSheet(source: request.input, format: request.format, includeAttribution: app.settings.includeRecapAttribution)
+        }
+        .overlay(alignment: .bottom) {
+            if copyFeedback {
+                Label("Copied", systemImage: "checkmark")
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.bottom, 16)
+                    .allowsHitTesting(false)
+                    .task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        if !Task.isCancelled { copyFeedback = false }
+                    }
+            }
+        }
         .sheet(isPresented: $renamingMeeting) { MeetingRenameSheet(meeting: meeting) }
         .sheet(isPresented: $editingBoundaries) {
             MeetingBoundaryEditor(meeting: meeting) { try app.setMeetingBoundaries($0, for: meeting) }
@@ -513,20 +541,26 @@ private struct MeetingWorkspaceDetail: View {
     }
 
     private var shareMenuItems: [WorkspaceMenu.Item] {
-        let hasRecap = summary?.isEmpty == false || projection != nil
+        let hasSummary = summary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let hasTranscript = transcript?.segments.isEmpty == false
+        let hasRecap = hasSummary || shownProjection.map {
+            !$0.outcomes.decisionRecords.isEmpty || !$0.outcomes.openQuestions.isEmpty || $0.actionReferences.contains { $0.status != .done }
+        } == true
+        let hasDefaultDocument = hasRecap || shownProjection?.outcomes.actionItems.isEmpty == false
+        let hasDocument = hasDefaultDocument || hasTranscript || notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         return [
-            .init(title: "Copy recap for Slack / Email", enabled: hasRecap, action: copyRecap),
+            .init(title: "Review…", identifier: "meeting.share.review", enabled: hasDocument, action: { reviewShare(.recap) }),
+            .init(title: "Copy recap for Slack / Email", enabled: hasRecap, action: { copyShare(.recap) }),
+            .init(title: "Copy summary", enabled: hasSummary, action: { copyShare(.summary) }),
+            .init(title: "Copy transcript", enabled: hasTranscript, action: { copyShare(.transcript) }),
+            .separator,
+            .init(title: "Copy as Markdown", enabled: hasDefaultDocument, action: { copyShare(.markdown) }),
+            .init(title: "Export as Markdown…", enabled: hasDocument, action: { reviewShare(.markdown) }),
+            .init(title: "Export as HTML…", enabled: hasDocument, action: { reviewShare(.html) }),
             .init(title: MeetingRecapExporter.attributionToggleLabel,
                   identifier: "toolbar.recapAttribution",
                   selected: app.settings.includeRecapAttribution,
                   action: { app.settings.includeRecapAttribution.toggle() }),
-            .init(title: "Export as HTML…", action: exportHTML),
-            .separator,
-            .init(title: "Copy as Markdown", action: { MeetingMarkdownActions.copy(meeting) }),
-            .init(title: "Export as Markdown…", action: { exportError = MeetingMarkdownActions.export(meeting) }),
-            .separator,
-            .init(title: "Copy summary", enabled: summary?.isEmpty == false, action: copySummary),
-            .init(title: "Copy transcript", enabled: transcript?.segments.isEmpty == false, action: copyTranscript),
             .separator,
             .init(title: isExportingAudio ? "Exporting audio…" : "Export audio…",
                   enabled: !isExportingAudio && player.isLoaded, action: exportAudio),
@@ -534,7 +568,7 @@ private struct MeetingWorkspaceDetail: View {
                   enabled: !isExportingSpeech && summary?.isEmpty == false, action: exportSpokenSummary),
             .separator,
             .init(title: "Copy meeting path", identifier: "toolbar.copyMeetingPath",
-                  action: { MeetingMarkdownActions.copyText(folder.path(percentEncoded: false)) }),
+                  action: { copyText(folder.path(percentEncoded: false)) }),
         ]
     }
 
@@ -1412,31 +1446,40 @@ private struct MeetingWorkspaceDetail: View {
         }
     }
 
-    private func copyRecap() {
-        let text = MeetingRecapExporter.slackOrEmailRecap(
-            meeting: meeting,
-            summary: summary,
-            projection: projection,
-            includeAttribution: app.settings.includeRecapAttribution)
-        MeetingMarkdownActions.copyText(text)
+    private func shareInput(includeNotes: Bool = false, includeTranscript: Bool = false) -> MeetingShare {
+        MeetingRecapExporter.input(
+            meeting: meeting, summary: summary, projection: shownProjection,
+            notes: includeNotes ? notes : nil, transcript: includeTranscript ? transcript : nil,
+            presentation: speakerPresentation)
     }
 
-    private func exportHTML() {
-        exportError = MeetingMarkdownActions.exportHTML(
-            meeting,
-            summary: summary,
-            projection: projection,
-            transcript: transcript)
+    private func reviewShare(_ format: ShareFormat) {
+        copyTask?.cancel()
+        shareRequest = ShareRequest(input: shareInput(includeNotes: true, includeTranscript: true), format: format)
     }
 
-    private func copySummary() {
-        guard let summary, !summary.isEmpty else { return }
-        MeetingMarkdownActions.copyText(summary)
+    private func copyShare(_ format: ShareFormat) {
+        let selection = MeetingShareSelection(format: format, includeAttribution: app.settings.includeRecapAttribution)
+        copyTask?.cancel()
+        let input = shareInput(includeTranscript: format == .transcript)
+        copyTask = Task {
+            let content = await Task.detached(priority: .userInitiated) { selection.render(input) }.value
+            guard !Task.isCancelled else { return }
+            copyTask = nil
+            if content.text.isEmpty {
+                reviewShare(.markdown)
+            } else {
+                copyText(content.text)
+            }
+        }
     }
 
-    private func copyTranscript() {
-        guard let transcript, !transcript.segments.isEmpty else { return }
-        MeetingMarkdownActions.copyText(transcript.markdown)
+    private func copyText(_ text: String) {
+        copyTask?.cancel()
+        copyTask = nil
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        copyFeedback = NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func beginRenameSpeaker(_ speaker: String) {
@@ -2299,61 +2342,6 @@ private struct WorkspaceSpeakerRenameSheet: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(.quaternary, in: Capsule())
-        }
-    }
-}
-
-@MainActor
-private enum MeetingMarkdownActions {
-    static func copy(_ meeting: Meeting) {
-        copyText(SessionFormatter.getMarkdown(meeting, options: .all))
-    }
-
-    static func copyText(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-    }
-
-    static func export(_ meeting: Meeting) -> String? {
-        let panel = NSSavePanel()
-        panel.title = "Export Meeting as Markdown"
-        panel.nameFieldStringValue = "\(StorageManager.slugify(meeting.displayTitle)).md"
-        panel.canCreateDirectories = true
-        if let markdown = UTType(filenameExtension: "md") {
-            panel.allowedContentTypes = [markdown]
-        }
-        guard panel.runModal() == .OK, let destination = panel.url else { return nil }
-        do {
-            try SessionFormatter.getMarkdown(meeting, options: .all)
-                .write(to: destination, atomically: true, encoding: .utf8)
-            return nil
-        } catch {
-            return "Meeting export failed: \(error.localizedDescription)"
-        }
-    }
-
-    static func exportHTML(
-        _ meeting: Meeting,
-        summary: String?,
-        projection: MeetingOutcomeProjection?,
-        transcript: Transcript?
-    ) -> String? {
-        let panel = NSSavePanel()
-        panel.title = "Export Meeting Recap as HTML"
-        panel.nameFieldStringValue = "\(StorageManager.slugify(meeting.displayTitle)).html"
-        panel.canCreateDirectories = true
-        panel.allowedContentTypes = [.html]
-        guard panel.runModal() == .OK, let destination = panel.url else { return nil }
-        do {
-            let html = MeetingRecapExporter.staticHTML(
-                meeting: meeting,
-                summary: summary,
-                projection: projection,
-                transcript: transcript)
-            try html.write(to: destination, atomically: true, encoding: .utf8)
-            return nil
-        } catch {
-            return "Meeting export failed: \(error.localizedDescription)"
         }
     }
 }

@@ -135,6 +135,16 @@
     <string name="meeting_no_actions">No action items were extracted from this meeting.</string>
     <string name="meeting_no_decisions">No cited decisions were extracted.</string>
     <string name="meeting_notes_title">Your notes</string>
+    <string name="digest_share">Share Day Digest</string>
+    <string name="meeting_share">Share meeting</string>
+    <string name="meeting_share_attribution">Include LokalBot credit</string>
+    <string name="meeting_share_transcript">Include the transcript</string>
+    <string name="meeting_share_markdown">Markdown</string>
+    <string name="meeting_share_html">HTML</string>
+    <string name="share_export">Export</string>
+    <string name="meeting_share_empty">Choose content to share.</string>
+    <string name="share_failed">Couldn’t share this content. Try again.</string>
+    <string name="share_saved">File saved</string>
     <string name="meeting_rename">Rename meeting</string>
     <string name="meeting_rename_failed">Couldn’t save the new title. Try renaming the meeting again.</string>
     <string name="meeting_notes_caption">Notes are written on your computer and synced here.</string>
