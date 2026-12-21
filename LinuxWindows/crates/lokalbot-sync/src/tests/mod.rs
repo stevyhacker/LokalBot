@@ -330,7 +330,12 @@ impl Phone {
 
     pub fn paired(host: &Host) -> Self {
         let phone = Self::new();
-        phone.client.pair(host.offer()).unwrap();
+        let offer = host.offer();
+        match phone.client.pair(offer.clone()) {
+            Err(crate::SyncError::Unreachable(_)) => phone.client.pair(offer),
+            result => result,
+        }
+        .unwrap();
         phone
     }
 

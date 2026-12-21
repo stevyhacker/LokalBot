@@ -150,5 +150,5 @@ fn a_loopback_host_on_a_free_fixed_port_pairs() {
         return;
     };
     assert_eq!(host.server.bound_port(), port);
-    Phone::paired(&host);
+    Phone::new().client.pair(host.offer()).unwrap();
 }
