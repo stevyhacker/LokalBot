@@ -64,6 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task.detached(priority: .utility) {
                 TranscriptionModelStore.removeRetiredModels(appSupport: AppDirectories.applicationSupport)
             }
+            if Self.appState?.settings.summarizerBackend == .claudePlan {
+                Task { await ClaudeCodeModelCatalog.shared.refreshIfNeeded() }
+            }
         }
         if lokalbotLaunchesMenuBarOnly() {
             if LaunchAtLogin.wasLaunchedAtLogin || AppControlProtocol.isBackgroundLaunch() || AgentSetup.isLaunch() {

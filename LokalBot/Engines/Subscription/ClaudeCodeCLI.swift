@@ -81,6 +81,248 @@ enum ClaudeCodeCLI {
         }
     }
 
+    struct ModelEntry: Equatable, Identifiable, Sendable {
+        var slug: String
+        var resolvedModel: String
+        var displayName: String
+        var modelLabel: String
+        var overflow: Bool = false
+        var effortLevels: [ThinkReasoningLevel] = []
+        var supportsThinkingOff: Bool?
+
+        var id: String { slug }
+    }
+
+    static let fallbackModels: [ModelEntry] = [
+        .init(slug: "", resolvedModel: "", displayName: "Claude Code default", modelLabel: ""),
+        .init(slug: "fable", resolvedModel: "", displayName: "Fable", modelLabel: "Fable"),
+        .init(slug: "opus", resolvedModel: "", displayName: "Opus", modelLabel: "Opus"),
+        .init(slug: "sonnet", resolvedModel: "", displayName: "Sonnet", modelLabel: "Sonnet"),
+        .init(slug: "haiku", resolvedModel: "", displayName: "Haiku", modelLabel: "Haiku"),
+    ]
+
+    static let initializeModelsArguments: [String] = [
+        "-p",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--safe-mode",
+        "--tools", "",
+        "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#,
+        "--disable-slash-commands",
+        "--setting-sources", "",
+    ]
+
+    static let initializeModelsInput = Data(
+        (#"{"type":"control_request","request_id":"lokalbot-models","request":{"subtype":"initialize"}}"# + "\n").utf8
+    )
+
+    static func formatModelID(_ id: String) -> String? {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let (base, has1M) = splitContextSuffix(trimmed)
+        let parts = base.lowercased().split(separator: "-").map(String.init)
+        guard parts.count >= 3, parts[0] == "claude" else { return nil }
+        let suffix = has1M ? " (1M)" : ""
+        if isASCIIWord(parts[1]), parts[2].count <= 2, let major = Int(parts[2]) {
+            let minor = parts.count > 3 && parts[3].count <= 2 ? Int(parts[3]) : nil
+            let family = parts[1].prefix(1).uppercased() + parts[1].dropFirst()
+            let version = minor.map { "\(major).\($0)" } ?? "\(major)"
+            return "\(family) \(version)\(suffix)"
+        }
+        if parts[1].count <= 2, let major = Int(parts[1]) {
+            if parts.count >= 4, parts[2].count <= 2, let minor = Int(parts[2]), isASCIIWord(parts[3]) {
+                let family = parts[3].prefix(1).uppercased() + parts[3].dropFirst()
+                return "\(family) \(major).\(minor)\(suffix)"
+            }
+            if isASCIIWord(parts[2]) {
+                let family = parts[2].prefix(1).uppercased() + parts[2].dropFirst()
+                return "\(family) \(major)\(suffix)"
+            }
+        }
+        return nil
+    }
+
+    static func parseModelsOutput(_ data: Data) -> [ModelEntry] {
+        let text = String(decoding: data, as: UTF8.self)
+        for rawLine in text.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty,
+                  let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  json["type"] as? String == "control_response",
+                  let envelope = json["response"] as? [String: Any],
+                  envelope["subtype"] as? String == "success",
+                  let payload = envelope["response"] as? [String: Any],
+                  let list = payload["models"] as? [[String: Any]] else { continue }
+            let parsed = parseModelList(list)
+            if !parsed.isEmpty { return parsed }
+        }
+        return []
+    }
+
+    private static func parseModelList(_ list: [[String: Any]]) -> [ModelEntry] {
+        var seen: Set<String> = []
+        var entries: [ModelEntry] = []
+        for item in list {
+            let rawValue = (item["value"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawValue.isEmpty else { continue }
+            let slug = rawValue.lowercased() == "default" ? "" : rawValue
+            guard seen.insert(slug.lowercased()).inserted else { continue }
+            var resolvedModel = (item["resolvedModel"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if resolvedModel.isEmpty, !slug.isEmpty { resolvedModel = slug }
+            let rawDisplayName = (item["displayName"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let description = (item["description"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let modelLabel: String
+            let displayName: String
+            if slug.isEmpty {
+                let resolvedLabel = formatModelID(resolvedModel)
+                    ?? descriptionLead(description)
+                    ?? ""
+                modelLabel = resolvedLabel
+                displayName = resolvedLabel.isEmpty
+                    ? "Claude Code default"
+                    : "Claude Code default (\(resolvedLabel))"
+            } else {
+                let resolvedLabel: String
+                if !rawDisplayName.isEmpty, rawDisplayName.contains(where: \.isNumber) {
+                    resolvedLabel = rawDisplayName
+                } else if let formatted = formatModelID(resolvedModel) ?? formatModelID(slug) {
+                    resolvedLabel = formatted
+                } else if !rawDisplayName.isEmpty {
+                    resolvedLabel = rawDisplayName
+                } else {
+                    resolvedLabel = slug
+                }
+                modelLabel = resolvedLabel
+                displayName = resolvedLabel
+            }
+            let overflow = item["overflow"] as? Bool ?? false
+            let effortLevels = parseEffortLevels(item["supportedEffortLevels"] as? [String] ?? [])
+            let supportsThinkingOff = item["supportsThinkingOff"] as? Bool
+            entries.append(ModelEntry(
+                slug: slug,
+                resolvedModel: resolvedModel,
+                displayName: displayName,
+                modelLabel: modelLabel,
+                overflow: overflow,
+                effortLevels: effortLevels,
+                supportsThinkingOff: supportsThinkingOff))
+        }
+        return entries
+    }
+
+    private static func descriptionLead(_ description: String) -> String? {
+        guard let range = description.range(of: " · ") else { return nil }
+        let lead = description[..<range.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return lead.isEmpty ? nil : lead
+    }
+
+    private static func parseEffortLevels(_ raw: [String]) -> [ThinkReasoningLevel] {
+        var seen: Set<ThinkReasoningLevel> = []
+        var levels: [ThinkReasoningLevel] = []
+        for token in raw {
+            let level: ThinkReasoningLevel? = switch token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "low": .low
+            case "medium": .medium
+            case "high": .high
+            case "xhigh": .xhigh
+            case "max": .max
+            default: nil
+            }
+            if let level, seen.insert(level).inserted { levels.append(level) }
+        }
+        return levels
+    }
+
+    private static func splitContextSuffix(_ value: String) -> (base: String, has1M: Bool) {
+        if value.lowercased().hasSuffix("[1m]") {
+            return (String(value.dropLast(4)), true)
+        }
+        return (value, false)
+    }
+
+    private static func isASCIIWord(_ value: String) -> Bool {
+        !value.isEmpty && value.allSatisfy { $0.isASCII && $0.isLetter }
+    }
+
+    static func pickerChoices(models: [ModelEntry], selection: String,
+                              defaultTitle: String = "Claude Code default") -> [ChatGPTPlanModel] {
+        let source = models.isEmpty ? fallbackModels : models
+        var list = source.map { entry -> ChatGPTPlanModel in
+            if entry.slug.isEmpty {
+                let label = entry.modelLabel.isEmpty ? defaultTitle : "\(defaultTitle) (\(entry.modelLabel))"
+                return ChatGPTPlanModel(slug: "", displayName: label)
+            }
+            return ChatGPTPlanModel(slug: entry.slug, displayName: entry.displayName)
+        }
+        if !list.contains(where: { $0.slug.isEmpty }) {
+            list.insert(ChatGPTPlanModel(slug: "", displayName: defaultTitle), at: 0)
+        }
+        let trimmed = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, !list.contains(where: { $0.slug == trimmed }) {
+            list.append(ChatGPTPlanModel(slug: trimmed, displayName: formatModelID(trimmed) ?? trimmed))
+        }
+        return list
+    }
+
+    private static func labelForResolvedID(_ resolved: String, in models: [ModelEntry]) -> String {
+        if let entry = models.first(where: {
+            (!($0.resolvedModel.isEmpty) && $0.resolvedModel.caseInsensitiveCompare(resolved) == .orderedSame)
+                || (!($0.slug.isEmpty) && $0.slug.caseInsensitiveCompare(resolved) == .orderedSame)
+        }), !entry.modelLabel.isEmpty {
+            return entry.modelLabel
+        }
+        return formatModelID(resolved) ?? resolved
+    }
+
+    static func displayName(for model: String, in models: [ModelEntry],
+                            observed: [String: String] = [:]) -> String? {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (base, has1M) = splitContextSuffix(trimmed)
+        let suffix = has1M ? " (1M)" : ""
+        let key = base.lowercased()
+        if base.isEmpty {
+            if let resolved = observed[""], !resolved.isEmpty {
+                let label = labelForResolvedID(resolved, in: models)
+                return "\(label) (default)"
+            }
+            if let entry = models.first(where: { $0.slug.isEmpty }), !entry.modelLabel.isEmpty {
+                return "\(entry.modelLabel) (default)"
+            }
+            return nil
+        }
+        if let resolved = observed[key], !resolved.isEmpty {
+            let label = labelForResolvedID(resolved, in: models)
+            return label + suffix
+        }
+        if let entry = models.first(where: {
+            $0.slug.lowercased() == key || $0.resolvedModel.lowercased() == key
+        }), !entry.modelLabel.isEmpty {
+            return entry.modelLabel + suffix
+        }
+        return formatModelID(trimmed) ?? trimmed
+    }
+
+    static func models(executable: URL) async -> [ModelEntry]? {
+        guard let output = try? await PlanCLIProcess.withPrivateDirectory(
+            prefix: "LokalBot-claude-models",
+            files: [:],
+            failedError: ClaudePlanError.failed,
+            body: { directory in
+                try await ClaudeCodeProcess.run(
+                    executable: executable,
+                    arguments: initializeModelsArguments,
+                    environment: environment(for: executable),
+                    workingDirectory: directory,
+                    input: initializeModelsInput,
+                    timeout: .seconds(20))
+            }),
+              output.status == 0 else { return nil }
+        let parsed = parseModelsOutput(output.stdout)
+        return parsed.isEmpty ? nil : parsed
+    }
+
     static func authStatus(executable: URL) async throws -> AuthStatus {
         let output = try await ClaudeCodeProcess.run(
             executable: executable, arguments: ["auth", "status"],
@@ -97,6 +339,126 @@ enum ClaudeCodeCLI {
             environment: environment(for: executable), timeout: .seconds(20)) else { return nil }
         let text = String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : String(text.prefix(80))
+    }
+}
+
+@MainActor
+final class ClaudeCodeModelCatalog: ObservableObject {
+    static let shared = ClaudeCodeModelCatalog()
+
+    @Published private(set) var models: [ClaudeCodeCLI.ModelEntry] = []
+    @Published private(set) var revision: Int = 0
+
+    private var inFlight: Task<Void, Never>?
+    private var loaded = false
+
+    private final class Store: @unchecked Sendable {
+        static let shared = Store()
+        private let lock = NSLock()
+        private var models: [ClaudeCodeCLI.ModelEntry] = []
+        private var observed: [String: String] = [:]
+
+        func snapshot() -> (models: [ClaudeCodeCLI.ModelEntry], observed: [String: String]) {
+            lock.withLock { (models, observed) }
+        }
+
+        func setModels(_ next: [ClaudeCodeCLI.ModelEntry]) {
+            lock.withLock {
+                models = next
+                observed = [:]
+            }
+        }
+
+        func recordObserved(requested: String, resolved: String) -> Bool {
+            let key = requested.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let clean = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { return false }
+            return lock.withLock {
+                if observed[key] == clean { return false }
+                observed[key] = clean
+                return true
+            }
+        }
+
+        func reset() {
+            lock.withLock {
+                models = []
+                observed = [:]
+            }
+        }
+    }
+
+    nonisolated static func cachedModels() -> [ClaudeCodeCLI.ModelEntry] {
+        Store.shared.snapshot().models
+    }
+
+    nonisolated static func entry(for model: String) -> ClaudeCodeCLI.ModelEntry? {
+        let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.lowercased().hasSuffix("[1m]")
+            ? String(trimmed.dropLast(4)).lowercased() : trimmed.lowercased()
+        let models = Store.shared.snapshot().models
+        return models.first {
+            $0.slug.lowercased() == base || (!base.isEmpty && $0.resolvedModel.lowercased() == base)
+        }
+    }
+
+    nonisolated static func displayName(for model: String) -> String? {
+        let snapshot = Store.shared.snapshot()
+        return ClaudeCodeCLI.displayName(for: model, in: snapshot.models, observed: snapshot.observed)
+    }
+
+    nonisolated static func recordResolvedModel(requested: String, resolved: String) {
+        guard Store.shared.recordObserved(requested: requested, resolved: resolved) else { return }
+        Task { @MainActor in
+            ClaudeCodeModelCatalog.shared.revision &+= 1
+        }
+    }
+
+    func refreshIfNeeded() async {
+        guard !UITestRuntime.isUnitTesting, !loaded else { return }
+        await refresh(executable: nil, force: false)
+    }
+
+    func refresh(executable: URL? = nil, force: Bool = false) async {
+        if !force, loaded, !models.isEmpty { return }
+        if let existing = inFlight {
+            await existing.value
+            if !force { return }
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let target: URL?
+            if let executable {
+                target = executable
+            } else {
+                target = await ClaudeCodeLocator.shared.executable(refresh: force)
+            }
+            guard let target, let discovered = await ClaudeCodeCLI.models(executable: target) else {
+                self.loaded = true
+                return
+            }
+            Store.shared.setModels(discovered)
+            self.models = discovered
+            self.loaded = true
+            self.revision &+= 1
+        }
+        inFlight = task
+        await task.value
+        if inFlight == task { inFlight = nil }
+    }
+
+    static func setModelsForTesting(_ models: [ClaudeCodeCLI.ModelEntry]) {
+        Store.shared.setModels(models)
+        shared.models = models
+        shared.loaded = !models.isEmpty
+        shared.revision &+= 1
+    }
+
+    static func resetForTesting() {
+        Store.shared.reset()
+        shared.models = []
+        shared.loaded = false
+        shared.revision &+= 1
     }
 }
 

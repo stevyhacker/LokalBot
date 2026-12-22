@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -263,8 +264,497 @@ pub fn version(executable: &Path) -> Option<String> {
     (!text.is_empty()).then(|| text.chars().take(80).collect())
 }
 
-pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelEntry {
+    pub slug: String,
+    pub resolved_model: String,
+    pub display_name: String,
+    pub model_label: String,
+    pub overflow: bool,
+    pub effort_levels: Vec<ReasoningLevel>,
+    pub supports_thinking_off: Option<bool>,
+}
+
+const INITIALIZE_MODELS_ARGUMENTS: [&str; 16] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--no-session-persistence",
+    "--safe-mode",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--mcp-config",
+    r#"{"mcpServers":{}}"#,
+    "--disable-slash-commands",
+    "--setting-sources",
+    "",
+];
+
+const INITIALIZE_MODELS_INPUT: &str = "{\"type\":\"control_request\",\"request_id\":\"lokalbot-models\",\"request\":{\"subtype\":\"initialize\"}}\n";
+
+#[derive(Default)]
+struct ModelCache {
+    models: Vec<ModelEntry>,
+    observed: HashMap<String, String>,
+    attempted: bool,
+}
+
+fn model_cache() -> &'static Mutex<ModelCache> {
+    static CACHE: OnceLock<Mutex<ModelCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ModelCache::default()))
+}
+
+pub fn fallback_models() -> Vec<ModelEntry> {
+    [
+        ("", "Claude Code default", ""),
+        ("fable", "Fable", "Fable"),
+        ("opus", "Opus", "Opus"),
+        ("sonnet", "Sonnet", "Sonnet"),
+        ("haiku", "Haiku", "Haiku"),
+    ]
+    .into_iter()
+    .map(|(slug, display_name, model_label)| ModelEntry {
+        slug: slug.into(),
+        resolved_model: String::new(),
+        display_name: display_name.into(),
+        model_label: model_label.into(),
+        overflow: false,
+        effort_levels: Vec::new(),
+        supports_thinking_off: None,
+    })
+    .collect()
+}
+
+fn split_context_suffix(value: &str) -> (&str, bool) {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b"[1m]") {
+        (&value[..value.len() - 4], true)
+    } else {
+        (value, false)
+    }
+}
+
+fn is_ascii_word(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphabetic())
+}
+
+fn capitalize_ascii(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) => first.to_ascii_uppercase().to_string() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+pub fn format_model_id(id: &str) -> Option<String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (base, has_1m) = split_context_suffix(trimmed);
+    let lowered = base.to_ascii_lowercase();
+    let parts: Vec<&str> = lowered.split('-').collect();
+    if parts.len() < 3 || parts[0] != "claude" {
+        return None;
+    }
+    let suffix = if has_1m { " (1M)" } else { "" };
+    if is_ascii_word(parts[1])
+        && parts[2].len() <= 2
+        && let Ok(major) = parts[2].parse::<u32>()
+    {
+        let minor = parts
+            .get(3)
+            .filter(|p| p.len() <= 2)
+            .and_then(|p| p.parse::<u32>().ok());
+        let family = capitalize_ascii(parts[1]);
+        let version = match minor {
+            Some(minor) => format!("{major}.{minor}"),
+            None => major.to_string(),
+        };
+        return Some(format!("{family} {version}{suffix}"));
+    }
+    if parts[1].len() <= 2
+        && let Ok(major) = parts[1].parse::<u32>()
+    {
+        if parts.len() >= 4
+            && parts[2].len() <= 2
+            && let Ok(minor) = parts[2].parse::<u32>()
+            && is_ascii_word(parts[3])
+        {
+            let family = capitalize_ascii(parts[3]);
+            return Some(format!("{family} {major}.{minor}{suffix}"));
+        }
+        if is_ascii_word(parts[2]) {
+            let family = capitalize_ascii(parts[2]);
+            return Some(format!("{family} {major}{suffix}"));
+        }
+    }
+    None
+}
+
+fn description_lead(description: &str) -> Option<String> {
+    let (lead, _) = description.split_once(" · ")?;
+    let trimmed = lead.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn parse_effort_levels(raw: Option<&Value>) -> Vec<ReasoningLevel> {
+    let Some(items) = raw.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut levels = Vec::new();
+    for item in items {
+        let Some(token) = item.as_str() else {
+            continue;
+        };
+        let level = match token.trim().to_ascii_lowercase().as_str() {
+            "low" => Some(ReasoningLevel::Low),
+            "medium" => Some(ReasoningLevel::Medium),
+            "high" => Some(ReasoningLevel::High),
+            "xhigh" => Some(ReasoningLevel::Xhigh),
+            "max" => Some(ReasoningLevel::Max),
+            _ => None,
+        };
+        if let Some(level) = level
+            && !levels.contains(&level)
+        {
+            levels.push(level);
+        }
+    }
+    levels
+}
+
+pub fn parse_models_output(text: &str) -> Vec<ModelEntry> {
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(json) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if json.get("type").and_then(Value::as_str) != Some("control_response") {
+            continue;
+        }
+        let Some(envelope) = json.get("response") else {
+            continue;
+        };
+        if envelope.get("subtype").and_then(Value::as_str) != Some("success") {
+            continue;
+        }
+        let Some(list) = envelope
+            .get("response")
+            .and_then(|r| r.get("models"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        let parsed = parse_model_list(list);
+        if !parsed.is_empty() {
+            return parsed;
+        }
+    }
+    Vec::new()
+}
+
+fn parse_model_list(list: &[Value]) -> Vec<ModelEntry> {
+    let mut seen = HashSet::new();
+    let mut entries = Vec::new();
+    for item in list {
+        let raw_value = item
+            .get("value")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if raw_value.is_empty() {
+            continue;
+        }
+        let slug = if raw_value.eq_ignore_ascii_case("default") {
+            String::new()
+        } else {
+            raw_value.to_string()
+        };
+        if !seen.insert(slug.to_ascii_lowercase()) {
+            continue;
+        }
+        let mut resolved_model = item
+            .get("resolvedModel")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if resolved_model.is_empty() && !slug.is_empty() {
+            resolved_model = slug.clone();
+        }
+        let raw_display_name = item
+            .get("displayName")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let (model_label, display_name) = if slug.is_empty() {
+            let resolved_label = format_model_id(&resolved_model)
+                .or_else(|| description_lead(description))
+                .unwrap_or_default();
+            let display = if resolved_label.is_empty() {
+                "Claude Code default".to_string()
+            } else {
+                format!("Claude Code default ({resolved_label})")
+            };
+            (resolved_label, display)
+        } else {
+            let resolved_label = if !raw_display_name.is_empty()
+                && raw_display_name.chars().any(|c| c.is_ascii_digit())
+            {
+                raw_display_name.to_string()
+            } else if let Some(formatted) =
+                format_model_id(&resolved_model).or_else(|| format_model_id(&slug))
+            {
+                formatted
+            } else if !raw_display_name.is_empty() {
+                raw_display_name.to_string()
+            } else {
+                slug.clone()
+            };
+            (resolved_label.clone(), resolved_label)
+        };
+        let overflow = item
+            .get("overflow")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let effort_levels = parse_effort_levels(item.get("supportedEffortLevels"));
+        let supports_thinking_off = item.get("supportsThinkingOff").and_then(Value::as_bool);
+        entries.push(ModelEntry {
+            slug,
+            resolved_model,
+            display_name,
+            model_label,
+            overflow,
+            effort_levels,
+            supports_thinking_off,
+        });
+    }
+    entries
+}
+
+pub fn picker_choices(
+    models: &[ModelEntry],
+    selection: &str,
+    default_title: &str,
+) -> Vec<(String, String)> {
+    let fallback;
+    let source = if models.is_empty() {
+        fallback = fallback_models();
+        fallback.as_slice()
+    } else {
+        models
+    };
+    let mut list: Vec<(String, String)> = source
+        .iter()
+        .map(|entry| {
+            if entry.slug.is_empty() {
+                let label = if entry.model_label.is_empty() {
+                    default_title.to_string()
+                } else {
+                    format!("{default_title} ({})", entry.model_label)
+                };
+                (String::new(), label)
+            } else {
+                (entry.slug.clone(), entry.display_name.clone())
+            }
+        })
+        .collect();
+    if !list.iter().any(|(slug, _)| slug.is_empty()) {
+        list.insert(0, (String::new(), default_title.to_string()));
+    }
+    let trimmed = selection.trim();
+    if !trimmed.is_empty() && !list.iter().any(|(slug, _)| slug == trimmed) {
+        let label = format_model_id(trimmed).unwrap_or_else(|| trimmed.to_string());
+        list.push((trimmed.to_string(), label));
+    }
+    list
+}
+
+fn label_for_resolved_id(resolved: &str, models: &[ModelEntry]) -> String {
+    if let Some(entry) = models.iter().find(|e| {
+        (!e.resolved_model.is_empty() && e.resolved_model.eq_ignore_ascii_case(resolved))
+            || (!e.slug.is_empty() && e.slug.eq_ignore_ascii_case(resolved))
+    }) && !entry.model_label.is_empty()
+    {
+        return entry.model_label.clone();
+    }
+    format_model_id(resolved).unwrap_or_else(|| resolved.to_string())
+}
+
+pub fn display_name_in(
+    model: &str,
+    models: &[ModelEntry],
+    observed: &HashMap<String, String>,
+) -> Option<String> {
+    let trimmed = model.trim();
+    let (base, has_1m) = split_context_suffix(trimmed);
+    let suffix = if has_1m { " (1M)" } else { "" };
+    let key = base.to_ascii_lowercase();
+    if base.is_empty() {
+        if let Some(resolved) = observed.get("")
+            && !resolved.is_empty()
+        {
+            let label = label_for_resolved_id(resolved, models);
+            return Some(format!("{label} (default)"));
+        }
+        if let Some(entry) = models.iter().find(|e| e.slug.is_empty())
+            && !entry.model_label.is_empty()
+        {
+            return Some(format!("{} (default)", entry.model_label));
+        }
+        return None;
+    }
+    if let Some(resolved) = observed.get(&key)
+        && !resolved.is_empty()
+    {
+        let label = label_for_resolved_id(resolved, models);
+        return Some(format!("{label}{suffix}"));
+    }
+    if let Some(entry) = models
+        .iter()
+        .find(|e| e.slug.eq_ignore_ascii_case(base) || e.resolved_model.eq_ignore_ascii_case(base))
+        && !entry.model_label.is_empty()
+    {
+        return Some(format!("{}{suffix}", entry.model_label));
+    }
+    Some(format_model_id(trimmed).unwrap_or_else(|| trimmed.to_string()))
+}
+
+pub fn display_name_for(model: &str) -> Option<String> {
+    let cache = model_cache().lock();
+    display_name_in(model, &cache.models, &cache.observed)
+}
+
+pub fn cached_models() -> Vec<ModelEntry> {
+    model_cache().lock().models.clone()
+}
+
+pub fn record_resolved_model(requested: &str, resolved: &str) {
+    let key = requested.trim().to_ascii_lowercase();
+    let clean = resolved.trim();
+    if clean.is_empty() {
+        return;
+    }
+    model_cache().lock().observed.insert(key, clean.to_string());
+}
+
+fn initialize_arguments() -> Vec<String> {
+    INITIALIZE_MODELS_ARGUMENTS
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect()
+}
+
+pub(crate) fn probe_models(executable: &Path) -> Option<Vec<ModelEntry>> {
+    let directory = tempfile::Builder::new()
+        .prefix("LokalBot-claude-models-")
+        .tempdir()
+        .ok()?;
+    let args = initialize_arguments();
+    let mut command = Launch::for_executable(executable).command(&args);
+    command
+        .current_dir(directory.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = run_child(
+        command,
+        INITIALIZE_MODELS_INPUT,
+        None,
+        STATUS_TIMEOUT,
+        &mut |_| {},
+    )
+    .ok()?;
+    drop(directory);
+    if output.status != Some(0) {
+        return None;
+    }
+    let parsed = parse_models_output(&output.stdout);
+    (!parsed.is_empty()).then_some(parsed)
+}
+
+pub fn models_live(executable: &Path) -> Option<Vec<ModelEntry>> {
+    let parsed = probe_models(executable)?;
+    let mut cache = model_cache().lock();
+    cache.models = parsed.clone();
+    cache.observed.clear();
+    cache.attempted = true;
+    Some(parsed)
+}
+
+pub fn models(executable: &Path) -> Vec<ModelEntry> {
+    models_live(executable).unwrap_or_else(fallback_models)
+}
+
+pub fn refresh_models(force: bool) -> Vec<ModelEntry> {
+    {
+        let cache = model_cache().lock();
+        if !force && cache.attempted {
+            return cache.models.clone();
+        }
+    }
+    let Some(executable) = locate(force) else {
+        model_cache().lock().attempted = true;
+        return Vec::new();
+    };
+    if let Some(discovered) = models_live(&executable) {
+        return discovered;
+    }
+    model_cache().lock().attempted = true;
+    cached_models()
+}
+
+fn cached_entry(model: &str) -> Option<ModelEntry> {
+    let trimmed = model.trim();
+    let (base, _) = split_context_suffix(trimmed);
+    model_cache()
+        .lock()
+        .models
+        .iter()
+        .find(|entry| {
+            entry.slug.eq_ignore_ascii_case(base)
+                || (!base.is_empty() && entry.resolved_model.eq_ignore_ascii_case(base))
+        })
+        .cloned()
+}
+
+pub(crate) fn traits_for(model: &str, entry: Option<&ModelEntry>) -> (ReasoningSupport, bool) {
     use ReasoningLevel::*;
+    if let Some(entry) = entry {
+        let resolved_traits = ModelTraits::new(&entry.resolved_model.replace("[1m]", ""));
+        if !entry.effort_levels.is_empty() {
+            let thinks_by_default = entry
+                .supports_thinking_off
+                .map(|off| !off)
+                .unwrap_or(resolved_traits.thinks_by_default);
+            return (
+                ReasoningSupport::new(&entry.effort_levels, resolved_traits.default_effort),
+                thinks_by_default,
+            );
+        }
+        if entry.supports_thinking_off == Some(true) {
+            return (ReasoningSupport::new(&[], None), false);
+        }
+        if !entry.resolved_model.is_empty() {
+            return (
+                resolved_traits.reasoning_support(),
+                resolved_traits.thinks_by_default,
+            );
+        }
+    }
     let name = model.trim().to_lowercase();
     let alias = [
         "default", "opus", "sonnet", "haiku", "fable", "best", "opusplan",
@@ -278,6 +768,11 @@ pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
     }
     let traits = ModelTraits::new(&name.replace("[1m]", ""));
     (traits.reasoning_support(), traits.thinks_by_default)
+}
+
+pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
+    let entry = cached_entry(model);
+    traits_for(model, entry.as_ref())
 }
 
 fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Option<ReasoningLevel> {
@@ -590,18 +1085,21 @@ fn run_child(
     });
     let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
     let tail_writer = tail.clone();
-    let errors = std::thread::spawn(move || {
-        let Some(mut stderr) = stderr else { return };
-        let mut chunk = [0u8; 4096];
-        while let Ok(read) = stderr.read(&mut chunk) {
-            if read == 0 {
-                break;
+    let (stderr_done_tx, stderr_done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    std::thread::spawn(move || {
+        if let Some(mut stderr) = stderr {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = stderr.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                let mut tail = tail_writer.lock();
+                tail.extend_from_slice(&chunk[..read]);
+                let excess = tail.len().saturating_sub(16_384);
+                tail.drain(..excess);
             }
-            let mut tail = tail_writer.lock();
-            tail.extend_from_slice(&chunk[..read]);
-            let excess = tail.len().saturating_sub(16_384);
-            tail.drain(..excess);
         }
+        let _ = stderr_done_tx.send(());
     });
     let (lines, received) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -636,16 +1134,51 @@ fn run_child(
             break;
         }
     }
-    let status = child.wait().ok().and_then(|s| s.code());
+    let mut status = None;
     if stopped.is_none() {
-        let _ = errors.join();
+        loop {
+            match child.try_wait() {
+                Ok(Some(exit)) => {
+                    status = exit.code();
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                stopped = Some("cancelled");
+            } else if Instant::now() >= deadline {
+                stopped = Some("timed out");
+            }
+            if stopped.is_some() {
+                stop(&mut child);
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(remaining.min(Duration::from_millis(20)));
+        }
+    }
+    if stopped.is_some() {
+        status = child.wait().ok().and_then(|s| s.code());
+    } else {
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(500));
+        let _ = stderr_done_rx.recv_timeout(wait);
     }
     match stopped {
-        Some("timed out") => Err(PlanError::ClaudeFailed(format!(
-            "Claude Code didn't finish within {} minutes.",
-            timeout.as_secs() / 60
-        ))
-        .into()),
+        Some("timed out") => {
+            let seconds = timeout.as_secs();
+            let limit = if seconds < 60 {
+                format!("{seconds} seconds")
+            } else {
+                format!("{} minutes", seconds / 60)
+            };
+            Err(
+                PlanError::ClaudeFailed(format!("Claude Code didn't finish within {limit}."))
+                    .into(),
+            )
+        }
         _ => Ok(Output {
             status,
             stdout: out,
@@ -719,7 +1252,47 @@ impl Engine {
             });
         }
         let structured = request.json_schema.is_some();
-        reply(&output, streaming || structured, structured)
+        let streaming_output = streaming || structured;
+        if let Some(resolved) = resolved_model_from_output(&output, streaming_output) {
+            record_resolved_model(&self.model, &resolved);
+        }
+        reply(&output, streaming_output, structured)
+    }
+}
+
+pub(crate) fn resolved_model_from_output(output: &Output, streaming: bool) -> Option<String> {
+    let mut result: Option<Value> = None;
+    if streaming {
+        for line in output.stdout.lines() {
+            let Ok(json) = serde_json::from_str::<Value>(line.trim()) else {
+                continue;
+            };
+            if json.get("type").and_then(Value::as_str) == Some("system")
+                && json.get("subtype").and_then(Value::as_str) == Some("init")
+                && let Some(model) = json
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                return Some(model.to_string());
+            }
+            if json.get("type").and_then(Value::as_str) == Some("result") {
+                result = Some(json);
+            }
+        }
+    } else {
+        result = serde_json::from_str::<Value>(output.stdout.trim()).ok();
+    }
+    let model_usage = result.as_ref()?.get("modelUsage")?.as_object()?;
+    if model_usage.len() == 1 {
+        model_usage
+            .keys()
+            .next()
+            .map(|k| k.trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
     }
 }
 

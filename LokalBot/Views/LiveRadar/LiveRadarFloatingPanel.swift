@@ -132,6 +132,7 @@ struct LiveRadarPanelView: View {
     @ObservedObject var transcriber: LiveMeetingTranscriber
     @ObservedObject var recording: RecordingController
     @ObservedObject var model: LiveRadarPanelModel
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
