@@ -224,6 +224,7 @@ pub fn replay_case(input: &Input, case: &Case, think: &ThinkClient) -> Observati
         bundle_id: None,
         window_title: s.window_title.clone(),
         visible_text: s.text.clone(),
+        draft_excluded: true,
     });
     let mut replayer = Replayer {
         think,

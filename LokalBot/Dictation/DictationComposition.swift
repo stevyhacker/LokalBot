@@ -9,7 +9,6 @@ struct DictationScreenTarget: Equatable, Sendable {
     let appName: String
     let bundleID: String?
     var focusIdentityKey: String?
-    var fieldFrame: CGRect?
 
     @MainActor
     static func frontmost() -> Self? {
@@ -33,6 +32,7 @@ struct DictationScreenContext: Equatable, Sendable {
     let windowTitle: String
     let visibleText: String
     var identity: DictationScreenContextIdentity?
+    var draftExcluded: Bool = false
 }
 
 enum DictationScreenPrivacy {
@@ -177,6 +177,14 @@ enum DictationScreenText {
         }
     }
 
+    static func stableFieldFrame(before: CGRect?, after: CGRect?, in windowFrame: CGRect) -> CGRect? {
+        guard let before, let after, before == after,
+              !before.isNull, !before.isEmpty,
+              before.width > 0, before.height > 0,
+              before.intersects(windowFrame) else { return nil }
+        return before
+    }
+
     static func extract(
         from lines: [CotypingWindowText.Line],
         fieldFrame: CGRect?,
@@ -244,14 +252,16 @@ final class DictationScreenContextCapture {
         guard CGPreflightScreenCaptureAccess() else { return metadata }
 
         do {
-            let text = try await captureVisibleText(
+            let captured = try await captureVisibleText(
                 target: target, snapshot: snapshot, identity: identity, policy: policy)
             guard !Task.isCancelled else { return nil }
             return DictationScreenContext(
                 appName: target.appName,
                 bundleID: target.bundleID,
                 windowTitle: ScreenContextPrivacy.redact(title).text,
-                visibleText: ScreenContextPrivacy.redact(text).text, identity: identity)
+                visibleText: ScreenContextPrivacy.redact(captured.text).text,
+                identity: identity,
+                draftExcluded: captured.draftExcluded)
         } catch {
             if Task.isCancelled { return nil }
             lokalbotLog("dictation screen context skipped: \(error.localizedDescription)")
@@ -266,7 +276,7 @@ final class DictationScreenContextCapture {
         snapshot: ScreenAccessibilitySnapshot,
         identity: DictationScreenContextIdentity,
         policy: DictationScreenCapturePolicy
-    ) async throws -> String {
+    ) async throws -> (text: String, draftExcluded: Bool) {
         let content = try await SCShareableContent.excludingDesktopWindows(
             false, onScreenWindowsOnly: true)
         guard !Task.isCancelled, await contextStillMatches(target, identity: identity, policy: policy) else {
@@ -303,9 +313,15 @@ final class DictationScreenContextCapture {
         configuration.showsCursor = false
         configuration.capturesAudio = false
 
+        let beforeFocus = await verifiedFocusField(target)
+        guard !Task.isCancelled, beforeFocus.matches else {
+            throw DictationScreenCaptureFailure.focusChanged
+        }
         let image = try await SCScreenshotManager.captureImage(
             contentFilter: filter, configuration: configuration)
-        guard !Task.isCancelled, await contextStillMatches(target, identity: identity, policy: policy) else {
+        let afterFocus = await verifiedFocusField(target)
+        guard !Task.isCancelled, afterFocus.matches,
+              await contextStillMatches(target, identity: identity, policy: policy) else {
             throw DictationScreenCaptureFailure.focusChanged
         }
         guard let lines = await DictationScreenText.recognizeLines(
@@ -316,15 +332,26 @@ final class DictationScreenContextCapture {
               await contextStillMatches(target, identity: identity, policy: policy) else {
             throw DictationScreenCaptureFailure.focusChanged
         }
-        return DictationScreenText.extract(
-            from: lines, fieldFrame: target.fieldFrame, windowFrame: window.frame)
+        let activeField = DictationScreenText.stableFieldFrame(
+            before: beforeFocus.fieldFrame,
+            after: afterFocus.fieldFrame,
+            in: window.frame)
+        let text = DictationScreenText.extract(
+            from: lines, fieldFrame: activeField, windowFrame: window.frame)
+        return (text, activeField != nil)
+    }
+
+    private func verifiedFocusField(_ target: DictationScreenTarget) async -> (matches: Bool, fieldFrame: CGRect?) {
+        guard target.stillOwnsFocus, let identity = target.focusIdentityKey else { return (false, nil) }
+        let focus = await focusReader.capture()
+        guard DictationScreenPrivacy.allowsCapture(focus: focus, target: target),
+              focus.snapshot?.focusIdentityKey == identity,
+              target.stillOwnsFocus else { return (false, nil) }
+        return (true, focus.snapshot?.fieldFrame)
     }
 
     private func focusMatches(_ target: DictationScreenTarget) async -> Bool {
-        guard target.stillOwnsFocus, let identity = target.focusIdentityKey else { return false }
-        let focus = await focusReader.capture()
-        return DictationScreenPrivacy.allowsCapture(focus: focus, target: target)
-            && focus.snapshot?.focusIdentityKey == identity && target.stillOwnsFocus
+        await verifiedFocusField(target).matches
     }
 
     func contextStillMatches(_ target: DictationScreenTarget, identity: DictationScreenContextIdentity,

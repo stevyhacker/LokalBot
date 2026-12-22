@@ -52,11 +52,13 @@ enum DictationScreenVocabulary {
         if let cleanTitle = cleanedLine(context.windowTitle) {
             orderedLines.append(cleanTitle)
         }
-        let bodyLines = ScreenContextPrivacy.redact(context.visibleText).text
-            .components(separatedBy: .newlines)
-            .compactMap(cleanedLine)
-            .reversed()
-        orderedLines.append(contentsOf: bodyLines)
+        if context.draftExcluded {
+            let bodyLines = ScreenContextPrivacy.redact(context.visibleText).text
+                .components(separatedBy: .newlines)
+                .compactMap(cleanedLine)
+                .reversed()
+            orderedLines.append(contentsOf: bodyLines)
+        }
 
         var seenKeys = Set<String>()
         var terms: [String] = []

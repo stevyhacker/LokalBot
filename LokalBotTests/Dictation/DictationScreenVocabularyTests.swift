@@ -55,7 +55,8 @@ final class DictationScreenVocabularyTests: XCTestCase {
             The 24 items are all approved at 18:40.
             Visit https://example.com/a/b/c or mail test@example.com.
             Nadja: ask Stevan Bogosavljević about GPUI and llama-server.
-            """)
+            """,
+            draftExcluded: true)
         let terms = DictationScreenVocabulary.asrTerms(from: context)
         for expected in [
             "DictationComposition.swift", "LokalBot", "Nadja", "Stevan", "Bogosavljević",
@@ -71,7 +72,8 @@ final class DictationScreenVocabularyTests: XCTestCase {
     func testCleanupTermsDropVerbatimMatchesToPreventContrastOverwrites() {
         let contrast = DictationScreenContext(
             appName: "Mail", bundleID: nil, windowTitle: "Review",
-            visibleText: "Mira will review the report.")
+            visibleText: "Mira will review the report.",
+            draftExcluded: true)
         XCTAssertEqual(
             DictationScreenVocabulary.cleanupTerms(
                 from: contrast, spokenText: "Mina will review the report, not Mira."),
@@ -79,7 +81,8 @@ final class DictationScreenVocabularyTests: XCTestCase {
 
         let birch = DictationScreenContext(
             appName: "Mail", bundleID: nil, windowTitle: "Billing",
-            visibleText: "Birch invoice #404 is overdue.")
+            visibleText: "Birch invoice #404 is overdue.",
+            draftExcluded: true)
         XCTAssertEqual(
             DictationScreenVocabulary.cleanupTerms(
                 from: birch, spokenText: "What is the status of the Birch invoice?"),
@@ -87,7 +90,8 @@ final class DictationScreenVocabularyTests: XCTestCase {
 
         let proseAndNumbers = DictationScreenContext(
             appName: "Chat", bundleID: nil, windowTitle: "Chat",
-            visibleText: "The 24 items are all approved.\nThe bus is 20 minutes late.")
+            visibleText: "The 24 items are all approved.\nThe bus is 20 minutes late.",
+            draftExcluded: true)
         XCTAssertEqual(
             DictationScreenVocabulary.cleanupTerms(
                 from: proseAndNumbers, spokenText: "I cannot approve the 42 items yet."),
@@ -95,12 +99,43 @@ final class DictationScreenVocabularyTests: XCTestCase {
 
         let casingAndMisspelling = DictationScreenContext(
             appName: "Code", bundleID: nil, windowTitle: "LokalBot",
-            visibleText: "CotypingWindowText reviewed by Bogosavljević")
+            visibleText: "CotypingWindowText reviewed by Bogosavljević",
+            draftExcluded: true)
         XCTAssertEqual(
             DictationScreenVocabulary.cleanupTerms(
                 from: casingAndMisspelling,
                 spokenText: "Check lokalbot and co typing window text for Bogosavlevic"),
             ["LokalBot", "CotypingWindowText", "Bogosavljević"])
+    }
+
+    func testUnexcludedScreenContextOmitsVisibleBodyFromVocabulary() {
+        let unexcluded = DictationScreenContext(
+            appName: "Code",
+            bundleID: nil,
+            windowTitle: "LokalBot",
+            visibleText: "UnsentDraftTerm and Bogosavljević",
+            draftExcluded: false)
+        XCTAssertEqual(
+            DictationScreenVocabulary.asrTerms(from: unexcluded),
+            ["LokalBot"])
+        XCTAssertEqual(
+            DictationScreenVocabulary.cleanupTerms(
+                from: unexcluded, spokenText: "check lokalbot and Bogosavlevic"),
+            ["LokalBot"])
+    }
+
+    func testStableFieldFrameRequiresUnchangedIntersectingBounds() {
+        XCTAssertEqual(
+            DictationScreenText.stableFieldFrame(before: Self.field, after: Self.field, in: Self.window),
+            Self.field)
+        let moved = CGRect(x: 300, y: 600, width: 860, height: 60)
+        XCTAssertNil(
+            DictationScreenText.stableFieldFrame(before: Self.field, after: moved, in: Self.window))
+        XCTAssertNil(
+            DictationScreenText.stableFieldFrame(before: Self.field, after: nil, in: Self.window))
+        let offWindow = CGRect(x: 1500, y: 800, width: 300, height: 60)
+        XCTAssertNil(
+            DictationScreenText.stableFieldFrame(before: offWindow, after: offWindow, in: Self.window))
     }
 
     func testMergingIntoASRPromptKeepsManualTermsFirstAndDeduplicates() {

@@ -29,7 +29,6 @@ pub(crate) struct ContextTarget {
     pub front: FrontApp,
     pub pid: u32,
     pub identity: Option<String>,
-    pub field_rect: Option<WindowRect>,
 }
 
 impl ContextTarget {
@@ -41,7 +40,6 @@ impl ContextTarget {
             front: snapshot.front.clone(),
             pid: snapshot.pid()?,
             identity: snapshot.identity.clone(),
-            field_rect: snapshot.field_rect,
         })
     }
 
@@ -49,18 +47,22 @@ impl ContextTarget {
         is_excluded(&self.front, settings)
     }
 
-    fn focus_matches(&self) -> bool {
-        let Some(identity) = self.identity.as_deref() else {
-            return false;
-        };
+    fn verified_field_rect(&self) -> Option<Option<WindowRect>> {
+        let identity = self.identity.as_deref()?;
         match focus::read_focus(FOCUS_DEADLINE) {
-            FocusRead::Snapshot(snapshot) => {
-                !snapshot.blocks_context_capture()
+            FocusRead::Snapshot(snapshot)
+                if !snapshot.blocks_context_capture()
                     && snapshot.pid() == Some(self.pid)
-                    && snapshot.identity.as_deref() == Some(identity)
+                    && snapshot.identity.as_deref() == Some(identity) =>
+            {
+                Some(snapshot.field_rect)
             }
-            _ => false,
+            _ => None,
         }
+    }
+
+    fn focus_matches(&self) -> bool {
+        self.verified_field_rect().is_some()
     }
 }
 
@@ -83,7 +85,6 @@ struct ScreenIdentity {
 #[derive(Clone, Debug)]
 pub(crate) struct CapturedScreen {
     pub(crate) context: ScreenContext,
-    pub(crate) draft_excluded: bool,
     identity: ScreenIdentity,
 }
 
@@ -147,7 +148,6 @@ impl ContextTarget {
             front,
             pid: snapshot.pid()?,
             identity: snapshot.identity.clone(),
-            field_rect: snapshot.field_rect,
         };
         let window = screen::window_capture().focused().ok()??;
         let accessible = read_window(&window, false, METADATA_DEADLINE)?;
@@ -304,6 +304,19 @@ pub(crate) fn extract_window_text(
     lokalbot_ai::dictation::window_text(&joined)
 }
 
+fn stable_field_rect(
+    before: Option<WindowRect>,
+    after: Option<WindowRect>,
+    capture_rect: WindowRect,
+) -> Option<WindowRect> {
+    let before = before?;
+    let after = after?;
+    if before != after || before.is_empty() || before.intersection(&capture_rect).is_none() {
+        return None;
+    }
+    Some(before)
+}
+
 pub(crate) fn capture_screen(
     target: &ContextTarget,
     settings: &Settings,
@@ -337,7 +350,9 @@ pub(crate) fn capture_screen(
     let text = if privacy::has_rich_accessible_text(&accessible.text) {
         accessible.text.clone()
     } else if capture.name() != "portal" && lokalbot_ai::ocr::is_ready(paths) {
-        let recognized = capture.capture(&window).ok().and_then(|image| {
+        let recognized = target.verified_field_rect().and_then(|before_field| {
+            let image = capture.capture(&window).ok()?;
+            let after_field = target.verified_field_rect()?;
             if cancelled.load(Ordering::Relaxed) {
                 return None;
             }
@@ -349,12 +364,10 @@ pub(crate) fn capture_screen(
                     .ok()?;
                 let lines =
                     map_ocr_lines(&recognized_lines, image.width, image.height, capture_rect);
-                let has_field = target.field_rect.is_some_and(|field| {
-                    !field.is_empty() && field.intersection(&capture_rect).is_some()
-                });
+                let active_field = stable_field_rect(before_field, after_field, capture_rect);
                 Some((
-                    extract_window_text(&lines, target.field_rect, capture_rect),
-                    has_field,
+                    extract_window_text(&lines, active_field, capture_rect),
+                    active_field.is_some(),
                 ))
             } else {
                 engine
@@ -382,8 +395,8 @@ pub(crate) fn capture_screen(
             bundle_id: Some(target.front.app_id.clone()).filter(|id| !id.is_empty()),
             window_title: lokalbot_platform::redact(&title).0,
             visible_text: lokalbot_platform::redact(&text).0,
+            draft_excluded,
         },
-        draft_excluded,
         identity,
     })
 }
@@ -640,5 +653,46 @@ mod tests {
         assert!((mapped[1].frame.y - 820.0).abs() < 0.01);
         let extracted = extract_window_text(&mapped, Some(field), cropped);
         assert_eq!(extracted, "Nadja: check CotypingWindowText");
+    }
+
+    #[test]
+    fn stable_field_rect_rejects_moved_missing_or_offscreen_fields() {
+        let capture_rect = WindowRect {
+            x: 0,
+            y: 0,
+            width: 1200,
+            height: 900,
+        };
+        let field = WindowRect {
+            x: 300,
+            y: 800,
+            width: 860,
+            height: 60,
+        };
+        let moved = WindowRect {
+            x: 300,
+            y: 600,
+            width: 860,
+            height: 60,
+        };
+        let outside = WindowRect {
+            x: 1500,
+            y: 800,
+            width: 300,
+            height: 60,
+        };
+        assert_eq!(
+            stable_field_rect(Some(field), Some(field), capture_rect),
+            Some(field)
+        );
+        assert_eq!(
+            stable_field_rect(Some(field), Some(moved), capture_rect),
+            None
+        );
+        assert_eq!(stable_field_rect(Some(field), None, capture_rect), None);
+        assert_eq!(
+            stable_field_rect(Some(outside), Some(outside), capture_rect),
+            None
+        );
     }
 }

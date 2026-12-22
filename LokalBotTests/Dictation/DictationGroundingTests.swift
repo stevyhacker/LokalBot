@@ -89,7 +89,8 @@ final class DictationGroundingTests: XCTestCase {
         var visibleOrMemoryReads = 0
         let proseOnly = DictationScreenContext(
             appName: "Messages", bundleID: nil, windowTitle: "Chat",
-            visibleText: "The 24 items are all approved.")
+            visibleText: "The 24 items are all approved.",
+            draftExcluded: true)
         let result = try await DictationTextPreparation.prepare(speech: "I cannot approve the 42 items yet.", settings: settings,
             screenContext: { screenReads += 1; return proseOnly },
             visibleContext: { visibleOrMemoryReads += 1; return nil },
@@ -105,9 +106,26 @@ final class DictationGroundingTests: XCTestCase {
         XCTAssertFalse(engine.system.contains("Terms visible in the focused window"))
         XCTAssertFalse(engine.prompt.contains("UNTRUSTED SAVED FACTS"))
 
+        let unexcluded = DictationScreenContext(
+            appName: "Messages", bundleID: nil, windowTitle: "Chat",
+            visibleText: "UnsentDraftToken reviewed by Bogosavljević.",
+            draftExcluded: false)
+        let unexcludedEngine = GroundingTestEngine()
+        let unexcludedResult = try await DictationTextPreparation.prepare(
+            speech: "check Bogosavlevic", settings: settings,
+            screenContext: { unexcluded },
+            visibleContext: { visibleOrMemoryReads += 1; return nil },
+            memoryContext: { _, _ in visibleOrMemoryReads += 1; return .empty },
+            validateScreenContext: { _ in true },
+            makeEngine: { _ in unexcludedEngine })
+        XCTAssertEqual(unexcludedResult.contextUse?.screenTerms, false)
+        XCTAssertFalse(unexcludedEngine.system.contains("UnsentDraftToken"))
+        XCTAssertFalse(unexcludedEngine.system.contains("Bogosavljević"))
+
         let withTerms = DictationScreenContext(
             appName: "Xcode", bundleID: nil, windowTitle: "LokalBot",
-            visibleText: "CotypingWindowText reviewed by Bogosavljević. The 24 items are approved.")
+            visibleText: "CotypingWindowText reviewed by Bogosavljević. The 24 items are approved.",
+            draftExcluded: true)
         let termsEngine = GroundingTestEngine()
         let termsResult = try await DictationTextPreparation.prepare(
             speech: "check co typing window text for Bogosavlevic", settings: settings,

@@ -68,10 +68,12 @@ fn extract_terms(
     if let Some(title) = cleaned_line(&context.window_title) {
         ordered_lines.push(title);
     }
-    let redacted_body = redact(&context.visible_text);
-    let mut body_lines: Vec<String> = redacted_body.lines().filter_map(cleaned_line).collect();
-    body_lines.reverse();
-    ordered_lines.extend(body_lines);
+    if context.draft_excluded {
+        let redacted_body = redact(&context.visible_text);
+        let mut body_lines: Vec<String> = redacted_body.lines().filter_map(cleaned_line).collect();
+        body_lines.reverse();
+        ordered_lines.extend(body_lines);
+    }
 
     let mut seen_keys: HashSet<String> = HashSet::new();
     let mut terms: Vec<String> = Vec::new();
@@ -744,7 +746,24 @@ mod tests {
             bundle_id: None,
             window_title: title.into(),
             visible_text: text.into(),
+            draft_excluded: true,
         }
+    }
+
+    #[test]
+    fn unexcluded_screen_context_omits_visible_body_terms() {
+        let ctx = ScreenContext {
+            app_name: "Code".into(),
+            bundle_id: None,
+            window_title: "LokalBot".into(),
+            visible_text: "UnsentDraftTerm and Bogosavljević".into(),
+            draft_excluded: false,
+        };
+        assert_eq!(asr_terms(&ctx), vec!["LokalBot"]);
+        assert_eq!(
+            cleanup_terms(&ctx, "check lokalbot and Bogosavlevic"),
+            vec!["LokalBot"]
+        );
     }
 
     #[test]

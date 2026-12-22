@@ -406,7 +406,6 @@ final class DictationCoordinator: ObservableObject {
                       !Task.isCancelled else { return nil }
                 var boundTarget = screenTarget
                 boundTarget.focusIdentityKey = capture.snapshot?.focusIdentityKey
-                boundTarget.fieldFrame = capture.snapshot?.fieldFrame
                 return await screenContextProvider(boundTarget, policy)
             }
         }
@@ -486,7 +485,6 @@ final class DictationCoordinator: ObservableObject {
                    DictationScreenPrivacy.allowsCapture(focus: focusCapture, target: screenTarget) {
                     self.contextTarget = screenTarget
                     self.contextTarget?.focusIdentityKey = focusCapture.snapshot?.focusIdentityKey
-                    self.contextTarget?.fieldFrame = focusCapture.snapshot?.fieldFrame
                 }
                 self.pausedMediaSession = pausedMedia
                 localMediaSession = nil
@@ -691,6 +689,7 @@ final class DictationCoordinator: ObservableObject {
                deliveryTargetIssue != .secureField,
                !config.transcriptionModel.isRemote,
                let captured = await Self.screenContextForASR(contextTask),
+               captured.draftExcluded,
                await screenContextIsCurrentForASR(captured, frozen: config) {
                 let terms = DictationScreenVocabulary.asrTerms(from: captured)
                 asrConfig.transcriptionPrompt = DictationScreenVocabulary.mergingIntoASRPrompt(

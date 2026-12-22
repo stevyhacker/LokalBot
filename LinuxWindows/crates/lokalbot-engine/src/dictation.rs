@@ -977,7 +977,7 @@ fn process(
     {
         match rx.recv_timeout(ASR_SCREEN_WAIT) {
             Ok(captured) => {
-                if let Some(screen) = captured.as_ref().filter(|s| s.draft_excluded) {
+                if let Some(screen) = captured.as_ref().filter(|s| s.context.draft_excluded) {
                     let current = shared.settings();
                     if permissions_match(settings, &current)
                         && target

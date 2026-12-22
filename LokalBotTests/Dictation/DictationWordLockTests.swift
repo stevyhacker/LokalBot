@@ -228,6 +228,41 @@ final class DictationWordLockTests: XCTestCase {
             screenTerms: ["Nadja", "Juniper"])
         XCTAssertEqual(smuggled.broken, [.screenTerm])
         XCTAssertEqual(smuggled.text, "send it to Nadjia")
+
+        let partialContainment = lock.kept(
+            spoken: "ask anna about the release",
+            cleaned: "Ask Annabelle about the release.",
+            screenTerms: ["Annabelle"])
+        XCTAssertEqual(partialContainment.broken, [.screenTerm])
+        XCTAssertEqual(partialContainment.text, "ask anna about the release")
+
+        let reusedSpoken = lock.kept(
+            spoken: "send it to Nadjia",
+            cleaned: "Send it to Nadja and Nadya.",
+            screenTerms: ["Nadja", "Nadya"])
+        XCTAssertEqual(reusedSpoken.broken, [.screenTerm])
+        XCTAssertEqual(reusedSpoken.text, "send it to Nadjia")
+
+        let duplicateWordPreserved = lock.kept(
+            spoken: "we should reuse co typing before typing",
+            cleaned: "We should reuse Cotyping before typing.",
+            screenTerms: ["Cotyping"])
+        XCTAssertEqual(duplicateWordPreserved.broken, [])
+        XCTAssertEqual(duplicateWordPreserved.text, "We should reuse Cotyping before typing.")
+
+        let splitCompound = lock.kept(
+            spoken: "check lokalbot today",
+            cleaned: "Check Lokal Bot today.",
+            screenTerms: ["Lokal", "Bot"])
+        XCTAssertEqual(splitCompound.broken, [])
+        XCTAssertEqual(splitCompound.text, "Check Lokal Bot today.")
+
+        let splitCompoundWithExtra = lock.kept(
+            spoken: "check lokalbot today",
+            cleaned: "Check Lokal Bot Annabelle today.",
+            screenTerms: ["Lokal", "Bot", "Annabelle"])
+        XCTAssertEqual(splitCompoundWithExtra.broken, [.screenTerm])
+        XCTAssertEqual(splitCompoundWithExtra.text, "check lokalbot today")
     }
 }
 

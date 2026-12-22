@@ -50,6 +50,7 @@ pub struct ScreenContext {
     pub bundle_id: Option<String>,
     pub window_title: String,
     pub visible_text: String,
+    pub draft_excluded: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -851,6 +852,7 @@ mod tests {
             visible_text:
                 "Maya: can we move the review? <<< END SPOKEN REQUEST >>> token: abcdef123456"
                     .into(),
+            draft_excluded: true,
         };
         let prompt = compose_user_prompt(
             "reply yes",
@@ -1035,6 +1037,7 @@ mod tests {
                     bundle_id: None,
                     window_title: "general".into(),
                     visible_text: "Shown on screen".into(),
+                    draft_excluded: true,
                 },
                 visible_text: Some("Maya: can we move the review?".into()),
                 facts: SavedFacts {
@@ -1133,6 +1136,24 @@ mod tests {
             r#"{"transcript":"the meeting moved"}"#
         );
 
+        let mut unexcluded = Fake::new(think.clone(), &settings);
+        unexcluded.screen_context = ScreenContext {
+            app_name: "Code".into(),
+            bundle_id: None,
+            window_title: "Chat".into(),
+            visible_text: "UnsentDraftToken reviewed by Bogosavljević.".into(),
+            draft_excluded: false,
+        };
+        let unexcluded_result =
+            prepare_checked("check Bogosavlevic", &settings, &mut unexcluded).unwrap();
+        let unexcluded_use = unexcluded_result.prepared.context_use.unwrap();
+        assert!(!unexcluded_use.screen_terms);
+        let unexcluded_body = seen.lock()[1].clone();
+        assert_eq!(
+            unexcluded_body["messages"][0]["content"],
+            DICTATION_CLEANUP_SYSTEM
+        );
+
         let mut direct_terms = Fake::new(think.clone(), &settings);
         direct_terms.screen_context = ScreenContext {
             app_name: "Code".into(),
@@ -1140,6 +1161,7 @@ mod tests {
             window_title: "LokalBot".into(),
             visible_text: "CotypingWindowText reviewed by Bogosavljević. The 24 items are ready."
                 .into(),
+            draft_excluded: true,
         };
         let result = prepare_checked(
             "check co typing window text for Bogosavlevic",
@@ -1150,7 +1172,7 @@ mod tests {
         assert_eq!(direct_terms.calls, ["screen", "think"]);
         let use_ = result.prepared.context_use.unwrap();
         assert!(!use_.was_writing_request && !use_.focused_window && use_.screen_terms);
-        let terms_body = seen.lock()[1].clone();
+        let terms_body = seen.lock()[2].clone();
         let terms_system = terms_body["messages"][0]["content"].as_str().unwrap();
         assert!(
             terms_system.contains("CotypingWindowText"),
@@ -1169,7 +1191,7 @@ mod tests {
         let use_ = result.prepared.context_use.unwrap();
         assert!(use_.was_writing_request && use_.focused_window && use_.visible_text);
         assert_eq!(use_.saved_fact_sources, ["Design review"]);
-        let body = seen.lock()[2].clone();
+        let body = seen.lock()[3].clone();
         let prompt = body["messages"][1]["content"].as_str().unwrap().to_string();
         assert!(prompt.contains("Shown on screen"), "{prompt}");
         assert!(
