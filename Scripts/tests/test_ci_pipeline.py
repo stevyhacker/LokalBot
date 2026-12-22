@@ -902,6 +902,7 @@ class TestArtifactTests(unittest.TestCase):
         macos15 = (ROOT / '.github/workflows/ui-tests-macos15.yml').read_text()
         self.assertIn('runner: macos-15', macos15)
         self.assertIn('xcode: "26.3"', macos15)
+        self.assertIn('include_visual: ${{ inputs.include_visual }}', macos15)
         self.assertFalse((ROOT / '.github/workflows/ui-tests-macos26.yml').exists())
 
     def test_tar_round_trip_preserves_executables_and_rejects_stale_or_tampered_products(self):
