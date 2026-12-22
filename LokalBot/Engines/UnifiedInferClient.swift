@@ -113,6 +113,13 @@ enum UnifiedInferMode {
         let resolvedModelID = modelID
             ?? MainLLMRuntimePolicy.catalogModelID(forModelURL: modelURL)
             ?? modelURL.lastPathComponent
+        if role == .main,
+           let draftKind = MainLLMRuntimePolicy.draftSpecKind(
+               forModelID: resolvedModelID,
+               draftModelURL: draftModelURL),
+           !draftKind.supportsUnifiedInferd {
+            return nil
+        }
         let ramMiB = max(1, physicalMemoryBytes / 1_048_576)
         var arguments = [
             "--socket", socketURL.path,

@@ -8,7 +8,7 @@ final class ModelCatalogTests: XCTestCase {
     }
 
     func testCatalogFileNamesAreUnique() {
-        let names = ModelCatalog.entries.flatMap(\.files).map(\.fileName)
+        let names = ModelCatalog.entries.flatMap(\.allManagedFiles).map(\.fileName)
         XCTAssertEqual(names.count, Set(names).count)
     }
 
@@ -89,6 +89,7 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertEqual(entry.displayName, "Muse Glimmer 1.5 30B")
         XCTAssertEqual(entry.fileName, "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
         XCTAssertEqual(entry.draftFileName, "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        XCTAssertEqual(entry.draftSpecKind, .dflash2)
         XCTAssertEqual(entry.files.count, 2)
         XCTAssertEqual(entry.sizeBytes, 17_570_253_632)
         XCTAssertEqual(entry.primaryFileSizeBytes, 15_686_273_440)
@@ -169,6 +170,35 @@ final class ModelCatalogTests: XCTestCase {
         XCTAssertTrue(entry.url.contains("/resolve/b7c9e3308abcf996350e35c9dc97d9590bf6a00a/"))
         XCTAssertTrue(ModelCatalog.mainLLMEntries(custom: []).contains(entry))
         XCTAssertFalse(ModelCatalog.keystrokeScaleEntries(custom: []).contains(entry))
+        XCTAssertEqual(entry.files.count, 1)
+        XCTAssertEqual(entry.allManagedFiles.count, 2)
+        XCTAssertEqual(entry.draftFileName, "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        XCTAssertEqual(entry.draftSpecKind, .mtp)
+        let optionalDraft = try XCTUnwrap(entry.optionalDraftFile)
+        XCTAssertEqual(optionalDraft.fileName, "mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        XCTAssertEqual(optionalDraft.sizeBytes, 607_067_488)
+        XCTAssertEqual(
+            optionalDraft.sha256,
+            "8aaa0659add1fbcf8f58cda5c237e03058b04b80270dba8ceb781bd5155dfd63")
+        XCTAssertTrue(
+            optionalDraft.url.contains("/resolve/785b4d5d8f97943c28411eb706a49321d5b9dd9a/"))
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("qwen35-mtp-\(UUID().uuidString)", isDirectory: true)
+        let storage = StorageManager(rootURL: root)
+        let models = root.appendingPathComponent("models", isDirectory: true)
+        try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let modelURL = models.appendingPathComponent(entry.fileName)
+        let mtpURL = models.appendingPathComponent(optionalDraft.fileName)
+        try Data("GGUFxxxx".utf8).write(to: modelURL)
+        XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage), modelURL)
+        XCTAssertNil(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL))
+
+        try Data("GGUF-mtp".utf8).write(to: mtpURL)
+        XCTAssertEqual(ModelCatalog.localURL(for: entry, storage: storage), modelURL)
+        XCTAssertEqual(MainLLMRuntimePolicy.draftModelURL(forModelURL: modelURL), mtpURL)
     }
 
     func testLightweightPresetUsesQwen35TwoBLokalBotV4() throws {
@@ -311,7 +341,7 @@ final class ModelCatalogTests: XCTestCase {
 
     func testCatalogDownloadsAreImmutableAndIntegrityPinned() throws {
         for entry in ModelCatalog.entries {
-            for file in entry.files {
+            for file in entry.allManagedFiles {
                 XCTAssertFalse(file.url.contains("/resolve/main/"),
                                "\(entry.id)/\(file.fileName) must pin an immutable Hugging Face revision")
                 let digest = try XCTUnwrap(file.sha256, "\(entry.id)/\(file.fileName) needs a SHA-256 digest")
@@ -462,6 +492,9 @@ final class ModelCatalogTests: XCTestCase {
         """
         let decoded = try JSONDecoder().decode(ModelCatalog.Entry.self, from: Data(payload.utf8))
         XCTAssertTrue(decoded.additionalFiles.isEmpty)
+        XCTAssertNil(decoded.draftFileName)
+        XCTAssertNil(decoded.draftSpecKind)
+        XCTAssertNil(decoded.optionalDraftFile)
         XCTAssertFalse(decoded.isLegacy)
         XCTAssertNil(decoded.residentSizeGB)
         XCTAssertEqual(decoded.memorySizeGB, 1.23)

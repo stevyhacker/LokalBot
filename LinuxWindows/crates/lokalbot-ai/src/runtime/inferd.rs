@@ -231,6 +231,12 @@ pub fn build_role_launch_plan_with_draft(
     total_vram_mib: Option<u64>,
 ) -> Option<UnifiedProcessLaunchPlan> {
     let role_arg = cli_role_name(role)?;
+    if role == super::Role::Main
+        && let Some(kind) = crate::catalog::draft_spec_kind(model_id, draft_model_path)
+        && !kind.supports_unified_inferd()
+    {
+        return None;
+    }
     let lib_dir = llama_server_binary.parent()?.to_path_buf();
     let libllama = find_libllama_in_dir(&lib_dir)?;
     let socket_path = paths.root().join(format!("lokalbot-inferd-{port}.sock"));
@@ -871,6 +877,39 @@ mod tests {
                 .windows(2)
                 .any(|w| { w[0] == "--draft-model" && w[1] == draft_path.to_string_lossy() })
         );
+
+        let mtp_draft = dir.path().join("mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf");
+        assert!(
+            build_role_launch_plan_with_draft(
+                super::super::Role::Main,
+                &paths,
+                &llama_bin,
+                "qwen3.5-4b-lokalbot-v4",
+                &model_path,
+                Some(&mtp_draft),
+                17_872,
+                32_768,
+                &token_file,
+                &inferd_bin,
+                Some(24_576),
+            )
+            .is_none()
+        );
+        let qwen35_no_draft = build_role_launch_plan_with_draft(
+            super::super::Role::Main,
+            &paths,
+            &llama_bin,
+            "qwen3.5-4b-lokalbot-v4",
+            &model_path,
+            None,
+            17_872,
+            32_768,
+            &token_file,
+            &inferd_bin,
+            Some(24_576),
+        )
+        .unwrap();
+        assert!(!qwen35_no_draft.args.contains(&"--draft-model".to_string()));
     }
 
     #[cfg(unix)]

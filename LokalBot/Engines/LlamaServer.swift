@@ -64,13 +64,43 @@ enum MainLLMRuntimePolicy {
         return max(minimumMoECacheMiB, aligned)
     }
 
-    static func dflash2ExtraArguments(draftModelURL: URL) -> [String] {
+    static func draftSpecKind(forModelID modelID: String) -> ModelCatalog.DraftSpecKind? {
+        ModelCatalog.entry(id: modelID)?.effectiveDraftSpecKind
+    }
+
+    static func draftSpecKind(
+        forModelID modelID: String?,
+        draftModelURL: URL?
+    ) -> ModelCatalog.DraftSpecKind? {
+        guard let draftModelURL else { return nil }
+        if let modelID, let kind = draftSpecKind(forModelID: modelID) {
+            return kind
+        }
+        let draftName = draftModelURL.lastPathComponent
+        if let matched = ModelCatalog.entries.first(where: { $0.draftFileName == draftName }) {
+            return matched.effectiveDraftSpecKind
+        }
+        if draftName.lowercased().hasPrefix("mtp-") {
+            return .mtp
+        }
+        return .dflash2
+    }
+
+    static func draftExtraArguments(
+        draftModelURL: URL,
+        kind: ModelCatalog.DraftSpecKind = .dflash2,
+        nMax: Int? = nil
+    ) -> [String] {
         [
             "--model-draft", draftModelURL.path,
-            "--spec-type", "draft-dflash2",
-            "--spec-draft-n-max", "15",
+            "--spec-type", kind.specType,
+            "--spec-draft-n-max", String(nMax ?? kind.defaultNMax),
             "-ngld", "999",
         ]
+    }
+
+    static func dflash2ExtraArguments(draftModelURL: URL) -> [String] {
+        draftExtraArguments(draftModelURL: draftModelURL, kind: .dflash2)
     }
 
     static func modelExtraArguments(
@@ -79,8 +109,9 @@ enum MainLLMRuntimePolicy {
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
     ) -> [String] {
         var args: [String] = []
-        if let draftModelURL {
-            args.append(contentsOf: dflash2ExtraArguments(draftModelURL: draftModelURL))
+        if let draftModelURL,
+           let kind = draftSpecKind(forModelID: modelID, draftModelURL: draftModelURL) {
+            args.append(contentsOf: draftExtraArguments(draftModelURL: draftModelURL, kind: kind))
         } else if largeMoEProfile(forModelID: modelID) != nil {
             args.append(contentsOf: ["--spec-type", "ngram-mod"])
         }
@@ -101,8 +132,9 @@ enum MainLLMRuntimePolicy {
                 draftModelURL: draftModelURL,
                 physicalMemoryBytes: physicalMemoryBytes)
         }
-        if let draftModelURL {
-            return dflash2ExtraArguments(draftModelURL: draftModelURL)
+        if let draftModelURL,
+           let kind = draftSpecKind(forModelID: nil, draftModelURL: draftModelURL) {
+            return draftExtraArguments(draftModelURL: draftModelURL, kind: kind)
         }
         return []
     }
