@@ -291,6 +291,68 @@ final class LlamaServerTests: XCTestCase {
                 forModelURL: qwen4URL,
                 physicalMemoryBytes: 24 * gib),
             ["--spec-type", "ngram-mod", "--cpu-moe", "--moe-cache-mib", "12800"])
+
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "qwen3.5-2b-lokalbot-v4",
+                physicalMemoryBytes: 16 * gib),
+            [])
+
+        let dflashDraft = URL(fileURLWithPath: "/models/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        let glimmerURL = URL(fileURLWithPath: "/models/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf")
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "muse-glimmer-1.5-30b",
+                draftModelURL: dflashDraft,
+                physicalMemoryBytes: 32 * gib),
+            [
+                "--model-draft", dflashDraft.path,
+                "--spec-type", "draft-dflash2",
+                "--spec-draft-n-max", "15",
+                "-ngld", "999",
+            ])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelURL: glimmerURL,
+                draftModelURL: dflashDraft,
+                physicalMemoryBytes: 32 * gib),
+            [
+                "--model-draft", dflashDraft.path,
+                "--spec-type", "draft-dflash2",
+                "--spec-draft-n-max", "15",
+                "-ngld", "999",
+            ])
+
+        let mtpDraft = URL(fileURLWithPath: "/models/mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        let qwen35V4URL = URL(fileURLWithPath: "/models/Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelID: "qwen3.5-4b-lokalbot-v4",
+                draftModelURL: mtpDraft,
+                physicalMemoryBytes: 16 * gib),
+            [
+                "--model-draft", mtpDraft.path,
+                "--spec-type", "draft-mtp",
+                "--spec-draft-n-max", "3",
+                "-ngld", "999",
+            ])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelURL: qwen35V4URL,
+                draftModelURL: mtpDraft,
+                physicalMemoryBytes: 16 * gib),
+            [
+                "--model-draft", mtpDraft.path,
+                "--spec-type", "draft-mtp",
+                "--spec-draft-n-max", "3",
+                "-ngld", "999",
+            ])
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(
+                forModelURL: qwen35V4URL,
+                draftModelURL: nil,
+                physicalMemoryBytes: 16 * gib),
+            [])
     }
 
     func testServerArgumentsPassAPIKeyFileAndKeepSecretOffArgv() {

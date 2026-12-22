@@ -528,7 +528,7 @@ final class ModelDownloadManager: ObservableObject {
         errors[entry.id] = nil
         let folder = storage.rootURL.appendingPathComponent("models", isDirectory: true)
         let stashDirectory = folder.appendingPathComponent(".partial", isDirectory: true)
-        var filesToRemove = entry.files
+        var filesToRemove = entry.allManagedFiles
         if let projector = entry.visionProjector,
            ModelCatalog.shouldRemoveVisionProjector(for: entry, storage: storage) {
             cancel(id: projector.id)
@@ -618,7 +618,7 @@ final class ModelDownloadManager: ObservableObject {
     }
 
     nonisolated static func sourceRefusal(for entry: ModelCatalog.Entry) -> String? {
-        for file in entry.files {
+        for file in entry.allManagedFiles {
             guard let url = URL(string: file.url) else { return "The model download URL is invalid." }
             if let refusal = sourceRefusal(for: url, requiredSHA256: file.sha256 ?? embeddedSHA256(in: url)) {
                 return refusal

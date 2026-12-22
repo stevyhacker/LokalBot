@@ -410,14 +410,19 @@ impl Role {
         let has = |flag: &str| flags.iter().any(|f| f == flag);
         if let Some(draft_path) = draft_model_path {
             if has("--model-draft") && has("--spec-type") {
+                let kind = catalog::draft_spec_kind(model_id, Some(draft_path))
+                    .unwrap_or(catalog::DraftSpecKind::DFlash2);
                 let mut args = vec![
                     "--model-draft".into(),
                     draft_path.to_string_lossy().into_owned(),
                     "--spec-type".into(),
-                    "draft-dflash2".into(),
+                    kind.spec_type().into(),
                 ];
                 if has("--spec-draft-n-max") {
-                    args.extend(["--spec-draft-n-max".into(), "15".into()]);
+                    args.extend([
+                        "--spec-draft-n-max".into(),
+                        kind.default_n_max().to_string(),
+                    ]);
                 }
                 if has("-ngld") {
                     args.extend(["-ngld".into(), "999".into()]);
@@ -2333,8 +2338,11 @@ impl ServerInner {
             return Err(AiError::ModelMissing(format!("{model_id} audio encoder")).into());
         }
         let context = self.role.context_tokens_for(backend);
+        let draft_supported_by_inferd = catalog::draft_spec_kind(model_id, draft_path.as_deref())
+            .is_none_or(catalog::DraftSpecKind::supports_unified_inferd);
         let inferd_binary = if prefer_unified
             && projector_path.is_none()
+            && draft_supported_by_inferd
             && inferd::cli_role_name(self.role).is_some()
             && inferd::unified_enabled_with_setting(self.installer.unified_setting_enabled())
             && binary
@@ -3362,9 +3370,48 @@ mod tests {
                 "999"
             ]
         );
+        assert_eq!(
+            Role::Main.model_spec_args_with_draft(
+                &all,
+                "qwen3.5-4b-lokalbot-v4",
+                Some(Path::new("/m/mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf"))
+            ),
+            [
+                "--model-draft",
+                "/m/mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf",
+                "--spec-type",
+                "draft-mtp",
+                "--spec-draft-n-max",
+                "3",
+                "-ngld",
+                "999"
+            ]
+        );
+        assert_eq!(
+            Role::Main.model_spec_args_with_draft(
+                &all,
+                "custom-model",
+                Some(Path::new("/m/mtp-custom.gguf"))
+            ),
+            [
+                "--model-draft",
+                "/m/mtp-custom.gguf",
+                "--spec-type",
+                "draft-mtp",
+                "--spec-draft-n-max",
+                "3",
+                "-ngld",
+                "999"
+            ]
+        );
         assert!(
             Role::Main
                 .model_spec_args(&all, "qwen3.5-4b-lokalbot-v4")
+                .is_empty()
+        );
+        assert!(
+            Role::Main
+                .model_spec_args(&all, "qwen3.5-2b-lokalbot-v4")
                 .is_empty()
         );
         assert!(

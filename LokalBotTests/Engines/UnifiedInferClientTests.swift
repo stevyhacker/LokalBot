@@ -230,6 +230,60 @@ final class UnifiedInferClientTests: XCTestCase {
                 "--spec-draft-n-max", "15",
                 "-ngld", "999",
             ])
+
+        let qwen35V4 = dir.appendingPathComponent("Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        let mtpDraft = dir.appendingPathComponent("mtp-Qwen3.5-4B-LokalBot-v4-Q4_K_M.gguf")
+        try Data("#!/bin/sh\n".utf8).write(to: qwen35V4)
+        let qwen35UnifiedPlan = try XCTUnwrap(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: qwen35V4,
+            modelID: "qwen3.5-4b-lokalbot-v4",
+            projectorURL: nil,
+            draftModelURL: nil,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 16 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertFalse(qwen35UnifiedPlan.arguments.contains("--draft-model"))
+        XCTAssertNil(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: qwen35V4,
+            modelID: "qwen3.5-4b-lokalbot-v4",
+            projectorURL: nil,
+            draftModelURL: mtpDraft,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 16 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertNil(UnifiedInferMode.launchPlan(
+            role: .main,
+            llamaServerBinary: llamaBin,
+            modelURL: customModel,
+            projectorURL: nil,
+            draftModelURL: mtpDraft,
+            port: 17_872,
+            contextTokens: 32_768,
+            authenticationTokenFileURL: tokenFile,
+            physicalMemoryBytes: 16 * 1_073_741_824,
+            environment: env,
+            bundleHelpersURL: nil,
+            supportDirectory: dir))
+        XCTAssertEqual(
+            MainLLMRuntimePolicy.modelExtraArguments(forModelURL: qwen35V4, draftModelURL: mtpDraft),
+            [
+                "--model-draft", mtpDraft.path,
+                "--spec-type", "draft-mtp",
+                "--spec-draft-n-max", "3",
+                "-ngld", "999",
+            ])
     }
 
     func testIsUnifiedEnabledSkipsSettingEvaluationWhenEnvironmentDecides() {
