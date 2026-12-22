@@ -28,13 +28,14 @@ const LLAMA_FLASH_ATTN_TYPE_DISABLED: c_int = 0;
 const LLAMA_FLASH_ATTN_TYPE_ENABLED: c_int = 1;
 const MAX_DECODE_OUTPUT_ROWS: u32 = 32;
 const PINNED_LLAMA_VERSION: &str = "1.2.0";
+pub const PINNED_LLAMA_BUILD: &str = "b13604";
 const LLAMA_DFLASH_VARIANT_DFLASH2: c_int = 1;
 const LLAMA_PROCESS_TYPE_DECODE: c_int = 1;
 const DFLASH2_DEFAULT_BLOCK_SIZE: usize = 16;
 const DFLASH2_STATE_MAGIC: &[u8; 4] = b"LBD2";
 
 #[cfg(not(target_pointer_width = "64"))]
-compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp v1.2.0");
+compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp b13604");
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -88,6 +89,7 @@ pub struct LlamaContextParams {
     pub type_v: c_int,
     pub moe_cache_size: usize,
     pub moe_cache_cpu_share: f32,
+    pub kv_offload_dir: *const c_char,
     pub abort_callback: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
     pub abort_callback_data: *mut c_void,
     pub embeddings: bool,
@@ -151,7 +153,7 @@ const _: () = {
     assert!(offset_of!(LlamaModelParams, no_alloc) == 76);
     assert!(offset_of!(LlamaModelParams, load_mtp) == 77);
 
-    assert!(size_of::<LlamaContextParams>() == 176);
+    assert!(size_of::<LlamaContextParams>() == 184);
     assert!(align_of::<LlamaContextParams>() == 8);
     assert!(offset_of!(LlamaContextParams, n_ctx) == 0);
     assert!(offset_of!(LlamaContextParams, n_batch) == 4);
@@ -180,17 +182,18 @@ const _: () = {
     assert!(offset_of!(LlamaContextParams, type_v) == 108);
     assert!(offset_of!(LlamaContextParams, moe_cache_size) == 112);
     assert!(offset_of!(LlamaContextParams, moe_cache_cpu_share) == 120);
-    assert!(offset_of!(LlamaContextParams, abort_callback) == 128);
-    assert!(offset_of!(LlamaContextParams, abort_callback_data) == 136);
-    assert!(offset_of!(LlamaContextParams, embeddings) == 144);
-    assert!(offset_of!(LlamaContextParams, offload_kqv) == 145);
-    assert!(offset_of!(LlamaContextParams, no_perf) == 146);
-    assert!(offset_of!(LlamaContextParams, op_offload) == 147);
-    assert!(offset_of!(LlamaContextParams, swa_full) == 148);
-    assert!(offset_of!(LlamaContextParams, kv_unified) == 149);
-    assert!(offset_of!(LlamaContextParams, samplers) == 152);
-    assert!(offset_of!(LlamaContextParams, n_samplers) == 160);
-    assert!(offset_of!(LlamaContextParams, ctx_other) == 168);
+    assert!(offset_of!(LlamaContextParams, kv_offload_dir) == 128);
+    assert!(offset_of!(LlamaContextParams, abort_callback) == 136);
+    assert!(offset_of!(LlamaContextParams, abort_callback_data) == 144);
+    assert!(offset_of!(LlamaContextParams, embeddings) == 152);
+    assert!(offset_of!(LlamaContextParams, offload_kqv) == 153);
+    assert!(offset_of!(LlamaContextParams, no_perf) == 154);
+    assert!(offset_of!(LlamaContextParams, op_offload) == 155);
+    assert!(offset_of!(LlamaContextParams, swa_full) == 156);
+    assert!(offset_of!(LlamaContextParams, kv_unified) == 157);
+    assert!(offset_of!(LlamaContextParams, samplers) == 160);
+    assert!(offset_of!(LlamaContextParams, n_samplers) == 168);
+    assert!(offset_of!(LlamaContextParams, ctx_other) == 176);
 
     assert!(size_of::<LlamaBatch>() == 56);
     assert!(align_of::<LlamaBatch>() == 8);
@@ -435,6 +438,7 @@ const REQUIRED_CORE_SYMBOLS: &[&[u8]] = &[
     b"llama_init_from_model\0",
     b"llama_free\0",
     b"llama_model_get_vocab\0",
+    b"llama_model_n_embd_nextn\0",
     b"llama_vocab_n_tokens\0",
     b"llama_vocab_is_eog\0",
     b"llama_tokenize\0",
@@ -499,6 +503,7 @@ impl LibLlamaLibrary {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
+        check_runtime_build_metadata(path)?;
         let ggml_library = path.parent().and_then(|dir| {
             let candidate = dir.join(Self::ggml_library_name());
             if candidate.is_file() {
@@ -664,6 +669,56 @@ impl LibLlamaLibrary {
     }
 }
 
+fn check_runtime_build_metadata(path: &Path) -> Result<()> {
+    let Some(lib_dir) = path.parent() else {
+        return Ok(());
+    };
+    let marker_path = lib_dir.join(".lokalbot-build");
+    if marker_path.is_file() {
+        let contents = std::fs::read_to_string(&marker_path)
+            .with_context(|| format!("failed to read {}", marker_path.display()))?;
+        let first_line = contents
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("");
+        let found = first_line.trim().split('-').next().unwrap_or("");
+        if found != PINNED_LLAMA_BUILD {
+            return Err(anyhow!(
+                "incompatible libllama build marker {found:?} in {}; expected {PINNED_LLAMA_BUILD}",
+                marker_path.display()
+            ));
+        }
+    }
+    let mut candidate_dir = Some(lib_dir);
+    for _ in 0..2 {
+        let Some(dir) = candidate_dir else {
+            break;
+        };
+        let install_path = dir.join("install.json");
+        if install_path.is_file() {
+            let bytes = std::fs::read(&install_path)
+                .with_context(|| format!("failed to read {}", install_path.display()))?;
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
+                && let Some(obj) = value.as_object()
+                && let Some(found) = obj.get("build").and_then(|v| v.as_str())
+                && (obj.contains_key("asset")
+                    || obj.contains_key("backend")
+                    || obj.contains_key("server"))
+            {
+                if found != PINNED_LLAMA_BUILD {
+                    return Err(anyhow!(
+                        "incompatible libllama install build {found:?} in {}; expected {PINNED_LLAMA_BUILD}",
+                        install_path.display()
+                    ));
+                }
+                break;
+            }
+        }
+        candidate_dir = dir.parent();
+    }
+    Ok(())
+}
+
 fn is_compatible_llama_version(version: &str) -> bool {
     version == PINNED_LLAMA_VERSION || version.strip_suffix("-dev") == Some(PINNED_LLAMA_VERSION)
 }
@@ -731,6 +786,7 @@ fn validate_default_params_abi(
         && cparams.type_k == GGML_TYPE_F16
         && cparams.type_v == GGML_TYPE_F16
         && cparams.moe_cache_size == 0
+        && cparams.kv_offload_dir.is_null()
         && cparams.abort_callback.is_none()
         && cparams.abort_callback_data.is_null()
         && !cparams.embeddings
@@ -3063,7 +3119,7 @@ mod tests {
     }
 
     #[test]
-    fn c_struct_layouts_match_llama_cpp_v1_2_0_headers() {
+    fn c_struct_layouts_match_llama_cpp_b13604_headers() {
         assert_eq!(size_of::<LlamaModelParams>(), 80);
         assert_eq!(offset_of!(LlamaModelParams, n_gpu_layers), 16);
         assert_eq!(offset_of!(LlamaModelParams, split_mode), 20);
@@ -3073,7 +3129,7 @@ mod tests {
         assert_eq!(offset_of!(LlamaModelParams, vocab_only), 72);
         assert_eq!(offset_of!(LlamaModelParams, load_mtp), 77);
 
-        assert_eq!(size_of::<LlamaContextParams>(), 176);
+        assert_eq!(size_of::<LlamaContextParams>(), 184);
         assert_eq!(offset_of!(LlamaContextParams, n_ctx), 0);
         assert_eq!(offset_of!(LlamaContextParams, n_batch), 4);
         assert_eq!(offset_of!(LlamaContextParams, n_ubatch), 8);
@@ -3082,10 +3138,11 @@ mod tests {
         assert_eq!(offset_of!(LlamaContextParams, type_k), 104);
         assert_eq!(offset_of!(LlamaContextParams, type_v), 108);
         assert_eq!(offset_of!(LlamaContextParams, moe_cache_size), 112);
-        assert_eq!(offset_of!(LlamaContextParams, abort_callback), 128);
-        assert_eq!(offset_of!(LlamaContextParams, embeddings), 144);
-        assert_eq!(offset_of!(LlamaContextParams, kv_unified), 149);
-        assert_eq!(offset_of!(LlamaContextParams, ctx_other), 168);
+        assert_eq!(offset_of!(LlamaContextParams, kv_offload_dir), 128);
+        assert_eq!(offset_of!(LlamaContextParams, abort_callback), 136);
+        assert_eq!(offset_of!(LlamaContextParams, embeddings), 152);
+        assert_eq!(offset_of!(LlamaContextParams, kv_unified), 157);
+        assert_eq!(offset_of!(LlamaContextParams, ctx_other), 176);
 
         assert_eq!(size_of::<LlamaBatch>(), 56);
     }
@@ -3213,6 +3270,71 @@ mod tests {
     }
 
     #[test]
+    fn runtime_build_metadata_check_rejects_mismatched_builds_before_dlopen() {
+        let base = std::env::temp_dir().join(format!(
+            "lokalbot-ggml-abi-meta-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mac_dir = base.join("mac");
+        let nested_dir = base.join("linux").join("llama-b13604");
+        std::fs::create_dir_all(&mac_dir).unwrap();
+        std::fs::create_dir_all(&nested_dir).unwrap();
+
+        let mac_lib = mac_dir.join("libllama.dylib");
+        assert!(check_runtime_build_metadata(&mac_lib).is_ok());
+
+        std::fs::write(
+            mac_dir.join(".lokalbot-build"),
+            format!("{PINNED_LLAMA_BUILD}-macos15.0-arm64-generic\ndigest\n"),
+        )
+        .unwrap();
+        assert!(check_runtime_build_metadata(&mac_lib).is_ok());
+
+        std::fs::write(
+            mac_dir.join(".lokalbot-build"),
+            "v1.2.0-macos15.0-arm64-generic\ndigest\n",
+        )
+        .unwrap();
+        let err = LibLlamaLibrary::load(&mac_lib)
+            .err()
+            .expect("mismatched macOS build marker must fail before dlopen");
+        assert!(
+            err.to_string()
+                .contains("incompatible libllama build marker"),
+            "unexpected error: {err}"
+        );
+
+        let linux_root = base.join("linux");
+        let linux_lib = nested_dir.join("libllama.so");
+        std::fs::write(
+            linux_root.join("install.json"),
+            format!(r#"{{"build":"{PINNED_LLAMA_BUILD}","asset":"llama-{PINNED_LLAMA_BUILD}-bin-ubuntu-x64.tar.gz"}}"#),
+        )
+        .unwrap();
+        assert!(check_runtime_build_metadata(&linux_lib).is_ok());
+
+        std::fs::write(
+            linux_root.join("install.json"),
+            r#"{"build":"b13368","asset":"llama-b13368-bin-ubuntu-x64.tar.gz"}"#,
+        )
+        .unwrap();
+        let err = LibLlamaLibrary::load(&linux_lib)
+            .err()
+            .expect("mismatched install.json build must fail before dlopen");
+        assert!(
+            err.to_string()
+                .contains("incompatible libllama install build"),
+            "unexpected error: {err}"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn runtime_version_check_accepts_only_pinned_llama_version() {
         assert!(is_compatible_llama_version("1.2.0"));
         assert!(is_compatible_llama_version("1.2.0-dev"));
@@ -3287,6 +3409,7 @@ mod tests {
             type_v: GGML_TYPE_F16,
             moe_cache_size: 0,
             moe_cache_cpu_share: 0.0,
+            kv_offload_dir: ptr::null(),
             abort_callback: None,
             abort_callback_data: ptr::null_mut(),
             embeddings: false,

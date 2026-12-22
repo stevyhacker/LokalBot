@@ -248,6 +248,8 @@ pub fn build_role_launch_plan_with_draft(
         std::process::id().to_string(),
         "--libllama".into(),
         libllama.to_string_lossy().into_owned(),
+        "--llama-build".into(),
+        super::LLAMA_BUILD.into(),
         "--model".into(),
         model_path.to_string_lossy().into_owned(),
         "--model-id".into(),
@@ -456,7 +458,10 @@ pub fn ensure_daemon_running(
         cmd.arg("--http-port").arg(port.to_string());
     }
     if let Some(lib) = &spec.libllama_path {
-        cmd.arg("--libllama").arg(lib);
+        cmd.arg("--libllama")
+            .arg(lib)
+            .arg("--llama-build")
+            .arg(super::LLAMA_BUILD);
         if let Some(dir) = lib.parent() {
             let key = if cfg!(target_os = "macos") {
                 "DYLD_LIBRARY_PATH"
@@ -787,6 +792,15 @@ mod tests {
         );
         assert!(!plan.args.contains(&"--token".to_string()));
         assert!(plan.args.contains(&"--ram-mib".to_string()));
+        assert!(
+            plan.args
+                .windows(2)
+                .any(|w| w[0] == "--llama-build" && w[1] == super::super::LLAMA_BUILD)
+        );
+        assert_eq!(
+            super::super::LLAMA_BUILD,
+            lokalbot_infer_ggml::PINNED_LLAMA_BUILD
+        );
 
         let auto_plan = build_role_launch_plan(
             super::super::Role::Autocomplete,

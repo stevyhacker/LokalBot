@@ -39,7 +39,7 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
         destination = self.root / "Vendor" / runtime
         destination.mkdir(parents=True)
         if runtime == "llama-cpp":
-            marker = "v1.2.0-macos15.0-arm64-generic-llguidance-loader-rpath"
+            marker = "b13604-macos15.0-arm64-generic-llguidance-loader-rpath"
             names = [
                 "llama-server", "libllama.dylib", "libllama.1.dylib",
                 "libggml.dylib", "libggml.1.dylib",
@@ -152,6 +152,22 @@ exit 0
         self.assertEqual(build_flag, "--build")
         self.assertEqual(build_target, f"{build_dir}/llguidance/source/target")
         self.assertEqual(build_build_target, "")
+
+    def test_llama_build_pin_stays_aligned_across_platforms(self):
+        repo_root = Path(__file__).resolve().parents[2]
+        fetch_text = (repo_root / "Scripts" / "build" / "fetch-llama.sh").read_text()
+        build_number = next(
+            line.split("=", 1)[1].strip()
+            for line in fetch_text.splitlines()
+            if line.startswith("BUILD_NUMBER=")
+        )
+        expected = f"b{build_number}"
+        swift_text = (repo_root / "LokalBot" / "Engines" / "UnifiedInferClient.swift").read_text()
+        runtime_text = (repo_root / "LinuxWindows" / "crates" / "lokalbot-ai" / "src" / "runtime.rs").read_text()
+        ffi_text = (repo_root / "LinuxWindows" / "crates" / "lokalbot-infer-ggml" / "src" / "ffi.rs").read_text()
+        self.assertIn(f'expectedLlamaBuild = "{expected}"', swift_text)
+        self.assertIn(f'pub const LLAMA_BUILD: &str = "{expected}";', runtime_text)
+        self.assertIn(f'pub const PINNED_LLAMA_BUILD: &str = "{expected}";', ffi_text)
 
     def test_sherpa_rechecks_compatibility_and_required_options(self):
         destination = self.prepare("sherpa-onnx")

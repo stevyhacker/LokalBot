@@ -5,6 +5,7 @@ enum UnifiedInferMode {
     static let legacyEnvVar = "LOKALBOT_INFER_LEGACY"
     static let unifiedEnvVar = "LOKALBOT_INFER_UNIFIED"
     static let inferdPathEnvVar = "LOKALBOT_INFERD_PATH"
+    static let expectedLlamaBuild = "b13604"
 
     private static func isTruthy(_ raw: String?) -> Bool {
         guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else {
@@ -119,6 +120,7 @@ enum UnifiedInferMode {
             "--http-port", String(port),
             "--owner-pid", String(getpid()),
             "--libllama", libllama.path,
+            "--llama-build", expectedLlamaBuild,
             "--model", modelURL.path,
             "--model-id", resolvedModelID,
             "--role", roleArg,
