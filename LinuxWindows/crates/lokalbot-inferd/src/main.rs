@@ -9,7 +9,7 @@ use clap::Parser;
 use lokalbot_infer_core::{MemoryPlatform, ModelLoadSpec, RuntimeMode};
 use lokalbot_infer_ggml::{
     ComputeKind, GgmlBackend, HardwareProfile, InMemoryGgmlExecutor, LibLlamaExecutor,
-    LibLlamaLibrary, build_launch_plan_with_draft,
+    LibLlamaLibrary, PINNED_LLAMA_BUILD, build_launch_plan_with_draft,
 };
 use lokalbot_infer_proto::Role;
 use lokalbot_inferd::{DaemonConfig, RunningDaemon, UnifiedEngine};
@@ -37,6 +37,8 @@ struct Args {
     owner_pid: u32,
     #[arg(long)]
     libllama: Option<PathBuf>,
+    #[arg(long)]
+    llama_build: Option<String>,
     #[arg(long)]
     model: Option<PathBuf>,
     #[arg(long)]
@@ -360,6 +362,17 @@ fn run_with_engine<B: lokalbot_infer_core::ModelBackend + 'static>(
     Ok(())
 }
 
+fn validate_expected_llama_build(expected: Option<&str>) -> Result<()> {
+    if let Some(build) = expected
+        && build != PINNED_LLAMA_BUILD
+    {
+        return Err(anyhow!(
+            "incompatible llama.cpp build {build:?} requested by launcher; lokalbot-inferd requires {PINNED_LLAMA_BUILD:?}"
+        ));
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     env_logger::init();
     if RuntimeMode::from_env().is_legacy() {
@@ -367,6 +380,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let args = Args::parse();
+    validate_expected_llama_build(args.llama_build.as_deref())?;
     let ram_mib = args
         .ram_mib
         .filter(|&v| v > 0)
@@ -457,6 +471,20 @@ mod tests {
             "secret-on-argv",
         ]);
         assert!(rejected.is_err());
+
+        let with_build = Args::try_parse_from([
+            "lokalbot-inferd",
+            "--socket",
+            "/tmp/inferd.sock",
+            "--marker",
+            "/tmp/inferd.pid.json",
+            "--llama-build",
+            PINNED_LLAMA_BUILD,
+        ])
+        .unwrap();
+        assert!(validate_expected_llama_build(with_build.llama_build.as_deref()).is_ok());
+        assert!(validate_expected_llama_build(None).is_ok());
+        assert!(validate_expected_llama_build(Some("b13368")).is_err());
     }
 
     #[test]

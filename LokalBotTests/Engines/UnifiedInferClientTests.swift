@@ -135,6 +135,8 @@ final class UnifiedInferClientTests: XCTestCase {
         XCTAssertTrue(plan.arguments.contains("--token-file"))
         XCTAssertTrue(plan.arguments.contains(tokenFile.path))
         XCTAssertFalse(plan.arguments.contains("--token"))
+        let buildFlagIdx = try XCTUnwrap(plan.arguments.firstIndex(of: "--llama-build"))
+        XCTAssertEqual(plan.arguments[buildFlagIdx + 1], UnifiedInferMode.expectedLlamaBuild)
         XCTAssertEqual(plan.environmentAdditions["DYLD_LIBRARY_PATH"], dir.path)
 
         let customModel = dir.appendingPathComponent("custom-local-model.gguf")
