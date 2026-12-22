@@ -330,7 +330,8 @@ pub fn fallback_models() -> Vec<ModelEntry> {
 }
 
 fn split_context_suffix(value: &str) -> (&str, bool) {
-    if value.len() >= 4 && value[value.len() - 4..].eq_ignore_ascii_case("[1m]") {
+    let bytes = value.as_bytes();
+    if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b"[1m]") {
         (&value[..value.len() - 4], true)
     } else {
         (value, false)
@@ -582,6 +583,17 @@ pub fn picker_choices(
     list
 }
 
+fn label_for_resolved_id(resolved: &str, models: &[ModelEntry]) -> String {
+    if let Some(entry) = models.iter().find(|e| {
+        (!e.resolved_model.is_empty() && e.resolved_model.eq_ignore_ascii_case(resolved))
+            || (!e.slug.is_empty() && e.slug.eq_ignore_ascii_case(resolved))
+    }) && !entry.model_label.is_empty()
+    {
+        return entry.model_label.clone();
+    }
+    format_model_id(resolved).unwrap_or_else(|| resolved.to_string())
+}
+
 pub fn display_name_in(
     model: &str,
     models: &[ModelEntry],
@@ -592,18 +604,24 @@ pub fn display_name_in(
     let suffix = if has_1m { " (1M)" } else { "" };
     let key = base.to_ascii_lowercase();
     if base.is_empty() {
+        if let Some(resolved) = observed.get("")
+            && !resolved.is_empty()
+        {
+            let label = label_for_resolved_id(resolved, models);
+            return Some(format!("{label} (default)"));
+        }
         if let Some(entry) = models.iter().find(|e| e.slug.is_empty())
             && !entry.model_label.is_empty()
         {
             return Some(format!("{} (default)", entry.model_label));
         }
-        if let Some(resolved) = observed.get("")
-            && !resolved.is_empty()
-        {
-            let label = format_model_id(resolved).unwrap_or_else(|| resolved.clone());
-            return Some(format!("{label} (default)"));
-        }
         return None;
+    }
+    if let Some(resolved) = observed.get(&key)
+        && !resolved.is_empty()
+    {
+        let label = label_for_resolved_id(resolved, models);
+        return Some(format!("{label}{suffix}"));
     }
     if let Some(entry) = models
         .iter()
@@ -611,12 +629,6 @@ pub fn display_name_in(
         && !entry.model_label.is_empty()
     {
         return Some(format!("{}{suffix}", entry.model_label));
-    }
-    if let Some(resolved) = observed.get(&key)
-        && !resolved.is_empty()
-    {
-        let label = format_model_id(resolved).unwrap_or_else(|| resolved.clone());
-        return Some(format!("{label}{suffix}"));
     }
     Some(format_model_id(trimmed).unwrap_or_else(|| trimmed.to_string()))
 }
@@ -678,6 +690,7 @@ pub fn models_live(executable: &Path) -> Option<Vec<ModelEntry>> {
     let parsed = probe_models(executable)?;
     let mut cache = model_cache().lock();
     cache.models = parsed.clone();
+    cache.observed.clear();
     cache.attempted = true;
     Some(parsed)
 }
@@ -1072,18 +1085,21 @@ fn run_child(
     });
     let tail = Arc::new(Mutex::new(Vec::<u8>::new()));
     let tail_writer = tail.clone();
-    let errors = std::thread::spawn(move || {
-        let Some(mut stderr) = stderr else { return };
-        let mut chunk = [0u8; 4096];
-        while let Ok(read) = stderr.read(&mut chunk) {
-            if read == 0 {
-                break;
+    let (stderr_done_tx, stderr_done_rx) = std::sync::mpsc::sync_channel::<()>(1);
+    std::thread::spawn(move || {
+        if let Some(mut stderr) = stderr {
+            let mut chunk = [0u8; 4096];
+            while let Ok(read) = stderr.read(&mut chunk) {
+                if read == 0 {
+                    break;
+                }
+                let mut tail = tail_writer.lock();
+                tail.extend_from_slice(&chunk[..read]);
+                let excess = tail.len().saturating_sub(16_384);
+                tail.drain(..excess);
             }
-            let mut tail = tail_writer.lock();
-            tail.extend_from_slice(&chunk[..read]);
-            let excess = tail.len().saturating_sub(16_384);
-            tail.drain(..excess);
         }
+        let _ = stderr_done_tx.send(());
     });
     let (lines, received) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -1118,16 +1134,51 @@ fn run_child(
             break;
         }
     }
-    let status = child.wait().ok().and_then(|s| s.code());
+    let mut status = None;
     if stopped.is_none() {
-        let _ = errors.join();
+        loop {
+            match child.try_wait() {
+                Ok(Some(exit)) => {
+                    status = exit.code();
+                    break;
+                }
+                Ok(None) => {}
+                Err(_) => break,
+            }
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                stopped = Some("cancelled");
+            } else if Instant::now() >= deadline {
+                stopped = Some("timed out");
+            }
+            if stopped.is_some() {
+                stop(&mut child);
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            std::thread::sleep(remaining.min(Duration::from_millis(20)));
+        }
+    }
+    if stopped.is_some() {
+        status = child.wait().ok().and_then(|s| s.code());
+    } else {
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(500));
+        let _ = stderr_done_rx.recv_timeout(wait);
     }
     match stopped {
-        Some("timed out") => Err(PlanError::ClaudeFailed(format!(
-            "Claude Code didn't finish within {} minutes.",
-            timeout.as_secs() / 60
-        ))
-        .into()),
+        Some("timed out") => {
+            let seconds = timeout.as_secs();
+            let limit = if seconds < 60 {
+                format!("{seconds} seconds")
+            } else {
+                format!("{} minutes", seconds / 60)
+            };
+            Err(
+                PlanError::ClaudeFailed(format!("Claude Code didn't finish within {limit}."))
+                    .into(),
+            )
+        }
         _ => Ok(Output {
             status,
             stdout: out,

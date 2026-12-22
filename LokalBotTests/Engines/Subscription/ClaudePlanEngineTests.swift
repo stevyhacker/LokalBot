@@ -513,6 +513,16 @@ final class ClaudePlanEngineTests: XCTestCase {
         _ = try await ClaudePlanEngine(model: "", runner: jsonRunner)
             .generate(system: "s", prompt: "p", context: [])
         XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: ""), "Opus 5.5 (default)")
+
+        ClaudeCodeModelCatalog.setModelsForTesting(ClaudeCodeCLI.parseModelsOutput(sampleInitializeOutput()))
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: ""), "Opus 5.5 (default)")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet"), "Sonnet 5.5")
+
+        ClaudeCodeModelCatalog.recordResolvedModel(requested: "", resolved: "claude-sonnet-5-5")
+        ClaudeCodeModelCatalog.recordResolvedModel(requested: "sonnet", resolved: "claude-sonnet-5-6")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: ""), "Sonnet 5.5 (default)")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet"), "Sonnet 5.6")
+        XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet[1m]"), "Sonnet 5.6 (1M)")
     }
 
     final class LineLog: @unchecked Sendable {

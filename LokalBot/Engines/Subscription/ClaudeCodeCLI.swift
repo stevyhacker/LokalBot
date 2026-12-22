@@ -266,6 +266,16 @@ enum ClaudeCodeCLI {
         return list
     }
 
+    private static func labelForResolvedID(_ resolved: String, in models: [ModelEntry]) -> String {
+        if let entry = models.first(where: {
+            (!($0.resolvedModel.isEmpty) && $0.resolvedModel.caseInsensitiveCompare(resolved) == .orderedSame)
+                || (!($0.slug.isEmpty) && $0.slug.caseInsensitiveCompare(resolved) == .orderedSame)
+        }), !entry.modelLabel.isEmpty {
+            return entry.modelLabel
+        }
+        return formatModelID(resolved) ?? resolved
+    }
+
     static func displayName(for model: String, in models: [ModelEntry],
                             observed: [String: String] = [:]) -> String? {
         let trimmed = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -273,23 +283,23 @@ enum ClaudeCodeCLI {
         let suffix = has1M ? " (1M)" : ""
         let key = base.lowercased()
         if base.isEmpty {
+            if let resolved = observed[""], !resolved.isEmpty {
+                let label = labelForResolvedID(resolved, in: models)
+                return "\(label) (default)"
+            }
             if let entry = models.first(where: { $0.slug.isEmpty }), !entry.modelLabel.isEmpty {
                 return "\(entry.modelLabel) (default)"
             }
-            if let resolved = observed[""], !resolved.isEmpty {
-                let label = formatModelID(resolved) ?? resolved
-                return "\(label) (default)"
-            }
             return nil
+        }
+        if let resolved = observed[key], !resolved.isEmpty {
+            let label = labelForResolvedID(resolved, in: models)
+            return label + suffix
         }
         if let entry = models.first(where: {
             $0.slug.lowercased() == key || $0.resolvedModel.lowercased() == key
         }), !entry.modelLabel.isEmpty {
             return entry.modelLabel + suffix
-        }
-        if let resolved = observed[key], !resolved.isEmpty {
-            let label = formatModelID(resolved) ?? resolved
-            return label + suffix
         }
         return formatModelID(trimmed) ?? trimmed
     }
@@ -353,7 +363,10 @@ final class ClaudeCodeModelCatalog: ObservableObject {
         }
 
         func setModels(_ next: [ClaudeCodeCLI.ModelEntry]) {
-            lock.withLock { models = next }
+            lock.withLock {
+                models = next
+                observed = [:]
+            }
         }
 
         func recordObserved(requested: String, resolved: String) -> Bool {

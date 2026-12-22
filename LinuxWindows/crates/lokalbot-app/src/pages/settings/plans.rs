@@ -176,13 +176,13 @@ impl SettingsPage {
         cx.spawn(async move |this, cx| {
             let (executable, version, auth, models) = smol::unblock(move || {
                 let Some(executable) = claude::locate(refresh) else {
-                    return (None, None, None, Vec::new());
+                    return (None, None, None, None);
                 };
                 let version = claude::version(&executable);
                 let auth = claude::auth_status(&executable).map_err(|e| error_text(&e));
                 let models = match &auth {
-                    Ok(status) if status.logged_in => claude::models(&executable),
-                    _ => Vec::new(),
+                    Ok(status) if status.logged_in => claude::models_live(&executable),
+                    _ => None,
                 };
                 (Some(executable), version, Some(auth), models)
             })
@@ -193,7 +193,9 @@ impl SettingsPage {
                 plans.claude_checked = true;
                 plans.claude_executable = executable;
                 plans.claude_version = version;
-                plans.claude_models = models;
+                if let Some(models) = models {
+                    plans.claude_models = models;
+                }
                 match auth {
                     Some(Ok(auth)) => plans.claude_auth = Some(auth),
                     Some(Err(err)) => {

@@ -506,6 +506,12 @@ fn format_model_id_handles_canonical_dated_1m_and_legacy_ids() {
     );
     assert_eq!(format_model_id("opus"), None);
     assert_eq!(format_model_id(""), None);
+    assert_eq!(format_model_id("模型"), None);
+    assert_eq!(format_model_id("日本語[1m]"), None);
+    assert_eq!(
+        display_name_in("模型", &[], &HashMap::new()).as_deref(),
+        Some("模型")
+    );
 }
 
 fn sample_initialize_output() -> String {
@@ -652,6 +658,19 @@ fn picker_choices_and_display_name_show_versions_and_fallback_cleanly() {
         display_name_in("opus", &[], &observed).as_deref(),
         Some("Opus 5.5")
     );
+    assert_eq!(
+        display_name_in("", &entries, &observed).as_deref(),
+        Some("Sonnet 5.5 (default)")
+    );
+    observed.insert("sonnet".into(), "claude-sonnet-5-6".into());
+    assert_eq!(
+        display_name_in("sonnet", &entries, &observed).as_deref(),
+        Some("Sonnet 5.6")
+    );
+    assert_eq!(
+        display_name_in("sonnet[1m]", &entries, &observed).as_deref(),
+        Some("Sonnet 5.6 (1M)")
+    );
 }
 
 #[test]
@@ -733,4 +752,31 @@ fn probe_models_runs_isolated_initialize_and_parses_response() {
             .trim(),
         ""
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn run_child_enforces_timeout_even_after_stdout_closes_early() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("hang-after-stdout");
+    std::fs::write(&script, "#!/bin/sh\nexec >/dev/null\nexec >&-\nsleep 30\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut command = Launch::for_executable(&script).command(&[]);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let started = Instant::now();
+    let err = run_child(command, "", None, Duration::from_millis(300), &mut |_| {}).unwrap_err();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "elapsed={:?}",
+        started.elapsed()
+    );
+    assert!(matches!(
+        err.downcast_ref::<PlanError>(),
+        Some(PlanError::ClaudeFailed(_))
+    ));
 }
