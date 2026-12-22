@@ -263,6 +263,27 @@ final class DictationWordLockTests: XCTestCase {
             screenTerms: ["Lokal", "Bot", "Annabelle"])
         XCTAssertEqual(splitCompoundWithExtra.broken, [.screenTerm])
         XCTAssertEqual(splitCompoundWithExtra.text, "check lokalbot today")
+
+        let repeatedSameTerm = lock.kept(
+            spoken: "send it to Nadjia",
+            cleaned: "Send it to Nadja and Nadja.",
+            screenTerms: ["Nadja"])
+        XCTAssertEqual(repeatedSameTerm.broken, [.screenTerm])
+        XCTAssertEqual(repeatedSameTerm.text, "send it to Nadjia")
+
+        let collapsedTwoNames = lock.kept(
+            spoken: "tell Nadjia and Nadya about it",
+            cleaned: "Tell Nadja about it.",
+            screenTerms: ["Nadja"])
+        XCTAssertTrue(collapsedTwoNames.broken.contains(.names))
+        XCTAssertEqual(collapsedTwoNames.text, "tell Nadjia and Nadya about it")
+
+        let collapsedWithLiteralName = lock.kept(
+            spoken: "tell Nadja and Nadya about it",
+            cleaned: "Tell Nadja about it.",
+            screenTerms: ["Nadja"])
+        XCTAssertTrue(collapsedWithLiteralName.broken.contains(.names))
+        XCTAssertEqual(collapsedWithLiteralName.text, "tell Nadja and Nadya about it")
     }
 }
 

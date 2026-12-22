@@ -866,7 +866,7 @@ final class DictationCoordinator: ObservableObject {
         mode: DictationOutputMode,
         settings: AppSettings,
         generation session: Int,
-        contextIsCurrent: () -> Bool = { true }
+        contextIsCurrent: @escaping @MainActor () -> Bool = { true }
     ) async -> DeliveryResult {
         guard !Task.isCancelled, generation == session, contextIsCurrent() else { return .cancelled }
         switch mode {
@@ -885,16 +885,16 @@ final class DictationCoordinator: ObservableObject {
             var queuedCheck: DictationDeliveryCheck?
             var pastedText = text
             let outcome = await inserter.insertViaPaste(text, fitToField: { [weak self] text in
-                guard let self, self.generation == session else { return text }
+                guard let self, self.generation == session, contextIsCurrent() else { return text }
                 pastedText = await self.fittedToField(text, settings: settings)
                 return pastedText
             }) { [weak self] in
-                guard let self, self.generation == session else { return false }
+                guard let self, self.generation == session, contextIsCurrent() else { return false }
                 let check = await self.deliveryTargetCheck()
                 queuedCheck = check
-                return check == .deliverable && self.generation == session
+                return check == .deliverable && self.generation == session && contextIsCurrent()
             }
-            let sessionIsCurrent = !Task.isCancelled && generation == session
+            let sessionIsCurrent = !Task.isCancelled && generation == session && contextIsCurrent()
             if outcome == .skipped, sessionIsCurrent, let queuedCheck, queuedCheck != .deliverable {
                 if queuedCheck == .secureField { deliveryTargetIssue = .secureField }
                 NSPasteboard.general.clearContents()

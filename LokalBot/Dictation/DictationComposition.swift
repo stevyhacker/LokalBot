@@ -93,6 +93,7 @@ struct DictationWindowCandidate: Equatable, Sendable {
     let processID: pid_t
     let title: String
     let frame: CGRect
+    var layer: Int = 0
 
     var area: CGFloat {
         max(0, frame.width) * max(0, frame.height)
@@ -109,6 +110,7 @@ enum DictationWindowSelector {
         let eligible = candidates.indices.filter { index in
             let candidate = candidates[index]
             return candidate.processID == processID
+                && candidate.layer == 0
                 && candidate.frame.width >= 80
                 && candidate.frame.height >= 40
         }
@@ -116,11 +118,18 @@ enum DictationWindowSelector {
 
         let focused = normalizedTitle(focusedWindowTitle)
         guard !focused.isEmpty else { return nil }
-        let exact = eligible.filter {
-            normalizedTitle(candidates[$0].title) == focused
-                && (focusedWindowFrame == nil || candidates[$0].frame == focusedWindowFrame)
+        let exact = eligible.filter { index in
+            normalizedTitle(candidates[index].title) == focused
+                && (focusedWindowFrame.map { framesMatch(candidates[index].frame, $0) } ?? true)
         }
         return exact.count == 1 ? exact.first : nil
+    }
+
+    private static func framesMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.minX - rhs.minX) <= 2
+            && abs(lhs.minY - rhs.minY) <= 2
+            && abs(lhs.width - rhs.width) <= 2
+            && abs(lhs.height - rhs.height) <= 2
     }
 
     private static func normalizedTitle(_ title: String?) -> String {
@@ -284,18 +293,18 @@ final class DictationScreenContextCapture {
         }
 
         let candidates = content.windows.map { window in
-            CotypingWindowText.WindowCandidate(
+            DictationWindowCandidate(
                 processID: window.owningApplication?.processID ?? 0,
-                title: window.title,
+                title: window.title ?? "",
                 frame: window.frame,
                 layer: window.windowLayer)
         }
         guard let windowFrame = snapshot.windowFrame,
-              let index = CotypingWindowText.windowIndex(
+              let index = DictationWindowSelector.preferredIndex(
                   in: candidates,
                   processID: target.processID,
-                  title: snapshot.windowTitle,
-                  frame: windowFrame) else {
+                  focusedWindowTitle: snapshot.windowTitle,
+                  focusedWindowFrame: windowFrame) else {
             throw DictationScreenCaptureFailure.noWindow
         }
 

@@ -463,57 +463,74 @@ pub fn missing_names_with_screen_terms(
     glossary: Option<&str>,
     screen_terms: &[String],
 ) -> Vec<String> {
-    let written: HashSet<String> = words(cleaned).iter().map(|w| w.to_lowercase()).collect();
+    let cleaned_lower: Vec<String> = words(cleaned).iter().map(|w| w.to_lowercase()).collect();
+    let written: HashSet<&str> = cleaned_lower.iter().map(String::as_str).collect();
     let combined_glossary = match (glossary, screen_terms.is_empty()) {
         (Some(g), true) => g.to_string(),
         (None, true) => String::new(),
         (Some(g), false) => format!("{g} {}", screen_terms.join(" ")),
         (None, false) => screen_terms.join(" "),
     };
-    let respellings: Vec<String> = words(&combined_glossary)
+    let respelling_set: HashSet<String> = words(&combined_glossary)
         .iter()
-        .map(|w| w.to_lowercase())
-        .filter(|w| written.contains(w))
-        .map(|w| folded(&w))
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+    let mut available_respellings: Vec<String> = cleaned_lower
+        .iter()
+        .map(|w| folded(w))
+        .filter(|w| respelling_set.contains(w))
         .collect();
     let spoken_words: Vec<String> = words(spoken).iter().map(|w| folded(w)).collect();
-    names(spoken)
-        .into_iter()
-        .filter(|name| {
-            let key = name.to_lowercase();
-            if written.contains(&key) {
-                return false;
-            }
+    let mut unmatched_names = Vec::new();
+    for name in names(spoken) {
+        let key = name.to_lowercase();
+        if written.contains(key.as_str()) {
             let key_folded = folded(&key);
-            if respellings.iter().any(|r| distance(r, &key_folded) <= 2) {
+            if let Some(pos) = available_respellings.iter().position(|r| r == &key_folded) {
+                available_respellings.remove(pos);
+            }
+        } else {
+            unmatched_names.push(name);
+        }
+    }
+    let compound_candidates = available_respellings.clone();
+    let mut missing = Vec::new();
+    for name in unmatched_names {
+        let key_folded = folded(&name.to_lowercase());
+        if let Some(pos) = available_respellings
+            .iter()
+            .position(|r| distance(r, &key_folded) <= 2)
+        {
+            available_respellings.remove(pos);
+            continue;
+        }
+        let joined_match = compound_candidates.iter().any(|term| {
+            if term.chars().count() <= key_folded.chars().count() || !term.contains(&key_folded) {
                 return false;
             }
-            let joined_match = respellings.iter().any(|term| {
-                if term.chars().count() <= key_folded.chars().count() || !term.contains(&key_folded)
-                {
+            spoken_words.iter().enumerate().any(|(index, spoken_word)| {
+                if spoken_word != &key_folded {
                     return false;
                 }
-                spoken_words.iter().enumerate().any(|(index, spoken_word)| {
-                    if spoken_word != &key_folded {
-                        return false;
-                    }
-                    let with_prev = index
-                        .checked_sub(1)
-                        .map(|i| format!("{}{}", spoken_words[i], key_folded))
-                        .unwrap_or_default();
-                    let with_next = spoken_words
-                        .get(index + 1)
-                        .map(|next| format!("{}{}", key_folded, next))
-                        .unwrap_or_default();
-                    (!with_prev.is_empty()
-                        && (term.contains(&with_prev) || distance(term, &with_prev) <= 2))
-                        || (!with_next.is_empty()
-                            && (term.contains(&with_next) || distance(term, &with_next) <= 2))
-                })
-            });
-            !joined_match
-        })
-        .collect()
+                let with_prev = index
+                    .checked_sub(1)
+                    .map(|i| format!("{}{}", spoken_words[i], key_folded))
+                    .unwrap_or_default();
+                let with_next = spoken_words
+                    .get(index + 1)
+                    .map(|next| format!("{}{}", key_folded, next))
+                    .unwrap_or_default();
+                (!with_prev.is_empty()
+                    && (term.contains(&with_prev) || distance(term, &with_prev) <= 2))
+                    || (!with_next.is_empty()
+                        && (term.contains(&with_next) || distance(term, &with_next) <= 2))
+            })
+        });
+        if !joined_match {
+            missing.push(name);
+        }
+    }
+    missing
 }
 
 fn spoken_letter(word: &str) -> Option<&'static str> {
@@ -713,12 +730,10 @@ pub fn injected_screen_terms(
         .collect();
 
     let mut added_ordered: Vec<String> = Vec::new();
-    let mut added_seen: HashSet<String> = HashSet::new();
     for key in &cleaned_folded {
         if screen_word_set.contains(key)
             && !spoken_set.contains(key.as_str())
             && !glossary_set.contains(key)
-            && added_seen.insert(key.clone())
         {
             added_ordered.push(key.clone());
         }
@@ -1382,5 +1397,35 @@ mod tests {
         );
         assert_eq!(split_compound_with_extra.1, [Reason::ScreenTerm]);
         assert_eq!(split_compound_with_extra.0, "check lokalbot today");
+
+        let repeated_same_term = lock.kept_with_screen_terms(
+            "send it to Nadjia",
+            "Send it to Nadja and Nadja.",
+            None,
+            &terms(&["Nadja"]),
+        );
+        assert_eq!(repeated_same_term.1, [Reason::ScreenTerm]);
+        assert_eq!(repeated_same_term.0, "send it to Nadjia");
+
+        let collapsed_two_names = lock.kept_with_screen_terms(
+            "tell Nadjia and Nadya about it",
+            "Tell Nadja about it.",
+            None,
+            &terms(&["Nadja"]),
+        );
+        assert!(collapsed_two_names.1.contains(&Reason::Names));
+        assert_eq!(collapsed_two_names.0, "tell Nadjia and Nadya about it");
+
+        let collapsed_with_literal_name = lock.kept_with_screen_terms(
+            "tell Nadja and Nadya about it",
+            "Tell Nadja about it.",
+            None,
+            &terms(&["Nadja"]),
+        );
+        assert!(collapsed_with_literal_name.1.contains(&Reason::Names));
+        assert_eq!(
+            collapsed_with_literal_name.0,
+            "tell Nadja and Nadya about it"
+        );
     }
 }

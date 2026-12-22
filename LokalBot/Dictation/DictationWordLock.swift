@@ -200,19 +200,33 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
         glossary: String?,
         screenTerms: [String] = []
     ) -> [String] {
-        let written = Set(words(cleaned).map { $0.lowercased() })
+        let cleanedLower = words(cleaned).map { $0.lowercased() }
+        let written = Set(cleanedLower)
         let combinedGlossary = [glossary ?? "", screenTerms.joined(separator: " ")].joined(separator: " ")
-        let respellings = words(combinedGlossary)
-            .map { $0.lowercased() }
-            .filter(written.contains)
-        let respellingsFolded = respellings.map(folded)
+        let respellingSet = Set(words(combinedGlossary).map { folded($0.lowercased()) })
+        var availableRespellings = cleanedLower.map(folded).filter { respellingSet.contains($0) }
         let spokenWords = words(spoken).map(folded)
-        return names(spoken).filter { name in
+        let spokenNames = names(spoken)
+        var unmatchedNames: [String] = []
+        for name in spokenNames {
             let key = name.lowercased()
-            if written.contains(key) { return false }
-            let keyFolded = folded(key)
-            if respellingsFolded.contains(where: { distance($0, keyFolded) <= 2 }) { return false }
-            let joinedMatch = respellingsFolded.contains { term in
+            if written.contains(key) {
+                if let index = availableRespellings.firstIndex(of: folded(key)) {
+                    availableRespellings.remove(at: index)
+                }
+            } else {
+                unmatchedNames.append(name)
+            }
+        }
+        let compoundCandidates = availableRespellings
+        var missing: [String] = []
+        for name in unmatchedNames {
+            let keyFolded = folded(name.lowercased())
+            if let index = availableRespellings.firstIndex(where: { distance($0, keyFolded) <= 2 }) {
+                availableRespellings.remove(at: index)
+                continue
+            }
+            let joinedMatch = compoundCandidates.contains { term in
                 guard term.count > keyFolded.count, term.contains(keyFolded) else { return false }
                 return spokenWords.indices.contains { index in
                     guard spokenWords[index] == keyFolded else { return false }
@@ -222,8 +236,9 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
                         || (!withNext.isEmpty && (term.contains(withNext) || distance(term, withNext) <= 2))
                 }
             }
-            return !joinedMatch
+            if !joinedMatch { missing.append(name) }
         }
+        return missing
     }
 
     private static let spokenLetterNames: [String: String] = [
@@ -350,12 +365,9 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
         let screenWordSet = Set(screenTerms.flatMap { words($0).map { folded($0.lowercased()) } })
 
         var addedOrdered: [String] = []
-        var addedSeen = Set<String>()
-        for key in cleanedFolded {
-            guard screenWordSet.contains(key),
-                  !spokenSet.contains(key),
-                  !glossarySet.contains(key),
-                  addedSeen.insert(key).inserted else { continue }
+        for key in cleanedFolded where screenWordSet.contains(key)
+            && !spokenSet.contains(key)
+            && !glossarySet.contains(key) {
             addedOrdered.append(key)
         }
         guard !addedOrdered.isEmpty else { return [] }
