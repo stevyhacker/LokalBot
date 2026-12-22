@@ -136,6 +136,7 @@ mod tests {
             UkrainianSupport::ServerDependent
         );
         for model in [
+            "qwen3-asr-1.7b-lokalbot-v5",
             "qwen3-asr-1.7b-lokalbot-v3",
             "qwen3-asr-0.6b-lokalbot-v1",
             "qwen3-asr-1.7b",
@@ -153,6 +154,8 @@ mod tests {
 
     #[test]
     fn the_picker_disables_and_explains() {
+        assert!(!is_language_selectable("qwen3-asr-1.7b-lokalbot-v5", "uk"));
+        assert!(is_language_selectable("qwen3-asr-1.7b-lokalbot-v5", "sr"));
         assert!(!is_language_selectable("qwen3-asr-1.7b-lokalbot-v3", "uk"));
         assert!(is_language_selectable("qwen3-asr-1.7b-lokalbot-v3", "sr"));
         assert!(!is_language_selectable("qwen3-asr-1.7b", "uk"));

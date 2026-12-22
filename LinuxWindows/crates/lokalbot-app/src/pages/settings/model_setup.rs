@@ -537,11 +537,11 @@ mod tests {
         assert!(!needs.contains(&RUNTIME_ID.to_string()));
         assert!(needs.contains(&lokalbot_speech::models::VAD_MODEL.to_string()));
         let qwen_llama = ModelPatch {
-            transcription: Some("qwen3-asr-1.7b-lokalbot-v3".into()),
+            transcription: Some("qwen3-asr-1.7b-lokalbot-v5".into()),
             ..Default::default()
         };
         let needs = qwen_llama.needs(&settings);
-        assert_eq!(needs[0], "qwen3-asr-1.7b-lokalbot-v3");
+        assert_eq!(needs[0], "qwen3-asr-1.7b-lokalbot-v5");
         assert!(needs.contains(&RUNTIME_ID.to_string()));
         assert!(needs.contains(&lokalbot_speech::models::VAD_MODEL.to_string()));
         let remote = ModelPatch {

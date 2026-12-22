@@ -153,8 +153,9 @@ const WHISPER_LANGUAGES: &[&str] = &[
     "yue", "ja", "ko", "ar", "hi", "th", "vi",
 ];
 
-pub const DEFAULT_TRANSCRIPTION_MODEL: &str = "qwen3-asr-1.7b-lokalbot-v3";
+pub const DEFAULT_TRANSCRIPTION_MODEL: &str = "qwen3-asr-1.7b-lokalbot-v5";
 pub const LIGHTWEIGHT_TRANSCRIPTION_MODEL: &str = "qwen3-asr-0.6b-lokalbot-v1";
+pub const PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIPTION_MODEL: &str = "qwen3-asr-1.7b-lokalbot-v3";
 pub const PREVIOUS_ACCURACY_TRANSCRIPTION_MODEL: &str = "qwen3-asr-1.7b";
 pub const PREVIOUS_COMPACT_TRANSCRIPTION_MODEL: &str = "qwen3-asr-0.6b";
 pub const VAD_MODEL: &str = "silero-vad";
@@ -162,32 +163,32 @@ pub const SEGMENTATION_MODEL: &str = "pyannote-segmentation-3.0";
 pub const EMBEDDING_MODEL: &str = "speaker-titanet-small";
 pub const KOKORO_MODEL: &str = "kokoro-82m";
 
-static MODELS: [SpeechModel; 13] = [
+static MODELS: [SpeechModel; 14] = [
     SpeechModel {
         id: DEFAULT_TRANSCRIPTION_MODEL,
-        display_name: "Qwen3-ASR 1.7B (LokalBot v3)",
+        display_name: "Qwen3-ASR 1.7B (LokalBot v5)",
         kind: ModelKind::Transcription(Family::Qwen3Asr),
         languages: QWEN3_LANGUAGES,
         source: ModelSource::Llama(LlamaWeights {
             repo: "stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF",
-            revision: "33ca434ce773d56914f609cec80e843d085b5645",
+            revision: "73b8c5392343f79e59f105742758c9f63ebaf400",
             model: GgufFile {
-                file: "Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
-                size: 2_165_035_040,
-                sha256: "a3611b68d5065e3984d0cf8a93adaf7cfaf5f4a09b33da8d68914a7ae85aee19",
+                file: "Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf",
+                size: 2_165_035_232,
+                sha256: "d60cf1caa72397bd2b42ef7bd0964d9055937e9a12ce42b6b6a39b7087df0c7f",
             },
             projector: GgufFile {
-                file: "mmproj-Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
+                file: "mmproj-Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf",
                 size: 355_709_376,
-                sha256: "0eb673620a73c412a0de2bb31a427ac5367f686e14db0922944023e44356c785",
+                sha256: "208fc3ef813571c87a0ad365931d58af2228f72ce420cd7cb66c0431ac8e0cc6",
             },
             tier: QwenAsrTier::Accuracy,
         }),
         files: &[
-            "Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
-            "mmproj-Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
+            "Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf",
+            "mmproj-Qwen3-ASR-1.7B-LokalBot-v5-Q8_0.gguf",
         ],
-        summary: "30 languages and 22 Chinese dialects. Default LokalBot fine-tune on llama.cpp.",
+        summary: "30 languages, 22 Chinese dialects, and South Slavic. Default LokalBot fine-tune on llama.cpp.",
         license: "Apache-2.0",
         supports_prompt: true,
         legacy: false,
@@ -263,6 +264,35 @@ static MODELS: [SpeechModel; 13] = [
         license: "MIT",
         supports_prompt: false,
         legacy: false,
+    },
+    SpeechModel {
+        id: PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIPTION_MODEL,
+        display_name: "Qwen3-ASR 1.7B (LokalBot v3)",
+        kind: ModelKind::Transcription(Family::Qwen3Asr),
+        languages: QWEN3_LANGUAGES,
+        source: ModelSource::Llama(LlamaWeights {
+            repo: "stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF",
+            revision: "33ca434ce773d56914f609cec80e843d085b5645",
+            model: GgufFile {
+                file: "Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
+                size: 2_165_035_040,
+                sha256: "a3611b68d5065e3984d0cf8a93adaf7cfaf5f4a09b33da8d68914a7ae85aee19",
+            },
+            projector: GgufFile {
+                file: "mmproj-Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
+                size: 355_709_376,
+                sha256: "0eb673620a73c412a0de2bb31a427ac5367f686e14db0922944023e44356c785",
+            },
+            tier: QwenAsrTier::Accuracy,
+        }),
+        files: &[
+            "Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
+            "mmproj-Qwen3-ASR-1.7B-LokalBot-v3-Q8_0.gguf",
+        ],
+        summary: "30 languages and 22 Chinese dialects. Previous LokalBot fine-tune on llama.cpp.",
+        license: "Apache-2.0",
+        supports_prompt: true,
+        legacy: true,
     },
     SpeechModel {
         id: PREVIOUS_ACCURACY_TRANSCRIPTION_MODEL,
@@ -458,7 +488,7 @@ pub fn all() -> &'static [SpeechModel] {
 }
 
 pub fn transcription_models() -> &'static [SpeechModel] {
-    &MODELS[..9]
+    &MODELS[..10]
 }
 
 pub fn visible_transcription_models<'a>(
@@ -471,15 +501,15 @@ pub fn visible_transcription_models<'a>(
 }
 
 pub fn vad_model() -> &'static SpeechModel {
-    &MODELS[9]
+    &MODELS[10]
 }
 
 pub fn diarization_models() -> &'static [SpeechModel] {
-    &MODELS[10..12]
+    &MODELS[11..13]
 }
 
 pub fn kokoro_model() -> &'static SpeechModel {
-    &MODELS[12]
+    &MODELS[13]
 }
 
 pub fn find(id: &str) -> Option<&'static SpeechModel> {
@@ -765,8 +795,17 @@ mod tests {
         assert_eq!(kokoro_model().kind, ModelKind::SpeechSynthesis);
         assert_eq!(
             find(DEFAULT_TRANSCRIPTION_MODEL).unwrap().display_name,
+            "Qwen3-ASR 1.7B (LokalBot v5)"
+        );
+        assert_eq!(
+            find(PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIPTION_MODEL)
+                .unwrap()
+                .display_name,
             "Qwen3-ASR 1.7B (LokalBot v3)"
         );
+        assert!(requires_llama_runtime(
+            PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIPTION_MODEL
+        ));
         assert_eq!(
             find(LIGHTWEIGHT_TRANSCRIPTION_MODEL).unwrap().display_name,
             "Qwen3-ASR 0.6B (LokalBot v1)"
@@ -908,7 +947,7 @@ mod tests {
         assert_eq!(
             suggested,
             vec![
-                "qwen3-asr-1.7b-lokalbot-v3",
+                "qwen3-asr-1.7b-lokalbot-v5",
                 "qwen3-asr-0.6b-lokalbot-v1",
                 "parakeet-v3",
                 "whisper-large-v3-turbo",
@@ -921,7 +960,7 @@ mod tests {
         assert_eq!(
             with_installed,
             vec![
-                "qwen3-asr-1.7b-lokalbot-v3",
+                "qwen3-asr-1.7b-lokalbot-v5",
                 "qwen3-asr-0.6b-lokalbot-v1",
                 "parakeet-v3",
                 "whisper-large-v3-turbo",
@@ -929,6 +968,10 @@ mod tests {
                 "qwen3-asr-0.6b",
             ]
         );
+        let with_v3: Vec<_> = visible_transcription_models(Some("qwen3-asr-1.7b-lokalbot-v3"), &[])
+            .map(|m| m.id)
+            .collect();
+        assert!(with_v3.contains(&"qwen3-asr-1.7b-lokalbot-v3"));
         assert!(find("gigaam-russian").is_some());
     }
 }

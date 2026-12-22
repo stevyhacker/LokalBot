@@ -37,6 +37,7 @@ final class ModelStorageCopyTests: XCTestCase {
             (.cohere2Nano, total([.catalog("cohere2Nano")])),
             (.parakeetV3, total([.catalog("parakeetV3")])),
             (.parakeetV2, total([.catalog("parakeetV2")])),
+            (.qwenASR17BLokalBotV5, QwenLlamaASR.accuracyLokalBotV5.totalBytes),
             (.qwenASR17BLokalBotV3, QwenLlamaASR.accuracyLokalBotV3.totalBytes),
             (.qwenASR17B, QwenLlamaASR.accuracy.totalBytes),
             (.qwenASR06BLokalBotV1, QwenLlamaASR.compactLokalBotV1.totalBytes),

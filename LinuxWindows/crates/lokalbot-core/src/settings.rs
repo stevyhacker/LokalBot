@@ -297,7 +297,7 @@ impl Default for Settings {
             approved_remote_transcription_origins: Vec::new(),
             approved_remote_autocomplete_origins: Vec::new(),
 
-            transcription_model: "qwen3-asr-1.7b-lokalbot-v3".into(),
+            transcription_model: "qwen3-asr-1.7b-lokalbot-v5".into(),
             transcription_language: "auto".into(),
             transcription_prompt: String::new(),
             auto_transcription_vocabulary: true,

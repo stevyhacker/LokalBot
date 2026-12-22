@@ -1922,11 +1922,11 @@ mod tests {
             seen: Mutex::new(Vec::new()),
         });
         let transcriber = Transcriber::with_local_server(&paths, 1, model, server.clone(), 3);
-        assert_eq!(transcriber.display_name(), "Qwen3-ASR 1.7B (LokalBot v3)");
+        assert_eq!(transcriber.display_name(), "Qwen3-ASR 1.7B (LokalBot v5)");
         assert_eq!(transcriber.max_span(), 30.0);
         assert!(transcriber.check_language(Some("sr")).is_ok());
         let uk = transcriber.check_language(Some("uk")).unwrap_err();
-        assert!(uk.to_string().contains("Qwen3-ASR 1.7B (LokalBot v3)"));
+        assert!(uk.to_string().contains("Qwen3-ASR 1.7B (LokalBot v5)"));
         let vocab = transcriber.vocabulary(Some("  Mila Novak, Orion  "));
         let decoded = transcriber
             .decode(&[0.1; 11], Some("sr"), &vocab, false)

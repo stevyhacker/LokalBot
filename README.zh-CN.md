@@ -329,7 +329,7 @@ Mac 上全部角色的默认模型约占 8.8 GB 磁盘空间，Windows 和 Linux
 
 | 角色 | 默认模型 | 格式 | 模型文件约 |
 | --- | --- | --- | ---: |
-| 转写 | [Qwen3-ASR 1.7B (LokalBot v3)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2.52 GB |
+| 转写 | [Qwen3-ASR 1.7B (LokalBot v5)](https://huggingface.co/stevyhacker/Qwen3-ASR-1.7B-LokalBot-GGUF) | GGUF Q8_0 | 2.52 GB |
 | 纪要与对话 | [Qwen3.5 4B (LokalBot v4)](https://huggingface.co/stevyhacker/Qwen3.5-4B-LokalBot-GGUF) | `Q4_K_M` | 2.74 GB |
 | 自动补全 | [Gemma 4 E2B (LokalBot v4)](https://huggingface.co/stevyhacker/Gemma-4-E2B-LokalBot-GGUF) | `i1-Q5_K_M` | 3.02 GB |
 | 语义搜索 | EmbeddingGemma 2 | `Q8_0` | 0.31 GB |

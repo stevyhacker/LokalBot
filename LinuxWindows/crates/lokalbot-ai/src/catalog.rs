@@ -967,11 +967,12 @@ pub fn looks_like_gguf(path: &Path) -> bool {
         && &magic == b"GGUF"
 }
 
-pub const DEFAULT_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b-lokalbot-v3";
+pub const DEFAULT_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b-lokalbot-v5";
 pub const LIGHTWEIGHT_TRANSCRIBE_ID: &str = "qwen3-asr-0.6b-lokalbot-v1";
+pub const PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b-lokalbot-v3";
 pub const PREVIOUS_ACCURACY_TRANSCRIBE_ID: &str = "qwen3-asr-1.7b";
 pub const PREVIOUS_COMPACT_TRANSCRIBE_ID: &str = "qwen3-asr-0.6b";
-const DEFAULT_TRANSCRIBE_BYTES: u64 = 2_520_744_416;
+const DEFAULT_TRANSCRIBE_BYTES: u64 = 2_520_744_608;
 const LIGHTWEIGHT_TRANSCRIBE_BYTES: u64 = 1_019_141_824;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1086,9 +1087,9 @@ impl DefaultModelUpgradeOffer {
         let mut items = Vec::new();
 
         let transcribe_upgrade = match settings.transcription_model.as_str() {
-            PREVIOUS_ACCURACY_TRANSCRIBE_ID => Some((
+            PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIBE_ID | PREVIOUS_ACCURACY_TRANSCRIBE_ID => Some((
                 DEFAULT_TRANSCRIBE_ID,
-                "Qwen3-ASR 1.7B (LokalBot v3)",
+                "Qwen3-ASR 1.7B (LokalBot v5)",
                 DEFAULT_TRANSCRIBE_BYTES,
             )),
             PREVIOUS_COMPACT_TRANSCRIBE_ID => Some((
@@ -1696,6 +1697,14 @@ mod tests {
             offer_06b.total_download_bytes(),
             LIGHTWEIGHT_TRANSCRIBE_BYTES
         );
+
+        let v3_17b = lokalbot_core::Settings {
+            transcription_model: PREVIOUS_LOKALBOT_ACCURACY_TRANSCRIBE_ID.into(),
+            ..Default::default()
+        };
+        let offer_v3 = DefaultModelUpgradeOffer::current(&v3_17b, &[]).unwrap();
+        assert_eq!(offer_v3.transcribe_target(), Some(DEFAULT_TRANSCRIBE_ID));
+        assert_eq!(offer_v3.total_download_bytes(), DEFAULT_TRANSCRIBE_BYTES);
 
         let stock_17b = lokalbot_core::Settings {
             transcription_model: PREVIOUS_ACCURACY_TRANSCRIBE_ID.into(),
