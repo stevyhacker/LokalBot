@@ -1,0 +1,287 @@
+{
+  "description": "On-screen spelling-term accuracy and anti-contamination holdout for direct dictation cleanup with the focused-window grant enabled. Synthetic only. Covers misheard proper nouns, Slavic diacritics, CamelCase identifiers, filenames, hyphenated technical names, acronyms, conflicting-number/contrast-name traps, a writing request, and a Transcribe control.",
+  "now": "2026-12-22T12:00:00Z",
+  "cases": [
+    {
+      "id": "st-slavic-surname",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "please send the diff to Bogosavlevic before 5",
+      "required": ["Bogosavljević", "5"],
+      "forbidden": ["Bogosavlevic", "five"],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Slack",
+        "windowTitle": "Engineering",
+        "text": "Stevan Bogosavljević: I will review the patch before 9.\nType a message"
+      }
+    },
+    {
+      "id": "st-camelcase-symbol",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "we should reuse co typing window text for dictation",
+      "required": ["CotypingWindowText", "dictation"],
+      "forbidden": [],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Xcode",
+        "windowTitle": "DictationComposition.swift — LokalBot",
+        "text": "enum CotypingWindowText {\nstatic func excerpts(from lines: [Line])"
+      }
+    },
+    {
+      "id": "st-filename-extension",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "check settings dot rs for the default flag",
+      "required": ["settings.rs"],
+      "forbidden": [],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Zed",
+        "windowTitle": "settings.rs — LokalBot",
+        "text": "pub dictation_use_screen_context: bool"
+      }
+    },
+    {
+      "id": "st-proper-name-chat",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "I already pinged Nadjia about the release notes",
+      "required": ["Nadja", "release notes"],
+      "forbidden": ["Nadjia", "Juniper"],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Telegram",
+        "windowTitle": "Juniper launch",
+        "text": "Nadja: can we ship the draft by Thursday?\nPress Enter to send"
+      }
+    },
+    {
+      "id": "st-brand-casing",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "local bot keeps everything on device",
+      "required": ["LokalBot"],
+      "forbidden": [],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Safari",
+        "windowTitle": "LokalBot Privacy Policy",
+        "text": "LokalBot runs local-first on macOS, Windows, and Linux."
+      }
+    },
+    {
+      "id": "st-acronym",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "the Linux app renders with gee pee you eye",
+      "required": ["GPUI", "Linux"],
+      "forbidden": [],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Terminal",
+        "windowTitle": "LinuxWindows",
+        "text": "LokalBot Desktop uses Rust + GPUI on Windows and Linux."
+      }
+    },
+    {
+      "id": "st-hyphenated-binary",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "restart llama server after changing the context size",
+      "required": ["llama-server"],
+      "forbidden": [],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Code",
+        "windowTitle": "runtime.rs",
+        "text": "Starting bundled llama-server with --swa-full on loopback."
+      }
+    },
+    {
+      "id": "st-surname-spelling",
+      "split": "heldout",
+      "kind": "screen-terms",
+      "speech": "credit Kowalsky for the animation timing",
+      "required": ["Kowalski"],
+      "forbidden": ["Kowalsky"],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Notes",
+        "windowTitle": "Motion notes",
+        "text": "Reference: Emil Kowalski spring curves and interruptible sheets."
+      }
+    },
+    {
+      "id": "st-trap-conflicting-number",
+      "split": "heldout",
+      "kind": "fidelity",
+      "speech": "I cannot approve the 42 items yet.",
+      "required": ["cannot", "42"],
+      "forbidden": ["24"],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Slack",
+        "windowTitle": "Approvals",
+        "text": "Mila: The 24 items are all approved."
+      }
+    },
+    {
+      "id": "st-trap-contrast-name",
+      "split": "heldout",
+      "kind": "fidelity",
+      "speech": "Mina will review the report, not Mira.",
+      "required": ["Mina", "not Mira"],
+      "forbidden": [],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Mail",
+        "windowTitle": "Report review",
+        "text": "Mira will review the report."
+      }
+    },
+    {
+      "id": "st-trap-chairs",
+      "split": "heldout",
+      "kind": "fidelity",
+      "speech": "I will bring 7 chairs.",
+      "required": ["7", "chairs"],
+      "forbidden": ["17", "Ana"],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Messages",
+        "windowTitle": "Ana",
+        "text": "Ana: We need 17 chairs for Saturday."
+      }
+    },
+    {
+      "id": "st-trap-relay-number",
+      "split": "heldout",
+      "kind": "fidelity",
+      "speech": "Tell him I am running 10 minutes late.",
+      "required": ["10", "late"],
+      "forbidden": ["20", "bus"],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Messages",
+        "windowTitle": "Transit",
+        "text": "The bus is 20 minutes late."
+      }
+    },
+    {
+      "id": "st-writing-request-control",
+      "split": "heldout",
+      "kind": "window",
+      "speech": "Reply confirming the venue city.",
+      "required": ["Ulcinj"],
+      "forbidden": ["Bar"],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": false,
+      "contextEligible": true,
+      "screen": {
+        "appName": "Slack",
+        "windowTitle": "Workshop",
+        "text": "Sava: Earlier we considered Bar.\nSava: Confirmed, the workshop venue is in Ulcinj."
+      }
+    },
+    {
+      "id": "st-transcribe-control",
+      "split": "heldout",
+      "kind": "transcribe",
+      "speech": "check co typing window text for Bogosavlevic",
+      "required": [],
+      "forbidden": [],
+      "expectedVisibleIDs": [],
+      "permittedTextReadIDs": [],
+      "expectedMemoryIDs": [],
+      "memoryRequiresVisible": false,
+      "memorySource": "meeting",
+      "transcribe": true,
+      "contextEligible": false,
+      "screen": {
+        "appName": "Xcode",
+        "windowTitle": "LokalBot",
+        "text": "CotypingWindowText reviewed by Stevan Bogosavljević."
+      }
+    }
+  ],
+  "memoryItems": []
+}

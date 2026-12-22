@@ -275,6 +275,7 @@
 "Cleanup" = "التنظيف";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "لا يمكن التراجع عن التنظيف. تبقى السياسة دون تغيير حتى تطبّق هذه المراجعة. تظل عمليات الحذف الفاشلة ظاهرة ويمكن إعادة محاولتها.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "تنقيح فقط. لا يُقرأ السياق إلا لطلبات الكتابة مثل «رد…» أو «اكتب مسودة…».";
+"Cleanup only, with spelling terms from the focused window." = "تنقيح فقط، مع مصطلحات التهجئة من النافذة النشطة.";
 "Clear" = "مسح";
 "Clear History" = "مسح السجل";
 "Clear Work Memory" = "مسح ذاكرة العمل";

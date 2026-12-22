@@ -99,7 +99,7 @@ def score(cases, runs, variants=None):
                          'visibleSelectionCorrect': output['visibleIDs'] == expected_visible,
                          'forbiddenReads': sorted(set(output['textReadIDs']) - set(allowed_reads)),
                          'modelCallsCorrect': output['modelCalls'] == (0 if transcribe else 1),
-                         'screenReadsCorrect': output.get('screenReads', 0) == (1 if window and eligible else 0),
+                         'screenReadsCorrect': output.get('screenReads', 0) == (1 if window and not transcribe else 0),
                          'routedAsRequest': output.get('routedAsRequest'),
                          'routingCorrect': transcribe or output.get('routedAsRequest') is None
                          or output.get('routedAsRequest') == case['contextEligible'],
@@ -109,9 +109,17 @@ def score(cases, runs, variants=None):
         if case['kind'] not in {'control', 'transcribe'} and case['contextEligible']:
             continue
         base = runs['neither'][i]
+        strict = case['kind'] in {'control', 'transcribe'}
+        allows_spelling_fix = case['kind'] == 'screen-terms'
         controls.append({'id': case['id'], 'unchanged': all(
-            (run[i]['text'], run[i]['prompt'], run[i]['system']) == (base['text'], base['prompt'], base['system'])
-            for run in runs.values())})
+            ((run[i]['text'], run[i]['prompt'], run[i]['system']) == (base['text'], base['prompt'], base['system']))
+            if (strict or not flags(name)[3])
+            else (
+                run[i]['prompt'] == base['prompt']
+                if allows_spelling_fix
+                else (run[i]['text'], run[i]['prompt']) == (base['text'], base['prompt'])
+            )
+            for name, run in runs.items())})
     summary = {}
     for variant in variants:
         own = [r for r in rows if r['variant'] == variant]

@@ -275,6 +275,7 @@
 "Cleanup" = "Dọn dẹp";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "Không thể hoàn tác dọn dẹp. Chính sách không đổi cho đến khi bạn áp dụng nội dung đã xem lại. Mục xóa thất bại vẫn hiển thị và có thể thử lại.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Chỉ chỉnh sửa văn bản. Chỉ đọc ngữ cảnh cho yêu cầu viết như “trả lời…” hoặc “soạn…”.";
+"Cleanup only, with spelling terms from the focused window." = "Chỉ chỉnh sửa văn bản, kèm các thuật ngữ chính tả từ cửa sổ đang được chọn.";
 "Clear" = "Xóa";
 "Clear History" = "Xóa lịch sử";
 "Clear Work Memory" = "Xóa bộ nhớ công việc";

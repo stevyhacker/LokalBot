@@ -275,6 +275,7 @@
 "Cleanup" = "Clean-up";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "You no fit undo clean-up. Policy no go change until you apply this review. Wetin fail to delete go still show so you fit try again.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Na only clean-up. E dey read context only for writing requests like “reply…” or “draft…”.";
+"Cleanup only, with spelling terms from the focused window." = "Na only clean-up, with spelling words from di window wey active.";
 "Clear" = "Clear am";
 "Clear History" = "Clear History";
 "Clear Work Memory" = "Clear Work Memory";

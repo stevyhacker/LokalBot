@@ -275,6 +275,7 @@
 "Cleanup" = "পরিষ্কার";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "পরিষ্কার করার পর ফেরানো যাবে না। এই পর্যালোচনা প্রয়োগ না করা পর্যন্ত নীতি অপরিবর্তিত থাকবে। মুছতে ব্যর্থ তথ্য দৃশ্যমান থাকবে এবং আবার চেষ্টা করা যাবে।";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "শুধু পরিমার্জন। “উত্তর দিন…” বা “খসড়া লিখুন…”-এর মতো লেখার অনুরোধের ক্ষেত্রেই প্রসঙ্গ পড়া হয়।";
+"Cleanup only, with spelling terms from the focused window." = "শুধু পরিমার্জন, সক্রিয় উইন্ডোর বানানের শব্দসহ।";
 "Clear" = "মুছুন";
 "Clear History" = "ইতিহাস মুছুন";
 "Clear Work Memory" = "কাজের স্মৃতি মুছুন";

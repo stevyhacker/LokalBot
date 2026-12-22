@@ -139,6 +139,11 @@ fn describe(bus: &Bus, obj: &Obj, pid: u32) -> Field {
         && !state::has(states, state::READ_ONLY);
     if field.editable {
         field.selection = bus.selection(obj).filter(|(start, end)| start != end);
+        let (coords, place) = placement(Some((0.0, 0.0)));
+        field.rect = bus
+            .extents(obj, coords)
+            .map(place)
+            .filter(|r| r.width > 0.0 && r.height > 0.0);
     }
     field
 }

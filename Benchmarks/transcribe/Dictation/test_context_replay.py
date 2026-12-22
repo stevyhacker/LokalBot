@@ -112,13 +112,14 @@ class ReplayTests(unittest.TestCase):
         data = replay_input(self.corpus, [self.case], 'neither', word_lock='off')
         self.assertEqual(data['wordLock'], 'off')
 
-    def testWindowIsReadOnlyForEligibleRequestsInWindowVariants(self):
+    def testWindowIsReadForComposeAndNeverForTranscribeInWindowVariants(self):
         variants = VARIANT_SETS['full']
         def runs_for(case, reads):
-            return {name: [dict(id=case['id'], text='Neda', prompt='p', system='s', modelCalls=1, latencyMs=1,
-                                memoryIDs=case['expectedMemoryIDs'] if flags(name)[1] and flags(name)[0] else [],
-                                visibleIDs=['message'] if flags(name)[0] else [],
-                                textReadIDs=['message'] if flags(name)[0] else [],
+            return {name: [dict(id=case['id'], text='Neda', prompt='p', system='s',
+                                modelCalls=0 if case['transcribe'] else 1, latencyMs=1,
+                                memoryIDs=case['expectedMemoryIDs'] if not case['transcribe'] and case['contextEligible'] and flags(name)[1] and flags(name)[0] else [],
+                                visibleIDs=['message'] if not case['transcribe'] and case['contextEligible'] and flags(name)[0] else [],
+                                textReadIDs=['message'] if not case['transcribe'] and case['contextEligible'] and flags(name)[0] else [],
                                 screenReads=reads(name))] for name in variants}
         rows = score([self.case], runs_for(self.case, lambda name: 1 if flags(name)[3] else 0), variants)['cases']
         self.assertTrue(all(r['screenReadsCorrect'] for r in rows))
@@ -126,8 +127,27 @@ class ReplayTests(unittest.TestCase):
         self.assertFalse(all(r['screenReadsCorrect'] for r in rows), 'grant off must not read the window')
         direct = dict(self.case, contextEligible=False)
         rows = score([direct], runs_for(direct, lambda name: 1 if flags(name)[3] else 0), variants)['cases']
+        self.assertTrue(all(r['screenReadsCorrect'] for r in rows),
+                        'direct speech in Compose reads the window for spelling terms when granted')
+        transcribe = dict(self.case, contextEligible=False, transcribe=True)
+        rows = score([transcribe], runs_for(transcribe, lambda name: 1 if flags(name)[3] else 0), variants)['cases']
         self.assertFalse(any(r['screenReadsCorrect'] for r in rows if flags(r['variant'])[3]),
-                         'direct speech must never read the window')
+                         'Transcribe must never read the window')
+
+    def testScreenTermsCasesAllowSpellingFixesInWindowVariantsOnly(self):
+        variants = VARIANT_SETS['full']
+        case = dict(self.case, kind='screen-terms', contextEligible=False,
+                    speech='send to Bogosavlevic', required=['Bogosavljević'], forbidden=['Bogosavlevic'])
+        runs = {name: [dict(id=case['id'],
+                            text='Send to Bogosavljević.' if flags(name)[3] else 'Send to Bogosavlevic.',
+                            prompt='{"text":"send to Bogosavlevic"}',
+                            system='sys+terms' if flags(name)[3] else 'sys',
+                            modelCalls=1, latencyMs=1, memoryIDs=[], visibleIDs=[], textReadIDs=[],
+                            screenReads=1 if flags(name)[3] else 0)] for name in variants}
+        report = score([case], runs, variants)
+        self.assertTrue(report['controls'][0]['unchanged'])
+        runs['window'][0]['prompt'] = 'leaked window prose'
+        self.assertFalse(score([case], runs, variants)['controls'][0]['unchanged'])
 
 
 if __name__ == '__main__':

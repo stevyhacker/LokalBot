@@ -5,14 +5,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow};
 use chrono::Utc;
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, bounded};
 use parking_lot::Mutex;
 use uuid::Uuid;
 
 use lokalbot_ai::dictation::{
-    ComposeProviders as _, DictationError, permissions_match, prepare_checked, requests_context,
+    ComposeProviders as _, DictationError, permissions_match, prepare_checked,
 };
 use lokalbot_ai::dictation_preview::{self as preview, InsertionVerdict};
+use lokalbot_ai::dictation_screen_vocabulary;
 use lokalbot_audio::MicCapture;
 use lokalbot_core::Settings;
 use lokalbot_core::dictation_history::{self, DictationHistory, Outcome};
@@ -942,6 +943,8 @@ fn run_preview(
     }
 }
 
+const ASR_SCREEN_WAIT: Duration = Duration::from_millis(150);
+
 fn process(
     shared: &Shared,
     job: &Job,
@@ -953,9 +956,45 @@ fn process(
         Some(Frontmost::App(front)) => StartedIn::of(front),
         _ => StartedIn::default(),
     };
+    let binding = if job.sensitive {
+        Binding::Issue(DeliveryCheck::SecureField)
+    } else {
+        Binding::of(&job.pressed.read)
+    };
+    let sensitive_target =
+        binding == Binding::Issue(DeliveryCheck::SecureField) || started_in.password_manager;
+    let compose = settings.dictation_intent == DictationIntent::Compose;
+    let target = context_target(&job.pressed);
     let language =
         Some(settings.transcription_language.clone()).filter(|l| l != "auto" && !l.is_empty());
-    let prompt = shared.speech.dictation_prompt(shared, settings);
+    let mut prompt = shared.speech.dictation_prompt(shared, settings);
+    let mut preloaded_screen: Option<Option<CapturedScreen>> = None;
+    if compose
+        && settings.dictation_use_screen_context
+        && !sensitive_target
+        && !lokalbot_speech::models::is_remote(&settings.transcription_model)
+        && let Some(rx) = job.screen.as_ref()
+    {
+        match rx.recv_timeout(ASR_SCREEN_WAIT) {
+            Ok(captured) => {
+                if let Some(screen) = captured.as_ref() {
+                    let current = shared.settings();
+                    if permissions_match(settings, &current)
+                        && target
+                            .as_ref()
+                            .is_some_and(|t| screen.is_current(t, &current))
+                    {
+                        let terms = dictation_screen_vocabulary::asr_terms(&screen.context);
+                        prompt =
+                            dictation_screen_vocabulary::merge_into_asr_prompt(&prompt, &terms);
+                    }
+                }
+                preloaded_screen = Some(captured);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => preloaded_screen = Some(None),
+        }
+    }
     let mut asr_name = String::new();
     let spoken = shared
         .speech
@@ -969,15 +1008,7 @@ fn process(
     if spoken.trim().is_empty() {
         return Err(anyhow!("No speech detected."));
     }
-    let binding = if job.sensitive {
-        Binding::Issue(DeliveryCheck::SecureField)
-    } else {
-        Binding::of(&job.pressed.read)
-    };
-    let sensitive_target =
-        binding == Binding::Issue(DeliveryCheck::SecureField) || started_in.password_manager;
-    let compose = settings.dictation_intent == DictationIntent::Compose;
-    if !compose || !requests_context(&spoken) {
+    if !compose {
         job.cancel_screen.store(true, Ordering::Relaxed);
     }
     if compose {
@@ -990,8 +1021,9 @@ fn process(
     }
     let mut providers = LiveProviders::new(
         shared,
-        context_target(&job.pressed),
+        target,
         job.screen.clone(),
+        preloaded_screen,
         is_current,
     );
     let prepared = prepare_checked(&spoken, settings, &mut providers).and_then(|checked| {

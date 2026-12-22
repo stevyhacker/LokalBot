@@ -275,6 +275,7 @@
 "Cleanup" = "صفائی";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "صفائی واپس نہیں کی جا سکتی۔ اس جائزے کو لاگو کرنے تک پالیسی تبدیل نہیں ہوتی۔ حذف کی ناکام کوششیں نظر آتی رہتی ہیں اور دوبارہ کی جا سکتی ہیں۔";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "صرف متن کی صفائی۔ سیاق صرف «جواب دیں…» یا «مسودہ لکھیں…» جیسی تحریری درخواستوں کے لیے پڑھا جاتا ہے۔";
+"Cleanup only, with spelling terms from the focused window." = "صرف متن کی صفائی، فعال ونڈو کی ہجے کی اصطلاحات کے ساتھ۔";
 "Clear" = "صاف کریں";
 "Clear History" = "سابقہ ریکارڈ صاف کریں";
 "Clear Work Memory" = "کام کی یادداشت صاف کریں";

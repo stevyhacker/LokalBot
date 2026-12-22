@@ -181,14 +181,17 @@ struct DictationFocusSnapshot: Equatable, Sendable {
     let focusIdentityKey: String?
     let isSecureOrBlocked: Bool
     var selection: DictationTextSelection?
+    var fieldFrame: CGRect?
 
     init(processID: pid_t, bundleID: String?, focusIdentityKey: String?,
-         isSecureOrBlocked: Bool, selection: DictationTextSelection? = nil) {
+         isSecureOrBlocked: Bool, selection: DictationTextSelection? = nil,
+         fieldFrame: CGRect? = nil) {
         self.processID = processID
         self.bundleID = bundleID
         self.focusIdentityKey = focusIdentityKey
         self.isSecureOrBlocked = isSecureOrBlocked
         self.selection = selection
+        self.fieldFrame = fieldFrame
     }
 
     var blocksContextCapture: Bool { isSecureOrBlocked || selection != nil }

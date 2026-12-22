@@ -275,6 +275,7 @@
 "Cleanup" = "Tsaftacewa";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "Ba za a iya mayar da tsaftacewa ba. Manufofin ba sa canjawa har sai ka aiwatar da wannan bita. Sharewar da ta gaza tana nan a bayyane kuma ana iya sake gwadawa.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Gyaran rubutu kawai. Ana karanta mahalli ne kawai don buƙatun rubutu kamar “amsa…” ko “rubuta daftari…”.";
+"Cleanup only, with spelling terms from the focused window." = "Gyaran rubutu kawai, tare da kalmomin rubutu daga taga mai aiki.";
 "Clear" = "Share";
 "Clear History" = "Share tarihi";
 "Clear Work Memory" = "Share ƙwaƙwalwar aiki";

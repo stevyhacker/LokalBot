@@ -168,12 +168,14 @@ enum CotypingAXHelper {
         let selection = selectionRange(element).flatMap {
             DictationTextSelection(location: $0.location, length: $0.length)
         }
+        let fieldFrame = CotypingAXGeometryResolver.elementFrame(element)
         return DictationFocusSnapshot(
             processID: processID,
             bundleID: bundleID,
             focusIdentityKey: focusIdentityKey,
             isSecureOrBlocked: false,
-            selection: selection)
+            selection: selection,
+            fieldFrame: fieldFrame)
     }
 
     static func selectedTextForSelectionAction(

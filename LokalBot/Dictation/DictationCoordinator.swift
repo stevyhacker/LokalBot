@@ -406,6 +406,7 @@ final class DictationCoordinator: ObservableObject {
                       !Task.isCancelled else { return nil }
                 var boundTarget = screenTarget
                 boundTarget.focusIdentityKey = capture.snapshot?.focusIdentityKey
+                boundTarget.fieldFrame = capture.snapshot?.fieldFrame
                 return await screenContextProvider(boundTarget, policy)
             }
         }
@@ -485,6 +486,7 @@ final class DictationCoordinator: ObservableObject {
                    DictationScreenPrivacy.allowsCapture(focus: focusCapture, target: screenTarget) {
                     self.contextTarget = screenTarget
                     self.contextTarget?.focusIdentityKey = focusCapture.snapshot?.focusIdentityKey
+                    self.contextTarget?.fieldFrame = focusCapture.snapshot?.fieldFrame
                 }
                 self.pausedMediaSession = pausedMedia
                 localMediaSession = nil
@@ -675,11 +677,25 @@ final class DictationCoordinator: ObservableObject {
             refreshOverlay()
             return
         }
+        let contextTask = screenContextTask
+        screenContextTask = nil
+        defer { contextTask?.cancel() }
         do {
+            var asrConfig = config
+            if config.dictationIntent == .compose,
+               config.dictationUseScreenContext,
+               deliveryTargetIssue != .secureField,
+               !config.transcriptionModel.isRemote,
+               let captured = await Self.screenContextForASR(contextTask),
+               await screenContextIsCurrentForASR(captured, frozen: config) {
+                let terms = DictationScreenVocabulary.asrTerms(from: captured)
+                asrConfig.transcriptionPrompt = DictationScreenVocabulary.mergingIntoASRPrompt(
+                    config.transcriptionPrompt, screenTerms: terms)
+            }
             let spoken = try await DictationTranscriptionFallback.transcribe(
-                settings: config,
+                settings: asrConfig,
                 selected: {
-                    try await transcribeSerialized(audioURL, config: config, retriesWithoutVocabulary: true)
+                    try await transcribeSerialized(audioURL, config: asrConfig, retriesWithoutVocabulary: true)
                 },
                 onThisMac: { local in
                     try await prepareStandInModel(local, generation: session)
@@ -710,9 +726,7 @@ final class DictationCoordinator: ObservableObject {
                 if isLivePreviewEnabled { livePreviewStatus = "Composing" }
                 refreshOverlay()
             }
-            let contextTask = screenContextTask
-            screenContextTask = nil
-            if config.dictationIntent == .transcribe || !DictationGrounding.requestsContext(spokenText) { contextTask?.cancel() }
+            if config.dictationIntent == .transcribe { contextTask?.cancel() }
             let prepared = try await DictationTextPreparation.prepare(
                 speech: spokenText, settings: config,
                 screenContext: { await contextTask?.value },
@@ -1306,6 +1320,45 @@ final class DictationCoordinator: ObservableObject {
               let speechSeconds, speechSeconds >= 1 else { return false }
         return Transcript.normalizedText(
             transcript.segments.map(\.displayText).joined(separator: " ")).isEmpty
+    }
+
+    private static let asrScreenContextWait: Duration = .milliseconds(150)
+
+    private static func screenContextForASR(
+        _ task: Task<DictationScreenContext?, Never>?
+    ) async -> DictationScreenContext? {
+        guard let task else { return nil }
+        enum Race {
+            case ready(DictationScreenContext?)
+            case timedOut
+        }
+        return await withTaskGroup(of: Race.self) { group in
+            group.addTask { .ready(await task.value) }
+            group.addTask {
+                try? await Task.sleep(for: asrScreenContextWait)
+                return .timedOut
+            }
+            let first = await group.next()
+            group.cancelAll()
+            if case .ready(let context) = first { return context }
+            return nil
+        }
+    }
+
+    private func screenContextIsCurrentForASR(
+        _ context: DictationScreenContext,
+        frozen: AppSettings
+    ) async -> Bool {
+        let current = settingsProvider()
+        guard DictationGrounding.permissionsMatch(frozen, current),
+              let contextTarget,
+              let identity = context.identity else { return false }
+        return await DictationScreenContextCapture.shared.contextStillMatches(
+            contextTarget,
+            identity: identity,
+            policy: .init(
+                excludedApps: current.excludedAppList,
+                excludedDomains: current.excludedScreenDomainList))
     }
 
     private func transcribeSerialized(

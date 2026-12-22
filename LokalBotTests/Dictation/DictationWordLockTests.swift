@@ -161,6 +161,49 @@ final class DictationWordLockTests: XCTestCase {
             screenContext: { nil }, makeEngine: { _ in request })
         XCTAssertEqual(composed.text, "The session starts at 14:30.", "a writing request's answer is not locked")
     }
+
+    func testScreenTermsAllowRespellingsAndBlockUnspokenInjections() {
+        let lock = DictationWordLock.production
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "send it to Bogosavlevic today",
+                cleaned: "Send it to Bogosavljević today.",
+                screenTerms: ["Bogosavljević"]).text,
+            "Send it to Bogosavljević today.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "check Co Typing in lokalbot",
+                cleaned: "Check Cotyping in LokalBot.",
+                screenTerms: ["Cotyping", "LokalBot"]).text,
+            "Check Cotyping in LokalBot.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "try queue wen next",
+                cleaned: "Try Qwen next.",
+                screenTerms: ["Qwen"]).text,
+            "Try Qwen next.")
+
+        let injected = lock.kept(
+            spoken: "I will bring 7 chairs.",
+            cleaned: "Ana, I will bring 7 chairs.",
+            screenTerms: ["Ana"])
+        XCTAssertEqual(injected.broken, [.screenTerm])
+        XCTAssertEqual(injected.text, "I will bring 7 chairs.")
+
+        let expanded = lock.kept(
+            spoken: "send it to Bogosavlevic",
+            cleaned: "Send it to Stevan Bogosavljević.",
+            screenTerms: ["Stevan", "Bogosavljević"])
+        XCTAssertEqual(expanded.broken, [.screenTerm])
+        XCTAssertEqual(expanded.text, "send it to Bogosavlevic")
+
+        let smuggled = lock.kept(
+            spoken: "send it to Nadjia",
+            cleaned: "Send the Juniper draft to Nadja.",
+            screenTerms: ["Nadja", "Juniper"])
+        XCTAssertEqual(smuggled.broken, [.screenTerm])
+        XCTAssertEqual(smuggled.text, "send it to Nadjia")
+    }
 }
 
 private final class WordLockTestEngine: TextEngine {

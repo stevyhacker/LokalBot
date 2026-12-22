@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::is_combining_mark;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,6 +18,7 @@ pub enum Reason {
     Digits,
     Negation,
     Names,
+    ScreenTerm,
 }
 
 impl Reason {
@@ -24,6 +27,7 @@ impl Reason {
             Reason::Digits => "digits",
             Reason::Negation => "negation",
             Reason::Names => "names",
+            Reason::ScreenTerm => "screenTerm",
         }
     }
 }
@@ -441,20 +445,156 @@ pub fn names(text: &str) -> Vec<String> {
     result
 }
 
+fn folded(value: &str) -> String {
+    value
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
 pub fn missing_names(spoken: &str, cleaned: &str, glossary: Option<&str>) -> Vec<String> {
+    missing_names_with_screen_terms(spoken, cleaned, glossary, &[])
+}
+
+pub fn missing_names_with_screen_terms(
+    spoken: &str,
+    cleaned: &str,
+    glossary: Option<&str>,
+    screen_terms: &[String],
+) -> Vec<String> {
     let written: HashSet<String> = words(cleaned).iter().map(|w| w.to_lowercase()).collect();
-    let respellings: Vec<String> = words(glossary.unwrap_or_default())
+    let combined_glossary = match (glossary, screen_terms.is_empty()) {
+        (Some(g), true) => g.to_string(),
+        (None, true) => String::new(),
+        (Some(g), false) => format!("{g} {}", screen_terms.join(" ")),
+        (None, false) => screen_terms.join(" "),
+    };
+    let respellings: Vec<String> = words(&combined_glossary)
         .iter()
         .map(|w| w.to_lowercase())
         .filter(|w| written.contains(w))
+        .map(|w| folded(&w))
         .collect();
+    let spoken_words: Vec<String> = words(spoken).iter().map(|w| folded(w)).collect();
     names(spoken)
         .into_iter()
         .filter(|name| {
             let key = name.to_lowercase();
-            !written.contains(&key) && !respellings.iter().any(|r| distance(r, &key) <= 2)
+            if written.contains(&key) {
+                return false;
+            }
+            let key_folded = folded(&key);
+            if respellings.iter().any(|r| distance(r, &key_folded) <= 2) {
+                return false;
+            }
+            let joined_match = respellings.iter().any(|term| {
+                if term.chars().count() <= key_folded.chars().count() || !term.contains(&key_folded)
+                {
+                    return false;
+                }
+                spoken_words.iter().enumerate().any(|(index, spoken_word)| {
+                    if spoken_word != &key_folded {
+                        return false;
+                    }
+                    let with_prev = index
+                        .checked_sub(1)
+                        .map(|i| format!("{}{}", spoken_words[i], key_folded))
+                        .unwrap_or_default();
+                    let with_next = spoken_words
+                        .get(index + 1)
+                        .map(|next| format!("{}{}", key_folded, next))
+                        .unwrap_or_default();
+                    (!with_prev.is_empty()
+                        && (term.contains(&with_prev) || distance(term, &with_prev) <= 2))
+                        || (!with_next.is_empty()
+                            && (term.contains(&with_next) || distance(term, &with_next) <= 2))
+                })
+            });
+            !joined_match
         })
         .collect()
+}
+
+pub fn injected_screen_terms(
+    spoken: &str,
+    cleaned: &str,
+    glossary: Option<&str>,
+    screen_terms: &[String],
+) -> Vec<String> {
+    if screen_terms.is_empty() {
+        return Vec::new();
+    }
+    let spoken_words: Vec<String> = words(spoken).iter().map(|w| w.to_lowercase()).collect();
+    let cleaned_words: Vec<String> = words(cleaned).iter().map(|w| w.to_lowercase()).collect();
+    let spoken_set: HashSet<String> = spoken_words.iter().map(|w| folded(w)).collect();
+    let cleaned_set: HashSet<String> = cleaned_words.iter().map(|w| folded(w)).collect();
+    let glossary_set: HashSet<String> = words(glossary.unwrap_or_default())
+        .iter()
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+    let screen_word_set: HashSet<String> = screen_terms
+        .iter()
+        .flat_map(|term| words(term))
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+
+    let mut added_ordered: Vec<String> = Vec::new();
+    let mut added_seen: HashSet<String> = HashSet::new();
+    for word in &cleaned_words {
+        let key = folded(word);
+        if screen_word_set.contains(&key)
+            && !spoken_set.contains(&key)
+            && !glossary_set.contains(&key)
+            && added_seen.insert(key.clone())
+        {
+            added_ordered.push(key);
+        }
+    }
+    if added_ordered.is_empty() {
+        return Vec::new();
+    }
+
+    let dropped_spoken: Vec<String> = spoken_words
+        .iter()
+        .map(|w| folded(w))
+        .filter(|w| !FILLER_WORDS.contains(&w.as_str()) && !cleaned_set.contains(w))
+        .collect();
+    if added_ordered.len() > dropped_spoken.len() {
+        let joined_added = added_ordered.concat();
+        let is_compound_split = added_ordered.len() >= 2
+            && dropped_spoken
+                .iter()
+                .any(|d| distance(&joined_added, d) <= 2);
+        if !is_compound_split {
+            return added_ordered;
+        }
+    }
+    let spoken_content_count = spoken_words
+        .iter()
+        .filter(|w| !FILLER_WORDS.contains(&w.as_str()))
+        .count();
+    let cleaned_content_count = cleaned_words
+        .iter()
+        .filter(|w| !FILLER_WORDS.contains(&w.as_str()))
+        .count();
+    if cleaned_content_count > spoken_content_count {
+        let unmatched: Vec<String> = added_ordered
+            .iter()
+            .filter(|added| {
+                !dropped_spoken.iter().any(|dropped| {
+                    distance(added, dropped) <= 2
+                        || added.contains(dropped.as_str())
+                        || dropped.contains(added.as_str())
+                })
+            })
+            .cloned()
+            .collect();
+        if !unmatched.is_empty() {
+            return unmatched;
+        }
+    }
+    Vec::new()
 }
 
 pub fn says_number_words(text: &str) -> bool {
@@ -496,6 +636,15 @@ pub fn number_words_account_for(written: &str, spoken: &str) -> bool {
 }
 
 pub fn broken(spoken: &str, cleaned: &str, glossary: Option<&str>) -> Vec<Reason> {
+    broken_with_screen_terms(spoken, cleaned, glossary, &[])
+}
+
+pub fn broken_with_screen_terms(
+    spoken: &str,
+    cleaned: &str,
+    glossary: Option<&str>,
+    screen_terms: &[String],
+) -> Vec<Reason> {
     let corrects = self_corrects(spoken);
     let mut reasons = Vec::new();
     let heard = digit_sequence(spoken);
@@ -510,8 +659,15 @@ pub fn broken(spoken: &str, cleaned: &str, glossary: Option<&str>) -> Vec<Reason
     if !corrects && !negations(spoken).is_empty() && negations(cleaned).is_empty() {
         reasons.push(Reason::Negation);
     }
-    if !corrects && !missing_names(spoken, cleaned, glossary).is_empty() {
+    if !corrects
+        && !missing_names_with_screen_terms(spoken, cleaned, glossary, screen_terms).is_empty()
+    {
         reasons.push(Reason::Names);
+    }
+    if !screen_terms.is_empty()
+        && !injected_screen_terms(spoken, cleaned, glossary, screen_terms).is_empty()
+    {
+        reasons.push(Reason::ScreenTerm);
     }
     reasons
 }
@@ -523,14 +679,24 @@ impl WordLock {
         cleaned: &str,
         glossary: Option<&str>,
     ) -> (String, Vec<Reason>) {
+        self.kept_with_screen_terms(spoken, cleaned, glossary, &[])
+    }
+
+    pub fn kept_with_screen_terms(
+        self,
+        spoken: &str,
+        cleaned: &str,
+        glossary: Option<&str>,
+        screen_terms: &[String],
+    ) -> (String, Vec<Reason>) {
         if self != WordLock::DigitsNamesNegation {
             return (cleaned.to_string(), Vec::new());
         }
-        let broken_now = broken(spoken, cleaned, glossary);
+        let broken_now = broken_with_screen_terms(spoken, cleaned, glossary, screen_terms);
         if (broken_now.is_empty() || broken_now == [Reason::Digits])
             && digit_sequence(spoken) != digit_sequence(cleaned)
             && let Some(restored) = restoring_digits(spoken, cleaned)
-            && broken(spoken, &restored, glossary).is_empty()
+            && broken_with_screen_terms(spoken, &restored, glossary, screen_terms).is_empty()
         {
             return (restored, Vec::new());
         }
@@ -917,5 +1083,67 @@ mod tests {
                 .0,
             "Can you send me the 4 slides?"
         );
+    }
+
+    #[test]
+    fn dictation_word_lock_screen_terms_allow_respellings_and_block_injections() {
+        let lock = PRODUCTION;
+        let terms = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "send it to Bogosavlevic today",
+                "Send it to Bogosavljević today.",
+                None,
+                &terms(&["Bogosavljević"]),
+            )
+            .0,
+            "Send it to Bogosavljević today."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "check Co Typing in lokalbot",
+                "Check Cotyping in LokalBot.",
+                None,
+                &terms(&["Cotyping", "LokalBot"]),
+            )
+            .0,
+            "Check Cotyping in LokalBot."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "try queue wen next",
+                "Try Qwen next.",
+                None,
+                &terms(&["Qwen"]),
+            )
+            .0,
+            "Try Qwen next."
+        );
+        let injected = lock.kept_with_screen_terms(
+            "I will bring 7 chairs.",
+            "Ana, I will bring 7 chairs.",
+            None,
+            &terms(&["Ana"]),
+        );
+        assert_eq!(injected.1, [Reason::ScreenTerm]);
+        assert_eq!(injected.0, "I will bring 7 chairs.");
+
+        let expanded = lock.kept_with_screen_terms(
+            "send it to Bogosavlevic",
+            "Send it to Stevan Bogosavljević.",
+            None,
+            &terms(&["Stevan", "Bogosavljević"]),
+        );
+        assert_eq!(expanded.1, [Reason::ScreenTerm]);
+        assert_eq!(expanded.0, "send it to Bogosavlevic");
+
+        let smuggled = lock.kept_with_screen_terms(
+            "send it to Nadjia",
+            "Send the Juniper draft to Nadja.",
+            None,
+            &terms(&["Nadja", "Juniper"]),
+        );
+        assert_eq!(smuggled.1, [Reason::ScreenTerm]);
+        assert_eq!(smuggled.0, "send it to Nadjia");
     }
 }

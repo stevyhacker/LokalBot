@@ -36,9 +36,14 @@ enum DictationTextPreparation {
         }
         guard permissionsCurrent() else { throw DictationComposeError.contextChanged }
         let usesContext = DictationGrounding.requestsContext(speech, routing: routing)
-        let context = usesContext && settings.dictationUseScreenContext ? await screenContext() : nil
+        let cleansAsData = !usesContext && cleanupPrompt == .transcriptAsData
+        let context = settings.dictationUseScreenContext ? await screenContext() : nil
         try Task.checkCancellation()
         guard permissionsCurrent() else { throw DictationComposeError.contextChanged }
+        let screenTerms = cleansAsData
+            ? context.map { DictationScreenVocabulary.cleanupTerms(from: $0, spokenText: speech) } ?? []
+            : []
+        let usesScreenForGeneration = usesContext ? (context != nil) : !screenTerms.isEmpty
         let visible = usesContext && settings.dictationUseVisibleContext ? await visibleContext() : nil
         try Task.checkCancellation()
         guard permissionsCurrent() else { throw DictationComposeError.contextChanged }
@@ -53,7 +58,9 @@ enum DictationTextPreparation {
             try Task.checkCancellation()
             guard isCurrent() else { throw DictationComposeError.contextChanged }
             if let visible, !(await validateVisibleContext(visible)) { throw DictationComposeError.contextChanged }
-            if let context, !(await validateScreenContext(context)) { throw DictationComposeError.contextChanged }
+            if usesScreenForGeneration, let context, !(await validateScreenContext(context)) {
+                throw DictationComposeError.contextChanged
+            }
             try Task.checkCancellation()
             guard isCurrent() else { throw DictationComposeError.contextChanged }
         }
@@ -61,8 +68,9 @@ enum DictationTextPreparation {
         let engine = try await makeEngine(settings)
         try await validate()
         let profile = DictationComposeProfile(personalization: settings.cotypingPersonalization)
-        let cleansAsData = !usesContext && cleanupPrompt == .transcriptAsData
-        let system = cleansAsData ? DictationCleanupPromptText.system(profile: profile) : DictationComposePrompt.system
+        let system = cleansAsData
+            ? DictationCleanupPromptText.system(profile: profile, screenTerms: screenTerms)
+            : DictationComposePrompt.system
         let prompt = cleansAsData
             ? DictationCleanupPromptText.userPrompt(spokenText: speech)
             : DictationComposePrompt.userPrompt(
@@ -76,10 +84,10 @@ enum DictationTextPreparation {
             cleansAsData
                 ? DictationCleanupPromptText.normalizedOutput(output, spokenText: speech)
                 : DictationComposePrompt.normalizedOutput(output),
-            spokenText: speech, context: context)
+            spokenText: speech, context: usesContext ? context : nil)
         guard !text.isEmpty else { throw DictationComposeError.emptyOutput }
         let locked = cleansAsData
-            ? wordLock.kept(spoken: speech, cleaned: text, glossary: profile.glossary)
+            ? wordLock.kept(spoken: speech, cleaned: text, glossary: profile.glossary, screenTerms: screenTerms)
             : (text: text, broken: [])
         if !locked.broken.isEmpty {
             lokalbotLog("dictation word lock kept the transcript reasons=\(locked.broken.map(\.rawValue).joined(separator: ","))")
@@ -88,9 +96,10 @@ enum DictationTextPreparation {
         }
         let contextUse = DictationContextUse(
             wasWritingRequest: usesContext,
-            focusedWindow: !(context?.visibleText.isEmpty ?? true),
+            focusedWindow: usesContext && !(context?.visibleText.isEmpty ?? true),
             visibleText: !(visible?.text?.isEmpty ?? true),
-            savedFactSources: memory.selection.sourceTitles)
+            savedFactSources: memory.selection.sourceTitles,
+            screenTerms: cleansAsData && !screenTerms.isEmpty)
         return Result(text: locked.text, compositionModel: engine.displayName,
                       sourceTitles: memory.selection.sourceTitles, contextIsCurrent: isCurrent,
                       contextUse: contextUse)
@@ -102,9 +111,13 @@ struct DictationContextUse: Equatable, Sendable {
     var focusedWindow = false
     var visibleText = false
     var savedFactSources: [String] = []
+    var screenTerms = false
 
     func summary(localized: (String) -> String = { $0 }) -> String {
         guard wasWritingRequest else {
+            if screenTerms {
+                return localized("Cleanup only, with spelling terms from the focused window.")
+            }
             return localized("Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”.")
         }
         var used: [String] = []

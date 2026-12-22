@@ -9,6 +9,7 @@ struct DictationScreenTarget: Equatable, Sendable {
     let appName: String
     let bundleID: String?
     var focusIdentityKey: String?
+    var fieldFrame: CGRect?
 
     @MainActor
     static func frontmost() -> Self? {
@@ -156,10 +157,10 @@ private struct DictationOCRImage: @unchecked Sendable {
     let image: CGImage
 }
 
-private enum DictationScreenText {
+enum DictationScreenText {
     static let recognitionLimit: TimeInterval = 5
 
-    static func recognize(_ input: DictationOCRImage) async -> String? {
+    fileprivate static func recognizeLines(_ input: DictationOCRImage, windowFrame: CGRect) async -> [CotypingWindowText.Line]? {
         await TextRecognitionQueue.shared.run(
             "dictation screen context", urgency: .interactive, within: recognitionLimit
         ) {
@@ -168,10 +169,35 @@ private enum DictationScreenText {
             request.usesLanguageCorrection = false
             request.automaticallyDetectsLanguage = true
             try? VNImageRequestHandler(cgImage: input.image).perform([request])
-            return (request.results ?? [])
-                .compactMap { $0.topCandidates(1).first?.string }
-                .joined(separator: "\n")
+            return (request.results ?? []).compactMap { observation -> CotypingWindowText.Line? in
+                guard let text = observation.topCandidates(1).first?.string else { return nil }
+                return .init(text: text, frame: CotypingWindowText.frame(
+                    ofNormalized: observation.boundingBox, in: windowFrame))
+            }
         }
+    }
+
+    static func extract(
+        from lines: [CotypingWindowText.Line],
+        fieldFrame: CGRect?,
+        windowFrame: CGRect,
+        maximumCharacters: Int = DictationWindowTextPolicy.production.limit
+    ) -> String {
+        if let fieldFrame, !fieldFrame.isNull, !fieldFrame.isEmpty,
+           fieldFrame.width > 0, fieldFrame.height > 0, fieldFrame.intersects(windowFrame) {
+            return CotypingWindowText.excerpts(
+                from: lines, fieldFrame: fieldFrame, windowFrame: windowFrame,
+                maximumCharacters: maximumCharacters
+            ).map(\.text).joined(separator: "\n")
+        }
+        let ordered = lines
+            .filter { !$0.frame.isNull && !$0.frame.isEmpty && $0.frame.intersects(windowFrame) }
+            .sorted { left, right in
+                left.frame.minY == right.frame.minY ? left.frame.minX < right.frame.minX : left.frame.minY < right.frame.minY
+            }
+            .compactMap { CotypingWindowText.cleaned($0.text) }
+        return DictationWindowTextPolicy(limit: maximumCharacters, keepsEnd: true)
+            .apply(ordered.joined(separator: "\n"))
     }
 }
 
@@ -248,16 +274,18 @@ final class DictationScreenContextCapture {
         }
 
         let candidates = content.windows.map { window in
-            DictationWindowCandidate(
+            CotypingWindowText.WindowCandidate(
                 processID: window.owningApplication?.processID ?? 0,
-                title: window.title ?? "",
-                frame: window.frame)
+                title: window.title,
+                frame: window.frame,
+                layer: window.windowLayer)
         }
-        guard let index = DictationWindowSelector.preferredIndex(
-            in: candidates,
-            processID: target.processID,
-            focusedWindowTitle: snapshot.windowTitle,
-            focusedWindowFrame: snapshot.windowFrame), snapshot.windowFrame != nil else {
+        guard let windowFrame = snapshot.windowFrame,
+              let index = CotypingWindowText.windowIndex(
+                  in: candidates,
+                  processID: target.processID,
+                  title: snapshot.windowTitle,
+                  frame: windowFrame) else {
             throw DictationScreenCaptureFailure.noWindow
         }
 
@@ -265,7 +293,8 @@ final class DictationScreenContextCapture {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         guard let size = DictationCaptureSizing.pixels(
             for: window.frame,
-            pointPixelScale: CGFloat(filter.pointPixelScale)) else {
+            pointPixelScale: CGFloat(filter.pointPixelScale),
+            maximumDimension: 3_000) else {
             throw DictationScreenCaptureFailure.noWindow
         }
         let configuration = SCStreamConfiguration()
@@ -279,14 +308,16 @@ final class DictationScreenContextCapture {
         guard !Task.isCancelled, await contextStillMatches(target, identity: identity, policy: policy) else {
             throw DictationScreenCaptureFailure.focusChanged
         }
-        guard let text = await DictationScreenText.recognize(DictationOCRImage(image: image)) else {
+        guard let lines = await DictationScreenText.recognizeLines(
+            DictationOCRImage(image: image), windowFrame: window.frame) else {
             throw DictationScreenCaptureFailure.textRecognitionUnanswered
         }
         guard !Task.isCancelled,
               await contextStillMatches(target, identity: identity, policy: policy) else {
             throw DictationScreenCaptureFailure.focusChanged
         }
-        return text
+        return DictationScreenText.extract(
+            from: lines, fieldFrame: target.fieldFrame, windowFrame: window.frame)
     }
 
     private func focusMatches(_ target: DictationScreenTarget) async -> Bool {
@@ -341,7 +372,7 @@ enum DictationCleanupPromptText {
     Return only the cleaned text, without quotation marks, labels, JSON or explanations.
     """
 
-    static func system(profile: DictationComposeProfile) -> String {
+    static func system(profile: DictationComposeProfile, screenTerms: [String] = []) -> String {
         var hints: [String] = []
         if let name = profile.userName.map({ PromptContextSanitizer.sanitize($0, maxCharacters: 200) }), !name.isEmpty {
             hints.append("User name: \(name)")
@@ -349,6 +380,15 @@ enum DictationCleanupPromptText {
         if let glossary = profile.glossary.map({ PromptContextSanitizer.sanitize($0, maxCharacters: 3_000) }),
            !glossary.isEmpty {
             hints.append("Names and terms to spell correctly: \(glossary)")
+        }
+        if !screenTerms.isEmpty {
+            let joined = PromptContextSanitizer.sanitize(
+                screenTerms.joined(separator: ", "),
+                maxCharacters: DictationScreenVocabulary.maximumCleanupCharacters)
+            if !joined.isEmpty {
+                hints.append(
+                    "Terms visible in the focused window (use only to fix spelling or casing of words already in the transcript; never add words, names, or facts that were not spoken): \(joined)")
+            }
         }
         return hints.isEmpty ? system : system + "\n\n" + hints.joined(separator: "\n")
     }
