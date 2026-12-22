@@ -855,10 +855,11 @@ pub(super) fn table() -> Vec<SettingSpec> {
             Models,
             "Transcribe model",
             Choice(&[
-                c!("qwenASR17BLokalBotV3", "qwen3-asr-1.7b-lokalbot-v3"),
+                c!("qwenASR17BLokalBotV5", "qwen3-asr-1.7b-lokalbot-v5"),
                 c!("qwenASR06BLokalBotV1", "qwen3-asr-0.6b-lokalbot-v1"),
                 c!("parakeetV3", "parakeet-v3"),
                 c!("whisperLarge", "whisper-large-v3-turbo"),
+                c!("qwenASR17BLokalBotV3", "qwen3-asr-1.7b-lokalbot-v3"),
                 c!("qwenASR17B", "qwen3-asr-1.7b"),
                 c!("qwenASR06B", "qwen3-asr-0.6b"),
                 c!("parakeetV2", "parakeet-v2"),

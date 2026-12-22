@@ -420,9 +420,9 @@ final class ModelSettingsTests: XCTestCase {
         let allThree = try XCTUnwrap(DefaultModelUpgradeOffer.current(
             settings: legacy,
             availability: .init(
-                qwenASRUpgradeMissingBytes: [.qwenASR17BLokalBotV3: 2_520_744_416])))
+                qwenASRUpgradeMissingBytes: [.qwenASR17BLokalBotV5: 2_520_744_608])))
         XCTAssertEqual(allThree.items.map(\.role), [.transcribe, .think, .autocomplete])
-        XCTAssertEqual(allThree.patch.transcription, .qwenASR17BLokalBotV3)
+        XCTAssertEqual(allThree.patch.transcription, .qwenASR17BLokalBotV5)
         XCTAssertGreaterThan(allThree.totalDownloadBytes, 8_000_000_000)
 
         let alreadyDownloaded = try XCTUnwrap(DefaultModelUpgradeOffer.current(
@@ -430,8 +430,17 @@ final class ModelSettingsTests: XCTestCase {
             availability: .init(
                 hasDefaultThinkModel: true,
                 hasDefaultAutocompleteModel: true,
-                qwenASRUpgradeMissingBytes: [.qwenASR17BLokalBotV3: 0])))
+                qwenASRUpgradeMissingBytes: [.qwenASR17BLokalBotV5: 0])))
         XCTAssertEqual(alreadyDownloaded.totalDownloadBytes, 0)
+
+        var v3Legacy = AppSettings()
+        v3Legacy.transcriptionModel = .qwenASR17BLokalBotV3
+        let v3Offer = try XCTUnwrap(DefaultModelUpgradeOffer.current(
+            settings: v3Legacy,
+            availability: .init(qwenASRUpgradeMissingBytes: [.qwenASR17BLokalBotV5: QwenLlamaASR.accuracyLokalBotV5.totalBytes])))
+        XCTAssertEqual(v3Offer.items.map(\.role), [.transcribe])
+        XCTAssertEqual(v3Offer.patch.transcription, .qwenASR17BLokalBotV5)
+        XCTAssertEqual(v3Offer.totalDownloadBytes, QwenLlamaASR.accuracyLokalBotV5.totalBytes)
 
         var compactLegacy = AppSettings()
         compactLegacy.transcriptionModel = .qwenASR06B
@@ -443,7 +452,7 @@ final class ModelSettingsTests: XCTestCase {
         XCTAssertEqual(compactOffer.patch.transcription, .qwenASR06BLokalBotV1)
         XCTAssertEqual(compactOffer.totalDownloadBytes, QwenLlamaASR.compactLokalBotV1.model.bytes)
 
-        legacy.transcriptionModel = .qwenASR17BLokalBotV3
+        legacy.transcriptionModel = .qwenASR17BLokalBotV5
         legacy.dismissedDefaultModelUpgradeKey = DefaultModelUpgradeOffer.mergedDismissalKey(
             existing: "", dismissing: thinkOnly)
         let afterPartialDismiss = try XCTUnwrap(DefaultModelUpgradeOffer.current(settings: legacy, availability: .init()))

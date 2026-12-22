@@ -37,12 +37,13 @@ private func downloadProgressHandler(
 }
 
 enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
-    case qwenASR17BLokalBotV3 = "qwen3-asr-1.7b-lokalbot-v3"
+    case qwenASR17BLokalBotV5 = "qwen3-asr-1.7b-lokalbot-v5"
     case qwenASR06BLokalBotV1 = "qwen3-asr-0.6b-lokalbot-v1"
     case parakeetUltra = "parakeet-ultra"
     case cohere2Nano = "cohere-transcribe-2.0-nano"
     case whisperLarge = "whisper-large-v3-turbo"
     case appleSpeech = "apple-speech"
+    case qwenASR17BLokalBotV3 = "qwen3-asr-1.7b-lokalbot-v3"
     case qwenASR17B = "qwen3-asr-1.7b"
     case qwenASR06B = "qwen3-asr-0.6b"
     case parakeetV3 = "parakeet-v3"
@@ -55,15 +56,15 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
     case cohere = "cohere-transcribe"
     case remoteServer = "remote-server"
     var id: String { rawValue }
-    static let recommended: Self = .qwenASR17BLokalBotV3
+    static let recommended: Self = .qwenASR17BLokalBotV5
 
     var isLegacy: Bool {
         switch self {
-        case .qwenASR17BLokalBotV3, .qwenASR06BLokalBotV1, .parakeetUltra, .cohere2Nano,
+        case .qwenASR17BLokalBotV5, .qwenASR06BLokalBotV1, .parakeetUltra, .cohere2Nano,
              .whisperLarge, .appleSpeech, .remoteServer:
             false
-        case .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2, .graniteSpeech5, .graniteSpeech,
-             .senseVoice, .gigaamRussian, .funASRNano, .cohere:
+        case .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06B, .parakeetV3, .parakeetV2,
+             .graniteSpeech5, .graniteSpeech, .senseVoice, .gigaamRussian, .funASRNano, .cohere:
             true
         }
     }
@@ -78,6 +79,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .cohere2Nano: "Cohere Transcribe 2 Nano (14 languages)"
         case .parakeetV3: "Parakeet TDT 0.6B v3 (multilingual)"
         case .parakeetV2: "Parakeet TDT 0.6B v2 (English)"
+        case .qwenASR17BLokalBotV5: "Qwen3-ASR 1.7B (LokalBot v5)"
         case .qwenASR17BLokalBotV3: "Qwen3-ASR 1.7B (LokalBot v3)"
         case .qwenASR17B: "Qwen3-ASR 1.7B"
         case .qwenASR06BLokalBotV1: "Qwen3-ASR 0.6B (LokalBot v1)"
@@ -112,8 +114,8 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
 
     var acceptsVocabularyPrompt: Bool {
         switch self {
-        case .whisperLarge, .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B,
-             .graniteSpeech5, .appleSpeech, .remoteServer: true
+        case .whisperLarge, .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
+             .qwenASR06BLokalBotV1, .qwenASR06B, .graniteSpeech5, .appleSpeech, .remoteServer: true
         default: false
         }
     }
@@ -126,6 +128,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
 
     var estimatedMemoryBytes: Int64 {
         switch self {
+        case .qwenASR17BLokalBotV5: 2_520_744_608
         case .qwenASR17BLokalBotV3, .qwenASR17B: 2_520_744_416
         case .qwenASR06BLokalBotV1, .qwenASR06B: 1_020_000_000
         case .parakeetUltra: 630_000_000
@@ -147,7 +150,8 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .cohere2Nano: "0.51 GB · 14 languages, fast CoreML, auto language detection, word timestamps (no vocab prompts)"
         case .parakeetV3: "0.6 GB · 25 European languages, ~190× realtime"
         case .parakeetV2: "0.46 GB · English only, slightly higher recall"
-        case .qwenASR17BLokalBotV3: "2.52 GB · llama.cpp, 52 languages/dialects, default LokalBot fine-tune"
+        case .qwenASR17BLokalBotV5: "2.52 GB · llama.cpp, 52 languages/dialects + South Slavic, default LokalBot fine-tune"
+        case .qwenASR17BLokalBotV3: "2.52 GB · llama.cpp, 52 languages/dialects, previous LokalBot fine-tune"
         case .qwenASR17B: "2.52 GB · llama.cpp, 52 languages/dialects, stock Qwen baseline"
         case .qwenASR06BLokalBotV1: "1.02 GB · llama.cpp, 52 languages/dialects, compact LokalBot fine-tune"
         case .qwenASR06B: "1.02 GB · llama.cpp, 52 languages/dialects, stock compact Qwen baseline"
@@ -169,6 +173,7 @@ enum TranscriptionModelChoice: String, Codable, CaseIterable, Identifiable {
         case .cohere2Nano: CohereEngine.transcribe2Nano
         case .parakeetV3: ParakeetEngine.v3
         case .parakeetV2: ParakeetEngine.v2
+        case .qwenASR17BLokalBotV5: QwenASREngine.accuracyLokalBotV5
         case .qwenASR17BLokalBotV3: QwenASREngine.accuracyLokalBotV3
         case .qwenASR17B: QwenASREngine.accuracy
         case .qwenASR06BLokalBotV1: QwenASREngine.compactLokalBotV1

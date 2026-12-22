@@ -4791,7 +4791,7 @@ mod tests {
         );
         let qwen_err = manager
             .qwen_asr_server(
-                "qwen3-asr-1.7b-lokalbot-v3",
+                "qwen3-asr-1.7b-lokalbot-v5",
                 &dir.path().join("missing-decoder.gguf"),
                 &dir.path().join("missing-projector.gguf"),
             )

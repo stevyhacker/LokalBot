@@ -63,6 +63,7 @@ struct TranscriptionModelStore {
 
     static func qwenWeights(for choice: TranscriptionModelChoice) -> QwenLlamaASR.Weights? {
         switch choice {
+        case .qwenASR17BLokalBotV5: QwenLlamaASR.accuracyLokalBotV5
         case .qwenASR17BLokalBotV3: QwenLlamaASR.accuracyLokalBotV3
         case .qwenASR17B: QwenLlamaASR.accuracy
         case .qwenASR06BLokalBotV1: QwenLlamaASR.compactLokalBotV1
@@ -115,7 +116,8 @@ struct TranscriptionModelStore {
             return AsrModels.modelsExist(
                 at: parakeetDirectory(.parakeetV2, environment: environment),
                 version: .v2)
-        case .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B:
+        case .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
+             .qwenASR06BLokalBotV1, .qwenASR06B:
             return qwenWeights(for: choice)?.isDownloaded(appSupport: environment.appSupport) ?? false
         case .graniteSpeech, .graniteSpeech5:
             let graniteConfiguration = choice == .graniteSpeech5
@@ -181,7 +183,8 @@ struct TranscriptionModelStore {
             [parakeetDirectory(.parakeetV3, environment: environment)]
         case .parakeetV2:
             [parakeetDirectory(.parakeetV2, environment: environment)]
-        case .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B:
+        case .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
+             .qwenASR06BLokalBotV1, .qwenASR06B:
             []
         case .graniteSpeech:
             [GraniteSpeechEngine.modelRoot(

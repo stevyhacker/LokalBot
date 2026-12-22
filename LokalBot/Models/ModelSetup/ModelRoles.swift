@@ -440,6 +440,7 @@ final class ModelRoles: ObservableObject {
     func deleteTranscriptionModel(_ choice: TranscriptionModelChoice) {
         if preparationTask?.id == choice.id { cancelPreparation() }
         switch choice {
+        case .qwenASR17BLokalBotV5: Task { await QwenASREngine.accuracyLokalBotV5.shutdown() }
         case .qwenASR17BLokalBotV3: Task { await QwenASREngine.accuracyLokalBotV3.shutdown() }
         case .qwenASR17B: Task { await QwenASREngine.accuracy.shutdown() }
         case .qwenASR06BLokalBotV1: Task { await QwenASREngine.compactLokalBotV1.shutdown() }

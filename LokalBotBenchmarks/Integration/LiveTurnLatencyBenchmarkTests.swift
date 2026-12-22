@@ -114,8 +114,8 @@ final class LiveTurnLatencyBenchmarkTests: XCTestCase {
     private static let studied = ["1:off", "2:off", "3:off", "4:off", "2:3", "2:4", "2:6"].compactMap { Rule($0[...]) }
     private static let englishOnly: Set<TranscriptionModelChoice> = [.parakeetV2, .graniteSpeech]
     private static let candidates: [TranscriptionModelChoice] = [
-        .parakeetV3, .parakeetUltra, .parakeetV2, .qwenASR17BLokalBotV3, .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B,
-        .whisperLarge, .graniteSpeech,
+        .parakeetV3, .parakeetUltra, .parakeetV2, .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3,
+        .qwenASR17B, .qwenASR06BLokalBotV1, .qwenASR06B, .whisperLarge, .graniteSpeech,
     ]
 
     func testTurnByTurnDelay() async throws {

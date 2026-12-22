@@ -19,7 +19,7 @@ struct ModelReadinessSnapshot: Equatable, Sendable {
             let appleSpeechAssetInstalled = settings.transcriptionModel == .appleSpeech
                 ? await AppleSpeechAvailability.refreshAssetReadiness(for: settings.transcriptionLanguage) : false
             let qwenUpgradeBytes: [TranscriptionModelChoice: Int64] = [
-                .qwenASR17BLokalBotV3: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR17BLokalBotV3),
+                .qwenASR17BLokalBotV5: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR17BLokalBotV5),
                 .qwenASR06BLokalBotV1: TranscriptionModelStore.qwenASRMissingBytes(.qwenASR06BLokalBotV1),
             ]
             let hasLegacyAutocomplete = [

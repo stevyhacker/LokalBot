@@ -130,7 +130,8 @@ final class TranscriptionModelStoreTests: XCTestCase {
     }
 
     func testQwenTiersAreTheirGGUFPairsAndDeletionAlsoRemovesTheOldMLXWeights() throws {
-        for (choice, weights) in [(TranscriptionModelChoice.qwenASR17BLokalBotV3, QwenLlamaASR.accuracyLokalBotV3),
+        for (choice, weights) in [(TranscriptionModelChoice.qwenASR17BLokalBotV5, QwenLlamaASR.accuracyLokalBotV5),
+                                  (.qwenASR17BLokalBotV3, QwenLlamaASR.accuracyLokalBotV3),
                                   (.qwenASR17B, QwenLlamaASR.accuracy),
                                   (.qwenASR06BLokalBotV1, QwenLlamaASR.compactLokalBotV1),
                                   (.qwenASR06B, QwenLlamaASR.compact)] {
