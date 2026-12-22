@@ -473,3 +473,264 @@ fn a_missing_claude_is_reported_as_not_installed() {
         Some(PlanError::ClaudeNotInstalled)
     ));
 }
+
+#[test]
+fn format_model_id_handles_canonical_dated_1m_and_legacy_ids() {
+    assert_eq!(
+        format_model_id("claude-opus-5-5").as_deref(),
+        Some("Opus 5.5")
+    );
+    assert_eq!(
+        format_model_id("claude-sonnet-5").as_deref(),
+        Some("Sonnet 5")
+    );
+    assert_eq!(
+        format_model_id("claude-haiku-4-5-20251001").as_deref(),
+        Some("Haiku 4.5")
+    );
+    assert_eq!(
+        format_model_id("claude-opus-4-7").as_deref(),
+        Some("Opus 4.7")
+    );
+    assert_eq!(
+        format_model_id("claude-opus-5-5[1m]").as_deref(),
+        Some("Opus 5.5 (1M)")
+    );
+    assert_eq!(
+        format_model_id("claude-3-5-sonnet-20241022").as_deref(),
+        Some("Sonnet 3.5")
+    );
+    assert_eq!(
+        format_model_id("claude-3-opus-20240229").as_deref(),
+        Some("Opus 3")
+    );
+    assert_eq!(format_model_id("opus"), None);
+    assert_eq!(format_model_id(""), None);
+}
+
+fn sample_initialize_output() -> String {
+    json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": "lokalbot-models",
+            "response": {
+                "models": [
+                    {
+                        "value": "default",
+                        "resolvedModel": "claude-opus-5-5",
+                        "displayName": "Default (recommended)",
+                        "description": "Opus 5.5 · For complex work",
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                        "supportsThinkingOff": false
+                    },
+                    {
+                        "value": "opus",
+                        "resolvedModel": "claude-opus-5-5",
+                        "displayName": "Opus 5.5",
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                        "supportsThinkingOff": false
+                    },
+                    {
+                        "value": "sonnet",
+                        "resolvedModel": "claude-sonnet-5-5",
+                        "displayName": "Sonnet 5.5",
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                        "supportsThinkingOff": false
+                    },
+                    {
+                        "value": "fable",
+                        "resolvedModel": "claude-fable-5-2",
+                        "displayName": "Fable 5.2",
+                        "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+                        "supportsThinkingOff": false
+                    },
+                    {
+                        "value": "claude-haiku-4-5-20251001",
+                        "resolvedModel": "claude-haiku-4-5-20251001",
+                        "displayName": "Haiku 4.5",
+                        "overflow": true,
+                        "supportsThinkingOff": true
+                    },
+                    {
+                        "value": "claude-opus-4-6",
+                        "resolvedModel": "claude-opus-4-6",
+                        "displayName": "Opus 4.6",
+                        "overflow": true,
+                        "supportedEffortLevels": ["low", "medium", "high", "max"],
+                        "supportsThinkingOff": true
+                    }
+                ]
+            }
+        }
+    })
+    .to_string()
+}
+
+#[test]
+fn parse_models_output_extracts_versions_overflow_and_effort_levels() {
+    let entries = parse_models_output(&sample_initialize_output());
+    assert_eq!(entries.len(), 6);
+    assert_eq!(entries[0].slug, "");
+    assert_eq!(entries[0].resolved_model, "claude-opus-5-5");
+    assert_eq!(entries[0].display_name, "Claude Code default (Opus 5.5)");
+    assert_eq!(entries[0].model_label, "Opus 5.5");
+    assert_eq!(entries[1].slug, "opus");
+    assert_eq!(entries[1].display_name, "Opus 5.5");
+    assert_eq!(entries[4].slug, "claude-haiku-4-5-20251001");
+    assert_eq!(entries[4].display_name, "Haiku 4.5");
+    assert!(entries[4].overflow);
+    assert_eq!(entries[4].supports_thinking_off, Some(true));
+    assert!(entries[4].effort_levels.is_empty());
+    assert_eq!(
+        entries[5].effort_levels,
+        vec![
+            ReasoningLevel::Low,
+            ReasoningLevel::Medium,
+            ReasoningLevel::High,
+            ReasoningLevel::Max,
+        ]
+    );
+    assert!(parse_models_output("not json").is_empty());
+
+    let (haiku_support, haiku_thinks) = traits_for("claude-haiku-4-5-20251001", Some(&entries[4]));
+    assert!(haiku_support.levels.is_empty());
+    assert!(!haiku_thinks);
+    let (opus46_support, opus46_thinks) = traits_for("claude-opus-4-6", Some(&entries[5]));
+    assert_eq!(opus46_support.levels, entries[5].effort_levels);
+    assert!(!opus46_thinks);
+}
+
+#[test]
+fn picker_choices_and_display_name_show_versions_and_fallback_cleanly() {
+    let entries = parse_models_output(&sample_initialize_output());
+    let empty_observed = HashMap::new();
+
+    let choices = picker_choices(&entries, "claude-opus-4-7", "Claude Code default");
+    assert_eq!(
+        choices[0],
+        (String::new(), "Claude Code default (Opus 5.5)".into())
+    );
+    assert_eq!(choices[1], ("opus".into(), "Opus 5.5".into()));
+    assert_eq!(choices[2], ("sonnet".into(), "Sonnet 5.5".into()));
+    assert_eq!(choices[3], ("fable".into(), "Fable 5.2".into()));
+    assert_eq!(
+        choices.last(),
+        Some(&("claude-opus-4-7".into(), "Opus 4.7".into()))
+    );
+
+    assert_eq!(
+        display_name_in("", &entries, &empty_observed).as_deref(),
+        Some("Opus 5.5 (default)")
+    );
+    assert_eq!(
+        display_name_in("opus", &entries, &empty_observed).as_deref(),
+        Some("Opus 5.5")
+    );
+    assert_eq!(
+        display_name_in("opus[1m]", &entries, &empty_observed).as_deref(),
+        Some("Opus 5.5 (1M)")
+    );
+    assert_eq!(
+        display_name_in("claude-opus-4-7", &[], &empty_observed).as_deref(),
+        Some("Opus 4.7")
+    );
+    assert_eq!(display_name_in("", &[], &empty_observed), None);
+    assert_eq!(
+        display_name_in("sonnet", &[], &empty_observed).as_deref(),
+        Some("sonnet")
+    );
+
+    let mut observed = HashMap::new();
+    observed.insert(String::new(), "claude-sonnet-5-5".into());
+    observed.insert("opus".into(), "claude-opus-5-5".into());
+    assert_eq!(
+        display_name_in("", &[], &observed).as_deref(),
+        Some("Sonnet 5.5 (default)")
+    );
+    assert_eq!(
+        display_name_in("opus", &[], &observed).as_deref(),
+        Some("Opus 5.5")
+    );
+}
+
+#[test]
+fn resolved_model_is_extracted_from_init_line_or_single_model_usage() {
+    let stream = Output {
+        stdout: [
+            r#"{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}"#,
+            r#"{"type":"result","subtype":"success","result":"ok"}"#,
+        ]
+        .join("\n"),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolved_model_from_output(&stream, true).as_deref(),
+        Some("claude-sonnet-5-5")
+    );
+    let plain = Output {
+        stdout:
+            r#"{"type":"result","result":"ok","modelUsage":{"claude-opus-5-5":{"inputTokens":5}}}"#
+                .into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        resolved_model_from_output(&plain, false).as_deref(),
+        Some("claude-opus-5-5")
+    );
+    let multi = Output {
+        stdout: r#"{"type":"result","result":"ok","modelUsage":{"claude-opus-5-5":{},"claude-haiku-5-5":{}}}"#
+            .into(),
+        ..Default::default()
+    };
+    assert_eq!(resolved_model_from_output(&multi, false), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn probe_models_runs_isolated_initialize_and_parses_response() {
+    let dir = tempfile::tempdir().unwrap();
+    let response = sample_initialize_output();
+    let record = dir.path().join("record");
+    std::fs::create_dir_all(&record).unwrap();
+    let answer = dir.path().join("models.jsonl");
+    std::fs::write(&answer, format!("{response}\n")).unwrap();
+    let script = dir.path().join("claude");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$@\" > '{rec}/args'\n\
+             cat > '{rec}/stdin'\n\
+             ls -A > '{rec}/listing'\n\
+             cat '{answer}'\n",
+            rec = record.display(),
+            answer = answer.display(),
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let entries = probe_models(&script).unwrap();
+    assert_eq!(entries.len(), 6);
+    assert_eq!(entries[0].display_name, "Claude Code default (Opus 5.5)");
+    assert_eq!(entries[1].display_name, "Opus 5.5");
+    let args: Vec<String> = std::fs::read_to_string(record.join("args"))
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(args, initialize_arguments());
+    assert!(!args.iter().any(|a| a == "--bare"));
+    assert_eq!(
+        std::fs::read_to_string(record.join("stdin")).unwrap(),
+        INITIALIZE_MODELS_INPUT
+    );
+    assert_eq!(
+        std::fs::read_to_string(record.join("listing"))
+            .unwrap()
+            .trim(),
+        ""
+    );
+}

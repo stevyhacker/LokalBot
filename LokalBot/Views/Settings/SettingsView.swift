@@ -18,6 +18,7 @@ struct SettingsView: View {
     @StateObject private var power = PowerSourceMonitor()
     @ObservedObject private var permissions = PermissionManager.shared
     @ObservedObject private var metrics = GenerationMetricsStore.shared
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @State private var statusModel = SettingsStatusModel()
     @State private var history = SettingsPageHistory(current: .overview)
 
@@ -71,6 +72,11 @@ struct SettingsView: View {
         .navigationTitle(Text(LocalizedStringKey(title)))
         .task {
             WindowAccess.shared.register { openWindow(id: $0) }
+        }
+        .task(id: app.settings.summarizerBackend == .claudePlan) {
+            if app.settings.summarizerBackend == .claudePlan {
+                await claudeModels.refreshIfNeeded()
+            }
         }
         .onAppear {
             history = SettingsPageHistory(current: app.settingsTab)

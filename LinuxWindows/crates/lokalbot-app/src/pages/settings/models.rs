@@ -1412,6 +1412,12 @@ fn plan_model_name(settings: &Settings) -> String {
         return String::new();
     };
     let title = lokalbot_i18n::tr(plan.title());
+    if plan == SubscriptionPlan::Claude {
+        return match lokalbot_ai::plans::claude::display_name_for(&settings.claude_plan_model) {
+            Some(model) => format!("{model} · {title}"),
+            None => title.to_string(),
+        };
+    }
     let model = plan.model(settings);
     if model.is_empty() {
         title.to_string()
@@ -1798,5 +1804,19 @@ mod tests {
             lokalbot_ai::catalog::RECOMMENDED_SUMMARIZATION_ID,
         );
         assert!(unused_msg.contains("Your current settings don't use it"));
+    }
+
+    #[test]
+    fn claude_plan_think_name_formats_versioned_slugs_and_fallback() {
+        let mut settings = Settings {
+            summarizer_backend: SummarizerBackend::ClaudePlan,
+            claude_plan_model: "claude-opus-4-7".into(),
+            ..Settings::default()
+        };
+        assert_eq!(think_name(&settings), "Opus 4.7 · Claude plan");
+        settings.claude_plan_model = "claude-haiku-4-5-20251001".into();
+        assert_eq!(think_name(&settings), "Haiku 4.5 · Claude plan");
+        settings.claude_plan_model = String::new();
+        assert_eq!(think_name(&settings), "Claude plan");
     }
 }

@@ -347,7 +347,9 @@ Where: `LokalBot/Engines/Subscription/ClaudePlanEngine.swift` (`ClaudePlanEngine
 
 Each request runs `claude -p` in an empty private folder with tools, MCP servers, slash commands, settings files and customizations off, and without session persistence, so the prompt is never written to `~/.claude/projects`, which LokalBot itself reads as coding-agent evidence. `--bare` is never used: it ignores the subscription sign-in. The child gets LokalBot's environment minus `CLAUDECODE` (started from inside a Claude Code session it would otherwise refuse to run as a nested session) with the executable's folder first on PATH, and `--verbose`, without which Claude Code refuses stream-json output.
 
-Where: `LokalBot/Engines/Subscription/ClaudePlanEngine.swift` (`ClaudePlanEngine`), `LinuxWindows/crates/lokalbot-ai/src/plans/claude.rs` (`Launch::command`, `arguments`).
+To display live model versions in the Claude plan picker and in Think's active model name (instead of bare aliases such as `opus` or `Claude plan`), LokalBot sends a single `initialize` control request over `stream-json` stdin under the same isolated flags and empty temporary folder, then closes stdin so Claude Code returns its resolved model catalog (`resolvedModel`, `displayName`, pinned older versions, and supported effort levels) without spending tokens. Resolved names are cached in memory per session, canonical `claude-*` model IDs format directly before discovery finishes, and `ClaudePlanEngine.checkpointIdentity` stays keyed on the raw configured setting so asynchronous catalog refreshes never invalidate in-flight checkpoints.
+
+Where: `LokalBot/Engines/Subscription/ClaudeCodeCLI.swift` (`ClaudeCodeCLI.models`, `ClaudeCodeModelCatalog`), `LokalBot/Engines/Subscription/ClaudePlanEngine.swift` (`ClaudePlanEngine`), `LinuxWindows/crates/lokalbot-ai/src/plans/claude.rs` (`Launch::command`, `arguments`, `models_live`, `display_name_for`), `LinuxWindows/crates/lokalbot-app/src/pages/settings/plans.rs` (`claude_model_picker`).
 
 ### Antigravity runs behind three tool-isolation layers
 

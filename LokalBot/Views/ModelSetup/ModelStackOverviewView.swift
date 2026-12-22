@@ -9,6 +9,7 @@ struct ModelStackOverviewView: View {
     @ObservedObject private var checks: ModelCheckController
     @ObservedObject private var setup: ModelSetupController
     @ObservedObject private var speech: ModelSpeechDownloadController
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @State private var resolvedReasoning: ResolvedReasoningSupport?
     @State private var modelFilesOnDisk = 0
     @State private var legacyTextRoles: [String] = []
@@ -99,6 +100,11 @@ struct ModelStackOverviewView: View {
         .controlSize(.regular)
         .onAppear { speech.refresh() }
         .task(id: roles.revision) { modelFilesOnDisk = countModelFiles() }
+        .task(id: app.settings.summarizerBackend == .claudePlan) {
+            if app.settings.summarizerBackend == .claudePlan {
+                await claudeModels.refreshIfNeeded()
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("models.overview")
     }

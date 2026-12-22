@@ -471,8 +471,10 @@ struct AppSettings: Codable, Equatable {
             let model = chatGPTPlanModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return model.isEmpty ? summarizerBackend.displayName : "\(model) · ChatGPT plan"
         case .claudePlan:
-            let model = claudePlanModel.trimmingCharacters(in: .whitespacesAndNewlines)
-            return model.isEmpty ? summarizerBackend.displayName : "\(model) · Claude plan"
+            guard let model = ClaudeCodeModelCatalog.displayName(for: claudePlanModel) else {
+                return summarizerBackend.displayName
+            }
+            return "\(model) · Claude plan"
         case .antigravityPlan:
             let model = antigravityPlanModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return model.isEmpty ? summarizerBackend.displayName : "\(model) · Antigravity plan"

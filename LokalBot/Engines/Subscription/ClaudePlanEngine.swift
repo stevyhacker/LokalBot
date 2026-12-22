@@ -38,13 +38,33 @@ struct ClaudePlanEngine: TextEngine {
     static let systemPromptFile = "system-prompt.txt"
     static let fallbackSystemPrompt = "You are a helpful assistant."
 
-    var displayName: String { "Claude plan — \(model.isEmpty ? "Claude Code default" : model)" }
-    var checkpointIdentity: String { "\(displayName)|claude-plan|claude-code" }
+    var displayName: String {
+        let label = ClaudeCodeModelCatalog.displayName(for: model)
+            ?? (model.isEmpty ? "Claude Code default" : model)
+        return "Claude plan — \(label)"
+    }
+    var checkpointIdentity: String {
+        "Claude plan — \(model.isEmpty ? "Claude Code default" : model)|claude-plan|claude-code"
+    }
     var accountsForGenerationRequests: Bool { true }
     var structuredOutputEnumLimit: Int? { 500 }
     var supportsVision: Bool { true }
 
     var traits: (support: ReasoningSupport, thinksByDefault: Bool) {
+        if let entry = ClaudeCodeModelCatalog.entry(for: model) {
+            let resolvedTraits = AnthropicModelTraits(model: entry.resolvedModel.replacingOccurrences(of: "[1m]", with: ""))
+            if !entry.effortLevels.isEmpty {
+                let thinksByDefault = entry.supportsThinkingOff.map { !$0 } ?? resolvedTraits.thinksByDefault
+                return (ReasoningSupport(levels: entry.effortLevels, defaultLevel: resolvedTraits.defaultEffort),
+                        thinksByDefault)
+            }
+            if entry.supportsThinkingOff == true {
+                return (.unavailable, false)
+            }
+            if !entry.resolvedModel.isEmpty {
+                return (resolvedTraits.reasoningSupport, resolvedTraits.thinksByDefault)
+            }
+        }
         let name = model.lowercased()
         if name.isEmpty || ["default", "opus", "sonnet", "haiku", "fable", "best", "opusplan"].contains(name)
             || name.hasSuffix("[1m]") && !name.hasPrefix("claude-") {
@@ -171,6 +191,7 @@ struct ClaudePlanEngine: TextEngine {
         var inputTokens: Int?
         var outputTokens: Int?
         var cachedTokens: Int?
+        var resolvedModel: String?
     }
 
     static func parseResult(_ json: [String: Any], wantsStructured: Bool) throws -> Reply {
@@ -202,10 +223,13 @@ struct ClaudePlanEngine: TextEngine {
         let uncached = usage?["input_tokens"] as? Int
         let cacheWrite = usage?["cache_creation_input_tokens"] as? Int ?? 0
         let cacheRead = usage?["cache_read_input_tokens"] as? Int
+        let modelUsage = json["modelUsage"] as? [String: Any]
+        let resolvedModel = modelUsage?.count == 1 ? modelUsage?.keys.first : nil
         return Reply(text: text, truncated: truncated,
                      inputTokens: uncached.map { $0 + cacheWrite + (cacheRead ?? 0) },
                      outputTokens: usage?["output_tokens"] as? Int,
-                     cachedTokens: cacheRead)
+                     cachedTokens: cacheRead,
+                     resolvedModel: resolvedModel)
     }
 
     static func jsonText(in text: String) -> String? {
@@ -284,6 +308,9 @@ struct ClaudePlanEngine: TextEngine {
             }
             let reply = try Self.reply(from: output, streaming: streaming || usesStreamInput,
                                        wantsStructured: schema != nil)
+            if let resolvedModel = reply.resolvedModel, !resolvedModel.isEmpty {
+                ClaudeCodeModelCatalog.recordResolvedModel(requested: model, resolved: resolvedModel)
+            }
             metric.inputTokens = reply.inputTokens
             metric.outputTokens = reply.outputTokens
             metric.cachedTokens = reply.cachedTokens
@@ -305,11 +332,24 @@ struct ClaudePlanEngine: TextEngine {
         }
     }
 
+    static func parseInitModel(_ line: String) -> String? {
+        guard let data = line.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              json["type"] as? String == "system",
+              json["subtype"] as? String == "init",
+              let model = (json["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !model.isEmpty else { return nil }
+        return model
+    }
+
     static func reply(from output: ClaudeCodeProcess.Output, streaming: Bool, wantsStructured: Bool) throws -> Reply {
         var result: [String: Any]?
+        var initModel: String?
         if streaming {
             for line in String(decoding: output.stdout, as: UTF8.self).split(separator: "\n") {
-                if let parsed = parseStreamLine(String(line)).result { result = parsed }
+                let text = String(line)
+                if initModel == nil, let found = parseInitModel(text) { initModel = found }
+                if let parsed = parseStreamLine(text).result { result = parsed }
             }
         } else {
             result = try? JSONSerialization.jsonObject(with: output.stdout) as? [String: Any]
@@ -324,7 +364,9 @@ struct ClaudePlanEngine: TextEngine {
             throw ClaudePlanError.failed(
                 "Claude Code exited without a result (status \(output.status)). Update Claude Code and try again.")
         }
-        return try parseResult(result, wantsStructured: wantsStructured)
+        var reply = try parseResult(result, wantsStructured: wantsStructured)
+        if let initModel { reply.resolvedModel = initModel }
+        return reply
     }
 
     private final class PartialForwarder: @unchecked Sendable {
