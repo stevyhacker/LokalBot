@@ -6,6 +6,7 @@ struct ModelPickerSheet: View {
     @ObservedObject private var roles: ModelRoles
     @ObservedObject private var downloads = ModelDownloadManager.shared
     @ObservedObject private var setup: ModelSetupController
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @Environment(\.dismiss) private var dismiss
     let role: ModelPickerRole
     let openConnections: () -> Void

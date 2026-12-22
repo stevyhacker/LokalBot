@@ -156,6 +156,7 @@ impl SettingsPage {
     }
 
     pub(super) fn dictation_sections(&mut self, cx: &mut Context<Self>) -> Vec<Section> {
+        self.look_up_reasoning(cx);
         match self.open_subpage(SettingsCategory::Dictation) {
             Some(Subpage::DictationProfile) => vec![
                 self.writing_profile_fields(Section::new(None), cx).row(

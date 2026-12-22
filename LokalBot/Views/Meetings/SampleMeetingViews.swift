@@ -3,6 +3,7 @@ import SwiftUI
 struct SampleMeetingSetupSheet: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var modelRoles: ModelRoles
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     @State private var downloading = false
 
     var body: some View {

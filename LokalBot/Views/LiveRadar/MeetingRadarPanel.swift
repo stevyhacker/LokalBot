@@ -3,6 +3,7 @@ import SwiftUI
 struct MeetingRadarPanel: View {
     @EnvironmentObject var app: AppState
     @ObservedObject var radar: MeetingRadar
+    @ObservedObject private var claudeModels = ClaudeCodeModelCatalog.shared
     let meeting: Meeting
 
     private var isThisMeeting: Bool { radar.meetingID == meeting.id }

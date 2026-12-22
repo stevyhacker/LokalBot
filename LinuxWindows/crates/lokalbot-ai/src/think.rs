@@ -617,7 +617,8 @@ impl ThinkClient {
             }
             Backend::Anthropic(engine) => named(&engine.model, "default model"),
             Backend::ChatGptPlan(engine) => named(&engine.model, SubscriptionPlan::ChatGpt.title()),
-            Backend::ClaudePlan(engine) => named(&engine.model, "Claude Code default"),
+            Backend::ClaudePlan(engine) => plans::claude::display_name_for(&engine.model)
+                .unwrap_or_else(|| named(&engine.model, "Claude Code default")),
             Backend::AntigravityPlan(engine) => named(&engine.model, "Antigravity default"),
             Backend::GeminiPlan(engine) => named(&engine.model, "Gemini CLI default"),
         }
@@ -1511,6 +1512,10 @@ pub fn reasoning_lookup_key(settings: &Settings) -> String {
 }
 
 pub fn refresh_reasoning_choices(settings: &Settings) {
+    if settings.summarizer_backend == SummarizerBackend::ClaudePlan {
+        plans::claude::refresh_models(false);
+        return;
+    }
     match PublishedLevels::of(settings) {
         Some(PublishedLevels::OpenRouter { base, model }) => {
             reasoning_lookup::openrouter(&base, &model);
