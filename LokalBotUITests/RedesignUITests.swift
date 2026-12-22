@@ -466,11 +466,17 @@ final class RedesignUITests: XCTestCase {
     func testWorkspaceAccessibilityAuditDismissesHoverHelp() throws {
         try launch(["LOKALBOT_INITIAL_SECTION": "meetings", "LOKALBOT_SELECT_INDEX": "0",
                     "LOKALBOT_CAPTURE_APPEARANCE": "light"])
+        app.activate()
+        _ = app.wait(for: .runningForeground, timeout: 3)
         let citation = app.buttons["meeting.action.play.fixture-action-design-1"]
         UITestHarness.scrollTo(citation, in: app, within: app.scrollViews["meeting.content.scroll"])
         XCTAssertTrue(citation.isHittable)
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)).hover()
         citation.hover()
         let help = app.descendants(matching: .helpTag).firstMatch
+        if !help.waitForExistence(timeout: 4) {
+            citation.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        }
         XCTAssertTrue(help.waitForExistence(timeout: 6), "The regression must open the native evidence tooltip")
         try auditWorkspaceAccessibility(includeContrast: true)
         XCTAssertFalse(help.exists, "Workspace audits must measure the unobscured controls")
@@ -650,11 +656,19 @@ final class RedesignUITests: XCTestCase {
 
     func testHighContrastKeepsActionsAccessible() throws {
         try launch(["LOKALBOT_CAPTURE_APPEARANCE": "contrast-dark"])
+        app.activate()
+        _ = app.wait(for: .runningForeground, timeout: 3)
         XCTAssertTrue(app.buttons["today.record"].waitForExistence(timeout: 5))
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(element("settings.categories").waitForExistence(timeout: 5))
-        app.textFields["settings.search"].click()
-        app.textFields["settings.search"].typeText("retention")
+        let search = app.textFields["settings.search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(UITestHarness.waitUntil(timeout: 5) {
+            if (search.value(forKey: "hasKeyboardFocus") as? Bool) == true { return true }
+            if search.isHittable { search.click() }
+            return (search.value(forKey: "hasKeyboardFocus") as? Bool) == true
+        }, "Settings search field did not take keyboard focus")
+        search.typeText("retention")
         XCTAssertTrue(element("settings.searchResults").waitForExistence(timeout: 5))
         XCTAssertTrue(UITestHarness.staticText(containing: "Results across all categories", in: app).exists)
         try auditWorkspaceAccessibility()

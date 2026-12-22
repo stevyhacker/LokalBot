@@ -1,0 +1,25 @@
+# On-demand UI suite on macOS 15 with Xcode 26.3, alongside the required
+# macOS 26 run in ui-tests.yml. Products are built on macOS 26 with Xcode
+# 26.4.1 and executed on macOS 15. Run it for a branch with:
+# `gh workflow run ui-tests-macos15.yml --ref BRANCH`.
+
+name: UI Tests (macOS 15)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ui-tests-macos15-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos15:
+    name: macOS 15
+    if: github.repository == 'stevyhacker/LokalBot'
+    uses: ./.github/workflows/ui-tests.yml
+    with:
+      runner: macos-15
+      xcode: "26.3"
