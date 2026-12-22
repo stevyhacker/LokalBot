@@ -516,6 +516,75 @@ pub fn missing_names_with_screen_terms(
         .collect()
 }
 
+fn spoken_letter(word: &str) -> Option<&'static str> {
+    match word {
+        "ay" => Some("a"),
+        "bee" => Some("b"),
+        "see" | "sea" => Some("c"),
+        "dee" => Some("d"),
+        "ee" => Some("e"),
+        "ef" => Some("f"),
+        "gee" => Some("g"),
+        "aitch" => Some("h"),
+        "eye" => Some("i"),
+        "jay" => Some("j"),
+        "kay" => Some("k"),
+        "el" => Some("l"),
+        "em" => Some("m"),
+        "en" => Some("n"),
+        "oh" => Some("o"),
+        "pee" => Some("p"),
+        "cue" | "queue" => Some("q"),
+        "ar" | "are" => Some("r"),
+        "ess" => Some("s"),
+        "tee" | "tea" => Some("t"),
+        "you" => Some("u"),
+        "vee" => Some("v"),
+        "double" => Some("w"),
+        "ex" => Some("x"),
+        "why" => Some("y"),
+        "zee" | "zed" => Some("z"),
+        _ => None,
+    }
+}
+
+fn screen_term_matches_spoken(candidate: &str, spoken: &str) -> bool {
+    if candidate.is_empty() || spoken.is_empty() {
+        return false;
+    }
+    let candidate_len = candidate.chars().count();
+    let spoken_len = spoken.chars().count();
+    let limit = if candidate_len.min(spoken_len) <= 3 {
+        1
+    } else {
+        2
+    };
+    if distance(candidate, spoken) <= limit {
+        return true;
+    }
+    candidate_len >= 4
+        && spoken_len >= 4
+        && (candidate.contains(spoken) || spoken.contains(candidate))
+}
+
+fn dropped_spoken_matches(added: &str, dropped_spoken: &[String]) -> bool {
+    for start in 0..dropped_spoken.len() {
+        let mut literal = String::new();
+        let mut phonetic = String::new();
+        let upper = dropped_spoken.len().min(start + 4);
+        for piece in &dropped_spoken[start..upper] {
+            literal.push_str(piece);
+            phonetic.push_str(spoken_letter(piece).unwrap_or(piece));
+            if screen_term_matches_spoken(added, &literal)
+                || (phonetic != literal && screen_term_matches_spoken(added, &phonetic))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn injected_screen_terms(
     spoken: &str,
     cleaned: &str,
@@ -560,41 +629,19 @@ pub fn injected_screen_terms(
         .map(|w| folded(w))
         .filter(|w| !FILLER_WORDS.contains(&w.as_str()) && !cleaned_set.contains(w))
         .collect();
-    if added_ordered.len() > dropped_spoken.len() {
+    if added_ordered.len() >= 2 {
         let joined_added = added_ordered.concat();
-        let is_compound_split = added_ordered.len() >= 2
-            && dropped_spoken
-                .iter()
-                .any(|d| distance(&joined_added, d) <= 2);
-        if !is_compound_split {
-            return added_ordered;
-        }
-    }
-    let spoken_content_count = spoken_words
-        .iter()
-        .filter(|w| !FILLER_WORDS.contains(&w.as_str()))
-        .count();
-    let cleaned_content_count = cleaned_words
-        .iter()
-        .filter(|w| !FILLER_WORDS.contains(&w.as_str()))
-        .count();
-    if cleaned_content_count > spoken_content_count {
-        let unmatched: Vec<String> = added_ordered
+        if dropped_spoken
             .iter()
-            .filter(|added| {
-                !dropped_spoken.iter().any(|dropped| {
-                    distance(added, dropped) <= 2
-                        || added.contains(dropped.as_str())
-                        || dropped.contains(added.as_str())
-                })
-            })
-            .cloned()
-            .collect();
-        if !unmatched.is_empty() {
-            return unmatched;
+            .any(|d| screen_term_matches_spoken(&joined_added, d))
+        {
+            return Vec::new();
         }
     }
-    Vec::new()
+    added_ordered
+        .into_iter()
+        .filter(|added| !dropped_spoken_matches(added, &dropped_spoken))
+        .collect()
 }
 
 pub fn says_number_words(text: &str) -> bool {
@@ -1119,6 +1166,45 @@ mod tests {
             .0,
             "Try Qwen next."
         );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "the Linux app renders with gee pee you eye",
+                "The Linux app renders with GPUI.",
+                None,
+                &terms(&["GPUI"]),
+            )
+            .0,
+            "The Linux app renders with GPUI."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "we should reuse co typing window text for dictation",
+                "We should reuse CotypingWindowText for dictation.",
+                None,
+                &terms(&["CotypingWindowText"]),
+            )
+            .0,
+            "We should reuse CotypingWindowText for dictation."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "local bot keeps everything on device",
+                "LokalBot keeps everything on device.",
+                None,
+                &terms(&["LokalBot"]),
+            )
+            .0,
+            "LokalBot keeps everything on device."
+        );
+        let swapped_with_drop = lock.kept_with_screen_terms(
+            "I will bring all the chairs.",
+            "Ana, I will bring the chairs.",
+            None,
+            &terms(&["Ana"]),
+        );
+        assert_eq!(swapped_with_drop.1, [Reason::ScreenTerm]);
+        assert_eq!(swapped_with_drop.0, "I will bring all the chairs.");
+
         let injected = lock.kept_with_screen_terms(
             "I will bring 7 chairs.",
             "Ana, I will bring 7 chairs.",

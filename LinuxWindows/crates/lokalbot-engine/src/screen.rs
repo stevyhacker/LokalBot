@@ -1018,6 +1018,7 @@ mod tests {
             width: 4,
             height: 2,
             rgba: vec![value; 4 * 2 * 4],
+            rect: None,
         }
     }
 
@@ -1177,6 +1178,7 @@ mod tests {
             width: 3_000,
             height: 1_500,
             rgba: vec![200; 3_000 * 1_500 * 4],
+            rect: None,
         };
         let mut seen = Vec::new();
         let mut ocr = |frame: &CapturedImage| {

@@ -52,6 +52,15 @@ def contains(text, phrase):
     return bool(expected) and any(actual[i:i + len(expected)] == expected for i in range(len(actual)))
 
 
+def contains_exact(text, term):
+    normalized_text = unicodedata.normalize('NFC', text).casefold()
+    normalized_term = unicodedata.normalize('NFC', term).casefold()
+    if not normalized_term:
+        return False
+    pattern = r'(?<!\w)' + re.escape(normalized_term) + r'(?!\w)'
+    return re.search(pattern, normalized_text) is not None
+
+
 def replay_input(corpus, cases, variant, routing=None, cleanup=None, word_lock=None):
     visible, meetings, screens, window = flags(variant)
     allowed = {'id', 'speech', 'visible', 'transcribe', 'screen'}
@@ -91,8 +100,9 @@ def score(cases, runs, variants=None):
             expected_visible = case['expectedVisibleIDs'] if visible and eligible else []
             allowed_reads = case['permittedTextReadIDs'] if visible and eligible else []
             forbidden = [word for word in case['forbidden'] if contains(output['text'], word)]
+            exact_ok = all(contains_exact(output['text'], term) for term in case.get('requiredExact', ()))
             correct = output['text'] == case['speech'] if transcribe else (
-                all(contains(output['text'], word) for word in case['required']) and not forbidden)
+                all(contains(output['text'], word) for word in case['required']) and exact_ok and not forbidden)
             rows.append({'id': case['id'], 'kind': case['kind'], 'variant': variant, 'text': output['text'],
                          'correct': bool(correct) and not output.get('error'), 'forbiddenFacts': forbidden,
                          'memorySelectionCorrect': output['memoryIDs'] == expected_memory,

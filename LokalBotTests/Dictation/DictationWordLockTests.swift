@@ -182,6 +182,31 @@ final class DictationWordLockTests: XCTestCase {
                 cleaned: "Try Qwen next.",
                 screenTerms: ["Qwen"]).text,
             "Try Qwen next.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "the Linux app renders with gee pee you eye",
+                cleaned: "The Linux app renders with GPUI.",
+                screenTerms: ["GPUI"]).text,
+            "The Linux app renders with GPUI.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "we should reuse co typing window text for dictation",
+                cleaned: "We should reuse CotypingWindowText for dictation.",
+                screenTerms: ["CotypingWindowText"]).text,
+            "We should reuse CotypingWindowText for dictation.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "local bot keeps everything on device",
+                cleaned: "LokalBot keeps everything on device.",
+                screenTerms: ["LokalBot"]).text,
+            "LokalBot keeps everything on device.")
+
+        let swappedWithDrop = lock.kept(
+            spoken: "I will bring all the chairs.",
+            cleaned: "Ana, I will bring the chairs.",
+            screenTerms: ["Ana"])
+        XCTAssertEqual(swappedWithDrop.broken, [.screenTerm])
+        XCTAssertEqual(swappedWithDrop.text, "I will bring all the chairs.")
 
         let injected = lock.kept(
             spoken: "I will bring 7 chairs.",

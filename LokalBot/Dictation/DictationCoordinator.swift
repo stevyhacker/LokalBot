@@ -678,8 +678,12 @@ final class DictationCoordinator: ObservableObject {
             return
         }
         let contextTask = screenContextTask
-        screenContextTask = nil
-        defer { contextTask?.cancel() }
+        defer {
+            contextTask?.cancel()
+            if let contextTask, screenContextTask == contextTask {
+                screenContextTask = nil
+            }
+        }
         do {
             var asrConfig = config
             if config.dictationIntent == .compose,
@@ -1322,26 +1326,29 @@ final class DictationCoordinator: ObservableObject {
             transcript.segments.map(\.displayText).joined(separator: " ")).isEmpty
     }
 
-    private static let asrScreenContextWait: Duration = .milliseconds(150)
+    static let asrScreenContextWait: Duration = .milliseconds(150)
 
-    private static func screenContextForASR(
-        _ task: Task<DictationScreenContext?, Never>?
+    static func screenContextForASR(
+        _ task: Task<DictationScreenContext?, Never>?,
+        timeout: Duration = asrScreenContextWait
     ) async -> DictationScreenContext? {
         guard let task else { return nil }
-        enum Race {
-            case ready(DictationScreenContext?)
-            case timedOut
-        }
-        return await withTaskGroup(of: Race.self) { group in
-            group.addTask { .ready(await task.value) }
-            group.addTask {
-                try? await Task.sleep(for: asrScreenContextWait)
-                return .timedOut
+        let box = BoundedContextWaitBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<DictationScreenContext?, Never>) in
+                box.install(continuation)
+                let timer = Task {
+                    try? await Task.sleep(for: timeout)
+                    box.resume(with: nil)
+                }
+                box.attachTimer(timer)
+                Task {
+                    let context = await task.value
+                    box.resume(with: context)
+                }
             }
-            let first = await group.next()
-            group.cancelAll()
-            if case .ready(let context) = first { return context }
-            return nil
+        } onCancel: {
+            box.resume(with: nil)
         }
     }
 
@@ -1830,6 +1837,54 @@ final class DictationCoordinator: ObservableObject {
             for: self,
             visible: settingsProvider().dictationShowOverlay || modelPreparationError != nil
                 || deliveryNotice != nil || problemNotice != nil)
+    }
+}
+
+private final class BoundedContextWaitBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<DictationScreenContext?, Never>?
+    private var timer: Task<Void, Never>?
+    private var resumed = false
+    private var pendingResult: DictationScreenContext??
+
+    func attachTimer(_ timer: Task<Void, Never>) {
+        let cancelNow: Bool = lock.withLock {
+            if resumed { return true }
+            self.timer = timer
+            return false
+        }
+        if cancelNow { timer.cancel() }
+    }
+
+    func install(_ continuation: CheckedContinuation<DictationScreenContext?, Never>) {
+        let ready: DictationScreenContext?? = lock.withLock {
+            if let pending = pendingResult {
+                resumed = true
+                return pending
+            }
+            self.continuation = continuation
+            return nil
+        }
+        if let ready {
+            continuation.resume(returning: ready)
+        }
+    }
+
+    func resume(with value: DictationScreenContext?) {
+        let (target, timerToCancel): (CheckedContinuation<DictationScreenContext?, Never>?, Task<Void, Never>?) = lock.withLock {
+            guard !resumed else { return (nil, nil) }
+            resumed = true
+            let timerToCancel = timer
+            timer = nil
+            if let continuation {
+                self.continuation = nil
+                return (continuation, timerToCancel)
+            }
+            pendingResult = .some(value)
+            return (nil, timerToCancel)
+        }
+        timerToCancel?.cancel()
+        target?.resume(returning: value)
     }
 }
 

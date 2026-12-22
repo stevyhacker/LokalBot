@@ -226,6 +226,40 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    private static let spokenLetterNames: [String: String] = [
+        "ay": "a", "bee": "b", "see": "c", "sea": "c", "dee": "d", "ee": "e", "ef": "f",
+        "gee": "g", "aitch": "h", "eye": "i", "jay": "j", "kay": "k", "el": "l", "em": "m",
+        "en": "n", "oh": "o", "pee": "p", "cue": "q", "queue": "q", "ar": "r", "are": "r",
+        "ess": "s", "tee": "t", "tea": "t", "you": "u", "vee": "v", "double": "w", "ex": "x",
+        "why": "y", "zee": "z", "zed": "z",
+    ]
+
+    private static func screenTermMatchesSpoken(_ candidate: String, _ spoken: String) -> Bool {
+        guard !candidate.isEmpty, !spoken.isEmpty else { return false }
+        let limit = min(candidate.count, spoken.count) <= 3 ? 1 : 2
+        if distance(candidate, spoken) <= limit { return true }
+        return candidate.count >= 4 && spoken.count >= 4
+            && (candidate.contains(spoken) || spoken.contains(candidate))
+    }
+
+    private static func droppedSpokenMatches(_ added: String, droppedSpoken: [String]) -> Bool {
+        for start in droppedSpoken.indices {
+            var literal = ""
+            var phonetic = ""
+            let upper = min(droppedSpoken.count, start + 4)
+            for end in start..<upper {
+                let piece = droppedSpoken[end]
+                literal += piece
+                phonetic += spokenLetterNames[piece] ?? piece
+                if screenTermMatchesSpoken(added, literal)
+                    || (phonetic != literal && screenTermMatchesSpoken(added, phonetic)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     static func injectedScreenTerms(
         spoken: String,
         cleaned: String,
@@ -255,27 +289,13 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
         let droppedSpoken = spokenWords
             .map(folded)
             .filter { !fillerWords.contains($0) && !cleanedSet.contains($0) }
-        if addedOrdered.count > droppedSpoken.count {
+        if addedOrdered.count >= 2 {
             let joinedAdded = addedOrdered.joined()
-            let isCompoundSplit = addedOrdered.count >= 2
-                && droppedSpoken.contains { distance(joinedAdded, $0) <= 2 }
-            if !isCompoundSplit {
-                return addedOrdered
+            if droppedSpoken.contains(where: { screenTermMatchesSpoken(joinedAdded, $0) }) {
+                return []
             }
         }
-        let spokenContentCount = spokenWords.filter { !fillerWords.contains($0) }.count
-        let cleanedContentCount = cleanedWords.filter { !fillerWords.contains($0) }.count
-        if cleanedContentCount > spokenContentCount {
-            let unmatched = addedOrdered.filter { added in
-                !droppedSpoken.contains { dropped in
-                    distance(added, dropped) <= 2 || added.contains(dropped) || dropped.contains(added)
-                }
-            }
-            if !unmatched.isEmpty {
-                return unmatched
-            }
-        }
-        return []
+        return addedOrdered.filter { !droppedSpokenMatches($0, droppedSpoken: droppedSpoken) }
     }
 
     private static func folded(_ value: String) -> String {

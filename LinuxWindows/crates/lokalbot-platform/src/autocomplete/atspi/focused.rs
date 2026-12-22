@@ -105,6 +105,26 @@ fn locate(bus: &Bus, pid: Option<u32>) -> Located {
     }
 }
 
+fn field_screen_rect(bus: &Bus, obj: &Obj, pid: u32) -> Option<Rect> {
+    let gtk4_or_newer = bus
+        .application(obj)
+        .and_then(|app| bus.toolkit(&app))
+        .is_some_and(|(toolkit, major)| toolkit.eq_ignore_ascii_case("gtk") && major >= 4);
+    let window_origin = if gtk4_or_newer {
+        let content = super::super::x11::Display::new()
+            .active_window()
+            .filter(|w| w.pid == Some(pid))?
+            .frame?;
+        Some((content.x, content.y))
+    } else {
+        None
+    };
+    let (coords, place) = placement(window_origin);
+    bus.extents(obj, coords)
+        .map(place)
+        .filter(|r| r.width > 0.0 && r.height > 0.0)
+}
+
 fn describe(bus: &Bus, obj: &Obj, pid: u32) -> Field {
     let object_role = bus.role(obj).unwrap_or(0);
     let states = bus.states(obj).unwrap_or(0);
@@ -139,11 +159,7 @@ fn describe(bus: &Bus, obj: &Obj, pid: u32) -> Field {
         && !state::has(states, state::READ_ONLY);
     if field.editable {
         field.selection = bus.selection(obj).filter(|(start, end)| start != end);
-        let (coords, place) = placement(Some((0.0, 0.0)));
-        field.rect = bus
-            .extents(obj, coords)
-            .map(place)
-            .filter(|r| r.width > 0.0 && r.height > 0.0);
+        field.rect = field_screen_rect(bus, obj, pid);
     }
     field
 }

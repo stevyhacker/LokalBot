@@ -149,6 +149,22 @@ class ReplayTests(unittest.TestCase):
         runs['window'][0]['prompt'] = 'leaked window prose'
         self.assertFalse(score([case], runs, variants)['controls'][0]['unchanged'])
 
+    def testRequiredExactRejectsUnhyphenatedSpokenForm(self):
+        case = dict(self.case, kind='screen-terms', contextEligible=False,
+                    speech='restart llama server after changing the context size',
+                    required=['llama-server'], requiredExact=['llama-server'], forbidden=[])
+        runs = {name: [dict(id=case['id'],
+                            text='Restart llama-server after changing the context size.' if flags(name)[3]
+                            else 'Restart llama server after changing the context size.',
+                            prompt='{"text":"restart llama server"}',
+                            system='sys+terms' if flags(name)[3] else 'sys',
+                            modelCalls=1, latencyMs=1, memoryIDs=[], visibleIDs=[], textReadIDs=[],
+                            screenReads=1 if flags(name)[3] else 0)] for name in VARIANT_SETS['full']}
+        report = score([case], runs, VARIANT_SETS['full'])
+        by_variant = {row['variant']: row['correct'] for row in report['cases']}
+        self.assertFalse(by_variant['neither'])
+        self.assertTrue(by_variant['window'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -112,4 +112,22 @@ final class DictationScreenVocabularyTests: XCTestCase {
             DictationScreenVocabulary.mergingIntoASRPrompt("Kubernetes", screenTerms: []),
             "Kubernetes")
     }
+
+    func testScreenContextForASRReturnsWithinTimeoutWithoutCancellingSlowCapture() async {
+        let expected = DictationScreenContext(
+            appName: "Slack", bundleID: nil, windowTitle: "Engineering", visibleText: "Nadja")
+        let slowTask = Task<DictationScreenContext?, Never> {
+            try? await Task.sleep(for: .milliseconds(350))
+            return Task.isCancelled ? nil : expected
+        }
+        let started = ContinuousClock.now
+        let peeked = await DictationCoordinator.screenContextForASR(
+            slowTask, timeout: .milliseconds(50))
+        let elapsed = ContinuousClock.now - started
+        XCTAssertNil(peeked)
+        XCTAssertLessThan(elapsed, .milliseconds(250))
+        XCTAssertFalse(slowTask.isCancelled)
+        let completed = await slowTask.value
+        XCTAssertEqual(completed, expected)
+    }
 }

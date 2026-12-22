@@ -83,6 +83,7 @@ struct ScreenIdentity {
 #[derive(Clone, Debug)]
 pub(crate) struct CapturedScreen {
     pub(crate) context: ScreenContext,
+    pub(crate) draft_excluded: bool,
     identity: ScreenIdentity,
 }
 
@@ -231,6 +232,28 @@ fn still_matches(target: &ContextTarget, identity: &ScreenIdentity, settings: &S
         && target.focus_matches()
 }
 
+pub(crate) fn map_ocr_lines(
+    recognized: &[lokalbot_ai::ocr::OcrLine],
+    image_width: u32,
+    image_height: u32,
+    capture_rect: WindowRect,
+) -> Vec<Line> {
+    let scale_x = f64::from(capture_rect.width) / f64::from(image_width.max(1));
+    let scale_y = f64::from(capture_rect.height) / f64::from(image_height.max(1));
+    recognized
+        .iter()
+        .map(|line| Line {
+            frame: Frame::new(
+                f64::from(capture_rect.x) + f64::from(line.x) * scale_x,
+                f64::from(capture_rect.y) + f64::from(line.y) * scale_y,
+                f64::from(line.width) * scale_x,
+                f64::from(line.height) * scale_y,
+            ),
+            text: line.text.clone(),
+        })
+        .collect()
+}
+
 pub(crate) fn extract_window_text(
     lines: &[Line],
     field_rect: Option<WindowRect>,
@@ -310,6 +333,7 @@ pub(crate) fn capture_screen(
     if !still_matches(target, &identity, settings) {
         return None;
     }
+    let mut draft_excluded = false;
     let text = if privacy::has_rich_accessible_text(&accessible.text) {
         accessible.text.clone()
     } else if capture.name() != "portal" && lokalbot_ai::ocr::is_ready(paths) {
@@ -319,34 +343,33 @@ pub(crate) fn capture_screen(
             }
             let image = image.bounded(OCR_MAX_DIMENSION);
             let engine = lokalbot_ai::ocr::OcrEngine::load(paths).ok()?;
-            if let Some(rect) = window.rect.filter(|r| !r.is_empty()) {
+            if let Some(capture_rect) = image.rect.or(window.rect).filter(|r| !r.is_empty()) {
                 let recognized_lines = engine
                     .recognize_lines(&image.rgba, image.width, image.height)
                     .ok()?;
-                let (scale_x, scale_y) = (
-                    f64::from(rect.width) / f64::from(image.width.max(1)),
-                    f64::from(rect.height) / f64::from(image.height.max(1)),
-                );
-                let lines: Vec<Line> = recognized_lines
-                    .into_iter()
-                    .map(|line| Line {
-                        frame: Frame::new(
-                            f64::from(rect.x) + f64::from(line.x) * scale_x,
-                            f64::from(rect.y) + f64::from(line.y) * scale_y,
-                            f64::from(line.width) * scale_x,
-                            f64::from(line.height) * scale_y,
-                        ),
-                        text: line.text,
-                    })
-                    .collect();
-                Some(extract_window_text(&lines, target.field_rect, rect))
+                let lines =
+                    map_ocr_lines(&recognized_lines, image.width, image.height, capture_rect);
+                let has_field = target.field_rect.is_some_and(|field| {
+                    !field.is_empty() && field.intersection(&capture_rect).is_some()
+                });
+                Some((
+                    extract_window_text(&lines, target.field_rect, capture_rect),
+                    has_field,
+                ))
             } else {
                 engine
                     .recognize(&image.rgba, image.width, image.height)
                     .ok()
+                    .map(|plain| (plain, false))
             }
         });
-        recognized.unwrap_or_else(|| accessible.text.clone())
+        match recognized {
+            Some((extracted, filtered)) => {
+                draft_excluded = filtered;
+                extracted
+            }
+            None => accessible.text.clone(),
+        }
     } else {
         accessible.text.clone()
     };
@@ -360,6 +383,7 @@ pub(crate) fn capture_screen(
             window_title: lokalbot_platform::redact(&title).0,
             visible_text: lokalbot_platform::redact(&text).0,
         },
+        draft_excluded,
         identity,
     })
 }
@@ -579,5 +603,42 @@ mod tests {
         assert!(extracted.ends_with("Latest: release with Bogosavljević."));
         assert!(!extracted.contains("secretvalue123"));
         assert!(!extracted.contains("Message number 0 in"));
+    }
+
+    #[test]
+    fn ocr_lines_map_through_cropped_capture_rect_for_offscreen_windows() {
+        let cropped = WindowRect {
+            x: 0,
+            y: 0,
+            width: 1000,
+            height: 900,
+        };
+        let field = WindowRect {
+            x: 220,
+            y: 800,
+            width: 700,
+            height: 60,
+        };
+        let ocr_lines = vec![
+            lokalbot_ai::ocr::OcrLine {
+                text: "Nadja: check CotypingWindowText".into(),
+                x: 230,
+                y: 640,
+                width: 400,
+                height: 18,
+            },
+            lokalbot_ai::ocr::OcrLine {
+                text: "Active draft inside field".into(),
+                x: 230,
+                y: 820,
+                width: 300,
+                height: 18,
+            },
+        ];
+        let mapped = map_ocr_lines(&ocr_lines, 1000, 900, cropped);
+        assert!((mapped[0].frame.x - 230.0).abs() < 0.01);
+        assert!((mapped[1].frame.y - 820.0).abs() < 0.01);
+        let extracted = extract_window_text(&mapped, Some(field), cropped);
+        assert_eq!(extracted, "Nadja: check CotypingWindowText");
     }
 }

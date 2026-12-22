@@ -184,6 +184,7 @@ fn copy_screen(area: WindowRect) -> anyhow::Result<CapturedImage> {
             width: area.width,
             height: area.height,
             rgba: pixels,
+            rect: Some(area),
         })
     }
 }
