@@ -34,7 +34,7 @@ const DFLASH2_DEFAULT_BLOCK_SIZE: usize = 16;
 const DFLASH2_STATE_MAGIC: &[u8; 4] = b"LBD2";
 
 #[cfg(not(target_pointer_width = "64"))]
-compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp v1.2.0");
+compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp b13604");
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -88,6 +88,7 @@ pub struct LlamaContextParams {
     pub type_v: c_int,
     pub moe_cache_size: usize,
     pub moe_cache_cpu_share: f32,
+    pub kv_offload_dir: *const c_char,
     pub abort_callback: Option<unsafe extern "C" fn(*mut c_void) -> bool>,
     pub abort_callback_data: *mut c_void,
     pub embeddings: bool,
@@ -151,7 +152,7 @@ const _: () = {
     assert!(offset_of!(LlamaModelParams, no_alloc) == 76);
     assert!(offset_of!(LlamaModelParams, load_mtp) == 77);
 
-    assert!(size_of::<LlamaContextParams>() == 176);
+    assert!(size_of::<LlamaContextParams>() == 184);
     assert!(align_of::<LlamaContextParams>() == 8);
     assert!(offset_of!(LlamaContextParams, n_ctx) == 0);
     assert!(offset_of!(LlamaContextParams, n_batch) == 4);
@@ -180,17 +181,18 @@ const _: () = {
     assert!(offset_of!(LlamaContextParams, type_v) == 108);
     assert!(offset_of!(LlamaContextParams, moe_cache_size) == 112);
     assert!(offset_of!(LlamaContextParams, moe_cache_cpu_share) == 120);
-    assert!(offset_of!(LlamaContextParams, abort_callback) == 128);
-    assert!(offset_of!(LlamaContextParams, abort_callback_data) == 136);
-    assert!(offset_of!(LlamaContextParams, embeddings) == 144);
-    assert!(offset_of!(LlamaContextParams, offload_kqv) == 145);
-    assert!(offset_of!(LlamaContextParams, no_perf) == 146);
-    assert!(offset_of!(LlamaContextParams, op_offload) == 147);
-    assert!(offset_of!(LlamaContextParams, swa_full) == 148);
-    assert!(offset_of!(LlamaContextParams, kv_unified) == 149);
-    assert!(offset_of!(LlamaContextParams, samplers) == 152);
-    assert!(offset_of!(LlamaContextParams, n_samplers) == 160);
-    assert!(offset_of!(LlamaContextParams, ctx_other) == 168);
+    assert!(offset_of!(LlamaContextParams, kv_offload_dir) == 128);
+    assert!(offset_of!(LlamaContextParams, abort_callback) == 136);
+    assert!(offset_of!(LlamaContextParams, abort_callback_data) == 144);
+    assert!(offset_of!(LlamaContextParams, embeddings) == 152);
+    assert!(offset_of!(LlamaContextParams, offload_kqv) == 153);
+    assert!(offset_of!(LlamaContextParams, no_perf) == 154);
+    assert!(offset_of!(LlamaContextParams, op_offload) == 155);
+    assert!(offset_of!(LlamaContextParams, swa_full) == 156);
+    assert!(offset_of!(LlamaContextParams, kv_unified) == 157);
+    assert!(offset_of!(LlamaContextParams, samplers) == 160);
+    assert!(offset_of!(LlamaContextParams, n_samplers) == 168);
+    assert!(offset_of!(LlamaContextParams, ctx_other) == 176);
 
     assert!(size_of::<LlamaBatch>() == 56);
     assert!(align_of::<LlamaBatch>() == 8);
@@ -731,6 +733,7 @@ fn validate_default_params_abi(
         && cparams.type_k == GGML_TYPE_F16
         && cparams.type_v == GGML_TYPE_F16
         && cparams.moe_cache_size == 0
+        && cparams.kv_offload_dir.is_null()
         && cparams.abort_callback.is_none()
         && cparams.abort_callback_data.is_null()
         && !cparams.embeddings
@@ -3063,7 +3066,7 @@ mod tests {
     }
 
     #[test]
-    fn c_struct_layouts_match_llama_cpp_v1_2_0_headers() {
+    fn c_struct_layouts_match_llama_cpp_b13604_headers() {
         assert_eq!(size_of::<LlamaModelParams>(), 80);
         assert_eq!(offset_of!(LlamaModelParams, n_gpu_layers), 16);
         assert_eq!(offset_of!(LlamaModelParams, split_mode), 20);
@@ -3073,7 +3076,7 @@ mod tests {
         assert_eq!(offset_of!(LlamaModelParams, vocab_only), 72);
         assert_eq!(offset_of!(LlamaModelParams, load_mtp), 77);
 
-        assert_eq!(size_of::<LlamaContextParams>(), 176);
+        assert_eq!(size_of::<LlamaContextParams>(), 184);
         assert_eq!(offset_of!(LlamaContextParams, n_ctx), 0);
         assert_eq!(offset_of!(LlamaContextParams, n_batch), 4);
         assert_eq!(offset_of!(LlamaContextParams, n_ubatch), 8);
@@ -3082,10 +3085,11 @@ mod tests {
         assert_eq!(offset_of!(LlamaContextParams, type_k), 104);
         assert_eq!(offset_of!(LlamaContextParams, type_v), 108);
         assert_eq!(offset_of!(LlamaContextParams, moe_cache_size), 112);
-        assert_eq!(offset_of!(LlamaContextParams, abort_callback), 128);
-        assert_eq!(offset_of!(LlamaContextParams, embeddings), 144);
-        assert_eq!(offset_of!(LlamaContextParams, kv_unified), 149);
-        assert_eq!(offset_of!(LlamaContextParams, ctx_other), 168);
+        assert_eq!(offset_of!(LlamaContextParams, kv_offload_dir), 128);
+        assert_eq!(offset_of!(LlamaContextParams, abort_callback), 136);
+        assert_eq!(offset_of!(LlamaContextParams, embeddings), 152);
+        assert_eq!(offset_of!(LlamaContextParams, kv_unified), 157);
+        assert_eq!(offset_of!(LlamaContextParams, ctx_other), 176);
 
         assert_eq!(size_of::<LlamaBatch>(), 56);
     }
@@ -3287,6 +3291,7 @@ mod tests {
             type_v: GGML_TYPE_F16,
             moe_cache_size: 0,
             moe_cache_cpu_share: 0.0,
+            kv_offload_dir: ptr::null(),
             abort_callback: None,
             abort_callback_data: ptr::null_mut(),
             embeddings: false,
