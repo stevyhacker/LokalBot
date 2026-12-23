@@ -1130,9 +1130,7 @@ fn process(
         recover()?;
         return Err(DictationError::ContextChanged.into());
     }
-    if retain
-        && let Some(outcome) = outcome_for_delivery(&binding, &delivered)
-    {
+    if retain && let Some(outcome) = outcome_for_delivery(&binding, &delivered) {
         recent.keep(shared, &text, outcome, &started_in);
     }
     let delivered = delivered?;
