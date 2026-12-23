@@ -243,6 +243,11 @@ final class DictationGroundingTests: XCTestCase {
             visibleText: "Nadja: 42", draftExcluded: true)
         let speech = "I already asked Nadja."
         XCTAssertTrue(DictationScreenVocabulary.cleanupTerms(from: context, spokenText: speech).isEmpty)
+        let result = try await DictationTextPreparation.prepare(
+            speech: speech, settings: settings, screenContext: { context }, screenSeededASR: true,
+            validateScreenContext: { _ in true }, makeEngine: { _ in GroundingTestEngine() })
+        XCTAssertEqual(result.contextUse?.screenTerms, true)
+        XCTAssertTrue(result.contextUse?.summary().contains("spelling terms") == true)
         for changedDuringGeneration in [false, true] {
             let engine = GroundingTestEngine()
             do {
@@ -254,6 +259,20 @@ final class DictationGroundingTests: XCTestCase {
             } catch DictationComposeError.contextChanged { }
             XCTAssertEqual(engine.calls, changedDuringGeneration ? 1 : 0)
         }
+    }
+
+    func testComposeDecidesStillWithholdsWindowProseForDirectSpeech() async throws {
+        var settings = configuration()
+        settings.dictationUseScreenContext = true
+        let engine = GroundingTestEngine()
+        let context = DictationScreenContext(
+            appName: "Messages", bundleID: nil, windowTitle: "PrivateWindowTitle",
+            visibleText: "PrivateWindowBody", draftExcluded: true)
+        _ = try await DictationTextPreparation.prepare(
+            speech: "I already asked Nadja.", settings: settings, screenContext: { context },
+            validateScreenContext: { _ in true }, cleanupPrompt: .composeDecides, makeEngine: { _ in engine })
+        XCTAssertFalse(engine.prompt.contains("PrivateWindowTitle"))
+        XCTAssertFalse(engine.prompt.contains("PrivateWindowBody"))
     }
 
     func testRevokedGrantDuringModelPreparationPreventsGeneration() async throws {

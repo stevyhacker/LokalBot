@@ -275,7 +275,7 @@ final class CotypingInserter {
         }
         var sent = await pressPasteMenuItem(canPublish: mayDispatch)
         if !sent, mayDispatch() {
-            if await validateSource(), mayDispatch() { sent = postCommandV() }
+            if await handoff.revalidate(validateSource), mayDispatch() { sent = postCommandV() }
         }
         if handoff.confirmedRead { sent = true }
         guard sent else {
@@ -287,7 +287,7 @@ final class CotypingInserter {
         }
 
         if !(await handoff.waitForRead(timeout: Self.pasteReadTimeout)) {
-            let valid = await validateSource()
+            let valid = await handoff.revalidate(validateSource)
             if !handoff.confirmedRead {
                 defer { clearPendingPasteboardRestore() }
                 return Self.finishUnconfirmedPaste(
@@ -432,6 +432,7 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
 
     private let text: String
     private let canPublish: @MainActor () -> Bool
+    private var publicationSuspended = false
     private var isArmed = false
     private(set) var confirmedRead = false
     private var waiter: CheckedContinuation<Bool, Never>?
@@ -460,6 +461,15 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
     }
 
     @MainActor
+    func revalidate(_ validate: @MainActor () async -> Bool) async -> Bool {
+        guard !publicationSuspended else { return false }
+        publicationSuspended = true
+        let valid = await validate()
+        publicationSuspended = !valid
+        return valid
+    }
+
+    @MainActor
     func waitForRead(timeout: Duration) async -> Bool {
         if confirmedRead { return true }
         return await withCheckedContinuation { continuation in
@@ -477,7 +487,7 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
         provideDataForType type: NSPasteboard.PasteboardType
     ) {
         MainActor.assumeIsolated {
-            guard canPublish() else {
+            guard !publicationSuspended, canPublish() else {
                 finishWaiting(false)
                 return
             }

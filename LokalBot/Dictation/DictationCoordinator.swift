@@ -803,8 +803,14 @@ final class DictationCoordinator: ObservableObject {
             case .inserted:
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 if let insertedInto {
-                    checkInsertion(of: text, into: insertedInto, excludedApps: config.excludedAppList)
-                    keepForLearning(spokenText, into: insertedInto)
+                    let fromScreen = screenSource != nil
+                    let mayRead: @MainActor () -> Bool = { [weak self] in
+                        guard let current = self?.settingsProvider() else { return false }
+                        return Self.permitsDeferredRead(frozen: config, current: current, fromScreen: fromScreen)
+                            && (!requiresRecording || CGPreflightScreenCaptureAccess())
+                    }
+                    checkInsertion(of: text, into: insertedInto, excludedApps: config.excludedAppList, mayRead: mayRead)
+                    keepForLearning(spokenText, into: insertedInto, mayRead: mayRead)
                 }
             case .copied, .displayed:
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
@@ -999,8 +1005,15 @@ final class DictationCoordinator: ObservableObject {
         refreshOverlay()
     }
 
+    static func permitsDeferredRead(frozen: AppSettings, current: AppSettings, fromScreen: Bool) -> Bool {
+        guard current.excludedApps == frozen.excludedApps,
+              current.excludedScreenDomains == frozen.excludedScreenDomains else { return false }
+        return !fromScreen || (current.dictationUseScreenContext && DictationGrounding.permissionsMatch(frozen, current))
+    }
+
     private func checkInsertion(
-        of text: String, into target: DictationDeliveryTarget, excludedApps: [String]
+        of text: String, into target: DictationDeliveryTarget, excludedApps: [String],
+        mayRead: @escaping @MainActor () -> Bool
     ) {
         insertionCheckTask?.cancel()
         guard target.focusIdentityKey?.isEmpty == false else { return }
@@ -1013,7 +1026,7 @@ final class DictationCoordinator: ObservableObject {
             for delay in DictationInsertionCheck.readDelaysMilliseconds {
                 try? await Task.sleep(for: .milliseconds(delay - waited))
                 waited = delay
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, mayRead() else { return }
                 let before = await Self.readTextBeforeCaret(in: target)
                 switch DictationInsertionCheck.verdict(textBeforeCaret: before, inserted: text) {
                 case .landed, .unknown:
@@ -1022,19 +1035,22 @@ final class DictationCoordinator: ObservableObject {
                     continue
                 }
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, mayRead() else { return }
             lokalbotLog("dictation paste was not found in the target field")
             self.showDeliveryNotice(text)
         }
     }
 
-    private func keepForLearning(_ spokenText: String, into target: DictationDeliveryTarget) {
+    private func keepForLearning(
+        _ spokenText: String, into target: DictationDeliveryTarget, mayRead: @escaping @MainActor () -> Bool
+    ) {
         learningReadTask?.cancel()
         guard settingsStore.current.learnsFromDictation, target.focusIdentityKey?.isEmpty == false else { return }
         let appName = NSRunningApplication(processIdentifier: target.processID)?.localizedName ?? ""
         learningReadTask = Task { [weak self] in
+            guard !Task.isCancelled, mayRead() else { return }
             let surface = await Self.readLearningSurface(in: target)
-            guard !Task.isCancelled, let self, let surface else { return }
+            guard !Task.isCancelled, let self, let surface, mayRead() else { return }
             let settings = self.settingsStore.current
             guard settings.learnsFromDictation, DictationLearningPolicy.permits(
                 appName: appName, bundleID: target.bundleID, surface: surface,

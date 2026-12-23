@@ -527,30 +527,31 @@ pub fn missing_names_with_screen_terms(
     if missing.is_empty() {
         return Vec::new();
     }
+    let parts: Vec<_> = unmatched_names.iter().map(|name| folded(name)).collect();
     let mut groups = Vec::new();
     let mut i = 0;
-    while i < unmatched_names.len() {
-        if let Some(next) = unmatched_names.get(i + 1) {
-            let first = folded(&unmatched_names[i]);
-            let second = folded(next);
-            let joined = format!("{first}{second}");
+    while i < parts.len() {
+        let mut next = i + 1;
+        let mut group = edges[i].clone();
+        let mut joined = parts[i].clone();
+        for (end, part) in parts.iter().enumerate().skip(i + 1) {
+            joined.push_str(part);
+            if !available_respellings.iter().any(|s| s.starts_with(&joined)) {
+                break;
+            }
             let options: Vec<_> = available_respellings
                 .iter()
                 .enumerate()
                 .filter_map(|(slot, term)| (term == &joined).then_some(slot))
                 .collect();
-            if !options.is_empty()
-                && spoken_words
-                    .windows(2)
-                    .any(|pair| pair[0] == first && pair[1] == second)
-            {
-                groups.push(options);
-                i += 2;
-                continue;
+            let span = &parts[i..=end];
+            if !options.is_empty() && spoken_words.windows(span.len()).any(|words| words == span) {
+                group = options;
+                next = end + 1;
             }
         }
-        groups.push(edges[i].clone());
-        i += 1;
+        groups.push(group);
+        i = next;
     }
     if groups.len() < edges.len() && unmatched(&groups, available_respellings.len()).is_empty() {
         return Vec::new();
@@ -1079,6 +1080,12 @@ mod tests {
 
     #[test]
     fn name_corrections_can_reassign_an_earlier_match_without_sharing_it() {
+        let term = "CotypingWindowText";
+        let joined = "Check CotypingWindowText today.";
+        let parts = "check Co Typing Window Text today";
+        assert_eq!(broken(parts, joined, Some(term)), []);
+        let split = "check Co Typing in Window Text today";
+        assert_eq!(broken(split, joined, Some(term)), [Names]);
         let spoken = "tell Nadia and Nadjia about it";
         let terms = ["Nadja".to_string(), "Nida".to_string()];
         let first = "Tell Nadja and Nida about it.";

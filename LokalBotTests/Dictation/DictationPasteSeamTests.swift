@@ -203,6 +203,20 @@ final class DictationPasteSeamTests: XCTestCase {
         }
     }
 
+    func testDeferredReadsRecheckScreenConsentAndExclusions() {
+        var frozen = AppSettings()
+        frozen.dictationIntent = .compose
+        frozen.dictationUseScreenContext = true
+        var current = frozen
+        XCTAssertTrue(DictationCoordinator.permitsDeferredRead(frozen: frozen, current: current, fromScreen: true))
+        current.dictationUseScreenContext = false
+        XCTAssertFalse(DictationCoordinator.permitsDeferredRead(frozen: frozen, current: current, fromScreen: true))
+        XCTAssertTrue(DictationCoordinator.permitsDeferredRead(frozen: frozen, current: current, fromScreen: false))
+        current = frozen
+        current.excludedScreenDomains = "example.com"
+        XCTAssertFalse(DictationCoordinator.permitsDeferredRead(frozen: frozen, current: current, fromScreen: true))
+    }
+
     func testRecoveryUsesOnlyLocalAudioAndTheOriginalVocabulary() async {
         var settings = AppSettings()
         settings.transcriptionModel = .qwenASR17B
@@ -227,6 +241,24 @@ final class DictationPasteSeamTests: XCTestCase {
             settings: settings, targetIssue: nil
         ) { _ in XCTFail("no remote retry"); return "private" }
         XCTAssertNil(remote)
+    }
+
+    func testLazyReadWaitsForSourceValidation() async {
+        for current in [true, false] {
+            let handoff = DictationPasteboardHandoff(text: "private")
+            handoff.armConfirmation()
+            let item = NSPasteboardItem()
+            let permitted = await handoff.revalidate {
+                handoff.pasteboard(nil, item: item, provideDataForType: .string)
+                XCTAssertNil(item.string(forType: .string))
+                XCTAssertFalse(handoff.confirmedRead)
+                return current
+            }
+            XCTAssertEqual(permitted, current)
+            handoff.pasteboard(nil, item: item, provideDataForType: .string)
+            XCTAssertEqual(item.string(forType: .string), current ? "private" : nil)
+            XCTAssertEqual(handoff.confirmedRead, current)
+        }
     }
 
     func testRevocationBlocksLazyReadAndRestoresOnlyOurClipboard() {

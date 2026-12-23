@@ -946,7 +946,7 @@ fn run_preview(
 const ASR_SCREEN_WAIT: Duration = Duration::from_millis(150);
 
 fn process(
-    shared: &Shared,
+    shared: &Arc<Shared>,
     job: &Job,
     recent: &Recent,
     is_current: &dyn Fn() -> bool,
@@ -1096,9 +1096,8 @@ fn process(
             ));
         }
     };
-    let requires_screen = seeded
-        || prepared.used_screen_context
-        || (prepared.was_writing_request && providers.has_screen());
+    let requires_screen =
+        prepared.used_screen_context || (prepared.was_writing_request && providers.has_screen());
     let source_valid = std::cell::Cell::new(true);
     let source_current = || {
         if requires_screen && source_valid.get() {
@@ -1135,12 +1134,13 @@ fn process(
     }
     let delivered = delivered?;
     let inserted = delivered == Delivered::Inserted;
-    if inserted && retain {
-        keep_for_learning(shared, &spoken, &job.pressed);
-    }
-    let read_back = (inserted && retain)
-        .then(|| ReadBack::of(&binding, &job.pressed, &text, shared))
-        .flatten();
+    let read_back = if inserted && retain {
+        let screen = requires_screen.then(|| Arc::new(settings.clone()));
+        keep_for_learning(shared, &spoken, &job.pressed, screen.clone());
+        ReadBack::of(&binding, &job.pressed, &text, shared, screen)
+    } else {
+        None
+    };
     let suppress_text =
         !retain || should_suppress_ui_text(&binding, &delivered, started_in.password_manager);
     let notice = match delivered {
@@ -1313,24 +1313,41 @@ fn deliver_with(
     }
 }
 
+fn permits_deferred_read(front: &FrontApp, screen: Option<&Settings>, current: &Settings) -> bool {
+    !context::is_excluded(front, current)
+        && screen.is_none_or(|frozen| {
+            current.dictation_use_screen_context && permissions_match(frozen, current)
+        })
+}
+
 struct ReadBack {
     text: String,
     pid: u32,
     identity: String,
+    front: FrontApp,
+    screen: Option<Arc<Settings>>,
 }
 
 impl ReadBack {
-    fn of(binding: &Binding, pressed: &PressedFocus, text: &str, shared: &Shared) -> Option<Self> {
+    fn of(
+        binding: &Binding,
+        pressed: &PressedFocus,
+        text: &str,
+        shared: &Shared,
+        screen: Option<Arc<Settings>>,
+    ) -> Option<Self> {
         let Binding::Target(target) = binding else {
             return None;
         };
         let FocusRead::Snapshot(snapshot) = &pressed.read else {
             return None;
         };
-        if context::is_excluded(&snapshot.front, &shared.settings()) {
+        if !permits_deferred_read(&snapshot.front, screen.as_deref(), &shared.settings()) {
             return None;
         }
         Some(Self {
+            front: snapshot.front.clone(),
+            screen,
             text: text.to_string(),
             pid: target.pid?,
             identity: target.identity.clone().filter(|key| !key.is_empty())?,
@@ -1346,7 +1363,16 @@ impl ReadBack {
                 return;
             }
             let (pid, identity) = (self.pid, self.identity.clone());
+            let shared = runner.shared.clone();
+            let screen = self.screen.clone();
+            let front = self.front.clone();
+            let sessions = runner.sessions.clone();
             let before = focus::with_deadline(READ_BACK_DEADLINE, move || {
+                if sessions.load(Ordering::SeqCst) != session
+                    || !permits_deferred_read(&front, screen.as_deref(), &shared.settings())
+                {
+                    return None;
+                }
                 focused::text_before_caret(pid, &identity)
             })
             .flatten();
@@ -1355,7 +1381,10 @@ impl ReadBack {
                 InsertionVerdict::Missing => {}
             }
         }
-        if runner.is_current(session) {
+        let current = runner.shared.settings();
+        if runner.is_current(session)
+            && permits_deferred_read(&self.front, self.screen.as_deref(), &current)
+        {
             log::info!("dictation paste was not found in the target field");
             *runner.notice.lock() = Some(self.text);
             runner
@@ -1367,7 +1396,12 @@ impl ReadBack {
     }
 }
 
-fn keep_for_learning(shared: &Shared, spoken: &str, pressed: &PressedFocus) {
+fn keep_for_learning(
+    shared: &Arc<Shared>,
+    spoken: &str,
+    pressed: &PressedFocus,
+    screen: Option<Arc<Settings>>,
+) {
     let settings = shared.settings();
     if !settings.learns_from_dictation() {
         return;
@@ -1378,19 +1412,30 @@ fn keep_for_learning(shared: &Shared, spoken: &str, pressed: &PressedFocus) {
     if front.is_self() {
         return;
     }
-    let library = shared.library.clone();
+    let shared = shared.clone();
     let spoken = spoken.to_string();
     let read = pressed.read.clone();
     std::thread::spawn(move || {
+        let settings = shared.settings();
+        if !settings.learns_from_dictation()
+            || !permits_deferred_read(&front, screen.as_deref(), &settings)
+        {
+            return;
+        }
         let Some((target, surface)) =
             crate::dictation_context::ContextTarget::of_learning(&read, front)
         else {
             return;
         };
-        if !crate::dictation_context::learning_permits(&target, &surface, &settings) {
+        let settings = shared.settings();
+        if !settings.learns_from_dictation()
+            || !permits_deferred_read(&target.front, screen.as_deref(), &settings)
+            || !context::learning_permits(&target, &surface, &settings)
+        {
             return;
         }
-        if let Err(err) = library
+        if let Err(err) = shared
+            .library
             .dictation_log()
             .append(&spoken, &target.front.app_name)
         {
@@ -1863,6 +1908,26 @@ mod tests {
             );
             assert_eq!(result.unwrap(), Delivered::Cancelled);
         }
+    }
+
+    #[test]
+    fn deferred_reads_require_the_frozen_grant_and_current_exclusions() {
+        let front = snapshot(Some("a")).front;
+        let frozen = Settings {
+            dictation_intent: DictationIntent::Compose,
+            dictation_use_screen_context: true,
+            ..Settings::default()
+        };
+        let mut current = frozen.clone();
+        assert!(permits_deferred_read(&front, Some(&frozen), &current));
+        current.dictation_use_screen_context = false;
+        assert!(!permits_deferred_read(&front, Some(&frozen), &current));
+        assert!(permits_deferred_read(&front, None, &current));
+        current = frozen.clone();
+        current.excluded_screen_domains = "example.com".into();
+        assert!(!permits_deferred_read(&front, Some(&frozen), &current));
+        current.excluded_apps = "Editor".into();
+        assert!(!permits_deferred_read(&front, None, &current));
     }
 
     #[test]

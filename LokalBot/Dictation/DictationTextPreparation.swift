@@ -80,7 +80,7 @@ enum DictationTextPreparation {
         let prompt = cleansAsData
             ? DictationCleanupPromptText.userPrompt(spokenText: speech)
             : DictationComposePrompt.userPrompt(
-                spokenText: speech, context: context, profile: profile,
+                spokenText: speech, context: usesContext ? context : nil, profile: profile,
                 visibleContext: visible?.text, memoryContext: memory.selection.text,
                 windowTextPolicy: windowTextPolicy)
         let output = try await engine.generate(system: system, prompt: prompt, context: [],
@@ -105,7 +105,7 @@ enum DictationTextPreparation {
             focusedWindow: usesContext && !(context?.visibleText.isEmpty ?? true),
             visibleText: !(visible?.text?.isEmpty ?? true),
             savedFactSources: memory.selection.sourceTitles,
-            screenTerms: cleansAsData && !screenTerms.isEmpty)
+            screenTerms: screenSeededASR || (cleansAsData && !screenTerms.isEmpty))
         return Result(text: locked.text, compositionModel: engine.displayName,
                       sourceTitles: memory.selection.sourceTitles, contextIsCurrent: isCurrent,
                       contextUse: contextUse, screenSource: usesScreenForGeneration ? context : nil)
@@ -127,7 +127,7 @@ struct DictationContextUse: Equatable, Sendable {
             return localized("Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”.")
         }
         var used: [String] = []
-        if focusedWindow { used.append(localized("focused window")) }
+        if focusedWindow || screenTerms { used.append(localized("focused window")) }
         if visibleText { used.append(localized("visible text")) }
         if !savedFactSources.isEmpty {
             used.append(String(format: localized("saved facts from %@"),

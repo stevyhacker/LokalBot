@@ -43,6 +43,9 @@ final class DictationWordLockTests: XCTestCase {
     }
 
     func testNameCorrectionsCanReassignAnEarlierMatchWithoutSharingIt() {
+        let joined = "Check CotypingWindowText today."
+        XCTAssertEqual(broken("check Co Typing Window Text today", joined, glossary: "CotypingWindowText"), [])
+        XCTAssertEqual(broken("check Co Typing in Window Text today", joined, glossary: "CotypingWindowText"), [.names])
         let spoken = "tell Nadia and Nadjia about it"
         for cleaned in ["Tell Nadja and Nida about it.", "Tell Nida and Nadja about it."] {
             XCTAssertEqual(broken(spoken, cleaned, glossary: "Nadja Nida"), [])

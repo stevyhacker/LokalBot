@@ -238,22 +238,24 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
         let edges = unmatchedNames.map(candidates)
         let missing = unmatched(edges, slots: availableRespellings.count)
         if missing.isEmpty { return [] }
+        let parts = unmatchedNames.map(folded)
         var groups: [[Int]] = []
         var i = 0
-        while i < unmatchedNames.count {
-            let first = folded(unmatchedNames[i])
-            if i + 1 < unmatchedNames.count {
-                let second = folded(unmatchedNames[i + 1])
-                let joined = first + second
+        while i < parts.count {
+            var next = i + 1
+            var group = edges[i]
+            var joined = parts[i]
+            for end in (i + 1)..<parts.count {
+                joined += parts[end]
+                guard availableRespellings.contains(where: { $0.hasPrefix(joined) }) else { break }
                 let options = availableRespellings.indices.filter { availableRespellings[$0] == joined }
-                if !options.isEmpty, zip(spokenWords, spokenWords.dropFirst()).contains(where: { $0.0 == first && $0.1 == second }) {
-                    groups.append(options)
-                    i += 2
-                    continue
+                if !options.isEmpty, spokenWords.indices.contains(where: { spokenWords[$0...].starts(with: parts[i...end]) }) {
+                    group = options
+                    next = end + 1
                 }
             }
-            groups.append(edges[i])
-            i += 1
+            groups.append(group)
+            i = next
         }
         if groups.count < edges.count, unmatched(groups, slots: availableRespellings.count).isEmpty { return [] }
         return missing.map { unmatchedNames[$0] }

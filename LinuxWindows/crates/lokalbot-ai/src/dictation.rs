@@ -118,7 +118,7 @@ impl ContextUse {
             );
         }
         let mut used = Vec::new();
-        if self.focused_window {
+        if self.focused_window || self.screen_terms {
             used.push(tr("focused window"));
         }
         if self.visible_text {
@@ -348,12 +348,13 @@ pub fn prepare_checked_with_lock(
         },
     )?;
     validate(providers)?;
+    prepared.used_screen_context |= seeded;
     prepared.context_use = Some(ContextUse {
         was_writing_request: writing,
         focused_window: writing && screen.as_ref().is_some_and(|s| !s.visible_text.is_empty()),
         visible_text: visible.as_deref().is_some_and(|t| !t.is_empty()),
         saved_fact_sources: facts.source_titles.clone(),
-        screen_terms: !writing && !screen_terms.is_empty(),
+        screen_terms: seeded || !screen_terms.is_empty(),
     });
     Ok(CheckedPreparation { prepared, facts })
 }
@@ -1137,6 +1138,11 @@ mod tests {
             Some(DictationError::ContextChanged)
         ));
         assert_eq!(moved.calls, ["screen"]);
+
+        moved.screen_valid = true;
+        let result = prepare_checked("tell Nadja", &settings, &mut moved).unwrap();
+        assert!(result.prepared.used_screen_context);
+        assert!(result.prepared.context_use.unwrap().screen_terms);
     }
 
     #[test]
