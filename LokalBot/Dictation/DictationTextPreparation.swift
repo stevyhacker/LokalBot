@@ -17,6 +17,7 @@ enum DictationTextPreparation {
         speech: String,
         settings: AppSettings,
         screenContext: () async -> DictationScreenContext?,
+        optionalScreenContext: (() async -> DictationScreenContext?)? = nil,
         screenSeededASR: Bool = false,
         visibleContext: () async -> CotypingVisibleContext.Snapshot? = { nil },
         memoryContext: (CotypingField, AppSettings) async -> CotypingMemoryContextProvider.Snapshot = { _, _ in .empty },
@@ -39,17 +40,27 @@ enum DictationTextPreparation {
         guard permissionsCurrent() else { throw DictationComposeError.contextChanged }
         let usesContext = DictationGrounding.requestsContext(speech, routing: routing)
         let cleansAsData = !usesContext && cleanupPrompt == .transcriptAsData
-        let context = settings.dictationUseScreenContext ? await screenContext() : nil
+        var context: DictationScreenContext?
+        if settings.dictationUseScreenContext {
+            if usesContext || screenSeededASR {
+                context = await screenContext()
+            } else if cleansAsData {
+                if let optionalScreenContext {
+                    context = await optionalScreenContext()
+                } else {
+                    context = await screenContext()
+                }
+            }
+        }
         try Task.checkCancellation()
         guard permissionsCurrent() else { throw DictationComposeError.contextChanged }
-        let screenTerms = cleansAsData
+        var screenTerms = cleansAsData
             ? context.map { DictationScreenVocabulary.cleanupTerms(from: $0, spokenText: speech) } ?? []
             : []
         if screenSeededASR {
             guard let context, context.draftExcluded, await validateScreenContext(context),
                   permissionsCurrent() else { throw DictationComposeError.contextChanged }
         }
-        let usesScreenForGeneration = screenSeededASR || (usesContext ? (context != nil) : !screenTerms.isEmpty)
         let visible = usesContext && settings.dictationUseVisibleContext ? await visibleContext() : nil
         try Task.checkCancellation()
         guard permissionsCurrent() else { throw DictationComposeError.contextChanged }
@@ -60,19 +71,27 @@ enum DictationTextPreparation {
         let isCurrent = {
             permissionsCurrent() && memory.isCurrent(settings: DictationGrounding.memorySettings(currentSettings() ?? settings))
         }
-        func validate() async throws {
+        func usesScreenForGeneration() -> Bool {
+            screenSeededASR || (usesContext ? (context != nil) : !screenTerms.isEmpty)
+        }
+        func validate(canDropOptionalScreen: Bool) async throws {
             try Task.checkCancellation()
             guard isCurrent() else { throw DictationComposeError.contextChanged }
             if let visible, !(await validateVisibleContext(visible)) { throw DictationComposeError.contextChanged }
-            if usesScreenForGeneration, let context, !(await validateScreenContext(context)) {
-                throw DictationComposeError.contextChanged
+            if usesScreenForGeneration(), let screen = context, !(await validateScreenContext(screen)) {
+                if canDropOptionalScreen && !usesContext && !screenSeededASR {
+                    context = nil
+                    screenTerms = []
+                } else {
+                    throw DictationComposeError.contextChanged
+                }
             }
             try Task.checkCancellation()
             guard isCurrent() else { throw DictationComposeError.contextChanged }
         }
-        try await validate()
+        try await validate(canDropOptionalScreen: true)
         let engine = try await makeEngine(settings)
-        try await validate()
+        try await validate(canDropOptionalScreen: true)
         let profile = DictationComposeProfile(personalization: settings.cotypingPersonalization)
         let system = cleansAsData
             ? DictationCleanupPromptText.system(profile: profile, screenTerms: screenTerms)
@@ -85,7 +104,7 @@ enum DictationTextPreparation {
                 windowTextPolicy: windowTextPolicy)
         let output = try await engine.generate(system: system, prompt: prompt, context: [],
                                                options: Self.composeOptions)
-        try await validate()
+        try await validate(canDropOptionalScreen: false)
         let text = DictationComposePrompt.insertableText(
             cleansAsData
                 ? DictationCleanupPromptText.normalizedOutput(output, spokenText: speech)
@@ -108,7 +127,7 @@ enum DictationTextPreparation {
             screenTerms: screenSeededASR || (cleansAsData && !screenTerms.isEmpty))
         return Result(text: locked.text, compositionModel: engine.displayName,
                       sourceTitles: memory.selection.sourceTitles, contextIsCurrent: isCurrent,
-                      contextUse: contextUse, screenSource: usesScreenForGeneration ? context : nil)
+                      contextUse: contextUse, screenSource: usesScreenForGeneration() ? context : nil)
     }
 }
 

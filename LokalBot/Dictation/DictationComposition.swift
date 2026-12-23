@@ -118,18 +118,11 @@ enum DictationWindowSelector {
 
         let focused = normalizedTitle(focusedWindowTitle)
         guard !focused.isEmpty else { return nil }
-        let exact = eligible.filter { index in
-            normalizedTitle(candidates[index].title) == focused
-                && (focusedWindowFrame.map { framesMatch(candidates[index].frame, $0) } ?? true)
+        let exact = eligible.filter {
+            normalizedTitle(candidates[$0].title) == focused
+                && (focusedWindowFrame == nil || candidates[$0].frame == focusedWindowFrame)
         }
         return exact.count == 1 ? exact.first : nil
-    }
-
-    private static func framesMatch(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
-        abs(lhs.minX - rhs.minX) <= 2
-            && abs(lhs.minY - rhs.minY) <= 2
-            && abs(lhs.width - rhs.width) <= 2
-            && abs(lhs.height - rhs.height) <= 2
     }
 
     private static func normalizedTitle(_ title: String?) -> String {

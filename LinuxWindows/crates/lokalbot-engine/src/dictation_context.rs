@@ -1,8 +1,9 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, RecvTimeoutError};
 
 use lokalbot_ai::autocomplete::memory::{self, Query, Selection};
 use lokalbot_ai::autocomplete::window_text::{self, Frame, Line};
@@ -22,6 +23,7 @@ const TEXT_DEADLINE: Duration = Duration::from_millis(600);
 const VISIBLE_DEADLINE: Duration = Duration::from_millis(300);
 const FOCUS_DEADLINE: Duration = Duration::from_millis(600);
 const OCR_MAX_DIMENSION: u32 = 3_000;
+const OPTIONAL_SCREEN_WAIT: Duration = Duration::from_millis(150);
 const SCREEN_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,6 +424,7 @@ pub(crate) struct LiveProviders<'a> {
     pub target: Option<ContextTarget>,
     pub screen: Option<Receiver<Option<CapturedScreen>>>,
     preloaded_screen: Option<Option<CapturedScreen>>,
+    cancel_screen: Arc<AtomicBool>,
     seeded: bool,
     pub is_current: &'a dyn Fn() -> bool,
     identity: Option<ScreenIdentity>,
@@ -435,6 +438,7 @@ impl<'a> LiveProviders<'a> {
         target: Option<ContextTarget>,
         screen: Option<Receiver<Option<CapturedScreen>>>,
         preloaded_screen: Option<Option<CapturedScreen>>,
+        cancel_screen: Arc<AtomicBool>,
         seeded: bool,
         is_current: &'a dyn Fn() -> bool,
     ) -> Self {
@@ -443,6 +447,7 @@ impl<'a> LiveProviders<'a> {
             target,
             screen,
             preloaded_screen,
+            cancel_screen,
             seeded,
             is_current,
             identity: None,
@@ -461,6 +466,38 @@ impl<'a> LiveProviders<'a> {
     pub(crate) fn has_screen(&self) -> bool {
         self.identity.is_some()
     }
+
+    fn take_screen(&mut self, wait: Duration, cancel_on_timeout: bool) -> Option<ScreenContext> {
+        let captured = take_screen_from_channel(
+            &mut self.preloaded_screen,
+            &mut self.screen,
+            wait,
+            cancel_on_timeout.then_some(&self.cancel_screen),
+        )?;
+        self.identity = Some(captured.identity);
+        Some(captured.context)
+    }
+}
+
+fn take_screen_from_channel(
+    preloaded: &mut Option<Option<CapturedScreen>>,
+    receiver: &mut Option<Receiver<Option<CapturedScreen>>>,
+    wait: Duration,
+    cancel_on_timeout: Option<&AtomicBool>,
+) -> Option<CapturedScreen> {
+    match preloaded.take() {
+        Some(captured) => captured,
+        None => match receiver.take()?.recv_timeout(wait) {
+            Ok(captured) => captured,
+            Err(RecvTimeoutError::Timeout) => {
+                if let Some(cancel) = cancel_on_timeout {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                None
+            }
+            Err(RecvTimeoutError::Disconnected) => None,
+        },
+    }
 }
 
 impl ComposeProviders for LiveProviders<'_> {
@@ -477,13 +514,11 @@ impl ComposeProviders for LiveProviders<'_> {
     }
 
     fn screen(&mut self) -> Option<ScreenContext> {
-        let captured = match self.preloaded_screen.take() {
-            Some(preloaded) => preloaded,
-            None => self.screen.take()?.recv_timeout(SCREEN_WAIT).ok().flatten(),
-        };
-        let captured = captured?;
-        self.identity = Some(captured.identity);
-        Some(captured.context)
+        self.take_screen(SCREEN_WAIT, false)
+    }
+
+    fn optional_screen(&mut self) -> Option<ScreenContext> {
+        self.take_screen(OPTIONAL_SCREEN_WAIT, true)
     }
 
     fn visible(&mut self) -> Option<String> {
@@ -709,5 +744,23 @@ mod tests {
             stable_field_rect(Some(outside), Some(outside), capture_rect),
             None
         );
+    }
+
+    #[test]
+    fn optional_screen_timeout_cancels_slow_capture_without_blocking() {
+        let (_tx, rx) = crossbeam_channel::bounded::<Option<CapturedScreen>>(1);
+        let cancel = AtomicBool::new(false);
+        let mut preloaded = None;
+        let mut receiver = Some(rx);
+        let started = std::time::Instant::now();
+        let captured = take_screen_from_channel(
+            &mut preloaded,
+            &mut receiver,
+            Duration::from_millis(30),
+            Some(&cancel),
+        );
+        assert!(captured.is_none());
+        assert!(started.elapsed() < Duration::from_millis(250));
+        assert!(cancel.load(Ordering::Relaxed));
     }
 }

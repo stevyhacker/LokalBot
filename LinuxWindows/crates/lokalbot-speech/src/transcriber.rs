@@ -180,6 +180,12 @@ pub struct Transcriber {
     decoding: Mutex<()>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DictationTranscription {
+    pub text: String,
+    pub used_prompt: bool,
+}
+
 impl Transcriber {
     pub fn load(paths: &LibraryPaths, model_id: &str, threads: usize) -> Result<Transcriber> {
         let model = models::find(model_id)
@@ -1049,6 +1055,17 @@ impl Transcriber {
         language: Option<&str>,
         prompt: Option<&str>,
     ) -> Result<String> {
+        Ok(self
+            .transcribe_dictation_with_prompt_outcome(samples_16k, language, prompt)?
+            .text)
+    }
+
+    pub fn transcribe_dictation_with_prompt_outcome(
+        &self,
+        samples_16k: &[f32],
+        language: Option<&str>,
+        prompt: Option<&str>,
+    ) -> Result<DictationTranscription> {
         self.cancelled.store(false, Ordering::Relaxed);
         self.check_language(language)?;
         if (samples_16k.len() as f64) < MIN_AUDIO_SECONDS * SAMPLE_RATE as f64 {
@@ -1078,14 +1095,16 @@ impl Transcriber {
         };
         let vocabulary = self.vocabulary(prompt);
         let echo = self.prompt_echo(prompt);
+        let mut used_prompt = !vocabulary.is_empty();
         let mut text = decode(&vocabulary, echo.as_ref())?;
         if text.is_empty() && speech >= 1.0 && !vocabulary.is_empty() {
+            used_prompt = false;
             text = decode(&Vocabulary::default(), None)?;
         }
         if text.is_empty() {
             return Err(SpeechError::NoSpeech.into());
         }
-        Ok(text)
+        Ok(DictationTranscription { text, used_prompt })
     }
 }
 
@@ -1735,18 +1754,31 @@ mod server_tests {
     fn dictation_retries_without_the_vocabulary() {
         let dir = tempfile::tempdir().unwrap();
         let server = FakeServer::new("Kubernetes, Ana.", false);
-        let text = transcriber(&dir, server.clone())
-            .transcribe_dictation_with_prompt(
+        let retried = transcriber(&dir, server.clone())
+            .transcribe_dictation_with_prompt_outcome(
                 &speech_with_pauses(1),
                 Some("en"),
                 Some("Kubernetes, Ana."),
             )
             .unwrap();
-        assert_eq!(text, "Kubernetes, Ana.");
+        assert_eq!(retried.text, "Kubernetes, Ana.");
+        assert!(!retried.used_prompt);
         let seen = server.seen.lock();
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[0].2.as_deref(), Some("Kubernetes, Ana."));
         assert_eq!(seen[1].2, None);
+        drop(seen);
+
+        let prompted_server = FakeServer::new("Send it to Nadja.", false);
+        let prompted = transcriber(&dir, prompted_server)
+            .transcribe_dictation_with_prompt_outcome(
+                &speech_with_pauses(1),
+                Some("en"),
+                Some("Nadja"),
+            )
+            .unwrap();
+        assert_eq!(prompted.text, "Send it to Nadja.");
+        assert!(prompted.used_prompt);
     }
 
     #[test]

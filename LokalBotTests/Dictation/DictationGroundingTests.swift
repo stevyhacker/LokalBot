@@ -142,14 +142,46 @@ final class DictationGroundingTests: XCTestCase {
         XCTAssertFalse(termsEngine.system.contains("24"))
         XCTAssertEqual(termsEngine.prompt, #"{"transcript":"check co typing window text for Bogosavlevic"}"#)
 
+        var requiredReads = 0
+        var optionalReads = 0
+        let staleBeforeEngine = GroundingTestEngine()
+        let staleBeforeResult = try await DictationTextPreparation.prepare(
+            speech: "check co typing window text for Bogosavlevic", settings: settings,
+            screenContext: { requiredReads += 1; return withTerms },
+            optionalScreenContext: { optionalReads += 1; return withTerms },
+            validateScreenContext: { _ in false },
+            makeEngine: { _ in staleBeforeEngine })
+        XCTAssertEqual(requiredReads, 0)
+        XCTAssertEqual(optionalReads, 1)
+        XCTAssertEqual(staleBeforeEngine.calls, 1)
+        XCTAssertEqual(staleBeforeResult.contextUse?.screenTerms, false)
+        XCTAssertNil(staleBeforeResult.screenSource)
+        XCTAssertFalse(staleBeforeEngine.system.contains("CotypingWindowText"))
+        XCTAssertFalse(staleBeforeEngine.system.contains("Bogosavljević"))
+
+        let staleOnMakeEngine = GroundingTestEngine()
+        var sourceValidBeforeGenerate = true
+        let staleOnMakeResult = try await DictationTextPreparation.prepare(
+            speech: "check co typing window text for Bogosavlevic", settings: settings,
+            screenContext: { withTerms },
+            validateScreenContext: { _ in sourceValidBeforeGenerate },
+            makeEngine: { _ in sourceValidBeforeGenerate = false; return staleOnMakeEngine })
+        XCTAssertEqual(staleOnMakeEngine.calls, 1)
+        XCTAssertEqual(staleOnMakeResult.contextUse?.screenTerms, false)
+        XCTAssertNil(staleOnMakeResult.screenSource)
+        XCTAssertFalse(staleOnMakeEngine.system.contains("CotypingWindowText"))
+
+        let staleDuringEngine = GroundingTestEngine()
         do {
             _ = try await DictationTextPreparation.prepare(
                 speech: "check co typing window text for Bogosavlevic", settings: settings,
                 screenContext: { withTerms },
-                validateScreenContext: { _ in false },
-                makeEngine: { _ in GroundingTestEngine() })
-            XCTFail("Stale screen terms must be rejected")
+                validateScreenContext: { _ in staleDuringEngine.calls == 0 },
+                makeEngine: { _ in staleDuringEngine })
+            XCTFail("Screen terms invalidated during generation must be rejected")
         } catch DictationComposeError.contextChanged { }
+        XCTAssertEqual(staleDuringEngine.calls, 1)
+        XCTAssertTrue(staleDuringEngine.system.contains("CotypingWindowText"))
     }
 
     func testOnlyExplicitWritingRequestsCanUseContext() {

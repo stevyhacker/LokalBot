@@ -999,14 +999,19 @@ fn process(
             Err(RecvTimeoutError::Disconnected) => preloaded_screen = Some(None),
         }
     }
-    let seeded = prompt != base_prompt;
     let mut asr_name = String::new();
-    let spoken = shared
+    let transcription = shared
         .speech
         .with(shared, &settings.transcription_model, |t| {
             asr_name = t.display_name().to_string();
-            t.transcribe_dictation_with_prompt(&job.samples, language.as_deref(), Some(&prompt))
+            t.transcribe_dictation_with_prompt_outcome(
+                &job.samples,
+                language.as_deref(),
+                Some(&prompt),
+            )
         })?;
+    let seeded = prompt != base_prompt && transcription.used_prompt;
+    let spoken = transcription.text;
     if !is_current() {
         return Err(DictationError::Cancelled.into());
     }
@@ -1065,6 +1070,7 @@ fn process(
         target,
         job.screen.clone(),
         preloaded_screen,
+        job.cancel_screen.clone(),
         seeded,
         is_current,
     );

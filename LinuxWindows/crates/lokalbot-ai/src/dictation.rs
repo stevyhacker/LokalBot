@@ -214,6 +214,9 @@ pub trait ComposeProviders {
         false
     }
     fn screen(&mut self) -> Option<ScreenContext>;
+    fn optional_screen(&mut self) -> Option<ScreenContext> {
+        self.screen()
+    }
     fn visible(&mut self) -> Option<String>;
     fn memory(
         &mut self,
@@ -274,12 +277,17 @@ pub fn prepare_checked_with_lock(
     };
     checkpoint(providers)?;
     let writing = requests_context(&speech);
-    let screen = settings
-        .dictation_use_screen_context
-        .then(|| providers.screen())
-        .flatten();
-    let current = checkpoint(providers)?;
     let seeded = providers.screen_seeded_asr();
+    let mut screen = if settings.dictation_use_screen_context {
+        if writing || seeded {
+            providers.screen()
+        } else {
+            providers.optional_screen()
+        }
+    } else {
+        None
+    };
+    let current = checkpoint(providers)?;
     if seeded {
         let Some(source) = screen.as_ref().filter(|s| s.draft_excluded) else {
             return Err(DictationError::ContextChanged.into());
@@ -289,18 +297,13 @@ pub fn prepare_checked_with_lock(
         }
         checkpoint(providers)?;
     }
-    let screen_terms = if writing {
+    let mut screen_terms = if writing {
         Vec::new()
     } else {
         screen
             .as_ref()
             .map(|s| dictation_screen_vocabulary::cleanup_terms(s, &speech))
             .unwrap_or_default()
-    };
-    let uses_screen_for_generation = if writing || seeded {
-        screen.is_some()
-    } else {
-        !screen_terms.is_empty()
     };
     let visible = (writing && settings.dictation_use_visible_context)
         .then(|| providers.visible())
@@ -311,7 +314,11 @@ pub fn prepare_checked_with_lock(
     } else {
         SavedFacts::default()
     };
-    let validate = |providers: &mut dyn ComposeProviders| -> Result<()> {
+    let validate = |providers: &mut dyn ComposeProviders,
+                    screen: &mut Option<ScreenContext>,
+                    screen_terms: &mut Vec<String>,
+                    can_drop_optional_screen: bool|
+     -> Result<()> {
         let current = checkpoint(providers)?;
         if !providers.memory_is_current(&facts, &current) {
             return Err(DictationError::ContextChanged.into());
@@ -321,11 +328,21 @@ pub fn prepare_checked_with_lock(
         {
             return Err(DictationError::ContextChanged.into());
         }
-        if uses_screen_for_generation
-            && let Some(screen) = &screen
-            && !providers.screen_is_current(screen, &current)
+        let uses_screen = if writing || seeded {
+            screen.is_some()
+        } else {
+            !screen_terms.is_empty()
+        };
+        if uses_screen
+            && let Some(source) = screen.as_ref()
+            && !providers.screen_is_current(source, &current)
         {
-            return Err(DictationError::ContextChanged.into());
+            if can_drop_optional_screen && !writing && !seeded {
+                *screen = None;
+                screen_terms.clear();
+            } else {
+                return Err(DictationError::ContextChanged.into());
+            }
         }
         let current = checkpoint(providers)?;
         if !providers.memory_is_current(&facts, &current) {
@@ -333,9 +350,9 @@ pub fn prepare_checked_with_lock(
         }
         Ok(())
     };
-    validate(providers)?;
+    validate(providers, &mut screen, &mut screen_terms, true)?;
     let think = providers.make_think(&composition_settings(settings))?;
-    validate(providers)?;
+    validate(providers, &mut screen, &mut screen_terms, true)?;
     let mut prepared = prepare_with(
         &think,
         &speech,
@@ -347,7 +364,7 @@ pub fn prepare_checked_with_lock(
             word_lock,
         },
     )?;
-    validate(providers)?;
+    validate(providers, &mut screen, &mut screen_terms, false)?;
     prepared.used_screen_context |= seeded;
     prepared.context_use = Some(ContextUse {
         was_writing_request: writing,
@@ -1120,6 +1137,160 @@ mod tests {
             dictation_use_meeting_memory: true,
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn unseeded_direct_cleanup_drops_stale_optional_screen_hints_before_generation() {
+        struct OptionalFake {
+            think: ThinkClient,
+            current: Settings,
+            screen_context: ScreenContext,
+            screen_valid: bool,
+            invalidate_on_think: bool,
+            invalidate_after_generation: Option<Arc<std::sync::atomic::AtomicBool>>,
+            calls: Vec<&'static str>,
+        }
+
+        impl ComposeProviders for OptionalFake {
+            fn cancelled(&self) -> bool {
+                false
+            }
+            fn current_settings(&self) -> Settings {
+                self.current.clone()
+            }
+            fn screen(&mut self) -> Option<ScreenContext> {
+                self.calls.push("screen");
+                Some(self.screen_context.clone())
+            }
+            fn optional_screen(&mut self) -> Option<ScreenContext> {
+                self.calls.push("optional_screen");
+                Some(self.screen_context.clone())
+            }
+            fn visible(&mut self) -> Option<String> {
+                None
+            }
+            fn memory(
+                &mut self,
+                _: &str,
+                _: Option<&ScreenContext>,
+                _: Option<&str>,
+                _: &Settings,
+            ) -> SavedFacts {
+                SavedFacts::default()
+            }
+            fn memory_is_current(&mut self, _: &SavedFacts, _: &Settings) -> bool {
+                true
+            }
+            fn visible_is_current(&mut self, _: &str, _: &Settings) -> bool {
+                true
+            }
+            fn screen_is_current(&mut self, _: &ScreenContext, _: &Settings) -> bool {
+                if let Some(flag) = &self.invalidate_after_generation {
+                    return flag.load(std::sync::atomic::Ordering::SeqCst);
+                }
+                self.screen_valid
+            }
+            fn make_think(&mut self, _: &Settings) -> Result<ThinkClient> {
+                self.calls.push("think");
+                if self.invalidate_on_think {
+                    self.screen_valid = false;
+                }
+                Ok(self.think.clone())
+            }
+        }
+
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::<Value>::new()));
+        let sent = seen.clone();
+        let valid_during = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let flip = valid_during.clone();
+        let server = StubServer::start(move |request| {
+            sent.lock().push(request.json());
+            if sent.lock().len() == 3 {
+                flip.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            chat("Check co typing window text for Bogosavlevic.")
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+        let settings = compose_settings();
+        let screen_context = ScreenContext {
+            app_name: "Code".into(),
+            bundle_id: None,
+            window_title: "LokalBot".into(),
+            visible_text: "CotypingWindowText reviewed by Bogosavljević.".into(),
+            draft_excluded: true,
+        };
+
+        let mut stale_before = OptionalFake {
+            think: think.clone(),
+            current: settings.clone(),
+            screen_context: screen_context.clone(),
+            screen_valid: false,
+            invalidate_on_think: false,
+            invalidate_after_generation: None,
+            calls: Vec::new(),
+        };
+        let prepared = prepare_checked(
+            "check co typing window text for Bogosavlevic",
+            &settings,
+            &mut stale_before,
+        )
+        .unwrap();
+        assert_eq!(stale_before.calls, ["optional_screen", "think"]);
+        assert!(!prepared.prepared.used_screen_context);
+        assert!(!prepared.prepared.context_use.unwrap().screen_terms);
+        assert_eq!(
+            seen.lock()[0]["messages"][0]["content"],
+            DICTATION_CLEANUP_SYSTEM
+        );
+
+        let mut stale_on_think = OptionalFake {
+            think: think.clone(),
+            current: settings.clone(),
+            screen_context: screen_context.clone(),
+            screen_valid: true,
+            invalidate_on_think: true,
+            invalidate_after_generation: None,
+            calls: Vec::new(),
+        };
+        let prepared = prepare_checked(
+            "check co typing window text for Bogosavlevic",
+            &settings,
+            &mut stale_on_think,
+        )
+        .unwrap();
+        assert_eq!(stale_on_think.calls, ["optional_screen", "think"]);
+        assert!(!prepared.prepared.used_screen_context);
+        assert!(!prepared.prepared.context_use.unwrap().screen_terms);
+        assert_eq!(
+            seen.lock()[1]["messages"][0]["content"],
+            DICTATION_CLEANUP_SYSTEM
+        );
+
+        let mut stale_during = OptionalFake {
+            think,
+            current: settings.clone(),
+            screen_context,
+            screen_valid: true,
+            invalidate_on_think: false,
+            invalidate_after_generation: Some(valid_during),
+            calls: Vec::new(),
+        };
+        let err = prepare_checked(
+            "check co typing window text for Bogosavlevic",
+            &settings,
+            &mut stale_during,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<DictationError>(),
+            Some(DictationError::ContextChanged)
+        ));
+        assert!(
+            seen.lock()[2]["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("CotypingWindowText")
+        );
     }
 
     #[test]

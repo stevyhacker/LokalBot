@@ -25,12 +25,17 @@ final class DictationContextBoundaryTests: XCTestCase {
             in: sameFrameSibling, processID: 42, focusedWindowTitle: "Reply", focusedWindowFrame: small))
         let overlayAndNormal = [
             DictationWindowCandidate(processID: 42, title: "Reply", frame: small, layer: 25),
+            DictationWindowCandidate(processID: 42, title: "Reply", frame: small, layer: 0),
+        ]
+        XCTAssertEqual(DictationWindowSelector.preferredIndex(
+            in: overlayAndNormal, processID: 42, focusedWindowTitle: "Reply", focusedWindowFrame: small), 1)
+        let slightlyShifted = [
             DictationWindowCandidate(
                 processID: 42, title: "Reply",
                 frame: CGRect(x: 1, y: 1, width: 601, height: 399), layer: 0),
         ]
-        XCTAssertEqual(DictationWindowSelector.preferredIndex(
-            in: overlayAndNormal, processID: 42, focusedWindowTitle: "Reply", focusedWindowFrame: small), 1)
+        XCTAssertNil(DictationWindowSelector.preferredIndex(
+            in: slightlyShifted, processID: 42, focusedWindowTitle: "Reply", focusedWindowFrame: small))
     }
 
     func testComposeUsesDomainAndSecureFieldExclusions() {

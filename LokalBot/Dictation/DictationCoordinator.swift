@@ -701,20 +701,27 @@ final class DictationCoordinator: ObservableObject {
                 asrConfig.transcriptionPrompt = DictationScreenVocabulary.mergingIntoASRPrompt(
                     config.transcriptionPrompt, screenTerms: terms)
             }
+            var usedVocabularyPrompt = false
             let spoken = try await DictationTranscriptionFallback.transcribe(
                 settings: asrConfig,
                 selected: {
-                    try await transcribeSerialized(audioURL, config: asrConfig, retriesWithoutVocabulary: true)
+                    let outcome = try await transcribeSerialized(
+                        audioURL, config: asrConfig, retriesWithoutVocabulary: true)
+                    usedVocabularyPrompt = outcome.usedVocabularyPrompt
+                    return outcome.transcript
                 },
                 onThisMac: { local in
                     try await prepareStandInModel(local, generation: session)
-                    return try await transcribeSerialized(audioURL, config: local, retriesWithoutVocabulary: true)
+                    let outcome = try await transcribeSerialized(
+                        audioURL, config: local, retriesWithoutVocabulary: true)
+                    usedVocabularyPrompt = outcome.usedVocabularyPrompt
+                    return outcome.transcript
                 })
             let transcript = spoken.transcript
             try Task.checkCancellation()
             guard generation == session else { return }
 
-            usedScreenPrompt = asrConfig.transcriptionPrompt != config.transcriptionPrompt
+            usedScreenPrompt = usedVocabularyPrompt && asrConfig.transcriptionPrompt != config.transcriptionPrompt
             guard !usedScreenPrompt || screenGrantIsCurrent() else { throw DictationComposeError.contextChanged }
             let spokenText = Self.spokenText(transcript)
             guard !spokenText.isEmpty else {
@@ -740,6 +747,11 @@ final class DictationCoordinator: ObservableObject {
             let prepared = try await DictationTextPreparation.prepare(
                 speech: spokenText, settings: config,
                 screenContext: { await contextTask?.value },
+                optionalScreenContext: {
+                    let context = await Self.screenContextForASR(contextTask)
+                    if context == nil { contextTask?.cancel() }
+                    return context
+                },
                 screenSeededASR: usedScreenPrompt,
                 visibleContext: { [self] in
                     guard let contextTarget else { return nil }
@@ -853,9 +865,9 @@ final class DictationCoordinator: ObservableObject {
                 let recovered = await Self.recoverWithoutScreenTerms(
                     settings: config, targetIssue: deliveryTargetIssue
                 ) { settings in
-                    let transcript = try await self.transcribeSerialized(
+                    let outcome = try await self.transcribeSerialized(
                         audioURL, config: settings, retriesWithoutVocabulary: true)
-                    return Self.spokenText(transcript)
+                    return Self.spokenText(outcome.transcript)
                 }
                 guard generation == session, !Task.isCancelled else { return }
                 guard let recovered else {
@@ -1379,30 +1391,57 @@ final class DictationCoordinator: ObservableObject {
         refreshOverlay()
     }
 
+    struct TranscriptionOutcome {
+        let transcript: Transcript
+        let usedVocabularyPrompt: Bool
+    }
+
     static func transcribe(
         _ audioURL: URL,
         config: AppSettings,
         retriesWithoutVocabulary: Bool
     ) async throws -> Transcript {
-        guard let duration = AudioFileInspector.duration(at: audioURL),
+        try await transcribeOutcome(
+            audioURL,
+            config: config,
+            retriesWithoutVocabulary: retriesWithoutVocabulary
+        ).transcript
+    }
+
+    static func transcribeOutcome(
+        _ audioURL: URL,
+        config: AppSettings,
+        retriesWithoutVocabulary: Bool,
+        audioDuration: (URL) -> TimeInterval? = { AudioFileInspector.duration(at: $0) },
+        speechSeconds: (URL) async -> TimeInterval? = { await SpeechActivity.shared.speechSeconds(in: $0) },
+        decode: ((URL, String?, String?) async throws -> Transcript)? = nil
+    ) async throws -> TranscriptionOutcome {
+        guard let duration = audioDuration(audioURL),
               duration >= AudioFileInspector.minimumTranscribableDuration else {
             throw DictationError.noAudio
         }
-        let speech = await SpeechActivity.shared.speechSeconds(in: audioURL)
+        let speech = await speechSeconds(audioURL)
         if let speech, speech < 0.5 {
             throw DictationError.noSpeech
         }
-        let engine = config.transcriptionEngine()
+        let runDecode: (URL, String?, String?) async throws -> Transcript = decode ?? { url, language, prompt in
+            try await config.transcriptionEngine().transcribe(audio: url, language: language, prompt: prompt)
+        }
         let language = config.transcriptionLanguage.code
-        let transcript = try await engine.transcribe(
-            audio: audioURL, language: language, prompt: config.transcriptionPrompt)
+        let prompt = config.transcriptionPrompt
+        let transcript = try await runDecode(audioURL, language, prompt)
         guard retriesWithoutVocabulary,
               shouldRetryWithoutVocabulary(
-                transcript: transcript, prompt: config.transcriptionPrompt, speechSeconds: speech)
-        else { return transcript }
+                transcript: transcript, prompt: prompt, speechSeconds: speech)
+        else {
+            return TranscriptionOutcome(
+                transcript: transcript,
+                usedVocabularyPrompt: TranscriptionPrompt.normalized(prompt) != nil)
+        }
         try Task.checkCancellation()
         lokalbotLog("dictation transcript was empty with a vocabulary hint; retrying without it")
-        return try await engine.transcribe(audio: audioURL, language: language, prompt: nil)
+        let retried = try await runDecode(audioURL, language, nil)
+        return TranscriptionOutcome(transcript: retried, usedVocabularyPrompt: false)
     }
 
     static func shouldRetryWithoutVocabulary(
@@ -1465,14 +1504,14 @@ final class DictationCoordinator: ObservableObject {
         _ audioURL: URL,
         config: AppSettings,
         retriesWithoutVocabulary: Bool = false
-    ) async throws -> Transcript {
+    ) async throws -> TranscriptionOutcome {
         let precedingTask = asrHandoffTask
         let result = DictationASRResultBox()
         let task = Task {
             if let precedingTask { await precedingTask.value }
             do {
                 try Task.checkCancellation()
-                result.store(.success(try await Self.transcribe(
+                result.store(.success(try await Self.transcribeOutcome(
                     audioURL, config: config, retriesWithoutVocabulary: retriesWithoutVocabulary)))
             } catch {
                 result.store(.failure(error))
@@ -1553,7 +1592,7 @@ final class DictationCoordinator: ObservableObject {
                     refreshOverlay()
 
                     do {
-                        let transcript = try await transcribeSerialized(window.url, config: config)
+                        let transcript = try await transcribeSerialized(window.url, config: config).transcript
                         try Task.checkCancellation()
                         guard generation == session, livePreviewTaskID == taskID else { return }
                         let text = Transcript.normalizedText(
@@ -1983,15 +2022,15 @@ private final class BoundedContextWaitBox: @unchecked Sendable {
 
 private final class DictationASRResultBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var result: Result<Transcript, Error>?
+    private var result: Result<DictationCoordinator.TranscriptionOutcome, Error>?
 
-    func store(_ result: Result<Transcript, Error>) {
+    func store(_ result: Result<DictationCoordinator.TranscriptionOutcome, Error>) {
         lock.lock()
         self.result = result
         lock.unlock()
     }
 
-    func resolve() throws -> Transcript {
+    func resolve() throws -> DictationCoordinator.TranscriptionOutcome {
         lock.lock()
         let result = self.result
         lock.unlock()
