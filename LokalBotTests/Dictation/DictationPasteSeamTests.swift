@@ -220,7 +220,7 @@ final class DictationPasteSeamTests: XCTestCase {
         XCTAssertNil(secure)
         let failed = await DictationCoordinator.recoverWithoutScreenTerms(
             settings: settings, targetIssue: nil
-        ) { _ in throw DictationError.noSpeech }
+        ) { _ in throw CocoaError(.fileReadUnknown) }
         XCTAssertNil(failed)
         settings.transcriptionModel = .remoteServer
         let remote = await DictationCoordinator.recoverWithoutScreenTerms(
