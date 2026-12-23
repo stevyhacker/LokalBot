@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>LokalBot: Local AI Meeting Notes for Mac, Windows and Linux</title>
-  <meta name="description" content="Free, open-source app for Mac, Windows and Linux: bot-free meeting notes, on-device transcription, screen memory, and dictation your AI agents can search too." />
+  <meta name="description" content="Record calls without a meeting bot. LokalBot transcribes and summarizes on your computer, with timestamps you can replay. Free and open source." />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#f4f7f7" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#0b1119" media="(prefers-color-scheme: dark)" />
@@ -24,20 +24,20 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="LokalBot" />
   <meta property="og:url" content="https://www.lokalbot.com/" />
-  <meta property="og:title" content="LokalBot: Local AI meeting notes, recall &amp; dictation (Mac, Win, Linux)" />
-  <meta property="og:description" content="Search your meetings and, if you turn it on, what you saw on screen. Free and open source. Runs locally by default." />
+  <meta property="og:title" content="LokalBot | Local meeting notes for Mac, Windows and Linux" />
+  <meta property="og:description" content="Record calls without a meeting bot. Search the transcript and follow a decision back to the recording. Free and open source." />
   <meta property="og:image" content="https://www.lokalbot.com/assets/og-home.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="The local models behind LokalBot, from speaker separation to screen text, arranged around a meeting summary. Every model runs on your computer." />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="LokalBot: Local AI meeting notes, recall &amp; dictation (Mac, Win, Linux)" />
-  <meta name="twitter:description" content="Search your meetings and, if you turn it on, what you saw on screen. A free, open-source app for Mac, with Windows and Linux in alpha, that runs locally by default." />
+  <meta name="twitter:title" content="LokalBot | Local meeting notes for Mac, Windows and Linux" />
+  <meta name="twitter:description" content="Record calls without a meeting bot. Search the transcript and follow a decision back to the recording. Free and open source." />
   <meta name="twitter:image" content="https://www.lokalbot.com/assets/og-home.png" />
   <meta name="twitter:image:alt" content="The local models behind LokalBot, from speaker separation to screen text, arranged around a meeting summary. Every model runs on your computer." />
   <link rel="icon" href="assets/lokalbot-icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="assets/lokalbot-icon-512.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261223" />
   <link rel="stylesheet" href="icons.css" />
   <script type="application/ld+json">
   {
@@ -48,7 +48,7 @@
         "@id": "https://www.lokalbot.com/#website",
         "url": "https://www.lokalbot.com/",
         "name": "LokalBot",
-        "description": "Your personal context engine.",
+        "description": "Local meeting notes, search and dictation for Mac, Windows and Linux.",
         "inLanguage": "en",
         "publisher": {
           "@id": "https://www.lokalbot.com/#organization"
@@ -60,7 +60,6 @@
         "name": "LokalBot project",
         "url": "https://www.lokalbot.com/",
         "logo": "https://www.lokalbot.com/assets/lokalbot-icon-512.png",
-        "slogan": "Your personal context engine.",
         "sameAs": [
           "https://github.com/stevyhacker/lokalbot"
         ]
@@ -70,24 +69,23 @@
         "@id": "https://www.lokalbot.com/#software",
         "name": "LokalBot",
         "url": "https://www.lokalbot.com/",
-        "description": "Your personal context engine. LokalBot is a free, open-source app for Mac, with Windows and Linux in alpha, that records meetings without a bot, transcribes and summarizes them on-device, and searches your meetings and, if you turn it on, what you saw on screen. Processing runs locally by default.",
+        "description": "LokalBot records meetings without a bot, transcribes and summarizes them locally by default, and links decisions and tasks to the recording. Free and open source for Mac, with Windows and Linux in alpha.",
         "applicationCategory": "BusinessApplication",
         "applicationSubCategory": "Meeting notes and work memory",
         "operatingSystem": ["macOS 15.0 or later on Apple Silicon", "Windows 10 or 11, x64 (alpha)", "Linux x86_64 (alpha)"],
         "featureList": [
           "Bot-free meeting recording of your microphone and the meeting app's audio on separate tracks",
-          "On-device transcription with Qwen3-ASR, Parakeet, Whisper, or, on Mac, Granite Speech",
+          "On-device transcription with Qwen3-ASR",
           "Local meeting summaries, decisions, and action items",
           "Import audio and video files as meetings",
           "One search across meetings, saved moments, and optional screen text",
-          "Day tracking that starts with app and window activity only; screen text and encrypted screenshots are opt-in",
+          "Day tracking with optional screen text and encrypted screenshots",
           "System-wide dictation with a hold-to-talk shortcut",
-          "Optional local autocomplete that can draw on the message you are answering and on your meetings",
-          "Selection actions: rewrite, translate, or draft a reply from what your meetings say",
-          "Personal Context: facts, preferences, goals, and principles that Ask uses and agents read only when you share them",
-          "A morning look back at yesterday from the overnight review",
+          "Optional local autocomplete with meeting context",
+          "Shorten, translate or rewrite selected text",
+          "Encrypted Personal Context for facts, goals and preferences",
           "Read-only CLI and MCP access for approved local agents",
-          "Open a meeting's action item in Claude Code or Codex, and optional Agent Mode with your approval",
+          "Open a meeting's action item in Claude Code or Codex",
           "iPhone, iPad, and Android companion apps that keep an end-to-end encrypted copy of what you share, paired directly with no LokalBot server"
         ],
         "downloadUrl": "https://github.com/stevyhacker/lokalbot/releases/latest",
@@ -107,7 +105,7 @@
         "publisher": {
           "@id": "https://www.lokalbot.com/#organization"
         },
-        "dateModified": "2026-12-14",
+        "dateModified": "2026-12-23",
         "image": "https://www.lokalbot.com/assets/demos/meetings-wide-light.webp",
         "screenshot": [
           "https://www.lokalbot.com/assets/demos/meetings-wide-light.webp",
@@ -188,7 +186,7 @@
         "@type": "VideoObject",
         "@id": "https://www.lokalbot.com/#demo",
         "name": "LokalBot in 43 seconds",
-        "description": "The real app on fictional data: a call recorded with no bot and its notes, a search across meetings and screen, autocomplete, dictation, an Ask answer with a citation, and Claude Code searching meetings through LokalBot's read-only MCP server.",
+        "description": "A tour of LokalBot with fictional meetings. See how to record a call, search, autocomplete a sentence, dictate, check a citation and give Claude Code read access.",
         "thumbnailUrl": "https://www.lokalbot.com/assets/demos/meetings-wide-light.webp",
         "contentUrl": "https://www.lokalbot.com/assets/demos/full-wide-light.mp4",
         "uploadDate": "2026-11-05",
@@ -207,26 +205,26 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "Does anything leave my computer, or does a bot join my calls?",
+            "name": "Does a bot join my call?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No bot joins. LokalBot records your microphone and the meeting's audio on separate tracks on your computer; on Windows and Linux the second track is the meeting app where it can be separated, and otherwise everything your computer plays. Recordings and built-in processing stay local by default. The network is used for model downloads, update checks, and optional agent setup. A remote model gets context only after you approve its server, approved agent commands can use the network, and connected CLI or MCP tools have their own data handling. Tell participants you're recording and get their consent. See the privacy policy and how recording works."
+              "text": "No. LokalBot records your microphone and the meeting audio on separate tracks. On Windows and Linux, it records system audio when it can’t isolate the meeting app. Tell everyone and get their consent before recording. How recording works"
             }
           },
           {
             "@type": "Question",
-            "name": "What does it capture from my screen?",
+            "name": "What does LokalBot capture from my screen?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Screen text and screenshots are off until you turn them on. New installs track only which app and window you're using, and you can turn that off too. If you opt in, visible text and encrypted screenshots are deleted after 14 days by default unless you save the moment. Excluded apps and sites, password managers, and focused password fields are skipped. Private browser windows are treated like any other window, so exclude the browser or site if you want them left out."
+              "text": "By default, day tracking saves app names and window titles. You can turn it off. Screen text and encrypted screenshots require a separate opt-in and expire after 14 days by default, unless you save a moment. LokalBot skips excluded apps and sites, password fields and windows it recognizes as private from their titles. Privacy policy"
             }
           },
           {
             "@type": "Question",
-            "name": "Can I choose my own models?",
+            "name": "Can I use my own models?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Use the built-in local models, another downloaded model, Ollama, an OpenAI-compatible server, or, on Mac, Apple Intelligence. Summaries and chat can also run on your own ChatGPT or Claude plan. A remote server or plan gets context only after you approve it. See the transcription model guide and offline setup guide."
+              "text": "Yes. Choose a local model, Ollama or an OpenAI-compatible server. On supported Macs you can also use Apple Intelligence. Remote servers and subscription plans such as ChatGPT or Claude need your approval before receiving context. See the transcription models and offline setup guide."
             }
           },
           {
@@ -234,7 +232,7 @@
             "name": "Which languages does it support?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Transcription covers 52 languages and dialects with the default Qwen3-ASR model. Notes follow the meeting's language unless you choose another, and the app is translated into 24 languages. On Mac, autocomplete also writes in German, French, Italian, Spanish, and more."
+              "text": "Qwen3-ASR transcribes 52 languages and dialects. Notes follow the language of the meeting unless you choose another. The app interface is available in 24 languages."
             }
           },
           {
@@ -242,7 +240,7 @@
             "name": "Does it work in mainland China?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. It records calls in Tencent Meeting, VooV Meeting, Feishu, Lark, DingTalk, and WeCom, search finds Chinese, Japanese, and Korean words, and models can download from HF-Mirror or ModelScope."
+              "text": "Yes. You can record Tencent Meeting, VooV Meeting, Feishu, Lark, DingTalk and WeCom calls. Search supports Chinese, Japanese and Korean. You can download models from HF-Mirror or ModelScope."
             }
           }
         ]
@@ -250,10 +248,10 @@
     ]
   }
   </script>
-  <script src="app.js" defer></script>
+  <script src="app.js?v=20261223" defer></script>
 </head>
 <body class="home">
-  <a class="skip-link" href="#features">Skip to product examples</a>
+  <a class="skip-link" href="#main">Skip to content</a>
   <div class="bg-field" aria-hidden="true"></div>
 
   <header class="nav" id="top">
@@ -266,55 +264,31 @@
       <a class="icon-link" href="https://github.com/stevyhacker/lokalbot" aria-label="LokalBot on GitHub" target="_blank" rel="noopener">
         <i class="ph ph-github-logo" aria-hidden="true"></i>
       </a>
-      <a class="btn btn--primary btn--sm" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac">Download for Mac</a>
+      <a class="btn btn--sm" href="#download">Downloads</a>
     </div>
   </header>
 
-  <main>
+  <main id="main">
     <section class="hero home-hero" aria-labelledby="hero-title">
       <div class="hero__copy">
-        <a class="home-badge" href="#download">
-          <span class="home-badge__tag">Free</span>
-          <span class="home-badge__text">For Mac, with Windows and Linux in alpha</span>
-          <i class="ph ph-arrow-right" aria-hidden="true"></i>
-        </a>
-        <p class="eyebrow hero__kicker">Your personal context engine</p>
-        <h1 class="hero__title" id="hero-title">AI meeting notes that stay on your computer.</h1>
-        <p class="hero__sub">Record any call with no bot joining. Transcripts, notes, and action items are made on your computer by default, with no account or subscription. Add dictation, search, and opt-in screen recall when you want them.</p>
+        <h1 class="hero__title" id="hero-title">Meeting notes that stay on your computer.</h1>
+        <p class="hero__sub">LokalBot records and transcribes calls without a bot joining. Follow a decision in the summary back to the exact words in the recording.</p>
         <div class="hero__cta">
           <a class="btn btn--primary" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac">
             <i class="ph ph-apple-logo" aria-hidden="true"></i>
             Download for Mac
           </a>
-          <a class="btn btn--ghost" href="#demo" data-play-demo>
-            <i class="ph ph-play" aria-hidden="true"></i>
-            Watch the demo
-          </a>
+          <a class="sample-link" href="#demo" data-demo-mode="sandbox">Try a sample<span> meeting</span> <i class="ph ph-arrow-right" aria-hidden="true"></i></a>
         </div>
-        <p class="home-install" data-desktop-only data-download-req data-linux-packages data-windows-copy="winget install LokalBot" data-req-windows="Or with winget: winget install LokalBot" data-req-linux="Extract the archive and run ./install.sh, or use the .deb, .rpm, or Arch package from the same release.">Or with Homebrew: <span class="home-install__cmd"><code>brew install --cask stevyhacker/tap/lokalbot</code><button type="button" class="home-install__copy" data-copy-text="brew install --cask stevyhacker/tap/lokalbot" aria-label="Copy the Homebrew command"><i class="ph ph-copy" aria-hidden="true"></i></button></span></p>
-        <p class="home-platform-links" data-desktop-only>Other downloads: <a href="/dl/mac" data-download-alt data-asset="mac">macOS</a> &middot; <a href="/dl/windows" data-download-alt data-asset="windows">Windows</a> (alpha) &middot; Linux (alpha): <a href="/dl/linux-deb" data-download-alt data-asset="linux-deb">.deb</a>, <a href="/dl/linux-rpm" data-download-alt data-asset="linux-rpm">.rpm</a>, <a href="/dl/linux" data-download-alt data-asset="linux">.tar.gz</a> &middot; <a href="#download">All options</a></p>
+        <p class="hero__meta">Free and <a href="https://github.com/stevyhacker/lokalbot">open source</a>. No account needed.</p>
+        <p class="home-requirements" data-desktop-only><span data-download-req data-req-windows="Windows 10/11 x64, unsigned alpha" data-req-linux="Linux x86_64, glibc 2.39+ (alpha)">Apple silicon, macOS 15+</span> &middot; <a href="#download">All platforms</a></p>
         <p class="home-handoff" data-handoff hidden>
-          <i class="ph ph-monitor" aria-hidden="true"></i>
-          <span>LokalBot is a desktop app for Mac, with Windows and Linux in alpha. <span data-handoff-share>Send this page to your computer with <span data-handoff-methods>AirDrop, Messages, or Notes</span>, or <button type="button" class="text-button" data-copy-link>copy the link</button>.</span><span data-handoff-copy hidden>Copy the link and open it on your computer.</span><span data-handoff-ios hidden> The iPhone and iPad companion app is on the <a href="https://apps.apple.com/app/id6836773709" target="_blank" rel="noopener">App Store</a>.</span><span data-handoff-android hidden> The Android companion app is on <a href="https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion" target="_blank" rel="noopener">Google Play</a>.</span></span>
+          <span data-handoff-ios hidden><a href="https://apps.apple.com/app/id6836773709">iPhone and iPad companion</a></span><span data-handoff-android hidden><a href="https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion">Android companion</a></span> <button type="button" class="text-button" data-copy-link>Copy desktop link</button>
         </p>
         <p class="visually-hidden" role="status" aria-live="polite" data-copy-status></p>
-        <p class="hero__meta">Free and open source. No account. Works offline once the models are downloaded, and the Mac app is notarized by Apple.</p>
-        <p class="home-requirements" data-download-req data-req-windows="Windows 10 or 11, x64 &middot; Alpha, not code-signed yet" data-req-linux="x86_64 with glibc 2.39+ &middot; Alpha">Apple Silicon, macOS 15+.</p>
       </div>
-      <figure class="demo-stage" id="demo" data-demo-stage>
-        <div class="demo-mode-switch" role="tablist" aria-label="Demo mode">
-          <button type="button" class="demo-mode-btn is-active" role="tab" aria-selected="true" data-demo-mode="video"><i class="ph ph-play" aria-hidden="true"></i><span>Watch 43s tour</span></button>
-          <button type="button" class="demo-mode-btn" role="tab" aria-selected="false" data-demo-mode="sandbox"><i class="ph ph-waveform" aria-hidden="true"></i><span>Try interactive demo</span></button>
-        </div>
-        <div class="demo-panel" data-demo-panel="video">
-          <div class="demo-tabs" role="group" aria-label="Choose a demo">
-            <button type="button" class="demo-tab is-active" aria-current="true" data-demo="meetings" data-start="0" data-label="A call is recorded with no bot in it. The live transcript fills in, notes appear with a recap and action items, and clicking an action's timestamp opens the transcript at that line."><i class="ph ph-waveform" aria-hidden="true"></i><span>Meetings</span><span class="demo-tab__bar"></span></button>
-            <button type="button" class="demo-tab" data-demo="search" data-start="11.4" data-label="Typing a few letters of a half-remembered phrase into search finds the pages seen on screen and the meetings where it came up."><i class="ph ph-magnifying-glass" aria-hidden="true"></i><span>Search</span><span class="demo-tab__bar"></span></button>
-            <button type="button" class="demo-tab" data-demo="autocomplete" data-start="16.7" data-label="Typing an email in TextEdit. Gray text suggests the rest of the sentence using a price decided in a meeting, and Tab accepts it a word at a time."><i class="ph ph-keyboard" aria-hidden="true"></i><span>Autocomplete</span><span class="demo-tab__bar"></span></button>
-            <button type="button" class="demo-tab" data-demo="dictation" data-start="24.6" data-label="Holding Option and Space, someone asks for a short team update with the launch pricing. On release, LokalBot transcribes the request and writes the update at the cursor, with the price from a meeting."><i class="ph ph-microphone" aria-hidden="true"></i><span>Dictation</span><span class="demo-tab__bar"></span></button>
-            <button type="button" class="demo-tab" data-demo="ask" data-start="29.3" data-label="A question typed into Ask gets an answer with a numbered citation and its source meeting."><i class="ph ph-chat" aria-hidden="true"></i><span>Ask</span><span class="demo-tab__bar"></span></button>
-            <button type="button" class="demo-tab" data-demo="agents" data-start="37.3" data-label="In a terminal, Claude Code asks LokalBot what a meeting decided through its read-only MCP server and answers from the transcript."><i class="ph ph-terminal-window" aria-hidden="true"></i><span>Agents</span><span class="demo-tab__bar"></span></button>
-          </div>
+      <div class="demo-stage" id="demo" data-demo-stage>
+        <figure class="demo-panel" data-demo-panel="video" aria-label="43-second tour of LokalBot">
           <div class="demo-frame">
             <picture class="demo-poster">
               <source srcset="assets/demos/meetings-tall-dark.webp" media="(max-width: 640px) and (prefers-color-scheme: dark)" />
@@ -325,30 +299,38 @@
             <video class="demo-video is-front" controls muted playsinline preload="none" poster="assets/demos/meetings-wide-light.webp" src="assets/demos/full-wide-light.mp4" aria-label="A call is recorded with no bot in it. The live transcript fills in, notes appear with a recap and action items, and clicking an action's timestamp opens the transcript at that line."></video>
             <button type="button" class="demo-toggle" aria-label="Pause the demo" hidden><i class="ph ph-pause" aria-hidden="true"></i></button>
           </div>
+          <div class="demo-tabs" role="group" aria-label="Video chapters">
+            <button type="button" class="demo-tab is-active" aria-current="true" data-demo="meetings" data-start="0" data-label="A call is recorded with no bot in it. The live transcript fills in, notes appear with a recap and action items, and clicking an action's timestamp opens the transcript at that line."><span>Meetings</span><span class="demo-tab__bar"></span></button>
+            <button type="button" class="demo-tab" data-demo="search" data-start="11.4" data-label="Typing a few letters of a half-remembered phrase into search finds the pages seen on screen and the meetings where it came up."><span>Search</span><span class="demo-tab__bar"></span></button>
+            <button type="button" class="demo-tab" data-demo="autocomplete" data-start="16.7" data-label="Typing an email in TextEdit. Gray text suggests the rest of the sentence using a price decided in a meeting, and Tab accepts it a word at a time."><span>Autocomplete</span><span class="demo-tab__bar"></span></button>
+            <button type="button" class="demo-tab" data-demo="dictation" data-start="24.6" data-label="Holding Option and Space, someone asks for a short team update with the launch pricing. On release, LokalBot transcribes the request and writes the update at the cursor, with the price from a meeting."><span>Dictation</span><span class="demo-tab__bar"></span></button>
+            <button type="button" class="demo-tab" data-demo="ask" data-start="29.3" data-label="A question typed into Ask gets an answer with a numbered citation and its source meeting."><span>Ask</span><span class="demo-tab__bar"></span></button>
+            <button type="button" class="demo-tab" data-demo="agents" data-start="37.3" data-label="In a terminal, Claude Code asks LokalBot what a meeting decided through its read-only MCP server and answers from the transcript."><span>Agents</span><span class="demo-tab__bar"></span></button>
+          </div>
           <figcaption class="demo-notes">
-            <p class="demo-note is-active" data-demo-note="meetings">Nothing joins the call, and every action links back to the moment it was said. <a href="record-both-sides-mac-meeting-without-bot">How recording works</a></p>
-            <p class="demo-note" data-demo-note="search">One search across your meetings and, if you turn it on, what you saw on screen.</p>
-            <p class="demo-note" data-demo-note="autocomplete">Gray text finishes your sentence in any app, using what your meetings decided. <kbd>Tab</kbd> takes a word.</p>
-            <p class="demo-note" data-demo-note="dictation">Hold <kbd>⌥ Space</kbd> and say what you need. Compose mode writes it at your cursor.</p>
-            <p class="demo-note" data-demo-note="ask">Ask your own work a question. Answers cite their sources.</p>
-            <p class="demo-note" data-demo-note="agents">Claude Code, Codex, or any MCP client can search your meetings. Read-only, and off until you turn it on.</p>
+            <p class="demo-note is-active" data-demo-note="meetings">Click a timestamp to check who said what. <a href="/record-both-sides-mac-meeting-without-bot">How recording works</a></p>
+            <p class="demo-note" data-demo-note="search">Search meeting transcripts and, if you enable screen memory, text you saw on screen.</p>
+            <p class="demo-note" data-demo-note="autocomplete">Press <kbd>Tab</kbd> to accept the next word of a suggestion.</p>
+            <p class="demo-note" data-demo-note="dictation">Hold <kbd>⌥ Space</kbd> to dictate. Compose turns spoken instructions into a draft.</p>
+            <p class="demo-note" data-demo-note="ask">Follow the citation to check the answer against the original conversation.</p>
+            <p class="demo-note" data-demo-note="agents">With read access enabled, Claude Code can look up a decision in a meeting.</p>
           </figcaption>
-        </div>
+        </figure>
         <div class="demo-panel demo-sandbox" data-demo-panel="sandbox" hidden>
           <div class="sandbox-bar">
-            <div class="sandbox-tabs" role="tablist" aria-label="Interactive demo views">
-              <button type="button" class="sandbox-tab is-active" role="tab" aria-selected="true" data-sandbox-tab="meeting"><i class="ph ph-waveform" aria-hidden="true"></i>Meeting &amp; audio</button>
-              <button type="button" class="sandbox-tab" role="tab" aria-selected="false" data-sandbox-tab="search"><i class="ph ph-magnifying-glass" aria-hidden="true"></i>Search</button>
-              <button type="button" class="sandbox-tab" role="tab" aria-selected="false" data-sandbox-tab="ask"><i class="ph ph-chat" aria-hidden="true"></i>Cited Ask</button>
+            <div class="sandbox-tabs" role="group" aria-label="Sample meeting views">
+              <button type="button" class="sandbox-tab is-active" aria-pressed="true" data-sandbox-tab="ask">Ask</button>
+              <button type="button" class="sandbox-tab" aria-pressed="false" data-sandbox-tab="meeting">Meeting</button>
+              <button type="button" class="sandbox-tab" aria-pressed="false" data-sandbox-tab="search">Search</button>
             </div>
-            <span class="sandbox-badge">Zero install &middot; Sample library</span>
+            <a class="sample-link" href="#demo" data-demo-mode="video"><i class="ph ph-play" aria-hidden="true"></i> Tour (43s)</a>
           </div>
-          <p class="sandbox-status" data-sandbox-status>Loading sample library...</p>
-          <div class="sandbox-view" data-sandbox-view="meeting">
+          <p class="sandbox-status" role="status" data-sandbox-status>Loading sample meeting…</p>
+          <div class="sandbox-view" data-sandbox-view="meeting" hidden>
             <div class="sandbox-audio-bar">
               <div class="sandbox-audio-head">
-                <span class="sandbox-audio-title" data-sandbox-title>Sample: Orders API delivery window</span>
-                <span class="sandbox-audio-meta" data-sandbox-meta>3m 30s &middot; 2 speakers &middot; Click any timestamp to jump audio</span>
+                <span class="sandbox-audio-title" data-sandbox-title>Sample meeting</span>
+                <span class="sandbox-audio-meta" data-sandbox-meta>3m 30s &middot; 2 speakers &middot; Synthetic audio</span>
               </div>
               <audio class="sandbox-audio" controls preload="none" data-sandbox-audio></audio>
               <p class="visually-hidden" role="status" aria-live="polite" data-sandbox-audio-status></p>
@@ -365,18 +347,18 @@
                 <ul class="sandbox-note-list" data-sandbox-open></ul>
               </div>
               <div class="sandbox-card">
-                <h3>Timestamped transcript</h3>
+                <h3>Transcript</h3>
                 <div class="sandbox-transcript" data-sandbox-turns></div>
               </div>
             </div>
           </div>
           <div class="sandbox-view" data-sandbox-view="search" hidden>
             <div class="sandbox-search-controls">
-              <input type="search" class="sandbox-input" data-sandbox-search placeholder="Search sample meetings and screen moments (try ETA, Northwind, Figma, backfill)" aria-label="Search sample library" />
+              <input type="search" class="sandbox-input" data-sandbox-search placeholder="Search sample meetings and screen text" aria-label="Search sample library" />
               <div class="sandbox-chips">
-                <button type="button" class="sandbox-chip is-active" data-sandbox-filter="all">All</button>
-                <button type="button" class="sandbox-chip" data-sandbox-filter="meeting">Meetings</button>
-                <button type="button" class="sandbox-chip" data-sandbox-filter="screen">Screen moments</button>
+                <button type="button" class="sandbox-chip is-active" aria-pressed="true" data-sandbox-filter="all">All</button>
+                <button type="button" class="sandbox-chip" aria-pressed="false" data-sandbox-filter="meeting">Meetings</button>
+                <button type="button" class="sandbox-chip" aria-pressed="false" data-sandbox-filter="screen">Screen moments</button>
                 <button type="button" class="sandbox-chip" data-sandbox-query="ETA">ETA</button>
                 <button type="button" class="sandbox-chip" data-sandbox-query="Northwind">Northwind</button>
                 <button type="button" class="sandbox-chip" data-sandbox-query="Figma">Figma</button>
@@ -385,214 +367,138 @@
             </div>
             <div class="sandbox-results" data-sandbox-results></div>
           </div>
-          <div class="sandbox-view" data-sandbox-view="ask" hidden>
-            <div class="sandbox-chips" data-sandbox-ask-presets></div>
+          <div class="sandbox-view" data-sandbox-view="ask">
+            <div class="sandbox-chips" data-sandbox-ask-presets role="group" aria-label="Example questions"></div>
+            <div class="sandbox-answer" aria-live="polite" data-sandbox-answer></div>
             <form class="sandbox-ask-form" data-sandbox-ask-form>
-              <input type="text" class="sandbox-input" data-sandbox-ask-input placeholder="Ask about the sample meetings (e.g. latency, 15% discount, backfill)" aria-label="Ask the sample library" />
+              <input type="text" class="sandbox-input" data-sandbox-ask-input placeholder="Ask about the sample" aria-label="Ask the sample library" />
               <button type="submit" class="btn btn--primary btn--sm">Ask</button>
             </form>
-            <div class="sandbox-answer" data-sandbox-answer></div>
           </div>
         </div>
-      </figure>
-    </section>
-
-    <section class="section home-setup" id="setup" aria-labelledby="setup-title">
-      <header class="section__head">
-        <p class="eyebrow">Getting started</p>
-        <h2 class="section__title" id="setup-title">From download to your first notes.</h2>
-        <p class="section__lead">No account to create and no API key to bring.</p>
-      </header>
-      <ol class="home-writing__grid home-setup__steps">
-        <li class="tile">
-          <i class="ph ph-download-simple tile__icon" aria-hidden="true"></i>
-          <h3>1. Install it</h3>
-          <p>On a Mac, drag LokalBot to Applications, or use Homebrew. On Windows, the installer needs no administrator rights; it isn't code-signed yet, so if SmartScreen stops it, choose <strong>More info</strong>, then <strong>Run anyway</strong>. On Linux, run <code>./install.sh</code> or use the .deb, .rpm, or Arch package.</p>
-        </li>
-        <li class="tile">
-          <i class="ph ph-shield-check tile__icon" aria-hidden="true"></i>
-          <h3>2. Allow only what you use</h3>
-          <p>Meeting notes need your microphone and, on a Mac, System Audio Recording for the other side of the call. Accessibility lets it notice calls in a browser. Screen text, screenshots, and autocomplete ask for their own permissions only when you turn them on.</p>
-        </li>
-        <li class="tile">
-          <i class="ph ph-play tile__icon" aria-hidden="true"></i>
-          <h3>3. Try the sample meeting</h3>
-          <p>Setup downloads the speech and notes models, about 5.3 GB on a Mac, then opens a sample meeting: a made-up three-and-a-half-minute call. Read its notes and ask it a question before your first real meeting.</p>
-        </li>
-      </ol>
+      </div>
     </section>
 
     <section class="section home-examples" id="features" aria-labelledby="features-title">
       <header class="section__head">
-        <h2 class="section__title" id="features-title">Pick up where you left off.</h2>
+        <h2 class="section__title" id="features-title">After the call</h2>
       </header>
       <div class="home-cards">
         <article class="home-card">
           <video class="home-loop" data-clip="today" role="img" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" poster="assets/demos/today-wide-light.webp" src="assets/demos/today-wide-light.mp4" width="1920" height="1200" aria-label="Today lists open actions, each linked to the meeting it came from. One is checked off, then the day's digest comes into view."></video>
-          <h3>What do I still need to do?</h3>
-          <p>Every open action, linked to the meeting it came from, and a morning look back at yesterday.</p>
+          <h3>Follow up on a task</h3>
+          <p>Today lists your open tasks. Click one to go back to the meeting where you agreed to do it.</p>
         </article>
         <article class="home-card">
           <video class="home-loop" data-clip="files" role="img" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" poster="assets/demos/files-wide-light.webp" src="assets/demos/files-wide-light.mp4" width="1920" height="1200" aria-label="Searching chosen folders by what is in them finds a page in a lease PDF and a moment in a podcast episode."></video>
-          <h3>Where did I save that?</h3>
-          <p>Search the folders you choose by what's inside: documents, PDFs, pictures, and moments in video.</p>
+          <h3>Find a file by what’s in it</h3>
+          <p>Choose the folders LokalBot can search. A phrase can take you to a page in a PDF or a moment in a recording.</p>
         </article>
         <article class="home-card">
           <video class="home-loop" data-clip="timeline" role="img" muted loop playsinline disablepictureinpicture disableremoteplayback preload="none" poster="assets/demos/timeline-wide-light.webp" src="assets/demos/timeline-wide-light.mp4" width="1920" height="1200" aria-label="Timeline retraces the day session by session, and opening one shows the evidence behind it."></video>
-          <h3>Where did the day go?</h3>
-          <p>Retrace your day session by session. Screen text and screenshots are opt-in.</p>
+          <h3>Retrace your day</h3>
+          <p>Timeline groups the apps and windows you used into work sessions. Screen text and screenshots are off by default.</p>
         </article>
       </div>
     </section>
 
-    <section class="section home-compare" id="compare" aria-labelledby="compare-title">
-      <header class="section__head">
-        <p class="eyebrow">Switching</p>
-        <h2 class="section__title" id="compare-title">Coming from another app?</h2>
-        <p class="section__lead">Drop old audio or video files onto Meetings to get transcripts, speakers, and notes.</p>
-      </header>
-      <div class="home-writing__grid">
-        <article class="tile">
-          <h3><a href="lokalbot-vs-granola">Granola</a></h3>
-          <p>The same bot-free capture, processed on your computer. No account or subscription.</p>
-        </article>
-        <article class="tile">
-          <h3><a href="lokalbot-vs-otter">Otter</a> or <a href="lokalbot-vs-fireflies">Fireflies</a></h3>
-          <p>Nothing joins your call, audio stays local, and there are no minute caps.</p>
-        </article>
-        <article class="tile">
-          <h3><a href="lokalbot-vs-apple-notes">Apple Notes</a></h3>
-          <p>With headphones on, Notes misses the other side of the call. LokalBot records both.</p>
-        </article>
-        <article class="tile">
-          <h3><a href="lokalbot-vs-rewind">Rewind</a> or <a href="lokalbot-vs-screenpipe">Screenpipe</a></h3>
-          <p>Rewind's Mac app is discontinued. Here screen capture is opt-in and deleted after 14 days by default.</p>
-        </article>
-        <article class="tile">
-          <h3><a href="lokalbot-vs-hyprnote">Hyprnote</a>, <a href="lokalbot-vs-meetily">Meetily</a>, or <a href="lokalbot-vs-openwhispr">OpenWhispr</a></h3>
-          <p>Also open source. Here everything is local by default, and speaker separation, meeting detection, and MCP are free.</p>
-        </article>
-        <article class="tile">
-          <h3><a href="lokalbot-vs-wispr-flow">Wispr Flow</a>, <a href="lokalbot-vs-superwhisper">Superwhisper</a>, or <a href="lokalbot-vs-macwhisper">MacWhisper</a></h3>
-          <p>Free local dictation, plus meeting notes and recall. For transcribing existing files, MacWhisper is better.</p>
-        </article>
+    <section class="section home-split" id="write" aria-labelledby="writing-title">
+      <div>
+        <h2 class="section__title" id="writing-title">Write the follow-up</h2>
+        <p>Start typing an email. With autocomplete and meeting access enabled, LokalBot can suggest the price you agreed on. Press <kbd>Tab</kbd> to accept one word at a time.</p>
+        <p>To dictate, hold <kbd>⌥ Space</kbd> on Mac or <kbd>Alt+Space</kbd> on Windows and Linux. Release to insert the text at your cursor.</p>
+        <p>Select a paragraph to shorten, translate or rewrite it. Press <kbd>⌃⇧ W</kbd> on Mac or <kbd>Ctrl+Alt+Space</kbd> on Windows and Linux.</p>
+        <a class="home-text-link" href="/blog/autocomplete-that-knows-your-meetings">How autocomplete works</a>
       </div>
-      <p class="home-compare__note">Competitor details were last verified on October 26, 2026. <a href="migrate">Migrate exports offline</a> &middot; <a href="calculator">Calculate SaaS savings</a> &middot; <a href="guides#compare">All comparisons</a> &middot; <a href="granola-otter-alternatives-linux-windows">Alternatives for Linux and Windows</a></p>
+      <figure class="home-writing__still">
+        <a class="home-image-link" href="assets/demos/autocomplete-ghost-light.webp" target="_blank" rel="noopener" aria-label="Open the full-size autocomplete screenshot">
+          <picture>
+            <source srcset="assets/demos/autocomplete-ghost-dark.webp" media="(prefers-color-scheme: dark)" width="1920" height="1200" />
+            <img src="assets/demos/autocomplete-ghost-light.webp" width="1920" height="1200" alt="LokalBot suggests the price from a meeting as the writer types an email in TextEdit." loading="lazy" decoding="async" />
+          </picture>
+        </a>
+      </figure>
     </section>
 
-    <section class="section home-privacy" id="proof" aria-labelledby="privacy-title">
-      <div class="home-privacy__heading">
-        <p class="eyebrow">Privacy</p>
-        <h2 class="section__title" id="privacy-title">Your recordings stay on your computer.</h2>
+    <section class="section home-split" id="agents" aria-labelledby="agents-title">
+      <div>
+        <h2 class="section__title" id="agents-title">Look up a decision from your terminal</h2>
+        <p>Give Claude Code, Codex or another MCP client read access to your meetings in Settings. You can also open an action item in Claude Code or Codex and review the prompt before sending it.</p>
+        <p>Access is off by default. Screen memory, files and Personal Context each need separate permission. Your agent may send results to its model provider.</p>
       </div>
-      <div class="home-privacy__copy">
-        <p>Recording, transcription, and the built-in models run on your computer. Screen text and screenshots are optional, and you choose what to capture and how long to keep it.</p>
-        <p>Models and updates need a download. A remote model gets context only after the app asks. Agents and external tools have their own permissions and data handling.</p>
-        <div class="home-privacy__links">
-          <a href="privacy">Read the privacy policy</a>
-          <a href="https://github.com/stevyhacker/lokalbot" target="_blank" rel="noopener">Read the source</a>
-          <a href="enshittification-proof">How local storage works</a>
-        </div>
-      </div>
-    </section>
-
-    <section class="section home-agents" id="personal-context" aria-labelledby="context-title">
-      <div class="home-agents__copy">
-        <p class="eyebrow">Personal Context</p>
-        <h2 class="section__title" id="context-title">It remembers how you work.</h2>
-        <p>An encrypted list of your facts, preferences, goals, and principles, so Ask fits your work. Add to it yourself, or let the overnight review learn from your own words.</p>
-      </div>
-      <ul class="home-agents__facts">
-        <li><i class="ph ph-microphone" aria-hidden="true"></i><span><strong>Only your own words.</strong> Never other speakers', and read by a local model unless you approve a server.</span></li>
-        <li><i class="ph ph-seal-check" aria-hidden="true"></i><span><strong>You see the source.</strong> Every learned item shows its line. Facts and goals from meetings save directly; the rest waits for your OK.</span></li>
-        <li><i class="ph ph-shield-check" aria-hidden="true"></i><span><strong>Yours to turn off.</strong> Learning is on by default, up to three items a night. One switch stops it.</span></li>
-      </ul>
-    </section>
-
-    <section class="section home-writing" id="write" aria-labelledby="writing-title">
-      <header class="section__head">
-        <h2 class="section__title" id="writing-title">A hand with the writing, too.</h2>
-      </header>
-      <div class="home-writing__lead">
-        <article class="tile">
-          <i class="ph ph-keyboard tile__icon" aria-hidden="true"></i>
-          <h3>Finish the sentence</h3>
-          <p>Optional autocomplete that draws on the message you're answering and, if you let it, your meetings. <kbd>Tab</kbd> takes the next word.</p>
-          <a class="home-text-link" href="blog/autocomplete-that-knows-your-meetings">How autocomplete works</a>
-        </article>
-        <figure class="home-writing__still">
-          <a class="home-image-link" href="assets/demos/autocomplete-ghost-light.webp" target="_blank" rel="noopener" aria-label="Open the full-size autocomplete screenshot">
-            <picture>
-              <source srcset="assets/demos/autocomplete-ghost-dark.webp" media="(prefers-color-scheme: dark)" width="1920" height="1200" />
-              <img src="assets/demos/autocomplete-ghost-light.webp" width="1920" height="1200" alt="An email in TextEdit. Gray text suggests the rest of the sentence, the price a meeting decided, ready to take with Tab." loading="lazy" decoding="async" />
-            </picture>
-          </a>
-        </figure>
-      </div>
-      <div class="home-writing__grid">
-        <article class="tile">
-          <i class="ph ph-waveform tile__icon" aria-hidden="true"></i>
-          <h3>Talk instead of typing</h3>
-          <p>Hold <kbd>⌥ Space</kbd> (<kbd>Alt+Space</kbd> on Windows and Linux), talk, and release. Your words appear at the cursor, transcribed locally.</p>
-        </article>
-        <article class="tile">
-          <i class="ph ph-translate tile__icon" aria-hidden="true"></i>
-          <h3>Rewrite what you selected</h3>
-          <p>Select text in any app and press <kbd>⌃⇧ W</kbd> (<kbd>Ctrl+Alt+Space</kbd> on Windows and Linux) to fix, shorten, or translate it, or draft a reply from what your meetings say.</p>
-        </article>
-        <article class="tile">
-          <i class="ph ph-file-text tile__icon" aria-hidden="true"></i>
-          <h3>Draft the follow-up</h3>
-          <p>Turn a meeting into a draft you review and send, or keep notes in Obsidian or Logseq.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="section home-agents" id="agents" aria-labelledby="agents-title">
-      <div class="home-agents__copy">
-        <p class="eyebrow">Agent access</p>
-        <h2 class="section__title" id="agents-title">Works with your agents.</h2>
-        <p>Claude Code, Codex, or any MCP client can search your meetings through the bundled <code>lokalbot-cli</code> or its MCP server.</p>
-        <ul class="home-agents__facts">
-          <li><i class="ph ph-lock-key" aria-hidden="true"></i><span><strong>Read-only.</strong> Agents can search and read your library, not change it.</span></li>
-          <li><i class="ph ph-shield-check" aria-hidden="true"></i><span><strong>Off until you turn it on</strong> in Settings. Screen memory and the Personal Context you share each need their own permission.</span></li>
-          <li><i class="ph ph-terminal-window" aria-hidden="true"></i><span><strong>Your agent, your provider.</strong> Results go to its model provider, so connect only clients you trust.</span></li>
-        </ul>
-        <p>Open any action item in Claude Code or Codex, prompt ready to review. Optional Agent Mode works on your files with your approval.</p>
-      </div>
-      <div class="home-agents__demo">
-        <pre class="code" aria-label="Connect Claude Code to LokalBot and search from the terminal"><span class="c-op"># Connect Claude Code over MCP</span>
-<span class="c-prompt">$</span> claude mcp add lokalbot <span class="c-op">--</span> lokalbot-cli mcp
-
-<span class="c-op"># Or search from any shell or agent</span>
+      <div>
+        <pre class="code" aria-label="Connect Claude Code and search meetings from the terminal"><span class="c-prompt">$</span> claude mcp add lokalbot <span class="c-op">--</span> lokalbot-cli mcp
 <span class="c-prompt">$</span> lokalbot-cli search <span class="c-str">"database decision"</span>
 <span class="c-prompt">$</span> lokalbot-cli actions <span class="c-flag">--owner</span> me</pre>
-        <p class="home-agents__links"><a href="claude-code-codex-meeting-notes">Set up agent access</a> <a href="claude-code-codex-plugins">Claude Code and Codex plugins</a> <a href="wrapped">Agent Wrapped 2026</a> <a href="https://www.raycast.com/stevan_bogosavljevic/lokalbot" target="_blank" rel="noopener">Raycast extension</a></p>
+        <p class="home-links"><a href="/claude-code-codex-meeting-notes">Set up access</a> <a href="/claude-code-codex-plugins">Claude Code and Codex plugins</a> <a href="https://www.raycast.com/stevan_bogosavljevic/lokalbot" target="_blank" rel="noopener">Raycast</a></p>
       </div>
     </section>
 
-    <section class="section home-how" id="how" aria-labelledby="how-title">
-      <header class="section__head">
-        <p class="eyebrow">Local models</p>
-        <h2 class="section__title" id="how-title">A small AI team on your computer.</h2>
-        <p class="section__lead">Each job has its own local model, downloaded when its job needs it. Setup fetches our Apache-2.0 fine-tuned speech and notes models, about 5.3 GB on a Mac. Autocomplete is optional, search by meaning downloads on first use, and screen text uses Apple Vision, built into macOS. With every role on, the Mac defaults come to about 9.6 GB. Windows and Linux use about 4 GB by default.</p>
-      </header>
-      <ul class="home-models">
-        <li><span class="home-models__job">Knows who's talking</span><strong>Nemotron 3</strong><span class="home-models__size">0.2 GB</span></li>
-        <li><span class="home-models__job">Turns speech into text</span><strong>Qwen3-ASR 1.7B LokalBot v3</strong><span class="home-models__size">2.52 GB &middot; at setup</span></li>
-        <li><span class="home-models__job">Writes the recap and answers</span><strong>Qwen3.5 4B LokalBot v4</strong><span class="home-models__size">2.74 GB &middot; at setup</span></li>
-        <li><span class="home-models__job">Finishes your sentences</span><strong>Gemma 4 E2B LokalBot v4</strong><span class="home-models__size">3.85 GB &middot; optional</span></li>
-        <li><span class="home-models__job">Searches by meaning</span><strong>EmbeddingGemma 2</strong><span class="home-models__size">0.31 GB &middot; on first use</span></li>
-        <li><span class="home-models__job">Reads screen text, if you opt in</span><strong>Apple Vision</strong><span class="home-models__size">Built into macOS</span></li>
-      </ul>
-      <p class="home-how__links"><a href="hardware">Check what fits your RAM</a> <a href="benchmarks">Model benchmarks</a> <a href="calculator">SaaS cost calculator</a> <a href="https://github.com/stevyhacker/lokalbot/blob/master/DEVELOPMENT.md" target="_blank" rel="noopener">Technical deep dive</a></p>
+    <section class="section home-split" id="proof" aria-labelledby="privacy-title">
+      <div>
+        <h2 class="section__title" id="privacy-title">What stays on your computer?</h2>
+        <p>Recordings, transcripts and notes stay local by default. After the models download, you can record, transcribe and search offline.</p>
+        <p>LokalBot checks for updates. Remote models, agent access and device sync each need your approval.</p>
+        <p class="home-links"><a href="/privacy">Privacy policy</a> <a href="/enshittification-proof">How storage works</a> <a href="https://github.com/stevyhacker/lokalbot">Source code</a></p>
+      </div>
+      <div id="personal-context">
+        <h3 id="context-title">What LokalBot learns from you</h3>
+        <p>Tell Ask “Remember I want the agenda a day in advance.” LokalBot keeps that preference in your encrypted Personal Context.</p>
+        <p>Nightly learning is on by default. It uses your own words and shows the source for each item. Meeting facts and goals save automatically. You review preferences before saving them.</p>
+        <p>In Settings, you can edit or forget an item, or turn learning off.</p>
+      </div>
+    </section>
+
+    <section class="section home-split" id="how" aria-labelledby="how-title">
+      <div>
+        <h2 class="section__title" id="how-title">Local models</h2>
+        <p>On a Mac, the speech and notes models take about 5.3 GB. Autocomplete is optional. Search downloads its model on first use. Some features download additional files.</p>
+        <p>Check <strong>Settings → Models</strong> for the downloads your computer needs.</p>
+        <p class="home-links"><a href="/hardware">Check your hardware</a> <a href="/benchmarks">Benchmarks</a> <a href="https://github.com/stevyhacker/lokalbot/blob/master/DEVELOPMENT.md">Developer guide</a></p>
+      </div>
+      <table class="home-models">
+        <caption>Mac defaults &middot; Updated <time datetime="2026-12-23">December 23, 2026</time></caption>
+        <thead>
+          <tr><th scope="col">Task</th><th scope="col">Model</th><th scope="col">Size</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Transcription</th><td>Qwen3-ASR 1.7B (LokalBot v5)</td><td>2.52 GB</td></tr>
+          <tr><th scope="row">Notes and chat</th><td>Qwen3.5 4B (LokalBot v4)</td><td>2.74 GB</td></tr>
+          <tr><th scope="row">Autocomplete</th><td>Gemma 4 E2B (LokalBot v4)</td><td>3.02 GB</td></tr>
+          <tr><th scope="row">Search</th><td>Embedding<wbr>Gemma 2</td><td>0.31 GB</td></tr>
+          <tr><th scope="row">Speaker labels</th><td>Nemotron 3 (preview)</td><td>0.20 GB</td></tr>
+          <tr><th scope="row">Screen text</th><td>Apple Vision</td><td>Built in</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section home-split" id="download" aria-labelledby="download-title">
+      <div id="setup-title">
+        <h2 class="section__title" id="download-title">Download LokalBot</h2>
+        <p id="setup">Open the app, choose when to record and let the models download. To capture both sides of a call on Mac, allow Microphone and System Audio Recording.</p>
+        <p>Choose <strong>Try a sample meeting</strong> to explore the notes before recording your first call.</p>
+        <p class="home-links"><a href="/system-requirements">System requirements</a> <a href="/support">Setup help</a> <a href="https://github.com/stevyhacker/lokalbot/releases/latest">All packages</a></p>
+      </div>
+      <dl class="home-installers">
+        <dt><a href="/dl/mac" data-download-alt data-asset="mac">macOS (.dmg)</a> <span>Apple silicon, macOS 15+</span></dt>
+        <dd>
+          <span class="home-install__cmd"><code>brew install --cask stevyhacker/tap/lokalbot</code><button type="button" class="home-install__copy" data-copy-text="brew install --cask stevyhacker/tap/lokalbot" aria-label="Copy the Homebrew command"><i class="ph ph-copy" aria-hidden="true"></i></button></span>
+        </dd>
+        <dt><a href="/dl/windows" data-download-alt data-asset="windows">Windows (.exe)</a> <span>Windows 10 or 11, x64 &middot; Unsigned alpha</span></dt>
+        <dd>
+          <span class="home-install__cmd"><code>winget install LokalBot</code><button type="button" class="home-install__copy" data-copy-text="winget install LokalBot" aria-label="Copy the winget command"><i class="ph ph-copy" aria-hidden="true"></i></button></span>
+        </dd>
+        <dt>Linux <span>x86_64, glibc 2.39+ &middot; Alpha</span></dt>
+        <dd class="home-links"><a href="/dl/linux-deb" data-download-alt data-asset="linux-deb">Ubuntu / Debian (.deb)</a> <a href="/dl/linux-rpm" data-download-alt data-asset="linux-rpm">Fedora (.rpm)</a> <a href="/dl/linux" data-download-alt data-asset="linux">Archive (.tar.gz)</a></dd>
+        <dt><a href="#mobile">iPhone, iPad and Android</a> <span>Companion apps</span></dt>
+        <dd>Pair with your desktop to sync meetings.</dd>
+      </dl>
     </section>
 
     <section class="section home-platforms" id="windows-linux" aria-labelledby="platforms-title">
       <header class="section__head">
-        <p class="eyebrow">Windows and Linux (alpha)</p>
-        <h2 class="section__title" id="platforms-title">Not only on Mac.</h2>
-        <p class="section__lead">A native app for Windows 10 and 11 and for Linux, with the same pages. It reads the same library, so yours moves between computers.</p>
+        <h2 class="section__title" id="platforms-title">Windows and Linux (alpha)</h2>
+        <p class="section__lead">Both apps can open a Mac library. Encrypted items such as screenshots and Ask history stay tied to the original computer. Wayland support is partial.</p>
       </header>
       <div class="home-platforms__shots">
         <figure class="home-shot">
@@ -614,30 +520,25 @@
           <figcaption>Today on Windows.</figcaption>
         </figure>
       </div>
-      <p class="home-platforms__note">It's an alpha: the Windows build isn't code-signed yet, Wayland support is partial, and a few Mac features haven't been ported. <a href="blog/windows-and-linux-alpha">What works and what's missing</a> &middot; <a href="local-ai-meeting-notes-linux">Linux guide</a> &middot; <a href="local-ai-meeting-notes-windows">Windows guide</a></p>
+      <p class="home-links"><a href="/blog/windows-and-linux-alpha">What works in the alpha</a> <a href="/local-ai-meeting-notes-linux">Linux guide</a> <a href="/local-ai-meeting-notes-windows">Windows guide</a></p>
     </section>
 
-    <section class="section home-agents home-phone" id="mobile" aria-labelledby="mobile-title">
-      <div class="home-agents__copy" id="android">
-        <p class="eyebrow">iPhone, iPad &amp; Android</p>
-        <h2 class="section__title" id="mobile-title">Take it with you.</h2>
-        <p>The iPhone, iPad, and Android apps keep a copy of the meetings, actions, and Day Digests your computer shares, and record meetings for it to transcribe. They pair with LokalBot on a Mac, Windows, or Linux.</p>
-        <ul class="home-agents__facts">
-          <li><i class="ph ph-magnifying-glass" aria-hidden="true"></i><span><strong>Reads offline.</strong> Search the copy on your phone or tablet, with or without a connection.</span></li>
-          <li><i class="ph ph-chat" aria-hidden="true"></i><span><strong>Ask goes to your computer.</strong> It answers with its own AI settings. Away from it, queue the question for later.</span></li>
-          <li><i class="ph ph-lock-key" aria-hidden="true"></i><span><strong>No LokalBot server.</strong> Pair with a QR code, then sync end-to-end encrypted over your Wi-Fi or Tailscale. Off until you turn it on.</span></li>
-        </ul>
+    <section class="section home-split home-phone" id="mobile" aria-labelledby="mobile-title">
+      <div id="android">
+        <h2 class="section__title" id="mobile-title">Meetings on your phone or tablet</h2>
+        <p>Record in person on iPhone, iPad or Android. Pair with your computer by QR code to send recordings for transcription and choose which meetings, tasks and Day Digests to sync.</p>
+        <p>Sync uses end-to-end encryption over Wi-Fi or Tailscale. You can search offline. Your computer answers questions when it’s reachable.</p>
         <div class="home-phone__cta">
           <a class="btn btn--primary" href="https://apps.apple.com/app/id6836773709" target="_blank" rel="noopener">
             <i class="ph ph-apple-logo" aria-hidden="true"></i>
-            Download on the App Store
+            App Store
           </a>
           <a class="btn btn--ghost" href="https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion" target="_blank" rel="noopener">
             <i class="ph ph-device-mobile" aria-hidden="true"></i>
-            Get it on Google Play
+            Google Play
           </a>
         </div>
-        <p class="home-phone__note">iOS and iPadOS 18 or later &middot; Android 10 or later. Try the sample library before you pair.</p>
+        <p class="home-phone__note">iOS and iPadOS 18+ &middot; Android 10+</p>
       </div>
       <div class="home-phone__shots">
         <figure class="home-shot home-phone__shot">
@@ -661,54 +562,53 @@
       </div>
     </section>
 
-    <section class="section faq home-faq" id="faq" aria-labelledby="faq-title">
+    <section class="section home-split" id="compare" aria-labelledby="compare-title">
+      <div>
+        <h2 class="section__title" id="compare-title">Switching to LokalBot</h2>
+        <p>Drop an audio or video file into Meetings for a transcript and notes. If you already have transcripts, <a href="/migrate">convert your exports offline</a> for Obsidian or Logseq.</p>
+        <p class="home-links"><a href="/guides#compare">All comparisons</a> <a href="/granola-otter-alternatives-linux-windows">Windows and Linux alternatives</a> <a href="/calculator">Cost calculator</a></p>
+      </div>
+      <dl class="home-compare">
+        <dt>Meeting notes</dt>
+        <dd class="home-links"><a href="/lokalbot-vs-granola">Granola</a> <a href="/lokalbot-vs-otter">Otter</a> <a href="/lokalbot-vs-fireflies">Fireflies</a> <a href="/lokalbot-vs-apple-notes">Apple Notes</a> <a href="/lokalbot-vs-fathom">Fathom</a> <a href="/lokalbot-vs-notion-ai">Notion AI</a> <a href="/lokalbot-vs-read-ai">Read.ai</a> <a href="/lokalbot-vs-hyprnote">Anarlog (Hyprnote)</a> <a href="/lokalbot-vs-meetily">Meetily</a></dd>
+        <dt>Dictation and transcription</dt>
+        <dd class="home-links"><a href="/lokalbot-vs-openwhispr">OpenWhispr</a> <a href="/lokalbot-vs-wispr-flow">Wispr Flow</a> <a href="/lokalbot-vs-superwhisper">Superwhisper</a> <a href="/lokalbot-vs-macwhisper">MacWhisper</a></dd>
+        <dt>Screen memory</dt>
+        <dd class="home-links"><a href="/lokalbot-vs-rewind">Rewind / Limitless</a> <a href="/lokalbot-vs-screenpipe">Screenpipe</a></dd>
+      </dl>
+    </section>
+
+    <section class="section home-faq" id="faq" aria-labelledby="faq-title">
       <header class="section__head">
-        <h2 class="section__title" id="faq-title">A few questions.</h2>
+        <h2 class="section__title" id="faq-title">Frequently asked questions</h2>
       </header>
       <div class="faq__list">
         <details class="qa">
-          <summary>Does anything leave my computer, or does a bot join my calls?<i class="ph ph-plus" aria-hidden="true"></i></summary>
-          <p>No bot joins. LokalBot records your microphone and the meeting's audio on separate tracks on your computer; on Windows and Linux the second track is the meeting app where it can be separated, and otherwise everything your computer plays. Recordings and built-in processing stay local by default. The network is used for model downloads, update checks, and optional agent setup. A remote model gets context only after you approve its server, approved agent commands can use the network, and connected CLI or MCP tools have their own data handling. Tell participants you're recording and get their consent. See the <a href="privacy">privacy policy</a> and <a href="record-both-sides-mac-meeting-without-bot">how recording works</a>.</p>
+          <summary>Does a bot join my call?<i class="ph ph-plus" aria-hidden="true"></i></summary>
+          <p>No. LokalBot records your microphone and the meeting audio on separate tracks. On Windows and Linux, it records system audio when it can’t isolate the meeting app. Tell everyone and get their consent before recording. <a href="/record-both-sides-mac-meeting-without-bot">How recording works</a></p>
         </details>
         <details class="qa">
-          <summary>What does it capture from my screen?<i class="ph ph-plus" aria-hidden="true"></i></summary>
-          <p>Screen text and screenshots are off until you turn them on. New installs track only which app and window you're using, and you can turn that off too. If you opt in, visible text and encrypted screenshots are deleted after 14 days by default unless you save the moment. Excluded apps and sites, password managers, and focused password fields are skipped. Private browser windows are treated like any other window, so exclude the browser or site if you want them left out.</p>
+          <summary>What does LokalBot capture from my screen?<i class="ph ph-plus" aria-hidden="true"></i></summary>
+          <p>By default, day tracking saves app names and window titles. You can turn it off. Screen text and encrypted screenshots require a separate opt-in and expire after 14 days by default, unless you save a moment. LokalBot skips excluded apps and sites, password fields and windows it recognizes as private from their titles. <a href="/privacy">Privacy policy</a></p>
         </details>
         <details class="qa">
-          <summary>Can I choose my own models?<i class="ph ph-plus" aria-hidden="true"></i></summary>
-          <p>Yes. Use the built-in local models, another downloaded model, Ollama, an OpenAI-compatible server, or, on Mac, Apple Intelligence. Summaries and chat can also run on your own ChatGPT or Claude plan. A remote server or plan gets context only after you approve it. See the <a href="local-transcription-models-mac">transcription model guide</a> and <a href="offline-meeting-transcription-mac">offline setup guide</a>.</p>
+          <summary>Can I use my own models?<i class="ph ph-plus" aria-hidden="true"></i></summary>
+          <p>Yes. Choose a local model, Ollama or an OpenAI-compatible server. On supported Macs you can also use Apple Intelligence. Remote servers and subscription plans such as ChatGPT or Claude need your approval before receiving context. See the <a href="/local-transcription-models-mac">transcription models</a> and <a href="/offline-meeting-transcription-mac">offline setup guide</a>.</p>
         </details>
         <details class="qa">
           <summary>Which languages does it support?<i class="ph ph-plus" aria-hidden="true"></i></summary>
-          <p>Transcription covers 52 languages and dialects with the default Qwen3-ASR model. Notes follow the meeting's language unless you choose another, and the app is translated into 24 languages. On Mac, autocomplete also writes in German, French, Italian, Spanish, and more.</p>
+          <p>Qwen3-ASR transcribes 52 languages and dialects. Notes follow the language of the meeting unless you choose another. The app interface is available in 24 languages.</p>
         </details>
         <details class="qa">
           <summary>Does it work in mainland China?<i class="ph ph-plus" aria-hidden="true"></i></summary>
-          <p>Yes. It records calls in Tencent Meeting, VooV Meeting, Feishu, Lark, DingTalk, and WeCom, search finds Chinese, Japanese, and Korean words, and models can download from HF-Mirror or ModelScope.</p>
+          <p>Yes. You can record Tencent Meeting, VooV Meeting, Feishu, Lark, DingTalk and WeCom calls. Search supports Chinese, Japanese and Korean. You can download models from HF-Mirror or ModelScope.</p>
         </details>
-      </div>
-    </section>
-
-    <section class="section download home-download" id="download" aria-labelledby="download-title">
-      <div class="download__panel">
-        <img class="download__icon" src="assets/lokalbot-icon.svg" alt="" width="64" height="64" />
-        <h2 class="section__title" id="download-title">Try it on your computer.</h2>
-        <p class="section__lead">Free and open source. No account or subscription.</p>
-        <a class="btn btn--primary btn--lg" href="https://github.com/stevyhacker/lokalbot/releases/latest" data-download data-asset="mac">
-          <i class="ph ph-apple-logo" aria-hidden="true"></i>
-          Download for Mac
-        </a>
-        <p class="download__sub" data-download-req data-linux-packages data-windows-cmd="winget install LokalBot" data-req-windows="setup.exe installer &middot; or with winget: winget install LokalBot" data-req-linux="Extract the archive and run ./install.sh; updates then come through the app. The release page also has a .deb, an .rpm for Fedora, which apt or dnf keep updated, and an Arch package.">.dmg installer &middot; or with Homebrew: <code>brew install --cask stevyhacker/tap/lokalbot</code></p>
-        <p class="download__sub"><a href="/dl/mac" data-download-alt data-asset="mac">macOS</a> &middot; <a href="/dl/windows" data-download-alt data-asset="windows">Windows</a> &middot; Linux (alpha): <a href="/dl/linux-deb" data-download-alt data-asset="linux-deb">.deb</a>, <a href="/dl/linux-rpm" data-download-alt data-asset="linux-rpm">.rpm</a>, <a href="/dl/linux" data-download-alt data-asset="linux">.tar.gz</a> &middot; <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">Release notes</a></p>
-        <p class="home-download__setup">Apple Silicon (M1 or later) with macOS 15+ &middot; Windows 10 or 11, x64 &middot; Linux x86_64<br />Windows and Linux are in alpha. Models download during setup. <strong>Try a sample meeting</strong> before you record.</p>
-        <p class="home-download__help"><a href="system-requirements">System requirements</a> &middot; <a href="migrate">Import from Granola, Otter &amp; Fireflies</a> &middot; <a href="support">Setup help and feedback</a></p>
       </div>
     </section>
 
     <section class="section home-blog" id="latest-posts" aria-labelledby="latest-posts-title">
       <header class="section__head">
-        <p class="eyebrow">Blog</p>
-        <h2 class="section__title" id="latest-posts-title">Latest from the blog.</h2>
+        <h2 class="section__title" id="latest-posts-title">Latest from the blog</h2>
       </header>
       <div class="guide-card-grid">
         <!-- LATEST-POSTS:START (generated by Website/generator/render_web.py) -->
@@ -739,7 +639,7 @@
         <img class="brand__mark" src="/assets/lokalbot-icon.svg" alt="" width="30" height="30" />
         <span class="brand__name">LokalBot</span>
       </a>
-      <p>Your personal context engine.</p>
+      <p>Local meeting notes, search and dictation.</p>
       <p class="footer__meta">macOS &middot; Windows and Linux (alpha) &middot; iOS &amp; Android &middot; Free &amp; open source</p>
     </div>
     <nav class="footer__col" aria-label="Product">
@@ -757,21 +657,8 @@
     <nav class="footer__col" aria-label="Compare">
       <h3>Compare</h3>
       <a href="/best-open-source-ai-assistants">Best open-source AI assistants</a>
-      <a href="/lokalbot-vs-granola">vs Granola</a>
-      <a href="/lokalbot-vs-apple-notes">vs Apple Notes</a>
-      <a href="/lokalbot-vs-otter">vs Otter</a>
-      <a href="/lokalbot-vs-fireflies">vs Fireflies</a>
-      <a href="/lokalbot-vs-fathom">vs Fathom</a>
-      <a href="/lokalbot-vs-notion-ai">vs Notion AI</a>
-      <a href="/lokalbot-vs-read-ai">vs Read.ai</a>
-      <a href="/lokalbot-vs-hyprnote">vs Anarlog (Hyprnote)</a>
-      <a href="/lokalbot-vs-meetily">vs Meetily</a>
-      <a href="/lokalbot-vs-openwhispr">vs OpenWhispr</a>
-      <a href="/lokalbot-vs-macwhisper">vs MacWhisper</a>
-      <a href="/lokalbot-vs-superwhisper">vs Superwhisper</a>
-      <a href="/lokalbot-vs-wispr-flow">vs Wispr Flow</a>
-      <a href="/lokalbot-vs-screenpipe">vs Screenpipe</a>
-      <a href="/lokalbot-vs-rewind">vs Rewind / Limitless</a>
+      <a href="/#compare">Compare apps</a>
+      <a href="/guides#compare">All comparisons</a>
     </nav>
     <nav class="footer__col" aria-label="Project">
       <h3>Project</h3>
@@ -796,7 +683,7 @@
       <a href="/ko" hreflang="ko">한국어</a>
       <a href="/pt" hreflang="pt">Português</a>
     </nav>
-    <p class="footer__legal">Local by default. Record with consent. Your meetings are yours.</p>
+    <p class="footer__legal">Get everyone’s consent before recording.</p>
   </footer>
 </body>
 </html>

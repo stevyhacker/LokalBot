@@ -698,9 +698,41 @@
   ],
   "askPresets": [
     {
+      "id": "ship-date",
+      "topic": "Deadline",
+      "question": "Was the deadline November 11 or 18?",
+      "answer": "November 11. Maya and Daniel first agreed on November 18, then moved the deadline up a week when they decided to keep version 2.",
+      "keywords": [
+        "ship",
+        "shipping",
+        "deadline",
+        "date",
+        "november",
+        "11",
+        "18"
+      ],
+      "citations": [
+        {
+          "label": "00:56 Maya",
+          "quote": "Okay. Decision for now: version three, the delivery window replaces ETA, and we target November eighteenth.",
+          "turnId": "t09",
+          "start": 56.75,
+          "source": "Sample: Orders API delivery window"
+        },
+        {
+          "label": "02:27 Maya",
+          "quote": "Great. So, for the notes: this replaces what we said at the start. The response stays backward-compatible, the delivery window is optional, and we ship on November eleventh.",
+          "turnId": "t20",
+          "start": 147.65,
+          "source": "Sample: Orders API delivery window"
+        }
+      ]
+    },
+    {
       "id": "delivery-window-required",
-      "question": "Is the delivery window field required in the Orders API response?",
-      "answer": "No. The delivery window is a new optional field on version 2 of the Orders API, and it is omitted when unknown. ETA stays unchanged so the response remains backward-compatible after Daniel found 19 of 42 partner integrations use generated clients that would break if ETA were removed.",
+      "topic": "API change",
+      "question": "Is the delivery window required?",
+      "answer": "No. The API omits the field when the window is unknown. It keeps ETA because removing it would break 19 of 42 partner integrations.",
       "keywords": [
         "delivery",
         "window",
@@ -741,7 +773,8 @@
     },
     {
       "id": "northwind-pricing",
-      "question": "What was decided about Northwind pricing and tiers?",
+      "topic": "Pricing",
+      "question": "What discount did Northwind get?",
       "answer": "Northwind accepted the annual plan at a 15% discount, keeping the three pricing tiers and dropping the usage-based option. Alex Romero is sharing the tiers with legal early next week, and your action item is to send a short follow-up with the annual numbers by Wednesday.",
       "keywords": [
         "northwind",
@@ -775,8 +808,9 @@
     },
     {
       "id": "open-backfill",
-      "question": "What question is still open from the Orders API call?",
-      "answer": "Whether to backfill delivery windows for roughly 2 million existing open orders or only populate them for new orders. Maya will ask Priya if partners check older orders before deciding.",
+      "topic": "Old orders",
+      "question": "Do we need to backfill old orders?",
+      "answer": "That’s still open. Maya will ask Priya if partners need delivery windows on the two million existing orders.",
       "keywords": [
         "open",
         "backfill",
@@ -812,8 +846,9 @@
     },
     {
       "id": "mobile-and-latency",
-      "question": "When can mobile pick up delivery windows, and what is the p95 latency?",
-      "answer": "Tomás said the mobile team can pick it up in release 4.2, not earlier. Daniel measured p95 latency at about 180 ms either way, and Lena needs two days for contract tests once the schema is frozen.",
+      "topic": "Mobile",
+      "question": "Which mobile release will support the change?",
+      "answer": "Release 4.2 is the earliest. Daniel measured p95 latency at about 180 ms. Lena needs two days for contract tests once the schema is frozen.",
       "keywords": [
         "mobile",
         "4.2",
@@ -825,8 +860,7 @@
         "contract",
         "test",
         "performance",
-        "ship",
-        "november"
+        "release"
       ],
       "citations": [
         {

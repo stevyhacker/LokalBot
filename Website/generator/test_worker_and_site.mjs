@@ -298,16 +298,23 @@ test("app.js release asset regexes match shipped release artifact names and keep
   assert.ok(source.includes('document.documentElement.classList.add("js")'));
   assert.ok(source.includes("window.location.origin + window.location.pathname"));
   assert.ok(source.includes("requestIdleCallback"));
-  assert.ok(source.includes("data-windows-copy"));
-  assert.ok(source.includes("data-windows-cmd"));
-
-  const indexHtml = fs.readFileSync(path.join(repoRoot, "Website", "public", "index.html"), "utf8");
-  assert.ok(indexHtml.includes('data-windows-copy="winget install LokalBot"'));
-  assert.ok(indexHtml.includes('data-windows-cmd="winget install LokalBot"'));
 
   const css = fs.readFileSync(path.join(repoRoot, "Website", "public", "styles.css"), "utf8");
   assert.ok(css.includes("html.js .reveal { opacity: 0;"));
   assert.ok(!/^\.reveal\s*\{\s*opacity:\s*0/m.test(css));
+});
+
+test("homepage exposes every desktop package and both copy commands without platform detection", () => {
+  const home = fs.readFileSync(path.join(repoRoot, "Website", "public", "index.html"), "utf8");
+  for (const asset of ["mac", "windows", "linux", "linux-deb", "linux-rpm"]) {
+    const link = home.match(new RegExp(`<a [^>]*href="/dl/${asset}"[^>]*>`))?.[0];
+    assert.ok(link?.includes(`data-asset="${asset}"`), asset);
+    assert.ok(link.includes("data-download-alt"), asset);
+  }
+  for (const command of ["winget install LokalBot", "brew install --cask stevyhacker/tap/lokalbot"]) {
+    assert.ok(home.includes(`<code>${command}</code>`));
+    assert.ok(home.includes(`data-copy-text="${command}"`));
+  }
 });
 
 test("demo-sandbox data and audio fixture are complete and self-consistent", () => {
@@ -319,7 +326,19 @@ test("demo-sandbox data and audio fixture are complete and self-consistent", () 
   assert.ok(data.searchItems.some((item) => item.kind === "meeting"));
   assert.ok(data.searchItems.some((item) => item.kind === "screen"));
   assert.ok(data.askPresets.length >= 3);
+  assert.ok(data.askPresets[0].citations.filter((citation) => citation.turnId).length >= 2);
   assert.ok(fs.existsSync(path.join(repoRoot, "Website", "public", data.meeting.audioUrl)));
+  for (const preset of data.askPresets) {
+    assert.ok(preset.topic && preset.question && preset.answer, preset.id);
+    for (const citation of preset.citations) {
+      if (citation.start == null && !citation.turnId) continue;
+      const turn = data.meeting.turns.find((item) => item.id === citation.turnId);
+      assert.ok(turn, preset.id);
+      assert.equal(citation.start, turn.start, preset.id);
+      assert.equal(citation.label, `${turn.timeLabel} ${turn.speaker}`, preset.id);
+      assert.equal(citation.quote, turn.text, preset.id);
+    }
+  }
 });
 
 test("redirect-rules.json preserves 404.html and root while enforcing 308 canonicals", () => {

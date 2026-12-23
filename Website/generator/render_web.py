@@ -165,7 +165,7 @@ HAND_WRITTEN_PAGES = {
 PRIMARY_NAV = re.compile(r'<nav class="nav__links"[^>]*>.*?</nav>', re.S)
 
 STATIC_PAGES = {
-    "": "2026-12-14",
+    "": "2026-12-23",
     "wrapped": "2026-12-14",
     "migrate": "2026-12-14",
     "calculator": "2026-12-14",

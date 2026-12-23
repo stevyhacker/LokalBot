@@ -108,20 +108,18 @@
     var demoTabs = $$(".demo-tab", demoStage);
     var demoNotes = $$("[data-demo-note]", demoStage);
     var demoFrame = $(".demo-frame", demoStage);
-    var demoTabList = $(".demo-tabs", demoStage);
     var demoToggle = $(".demo-toggle", demoStage);
     var demoVideo = $("video", demoFrame);
-    var demoModeButtons = $$("[data-demo-mode]", demoStage);
     var videoPanel = $('[data-demo-panel="video"]', demoStage);
     var sandboxPanel = $('[data-demo-panel="sandbox"]', demoStage);
     var demoPhone = window.matchMedia("(max-width: 640px)");
     var demoDark = window.matchMedia("(prefers-color-scheme: dark)");
-    var demoAuto = !reduce && !saveData;
+    var demoAuto = !reduce && !saveData && !demoPhone.matches;
     var demoStarts = demoTabs.map(function (tab) { return parseFloat(tab.getAttribute("data-start")) || 0; });
     var demoIndex = -1;
     var demoHeld = false;
     var demoOnScreen = true;
-    var demoTicking = false;
+    var demoTickFrame = null;
     var demoVideoStarted = false;
     var demoMode = "video";
 
@@ -146,49 +144,30 @@
       demoNotes.forEach(function (note) {
         note.classList.toggle("is-active", note.getAttribute("data-demo-note") === name);
       });
-      var tab = demoTabs[index];
-      if (demoTabList.scrollWidth > demoTabList.clientWidth) {
-        demoTabList.scrollTo({ left: tab.offsetLeft - (demoTabList.clientWidth - tab.offsetWidth) / 2, behavior: reduce ? "auto" : "smooth" });
-      }
     };
     var demoLoad = function (time) {
       var src = demoFile("full", ".mp4");
-      var changed = demoVideo.getAttribute("src") !== src;
-      if (changed) {
+      if (demoVideo.getAttribute("src") !== src) {
         demoVideo.setAttribute("src", src);
-        demoVideo.load();
       }
-      if (time) {
-        if (changed || demoVideo.readyState < 1) {
-          demoVideo.addEventListener("loadedmetadata", function seekOnLoad() {
-            demoVideo.removeEventListener("loadedmetadata", seekOnLoad);
-            demoVideo.currentTime = time;
-          });
-        } else {
-          demoVideo.currentTime = time;
-        }
-      }
+      demoVideo.currentTime = time;
     };
     var demoRecut;
     var demoResume = function () {};
     var startAutoVideo = function () {};
 
     if (!demoAuto) {
-      var demoStill = function (index, loadMedia) {
+      var demoStill = function (index) {
         demoMark(index);
         demoVideo.setAttribute("poster", demoFile(demoTabs[index].getAttribute("data-demo"), ".webp"));
-        if (loadMedia) {
-          demoLoad(demoStarts[index]);
-        } else if (demoVideo.getAttribute("src") !== demoFile("full", ".mp4")) {
-          demoVideo.setAttribute("src", demoFile("full", ".mp4"));
-        }
+        demoLoad(demoStarts[index]);
       };
       demoTabs.forEach(function (tab, index) {
-        tab.addEventListener("click", function () { demoStill(index, !saveData); });
+        tab.addEventListener("click", function () { demoStill(index); });
       });
       demoVideo.addEventListener("timeupdate", function () { demoMark(demoChapter(demoVideo.currentTime)); });
-      demoStill(0, false);
-      demoRecut = function () { demoStill(demoIndex, false); };
+      demoStill(0);
+      demoRecut = function () { demoStill(demoIndex); };
     } else {
       var demoTick = function () {
         var time = demoVideo.currentTime;
@@ -198,7 +177,7 @@
         if (end > demoStarts[index]) {
           demoTabs[index].style.setProperty("--demo-progress", ((time - demoStarts[index]) / (end - demoStarts[index])).toFixed(3));
         }
-        if (demoTicking) { requestAnimationFrame(demoTick); }
+        demoTickFrame = requestAnimationFrame(demoTick);
       };
       var demoShowHeld = function () {
         var glyph = $("i.ph", demoToggle);
@@ -225,19 +204,20 @@
           demoVideo.setAttribute("preload", "auto");
           demoFrame.classList.add("is-animated");
           demoToggle.hidden = false;
-          demoLoad(demoStarts[startIndex || 0]);
-        } else if (typeof startIndex === "number") {
-          demoVideo.currentTime = demoStarts[startIndex];
         }
+        demoLoad(demoStarts[startIndex || 0]);
         demoMark(startIndex || 0);
         demoResume();
       };
 
       demoVideo.addEventListener("playing", function () {
         demoFrame.classList.add("is-playing");
-        if (!demoTicking) { demoTicking = true; requestAnimationFrame(demoTick); }
+        if (demoTickFrame === null) demoTickFrame = requestAnimationFrame(demoTick);
       });
-      demoVideo.addEventListener("pause", function () { demoTicking = false; });
+      demoVideo.addEventListener("pause", function () {
+        cancelAnimationFrame(demoTickFrame);
+        demoTickFrame = null;
+      });
 
       var demoToggleHold = function () {
         if (!demoVideoStarted) { startAutoVideo(0); return; }
@@ -273,12 +253,7 @@
       });
       demoRecut = function () {
         if (!demoVideoStarted) return;
-        var time = demoVideo.currentTime;
-        demoLoad(0);
-        demoVideo.addEventListener("loadedmetadata", function restore() {
-          demoVideo.removeEventListener("loadedmetadata", restore);
-          demoVideo.currentTime = time;
-        });
+        demoLoad(demoVideo.currentTime);
         demoResume();
       };
     }
@@ -296,10 +271,11 @@
       var subTabs = $$("[data-sandbox-tab]", sandboxPanel);
       var subViews = $$("[data-sandbox-view]", sandboxPanel);
       var setSubView = function (name) {
+        if (name !== "meeting" && sandboxAudio) sandboxAudio.pause();
         subTabs.forEach(function (btn) {
           var active = btn.getAttribute("data-sandbox-tab") === name;
           btn.classList.toggle("is-active", active);
-          btn.setAttribute("aria-selected", active ? "true" : "false");
+          btn.setAttribute("aria-pressed", active ? "true" : "false");
         });
         subViews.forEach(function (view) {
           view.hidden = view.getAttribute("data-sandbox-view") !== name;
@@ -309,7 +285,7 @@
         btn.addEventListener("click", function () { setSubView(btn.getAttribute("data-sandbox-tab")); });
       });
 
-      fetch("assets/demo-sandbox/sandbox-data.json")
+      fetch("assets/demo-sandbox/sandbox-data.json?v=20261223")
         .then(function (r) { if (!r.ok) throw new Error("load"); return r.json(); })
         .then(function (data) {
           var meeting = data.meeting;
@@ -342,26 +318,24 @@
             setSubView("meeting");
             if (turnId) {
               markActiveTurn(turnId);
-              if (turnButtons[turnId] && turnButtons[turnId].scrollIntoView) {
-                turnButtons[turnId].scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+              var turn = turnButtons[turnId];
+              if (turn) {
+                turn.focus({ preventScroll: true });
+                turnsEl.scrollTop += turn.getBoundingClientRect().top - turnsEl.getBoundingClientRect().top;
+                turnsEl.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
               }
             }
             if (!audioEl) return;
-            var seekAndPlay = function () {
-              try { audioEl.currentTime = seconds; } catch (_) {}
-              var p = audioEl.play();
-              if (p && p.catch) p.catch(function () {});
-            };
-            if (audioEl.readyState >= 1) {
-              seekAndPlay();
-            } else {
-              audioEl.addEventListener("loadedmetadata", function onMeta() {
-                audioEl.removeEventListener("loadedmetadata", onMeta);
-                seekAndPlay();
-              });
-              audioEl.load();
-            }
+            audioEl.currentTime = seconds;
+            var playback = audioEl.play();
+            if (playback) playback.catch(function (error) {
+              if (error.name !== "AbortError" && audioStatusEl) {
+                audioStatusEl.classList.remove("visually-hidden");
+                audioStatusEl.textContent = "Audio unavailable. You can still read the transcript.";
+              }
+            });
             if (audioStatusEl && labelText) {
+              audioStatusEl.classList.add("visually-hidden");
               audioStatusEl.textContent = "Jumped to " + labelText;
             }
           };
@@ -514,7 +488,10 @@
           searchFilterBtns.forEach(function (btn) {
             btn.addEventListener("click", function () {
               activeFilter = btn.getAttribute("data-sandbox-filter") || "all";
-              searchFilterBtns.forEach(function (b) { b.classList.toggle("is-active", b === btn); });
+              searchFilterBtns.forEach(function (b) {
+                b.classList.toggle("is-active", b === btn);
+                b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+              });
               renderSearch();
             });
           });
@@ -548,13 +525,9 @@
             if (citations && citations.length) {
               var citesWrap = document.createElement("div");
               citesWrap.className = "sandbox-answer__cites";
-              citations.forEach(function (cit, idx) {
+              citations.forEach(function (cit) {
                 var row = document.createElement("div");
                 row.className = "sandbox-answer__cite";
-                var num = document.createElement("span");
-                num.className = "sandbox-answer__num";
-                num.textContent = "[" + (idx + 1) + "]";
-                row.appendChild(num);
                 if (typeof cit.start === "number") {
                   row.appendChild(makeCiteBtn(cit.label, cit.start, cit.turnId, "Play citation"));
                 } else {
@@ -582,14 +555,17 @@
           var renderPreset = function (preset) {
             if (askPresetsEl) {
               $$(".sandbox-chip", askPresetsEl).forEach(function (b) {
-                b.classList.toggle("is-active", b.getAttribute("data-preset-id") === preset.id);
+                var active = !!preset && b.getAttribute("data-preset-id") === preset.id;
+                b.classList.toggle("is-active", active);
+                b.setAttribute("aria-pressed", active ? "true" : "false");
               });
             }
+            if (!preset) return;
             showAskResult(
               preset.question,
               preset.answer,
               preset.citations,
-              "Precomputed cited answer on the sample library. In the desktop app, Qwen3.5 4B answers arbitrary questions locally."
+              "This sample uses prepared answers and synthetic audio."
             );
           };
 
@@ -600,7 +576,8 @@
               btn.type = "button";
               btn.className = "sandbox-chip";
               btn.setAttribute("data-preset-id", preset.id);
-              btn.textContent = preset.question;
+              btn.textContent = preset.topic || preset.question;
+              btn.setAttribute("title", preset.question);
               btn.addEventListener("click", function () { renderPreset(preset); });
               askPresetsEl.appendChild(btn);
             });
@@ -611,21 +588,20 @@
               e.preventDefault();
               var raw = askInput.value.trim();
               if (!raw) return;
-              var words = raw.toLowerCase().split(/\W+/).filter(function (w) { return w.length > 1; });
+              var words = (raw.toLowerCase().match(/[a-z0-9]+(?:\.[0-9]+)?/g) || []).filter(function (w) {
+                return w.length > 1 && !/^(the|what|was|we|did|do|is|it|when|how|or|are|to|and|at|in|of|can)$/.test(w);
+              });
               var bestPreset = null;
               var bestScore = 0;
               data.askPresets.forEach(function (preset) {
-                var score = 0;
-                words.forEach(function (w) {
-                  if (preset.keywords.indexOf(w) !== -1 || preset.question.toLowerCase().indexOf(w) !== -1) score += 2;
-                  if (preset.answer.toLowerCase().indexOf(w) !== -1) score += 1;
-                });
+                var score = preset.keywords.filter(function (w) { return words.indexOf(w) !== -1; }).length;
                 if (score > bestScore) { bestScore = score; bestPreset = preset; }
               });
-              if (bestPreset && bestScore >= 2) {
+              if (bestPreset) {
                 renderPreset(bestPreset);
                 return;
               }
+              renderPreset(null);
               var matched = data.searchItems.filter(function (item) {
                 var hay = (item.title + " " + item.snippet).toLowerCase();
                 return words.some(function (w) { return hay.indexOf(w) !== -1; });
@@ -633,7 +609,7 @@
               if (matched.length) {
                 showAskResult(
                   raw,
-                  "Closest cited passages found in the sample library:",
+                  "These passages match your search.",
                   matched.map(function (m) {
                     return {
                       label: m.timeLabel ? (m.timeLabel + " " + m.title) : m.title,
@@ -642,14 +618,14 @@
                       turnId: m.turnId
                     };
                   }),
-                  "Browser demo uses precomputed answers plus instant keyword matching. Install LokalBot for full on-device Ask."
+                  "The demo searches keywords. The desktop app can answer your question directly."
                 );
               } else {
                 showAskResult(
                   raw,
-                  "No matching lines in this sample library. Pick one of the cited questions above, or try terms like ETA, Northwind, latency, or backfill.",
+                  "No matches. Try “deadline”, “Northwind” or “latency”.",
                   [],
-                  "Browser demo runs on the small sample fixture with zero network calls."
+                  "This demo only searches the sample library."
                 );
               }
             });
@@ -663,34 +639,25 @@
         .catch(function () {
           if (statusEl) {
             statusEl.hidden = false;
-            statusEl.textContent = "Could not load sample demo data. Reload or watch the 43s tour instead.";
+            statusEl.textContent = "Couldn’t load the sample meeting. Reload the page or play the video tour.";
           }
         });
     };
 
-    var setDemoMode = function (mode) {
-      demoMode = mode;
-      demoModeButtons.forEach(function (btn) {
-        var active = btn.getAttribute("data-demo-mode") === mode;
-        btn.classList.toggle("is-active", active);
-        btn.setAttribute("aria-selected", active ? "true" : "false");
-      });
-      if (videoPanel) videoPanel.hidden = mode !== "video";
-      if (sandboxPanel) sandboxPanel.hidden = mode !== "sandbox";
-      if (mode === "sandbox") {
-        demoVideo.pause();
-        initSandbox();
-      } else {
-        if (sandboxAudio) sandboxAudio.pause();
-        if (demoAuto) {
-          if (!demoVideoStarted) { startAutoVideo(demoIndex >= 0 ? demoIndex : 0); } else { demoResume(); }
+    $$("[data-demo-mode]").forEach(function (link) {
+      link.addEventListener("click", function (e) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        demoMode = link.getAttribute("data-demo-mode");
+        videoPanel.hidden = demoMode !== "video";
+        sandboxPanel.hidden = demoMode !== "sandbox";
+        if (demoMode === "sandbox") {
+          demoVideo.pause();
+          initSandbox();
+        } else {
+          if (sandboxAudio) sandboxAudio.pause();
+          if (demoAuto && !demoVideoStarted) startAutoVideo(0);
+          else demoResume();
         }
-      }
-    };
-
-    demoModeButtons.forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        setDemoMode(btn.getAttribute("data-demo-mode"));
       });
     });
 
@@ -749,54 +716,8 @@
       relabel(link, labelNode(link).nodeValue.replace(/(macOS|Mac)\s*$/, target.name), target.icon);
     });
     $$("[data-download-req]").forEach(function (el) {
-      if (desktop === "linux" && el.hasAttribute("data-linux-packages")) {
-        el.textContent = "";
-        el.appendChild(document.createTextNode("Linux packages: "));
-        var pkgs = [
-          { asset: "linux-deb", href: "/dl/linux-deb", text: ".deb (Ubuntu/Debian)" },
-          { asset: "linux-rpm", href: "/dl/linux-rpm", text: ".rpm (Fedora)" },
-          { asset: "linux", href: "/dl/linux", text: ".tar.gz (./install.sh)" }
-        ];
-        pkgs.forEach(function (pkg, idx) {
-          if (idx > 0) el.appendChild(document.createTextNode(" · "));
-          var a = document.createElement("a");
-          a.href = pkg.href;
-          a.setAttribute("data-download-alt", "");
-          a.setAttribute("data-asset", pkg.asset);
-          a.textContent = pkg.text;
-          el.appendChild(a);
-        });
-      } else if (desktop === "windows" && el.hasAttribute("data-windows-copy")) {
-        var winCmd = el.getAttribute("data-windows-copy");
-        el.textContent = "";
-        el.appendChild(document.createTextNode("Or with winget: "));
-        var wrap = document.createElement("span");
-        wrap.className = "home-install__cmd";
-        var code = document.createElement("code");
-        code.textContent = winCmd;
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "home-install__copy";
-        btn.setAttribute("data-copy-text", winCmd);
-        btn.setAttribute("aria-label", "Copy the winget command");
-        var icon = document.createElement("i");
-        icon.className = "ph ph-copy";
-        icon.setAttribute("aria-hidden", "true");
-        btn.appendChild(icon);
-        wrap.appendChild(code);
-        wrap.appendChild(btn);
-        el.appendChild(wrap);
-      } else if (desktop === "windows" && el.hasAttribute("data-windows-cmd")) {
-        var inlineCmd = el.getAttribute("data-windows-cmd");
-        el.textContent = "";
-        el.appendChild(document.createTextNode("setup.exe installer · or with winget: "));
-        var inlineCode = document.createElement("code");
-        inlineCode.textContent = inlineCmd;
-        el.appendChild(inlineCode);
-      } else {
-        var text = el.getAttribute("data-req-" + desktop);
-        if (text) el.textContent = text;
-      }
+      var text = el.getAttribute("data-req-" + desktop);
+      if (text) el.textContent = text;
     });
   }
 
@@ -866,7 +787,7 @@
       var glyph = $("i.ph", el);
       var before = { text: node.nodeValue, icon: glyph ? glyph.className : "" };
       el.dataset.copying = "1";
-      node.nodeValue = el.classList.contains("text-button") ? "link copied" : "Link copied";
+      node.nodeValue = "Link copied";
       if (glyph) glyph.className = "ph ph-check";
       setTimeout(function () {
         node.nodeValue = before.text;
@@ -912,15 +833,8 @@
 
     var hint = $("[data-handoff]");
     if (hint) {
-      var shareCopy = $("[data-handoff-share]", hint);
-      var plainCopy = $("[data-handoff-copy]", hint);
-      var methods = $("[data-handoff-methods]", hint);
-      if (!canShare && shareCopy && plainCopy) {
-        shareCopy.hidden = true;
-        plainCopy.hidden = false;
-      } else if (/Android/i.test(ua) && methods) {
-        methods.textContent = "email or a chat app";
-      }
+      var copyButton = $("[data-copy-link]", hint);
+      if (copyButton) copyButton.hidden = !canShare;
       var isAndroid = /Android/i.test(ua);
       var isIOS = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
       var androidApp = $("[data-handoff-android]", hint);
@@ -970,27 +884,6 @@
       } else {
         fallback();
       }
-    });
-  });
-
-  $$("[data-play-demo]").forEach(function (link) {
-    link.addEventListener("click", function () {
-      var videoModeBtn = $('[data-demo-stage] [data-demo-mode="video"]');
-      if (videoModeBtn) videoModeBtn.click();
-      var first = $("[data-demo-stage] .demo-tab");
-      if (first) first.click();
-      var video = $("[data-demo-stage] video");
-      if (video && video.hasAttribute("controls") && video.paused) {
-        var p = video.play();
-        if (p && p.catch) p.catch(function () {});
-      }
-    });
-  });
-
-  $$("[data-try-sandbox]").forEach(function (link) {
-    link.addEventListener("click", function () {
-      var sandboxBtn = $('[data-demo-stage] [data-demo-mode="sandbox"]');
-      if (sandboxBtn) sandboxBtn.click();
     });
   });
 
