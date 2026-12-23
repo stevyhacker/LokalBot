@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Combine
+import CoreGraphics
 import Foundation
 
 @MainActor
@@ -676,6 +677,10 @@ final class DictationCoordinator: ObservableObject {
             return
         }
         let contextTask = screenContextTask
+        var usedScreenPrompt = false
+        func screenGrantIsCurrent() -> Bool {
+            screenContextTask == contextTask && DictationGrounding.permissionsMatch(config, settingsProvider())
+        }
         defer {
             contextTask?.cancel()
             if let contextTask, screenContextTask == contextTask {
@@ -690,7 +695,8 @@ final class DictationCoordinator: ObservableObject {
                !config.transcriptionModel.isRemote,
                let captured = await Self.screenContextForASR(contextTask),
                captured.draftExcluded,
-               await screenContextIsCurrentForASR(captured, frozen: config) {
+               await screenSourceIsCurrent(captured, frozen: config),
+               screenGrantIsCurrent() {
                 let terms = DictationScreenVocabulary.asrTerms(from: captured)
                 asrConfig.transcriptionPrompt = DictationScreenVocabulary.mergingIntoASRPrompt(
                     config.transcriptionPrompt, screenTerms: terms)
@@ -708,14 +714,15 @@ final class DictationCoordinator: ObservableObject {
             try Task.checkCancellation()
             guard generation == session else { return }
 
-            let spokenText = Transcript.normalizedText(
-                transcript.segments.map(\.displayText).joined(separator: " "))
+            usedScreenPrompt = asrConfig.transcriptionPrompt != config.transcriptionPrompt
+            guard !usedScreenPrompt || screenGrantIsCurrent() else { throw DictationComposeError.contextChanged }
+            let spokenText = Self.spokenText(transcript)
             guard !spokenText.isEmpty else {
                 completeWithMessage("No speech detected.", notice: .noSpeech)
                 return
             }
 
-            if deliveryTargetIssue != .secureField {
+            if deliveryTargetIssue != .secureField, !usedScreenPrompt {
                 lastTranscript = spokenText
                 if isLivePreviewEnabled {
                     liveTranscript = .init(committed: spokenText, tentative: "")
@@ -733,6 +740,7 @@ final class DictationCoordinator: ObservableObject {
             let prepared = try await DictationTextPreparation.prepare(
                 speech: spokenText, settings: config,
                 screenContext: { await contextTask?.value },
+                screenSeededASR: usedScreenPrompt,
                 visibleContext: { [self] in
                     guard let contextTarget else { return nil }
                     return await DictationVisibleContextCapture.shared.capture(
@@ -743,24 +751,53 @@ final class DictationCoordinator: ObservableObject {
                     return await DictationVisibleContextCapture.shared.capture(
                         target: contextTarget, policy: DictationGrounding.visiblePolicy(settingsProvider())) == expected
                 }, validateScreenContext: { [self] context in
-                    guard let contextTarget, let identity = context.identity else { return false }
-                    let current = settingsProvider()
-                    return await DictationScreenContextCapture.shared.contextStillMatches(
-                        contextTarget, identity: identity, policy: .init(
-                            excludedApps: current.excludedAppList, excludedDomains: current.excludedScreenDomainList))
+                    guard screenGrantIsCurrent() else { return false }
+                    let valid = await screenSourceIsCurrent(context, frozen: config)
+                    return valid && screenGrantIsCurrent()
                 }, makeEngine: makeTextEngine)
             guard generation == session else { return }
-            guard prepared.contextIsCurrent() else { throw DictationComposeError.contextChanged }
+            let screenSource = prepared.screenSource
+            let requiresRecording = screenSource.map { $0.draftExcluded || !$0.visibleText.isEmpty } ?? false
+            var sourceValid = true
+            let contextIsCurrent: @MainActor () -> Bool = { [weak self, current = prepared.contextIsCurrent] in
+                guard let self, self.generation == session, sourceValid else { return false }
+                sourceValid = self.screenContextTask == contextTask && current()
+                    && (screenSource == nil || self.contextTarget?.stillOwnsFocus == true)
+                    && (!requiresRecording || CGPreflightScreenCaptureAccess())
+                return sourceValid
+            }
+            let validateSource: @MainActor () async -> Bool = { [weak self] in
+                guard let self, contextIsCurrent() else { return false }
+                if let screenSource, !(await self.screenSourceIsCurrent(screenSource, frozen: config)) {
+                    sourceValid = false
+                }
+                return contextIsCurrent()
+            }
+            guard contextIsCurrent() else { throw DictationComposeError.contextChanged }
             let text = prepared.text
-            lastEngine = prepared.compositionModel.map { "\(transcript.engine) → \($0)" } ?? transcript.engine
-            lastContextUse = prepared.contextUse
             let delivery = await deliver(
                 text,
                 mode: config.dictationOutputMode,
                 settings: config,
                 generation: session,
-                contextIsCurrent: prepared.contextIsCurrent)
-            guard generation == session else { return }
+                contextIsCurrent: contextIsCurrent,
+                validateSource: validateSource)
+            guard generation == session, !Task.isCancelled else { return }
+            let mayRetain = await validateSource()
+            guard generation == session, !Task.isCancelled else { return }
+            if !mayRetain || !contextIsCurrent() {
+                if delivery == .failed || delivery == .cancelled || delivery == .displayed {
+                    throw DictationComposeError.contextChanged
+                }
+                clearTransientDictatedText()
+                complete()
+                return
+            }
+            lastEngine = prepared.compositionModel.map { "\(transcript.engine) → \($0)" } ?? transcript.engine
+            lastContextUse = prepared.contextUse
+            if usedScreenPrompt, deliveryTargetIssue != .secureField {
+                lastTranscript = spokenText
+            }
             let insertedInto = deliveryTarget
             switch delivery {
             case .inserted:
@@ -778,14 +815,12 @@ final class DictationCoordinator: ObservableObject {
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError("LokalBot could not confirm that the app accepted the paste, so the text was left on the clipboard.")
             case .failed:
-                recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
-                onError("Dictation finished, but LokalBot could not insert the text. It was copied to the clipboard.")
+                guard !Task.isCancelled else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
+                recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
+                onError("Dictation finished, but LokalBot could not insert the text. It was copied to the clipboard.")
             case .cancelled:
-                if generation == session, !prepared.contextIsCurrent() {
-                    throw DictationComposeError.contextChanged
-                }
                 return
             }
             complete()
@@ -807,6 +842,23 @@ final class DictationCoordinator: ObservableObject {
             complete()
         } catch {
             guard generation == session else { return }
+            if usedScreenPrompt {
+                clearTransientDictatedText()
+                let recovered = await Self.recoverWithoutScreenTerms(
+                    settings: config, targetIssue: deliveryTargetIssue
+                ) { settings in
+                    let transcript = try await self.transcribeSerialized(
+                        audioURL, config: settings, retriesWithoutVocabulary: true)
+                    return Self.spokenText(transcript)
+                }
+                guard generation == session, !Task.isCancelled else { return }
+                guard let recovered else {
+                    let message = "Dictation failed and the transcript could not be recovered without screen terms."
+                    completeWithMessage(message, notice: .failed(message))
+                    return
+                }
+                lastTranscript = recovered
+            }
             recordFailedDictationText(lastTranscript, targetIssue: deliveryTargetIssue)
             if case .composing = state {
                 let message = "Could not compose dictation: \(error.localizedDescription)"
@@ -823,6 +875,19 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
+    private static func spokenText(_ transcript: Transcript) -> String {
+        Transcript.normalizedText(transcript.segments.map(\.displayText).joined(separator: " "))
+    }
+
+    static func recoverWithoutScreenTerms(
+        settings: AppSettings, targetIssue: DictationDeliveryCheck?,
+        transcribe: (AppSettings) async throws -> String
+    ) async -> String? {
+        guard !Task.isCancelled, targetIssue != .secureField, !settings.transcriptionModel.isRemote,
+              let text = try? await transcribe(settings), !text.isEmpty else { return nil }
+        return text
+    }
+
     private func prepareStandInModel(_ local: AppSettings, generation session: Int) async throws {
         beginModelPreparation()
         try await local.transcriptionEngine().prepare { [weak self] update in
@@ -836,9 +901,11 @@ final class DictationCoordinator: ObservableObject {
     static func pasteDeliveryResult(
         _ outcome: CotypingInserter.PasteOutcome,
         sessionIsCurrent: Bool,
+        contextIsCurrent: Bool = true,
         typeFallback: () -> Bool
     ) -> DeliveryResult {
         guard sessionIsCurrent else { return .cancelled }
+        guard outcome == .pasted || contextIsCurrent else { return .cancelled }
         switch outcome {
         case .pasted:
             return .inserted
@@ -866,7 +933,8 @@ final class DictationCoordinator: ObservableObject {
         mode: DictationOutputMode,
         settings: AppSettings,
         generation session: Int,
-        contextIsCurrent: @escaping @MainActor () -> Bool = { true }
+        contextIsCurrent: @escaping @MainActor () -> Bool,
+        validateSource: @escaping @MainActor () async -> Bool
     ) async -> DeliveryResult {
         guard !Task.isCancelled, generation == session, contextIsCurrent() else { return .cancelled }
         switch mode {
@@ -874,9 +942,11 @@ final class DictationCoordinator: ObservableObject {
             return .displayed
         case .pasteIntoFocusedApp:
             let check = await deliveryTargetCheck()
-            guard !Task.isCancelled, generation == session, contextIsCurrent() else { return .cancelled }
+            guard !Task.isCancelled, generation == session else { return .cancelled }
+            if check == .secureField { deliveryTargetIssue = .secureField }
+            guard contextIsCurrent() else { return .cancelled }
             guard check == .deliverable else {
-                if check == .secureField { deliveryTargetIssue = .secureField }
+                guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
                 NSPasteboard.general.clearContents()
                 return NSPasteboard.general.setString(text, forType: .string)
                     ? .notDelivered(check) : .failed
@@ -888,15 +958,19 @@ final class DictationCoordinator: ObservableObject {
                 guard let self, self.generation == session, contextIsCurrent() else { return text }
                 pastedText = await self.fittedToField(text, settings: settings)
                 return pastedText
-            }) { [weak self] in
+            }, validateSource: validateSource, canPublish: contextIsCurrent) { [weak self] in
                 guard let self, self.generation == session, contextIsCurrent() else { return false }
                 let check = await self.deliveryTargetCheck()
                 queuedCheck = check
                 return check == .deliverable && self.generation == session && contextIsCurrent()
             }
-            let sessionIsCurrent = !Task.isCancelled && generation == session && contextIsCurrent()
-            if outcome == .skipped, sessionIsCurrent, let queuedCheck, queuedCheck != .deliverable {
-                if queuedCheck == .secureField { deliveryTargetIssue = .secureField }
+            if outcome == .failed || outcome == .skipped {
+                _ = await validateSource()
+            }
+            let sessionIsCurrent = !Task.isCancelled && generation == session
+            let authorized = sessionIsCurrent && contextIsCurrent()
+            if sessionIsCurrent, queuedCheck == .secureField { deliveryTargetIssue = .secureField }
+            if outcome == .skipped, authorized, let queuedCheck, queuedCheck != .deliverable {
                 NSPasteboard.general.clearContents()
                 return NSPasteboard.general.setString(text, forType: .string)
                     ? .notDelivered(queuedCheck) : .failed
@@ -904,9 +978,10 @@ final class DictationCoordinator: ObservableObject {
             return Self.pasteDeliveryResult(
                 outcome,
                 sessionIsCurrent: sessionIsCurrent,
+                contextIsCurrent: authorized,
                 typeFallback: { inserter.typeInChunks(pastedText) })
         case .copyToClipboard:
-            guard !Task.isCancelled, generation == session else { return .cancelled }
+            guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
             NSPasteboard.general.clearContents()
             return NSPasteboard.general.setString(text, forType: .string) ? .copied : .failed
         }
@@ -1351,20 +1426,23 @@ final class DictationCoordinator: ObservableObject {
         }
     }
 
-    private func screenContextIsCurrentForASR(
+    private func screenSourceIsCurrent(
         _ context: DictationScreenContext,
         frozen: AppSettings
     ) async -> Bool {
         let current = settingsProvider()
-        guard DictationGrounding.permissionsMatch(frozen, current),
+        guard !Task.isCancelled, DictationGrounding.permissionsMatch(frozen, current),
+              (!context.draftExcluded && context.visibleText.isEmpty) || CGPreflightScreenCaptureAccess(),
               let contextTarget,
               let identity = context.identity else { return false }
-        return await DictationScreenContextCapture.shared.contextStillMatches(
+        let valid = await DictationScreenContextCapture.shared.contextStillMatches(
             contextTarget,
             identity: identity,
             policy: .init(
                 excludedApps: current.excludedAppList,
                 excludedDomains: current.excludedScreenDomainList))
+        return valid && !Task.isCancelled
+            && ((!context.draftExcluded && context.visibleText.isEmpty) || CGPreflightScreenCaptureAccess())
     }
 
     private func transcribeSerialized(

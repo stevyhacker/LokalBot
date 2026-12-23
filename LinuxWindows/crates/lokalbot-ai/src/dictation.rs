@@ -210,6 +210,9 @@ pub struct SavedFacts {
 pub trait ComposeProviders {
     fn cancelled(&self) -> bool;
     fn current_settings(&self) -> Settings;
+    fn screen_seeded_asr(&self) -> bool {
+        false
+    }
     fn screen(&mut self) -> Option<ScreenContext>;
     fn visible(&mut self) -> Option<String>;
     fn memory(
@@ -275,7 +278,17 @@ pub fn prepare_checked_with_lock(
         .dictation_use_screen_context
         .then(|| providers.screen())
         .flatten();
-    checkpoint(providers)?;
+    let current = checkpoint(providers)?;
+    let seeded = providers.screen_seeded_asr();
+    if seeded {
+        let Some(source) = screen.as_ref().filter(|s| s.draft_excluded) else {
+            return Err(DictationError::ContextChanged.into());
+        };
+        if !providers.screen_is_current(source, &current) {
+            return Err(DictationError::ContextChanged.into());
+        }
+        checkpoint(providers)?;
+    }
     let screen_terms = if writing {
         Vec::new()
     } else {
@@ -284,7 +297,7 @@ pub fn prepare_checked_with_lock(
             .map(|s| dictation_screen_vocabulary::cleanup_terms(s, &speech))
             .unwrap_or_default()
     };
-    let uses_screen_for_generation = if writing {
+    let uses_screen_for_generation = if writing || seeded {
         screen.is_some()
     } else {
         !screen_terms.is_empty()
@@ -1017,6 +1030,7 @@ mod tests {
         current: Settings,
         calls: Vec<&'static str>,
         cancelled: bool,
+        seeded: bool,
         screen_valid: bool,
         screen_context: ScreenContext,
         visible_text: Option<String>,
@@ -1031,6 +1045,7 @@ mod tests {
                 current: settings.clone(),
                 calls: Vec::new(),
                 cancelled: false,
+                seeded: false,
                 screen_valid: true,
                 screen_context: ScreenContext {
                     app_name: "Slack".into(),
@@ -1055,6 +1070,9 @@ mod tests {
         }
         fn current_settings(&self) -> Settings {
             self.current.clone()
+        }
+        fn screen_seeded_asr(&self) -> bool {
+            self.seeded
         }
         fn screen(&mut self) -> Option<ScreenContext> {
             self.calls.push("screen");
@@ -1101,6 +1119,24 @@ mod tests {
             dictation_use_meeting_memory: true,
             ..Settings::default()
         }
+    }
+
+    #[test]
+    fn seeded_speech_requires_the_original_window_even_without_cleanup_terms() {
+        let server = StubServer::start(|_| chat("Tell Nadja."));
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+        let settings = compose_settings();
+        let mut moved = Fake::new(think, &settings);
+        moved.seeded = true;
+        moved.screen_context.window_title = "Chat".into();
+        moved.screen_context.visible_text = "Nadja: 42".into();
+        moved.screen_valid = false;
+        let err = prepare_checked("tell Nadja", &settings, &mut moved).unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<DictationError>(),
+            Some(DictationError::ContextChanged)
+        ));
+        assert_eq!(moved.calls, ["screen"]);
     }
 
     #[test]

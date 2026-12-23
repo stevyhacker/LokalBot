@@ -422,6 +422,7 @@ pub(crate) struct LiveProviders<'a> {
     pub target: Option<ContextTarget>,
     pub screen: Option<Receiver<Option<CapturedScreen>>>,
     preloaded_screen: Option<Option<CapturedScreen>>,
+    seeded: bool,
     pub is_current: &'a dyn Fn() -> bool,
     identity: Option<ScreenIdentity>,
     selection: Selection,
@@ -434,6 +435,7 @@ impl<'a> LiveProviders<'a> {
         target: Option<ContextTarget>,
         screen: Option<Receiver<Option<CapturedScreen>>>,
         preloaded_screen: Option<Option<CapturedScreen>>,
+        seeded: bool,
         is_current: &'a dyn Fn() -> bool,
     ) -> Self {
         Self {
@@ -441,11 +443,23 @@ impl<'a> LiveProviders<'a> {
             target,
             screen,
             preloaded_screen,
+            seeded,
             is_current,
             identity: None,
             selection: Selection::default(),
             query: None,
         }
+    }
+
+    pub(crate) fn screen_current(&self, current: &Settings) -> bool {
+        match (self.target.as_ref(), self.identity.as_ref()) {
+            (Some(target), Some(identity)) => still_matches(target, identity, current),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn has_screen(&self) -> bool {
+        self.identity.is_some()
     }
 }
 
@@ -456,6 +470,10 @@ impl ComposeProviders for LiveProviders<'_> {
 
     fn current_settings(&self) -> Settings {
         self.shared.settings()
+    }
+
+    fn screen_seeded_asr(&self) -> bool {
+        self.seeded
     }
 
     fn screen(&mut self) -> Option<ScreenContext> {
@@ -522,10 +540,7 @@ impl ComposeProviders for LiveProviders<'_> {
     }
 
     fn screen_is_current(&mut self, _: &ScreenContext, current: &Settings) -> bool {
-        match (self.target.as_ref(), self.identity.as_ref()) {
-            (Some(target), Some(identity)) => still_matches(target, identity, current),
-            _ => false,
-        }
+        self.screen_current(current)
     }
 
     fn make_think(&mut self, settings: &Settings) -> Result<ThinkClient> {

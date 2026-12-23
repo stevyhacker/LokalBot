@@ -118,6 +118,144 @@ final class DictationPasteSeamTests: XCTestCase {
         XCTAssertEqual(outcome, .failed)
     }
 
+    func testRevokingScreenAccessDuringFitSkipsEvenTheFirstPaste() async {
+        let inserter = CotypingInserter()
+        var frozen = AppSettings()
+        frozen.dictationIntent = .compose
+        frozen.dictationUseScreenContext = true
+        var current = frozen
+        let fitting = SeamGate()
+        let resume = SeamGate()
+        var waited = false
+        let paste = Task {
+            await inserter.insertViaPaste("Bogosavljević", fitToField: { _ in
+                fitting.open()
+                await resume.wait()
+                return ""
+            }, canPublish: {
+                DictationGrounding.permissionsMatch(frozen, current)
+            }, revalidateAfterWaiting: {
+                waited = true
+                return true
+            })
+        }
+        await fitting.wait()
+        XCTAssertTrue(DictationGrounding.permissionsMatch(frozen, current))
+        current.dictationUseScreenContext = false
+        resume.open()
+        let outcome = await paste.value
+        XCTAssertFalse(waited)
+        XCTAssertEqual(outcome, .skipped, "reaching pasteAndConfirm with empty text would return .failed")
+        XCTAssertEqual(DictationCoordinator.pasteDeliveryResult(
+            outcome, sessionIsCurrent: true, contextIsCurrent: false,
+            typeFallback: { XCTFail("revoked text must not be typed"); return true }), .cancelled)
+    }
+
+    func testDocumentChangeDuringFitBlocksPublicationWithTheGrantStillOn() async {
+        var fitted = false
+        let outcome = await CotypingInserter().insertViaPaste("private", fitToField: { _ in
+            fitted = true
+            return ""
+        }, validateSource: { !fitted })
+        XCTAssertTrue(fitted)
+        XCTAssertEqual(outcome, .skipped)
+    }
+
+    func testQueuedRevalidationDoesNotAuthorizeALaterFit() async {
+        let inserter = CotypingInserter()
+        let started = SeamGate()
+        let resume = SeamGate()
+        let first = Task {
+            await inserter.insertViaPaste("first", fitToField: { _ in
+                started.open()
+                await resume.wait()
+                return ""
+            })
+        }
+        await started.wait()
+        var allowed = true
+        var steps: [String] = []
+        let second = Task {
+            await inserter.insertViaPaste("second", fitToField: { _ in
+                steps.append("fit")
+                allowed = false
+                return ""
+            }, canPublish: { allowed }, revalidateAfterWaiting: {
+                steps.append("queue")
+                return allowed
+            })
+        }
+        resume.open()
+        _ = await first.value
+        let outcome = await second.value
+        XCTAssertEqual(steps, ["queue", "fit"])
+        XCTAssertEqual(outcome, .skipped)
+    }
+
+    func testAConfirmedPasteSurvivesOnlyAContextChange() {
+        for outcome in [CotypingInserter.PasteOutcome.pasted, .skipped, .failed, .unconfirmed] {
+            for current in [false, true] {
+                let result = DictationCoordinator.pasteDeliveryResult(
+                    outcome, sessionIsCurrent: current, contextIsCurrent: false,
+                    typeFallback: { XCTFail("no retry"); return true })
+                XCTAssertEqual(result, current && outcome == .pasted ? .inserted : .cancelled)
+            }
+        }
+    }
+
+    func testRecoveryUsesOnlyLocalAudioAndTheOriginalVocabulary() async {
+        var settings = AppSettings()
+        settings.transcriptionModel = .qwenASR17B
+        settings.transcriptionPrompt = "ManualTerm"
+        let recovered = await DictationCoordinator.recoverWithoutScreenTerms(
+            settings: settings, targetIssue: nil
+        ) { config in
+            XCTAssertEqual(config.transcriptionPrompt, "ManualTerm")
+            return "spoken words"
+        }
+        XCTAssertEqual(recovered, "spoken words")
+        let secure = await DictationCoordinator.recoverWithoutScreenTerms(
+            settings: settings, targetIssue: .secureField
+        ) { _ in XCTFail("no recovery from secure fields"); return "private" }
+        XCTAssertNil(secure)
+        let failed = await DictationCoordinator.recoverWithoutScreenTerms(
+            settings: settings, targetIssue: nil
+        ) { _ in throw DictationError.noSpeech }
+        XCTAssertNil(failed)
+        settings.transcriptionModel = .remoteServer
+        let remote = await DictationCoordinator.recoverWithoutScreenTerms(
+            settings: settings, targetIssue: nil
+        ) { _ in XCTFail("no remote retry"); return "private" }
+        XCTAssertNil(remote)
+    }
+
+    func testRevocationBlocksLazyReadAndRestoresOnlyOurClipboard() {
+        let board = NSPasteboard(name: .init("lokalbot-revoked-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        XCTAssertTrue(board.setString("previous", forType: .string))
+        let saved = CotypingInserter.snapshotPasteboard(board)
+        var allowed = true
+        let handoff = DictationPasteboardHandoff(text: "private", canPublish: { allowed })
+        XCTAssertTrue(handoff.place(on: board))
+        let change = board.changeCount
+        handoff.armConfirmation()
+        allowed = false
+        XCTAssertNil(board.string(forType: .string))
+        XCTAssertFalse(handoff.confirmedRead)
+        XCTAssertEqual(CotypingInserter.finishUnconfirmedPaste(
+            "private", on: board, saved: saved, expectedChangeCount: change, authorized: false), .skipped)
+        XCTAssertEqual(board.string(forType: .string), "previous")
+        board.clearContents()
+        XCTAssertTrue(board.setString("newer", forType: .string))
+        XCTAssertEqual(CotypingInserter.finishUnconfirmedPaste(
+            "private", on: board, saved: saved, expectedChangeCount: change, authorized: false), .skipped)
+        XCTAssertEqual(board.string(forType: .string), "newer")
+        XCTAssertEqual(CotypingInserter.finishUnconfirmedPaste(
+            "Bogosavljević", on: board, saved: saved, expectedChangeCount: board.changeCount, authorized: true), .unconfirmed)
+        XCTAssertEqual(board.string(forType: .string), "Bogosavljević")
+    }
+
     func testAQueuedPasteIsFittedWhenItsTurnComes() async throws {
         let inserter = CotypingInserter()
         let gate = SeamGate()

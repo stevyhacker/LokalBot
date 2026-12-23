@@ -20,7 +20,7 @@ use lokalbot_core::dictation_history::{self, DictationHistory, Outcome};
 use lokalbot_core::settings::{DictationIntent, DictationOutputMode};
 use lokalbot_platform::autocomplete::focused;
 use lokalbot_platform::focus::{self, DeliveryCheck, DeliveryTarget, FocusRead};
-use lokalbot_platform::insert::paste_checked;
+use lokalbot_platform::insert::paste_authorized;
 use lokalbot_platform::{FrontApp, Frontmost, PasteOutcome};
 
 use crate::dictation_context::{self as context, CapturedScreen, ContextTarget, LiveProviders};
@@ -967,7 +967,9 @@ fn process(
     let target = context_target(&job.pressed);
     let language =
         Some(settings.transcription_language.clone()).filter(|l| l != "auto" && !l.is_empty());
-    let mut prompt = shared.speech.dictation_prompt(shared, settings);
+    let base_prompt = shared.speech.dictation_prompt(shared, settings);
+    let mut prompt = base_prompt.clone();
+    let context_current = || !compose || permissions_match(settings, &shared.settings());
     let mut preloaded_screen: Option<Option<CapturedScreen>> = None;
     if compose
         && settings.dictation_use_screen_context
@@ -983,6 +985,8 @@ fn process(
                         && target
                             .as_ref()
                             .is_some_and(|t| screen.is_current(t, &current))
+                        && context_current()
+                        && is_current()
                     {
                         let terms = dictation_screen_vocabulary::asr_terms(&screen.context);
                         prompt =
@@ -995,6 +999,7 @@ fn process(
             Err(RecvTimeoutError::Disconnected) => preloaded_screen = Some(None),
         }
     }
+    let seeded = prompt != base_prompt;
     let mut asr_name = String::new();
     let spoken = shared
         .speech
@@ -1011,8 +1016,44 @@ fn process(
     if !compose {
         job.cancel_screen.store(true, Ordering::Relaxed);
     }
+    let recover = || -> Result<()> {
+        if !is_current() {
+            return Err(DictationError::Cancelled.into());
+        }
+        if sensitive_target {
+            return Ok(());
+        }
+        if seeded {
+            let clean = shared
+                .speech
+                .with(shared, &settings.transcription_model, |t| {
+                    t.transcribe_dictation_with_prompt(
+                        &job.samples,
+                        language.as_deref(),
+                        Some(&base_prompt),
+                    )
+                })?;
+            if !is_current() {
+                return Err(DictationError::Cancelled.into());
+            }
+            if clean.trim().is_empty() {
+                return Ok(());
+            }
+            shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
+                text: clean.clone(),
+            }));
+            recent.keep(shared, &clean, Outcome::NotInserted, &started_in);
+        } else {
+            recent.keep(shared, &spoken, Outcome::NotInserted, &started_in);
+        }
+        Ok(())
+    };
+    if seeded && !context_current() {
+        recover()?;
+        return Err(DictationError::ContextChanged.into());
+    }
     if compose {
-        if !sensitive_target {
+        if !sensitive_target && !seeded {
             shared.emit(EngineEvent::Dictation(DictationUpdate::Spoken {
                 text: spoken.clone(),
             }));
@@ -1024,6 +1065,7 @@ fn process(
         target,
         job.screen.clone(),
         preloaded_screen,
+        seeded,
         is_current,
     );
     let prepared = prepare_checked(&spoken, settings, &mut providers).and_then(|checked| {
@@ -1047,17 +1089,22 @@ fn process(
             return Err(err);
         }
         Err(err) => {
-            if !is_current() {
-                return Err(DictationError::Cancelled.into());
-            }
-            if let Some(outcome) = outcome_after_failure(&binding) {
-                recent.keep(shared, &spoken, outcome, &started_in);
-            }
+            recover()?;
             return Err(anyhow!(
                 "{}: {err:#}",
                 lokalbot_i18n::tr("Could not compose dictation")
             ));
         }
+    };
+    let requires_screen = seeded
+        || prepared.used_screen_context
+        || (prepared.was_writing_request && providers.has_screen());
+    let source_valid = std::cell::Cell::new(true);
+    let source_current = || {
+        if requires_screen && source_valid.get() {
+            source_valid.set(providers.screen_current(&shared.settings()));
+        }
+        source_valid.get()
     };
     let text = prepared.text;
     if !is_current() {
@@ -1068,28 +1115,42 @@ fn process(
     } else {
         settings.dictation_output_mode
     };
-    let delivered = deliver(&text, mode, &binding, is_current);
+    let access = DeliveryAccess {
+        session: is_current,
+        context: &context_current,
+        source: &source_current,
+    };
+    let delivered = deliver(&text, mode, &binding, access);
     if matches!(&delivered, Ok(Delivered::Cancelled)) {
-        return Err(DictationError::Cancelled.into());
+        recover()?;
+        return Err(DictationError::ContextChanged.into());
     }
-    if let Some(outcome) = outcome_for_delivery(&binding, &delivered) {
+    let retain = access.can_publish();
+    if !retain && matches!(delivered, Ok(Delivered::Shown)) {
+        recover()?;
+        return Err(DictationError::ContextChanged.into());
+    }
+    if retain
+        && let Some(outcome) = outcome_for_delivery(&binding, &delivered)
+    {
         recent.keep(shared, &text, outcome, &started_in);
     }
     let delivered = delivered?;
     let inserted = delivered == Delivered::Inserted;
-    if inserted {
+    if inserted && retain {
         keep_for_learning(shared, &spoken, &job.pressed);
     }
-    let read_back = inserted
+    let read_back = (inserted && retain)
         .then(|| ReadBack::of(&binding, &job.pressed, &text, shared))
         .flatten();
-    let suppress_text = should_suppress_ui_text(&binding, &delivered, started_in.password_manager);
+    let suppress_text =
+        !retain || should_suppress_ui_text(&binding, &delivered, started_in.password_manager);
     let notice = match delivered {
         Delivered::Inserted | Delivered::Shown | Delivered::Cancelled => None,
         Delivered::Copied(notice) => Some(notice),
         Delivered::Withheld(check) => Some(lokalbot_i18n::tr(clipboard_message(check)).to_string()),
     };
-    let context = prepared.context_use.map(|used| {
+    let context = prepared.context_use.filter(|_| retain).map(|used| {
         used.summary(
             |key| lokalbot_i18n::tr(key).to_string(),
             |key, value| lokalbot_i18n::format(key, &[("0", value.to_string())]),
@@ -1125,19 +1186,39 @@ enum Delivered {
     Cancelled,
 }
 
+#[derive(Clone, Copy)]
+struct DeliveryAccess<'a> {
+    session: &'a dyn Fn() -> bool,
+    context: &'a dyn Fn() -> bool,
+    source: &'a dyn Fn() -> bool,
+}
+
+impl DeliveryAccess<'_> {
+    fn current(self) -> bool {
+        (self.session)() && (self.context)()
+    }
+
+    fn can_publish(self) -> bool {
+        if !self.current() || !(self.source)() {
+            return false;
+        }
+        self.current()
+    }
+}
+
 fn deliver(
     text: &str,
     mode: DictationOutputMode,
     binding: &Binding,
-    is_current: &dyn Fn() -> bool,
+    access: DeliveryAccess<'_>,
 ) -> Result<Delivered> {
     deliver_with(
         text,
         mode,
         binding,
-        is_current,
+        access,
         &|| focus::read_focus(focus::DELIVERY_DEADLINE),
-        &|text, still_valid| paste_checked(text, still_valid),
+        &|text, still_valid| paste_authorized(text, still_valid, &|| access.can_publish()),
         &lokalbot_platform::copy_to_clipboard,
     )
 }
@@ -1148,23 +1229,32 @@ fn deliver_with(
     text: &str,
     mode: DictationOutputMode,
     binding: &Binding,
-    is_current: &dyn Fn() -> bool,
+    access: DeliveryAccess<'_>,
     read: &dyn Fn() -> FocusRead,
     paste: PasteFn<'_>,
     copy: &dyn Fn(&str) -> Result<()>,
 ) -> Result<Delivered> {
-    if !is_current() {
+    if !access.current() {
         return Ok(Delivered::Cancelled);
     }
     let copied = lokalbot_i18n::tr("Copied to the clipboard").to_string();
     match mode {
         DictationOutputMode::ShowInApp => Ok(Delivered::Shown),
         DictationOutputMode::Clipboard => {
+            if !access.can_publish() {
+                return Ok(Delivered::Cancelled);
+            }
             copy(text)?;
             Ok(Delivered::Copied(copied))
         }
         DictationOutputMode::Paste => {
             let withhold = |check| {
+                if !access.can_publish() {
+                    if check == DeliveryCheck::SecureField {
+                        return Err(SecureClipboardFailure.into());
+                    }
+                    return Ok(Delivered::Cancelled);
+                }
                 copy(text).map_err(|err| {
                     if check == DeliveryCheck::SecureField {
                         err.context(SecureClipboardFailure)
@@ -1175,7 +1265,10 @@ fn deliver_with(
                 Ok(Delivered::Withheld(check))
             };
             let check = binding.check(read);
-            if !is_current() {
+            if !access.current() {
+                if check == DeliveryCheck::SecureField {
+                    return Err(SecureClipboardFailure.into());
+                }
                 return Ok(Delivered::Cancelled);
             }
             if check != DeliveryCheck::Deliverable {
@@ -1183,13 +1276,24 @@ fn deliver_with(
             }
             let mut queued = DeliveryCheck::Deliverable;
             let outcome = paste(text, &mut || {
-                if !is_current() {
+                if !access.current() {
                     return false;
                 }
                 queued = binding.check(read);
-                queued == DeliveryCheck::Deliverable && is_current()
+                queued == DeliveryCheck::Deliverable && access.current()
             });
-            if !is_current() {
+            let committed = matches!(
+                outcome,
+                Ok(PasteOutcome::Pasted | PasteOutcome::LeftOnClipboard)
+            );
+            if !(access.session)()
+                || (!committed && !(access.context)())
+                || (matches!(outcome, Ok(PasteOutcome::Skipped))
+                    && queued == DeliveryCheck::Deliverable)
+            {
+                if queued == DeliveryCheck::SecureField {
+                    return Err(SecureClipboardFailure.into());
+                }
                 return Ok(Delivered::Cancelled);
             }
             if queued == DeliveryCheck::SecureField {
@@ -1200,6 +1304,9 @@ fn deliver_with(
                 Ok(PasteOutcome::LeftOnClipboard) => Ok(Delivered::Copied(copied)),
                 Ok(PasteOutcome::Skipped) => withhold(queued),
                 Err(err) => {
+                    if !access.can_publish() {
+                        return Ok(Delivered::Cancelled);
+                    }
                     copy(text)?;
                     Ok(Delivered::Copied(format!("{copied} ({err})")))
                 }
@@ -1694,7 +1801,12 @@ mod tests {
                 self.copied.borrow_mut().push(text.to_string());
                 Ok(())
             };
-            deliver_with("text", mode, binding, &is_current, &read, &paste, &copy)
+            let access = DeliveryAccess {
+                session: &is_current,
+                context: &|| true,
+                source: &|| true,
+            };
+            deliver_with("text", mode, binding, access, &read, &paste, &copy)
         }
     }
 
@@ -1704,6 +1816,78 @@ mod tests {
 
     fn still(identity: Option<&str>) -> FocusRead {
         FocusRead::Snapshot(snapshot(identity))
+    }
+
+    #[test]
+    fn revocation_during_the_queued_focus_read_blocks_paste_and_copy() {
+        let allowed = Cell::new(true);
+        let queued = Cell::new(false);
+        let result = deliver_with(
+            "private",
+            DictationOutputMode::Paste,
+            &at_field("a"),
+            DeliveryAccess {
+                session: &|| true,
+                context: &|| allowed.get(),
+                source: &|| true,
+            },
+            &|| {
+                if queued.replace(true) {
+                    allowed.set(false);
+                }
+                still(Some("a"))
+            },
+            &|_, valid| {
+                assert!(!valid());
+                Ok(PasteOutcome::Skipped)
+            },
+            &|_| panic!("revoked text copied"),
+        );
+        assert!(!allowed.get());
+        assert_eq!(result.unwrap(), Delivered::Cancelled);
+    }
+
+    #[test]
+    fn a_changed_source_blocks_both_direct_copy_and_paste_error_fallback() {
+        for mode in [DictationOutputMode::Clipboard, DictationOutputMode::Paste] {
+            let result = deliver_with(
+                "private",
+                mode,
+                &at_field("a"),
+                DeliveryAccess {
+                    session: &|| true,
+                    context: &|| true,
+                    source: &|| false,
+                },
+                &|| still(Some("a")),
+                &|_, _| Err(anyhow!("paste unavailable")),
+                &|_| panic!("stale text copied"),
+            );
+            assert_eq!(result.unwrap(), Delivered::Cancelled);
+        }
+    }
+
+    #[test]
+    fn revocation_after_the_paste_does_not_invite_a_retry() {
+        let allowed = Cell::new(true);
+        let result = deliver_with(
+            "private",
+            DictationOutputMode::Paste,
+            &at_field("a"),
+            DeliveryAccess {
+                session: &|| true,
+                context: &|| allowed.get(),
+                source: &|| true,
+            },
+            &|| still(Some("a")),
+            &|_, valid| {
+                assert!(valid());
+                allowed.set(false);
+                Ok(PasteOutcome::Pasted)
+            },
+            &|_| panic!("duplicate delivery"),
+        );
+        assert_eq!(result.unwrap(), Delivered::Inserted);
     }
 
     #[test]
@@ -1774,7 +1958,11 @@ mod tests {
                 "sensitive",
                 DictationOutputMode::Paste,
                 &binding,
-                &|| true,
+                DeliveryAccess {
+                    session: &|| true,
+                    context: &|| true,
+                    source: &|| true,
+                },
                 &|| {
                     let mut field = snapshot(Some("a"));
                     field.secure = !first.replace(false);

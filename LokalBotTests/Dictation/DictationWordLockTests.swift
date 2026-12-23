@@ -42,6 +42,18 @@ final class DictationWordLockTests: XCTestCase {
         XCTAssertEqual(broken("Marko said yes", "He said yes."), [], "a sentence's first word isn't treated as a name")
     }
 
+    func testNameCorrectionsCanReassignAnEarlierMatchWithoutSharingIt() {
+        let spoken = "tell Nadia and Nadjia about it"
+        for cleaned in ["Tell Nadja and Nida about it.", "Tell Nida and Nadja about it."] {
+            XCTAssertEqual(broken(spoken, cleaned, glossary: "Nadja Nida"), [])
+            XCTAssertEqual(DictationWordLock.broken(
+                spoken: spoken, cleaned: cleaned, screenTerms: ["Nadja", "Nida"]), [])
+        }
+        XCTAssertEqual(broken(spoken, "Tell Nadja about it.", glossary: "Nadja Nida"), [.names])
+        XCTAssertEqual(broken("check Co Typing today", "Check Cotyping today.", glossary: "Cotyping"), [])
+        XCTAssertEqual(broken("check Co Typing and Cotypin today", "Check Cotyping today.", glossary: "Cotyping"), [.names])
+    }
+
     func testWhatRealSpeechRecognitionLooksLikeDoesNotTripTheLock() {
         XCTAssertEqual(broken("we checked the items Related to the order Was it shipped",
                               "We checked the items related to the order. Was it shipped?"), [],

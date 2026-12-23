@@ -218,27 +218,60 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
                 unmatchedNames.append(name)
             }
         }
-        let compoundCandidates = availableRespellings
-        var missing: [String] = []
-        for name in unmatchedNames {
-            let keyFolded = folded(name.lowercased())
-            if let index = availableRespellings.firstIndex(where: { distance($0, keyFolded) <= 2 }) {
-                availableRespellings.remove(at: index)
-                continue
-            }
-            let joinedMatch = compoundCandidates.contains { term in
-                guard term.count > keyFolded.count, term.contains(keyFolded) else { return false }
-                return spokenWords.indices.contains { index in
-                    guard spokenWords[index] == keyFolded else { return false }
-                    let withPrev = index > 0 ? spokenWords[index - 1] + keyFolded : ""
-                    let withNext = index + 1 < spokenWords.count ? keyFolded + spokenWords[index + 1] : ""
-                    return (!withPrev.isEmpty && (term.contains(withPrev) || distance(term, withPrev) <= 2))
-                        || (!withNext.isEmpty && (term.contains(withNext) || distance(term, withNext) <= 2))
+        guard !unmatchedNames.isEmpty, !availableRespellings.isEmpty else { return unmatchedNames }
+        func candidates(for name: String) -> [Int] {
+            let key = folded(name)
+            return availableRespellings.indices.filter { index in
+                let term = availableRespellings[index]
+                if distance(term, key) <= 2 { return true }
+                guard term.count > key.count, term.contains(key) else { return false }
+                return spokenWords.indices.contains { i in
+                    guard spokenWords[i] == key else { return false }
+                    func matches(_ joined: String) -> Bool {
+                        term.contains(joined) || distance(term, joined) <= 2
+                    }
+                    return (i > 0 && matches(spokenWords[i - 1] + key))
+                        || (i + 1 < spokenWords.count && matches(key + spokenWords[i + 1]))
                 }
             }
-            if !joinedMatch { missing.append(name) }
         }
-        return missing
+        let edges = unmatchedNames.map(candidates)
+        let missing = unmatched(edges, slots: availableRespellings.count)
+        if missing.isEmpty { return [] }
+        var groups: [[Int]] = []
+        var i = 0
+        while i < unmatchedNames.count {
+            let first = folded(unmatchedNames[i])
+            if i + 1 < unmatchedNames.count {
+                let second = folded(unmatchedNames[i + 1])
+                let joined = first + second
+                let options = availableRespellings.indices.filter { availableRespellings[$0] == joined }
+                if !options.isEmpty, zip(spokenWords, spokenWords.dropFirst()).contains(where: { $0.0 == first && $0.1 == second }) {
+                    groups.append(options)
+                    i += 2
+                    continue
+                }
+            }
+            groups.append(edges[i])
+            i += 1
+        }
+        if groups.count < edges.count, unmatched(groups, slots: availableRespellings.count).isEmpty { return [] }
+        return missing.map { unmatchedNames[$0] }
+    }
+
+    private static func unmatched(_ choices: [[Int]], slots: Int) -> [Int] {
+        var owners = [Int?](repeating: nil, count: slots)
+        var visited = Array(repeating: -1, count: slots)
+        func assign(_ name: Int, search: Int) -> Bool {
+            for index in choices[name] where visited[index] != search {
+                visited[index] = search
+                if let previous = owners[index], !assign(previous, search: search) { continue }
+                owners[index] = name
+                return true
+            }
+            return false
+        }
+        return choices.indices.filter { !assign($0, search: $0) }
     }
 
     private static let spokenLetterNames: [String: String] = [
@@ -374,6 +407,12 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
 
         let droppedSpoken = droppedSpokenWords(
             spokenFolded: spokenFolded, cleanedFolded: cleanedFolded)
+        if addedOrdered.count > 1, addedOrdered.count <= droppedSpoken.count {
+            let options = addedOrdered.map { term in
+                droppedSpoken.indices.filter { screenTermMatchesSpoken(term, droppedSpoken[$0]) }
+            }
+            if unmatched(options, slots: droppedSpoken.count).isEmpty { return [] }
+        }
         var used = Array(repeating: false, count: droppedSpoken.count)
         var injected: [String] = []
         var index = 0

@@ -235,6 +235,27 @@ final class DictationGroundingTests: XCTestCase {
         XCTAssertEqual(DictationWindowTextPolicy.production.apply("Short window."), "Short window.")
     }
 
+    func testASRTermsStillRequireTheirSourceWhenAlreadySpelledCorrectly() async throws {
+        var settings = configuration()
+        settings.dictationUseScreenContext = true
+        let context = DictationScreenContext(
+            appName: "Messages", bundleID: nil, windowTitle: "Chat",
+            visibleText: "Nadja: 42", draftExcluded: true)
+        let speech = "I already asked Nadja."
+        XCTAssertTrue(DictationScreenVocabulary.cleanupTerms(from: context, spokenText: speech).isEmpty)
+        for changedDuringGeneration in [false, true] {
+            let engine = GroundingTestEngine()
+            do {
+                _ = try await DictationTextPreparation.prepare(
+                    speech: speech, settings: settings, screenContext: { context }, screenSeededASR: true,
+                    validateScreenContext: { _ in changedDuringGeneration && engine.calls == 0 },
+                    makeEngine: { _ in engine })
+                XCTFail("A seeded transcript outlived its source")
+            } catch DictationComposeError.contextChanged { }
+            XCTAssertEqual(engine.calls, changedDuringGeneration ? 1 : 0)
+        }
+    }
+
     func testRevokedGrantDuringModelPreparationPreventsGeneration() async throws {
         let settings = configuration(), snapshot = try visible(), engine = GroundingTestEngine()
         var current = settings

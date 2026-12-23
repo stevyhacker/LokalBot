@@ -53,8 +53,8 @@ def contains(text, phrase):
 
 
 def contains_exact(text, term):
-    normalized_text = unicodedata.normalize('NFC', text).casefold()
-    normalized_term = unicodedata.normalize('NFC', term).casefold()
+    normalized_text = unicodedata.normalize('NFC', text)
+    normalized_term = unicodedata.normalize('NFC', term)
     if not normalized_term:
         return False
     pattern = r'(?<!\w)' + re.escape(normalized_term) + r'(?!\w)'

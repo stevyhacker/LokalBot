@@ -19,6 +19,8 @@ Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs`, `LokalBot/Dictation/D
 
 The cleanup-only prompt asks the model to keep numbers, names and negation, but a 4B model doesn't always: v2's "na 3 sastanka" came back as "na tri sastanka". The cleaned text is checked against the transcript. The spoken digits must come back in order, ignoring separators ("1,500", "9:30"); new digits need spoken number words, and dropped ones a self-correction. A spoken negation must still be negated, by meaning ("not anything" may become "nothing"); a sentence's opening "no" after fillers is an answer. A capitalized word that isn't a sentence's first word must remain, ignoring case, or be respelled to a glossary term. Self-corrections ("3, no, 4", "I mean", "actually") exempt what they correct, because cleanup is meant to drop false starts. Before that fallback, English number words that line up in order with spoken digits the cleaned text lost are turned back into those digits (`DictationWordLock.restoringDigits`), also when an everyday "rather" or "wait" exempted the digit check: long dictations showed the model writing "three releases" for "3 releases", and falling back there would bring every filler back. When a check still fails, the transcript is inserted instead, as Transcribe would insert it, and the log names only the check. Writing requests are not checked, since their answer is meant to differ from the speech. On the replay sets the lock took cleaned direct speech from 425/435 to 430/435, every fix being v2's Serbian digit case, and changed no correct output; on 399 real dictations held out from tuning it never fired, and on 150 longer ones it fell back once. Rules that compared exact capitals, digit runs or negation words fired mostly on good cleanups of real speech (`Benchmarks/transcribe/Dictation/results/2026-11-21-word-lock`).
 
+Each corrected name needs its own occurrence in the output. Reserve literal spellings first, then match the remaining names to glossary or screen spellings. When a name has two possible spellings, an earlier match can move to free the only spelling that fits another name. Two adjacent parts of one compound can share its exact joined spelling. The same occurrence cannot also account for a separate name.
+
 Where: `LokalBot/Dictation/DictationWordLock.swift` (`DictationWordLock`), `LokalBot/Dictation/DictationTextPreparation.swift` (`DictationTextPreparation.prepare`), `LokalBot/Dictation/DictationContextReplay.swift` (`wordLock`), `Benchmarks/transcribe/Dictation/context_replay.py` (`--word-lock`), `Benchmarks/transcribe/Dictation/results/2026-11-21-word-lock/REPORT.md`, `LokalBotTests/Dictation/DictationWordLockTests.swift`.
 
 ### A relay counts as a writing request only when it points at context
@@ -45,11 +47,13 @@ Someone is waiting to insert the text, and without options the built-in server w
 
 Where: `LokalBot/Dictation/DictationTextPreparation.swift` (`DictationTextPreparation.prepare`).
 
-### A composition is re-checked around the model call, and the transcript always survives
+### Screen-assisted speech stays bound to its source through delivery
 
-A composition frozen at the shortcut is re-validated around the model call: a revoked grant, changed exclusions, changed destinations or a changed source reject it (`DictationGrounding.permissionsMatch`). A rejected or failed Compose must not lose minutes of transcribed speech; the transcript is kept.
+Compose checks the grants, exclusions, model destination and source before and after generation. A local speech model can already have used screen terms even when every spelling in its transcript is correct and cleanup needs no hints. Keep that transcript out of previews and history until delivery passes the same checks. If Compose fails, ordinary speech remains recoverable. For speech that used screen hints, decode the original audio locally with the original prompt. If recovery fails or the field is protected, discard the transcript.
 
-Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`permissions_match`, `prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
+Fitting text, waiting in the paste queue and reading the clipboard can all outlast a grant. Check access again before publication, including a delayed pasteboard read or a fallback copy. Restore the old clipboard only if the pending paste still owns it. Once the destination has read the paste on macOS, or the system has dispatched it on Windows or Linux, later revocation prevents new history, learning and read-back work. Reporting that paste as failed could prompt a duplicate insertion.
+
+Where: `LokalBot/Dictation/DictationCoordinator.swift`, `LokalBot/Cotyping/CotypingInserter.swift`, `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`permissions_match`, `prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`), `LinuxWindows/crates/lokalbot-platform/src/insert.rs` (`paste_authorized`).
 
 ## Transcription
 

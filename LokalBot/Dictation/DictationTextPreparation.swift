@@ -7,6 +7,7 @@ enum DictationTextPreparation {
         var sourceTitles: [String] = []
         var contextIsCurrent: @MainActor () -> Bool = { true }
         var contextUse: DictationContextUse?
+        var screenSource: DictationScreenContext?
     }
 
     static let composeOptions = TextGenerationOptions(maxTokens: 4_096, reasoning: .off, temperature: 0.2)
@@ -16,6 +17,7 @@ enum DictationTextPreparation {
         speech: String,
         settings: AppSettings,
         screenContext: () async -> DictationScreenContext?,
+        screenSeededASR: Bool = false,
         visibleContext: () async -> CotypingVisibleContext.Snapshot? = { nil },
         memoryContext: (CotypingField, AppSettings) async -> CotypingMemoryContextProvider.Snapshot = { _, _ in .empty },
         currentSettings: @escaping () -> AppSettings? = { nil },
@@ -43,7 +45,11 @@ enum DictationTextPreparation {
         let screenTerms = cleansAsData
             ? context.map { DictationScreenVocabulary.cleanupTerms(from: $0, spokenText: speech) } ?? []
             : []
-        let usesScreenForGeneration = usesContext ? (context != nil) : !screenTerms.isEmpty
+        if screenSeededASR {
+            guard let context, context.draftExcluded, await validateScreenContext(context),
+                  permissionsCurrent() else { throw DictationComposeError.contextChanged }
+        }
+        let usesScreenForGeneration = screenSeededASR || (usesContext ? (context != nil) : !screenTerms.isEmpty)
         let visible = usesContext && settings.dictationUseVisibleContext ? await visibleContext() : nil
         try Task.checkCancellation()
         guard permissionsCurrent() else { throw DictationComposeError.contextChanged }
@@ -102,7 +108,7 @@ enum DictationTextPreparation {
             screenTerms: cleansAsData && !screenTerms.isEmpty)
         return Result(text: locked.text, compositionModel: engine.displayName,
                       sourceTitles: memory.selection.sourceTitles, contextIsCurrent: isCurrent,
-                      contextUse: contextUse)
+                      contextUse: contextUse, screenSource: usesScreenForGeneration ? context : nil)
     }
 }
 

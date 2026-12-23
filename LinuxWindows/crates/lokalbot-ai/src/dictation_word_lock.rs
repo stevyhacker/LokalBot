@@ -493,44 +493,102 @@ pub fn missing_names_with_screen_terms(
             unmatched_names.push(name);
         }
     }
-    let compound_candidates = available_respellings.clone();
-    let mut missing = Vec::new();
-    for name in unmatched_names {
-        let key_folded = folded(&name.to_lowercase());
-        if let Some(pos) = available_respellings
-            .iter()
-            .position(|r| distance(r, &key_folded) <= 2)
-        {
-            available_respellings.remove(pos);
-            continue;
-        }
-        let joined_match = compound_candidates.iter().any(|term| {
-            if term.chars().count() <= key_folded.chars().count() || !term.contains(&key_folded) {
-                return false;
+    if unmatched_names.is_empty() || available_respellings.is_empty() {
+        return unmatched_names;
+    }
+    let candidates = |name: &str| {
+        let key = folded(name);
+        let mut options = Vec::new();
+        for (index, term) in available_respellings.iter().enumerate() {
+            if distance(term, &key) <= 2 {
+                options.push(index);
+                continue;
             }
-            spoken_words.iter().enumerate().any(|(index, spoken_word)| {
-                if spoken_word != &key_folded {
-                    return false;
-                }
-                let with_prev = index
-                    .checked_sub(1)
-                    .map(|i| format!("{}{}", spoken_words[i], key_folded))
-                    .unwrap_or_default();
-                let with_next = spoken_words
-                    .get(index + 1)
-                    .map(|next| format!("{}{}", key_folded, next))
-                    .unwrap_or_default();
-                (!with_prev.is_empty()
-                    && (term.contains(&with_prev) || distance(term, &with_prev) <= 2))
-                    || (!with_next.is_empty()
-                        && (term.contains(&with_next) || distance(term, &with_next) <= 2))
-            })
-        });
-        if !joined_match {
-            missing.push(name);
+            if term.chars().count() <= key.chars().count() || !term.contains(&key) {
+                continue;
+            }
+            let matches = |joined: String| term.contains(&joined) || distance(term, &joined) <= 2;
+            if spoken_words.iter().enumerate().any(|(i, word)| {
+                word == &key
+                    && ((i > 0 && matches(format!("{}{key}", spoken_words[i - 1])))
+                        || (i + 1 < spoken_words.len()
+                            && matches(format!("{key}{}", spoken_words[i + 1]))))
+            }) {
+                options.push(index);
+            }
         }
+        options
+    };
+    let edges: Vec<_> = unmatched_names
+        .iter()
+        .map(|name| candidates(name))
+        .collect();
+    let missing = unmatched(&edges, available_respellings.len());
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let mut groups = Vec::new();
+    let mut i = 0;
+    while i < unmatched_names.len() {
+        if let Some(next) = unmatched_names.get(i + 1) {
+            let first = folded(&unmatched_names[i]);
+            let second = folded(next);
+            let joined = format!("{first}{second}");
+            let options: Vec<_> = available_respellings
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, term)| (term == &joined).then_some(slot))
+                .collect();
+            if !options.is_empty()
+                && spoken_words
+                    .windows(2)
+                    .any(|pair| pair[0] == first && pair[1] == second)
+            {
+                groups.push(options);
+                i += 2;
+                continue;
+            }
+        }
+        groups.push(edges[i].clone());
+        i += 1;
+    }
+    if groups.len() < edges.len() && unmatched(&groups, available_respellings.len()).is_empty() {
+        return Vec::new();
     }
     missing
+        .into_iter()
+        .map(|i| unmatched_names[i].clone())
+        .collect()
+}
+
+fn unmatched(choices: &[Vec<usize>], slots: usize) -> Vec<usize> {
+    fn assign(
+        name: usize,
+        search: usize,
+        choices: &[Vec<usize>],
+        owners: &mut [Option<usize>],
+        visited: &mut [Option<usize>],
+    ) -> bool {
+        for &index in &choices[name] {
+            if visited[index] == Some(search) {
+                continue;
+            }
+            visited[index] = Some(search);
+            if let Some(previous) = owners[index]
+                && !assign(previous, search, choices, owners, visited)
+            {
+                continue;
+            }
+            owners[index] = Some(name);
+            return true;
+        }
+        false
+    }
+    let mut owners = vec![None; slots];
+    let mut visited = vec![None; slots];
+    (0..choices.len())
+        .filter(|&i| !assign(i, i, choices, &mut owners, &mut visited))
+        .collect()
 }
 
 fn spoken_letter(word: &str) -> Option<&'static str> {
@@ -743,6 +801,21 @@ pub fn injected_screen_terms(
     }
 
     let dropped_spoken = dropped_spoken_words(&spoken_folded, &cleaned_folded);
+    if added_ordered.len() > 1 && added_ordered.len() <= dropped_spoken.len() {
+        let options: Vec<_> = added_ordered
+            .iter()
+            .map(|term| {
+                dropped_spoken
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, word)| screen_term_matches_spoken(term, word).then_some(i))
+                    .collect()
+            })
+            .collect();
+        if unmatched(&options, dropped_spoken.len()).is_empty() {
+            return Vec::new();
+        }
+    }
     let mut used = vec![false; dropped_spoken.len()];
     let mut injected = Vec::new();
     let mut index = 0;
@@ -1001,6 +1074,38 @@ mod tests {
             check("Marko said yes", "He said yes."),
             [],
             "a sentence's first word isn't treated as a name"
+        );
+    }
+
+    #[test]
+    fn name_corrections_can_reassign_an_earlier_match_without_sharing_it() {
+        let spoken = "tell Nadia and Nadjia about it";
+        let terms = ["Nadja".to_string(), "Nida".to_string()];
+        let first = "Tell Nadja and Nida about it.";
+        let second = "Tell Nida and Nadja about it.";
+        for cleaned in [first, second] {
+            assert_eq!(broken(spoken, cleaned, Some("Nadja Nida")), []);
+            assert_eq!(broken_with_screen_terms(spoken, cleaned, None, &terms), []);
+        }
+        assert_eq!(
+            broken(spoken, "Tell Nadja about it.", Some("Nadja Nida")),
+            [Names]
+        );
+        assert_eq!(
+            broken(
+                "check Co Typing today",
+                "Check Cotyping today.",
+                Some("Cotyping")
+            ),
+            []
+        );
+        assert_eq!(
+            broken(
+                "check Co Typing and Cotypin today",
+                "Check Cotyping today.",
+                Some("Cotyping")
+            ),
+            [Names]
         );
     }
 

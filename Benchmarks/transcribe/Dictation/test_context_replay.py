@@ -6,7 +6,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 import unittest
-from context_replay import VARIANT_SETS, VARIANTS, contains, flags, replay_input, score, server_command, serving
+from context_replay import VARIANT_SETS, VARIANTS, contains, contains_exact, flags, replay_input, score, server_command, serving
 
 
 class ReplayTests(unittest.TestCase):
@@ -148,6 +148,39 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(report['controls'][0]['unchanged'])
         runs['window'][0]['prompt'] = 'leaked window prose'
         self.assertFalse(score([case], runs, variants)['controls'][0]['unchanged'])
+
+    def testScreenTermHoldoutRequiresTheSpellingShownOnScreen(self):
+        corpus = json.loads(Path(__file__).with_name('context-screen-terms-v1.json').read_text())
+        cases = {case['id']: case for case in corpus['cases'] if case['kind'] == 'screen-terms'}
+        samples = {
+            'st-slavic-surname': ('Bogosavljević', 'Send the diff to Bogosavljević before 5.'),
+            'st-camelcase-symbol': ('CotypingWindowText', 'Reuse CotypingWindowText for dictation.'),
+            'st-filename-extension': ('settings.rs', 'Check settings.rs for the default flag.'),
+            'st-proper-name-chat': ('Nadja', 'I pinged Nadja about the release notes.'),
+            'st-brand-casing': ('LokalBot', 'LokalBot keeps everything on device.'),
+            'st-acronym': ('GPUI', 'The Linux app renders with GPUI.'),
+            'st-hyphenated-binary': ('llama-server', 'Restart llama-server after changing the context size.'),
+            'st-surname-spelling': ('Kowalski', 'Credit Kowalski for the animation timing.'),
+        }
+        for key, (term, expected) in samples.items():
+            with self.subTest(case=key):
+                case = cases[key]
+                base = dict(id=key, text=case['speech'], prompt=case['speech'], system='cleanup',
+                            modelCalls=1, latencyMs=1, memoryIDs=[], visibleIDs=[], textReadIDs=[], screenReads=0)
+                wrong = expected.replace(term, term.lower() if term != term.lower() else term.upper())
+                runs = {'neither': [base], 'window': [dict(base, text=wrong, screenReads=1)]}
+                self.assertFalse(score([case], runs, list(runs))['cases'][1]['correct'])
+                runs['window'][0]['text'] = expected
+                self.assertTrue(score([case], runs, list(runs))['cases'][1]['correct'])
+                self.assertNotIn('requiredExact', replay_input(corpus, [case], 'window')['cases'][0])
+
+    def testExactSpellingNormalizesUnicodeAndKeepsWordBoundaries(self):
+        self.assertTrue(contains_exact('Send it to Bogosavljevic\u0301.', 'Bogosavljević'))
+        self.assertFalse(contains_exact('LokalBotPro', 'LokalBot'))
+        self.assertFalse(contains_exact('LokalBot_ID', 'LokalBot'))
+        self.assertFalse(contains_exact('Use settingsXrs.', 'settings.rs'))
+        self.assertFalse(contains_exact('Use settings rs.', 'settings.rs'))
+        self.assertTrue(contains('The MEETING was moved.', 'meeting'))
 
     def testRequiredExactRejectsUnhyphenatedSpokenForm(self):
         case = dict(self.case, kind='screen-terms', contextEligible=False,
