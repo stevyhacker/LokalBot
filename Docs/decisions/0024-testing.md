@@ -59,6 +59,12 @@ AppKit invokes key-equivalent handling inside its event dispatch. Publishing the
 
 Where: `LokalBot/AppLifecycle.swift` (`AppDelegate.openUITestWindow`).
 
+### The required UI gate builds and runs on macOS 26 with Xcode 26.4.1
+
+The required `UI Tests` workflow (`XCUITest (macOS)`) builds and runs on `macos-26` with Xcode 26.4.1, matching Build, Nightly and Release and avoiding hosted `macos-15` runner capacity cancellations. macOS 15 checks remain available on demand through `.github/workflows/ui-tests-macos15.yml` (built on `macos-26` with 26.4.1 and run on `macos-15` with Xcode 26.3, with an optional `include_visual` dispatch input for the 78-capture visual matrix), and are not a merge or release gate.
+
+Where: `.github/workflows/ui-tests.yml`, `.github/workflows/ui-tests-macos15.yml`, `RELEASING.md`.
+
 ## Scripted window captures
 
 ### A capture size is the outer window size and is applied before the content exists

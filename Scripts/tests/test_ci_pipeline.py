@@ -888,7 +888,7 @@ class TestArtifactTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertFalse(products.matches(built, dict(tested, **{key: 'changed'}), 'ui'))
 
-    def test_required_ui_gate_builds_on_macos_26_and_tests_on_macos_15(self):
+    def test_required_ui_gate_builds_and_tests_on_macos_26(self):
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         build = workflow.split('\n  build:\n', 1)[1].split('\n  build-smoke:\n', 1)[0]
         self.assertIn("runs-on: ${{ inputs.build_runner || 'macos-26' }}", build)
@@ -897,8 +897,13 @@ class TestArtifactTests(unittest.TestCase):
         for job in ['build-smoke', 'shards']:
             block = workflow.split(f'\n  {job}:\n', 1)[1].split('      - name: Verify and restore compiled UI tests', 1)[0]
             with self.subTest(job=job):
-                self.assertIn("runs-on: ${{ inputs.runner || 'macos-15' }}", block)
-                self.assertIn("xcode-version: ${{ inputs.xcode || '26.3' }}", block)
+                self.assertIn("runs-on: ${{ inputs.runner || 'macos-26' }}", block)
+                self.assertIn("xcode-version: ${{ inputs.xcode || '26.4.1' }}", block)
+        macos15 = (ROOT / '.github/workflows/ui-tests-macos15.yml').read_text()
+        self.assertIn('runner: macos-15', macos15)
+        self.assertIn('xcode: "26.3"', macos15)
+        self.assertIn('include_visual: ${{ inputs.include_visual }}', macos15)
+        self.assertFalse((ROOT / '.github/workflows/ui-tests-macos26.yml').exists())
 
     def test_tar_round_trip_preserves_executables_and_rejects_stale_or_tampered_products(self):
         with tempfile.TemporaryDirectory() as temp:

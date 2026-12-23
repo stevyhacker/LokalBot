@@ -197,15 +197,15 @@ notes, which GitHub doesn't show on the release page:
 `<!-- no explainer: only small additions to existing pages -->`. The preflight
 can't tell which bullets are major, so check each one while writing the notes.
 
-Build (including its Tests job), Nightly and Release use Xcode **26.4.1** (build
-**17E202**) on `macos-26` runners; MLX 0.32.3 and later need its Swift 6.3 toolchain,
-and the `macos-15` image has no Xcode newer than 26.3. 0.8.0 used Xcode 26.3 build
-**17C529**. The required UI Tests gate builds its products on `macos-26` with 26.4.1
-and runs them on `macos-15` with Xcode 26.3, the app's oldest supported macOS
-(`Scripts/ci/test-products.py` accepts that toolchain difference for UI products
-only); **UI Tests (macOS 26)** builds and runs the same suite with 26.4.1,
-weekly and on demand (`gh workflow run ui-tests-macos26.yml --ref BRANCH`), and is
-not a merge or release gate until its known macOS 26 failures are fixed. Update
+Build (including its Tests job), Nightly, Release and the required UI Tests gate
+use Xcode **26.4.1** (build **17E202**) on `macos-26` runners; MLX 0.32.3 and
+later need its Swift 6.3 toolchain, and the `macos-15` image has no Xcode newer
+than 26.3. 0.8.0 used Xcode 26.3 build **17C529**. **UI Tests (macOS 15)** builds
+its products on `macos-26` with 26.4.1 and runs them on `macos-15` with Xcode
+26.3 on demand (`gh workflow run ui-tests-macos15.yml --ref BRANCH`, or add
+`-f include_visual=true` for the 78-capture visual matrix;
+`Scripts/ci/test-products.py` accepts that toolchain difference for UI products
+only), and is not a merge or release gate. Update
 explicit versions and runners together after hosted validation. The Build gate compiles the production app and its unit-test
 target. The UI workflow builds its separate host once, then runs its phases on two
 macOS runners in parallel: the critical group, functional-1 and Reduce Motion on

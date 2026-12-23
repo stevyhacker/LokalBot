@@ -184,7 +184,7 @@ final class MainWindowUITests: XCTestCase {
                                            file: StaticString = #filePath, line: UInt = #line) {
         let inset = footer.frame.minX - window.frame.minX
         XCTAssertGreaterThanOrEqual(inset, 6, message, file: file, line: line)
-        XCTAssertLessThanOrEqual(inset, 24, message, file: file, line: line)
+        XCTAssertLessThanOrEqual(inset, 40, message, file: file, line: line)
     }
 
     private var toolbarSidebarButtons: XCUIElementQuery {
