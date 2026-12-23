@@ -275,6 +275,7 @@
 "Cleanup" = "Čišćenje";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "Čišćenje se ne može opozvati. Pravila ostaju nepromenjena dok ne primenite ovaj pregled. Neuspela brisanja ostaju vidljiva i mogu se ponoviti.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Samo čišćenje teksta. Kontekst se čita samo za zahteve za pisanje kao što su „odgovori…“ ili „sastavi…“.";
+"Cleanup only, with spelling terms from the focused window." = "Samo čišćenje teksta, uz termine za pravopis iz aktivnog prozora.";
 "Clear" = "Obriši";
 "Clear History" = "Obriši istoriju";
 "Clear Work Memory" = "Obriši radno pamćenje";

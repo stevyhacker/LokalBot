@@ -277,6 +277,7 @@
 "Cleanup" = "清理";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "清理无法撤销。应用此次更改前，策略保持不变。删除失败的条目仍会显示，可再次尝试。";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "仅整理文字。只有“回复……”“起草……”等写作请求才会读取上下文。";
+"Cleanup only, with spelling terms from the focused window." = "仅整理文字，参考当前窗口中的拼写术语。";
 "Clear" = "清除";
 "Clear History" = "清除历史记录";
 "Clear Work Memory" = "清除工作记忆";

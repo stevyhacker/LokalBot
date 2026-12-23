@@ -5,6 +5,9 @@ import XCTest
 final class DictationContextPresentationTests: XCTestCase {
     func testLastResultSaysWhichContextWasUsed() {
         XCTAssertTrue(DictationContextUse(wasWritingRequest: false).summary().hasPrefix("Cleanup only."))
+        XCTAssertEqual(
+            DictationContextUse(wasWritingRequest: false, screenTerms: true).summary(),
+            "Cleanup only, with spelling terms from the focused window.")
         XCTAssertEqual(DictationContextUse(wasWritingRequest: true).summary(),
                        "Writing request. No enabled context matched it.")
         XCTAssertEqual(DictationContextUse(
@@ -19,6 +22,9 @@ final class DictationContextPresentationTests: XCTestCase {
         let chinese = DictationContextUse(wasWritingRequest: true, visibleText: true)
             .summary { AppLanguage.simplifiedChinese.localized($0) }
         XCTAssertEqual(chinese, "已使用：可见文字")
+        let chineseTerms = DictationContextUse(wasWritingRequest: false, screenTerms: true)
+            .summary { AppLanguage.simplifiedChinese.localized($0) }
+        XCTAssertEqual(chineseTerms, "仅整理文字，参考当前窗口中的拼写术语。")
     }
 
     func testWritingProfileSummaryNamesWhatIsSet() {

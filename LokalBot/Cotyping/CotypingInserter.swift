@@ -228,28 +228,39 @@ final class CotypingInserter {
     func insertViaPaste(
         _ text: String,
         fitToField: (@MainActor (String) async -> String)? = nil,
+        validateSource: @escaping @MainActor () async -> Bool = { true },
+        canPublish: @escaping @MainActor () -> Bool = { true },
         revalidateAfterWaiting: @escaping @MainActor () async -> Bool = { true }
     ) async -> PasteOutcome {
         await pasteQueue.run(stillWanted: revalidateAfterWaiting) { [weak self] in
             guard let self else { return .failed }
             let fitted = await fitToField?(text) ?? text
-            guard !Task.isCancelled else { return .skipped }
-            return await self.pasteAndConfirm(fitted, clipboardText: text)
+            guard !Task.isCancelled, canPublish() else { return .skipped }
+            guard await validateSource(), !Task.isCancelled, canPublish() else { return .skipped }
+            return await self.pasteAndConfirm(
+                fitted, clipboardText: text, validateSource: validateSource, canPublish: canPublish)
         } ?? .skipped
     }
 
-    private func pasteAndConfirm(_ text: String, clipboardText: String? = nil) async -> PasteOutcome {
+    private func pasteAndConfirm(
+        _ text: String, clipboardText: String, validateSource: @MainActor () async -> Bool,
+        canPublish: @escaping @MainActor () -> Bool
+    ) async -> PasteOutcome {
         let scrubbed = text.replacingOccurrences(of: "\r", with: "")
         guard !scrubbed.isEmpty else { return .failed }
         let pasteboard = NSPasteboard.general
         if pendingPasteboardRestore == nil {
             savedClipboardForRestore = Self.snapshotPasteboard(pasteboard)
         }
+        guard !Task.isCancelled, canPublish() else {
+            if pendingPasteboardRestore == nil { savedClipboardForRestore = nil }
+            return .skipped
+        }
         pendingPasteboardRestore?.cancel()
         pendingPasteboardRestore = nil
         let saved = savedClipboardForRestore ?? []
 
-        let handoff = DictationPasteboardHandoff(text: scrubbed)
+        let handoff = DictationPasteboardHandoff(text: scrubbed, canPublish: canPublish)
         activeHandoff = handoff
         guard handoff.place(on: pasteboard) else {
             Self.restorePasteboard(saved, to: pasteboard)
@@ -259,8 +270,14 @@ final class CotypingInserter {
         let expectedChangeCount = pasteboard.changeCount
         handoff.armConfirmation()
 
-        var sent = await pressPasteMenuItem()
-        if !sent { sent = postCommandV() }
+        func mayDispatch() -> Bool {
+            !handoff.confirmedRead && !Task.isCancelled && canPublish()
+        }
+        var sent = await pressPasteMenuItem(canPublish: mayDispatch)
+        if !sent, mayDispatch() {
+            if await handoff.revalidate(validateSource), mayDispatch() { sent = postCommandV() }
+        }
+        if handoff.confirmedRead { sent = true }
         guard sent else {
             if pasteboard.changeCount == expectedChangeCount {
                 Self.restorePasteboard(saved, to: pasteboard)
@@ -269,16 +286,32 @@ final class CotypingInserter {
             return .failed
         }
 
-        guard await handoff.waitForRead(timeout: Self.pasteReadTimeout) else {
-            if pasteboard.changeCount == expectedChangeCount {
-                pasteboard.clearContents()
-                pasteboard.setString((clipboardText ?? text).replacingOccurrences(of: "\r", with: ""), forType: .string)
+        if !(await handoff.waitForRead(timeout: Self.pasteReadTimeout)) {
+            let valid = await handoff.revalidate(validateSource)
+            if !handoff.confirmedRead {
+                defer { clearPendingPasteboardRestore() }
+                return Self.finishUnconfirmedPaste(
+                    clipboardText, on: pasteboard, saved: saved, expectedChangeCount: expectedChangeCount,
+                    authorized: valid && !Task.isCancelled && canPublish())
             }
-            clearPendingPasteboardRestore()
-            return .unconfirmed
         }
         schedulePasteboardRestore(saved: saved, expectedChangeCount: expectedChangeCount)
         return .pasted
+    }
+
+    static func finishUnconfirmedPaste(
+        _ text: String, on pasteboard: NSPasteboard, saved: [PasteboardItemSnapshot],
+        expectedChangeCount: Int, authorized: Bool
+    ) -> PasteOutcome {
+        if pasteboard.changeCount == expectedChangeCount {
+            guard authorized else {
+                restorePasteboard(saved, to: pasteboard)
+                return .skipped
+            }
+            pasteboard.clearContents()
+            pasteboard.setString(text.replacingOccurrences(of: "\r", with: ""), forType: .string)
+        }
+        return authorized ? .unconfirmed : .skipped
     }
 
     private func postCommandV() -> Bool {
@@ -300,7 +333,7 @@ final class CotypingInserter {
         return true
     }
 
-    private func pressPasteMenuItem() async -> Bool {
+    private func pressPasteMenuItem(canPublish: @MainActor () -> Bool) async -> Bool {
         guard let focusedElement = CotypingAXHelper.focusedElement(),
               let application = CotypingAXHelper.owningApplication(of: focusedElement) else {
             return false
@@ -311,6 +344,7 @@ final class CotypingInserter {
                 return true
             }
             cachedPasteMenuItems[pid] = nil
+            guard !Task.isCancelled, canPublish() else { return false }
         }
         guard let item = CotypingAXHelper.pasteMenuItem(forApplicationPID: pid),
               await Self.press(item) else {
@@ -397,12 +431,15 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
     static let sourceType = NSPasteboard.PasteboardType("org.nspasteboard.source")
 
     private let text: String
+    private let canPublish: @MainActor () -> Bool
+    private var publicationSuspended = false
     private var isArmed = false
     private(set) var confirmedRead = false
     private var waiter: CheckedContinuation<Bool, Never>?
 
-    init(text: String) {
+    init(text: String, canPublish: @escaping @MainActor () -> Bool = { true }) {
         self.text = text
+        self.canPublish = canPublish
     }
 
     @MainActor
@@ -424,6 +461,15 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
     }
 
     @MainActor
+    func revalidate(_ validate: @MainActor () async -> Bool) async -> Bool {
+        guard !publicationSuspended else { return false }
+        publicationSuspended = true
+        let valid = await validate()
+        publicationSuspended = !valid
+        return valid
+    }
+
+    @MainActor
     func waitForRead(timeout: Duration) async -> Bool {
         if confirmedRead { return true }
         return await withCheckedContinuation { continuation in
@@ -440,8 +486,12 @@ final class DictationPasteboardHandoff: NSObject, NSPasteboardItemDataProvider {
         item: NSPasteboardItem,
         provideDataForType type: NSPasteboard.PasteboardType
     ) {
-        item.setString(text, forType: type)
         MainActor.assumeIsolated {
+            guard !publicationSuspended, canPublish() else {
+                finishWaiting(false)
+                return
+            }
+            item.setString(text, forType: type)
             guard isArmed else { return }
             confirmedRead = true
             finishWaiting(true)

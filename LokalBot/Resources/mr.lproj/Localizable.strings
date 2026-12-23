@@ -275,6 +275,7 @@
 "Cleanup" = "साफसफाई";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "साफसफाई पूर्ववत करता येत नाही. हे पुनरावलोकन लागू करेपर्यंत धोरण बदलत नाही. अयशस्वी हटवणी दिसत राहते आणि पुन्हा प्रयत्न करता येतो.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "फक्त सुधारणा. “उत्तर द्या…” किंवा “मसुदा लिहा…” यांसारख्या लेखन विनंत्यांसाठीच संदर्भ वाचला जातो.";
+"Cleanup only, with spelling terms from the focused window." = "फक्त सुधारणा, सक्रिय विंडोमधील शुद्धलेखन शब्दांसह.";
 "Clear" = "पुसा";
 "Clear History" = "इतिहास पुसा";
 "Clear Work Memory" = "कामाची स्मृती पुसा";

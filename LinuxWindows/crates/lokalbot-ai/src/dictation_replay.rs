@@ -11,9 +11,10 @@ use lokalbot_core::Settings;
 use lokalbot_core::settings::DictationIntent;
 
 use crate::dictation::{
-    ComposeProviders, Profile, SavedFacts, ScreenContext, cleanup_system, cleanup_user_prompt,
-    compose_user_prompt, prepare_checked_with_lock,
+    ComposeProviders, Profile, SavedFacts, ScreenContext, cleanup_system_with_screen_terms,
+    cleanup_user_prompt, compose_user_prompt, prepare_checked_with_lock,
 };
+use crate::dictation_screen_vocabulary;
 use crate::dictation_word_lock::WordLock;
 use crate::prompts::DICTATION_COMPOSE_SYSTEM;
 use crate::think::ThinkClient;
@@ -223,6 +224,7 @@ pub fn replay_case(input: &Input, case: &Case, think: &ThinkClient) -> Observati
         bundle_id: None,
         window_title: s.window_title.clone(),
         visible_text: s.text.clone(),
+        draft_excluded: true,
     });
     let mut replayer = Replayer {
         think,
@@ -274,7 +276,12 @@ pub fn replay_case(input: &Input, case: &Case, think: &ThinkClient) -> Observati
                         None,
                     );
                 } else {
-                    observation.system = cleanup_system(&profile);
+                    let terms = screen
+                        .as_ref()
+                        .filter(|_| screen_reads > 0)
+                        .map(|s| dictation_screen_vocabulary::cleanup_terms(s, &spoken))
+                        .unwrap_or_default();
+                    observation.system = cleanup_system_with_screen_terms(&profile, &terms);
                     observation.prompt = cleanup_user_prompt(&spoken);
                 }
             }
@@ -486,7 +493,7 @@ mod tests {
         assert_eq!(lines[0]["text"], "We need 3 more testers by 9.");
         assert_eq!(lines[0]["modelCalls"], 1);
         assert_eq!(lines[0]["routedAsRequest"], false);
-        assert_eq!(lines[0]["screenReads"], 0);
+        assert_eq!(lines[0]["screenReads"], 1);
         assert_eq!(lines[1]["routedAsRequest"], true);
         assert_eq!(lines[1]["screenReads"], 1);
         assert!(
@@ -497,6 +504,7 @@ mod tests {
         );
         assert_eq!(lines[2]["text"], "keep this exactly");
         assert_eq!(lines[2]["modelCalls"], 0);
+        assert_eq!(lines[2]["screenReads"], 0);
         assert!(lines[2].get("routedAsRequest").is_none());
     }
 

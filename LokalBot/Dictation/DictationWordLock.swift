@@ -7,15 +7,20 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
     static let production: Self = .digitsNamesNegation
 
     enum Reason: String, Equatable, Sendable {
-        case digits, negation, names
+        case digits, negation, names, screenTerm
     }
 
-    func kept(spoken: String, cleaned: String, glossary: String? = nil) -> (text: String, broken: [Reason]) {
+    func kept(
+        spoken: String,
+        cleaned: String,
+        glossary: String? = nil,
+        screenTerms: [String] = []
+    ) -> (text: String, broken: [Reason]) {
         guard self == .digitsNamesNegation else { return (cleaned, []) }
-        let broken = Self.broken(spoken: spoken, cleaned: cleaned, glossary: glossary)
+        let broken = Self.broken(spoken: spoken, cleaned: cleaned, glossary: glossary, screenTerms: screenTerms)
         if broken.isEmpty || broken == [.digits], Self.digitSequence(spoken) != Self.digitSequence(cleaned),
            let restored = Self.restoringDigits(spoken: spoken, cleaned: cleaned),
-           Self.broken(spoken: spoken, cleaned: restored, glossary: glossary).isEmpty {
+           Self.broken(spoken: spoken, cleaned: restored, glossary: glossary, screenTerms: screenTerms).isEmpty {
             return (restored, [])
         }
         return broken.isEmpty ? (cleaned, []) : (spoken, broken)
@@ -128,7 +133,12 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
         return value + unit
     }
 
-    static func broken(spoken: String, cleaned: String, glossary: String? = nil) -> [Reason] {
+    static func broken(
+        spoken: String,
+        cleaned: String,
+        glossary: String? = nil,
+        screenTerms: [String] = []
+    ) -> [Reason] {
         let corrects = selfCorrects(spoken)
         var reasons: [Reason] = []
         let heard = digitSequence(spoken)
@@ -139,8 +149,12 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
             if !added && !dropped { reasons.append(.digits) }
         }
         if !corrects, !negations(spoken).isEmpty, negations(cleaned).isEmpty { reasons.append(.negation) }
-        if !corrects, !missingNames(spoken: spoken, cleaned: cleaned, glossary: glossary).isEmpty {
+        if !corrects, !missingNames(spoken: spoken, cleaned: cleaned, glossary: glossary, screenTerms: screenTerms).isEmpty {
             reasons.append(.names)
+        }
+        if !screenTerms.isEmpty,
+           !injectedScreenTerms(spoken: spoken, cleaned: cleaned, glossary: glossary, screenTerms: screenTerms).isEmpty {
+            reasons.append(.screenTerm)
         }
         return reasons
     }
@@ -180,13 +194,247 @@ enum DictationWordLock: String, Codable, Sendable, CaseIterable {
         return result
     }
 
-    static func missingNames(spoken: String, cleaned: String, glossary: String?) -> [String] {
-        let written = Set(words(cleaned).map { $0.lowercased() })
-        let respellings = words(glossary ?? "").map { $0.lowercased() }.filter(written.contains)
-        return names(spoken).filter { name in
+    static func missingNames(
+        spoken: String,
+        cleaned: String,
+        glossary: String?,
+        screenTerms: [String] = []
+    ) -> [String] {
+        let cleanedLower = words(cleaned).map { $0.lowercased() }
+        let written = Set(cleanedLower)
+        let combinedGlossary = [glossary ?? "", screenTerms.joined(separator: " ")].joined(separator: " ")
+        let respellingSet = Set(words(combinedGlossary).map { folded($0.lowercased()) })
+        var availableRespellings = cleanedLower.map(folded).filter { respellingSet.contains($0) }
+        let spokenWords = words(spoken).map(folded)
+        let spokenNames = names(spoken)
+        var unmatchedNames: [String] = []
+        for name in spokenNames {
             let key = name.lowercased()
-            return !written.contains(key) && !respellings.contains { distance($0, key) <= 2 }
+            if written.contains(key) {
+                if let index = availableRespellings.firstIndex(of: folded(key)) {
+                    availableRespellings.remove(at: index)
+                }
+            } else {
+                unmatchedNames.append(name)
+            }
         }
+        guard !unmatchedNames.isEmpty, !availableRespellings.isEmpty else { return unmatchedNames }
+        func candidates(for name: String) -> [Int] {
+            let key = folded(name)
+            return availableRespellings.indices.filter { index in
+                let term = availableRespellings[index]
+                if distance(term, key) <= 2 { return true }
+                guard term.count > key.count, term.contains(key) else { return false }
+                return spokenWords.indices.contains { i in
+                    guard spokenWords[i] == key else { return false }
+                    func matches(_ joined: String) -> Bool {
+                        term.contains(joined) || distance(term, joined) <= 2
+                    }
+                    return (i > 0 && matches(spokenWords[i - 1] + key))
+                        || (i + 1 < spokenWords.count && matches(key + spokenWords[i + 1]))
+                }
+            }
+        }
+        let edges = unmatchedNames.map(candidates)
+        let missing = unmatched(edges, slots: availableRespellings.count)
+        if missing.isEmpty { return [] }
+        let parts = unmatchedNames.map(folded)
+        var groups: [[Int]] = []
+        var i = 0
+        while i < parts.count {
+            var next = i + 1
+            var group = edges[i]
+            var joined = parts[i]
+            for end in (i + 1)..<parts.count {
+                joined += parts[end]
+                guard availableRespellings.contains(where: { $0.hasPrefix(joined) }) else { break }
+                let options = availableRespellings.indices.filter { availableRespellings[$0] == joined }
+                if !options.isEmpty, spokenWords.indices.contains(where: { spokenWords[$0...].starts(with: parts[i...end]) }) {
+                    group = options
+                    next = end + 1
+                }
+            }
+            groups.append(group)
+            i = next
+        }
+        if groups.count < edges.count, unmatched(groups, slots: availableRespellings.count).isEmpty { return [] }
+        return missing.map { unmatchedNames[$0] }
+    }
+
+    private static func unmatched(_ choices: [[Int]], slots: Int) -> [Int] {
+        var owners = [Int?](repeating: nil, count: slots)
+        var visited = Array(repeating: -1, count: slots)
+        func assign(_ name: Int, search: Int) -> Bool {
+            for index in choices[name] where visited[index] != search {
+                visited[index] = search
+                if let previous = owners[index], !assign(previous, search: search) { continue }
+                owners[index] = name
+                return true
+            }
+            return false
+        }
+        return choices.indices.filter { !assign($0, search: $0) }
+    }
+
+    private static let spokenLetterNames: [String: String] = [
+        "ay": "a", "bee": "b", "see": "c", "sea": "c", "dee": "d", "ee": "e", "ef": "f",
+        "gee": "g", "aitch": "h", "eye": "i", "jay": "j", "kay": "k", "el": "l", "em": "m",
+        "en": "n", "oh": "o", "pee": "p", "cue": "q", "queue": "q", "ar": "r", "are": "r",
+        "ess": "s", "tee": "t", "tea": "t", "you": "u", "vee": "v", "double": "w", "ex": "x",
+        "why": "y", "zee": "z", "zed": "z",
+    ]
+
+    private static func screenTermMatchesSpoken(_ candidate: String, _ spoken: String) -> Bool {
+        guard !candidate.isEmpty, !spoken.isEmpty else { return false }
+        let limit = min(candidate.count, spoken.count) <= 3 ? 1 : 2
+        if distance(candidate, spoken) <= limit { return true }
+        return candidate.count >= 4 && spoken.count >= 4
+            && min(candidate.count, spoken.count) * 2 >= max(candidate.count, spoken.count)
+            && (candidate.contains(spoken) || spoken.contains(candidate))
+    }
+
+    private static func droppedSpokenWords(spokenFolded: [String], cleanedFolded: [String]) -> [String] {
+        var remaining: [String: Int] = [:]
+        for word in cleanedFolded { remaining[word, default: 0] += 1 }
+        var retained = Array(repeating: false, count: spokenFolded.count)
+        let rows = spokenFolded.count
+        let cols = cleanedFolded.count
+        if rows > 0, cols > 0, rows * cols <= 40_000 {
+            var table = Array(repeating: Array(repeating: 0, count: cols + 1), count: rows + 1)
+            for r in stride(from: rows - 1, through: 0, by: -1) {
+                for c in stride(from: cols - 1, through: 0, by: -1) {
+                    if spokenFolded[r] == cleanedFolded[c] {
+                        table[r][c] = table[r + 1][c + 1] + 1
+                    } else {
+                        table[r][c] = max(table[r + 1][c], table[r][c + 1])
+                    }
+                }
+            }
+            var r = 0
+            var c = 0
+            while r < rows && c < cols {
+                if spokenFolded[r] == cleanedFolded[c] {
+                    retained[r] = true
+                    remaining[spokenFolded[r], default: 0] -= 1
+                    r += 1
+                    c += 1
+                } else if table[r + 1][c] >= table[r][c + 1] {
+                    r += 1
+                } else {
+                    c += 1
+                }
+            }
+        }
+        for index in spokenFolded.indices where !retained[index] {
+            let word = spokenFolded[index]
+            if let count = remaining[word], count > 0 {
+                remaining[word] = count - 1
+                retained[index] = true
+            }
+        }
+        return spokenFolded.indices.compactMap { index in
+            let word = spokenFolded[index]
+            return (!retained[index] && !fillerWords.contains(word)) ? word : nil
+        }
+    }
+
+    private static func consumeCompoundSplit(
+        _ addedOrdered: [String],
+        at index: Int,
+        droppedSpoken: [String],
+        used: inout [Bool]
+    ) -> Int? {
+        let maxEnd = min(addedOrdered.count, index + 4)
+        guard maxEnd >= index + 2 else { return nil }
+        let first = addedOrdered[index]
+        for end in stride(from: maxEnd, through: index + 2, by: -1) {
+            let joined = addedOrdered[index..<end].joined()
+            for droppedIndex in droppedSpoken.indices where !used[droppedIndex] {
+                let spoken = droppedSpoken[droppedIndex]
+                let limit = min(joined.count, spoken.count) <= 3 ? 1 : 2
+                let joinedDistance = distance(joined, spoken)
+                if joinedDistance <= limit && joinedDistance < distance(first, spoken) {
+                    used[droppedIndex] = true
+                    return end
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func consumeDroppedSpokenSpan(
+        _ added: String,
+        droppedSpoken: [String],
+        used: inout [Bool]
+    ) -> Bool {
+        for start in droppedSpoken.indices where !used[start] {
+            var literal = ""
+            var phonetic = ""
+            let upper = min(droppedSpoken.count, start + 4)
+            for end in start..<upper {
+                if used[end] { break }
+                let piece = droppedSpoken[end]
+                literal += piece
+                phonetic += spokenLetterNames[piece] ?? piece
+                if screenTermMatchesSpoken(added, literal)
+                    || (phonetic != literal && screenTermMatchesSpoken(added, phonetic)) {
+                    for slot in start...end { used[slot] = true }
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    static func injectedScreenTerms(
+        spoken: String,
+        cleaned: String,
+        glossary: String?,
+        screenTerms: [String]
+    ) -> [String] {
+        guard !screenTerms.isEmpty else { return [] }
+        let spokenFolded = words(spoken).map { folded($0.lowercased()) }
+        let cleanedFolded = words(cleaned).map { folded($0.lowercased()) }
+        let spokenSet = Set(spokenFolded)
+        let glossarySet = Set(words(glossary ?? "").map { folded($0.lowercased()) })
+        let screenWordSet = Set(screenTerms.flatMap { words($0).map { folded($0.lowercased()) } })
+
+        var addedOrdered: [String] = []
+        for key in cleanedFolded where screenWordSet.contains(key)
+            && !spokenSet.contains(key)
+            && !glossarySet.contains(key) {
+            addedOrdered.append(key)
+        }
+        guard !addedOrdered.isEmpty else { return [] }
+
+        let droppedSpoken = droppedSpokenWords(
+            spokenFolded: spokenFolded, cleanedFolded: cleanedFolded)
+        if addedOrdered.count > 1, addedOrdered.count <= droppedSpoken.count {
+            let options = addedOrdered.map { term in
+                droppedSpoken.indices.filter { screenTermMatchesSpoken(term, droppedSpoken[$0]) }
+            }
+            if unmatched(options, slots: droppedSpoken.count).isEmpty { return [] }
+        }
+        var used = Array(repeating: false, count: droppedSpoken.count)
+        var injected: [String] = []
+        var index = 0
+        while index < addedOrdered.count {
+            if let nextIndex = consumeCompoundSplit(
+                addedOrdered, at: index, droppedSpoken: droppedSpoken, used: &used) {
+                index = nextIndex
+                continue
+            }
+            let added = addedOrdered[index]
+            if !consumeDroppedSpokenSpan(added, droppedSpoken: droppedSpoken, used: &used) {
+                injected.append(added)
+            }
+            index += 1
+        }
+        return injected
+    }
+
+    private static func folded(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 
     static let numberWords: Set<String> = [

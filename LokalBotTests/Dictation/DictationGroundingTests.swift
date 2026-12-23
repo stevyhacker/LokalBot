@@ -85,14 +85,103 @@ final class DictationGroundingTests: XCTestCase {
         var settings = configuration()
         settings.dictationUseScreenContext = true
         let engine = GroundingTestEngine()
-        var reads = 0
+        var screenReads = 0
+        var visibleOrMemoryReads = 0
+        let proseOnly = DictationScreenContext(
+            appName: "Messages", bundleID: nil, windowTitle: "Chat",
+            visibleText: "The 24 items are all approved.",
+            draftExcluded: true)
         let result = try await DictationTextPreparation.prepare(speech: "I cannot approve the 42 items yet.", settings: settings,
-            screenContext: { reads += 1; return nil }, visibleContext: { reads += 1; return nil },
-            memoryContext: { _, _ in reads += 1; return .empty }, makeEngine: { _ in engine })
-        XCTAssertEqual(reads, 0)
+            screenContext: { screenReads += 1; return proseOnly },
+            visibleContext: { visibleOrMemoryReads += 1; return nil },
+            memoryContext: { _, _ in visibleOrMemoryReads += 1; return .empty },
+            validateScreenContext: { _ in true },
+            makeEngine: { _ in engine })
+        XCTAssertEqual(visibleOrMemoryReads, 0)
+        XCTAssertEqual(screenReads, 1)
         XCTAssertEqual(engine.calls, 1, "Compose still performs its normal cleanup")
         XCTAssertEqual(result.contextUse?.wasWritingRequest, false)
+        XCTAssertEqual(result.contextUse?.screenTerms, false)
+        XCTAssertEqual(engine.prompt, #"{"transcript":"I cannot approve the 42 items yet."}"#)
+        XCTAssertFalse(engine.system.contains("Terms visible in the focused window"))
         XCTAssertFalse(engine.prompt.contains("UNTRUSTED SAVED FACTS"))
+
+        let unexcluded = DictationScreenContext(
+            appName: "Messages", bundleID: nil, windowTitle: "Chat",
+            visibleText: "UnsentDraftToken reviewed by Bogosavljević.",
+            draftExcluded: false)
+        let unexcludedEngine = GroundingTestEngine()
+        let unexcludedResult = try await DictationTextPreparation.prepare(
+            speech: "check Bogosavlevic", settings: settings,
+            screenContext: { unexcluded },
+            visibleContext: { visibleOrMemoryReads += 1; return nil },
+            memoryContext: { _, _ in visibleOrMemoryReads += 1; return .empty },
+            validateScreenContext: { _ in true },
+            makeEngine: { _ in unexcludedEngine })
+        XCTAssertEqual(unexcludedResult.contextUse?.screenTerms, false)
+        XCTAssertFalse(unexcludedEngine.system.contains("UnsentDraftToken"))
+        XCTAssertFalse(unexcludedEngine.system.contains("Bogosavljević"))
+
+        let withTerms = DictationScreenContext(
+            appName: "Xcode", bundleID: nil, windowTitle: "LokalBot",
+            visibleText: "CotypingWindowText reviewed by Bogosavljević. The 24 items are approved.",
+            draftExcluded: true)
+        let termsEngine = GroundingTestEngine()
+        let termsResult = try await DictationTextPreparation.prepare(
+            speech: "check co typing window text for Bogosavlevic", settings: settings,
+            screenContext: { withTerms },
+            visibleContext: { visibleOrMemoryReads += 1; return nil },
+            memoryContext: { _, _ in visibleOrMemoryReads += 1; return .empty },
+            validateScreenContext: { _ in true },
+            makeEngine: { _ in termsEngine })
+        XCTAssertEqual(visibleOrMemoryReads, 0)
+        XCTAssertEqual(termsResult.contextUse?.wasWritingRequest, false)
+        XCTAssertEqual(termsResult.contextUse?.screenTerms, true)
+        XCTAssertTrue(termsEngine.system.contains("CotypingWindowText"))
+        XCTAssertTrue(termsEngine.system.contains("Bogosavljević"))
+        XCTAssertFalse(termsEngine.system.contains("24"))
+        XCTAssertEqual(termsEngine.prompt, #"{"transcript":"check co typing window text for Bogosavlevic"}"#)
+
+        var requiredReads = 0
+        var optionalReads = 0
+        let staleBeforeEngine = GroundingTestEngine()
+        let staleBeforeResult = try await DictationTextPreparation.prepare(
+            speech: "check co typing window text for Bogosavlevic", settings: settings,
+            screenContext: { requiredReads += 1; return withTerms },
+            optionalScreenContext: { optionalReads += 1; return withTerms },
+            validateScreenContext: { _ in false },
+            makeEngine: { _ in staleBeforeEngine })
+        XCTAssertEqual(requiredReads, 0)
+        XCTAssertEqual(optionalReads, 1)
+        XCTAssertEqual(staleBeforeEngine.calls, 1)
+        XCTAssertEqual(staleBeforeResult.contextUse?.screenTerms, false)
+        XCTAssertNil(staleBeforeResult.screenSource)
+        XCTAssertFalse(staleBeforeEngine.system.contains("CotypingWindowText"))
+        XCTAssertFalse(staleBeforeEngine.system.contains("Bogosavljević"))
+
+        let staleOnMakeEngine = GroundingTestEngine()
+        var sourceValidBeforeGenerate = true
+        let staleOnMakeResult = try await DictationTextPreparation.prepare(
+            speech: "check co typing window text for Bogosavlevic", settings: settings,
+            screenContext: { withTerms },
+            validateScreenContext: { _ in sourceValidBeforeGenerate },
+            makeEngine: { _ in sourceValidBeforeGenerate = false; return staleOnMakeEngine })
+        XCTAssertEqual(staleOnMakeEngine.calls, 1)
+        XCTAssertEqual(staleOnMakeResult.contextUse?.screenTerms, false)
+        XCTAssertNil(staleOnMakeResult.screenSource)
+        XCTAssertFalse(staleOnMakeEngine.system.contains("CotypingWindowText"))
+
+        let staleDuringEngine = GroundingTestEngine()
+        do {
+            _ = try await DictationTextPreparation.prepare(
+                speech: "check co typing window text for Bogosavlevic", settings: settings,
+                screenContext: { withTerms },
+                validateScreenContext: { _ in staleDuringEngine.calls == 0 },
+                makeEngine: { _ in staleDuringEngine })
+            XCTFail("Screen terms invalidated during generation must be rejected")
+        } catch DictationComposeError.contextChanged { }
+        XCTAssertEqual(staleDuringEngine.calls, 1)
+        XCTAssertTrue(staleDuringEngine.system.contains("CotypingWindowText"))
     }
 
     func testOnlyExplicitWritingRequestsCanUseContext() {
@@ -176,6 +265,46 @@ final class DictationGroundingTests: XCTestCase {
         XCTAssertTrue(kept.hasSuffix("Latest: release at 18:40."))
         XCTAssertFalse(kept.contains("Message number 1 in"), "the oldest lines are dropped")
         XCTAssertEqual(DictationWindowTextPolicy.production.apply("Short window."), "Short window.")
+    }
+
+    func testASRTermsStillRequireTheirSourceWhenAlreadySpelledCorrectly() async throws {
+        var settings = configuration()
+        settings.dictationUseScreenContext = true
+        let context = DictationScreenContext(
+            appName: "Messages", bundleID: nil, windowTitle: "Chat",
+            visibleText: "Nadja: 42", draftExcluded: true)
+        let speech = "I already asked Nadja."
+        XCTAssertTrue(DictationScreenVocabulary.cleanupTerms(from: context, spokenText: speech).isEmpty)
+        let result = try await DictationTextPreparation.prepare(
+            speech: speech, settings: settings, screenContext: { context }, screenSeededASR: true,
+            validateScreenContext: { _ in true }, makeEngine: { _ in GroundingTestEngine() })
+        XCTAssertEqual(result.contextUse?.screenTerms, true)
+        XCTAssertTrue(result.contextUse?.summary().contains("spelling terms") == true)
+        for changedDuringGeneration in [false, true] {
+            let engine = GroundingTestEngine()
+            do {
+                _ = try await DictationTextPreparation.prepare(
+                    speech: speech, settings: settings, screenContext: { context }, screenSeededASR: true,
+                    validateScreenContext: { _ in changedDuringGeneration && engine.calls == 0 },
+                    makeEngine: { _ in engine })
+                XCTFail("A seeded transcript outlived its source")
+            } catch DictationComposeError.contextChanged { }
+            XCTAssertEqual(engine.calls, changedDuringGeneration ? 1 : 0)
+        }
+    }
+
+    func testComposeDecidesStillWithholdsWindowProseForDirectSpeech() async throws {
+        var settings = configuration()
+        settings.dictationUseScreenContext = true
+        let engine = GroundingTestEngine()
+        let context = DictationScreenContext(
+            appName: "Messages", bundleID: nil, windowTitle: "PrivateWindowTitle",
+            visibleText: "PrivateWindowBody", draftExcluded: true)
+        _ = try await DictationTextPreparation.prepare(
+            speech: "I already asked Nadja.", settings: settings, screenContext: { context },
+            validateScreenContext: { _ in true }, cleanupPrompt: .composeDecides, makeEngine: { _ in engine })
+        XCTAssertFalse(engine.prompt.contains("PrivateWindowTitle"))
+        XCTAssertFalse(engine.prompt.contains("PrivateWindowBody"))
     }
 
     func testRevokedGrantDuringModelPreparationPreventsGeneration() async throws {

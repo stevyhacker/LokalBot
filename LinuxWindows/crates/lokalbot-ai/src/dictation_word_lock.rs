@@ -2,6 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use regex::Regex;
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::is_combining_mark;
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,6 +18,7 @@ pub enum Reason {
     Digits,
     Negation,
     Names,
+    ScreenTerm,
 }
 
 impl Reason {
@@ -24,6 +27,7 @@ impl Reason {
             Reason::Digits => "digits",
             Reason::Negation => "negation",
             Reason::Names => "names",
+            Reason::ScreenTerm => "screenTerm",
         }
     }
 }
@@ -441,20 +445,395 @@ pub fn names(text: &str) -> Vec<String> {
     result
 }
 
-pub fn missing_names(spoken: &str, cleaned: &str, glossary: Option<&str>) -> Vec<String> {
-    let written: HashSet<String> = words(cleaned).iter().map(|w| w.to_lowercase()).collect();
-    let respellings: Vec<String> = words(glossary.unwrap_or_default())
-        .iter()
-        .map(|w| w.to_lowercase())
-        .filter(|w| written.contains(w))
-        .collect();
-    names(spoken)
-        .into_iter()
-        .filter(|name| {
-            let key = name.to_lowercase();
-            !written.contains(&key) && !respellings.iter().any(|r| distance(r, &key) <= 2)
-        })
+fn folded(value: &str) -> String {
+    value
+        .nfd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
         .collect()
+}
+
+pub fn missing_names(spoken: &str, cleaned: &str, glossary: Option<&str>) -> Vec<String> {
+    missing_names_with_screen_terms(spoken, cleaned, glossary, &[])
+}
+
+pub fn missing_names_with_screen_terms(
+    spoken: &str,
+    cleaned: &str,
+    glossary: Option<&str>,
+    screen_terms: &[String],
+) -> Vec<String> {
+    let cleaned_lower: Vec<String> = words(cleaned).iter().map(|w| w.to_lowercase()).collect();
+    let written: HashSet<&str> = cleaned_lower.iter().map(String::as_str).collect();
+    let combined_glossary = match (glossary, screen_terms.is_empty()) {
+        (Some(g), true) => g.to_string(),
+        (None, true) => String::new(),
+        (Some(g), false) => format!("{g} {}", screen_terms.join(" ")),
+        (None, false) => screen_terms.join(" "),
+    };
+    let respelling_set: HashSet<String> = words(&combined_glossary)
+        .iter()
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+    let mut available_respellings: Vec<String> = cleaned_lower
+        .iter()
+        .map(|w| folded(w))
+        .filter(|w| respelling_set.contains(w))
+        .collect();
+    let spoken_words: Vec<String> = words(spoken).iter().map(|w| folded(w)).collect();
+    let mut unmatched_names = Vec::new();
+    for name in names(spoken) {
+        let key = name.to_lowercase();
+        if written.contains(key.as_str()) {
+            let key_folded = folded(&key);
+            if let Some(pos) = available_respellings.iter().position(|r| r == &key_folded) {
+                available_respellings.remove(pos);
+            }
+        } else {
+            unmatched_names.push(name);
+        }
+    }
+    if unmatched_names.is_empty() || available_respellings.is_empty() {
+        return unmatched_names;
+    }
+    let candidates = |name: &str| {
+        let key = folded(name);
+        let mut options = Vec::new();
+        for (index, term) in available_respellings.iter().enumerate() {
+            if distance(term, &key) <= 2 {
+                options.push(index);
+                continue;
+            }
+            if term.chars().count() <= key.chars().count() || !term.contains(&key) {
+                continue;
+            }
+            let matches = |joined: String| term.contains(&joined) || distance(term, &joined) <= 2;
+            if spoken_words.iter().enumerate().any(|(i, word)| {
+                word == &key
+                    && ((i > 0 && matches(format!("{}{key}", spoken_words[i - 1])))
+                        || (i + 1 < spoken_words.len()
+                            && matches(format!("{key}{}", spoken_words[i + 1]))))
+            }) {
+                options.push(index);
+            }
+        }
+        options
+    };
+    let edges: Vec<_> = unmatched_names
+        .iter()
+        .map(|name| candidates(name))
+        .collect();
+    let missing = unmatched(&edges, available_respellings.len());
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let parts: Vec<_> = unmatched_names.iter().map(|name| folded(name)).collect();
+    let mut groups = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let mut next = i + 1;
+        let mut group = edges[i].clone();
+        let mut joined = parts[i].clone();
+        for (end, part) in parts.iter().enumerate().skip(i + 1) {
+            joined.push_str(part);
+            if !available_respellings.iter().any(|s| s.starts_with(&joined)) {
+                break;
+            }
+            let options: Vec<_> = available_respellings
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, term)| (term == &joined).then_some(slot))
+                .collect();
+            let span = &parts[i..=end];
+            if !options.is_empty() && spoken_words.windows(span.len()).any(|words| words == span) {
+                group = options;
+                next = end + 1;
+            }
+        }
+        groups.push(group);
+        i = next;
+    }
+    if groups.len() < edges.len() && unmatched(&groups, available_respellings.len()).is_empty() {
+        return Vec::new();
+    }
+    missing
+        .into_iter()
+        .map(|i| unmatched_names[i].clone())
+        .collect()
+}
+
+fn unmatched(choices: &[Vec<usize>], slots: usize) -> Vec<usize> {
+    fn assign(
+        name: usize,
+        search: usize,
+        choices: &[Vec<usize>],
+        owners: &mut [Option<usize>],
+        visited: &mut [Option<usize>],
+    ) -> bool {
+        for &index in &choices[name] {
+            if visited[index] == Some(search) {
+                continue;
+            }
+            visited[index] = Some(search);
+            if let Some(previous) = owners[index]
+                && !assign(previous, search, choices, owners, visited)
+            {
+                continue;
+            }
+            owners[index] = Some(name);
+            return true;
+        }
+        false
+    }
+    let mut owners = vec![None; slots];
+    let mut visited = vec![None; slots];
+    (0..choices.len())
+        .filter(|&i| !assign(i, i, choices, &mut owners, &mut visited))
+        .collect()
+}
+
+fn spoken_letter(word: &str) -> Option<&'static str> {
+    match word {
+        "ay" => Some("a"),
+        "bee" => Some("b"),
+        "see" | "sea" => Some("c"),
+        "dee" => Some("d"),
+        "ee" => Some("e"),
+        "ef" => Some("f"),
+        "gee" => Some("g"),
+        "aitch" => Some("h"),
+        "eye" => Some("i"),
+        "jay" => Some("j"),
+        "kay" => Some("k"),
+        "el" => Some("l"),
+        "em" => Some("m"),
+        "en" => Some("n"),
+        "oh" => Some("o"),
+        "pee" => Some("p"),
+        "cue" | "queue" => Some("q"),
+        "ar" | "are" => Some("r"),
+        "ess" => Some("s"),
+        "tee" | "tea" => Some("t"),
+        "you" => Some("u"),
+        "vee" => Some("v"),
+        "double" => Some("w"),
+        "ex" => Some("x"),
+        "why" => Some("y"),
+        "zee" | "zed" => Some("z"),
+        _ => None,
+    }
+}
+
+fn screen_term_matches_spoken(candidate: &str, spoken: &str) -> bool {
+    if candidate.is_empty() || spoken.is_empty() {
+        return false;
+    }
+    let candidate_len = candidate.chars().count();
+    let spoken_len = spoken.chars().count();
+    let limit = if candidate_len.min(spoken_len) <= 3 {
+        1
+    } else {
+        2
+    };
+    if distance(candidate, spoken) <= limit {
+        return true;
+    }
+    candidate_len >= 4
+        && spoken_len >= 4
+        && candidate_len.min(spoken_len) * 2 >= candidate_len.max(spoken_len)
+        && (candidate.contains(spoken) || spoken.contains(candidate))
+}
+
+fn dropped_spoken_words(spoken_folded: &[String], cleaned_folded: &[String]) -> Vec<String> {
+    let mut remaining: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for word in cleaned_folded {
+        *remaining.entry(word.as_str()).or_insert(0) += 1;
+    }
+    let rows = spoken_folded.len();
+    let cols = cleaned_folded.len();
+    let mut retained = vec![false; rows];
+    if rows > 0 && cols > 0 && rows.saturating_mul(cols) <= 40_000 {
+        let mut table = vec![vec![0usize; cols + 1]; rows + 1];
+        for r in (0..rows).rev() {
+            for c in (0..cols).rev() {
+                table[r][c] = if spoken_folded[r] == cleaned_folded[c] {
+                    table[r + 1][c + 1] + 1
+                } else {
+                    table[r + 1][c].max(table[r][c + 1])
+                };
+            }
+        }
+        let (mut r, mut c) = (0, 0);
+        while r < rows && c < cols {
+            if spoken_folded[r] == cleaned_folded[c] {
+                retained[r] = true;
+                if let Some(count) = remaining.get_mut(spoken_folded[r].as_str()) {
+                    *count = count.saturating_sub(1);
+                }
+                r += 1;
+                c += 1;
+            } else if table[r + 1][c] >= table[r][c + 1] {
+                r += 1;
+            } else {
+                c += 1;
+            }
+        }
+    }
+    for (index, word) in spoken_folded.iter().enumerate() {
+        if retained[index] {
+            continue;
+        }
+        if let Some(count) = remaining.get_mut(word.as_str())
+            && *count > 0
+        {
+            *count -= 1;
+            retained[index] = true;
+        }
+    }
+    spoken_folded
+        .iter()
+        .enumerate()
+        .filter(|&(index, word)| !retained[index] && !FILLER_WORDS.contains(&word.as_str()))
+        .map(|(_, word)| word.clone())
+        .collect()
+}
+
+fn consume_compound_split(
+    added_ordered: &[String],
+    index: usize,
+    dropped_spoken: &[String],
+    used: &mut [bool],
+) -> Option<usize> {
+    let max_end = added_ordered.len().min(index + 4);
+    if max_end < index + 2 {
+        return None;
+    }
+    let first = &added_ordered[index];
+    for end in (index + 2..=max_end).rev() {
+        let joined = added_ordered[index..end].concat();
+        let joined_len = joined.chars().count();
+        for (dropped_index, spoken) in dropped_spoken.iter().enumerate() {
+            if used[dropped_index] {
+                continue;
+            }
+            let spoken_len = spoken.chars().count();
+            let limit = if joined_len.min(spoken_len) <= 3 {
+                1
+            } else {
+                2
+            };
+            let joined_distance = distance(&joined, spoken);
+            if joined_distance <= limit && joined_distance < distance(first, spoken) {
+                used[dropped_index] = true;
+                return Some(end);
+            }
+        }
+    }
+    None
+}
+
+fn consume_dropped_spoken_span(added: &str, dropped_spoken: &[String], used: &mut [bool]) -> bool {
+    for start in 0..dropped_spoken.len() {
+        if used[start] {
+            continue;
+        }
+        let mut literal = String::new();
+        let mut phonetic = String::new();
+        let upper = dropped_spoken.len().min(start + 4);
+        for (offset, piece) in dropped_spoken[start..upper].iter().enumerate() {
+            let slot = start + offset;
+            if used[slot] {
+                break;
+            }
+            literal.push_str(piece);
+            phonetic.push_str(spoken_letter(piece).unwrap_or(piece));
+            if screen_term_matches_spoken(added, &literal)
+                || (phonetic != literal && screen_term_matches_spoken(added, &phonetic))
+            {
+                for flag in &mut used[start..=slot] {
+                    *flag = true;
+                }
+                return true;
+            }
+        }
+    }
+    false
+}
+
+pub fn injected_screen_terms(
+    spoken: &str,
+    cleaned: &str,
+    glossary: Option<&str>,
+    screen_terms: &[String],
+) -> Vec<String> {
+    if screen_terms.is_empty() {
+        return Vec::new();
+    }
+    let spoken_folded: Vec<String> = words(spoken)
+        .iter()
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+    let cleaned_folded: Vec<String> = words(cleaned)
+        .iter()
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+    let spoken_set: HashSet<&str> = spoken_folded.iter().map(String::as_str).collect();
+    let glossary_set: HashSet<String> = words(glossary.unwrap_or_default())
+        .iter()
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+    let screen_word_set: HashSet<String> = screen_terms
+        .iter()
+        .flat_map(|term| words(term))
+        .map(|w| folded(&w.to_lowercase()))
+        .collect();
+
+    let mut added_ordered: Vec<String> = Vec::new();
+    for key in &cleaned_folded {
+        if screen_word_set.contains(key)
+            && !spoken_set.contains(key.as_str())
+            && !glossary_set.contains(key)
+        {
+            added_ordered.push(key.clone());
+        }
+    }
+    if added_ordered.is_empty() {
+        return Vec::new();
+    }
+
+    let dropped_spoken = dropped_spoken_words(&spoken_folded, &cleaned_folded);
+    if added_ordered.len() > 1 && added_ordered.len() <= dropped_spoken.len() {
+        let options: Vec<_> = added_ordered
+            .iter()
+            .map(|term| {
+                dropped_spoken
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, word)| screen_term_matches_spoken(term, word).then_some(i))
+                    .collect()
+            })
+            .collect();
+        if unmatched(&options, dropped_spoken.len()).is_empty() {
+            return Vec::new();
+        }
+    }
+    let mut used = vec![false; dropped_spoken.len()];
+    let mut injected = Vec::new();
+    let mut index = 0;
+    while index < added_ordered.len() {
+        if let Some(next_index) =
+            consume_compound_split(&added_ordered, index, &dropped_spoken, &mut used)
+        {
+            index = next_index;
+            continue;
+        }
+        let added = &added_ordered[index];
+        if !consume_dropped_spoken_span(added, &dropped_spoken, &mut used) {
+            injected.push(added.clone());
+        }
+        index += 1;
+    }
+    injected
 }
 
 pub fn says_number_words(text: &str) -> bool {
@@ -496,6 +875,15 @@ pub fn number_words_account_for(written: &str, spoken: &str) -> bool {
 }
 
 pub fn broken(spoken: &str, cleaned: &str, glossary: Option<&str>) -> Vec<Reason> {
+    broken_with_screen_terms(spoken, cleaned, glossary, &[])
+}
+
+pub fn broken_with_screen_terms(
+    spoken: &str,
+    cleaned: &str,
+    glossary: Option<&str>,
+    screen_terms: &[String],
+) -> Vec<Reason> {
     let corrects = self_corrects(spoken);
     let mut reasons = Vec::new();
     let heard = digit_sequence(spoken);
@@ -510,8 +898,15 @@ pub fn broken(spoken: &str, cleaned: &str, glossary: Option<&str>) -> Vec<Reason
     if !corrects && !negations(spoken).is_empty() && negations(cleaned).is_empty() {
         reasons.push(Reason::Negation);
     }
-    if !corrects && !missing_names(spoken, cleaned, glossary).is_empty() {
+    if !corrects
+        && !missing_names_with_screen_terms(spoken, cleaned, glossary, screen_terms).is_empty()
+    {
         reasons.push(Reason::Names);
+    }
+    if !screen_terms.is_empty()
+        && !injected_screen_terms(spoken, cleaned, glossary, screen_terms).is_empty()
+    {
+        reasons.push(Reason::ScreenTerm);
     }
     reasons
 }
@@ -523,14 +918,24 @@ impl WordLock {
         cleaned: &str,
         glossary: Option<&str>,
     ) -> (String, Vec<Reason>) {
+        self.kept_with_screen_terms(spoken, cleaned, glossary, &[])
+    }
+
+    pub fn kept_with_screen_terms(
+        self,
+        spoken: &str,
+        cleaned: &str,
+        glossary: Option<&str>,
+        screen_terms: &[String],
+    ) -> (String, Vec<Reason>) {
         if self != WordLock::DigitsNamesNegation {
             return (cleaned.to_string(), Vec::new());
         }
-        let broken_now = broken(spoken, cleaned, glossary);
+        let broken_now = broken_with_screen_terms(spoken, cleaned, glossary, screen_terms);
         if (broken_now.is_empty() || broken_now == [Reason::Digits])
             && digit_sequence(spoken) != digit_sequence(cleaned)
             && let Some(restored) = restoring_digits(spoken, cleaned)
-            && broken(spoken, &restored, glossary).is_empty()
+            && broken_with_screen_terms(spoken, &restored, glossary, screen_terms).is_empty()
         {
             return (restored, Vec::new());
         }
@@ -670,6 +1075,44 @@ mod tests {
             check("Marko said yes", "He said yes."),
             [],
             "a sentence's first word isn't treated as a name"
+        );
+    }
+
+    #[test]
+    fn name_corrections_can_reassign_an_earlier_match_without_sharing_it() {
+        let term = "CotypingWindowText";
+        let joined = "Check CotypingWindowText today.";
+        let parts = "check Co Typing Window Text today";
+        assert_eq!(broken(parts, joined, Some(term)), []);
+        let split = "check Co Typing in Window Text today";
+        assert_eq!(broken(split, joined, Some(term)), [Names]);
+        let spoken = "tell Nadia and Nadjia about it";
+        let terms = ["Nadja".to_string(), "Nida".to_string()];
+        let first = "Tell Nadja and Nida about it.";
+        let second = "Tell Nida and Nadja about it.";
+        for cleaned in [first, second] {
+            assert_eq!(broken(spoken, cleaned, Some("Nadja Nida")), []);
+            assert_eq!(broken_with_screen_terms(spoken, cleaned, None, &terms), []);
+        }
+        assert_eq!(
+            broken(spoken, "Tell Nadja about it.", Some("Nadja Nida")),
+            [Names]
+        );
+        assert_eq!(
+            broken(
+                "check Co Typing today",
+                "Check Cotyping today.",
+                Some("Cotyping")
+            ),
+            []
+        );
+        assert_eq!(
+            broken(
+                "check Co Typing and Cotypin today",
+                "Check Cotyping today.",
+                Some("Cotyping")
+            ),
+            [Names]
         );
     }
 
@@ -916,6 +1359,185 @@ mod tests {
                 .kept(spoken, "Can you send me the 4 slides?", None)
                 .0,
             "Can you send me the 4 slides?"
+        );
+    }
+
+    #[test]
+    fn dictation_word_lock_screen_terms_allow_respellings_and_block_injections() {
+        let lock = PRODUCTION;
+        let terms = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "send it to Bogosavlevic today",
+                "Send it to Bogosavljević today.",
+                None,
+                &terms(&["Bogosavljević"]),
+            )
+            .0,
+            "Send it to Bogosavljević today."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "check Co Typing in lokalbot",
+                "Check Cotyping in LokalBot.",
+                None,
+                &terms(&["Cotyping", "LokalBot"]),
+            )
+            .0,
+            "Check Cotyping in LokalBot."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "try queue wen next",
+                "Try Qwen next.",
+                None,
+                &terms(&["Qwen"]),
+            )
+            .0,
+            "Try Qwen next."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "the Linux app renders with gee pee you eye",
+                "The Linux app renders with GPUI.",
+                None,
+                &terms(&["GPUI"]),
+            )
+            .0,
+            "The Linux app renders with GPUI."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "we should reuse co typing window text for dictation",
+                "We should reuse CotypingWindowText for dictation.",
+                None,
+                &terms(&["CotypingWindowText"]),
+            )
+            .0,
+            "We should reuse CotypingWindowText for dictation."
+        );
+        assert_eq!(
+            lock.kept_with_screen_terms(
+                "local bot keeps everything on device",
+                "LokalBot keeps everything on device.",
+                None,
+                &terms(&["LokalBot"]),
+            )
+            .0,
+            "LokalBot keeps everything on device."
+        );
+        let swapped_with_drop = lock.kept_with_screen_terms(
+            "I will bring all the chairs.",
+            "Ana, I will bring the chairs.",
+            None,
+            &terms(&["Ana"]),
+        );
+        assert_eq!(swapped_with_drop.1, [Reason::ScreenTerm]);
+        assert_eq!(swapped_with_drop.0, "I will bring all the chairs.");
+
+        let injected = lock.kept_with_screen_terms(
+            "I will bring 7 chairs.",
+            "Ana, I will bring 7 chairs.",
+            None,
+            &terms(&["Ana"]),
+        );
+        assert_eq!(injected.1, [Reason::ScreenTerm]);
+        assert_eq!(injected.0, "I will bring 7 chairs.");
+
+        let expanded = lock.kept_with_screen_terms(
+            "send it to Bogosavlevic",
+            "Send it to Stevan Bogosavljević.",
+            None,
+            &terms(&["Stevan", "Bogosavljević"]),
+        );
+        assert_eq!(expanded.1, [Reason::ScreenTerm]);
+        assert_eq!(expanded.0, "send it to Bogosavlevic");
+
+        let smuggled = lock.kept_with_screen_terms(
+            "send it to Nadjia",
+            "Send the Juniper draft to Nadja.",
+            None,
+            &terms(&["Nadja", "Juniper"]),
+        );
+        assert_eq!(smuggled.1, [Reason::ScreenTerm]);
+        assert_eq!(smuggled.0, "send it to Nadjia");
+
+        let partial_containment = lock.kept_with_screen_terms(
+            "ask anna about the release",
+            "Ask Annabelle about the release.",
+            None,
+            &terms(&["Annabelle"]),
+        );
+        assert_eq!(partial_containment.1, [Reason::ScreenTerm]);
+        assert_eq!(partial_containment.0, "ask anna about the release");
+
+        let reused_spoken = lock.kept_with_screen_terms(
+            "send it to Nadjia",
+            "Send it to Nadja and Nadya.",
+            None,
+            &terms(&["Nadja", "Nadya"]),
+        );
+        assert_eq!(reused_spoken.1, [Reason::ScreenTerm]);
+        assert_eq!(reused_spoken.0, "send it to Nadjia");
+
+        let duplicate_word_preserved = lock.kept_with_screen_terms(
+            "we should reuse co typing before typing",
+            "We should reuse Cotyping before typing.",
+            None,
+            &terms(&["Cotyping"]),
+        );
+        assert!(duplicate_word_preserved.1.is_empty());
+        assert_eq!(
+            duplicate_word_preserved.0,
+            "We should reuse Cotyping before typing."
+        );
+
+        let split_compound = lock.kept_with_screen_terms(
+            "check lokalbot today",
+            "Check Lokal Bot today.",
+            None,
+            &terms(&["Lokal", "Bot"]),
+        );
+        assert!(split_compound.1.is_empty());
+        assert_eq!(split_compound.0, "Check Lokal Bot today.");
+
+        let split_compound_with_extra = lock.kept_with_screen_terms(
+            "check lokalbot today",
+            "Check Lokal Bot Annabelle today.",
+            None,
+            &terms(&["Lokal", "Bot", "Annabelle"]),
+        );
+        assert_eq!(split_compound_with_extra.1, [Reason::ScreenTerm]);
+        assert_eq!(split_compound_with_extra.0, "check lokalbot today");
+
+        let repeated_same_term = lock.kept_with_screen_terms(
+            "send it to Nadjia",
+            "Send it to Nadja and Nadja.",
+            None,
+            &terms(&["Nadja"]),
+        );
+        assert_eq!(repeated_same_term.1, [Reason::ScreenTerm]);
+        assert_eq!(repeated_same_term.0, "send it to Nadjia");
+
+        let collapsed_two_names = lock.kept_with_screen_terms(
+            "tell Nadjia and Nadya about it",
+            "Tell Nadja about it.",
+            None,
+            &terms(&["Nadja"]),
+        );
+        assert!(collapsed_two_names.1.contains(&Reason::Names));
+        assert_eq!(collapsed_two_names.0, "tell Nadjia and Nadya about it");
+
+        let collapsed_with_literal_name = lock.kept_with_screen_terms(
+            "tell Nadja and Nadya about it",
+            "Tell Nadja about it.",
+            None,
+            &terms(&["Nadja"]),
+        );
+        assert!(collapsed_with_literal_name.1.contains(&Reason::Names));
+        assert_eq!(
+            collapsed_with_literal_name.0,
+            "tell Nadja and Nadya about it"
         );
     }
 }

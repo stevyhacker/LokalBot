@@ -19,6 +19,8 @@ Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs`, `LokalBot/Dictation/D
 
 The cleanup-only prompt asks the model to keep numbers, names and negation, but a 4B model doesn't always: v2's "na 3 sastanka" came back as "na tri sastanka". The cleaned text is checked against the transcript. The spoken digits must come back in order, ignoring separators ("1,500", "9:30"); new digits need spoken number words, and dropped ones a self-correction. A spoken negation must still be negated, by meaning ("not anything" may become "nothing"); a sentence's opening "no" after fillers is an answer. A capitalized word that isn't a sentence's first word must remain, ignoring case, or be respelled to a glossary term. Self-corrections ("3, no, 4", "I mean", "actually") exempt what they correct, because cleanup is meant to drop false starts. Before that fallback, English number words that line up in order with spoken digits the cleaned text lost are turned back into those digits (`DictationWordLock.restoringDigits`), also when an everyday "rather" or "wait" exempted the digit check: long dictations showed the model writing "three releases" for "3 releases", and falling back there would bring every filler back. When a check still fails, the transcript is inserted instead, as Transcribe would insert it, and the log names only the check. Writing requests are not checked, since their answer is meant to differ from the speech. On the replay sets the lock took cleaned direct speech from 425/435 to 430/435, every fix being v2's Serbian digit case, and changed no correct output; on 399 real dictations held out from tuning it never fired, and on 150 longer ones it fell back once. Rules that compared exact capitals, digit runs or negation words fired mostly on good cleanups of real speech (`Benchmarks/transcribe/Dictation/results/2026-11-21-word-lock`).
 
+Each corrected name needs its own occurrence in the output. Reserve literal spellings first, then match the remaining names to glossary or screen spellings. When a name has two possible spellings, an earlier match can move to free the only spelling that fits another name. Contiguous parts of one compound can share its exact joined spelling. The same occurrence cannot also account for a separate name.
+
 Where: `LokalBot/Dictation/DictationWordLock.swift` (`DictationWordLock`), `LokalBot/Dictation/DictationTextPreparation.swift` (`DictationTextPreparation.prepare`), `LokalBot/Dictation/DictationContextReplay.swift` (`wordLock`), `Benchmarks/transcribe/Dictation/context_replay.py` (`--word-lock`), `Benchmarks/transcribe/Dictation/results/2026-11-21-word-lock/REPORT.md`, `LokalBotTests/Dictation/DictationWordLockTests.swift`.
 
 ### A relay counts as a writing request only when it points at context
@@ -27,11 +29,17 @@ Where: `LokalBot/Dictation/DictationWordLock.swift` (`DictationWordLock`), `Loka
 
 Where: `LokalBot/Dictation/DictationGrounding.swift` (`DictationRequestRouting`), `LokalBotTests/Dictation/DictationGroundingTests.swift` (`testProductionRoutingRequiresAPointerForRelays`).
 
-### Compose keeps the last 2,000 characters of the focused window's text
+### Compose shares Autocomplete's geometry-aware focused-window extraction
 
-`DictationWindowTextPolicy` sets how much of the focused window's OCR text a Compose prompt keeps and from which end; production uses `.production`, and the replay benchmark varies it. Keeping the first 12,000 characters dropped the newest message of a long window, which sits at the bottom next to the input field, and Compose answered from a stale one; the last 2,000 answered every window case.
+When the focused-window grant (`dictationUseScreenContext` / `dictation_use_screen_context`) is on, OCR recognizes line bounding boxes and runs Autocomplete's window extractor (`CotypingWindowText.excerpts` on macOS, `lokalbot_ai::autocomplete::window_text::excerpts` on Windows and Linux) using the field frame captured at the shortcut press. That excludes the active draft field and composer chrome below it, drops credential and prompt-injection lines, keeps the conversation nearest above the field first, and on macOS matches the sole layer-0 candidate in the focused process with the same non-empty normalized title and exact focused window frame (`DictationWindowSelector.preferredIndex`), abstaining rather than guessing when windows are untitled, ambiguous or shifted. When field geometry is unavailable, lines are cleaned in reading order and trimmed to the last 2,000 characters (`DictationWindowTextPolicy.production`), which still keeps the newest messages next to the field instead of the first 12,000 characters that dropped them.
 
-Where: `LokalBot/Dictation/DictationComposition.swift` (`DictationWindowTextPolicy`).
+Where: `LokalBot/Dictation/DictationComposition.swift` (`DictationScreenText.extract`, `DictationWindowSelector.preferredIndex`, `DictationWindowTextPolicy`), `LokalBot/Dictation/DictationModels.swift` (`DictationFocusSnapshot.fieldFrame`), `LinuxWindows/crates/lokalbot-engine/src/dictation_context.rs` (`extract_window_text`, `capture_screen`).
+
+### Direct dictation uses only extracted on-screen spelling terms, never window prose
+
+Writing requests (`DictationGrounding.requestsContext`) still receive the focused window, visible text above the field and saved facts. Direct speech never gets visible Accessibility text, saved facts or raw window prose, because raw sentences caused a 4B model to copy screen claims into dictated text (`Benchmarks/transcribe/Dictation/results/2026-10-02-context`). When the focused-window grant is enabled in Compose mode, direct speech instead extracts a bounded list of distinctive on-screen terms (`DictationScreenVocabulary` / `dictation_screen_vocabulary`): proper nouns, mixed-case identifiers, technical compounds, filenames and acronyms, with numbers, dates, times, credentials, everyday words, prompt-injection lines and terms already present verbatim in the transcript left out. Those terms enter only the cleanup prompt's spelling-hint line and `DictationWordLock`'s respelling allowlist (diacritic-folded edit distance up to 2 plus joined-compound matches). `DictationWordLock` also rejects cleanup outputs that inject an unspoken screen term without substituting spoken words (`Reason.screenTerm`). When transcription runs on-device and the shortcut's window capture finishes within 150 ms before ASR starts, the extracted terms are also appended to the ASR vocabulary prompt; remote transcription servers never receive on-screen terms under this grant. Transcribe mode never reads the screen.
+
+Where: `LokalBot/Dictation/DictationScreenVocabulary.swift`, `LokalBot/Dictation/DictationTextPreparation.swift`, `LokalBot/Dictation/DictationWordLock.swift` (`DictationWordLock.injectedScreenTerms`), `LokalBot/Dictation/DictationCoordinator.swift` (`DictationCoordinator.screenContextForASR`), `LinuxWindows/crates/lokalbot-ai/src/dictation_screen_vocabulary.rs`, `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`prepare_checked_with_lock`, `cleanup_system_with_screen_terms`), `LinuxWindows/crates/lokalbot-ai/src/dictation_word_lock.rs` (`injected_screen_terms`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
 
 ### Compose passes options that rule out a long thinking turn
 
@@ -39,17 +47,13 @@ Someone is waiting to insert the text, and without options the built-in server w
 
 Where: `LokalBot/Dictation/DictationTextPreparation.swift` (`DictationTextPreparation.prepare`).
 
-### Context is read only for writing requests
+### Screen-assisted speech stays bound to its source through delivery
 
-Context is read only for writing requests. A direct sentence must not acquire claims from nearby messages, so `process` stops the context capture that began during recording.
+Compose checks the grants, exclusions, model destination and source before and after generation. A local speech model can already have used screen terms even when every spelling in its transcript is correct and cleanup needs no hints; if the prompted decode returned empty and the automatic retry without the vocabulary prompt produced the transcript, it carries unseeded provenance instead. When direct speech did not use screen hints during recognition, cleanup waits at most 150 ms after ASR for optional screen capture and drops stale optional hints before generation if the window moved instead of failing the dictation. Keep a screen-seeded transcript out of previews and history until delivery passes the same checks. If Compose fails, ordinary speech remains recoverable. For speech that used screen hints, decode the original audio locally with the original prompt. If recovery fails or the field is protected, discard the transcript.
 
-Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
+Fitting text, waiting in the paste queue and reading the clipboard can all outlast a grant. Check access again before publication, including a delayed pasteboard read or a fallback copy. Restore the old clipboard only if the pending paste still owns it. Once the destination has read the paste on macOS, or the system has dispatched it on Windows or Linux, later revocation prevents new history, learning and read-back work. Reporting that paste as failed could prompt a duplicate insertion.
 
-### A composition is re-checked around the model call, and the transcript always survives
-
-A composition frozen at the shortcut is re-validated around the model call: a revoked grant, changed exclusions, changed destinations or a changed source reject it (`DictationGrounding.permissionsMatch`). A rejected or failed Compose must not lose minutes of transcribed speech; the transcript is kept.
-
-Where: `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`permissions_match`, `prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`).
+Where: `LokalBot/Dictation/DictationCoordinator.swift`, `LokalBot/Cotyping/CotypingInserter.swift`, `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`permissions_match`, `prepare_checked`), `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`process`), `LinuxWindows/crates/lokalbot-platform/src/insert.rs` (`paste_authorized`).
 
 ## Transcription
 

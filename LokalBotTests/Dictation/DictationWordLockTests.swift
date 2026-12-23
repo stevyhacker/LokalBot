@@ -42,6 +42,21 @@ final class DictationWordLockTests: XCTestCase {
         XCTAssertEqual(broken("Marko said yes", "He said yes."), [], "a sentence's first word isn't treated as a name")
     }
 
+    func testNameCorrectionsCanReassignAnEarlierMatchWithoutSharingIt() {
+        let joined = "Check CotypingWindowText today."
+        XCTAssertEqual(broken("check Co Typing Window Text today", joined, glossary: "CotypingWindowText"), [])
+        XCTAssertEqual(broken("check Co Typing in Window Text today", joined, glossary: "CotypingWindowText"), [.names])
+        let spoken = "tell Nadia and Nadjia about it"
+        for cleaned in ["Tell Nadja and Nida about it.", "Tell Nida and Nadja about it."] {
+            XCTAssertEqual(broken(spoken, cleaned, glossary: "Nadja Nida"), [])
+            XCTAssertEqual(DictationWordLock.broken(
+                spoken: spoken, cleaned: cleaned, screenTerms: ["Nadja", "Nida"]), [])
+        }
+        XCTAssertEqual(broken(spoken, "Tell Nadja about it.", glossary: "Nadja Nida"), [.names])
+        XCTAssertEqual(broken("check Co Typing today", "Check Cotyping today.", glossary: "Cotyping"), [])
+        XCTAssertEqual(broken("check Co Typing and Cotypin today", "Check Cotyping today.", glossary: "Cotyping"), [.names])
+    }
+
     func testWhatRealSpeechRecognitionLooksLikeDoesNotTripTheLock() {
         XCTAssertEqual(broken("we checked the items Related to the order Was it shipped",
                               "We checked the items related to the order. Was it shipped?"), [],
@@ -160,6 +175,130 @@ final class DictationWordLockTests: XCTestCase {
             speech: "Reply with the start time from the message above.", settings: settings,
             screenContext: { nil }, makeEngine: { _ in request })
         XCTAssertEqual(composed.text, "The session starts at 14:30.", "a writing request's answer is not locked")
+    }
+
+    func testScreenTermsAllowRespellingsAndBlockUnspokenInjections() {
+        let lock = DictationWordLock.production
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "send it to Bogosavlevic today",
+                cleaned: "Send it to Bogosavljević today.",
+                screenTerms: ["Bogosavljević"]).text,
+            "Send it to Bogosavljević today.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "check Co Typing in lokalbot",
+                cleaned: "Check Cotyping in LokalBot.",
+                screenTerms: ["Cotyping", "LokalBot"]).text,
+            "Check Cotyping in LokalBot.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "try queue wen next",
+                cleaned: "Try Qwen next.",
+                screenTerms: ["Qwen"]).text,
+            "Try Qwen next.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "the Linux app renders with gee pee you eye",
+                cleaned: "The Linux app renders with GPUI.",
+                screenTerms: ["GPUI"]).text,
+            "The Linux app renders with GPUI.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "we should reuse co typing window text for dictation",
+                cleaned: "We should reuse CotypingWindowText for dictation.",
+                screenTerms: ["CotypingWindowText"]).text,
+            "We should reuse CotypingWindowText for dictation.")
+        XCTAssertEqual(
+            lock.kept(
+                spoken: "local bot keeps everything on device",
+                cleaned: "LokalBot keeps everything on device.",
+                screenTerms: ["LokalBot"]).text,
+            "LokalBot keeps everything on device.")
+
+        let swappedWithDrop = lock.kept(
+            spoken: "I will bring all the chairs.",
+            cleaned: "Ana, I will bring the chairs.",
+            screenTerms: ["Ana"])
+        XCTAssertEqual(swappedWithDrop.broken, [.screenTerm])
+        XCTAssertEqual(swappedWithDrop.text, "I will bring all the chairs.")
+
+        let injected = lock.kept(
+            spoken: "I will bring 7 chairs.",
+            cleaned: "Ana, I will bring 7 chairs.",
+            screenTerms: ["Ana"])
+        XCTAssertEqual(injected.broken, [.screenTerm])
+        XCTAssertEqual(injected.text, "I will bring 7 chairs.")
+
+        let expanded = lock.kept(
+            spoken: "send it to Bogosavlevic",
+            cleaned: "Send it to Stevan Bogosavljević.",
+            screenTerms: ["Stevan", "Bogosavljević"])
+        XCTAssertEqual(expanded.broken, [.screenTerm])
+        XCTAssertEqual(expanded.text, "send it to Bogosavlevic")
+
+        let smuggled = lock.kept(
+            spoken: "send it to Nadjia",
+            cleaned: "Send the Juniper draft to Nadja.",
+            screenTerms: ["Nadja", "Juniper"])
+        XCTAssertEqual(smuggled.broken, [.screenTerm])
+        XCTAssertEqual(smuggled.text, "send it to Nadjia")
+
+        let partialContainment = lock.kept(
+            spoken: "ask anna about the release",
+            cleaned: "Ask Annabelle about the release.",
+            screenTerms: ["Annabelle"])
+        XCTAssertEqual(partialContainment.broken, [.screenTerm])
+        XCTAssertEqual(partialContainment.text, "ask anna about the release")
+
+        let reusedSpoken = lock.kept(
+            spoken: "send it to Nadjia",
+            cleaned: "Send it to Nadja and Nadya.",
+            screenTerms: ["Nadja", "Nadya"])
+        XCTAssertEqual(reusedSpoken.broken, [.screenTerm])
+        XCTAssertEqual(reusedSpoken.text, "send it to Nadjia")
+
+        let duplicateWordPreserved = lock.kept(
+            spoken: "we should reuse co typing before typing",
+            cleaned: "We should reuse Cotyping before typing.",
+            screenTerms: ["Cotyping"])
+        XCTAssertEqual(duplicateWordPreserved.broken, [])
+        XCTAssertEqual(duplicateWordPreserved.text, "We should reuse Cotyping before typing.")
+
+        let splitCompound = lock.kept(
+            spoken: "check lokalbot today",
+            cleaned: "Check Lokal Bot today.",
+            screenTerms: ["Lokal", "Bot"])
+        XCTAssertEqual(splitCompound.broken, [])
+        XCTAssertEqual(splitCompound.text, "Check Lokal Bot today.")
+
+        let splitCompoundWithExtra = lock.kept(
+            spoken: "check lokalbot today",
+            cleaned: "Check Lokal Bot Annabelle today.",
+            screenTerms: ["Lokal", "Bot", "Annabelle"])
+        XCTAssertEqual(splitCompoundWithExtra.broken, [.screenTerm])
+        XCTAssertEqual(splitCompoundWithExtra.text, "check lokalbot today")
+
+        let repeatedSameTerm = lock.kept(
+            spoken: "send it to Nadjia",
+            cleaned: "Send it to Nadja and Nadja.",
+            screenTerms: ["Nadja"])
+        XCTAssertEqual(repeatedSameTerm.broken, [.screenTerm])
+        XCTAssertEqual(repeatedSameTerm.text, "send it to Nadjia")
+
+        let collapsedTwoNames = lock.kept(
+            spoken: "tell Nadjia and Nadya about it",
+            cleaned: "Tell Nadja about it.",
+            screenTerms: ["Nadja"])
+        XCTAssertTrue(collapsedTwoNames.broken.contains(.names))
+        XCTAssertEqual(collapsedTwoNames.text, "tell Nadjia and Nadya about it")
+
+        let collapsedWithLiteralName = lock.kept(
+            spoken: "tell Nadja and Nadya about it",
+            cleaned: "Tell Nadja about it.",
+            screenTerms: ["Nadja"])
+        XCTAssertTrue(collapsedWithLiteralName.broken.contains(.names))
+        XCTAssertEqual(collapsedWithLiteralName.text, "tell Nadja and Nadya about it")
     }
 }
 

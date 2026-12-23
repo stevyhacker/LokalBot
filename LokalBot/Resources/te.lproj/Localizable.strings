@@ -275,6 +275,7 @@
 "Cleanup" = "శుభ్రపరచడం";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "శుభ్రపరిచినదాన్ని వెనక్కి తీసుకోలేరు. ఈ సమీక్షను వర్తింపజేసే వరకు విధానం మారదు. తొలగించలేనివి కనిపిస్తూనే ఉంటాయి, మళ్లీ ప్రయత్నించవచ్చు.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "సవరణ మాత్రమే. “సమాధానం ఇవ్వండి…” లేదా “ముసాయిదా రాయండి…” వంటి రచన అభ్యర్థనలకే సందర్భం చదవబడుతుంది.";
+"Cleanup only, with spelling terms from the focused window." = "సవరణ మాత్రమే, ఫోకస్ ఉన్న విండోలోని అక్షరక్రమ పదాలతో.";
 "Clear" = "తుడిచివేయండి";
 "Clear History" = "చరిత్రను తుడిచివేయండి";
 "Clear Work Memory" = "పని జ్ఞాపకాన్ని తుడిచివేయండి";

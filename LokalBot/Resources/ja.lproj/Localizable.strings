@@ -275,6 +275,7 @@
 "Cleanup" = "クリーンアップ";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "クリーンアップは取り消せません。この確認内容を適用するまでポリシーは変わりません。削除に失敗した項目は表示され、再試行できます。";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "文章の整形のみ。「返信して…」「下書きを…」などの文章作成依頼でのみコンテキストを読み取ります。";
+"Cleanup only, with spelling terms from the focused window." = "文章の整形のみ（フォーカス中のウィンドウの用語を使用）。";
 "Clear" = "消去";
 "Clear History" = "履歴を消去";
 "Clear Work Memory" = "仕事の記憶を消去";

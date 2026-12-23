@@ -275,6 +275,7 @@
 "Cleanup" = "Usafishaji";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "Usafishaji hauwezi kutenduliwa. Sera haibadiliki hadi utumie ukaguzi huu. Vilivyoshindikana kufutwa hubaki kuonekana na vinaweza kujaribiwa tena.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Usahihishaji pekee. Muktadha husomwa tu kwa maombi ya kuandika kama “jibu…” au “andika rasimu…”.";
+"Cleanup only, with spelling terms from the focused window." = "Usahihishaji pekee, pamoja na maneno ya tahajia kutoka dirisha linalotumika.";
 "Clear" = "Futa";
 "Clear History" = "Futa Historia";
 "Clear Work Memory" = "Futa Kumbukumbu ya Kazi";

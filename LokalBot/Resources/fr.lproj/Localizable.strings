@@ -275,6 +275,7 @@
 "Cleanup" = "Nettoyage";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "Le nettoyage est irréversible. La politique reste inchangée jusqu’à l’application de cette vérification. Les suppressions ayant échoué restent visibles et peuvent être relancées.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Correction uniquement. Le contexte n’est lu que pour les demandes de rédaction comme « répondre… » ou « rédiger… ».";
+"Cleanup only, with spelling terms from the focused window." = "Correction uniquement, avec les termes orthographiques de la fenêtre active.";
 "Clear" = "Effacer";
 "Clear History" = "Effacer l’historique";
 "Clear Work Memory" = "Effacer la mémoire de travail";

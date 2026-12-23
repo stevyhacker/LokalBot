@@ -32,6 +32,7 @@ struct DictationScreenContext: Equatable, Sendable {
     let windowTitle: String
     let visibleText: String
     var identity: DictationScreenContextIdentity?
+    var draftExcluded: Bool = false
 }
 
 enum DictationScreenPrivacy {
@@ -92,6 +93,7 @@ struct DictationWindowCandidate: Equatable, Sendable {
     let processID: pid_t
     let title: String
     let frame: CGRect
+    var layer: Int = 0
 
     var area: CGFloat {
         max(0, frame.width) * max(0, frame.height)
@@ -108,6 +110,7 @@ enum DictationWindowSelector {
         let eligible = candidates.indices.filter { index in
             let candidate = candidates[index]
             return candidate.processID == processID
+                && candidate.layer == 0
                 && candidate.frame.width >= 80
                 && candidate.frame.height >= 40
         }
@@ -156,10 +159,10 @@ private struct DictationOCRImage: @unchecked Sendable {
     let image: CGImage
 }
 
-private enum DictationScreenText {
+enum DictationScreenText {
     static let recognitionLimit: TimeInterval = 5
 
-    static func recognize(_ input: DictationOCRImage) async -> String? {
+    fileprivate static func recognizeLines(_ input: DictationOCRImage, windowFrame: CGRect) async -> [CotypingWindowText.Line]? {
         await TextRecognitionQueue.shared.run(
             "dictation screen context", urgency: .interactive, within: recognitionLimit
         ) {
@@ -168,10 +171,43 @@ private enum DictationScreenText {
             request.usesLanguageCorrection = false
             request.automaticallyDetectsLanguage = true
             try? VNImageRequestHandler(cgImage: input.image).perform([request])
-            return (request.results ?? [])
-                .compactMap { $0.topCandidates(1).first?.string }
-                .joined(separator: "\n")
+            return (request.results ?? []).compactMap { observation -> CotypingWindowText.Line? in
+                guard let text = observation.topCandidates(1).first?.string else { return nil }
+                return .init(text: text, frame: CotypingWindowText.frame(
+                    ofNormalized: observation.boundingBox, in: windowFrame))
+            }
         }
+    }
+
+    static func stableFieldFrame(before: CGRect?, after: CGRect?, in windowFrame: CGRect) -> CGRect? {
+        guard let before, let after, before == after,
+              !before.isNull, !before.isEmpty,
+              before.width > 0, before.height > 0,
+              before.intersects(windowFrame) else { return nil }
+        return before
+    }
+
+    static func extract(
+        from lines: [CotypingWindowText.Line],
+        fieldFrame: CGRect?,
+        windowFrame: CGRect,
+        maximumCharacters: Int = DictationWindowTextPolicy.production.limit
+    ) -> String {
+        if let fieldFrame, !fieldFrame.isNull, !fieldFrame.isEmpty,
+           fieldFrame.width > 0, fieldFrame.height > 0, fieldFrame.intersects(windowFrame) {
+            return CotypingWindowText.excerpts(
+                from: lines, fieldFrame: fieldFrame, windowFrame: windowFrame,
+                maximumCharacters: maximumCharacters
+            ).map(\.text).joined(separator: "\n")
+        }
+        let ordered = lines
+            .filter { !$0.frame.isNull && !$0.frame.isEmpty && $0.frame.intersects(windowFrame) }
+            .sorted { left, right in
+                left.frame.minY == right.frame.minY ? left.frame.minX < right.frame.minX : left.frame.minY < right.frame.minY
+            }
+            .compactMap { CotypingWindowText.cleaned($0.text) }
+        return DictationWindowTextPolicy(limit: maximumCharacters, keepsEnd: true)
+            .apply(ordered.joined(separator: "\n"))
     }
 }
 
@@ -218,14 +254,16 @@ final class DictationScreenContextCapture {
         guard CGPreflightScreenCaptureAccess() else { return metadata }
 
         do {
-            let text = try await captureVisibleText(
+            let captured = try await captureVisibleText(
                 target: target, snapshot: snapshot, identity: identity, policy: policy)
             guard !Task.isCancelled else { return nil }
             return DictationScreenContext(
                 appName: target.appName,
                 bundleID: target.bundleID,
                 windowTitle: ScreenContextPrivacy.redact(title).text,
-                visibleText: ScreenContextPrivacy.redact(text).text, identity: identity)
+                visibleText: ScreenContextPrivacy.redact(captured.text).text,
+                identity: identity,
+                draftExcluded: captured.draftExcluded)
         } catch {
             if Task.isCancelled { return nil }
             lokalbotLog("dictation screen context skipped: \(error.localizedDescription)")
@@ -240,7 +278,7 @@ final class DictationScreenContextCapture {
         snapshot: ScreenAccessibilitySnapshot,
         identity: DictationScreenContextIdentity,
         policy: DictationScreenCapturePolicy
-    ) async throws -> String {
+    ) async throws -> (text: String, draftExcluded: Bool) {
         let content = try await SCShareableContent.excludingDesktopWindows(
             false, onScreenWindowsOnly: true)
         guard !Task.isCancelled, await contextStillMatches(target, identity: identity, policy: policy) else {
@@ -251,13 +289,15 @@ final class DictationScreenContextCapture {
             DictationWindowCandidate(
                 processID: window.owningApplication?.processID ?? 0,
                 title: window.title ?? "",
-                frame: window.frame)
+                frame: window.frame,
+                layer: window.windowLayer)
         }
-        guard let index = DictationWindowSelector.preferredIndex(
-            in: candidates,
-            processID: target.processID,
-            focusedWindowTitle: snapshot.windowTitle,
-            focusedWindowFrame: snapshot.windowFrame), snapshot.windowFrame != nil else {
+        guard let windowFrame = snapshot.windowFrame,
+              let index = DictationWindowSelector.preferredIndex(
+                  in: candidates,
+                  processID: target.processID,
+                  focusedWindowTitle: snapshot.windowTitle,
+                  focusedWindowFrame: windowFrame) else {
             throw DictationScreenCaptureFailure.noWindow
         }
 
@@ -265,7 +305,8 @@ final class DictationScreenContextCapture {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         guard let size = DictationCaptureSizing.pixels(
             for: window.frame,
-            pointPixelScale: CGFloat(filter.pointPixelScale)) else {
+            pointPixelScale: CGFloat(filter.pointPixelScale),
+            maximumDimension: 3_000) else {
             throw DictationScreenCaptureFailure.noWindow
         }
         let configuration = SCStreamConfiguration()
@@ -274,26 +315,45 @@ final class DictationScreenContextCapture {
         configuration.showsCursor = false
         configuration.capturesAudio = false
 
-        let image = try await SCScreenshotManager.captureImage(
-            contentFilter: filter, configuration: configuration)
-        guard !Task.isCancelled, await contextStillMatches(target, identity: identity, policy: policy) else {
+        let beforeFocus = await verifiedFocusField(target)
+        guard !Task.isCancelled, beforeFocus.matches else {
             throw DictationScreenCaptureFailure.focusChanged
         }
-        guard let text = await DictationScreenText.recognize(DictationOCRImage(image: image)) else {
+        let image = try await SCScreenshotManager.captureImage(
+            contentFilter: filter, configuration: configuration)
+        let afterFocus = await verifiedFocusField(target)
+        guard !Task.isCancelled, afterFocus.matches,
+              await contextStillMatches(target, identity: identity, policy: policy) else {
+            throw DictationScreenCaptureFailure.focusChanged
+        }
+        guard let lines = await DictationScreenText.recognizeLines(
+            DictationOCRImage(image: image), windowFrame: window.frame) else {
             throw DictationScreenCaptureFailure.textRecognitionUnanswered
         }
         guard !Task.isCancelled,
               await contextStillMatches(target, identity: identity, policy: policy) else {
             throw DictationScreenCaptureFailure.focusChanged
         }
-        return text
+        let activeField = DictationScreenText.stableFieldFrame(
+            before: beforeFocus.fieldFrame,
+            after: afterFocus.fieldFrame,
+            in: window.frame)
+        let text = DictationScreenText.extract(
+            from: lines, fieldFrame: activeField, windowFrame: window.frame)
+        return (text, activeField != nil)
+    }
+
+    private func verifiedFocusField(_ target: DictationScreenTarget) async -> (matches: Bool, fieldFrame: CGRect?) {
+        guard target.stillOwnsFocus, let identity = target.focusIdentityKey else { return (false, nil) }
+        let focus = await focusReader.capture()
+        guard DictationScreenPrivacy.allowsCapture(focus: focus, target: target),
+              focus.snapshot?.focusIdentityKey == identity,
+              target.stillOwnsFocus else { return (false, nil) }
+        return (true, focus.snapshot?.fieldFrame)
     }
 
     private func focusMatches(_ target: DictationScreenTarget) async -> Bool {
-        guard target.stillOwnsFocus, let identity = target.focusIdentityKey else { return false }
-        let focus = await focusReader.capture()
-        return DictationScreenPrivacy.allowsCapture(focus: focus, target: target)
-            && focus.snapshot?.focusIdentityKey == identity && target.stillOwnsFocus
+        await verifiedFocusField(target).matches
     }
 
     func contextStillMatches(_ target: DictationScreenTarget, identity: DictationScreenContextIdentity,
@@ -341,7 +401,7 @@ enum DictationCleanupPromptText {
     Return only the cleaned text, without quotation marks, labels, JSON or explanations.
     """
 
-    static func system(profile: DictationComposeProfile) -> String {
+    static func system(profile: DictationComposeProfile, screenTerms: [String] = []) -> String {
         var hints: [String] = []
         if let name = profile.userName.map({ PromptContextSanitizer.sanitize($0, maxCharacters: 200) }), !name.isEmpty {
             hints.append("User name: \(name)")
@@ -349,6 +409,15 @@ enum DictationCleanupPromptText {
         if let glossary = profile.glossary.map({ PromptContextSanitizer.sanitize($0, maxCharacters: 3_000) }),
            !glossary.isEmpty {
             hints.append("Names and terms to spell correctly: \(glossary)")
+        }
+        if !screenTerms.isEmpty {
+            let joined = PromptContextSanitizer.sanitize(
+                screenTerms.joined(separator: ", "),
+                maxCharacters: DictationScreenVocabulary.maximumCleanupCharacters)
+            if !joined.isEmpty {
+                hints.append(
+                    "Terms visible in the focused window (use only to fix spelling or casing of words already in the transcript; never add words, names, or facts that were not spoken): \(joined)")
+            }
         }
         return hints.isEmpty ? system : system + "\n\n" + hints.joined(separator: "\n")
     }

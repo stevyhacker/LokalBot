@@ -275,6 +275,7 @@
 "Cleanup" = "Очистка";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "Очистку нельзя отменить. Правила не меняются до применения этой проверки. Неудачные удаления остаются видимыми, их можно повторить.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Только исправление текста. Контекст читается лишь для запросов на письмо, например «ответь…» или «составь…».";
+"Cleanup only, with spelling terms from the focused window." = "Только исправление текста с терминами для написания из активного окна.";
 "Clear" = "Очистить";
 "Clear History" = "Очистить историю";
 "Clear Work Memory" = "Очистить рабочую память";

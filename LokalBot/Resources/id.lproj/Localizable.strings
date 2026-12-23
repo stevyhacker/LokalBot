@@ -275,6 +275,7 @@
 "Cleanup" = "Pembersihan";
 "Cleanup cannot be undone. The policy stays unchanged until you apply this review. Failed deletions remain visible and can be retried." = "Pembersihan tidak dapat dibatalkan. Kebijakan tetap sama sampai Anda menerapkan tinjauan ini. Penghapusan yang gagal tetap terlihat dan dapat dicoba ulang.";
 "Cleanup only. Context is read only for writing requests such as “reply…” or “draft…”." = "Hanya perapian. Konteks hanya dibaca untuk permintaan menulis seperti “balas…” atau “buat draf…”.";
+"Cleanup only, with spelling terms from the focused window." = "Hanya perapian, dengan istilah ejaan dari jendela aktif.";
 "Clear" = "Hapus";
 "Clear History" = "Hapus Riwayat";
 "Clear Work Memory" = "Hapus Memori Kerja";
