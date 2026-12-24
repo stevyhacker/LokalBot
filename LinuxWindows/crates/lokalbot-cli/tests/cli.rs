@@ -582,7 +582,7 @@ fn mcp_get_meeting_refuses_include_values_it_does_not_know() {
     assert!(!known.text.is_empty());
 }
 
-fn crowded_day() -> (tempfile::TempDir, lokalbot_cli::mcp::Provider, f64) {
+fn crowded_day(burst: u32) -> (tempfile::TempDir, lokalbot_cli::mcp::Provider, f64) {
     use chrono::TimeZone as _;
     let (dir, root) = seeded();
     let paths = LibraryPaths::new(&root);
@@ -613,7 +613,7 @@ fn crowded_day() -> (tempfile::TempDir, lokalbot_cli::mcp::Provider, f64) {
     let mut shots: Vec<f64> = (0..300)
         .map(|shot| noon + f64::from(shot) * 24.25)
         .collect();
-    shots.extend((0..12).map(|shot| noon + 7_300.0 + f64::from(shot) * 0.05));
+    shots.extend((0..burst).map(|shot| noon + 7_300.0 + f64::from(shot) * 0.6 / f64::from(burst)));
     for at in shots {
         connection
             .execute(
@@ -632,7 +632,7 @@ fn crowded_day() -> (tempfile::TempDir, lokalbot_cli::mcp::Provider, f64) {
 
 #[test]
 fn timeline_pages_return_every_item_once_within_the_budget() {
-    let (_dir, tools, _) = crowded_day();
+    let (_dir, tools, _) = crowded_day(12);
     for (limit, max_characters) in [(500, 10_000), (7, 200_000), (5, 5_000)] {
         let mut after: Option<String> = None;
         let (mut shots, mut seconds, mut pages) = (Vec::new(), 0.0, 0);
@@ -676,8 +676,26 @@ fn timeline_pages_return_every_item_once_within_the_budget() {
 }
 
 #[test]
+fn a_second_with_more_captures_than_the_limit_loses_none() {
+    let (_dir, tools, noon) = crowded_day(600);
+    let start = lokalbot_cli::session::epoch(noon + 7_300.0);
+    let page = tools.call(
+        "get_timeline",
+        &serde_json::json!({
+            "day": "2026-05-27", "limit": 500, "after": lokalbot_cli::session::iso8601(start)
+        }),
+    );
+    let page: serde_json::Value = serde_json::from_str(&page.text).unwrap();
+    assert_eq!(page["screenshots"].as_array().unwrap().len(), 600);
+    assert_eq!(
+        page["next_after"],
+        lokalbot_cli::session::iso8601(start + chrono::Duration::seconds(1))
+    );
+}
+
+#[test]
 fn a_timeline_that_fits_comes_whole_and_the_default_page_is_bounded() {
-    let (_dir, tools, noon) = crowded_day();
+    let (_dir, tools, noon) = crowded_day(12);
     let call = |arguments: serde_json::Value| tools.call("get_timeline", &arguments);
 
     let bounded = call(serde_json::json!({"day": "2026-05-27"}));

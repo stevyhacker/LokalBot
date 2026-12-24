@@ -194,6 +194,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
                 description: "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. "
                     + "A long day comes in pages: next_after means more follows, so call again with the same day and after set to it. "
                     + "A block that spans two pages is split between them, so durations still add up. "
+                    + "Today's block in progress may be missing until it ends. "
                     + "To find a topic use search_screen, and for time per app use get_app_usage. "
                     + "Requires the separate screen-memory permission.",
                 inputSchema: [
@@ -721,7 +722,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         case .failure(let result): return result
         }
         let limit: Int
-        switch boundedInteger(arguments?["limit"], name: "limit", default: 200, maximum: Self.maximumTimelineItems) {
+        switch boundedInteger(arguments?["limit"], name: "limit", default: 200, maximum: 500) {
         case .success(let value): limit = value
         case .failure(let result): return result
         }
@@ -752,8 +753,6 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         }
     }
 
-    private static let maximumTimelineItems = 500
-
     private func timelinePage(from start: Date, to end: Date, limit: Int,
                               maxCharacters: Int) throws -> ScreenMemoryTimeline {
         let fetched = try screenReader.timeline(from: start, to: end, limit: limit + 1)
@@ -764,7 +763,7 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         }
         let nextSecond = ScreenMemoryTimeline.wholeSecond(start).addingTimeInterval(1)
         let crowded = try screenReader.timeline(
-            from: start, to: min(nextSecond, end), limit: Self.maximumTimelineItems)
+            from: start, to: min(nextSecond, end), limit: Int(Int32.max))
         return ScreenMemoryTimeline(
             start: start, end: end,
             activity: crowded.activity, screenshots: crowded.screenshots,

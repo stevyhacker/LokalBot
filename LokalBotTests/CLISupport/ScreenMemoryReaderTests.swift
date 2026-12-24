@@ -190,6 +190,19 @@ final class ScreenMemoryReaderTests: XCTestCase {
         }
     }
 
+    func testASecondWithMoreCapturesThanTheLimitLosesNone() async throws {
+        let provider = try crowdedDay(burst: 600)
+        let start = try crowdedNoon().addingTimeInterval(7_300)
+        let formatter = ISO8601DateFormatter()
+        let result = await provider.call(name: "get_timeline", arguments: [
+            "day": "2026-05-27", "limit": 500, "after": .string(formatter.string(from: start)),
+        ])
+        let page = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: Any])
+        XCTAssertEqual((page["screenshots"] as? [[String: Any]])?.count, 600)
+        XCTAssertEqual(page["next_after"] as? String, formatter.string(from: start.addingTimeInterval(1)))
+    }
+
     func testTimelineThatFitsComesWholeAndTheDefaultPageIsBounded() async throws {
         let provider = try crowdedDay()
         let bounded = await provider.call(name: "get_timeline", arguments: ["day": "2026-05-27"])
@@ -212,7 +225,7 @@ final class ScreenMemoryReaderTests: XCTestCase {
             from: DateComponents(year: 2026, month: 5, day: 27, hour: 12)))
     }
 
-    private func crowdedDay() throws -> FileLibraryToolProvider {
+    private func crowdedDay(burst burstCount: Int = 12) throws -> FileLibraryToolProvider {
         let noon = try crowdedNoon().timeIntervalSince1970
         try database.execute("DELETE FROM activity_blocks; DELETE FROM screenshots; DELETE FROM sqlite_sequence;")
         for block in 0..<60 {
@@ -223,7 +236,9 @@ final class ScreenMemoryReaderTests: XCTestCase {
                 """, bind: ["Safari", "Izvještaj \(block)", start, start + 120])
         }
         let spread: [Double] = (0..<300).map { (index: Int) -> Double in noon + Double(index) * 24.25 }
-        let burst: [Double] = (0..<12).map { (index: Int) -> Double in noon + 7_300 + Double(index) * 0.05 }
+        let burst: [Double] = (0..<burstCount).map { (index: Int) -> Double in
+            noon + 7_300 + Double(index) * 0.6 / Double(burstCount)
+        }
         let shots = spread + burst
         for shot in shots {
             try database.run("""

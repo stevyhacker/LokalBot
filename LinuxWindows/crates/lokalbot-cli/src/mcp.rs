@@ -168,7 +168,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "get_timeline",
-            "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. A long day comes in pages: next_after means more follows, so call again with the same day and after set to it. A block that spans two pages is split between them, so durations still add up. To find a topic use search_screen, and for time per app use get_app_usage. Requires the separate screen-memory permission.",
+            "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. A long day comes in pages: next_after means more follows, so call again with the same day and after set to it. A block that spans two pages is split between them, so durations still add up. Today's block in progress may be missing until it ends. To find a topic use search_screen, and for time per app use get_app_usage. Requires the separate screen-memory permission.",
             json!({"type": "object", "properties": {
                 "day": {"type": "string", "description": "Local calendar day (YYYY-MM-DD); defaults to today."},
                 "after": {"type": "string", "description": "Optional ISO 8601 time; return only what follows it within the day."},
@@ -291,8 +291,6 @@ fn screen_json<T: serde::Serialize>(value: &T) -> String {
 fn compact_screen_json<T: serde::Serialize>(value: &T) -> String {
     swift_json::compact(&serde_json::to_value(value).unwrap_or(Value::Null))
 }
-
-const MAXIMUM_TIMELINE_ITEMS: i64 = 500;
 
 pub struct Provider {
     pub session: Session,
@@ -745,7 +743,7 @@ impl Provider {
 
     fn timeline(&self, arguments: &Value) -> Result<ToolResult, ToolResult> {
         let (start, end) = self.day_interval(arguments, "day")?;
-        let limit = bounded(arguments, "limit", 200, MAXIMUM_TIMELINE_ITEMS)? as usize;
+        let limit = bounded(arguments, "limit", 200, 500)? as usize;
         let max_characters = bounded(arguments, "max_characters", 40_000, 200_000)? as usize;
         let mut after: Option<DateTime<Utc>> = None;
         if let Some(raw) = arguments.get("after").filter(|v| !v.is_null()) {
@@ -787,11 +785,7 @@ impl Provider {
         }
         let next_second = screen::whole_second(from) + chrono::Duration::seconds(1);
         let crowded = reader
-            .timeline(
-                from,
-                next_second.min(scoped_end),
-                MAXIMUM_TIMELINE_ITEMS as usize,
-            )
+            .timeline(from, next_second.min(scoped_end), i32::MAX as usize)
             .map_err(screen_failure)?;
         Ok(ToolResult::text(&compact_screen_json(&screen::Timeline {
             end: scoped_end,
