@@ -216,14 +216,15 @@ final class ScreenMemoryReaderTests: XCTestCase {
         let noon = try crowdedNoon().timeIntervalSince1970
         try database.execute("DELETE FROM activity_blocks; DELETE FROM screenshots; DELETE FROM sqlite_sequence;")
         for block in 0..<60 {
-            let start = noon + 0.5 + Double(block) * 120
+            let start: Double = noon + 0.5 + Double(block) * 120
             try database.run("""
                 INSERT INTO activity_blocks (app, title, start, end)
                 VALUES (?1, ?2, ?3, ?4)
                 """, bind: ["Safari", "Izvještaj \(block)", start, start + 120])
         }
-        let shots = (0..<300).map { noon + Double($0) * 24.25 }
-            + (0..<12).map { noon + 7_300 + Double($0) * 0.05 }
+        let spread: [Double] = (0..<300).map { (index: Int) -> Double in noon + Double(index) * 24.25 }
+        let burst: [Double] = (0..<12).map { (index: Int) -> Double in noon + 7_300 + Double(index) * 0.05 }
+        let shots = spread + burst
         for shot in shots {
             try database.run("""
                 INSERT INTO screenshots (ts, path, app, window_title, capture_trigger)
