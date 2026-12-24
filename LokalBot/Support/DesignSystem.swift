@@ -473,10 +473,11 @@ extension View {
     }
 }
 
-struct ToolbarTabs<Tab: Hashable & Identifiable>: View {
+struct ToolbarTabs<Tab: Hashable>: View {
     let label: String
     let tabs: [Tab]
     @Binding var selection: Tab
+    var drawsTrack = false
     let title: (Tab) -> String
 
     @Environment(\.controlSize) private var controlSize
@@ -489,14 +490,14 @@ struct ToolbarTabs<Tab: Hashable & Identifiable>: View {
 
     var body: some View {
         EqualWidthHStack {
-            ForEach(tabs) { segment($0) }
+            ForEach(tabs, id: \.self) { segment($0) }
         }
         .background { knob }
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: selection)
         .padding(3)
         .background { track }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(label)
+        .accessibilityLabel(LocalizedStringKey(label))
     }
 
     private func segment(_ tab: Tab) -> some View {
@@ -504,8 +505,8 @@ struct ToolbarTabs<Tab: Hashable & Identifiable>: View {
         let font = Font.system(size: NSFont.systemFontSize(for: compact ? .small : .regular))
         return Button { selection = tab } label: {
             ZStack {
-                Text(title(tab)).font(font.weight(.semibold)).hidden()
-                Text(title(tab))
+                Text(LocalizedStringKey(title(tab))).font(font.weight(.semibold)).hidden()
+                Text(LocalizedStringKey(title(tab)))
                     .font(font.weight(selected ? .semibold : .medium))
                     .foregroundStyle(foreground(selected: selected, hovered: hovered == tab))
             }
@@ -538,10 +539,10 @@ struct ToolbarTabs<Tab: Hashable & Identifiable>: View {
     }
 
     @ViewBuilder private var track: some View {
-        if #available(macOS 26, *) {
+        if #available(macOS 26, *), !drawsTrack {
             Color.clear
         } else {
-            Capsule().fill(LBTokens.Palette.groupFill)
+            Capsule().fill(LBTokens.Palette.quietFill)
         }
     }
 
@@ -575,20 +576,47 @@ extension View {
     }
 }
 
+extension View {
+    func pullDownChrome(highlighted: Bool = false) -> some View {
+        modifier(PullDownChrome(highlighted: highlighted))
+    }
+}
+
+private struct PullDownChrome: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    let highlighted: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        content
+            .padding(.leading, 3)
+            .background(highlighted ? LBTokens.Palette.accentFill.opacity(0.10) : LBTokens.Palette.panel, in: shape)
+            .overlay {
+                shape.strokeBorder(highlighted ? LBTokens.Palette.accentFill.opacity(contrast == .increased ? 1 : 0.35)
+                                               : Color.primary.opacity(contrast == .increased ? 0.5 : 0.14))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
 struct WorkspaceLinkButtonStyle: ButtonStyle {
+    var isQuiet = false
+
     func makeBody(configuration: Configuration) -> some View {
-        WorkspaceLinkButton(configuration: configuration)
+        WorkspaceLinkButton(isQuiet: isQuiet, configuration: configuration)
     }
 }
 
 private struct WorkspaceLinkButton: View {
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovered = false
+    let isQuiet: Bool
     let configuration: ButtonStyleConfiguration
 
     var body: some View {
         configuration.label
-            .foregroundStyle(Brand.teal)
+            .foregroundStyle(isQuiet && !hovered ? Color(nsColor: WorkspaceTextColor.supporting) : Brand.teal)
             .underline(hovered && isEnabled)
             .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
             .contentShape(Rectangle())
@@ -598,4 +626,5 @@ private struct WorkspaceLinkButton: View {
 
 extension ButtonStyle where Self == WorkspaceLinkButtonStyle {
     static var workspaceLink: WorkspaceLinkButtonStyle { .init() }
+    static var quietLink: WorkspaceLinkButtonStyle { .init(isQuiet: true) }
 }

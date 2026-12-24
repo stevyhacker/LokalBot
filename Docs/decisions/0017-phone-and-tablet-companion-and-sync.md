@@ -145,7 +145,7 @@ Where: `LokalBotTests/Services/Companion/CompanionAskResponderTests.swift` (`tes
 
 ### The day or meeting a question is about is where the answer starts, not a limit
 
-Only the shared window limits a device question. When the day limited it, "Ask About Today" on a tablet once answered "the library has only one meeting".
+Only the shared window limits a device question. When the day limited it, "Ask about today" on a tablet once answered "the library has only one meeting".
 
 Where: `LinuxWindows/crates/lokalbot-engine/src/companion/ask.rs` (`AskResponder::answer`).
 
@@ -262,6 +262,18 @@ Where: `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::open
 The Rust sync core's calls block, so on iOS reads and local changes run on one serial queue and pairing, sync and unpairing on another, and a slow Mac never holds up the screens. Uploads get their own queue, because sending a long recording mustn't hold up syncing or Ask, and so does Ask, which the core lets run beside a sync: an answer can take minutes, and a new question mustn't wait for a sync or for a queued question's answer. For the same reason Android sends queued changes outside the sync lock, so a change made during an answer goes without waiting for it.
 
 Where: `Companion/ios/App/Platform/RustStore.swift` (`RustStore`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
+
+### Phones show five destinations and a More page; Record is a button, not a menu item
+
+A phone's bottom bar holds Today, Meetings, Actions, Ask and More on both systems. More is a page that lists Timeline, People, Projects and Settings, with Back returning to it, because a dropdown hid half the app behind an unlabelled icon. Recording starts from a visible button on Today and Meetings. Larger Android windows show every destination in the rail or the sidebar and have no More.
+
+Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/LokalBotApp.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/more/MoreScreen.kt`, `Companion/ios/App/Navigation/RootView.swift`.
+
+### Changing an action's status offers Undo instead of asking first
+
+Ticking an action moves it out of the list, so a mistaken tap looks like a lost action. Each change of status shows what happened with **Undo**, which queues the opposite change like any other; it never removes a change already sent to the computer. The iOS toast stays 5 seconds, or 15 with VoiceOver on.
+
+Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/components/ActionUndo.kt`, `Companion/ios/App/Screens/Shared/ActionUndoToast.swift`, `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`undoActionChange`).
 
 ### Whether more meetings exist is counted in returned rows
 

@@ -24,7 +24,7 @@ struct ActionDetailsPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background.secondary)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -69,9 +69,9 @@ private struct ActionThreadDetails: View {
                     hint, locale: language.locale, localize: language.catalog)))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 12) {
-                    Button("Mark Done") { onStatus(.done) }
+                    Button("Mark done") { onStatus(.done) }
                     Button("Show the screen") { app.openScreenSnapshot(hint.snapshotID) }
-                    Button("Not Yet") { app.dismissActionCompletionHint(hint) }
+                    Button("Not yet") { app.dismissActionCompletionHint(hint) }
                 }
                 .buttonStyle(.workspaceLink)
             }
@@ -89,15 +89,16 @@ private struct ActionThreadDetails: View {
             GridRow {
                 label("Status")
                 HStack(spacing: 8) {
-                    Picker("Status", selection: Binding(get: { thread.status }, set: { onStatus($0) })) {
-                        ForEach([OutcomeStatus.open, .deferred, .done], id: \.self) { status in
-                            Text(LocalizedStringKey(status.stateKey)).tag(status)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                    .accessibilityIdentifier("actions.details.status")
+                    WorkspaceMenu(
+                        title: language.localized(thread.status.stateKey), label: language.localized("Status"),
+                        identifier: "actions.details.status",
+                        items: [OutcomeStatus.open, .deferred, .done].map { status in
+                            .init(title: language.localized(status.stateKey), selected: thread.status == status,
+                                  action: { onStatus(status) })
+                        },
+                        font: .systemFont(ofSize: 13))
+                        .fixedSize()
+                        .pullDownChrome()
                     if thread.hasMixedStatus {
                         Text("Mixed status")
                             .font(AppFont.scaled(.callout))
@@ -112,15 +113,21 @@ private struct ActionThreadDetails: View {
                         dueDraft = thread.resolvedDueDate ?? Date()
                         choosingDue = true
                     } label: {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             Text(verbatim: ActionDetailsPresentation.dueTitle(
                                 for: thread, locale: language.locale, localize: language.catalog))
+                                .font(.system(size: 13))
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(.secondary)
+                                .font(.system(size: 9, weight: .semibold))
                                 .accessibilityHidden(true)
                         }
+                        .padding(.leading, 5)
+                        .padding(.trailing, 7)
+                        .frame(height: 24)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    .pullDownChrome()
                     .accessibilityIdentifier("actions.details.due")
                     .popover(isPresented: $choosingDue, arrowEdge: .bottom) { duePicker }
                     dueNote
@@ -239,21 +246,20 @@ private struct ActionThreadDetails: View {
             Divider()
             HStack(spacing: 8) {
                 Button("Draft next steps…") { app.followThrough(thread.latestReference) }
-                    .help("Follow Through")
+                    .help("Follow through")
                     .accessibilityIdentifier("actions.details.followThrough")
-                Menu("Hand off") {
-                    Section("Hand off to") {
-                        ActionThreadRow.handOffItems(for: thread, app: app)
-                    }
-                }
-                .fixedSize()
-                .accessibilityIdentifier("actions.details.handOff")
+                WorkspaceMenu(title: language.localized("Hand off"), identifier: "actions.details.handOff",
+                              items: [.init(title: language.localized("Hand off to"), enabled: false)]
+                                + ActionThreadRow.handOffMenu(for: thread, app: app),
+                              font: .systemFont(ofSize: 13))
+                    .fixedSize()
+                    .pullDownChrome()
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .background(.background.secondary)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 
@@ -272,7 +278,7 @@ private struct ActionBatchDetails: View {
                     .font(.scaled(.title3).weight(.semibold))
                     .accessibilityIdentifier("actions.batch")
                 HStack(spacing: 8) {
-                    Button(listing == .done ? "Mark open" : "Mark Done") {
+                    Button(listing == .done ? "Mark open" : "Mark done") {
                         onStatus(listing == .done ? .open : .done, rows.map(\.thread))
                     }
                     .accessibilityIdentifier("actions.batch.done")

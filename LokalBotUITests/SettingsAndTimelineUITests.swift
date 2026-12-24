@@ -181,7 +181,7 @@ final class SettingsUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(
             NSPredicate(format: "label ==[c] %@ OR value ==[c] %@", "Calendar access", "Calendar access")).count, 0,
                        "Meetings must not have a Calendar access row of its own")
-        XCTAssertFalse(app.buttons["Grant Calendar Access…"].exists,
+        XCTAssertFalse(app.buttons["Grant Calendar access…"].exists,
                        "Meetings must not ask for Calendar access in its own way")
         let headerLine = app.descendants(matching: .any)["settings.status.recording.allow.calendar"]
         let askedInHeader = headerLine.exists

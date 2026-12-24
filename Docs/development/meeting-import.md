@@ -2,7 +2,7 @@
 
 Part of the [development guide](../../DEVELOPMENT.md).
 
-LokalBot brings in meetings that another app already holds — notes, transcripts, action items, and recordings — so a person can move their history onto their own disk and stop paying for the cloud copy. Sources: Granola, Otter, Fireflies, Fathom, Screenpipe, Zoom, Voice Memos, MacWhisper, and Wispr Flow. Importing audio and video files you already have stays [Import Recording](recording.md).
+LokalBot brings in meetings that another app already holds — notes, transcripts, action items, and recordings — so a person can move their history onto their own disk and stop paying for the cloud copy. Sources: Granola, Otter, Fireflies, Fathom, Screenpipe, Zoom, Voice Memos, MacWhisper, and Wispr Flow. Importing audio and video files you already have stays [Import recording](recording.md).
 
 ## Pieces
 

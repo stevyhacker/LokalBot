@@ -190,7 +190,7 @@ struct LiveRadarPanelView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            iconButton(model.showsTranscript ? "text.bubble.fill" : "text.bubble", label: "Live Transcript") {
+            iconButton(model.showsTranscript ? "text.bubble.fill" : "text.bubble", label: "Live transcript") {
                 model.showsTranscript.toggle()
             }
             .disabled(model.collapsed)
@@ -312,7 +312,7 @@ struct LiveRadarPanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             if let reason = MeetingRadar.unavailableReason(app.settings) {
                 Text(verbatim: reason).font(.scaled(.callout)).foregroundStyle(.secondary)
-                Button("Set Up…") { app.openSettings(tab: .recording) }
+                Button("Set up…") { app.openSettings(tab: .recording) }
             } else {
                 Text("Catches commitments, decisions, open questions, and conflicts with earlier meetings as they are said. \(app.settings.thinkModelDisplayName) reads new live transcript lines, the meeting title, invited names, and related passages from your earlier meetings. Starts the live preview if it is off.")
                     .font(.scaled(.callout))

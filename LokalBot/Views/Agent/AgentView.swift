@@ -59,7 +59,7 @@ struct AgentView: View {
             case .checking:
                 LoadingStateLabel("Verifying Agent runtime…", font: .scaled(.caption))
             case .idle:
-                Button("Download & Enable Agent Mode") {
+                Button("Download & enable Agent Mode") {
                     Task { await installer.installIfNeeded() }
                 }
                 .primaryActionButton()

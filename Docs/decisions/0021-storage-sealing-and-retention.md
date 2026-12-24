@@ -359,7 +359,7 @@ Where: `LokalBot/Services/Search/EmbeddingIndex.swift` (`EmbeddingIndex.performS
 
 ## Logs, diagnostics and transcripts
 
-### Export Diagnostics never reads meetings, screenshots or screen text
+### Export diagnostics never reads meetings, screenshots or screen text
 
 The archive holds recent logs, health reports, settings without secrets, library row counts and capture traces (already scrubbed when written), in one zip the person saves themselves. It never reads the meetings folder, screenshots or screen text, so meeting audio, transcripts, notes and screen content can't end up in it.
 

@@ -181,13 +181,31 @@ enum ActionListWording {
             let day = day(completionDate(of: thread), now: now, calendar: calendar, locale: locale, localize: localize)
             return .init(text: String(format: localize("Done %@"), day), tone: .calm)
         }
-        guard let phrase = thread.due?.trimmingCharacters(in: .whitespacesAndNewlines), !phrase.isEmpty else {
+        return dueLabel(thread.due, date: thread.resolvedDueDate, isOpen: thread.status == .open,
+                        now: now, calendar: calendar, locale: locale, localize: localize)
+    }
+
+    static func dueLabel(for reference: OutcomeActionReference, now: Date = Date(), calendar: Calendar = .current,
+                         locale: Locale = .current,
+                         localize: (String) -> String = { $0 }) -> ActionsListContent.DueLabel? {
+        dueLabel(reference.due, date: reference.resolvedDueDate, isOpen: reference.status == .open,
+                 now: now, calendar: calendar, locale: locale, localize: localize)
+    }
+
+    static func dueSource(of due: String?, localize: (String) -> String = { $0 }) -> String? {
+        guard let phrase = due?.trimmingCharacters(in: .whitespacesAndNewlines), !phrase.isEmpty,
+              !ActionDuePresentation.isExplicitDate(phrase) else { return nil }
+        return String(format: localize("You said “%@”."), phrase)
+    }
+
+    private static func dueLabel(_ due: String?, date: Date?, isOpen: Bool, now: Date, calendar: Calendar,
+                                 locale: Locale, localize: (String) -> String) -> ActionsListContent.DueLabel? {
+        guard let phrase = due?.trimmingCharacters(in: .whitespacesAndNewlines), !phrase.isEmpty else {
             return nil
         }
-        guard let date = thread.resolvedDueDate else {
+        guard let date else {
             return .init(text: String(format: localize("Due “%@”"), phrase), tone: .calm)
         }
-        let isOpen = thread.status == .open
         let today = calendar.startOfDay(for: now)
         let daysAhead = calendar.dateComponents([.day], from: today, to: calendar.startOfDay(for: date)).day ?? 0
         let dateText = weekdayDate(date, calendar: calendar, locale: locale)

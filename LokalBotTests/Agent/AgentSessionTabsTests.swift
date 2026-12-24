@@ -42,6 +42,10 @@ final class AgentSessionTabsTests: XCTestCase {
         XCTAssertEqual(sessions.tabs.count, 2)
         XCTAssertEqual(sessions.selectedID, second.id)
         XCTAssertFalse(first.controller === second.controller)
+        XCTAssertTrue(second.isUntouched, "an empty new task stays out of the task list")
+        second.controller.draft = "plan the week"
+        XCTAssertFalse(second.isUntouched)
+        second.controller.draft = ""
 
         await first.controller.start()
         await second.controller.start()

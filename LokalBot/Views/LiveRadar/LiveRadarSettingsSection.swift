@@ -82,7 +82,7 @@ struct LiveRadarSettingsSection: View {
                 HStack(alignment: .center, spacing: 8) {
                     SettingsHelp("Turn-by-turn live text cuts Live Radar delay from about 20 s to a few seconds locally.")
                     Spacer(minLength: 8)
-                    Button("Turn On") { app.settings.turnByTurnLiveTextEnabled = true }
+                    Button("Turn on") { app.settings.turnByTurnLiveTextEnabled = true }
                         .controlSize(.small)
                 }
             }
@@ -131,7 +131,7 @@ private struct LiveAnswerFolderList: View {
                         .controlSize(.small)
                 }
             }
-            Button("Add Folder…", action: add)
+            Button("Add folder…", action: add)
                 .accessibilityIdentifier("settings.liveRadar.addFolder")
         }
     }

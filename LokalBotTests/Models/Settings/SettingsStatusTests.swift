@@ -264,6 +264,20 @@ final class SettingsStatusTests: XCTestCase {
         XCTAssertEqual(line.map { text($0.text) }, "Typist (\(SettingsStatus.size(4_000_000_000))) isn’t downloaded yet.")
     }
 
+    func testEachMissingModelHasItsOwnLineAndTheFirstOffersTheDownload() {
+        let status = status {
+            $0.models = [self.model(.transcribe, .unavailable), self.model(.think, .unavailable),
+                         self.model(.autocomplete, .ready)]
+        }
+
+        let size = SettingsStatus.size(1_000_000_000)
+        let lines = status.lines(for: .recording).filter { $0.tone == .need }
+        XCTAssertEqual(lines.map { text($0.text) },
+                       ["Speech (\(size)) isn’t downloaded yet.", "Thinker (\(size)) isn’t downloaded yet."])
+        XCTAssertEqual(lines.map(\.action), [.download, nil])
+        XCTAssertEqual(Set(lines.map(\.id)).count, 2)
+    }
+
     func testDownloadingModelsNeedNothingFromYou() {
         let status = status {
             $0.models = [self.model(.transcribe, .ready),

@@ -1,8 +1,9 @@
 import SwiftUI
 
-struct MeetingPlayTimeButton: View {
+struct EvidenceTimeButton: View {
     let time: TimeInterval
     var excerpt = ""
+    var plays = true
     var searchQuery = ""
     var activeMatchIndex: Int?
     var searchLocation: MeetingPageSearchMatch.Location?
@@ -12,8 +13,8 @@ struct MeetingPlayTimeButton: View {
         let stamp = Transcript.shortStamp(time)
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: "play.fill")
-                    .font(.system(size: 7))
+                Image(systemName: plays ? "play.fill" : "quote.bubble")
+                    .font(.system(size: plays ? 7 : 10))
                     .accessibilityHidden(true)
                 if let searchLocation {
                     SearchHighlightedText(stamp, query: searchQuery, activeMatchIndex: activeMatchIndex)
@@ -29,8 +30,10 @@ struct MeetingPlayTimeButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .fixedSize()
         .help(excerpt)
-        .accessibilityLabel("Play from \(stamp)")
+        .accessibilityLabel(plays ? Text("Play from \(stamp)") : Text("Show passage in meeting"))
+        .accessibilityValue(plays ? "" : stamp)
     }
 
     static let hitInset: CGFloat = 4
@@ -55,14 +58,14 @@ struct MeetingDecisionRow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let citation = decision.citations.first {
-                MeetingPlayTimeButton(
+                EvidenceTimeButton(
                     time: citation.start, excerpt: citation.excerpt,
                     searchQuery: searchQuery,
                     activeMatchIndex: activeOccurrence(for: .evidence),
                     searchLocation: .decision(id: decision.id, field: .evidence)) {
                     onPlay(citation)
                 }
-                .padding(.trailing, -MeetingPlayTimeButton.hitInset)
+                .padding(.trailing, -EvidenceTimeButton.hitInset)
                 .accessibilityIdentifier("meeting.decision.play.\(decision.id)")
             }
         }
@@ -111,16 +114,29 @@ struct MeetingActionRow: View {
             .accessibilityValue(reference.text)
             .disabled(!isEditable || !canSetStatus)
             VStack(alignment: .leading, spacing: 4) {
-                SearchHighlightedText(
-                    reference.text,
-                    query: searchQuery,
-                    activeMatchIndex: activeOccurrence(for: .text))
-                    .id(MeetingPageSearchMatch.Location.action(id: reference.action.id, field: .text))
-                    .font(AppFont.scaled(.body))
-                    .strikethrough(reference.status == .done)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("meeting.action.text.\(reference.action.id)")
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    SearchHighlightedText(
+                        reference.text,
+                        query: searchQuery,
+                        activeMatchIndex: activeOccurrence(for: .text))
+                        .id(MeetingPageSearchMatch.Location.action(id: reference.action.id, field: .text))
+                        .font(AppFont.scaled(.body))
+                        .strikethrough(reference.status == .done)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("meeting.action.text.\(reference.action.id)")
+                    if let citation = reference.action.citations.first {
+                        EvidenceTimeButton(
+                            time: citation.start, excerpt: citation.excerpt,
+                            searchQuery: searchQuery,
+                            activeMatchIndex: activeOccurrence(for: .evidence),
+                            searchLocation: .action(id: reference.action.id, field: .evidence)) {
+                            onPlay(citation)
+                        }
+                        .accessibilityIdentifier("meeting.action.play.\(reference.action.id)")
+                    }
+                }
                 details
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -135,8 +151,9 @@ struct MeetingActionRow: View {
     }
 
     @ViewBuilder private var details: some View {
-        let citation = reference.action.citations.first
-        if showsOwner || reference.due != nil || citation != nil {
+        let due = ActionListWording.dueLabel(for: reference, locale: app.settings.appLanguage.locale,
+                                             localize: app.settings.appLanguage.catalog)
+        if showsOwner || due != nil {
             HStack(spacing: 8) {
                 if showsOwner {
                     MeetingActionOwnerMenu(
@@ -153,35 +170,19 @@ struct MeetingActionRow: View {
                         .id(MeetingPageSearchMatch.Location.action(id: reference.action.id, field: .owner))
                         .disabled(!isEditable)
                 }
-                if let due = reference.due {
+                if let due {
                     SearchHighlightedText(
-                        ActionDuePresentation.label(due, spokenAt: reference.dueReferenceDate),
+                        due.text,
                         query: searchQuery,
                         activeMatchIndex: activeOccurrence(for: .due))
                         .id(MeetingPageSearchMatch.Location.action(id: reference.action.id, field: .due))
                         .font(AppFont.scaled(.callout))
-                        .foregroundStyle(dueColor)
+                        .foregroundStyle(ActionThreadRow.color(for: due.tone))
                         .lineLimit(1)
-                }
-                if let citation {
-                    MeetingPlayTimeButton(
-                        time: citation.start, excerpt: citation.excerpt,
-                        searchQuery: searchQuery,
-                        activeMatchIndex: activeOccurrence(for: .evidence),
-                        searchLocation: .action(id: reference.action.id, field: .evidence)) {
-                        onPlay(citation)
-                    }
-                    .accessibilityIdentifier("meeting.action.play.\(reference.action.id)")
+                        .help(ActionListWording.dueSource(
+                            of: reference.due, localize: app.settings.appLanguage.catalog) ?? "")
                 }
             }
-        }
-    }
-
-    private var dueColor: Color {
-        switch MeetingDetailPresentation.dueUrgency(resolved: reference.resolvedDueDate, status: reference.status) {
-        case .overdue: LBTokens.Palette.recordingText
-        case .soon: LBTokens.Palette.attentionText
-        case .later: Color(nsColor: WorkspaceTextColor.supporting)
         }
     }
 
@@ -211,7 +212,7 @@ struct MeetingActionRow: View {
                 app.handOff(reference, owner: displayOwner, to: target)
             }))
         }
-        items.append(.init(title: "Follow Through…", action: { app.followThrough(reference) }))
+        items.append(.init(title: "Follow through…", action: { app.followThrough(reference) }))
         return items
     }
 

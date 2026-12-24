@@ -130,7 +130,7 @@ struct PeopleWorkspaceView: View {
             app.openAsk(query: "What has \(person.name) been working on lately, and what is open between us?",
                         meetingIDs: person.meetingIDs)
         } label: {
-            Label("Ask about \(person.firstName)", systemImage: "magnifyingglass")
+            Label("Ask about \(person.firstName)", systemImage: "sparkle.magnifyingglass")
         }
         .disabled(person.meetings.isEmpty)
         .help("Ask about \(person.firstName)")
@@ -361,11 +361,12 @@ private struct PersonRow: View {
 }
 
 struct InitialsAvatar: View {
+    @Environment(\.backgroundProminence) private var prominence
     let name: String
     var size: CGFloat = 30
 
     var body: some View {
-        let color = Self.color(for: name)
+        let color = prominence == .increased ? LBTokens.Palette.selectedIcon : Self.color(for: name)
         Circle()
             .fill(color.opacity(0.16))
             .overlay(Circle().strokeBorder(color.opacity(0.28), lineWidth: 0.5))
@@ -444,7 +445,7 @@ private struct PersonNameSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 if chosenName != nil {
-                    Button("Use Name from Meetings") {
+                    Button("Use name from meetings") {
                         onSave("")
                         dismiss()
                     }

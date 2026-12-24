@@ -563,7 +563,7 @@ Where: `LokalBot/Views/ModelSetup/GraniteSpeechModelPicker.swift` (`GraniteSpeec
 
 ### An unused LFM2.5 autocomplete default moves to Gemma 4 E2B once
 
-Through 0.12.3 the port saved LFM2.5 1.2B as everyone's Autocomplete model, though the Mac and the catalog recommend Gemma 4 E2B, and setup and turning autocomplete on both downloaded it, so neither the saved setting nor a downloaded file is a real choice. At launch, settings that hold it while autocomplete is off, and Think isn't the Lightweight preset's, move to Gemma 4 E2B; with autocomplete on, LFM2.5 stays, and a downloaded LFM2.5 file stays on disk, listed as unused in Model Storage. The migration runs once per library, so choosing LFM2.5 afterwards sticks.
+Through 0.12.3 the port saved LFM2.5 1.2B as everyone's Autocomplete model, though the Mac and the catalog recommend Gemma 4 E2B, and setup and turning autocomplete on both downloaded it, so neither the saved setting nor a downloaded file is a real choice. At launch, settings that hold it while autocomplete is off, and Think isn't the Lightweight preset's, move to Gemma 4 E2B; with autocomplete on, LFM2.5 stays, and a downloaded LFM2.5 file stays on disk, listed as unused in Model storage. The migration runs once per library, so choosing LFM2.5 afterwards sticks.
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/catalog.rs` (`adopt_default_autocomplete`).
 

@@ -852,7 +852,11 @@ private struct ConversationListContent: View {
         VStack(spacing: 0) {
             historyHeader
             List(selection: conversationSelection) {
-                if historySections.isEmpty {
+                if historySections.isEmpty, historyQuery.isEmpty {
+                    Text("Questions you ask appear here.")
+                        .font(AppFont.scaled(.callout))
+                        .foregroundStyle(.secondary)
+                } else if historySections.isEmpty {
                     Text("No questions match “\(historyQuery)”.")
                         .font(AppFont.scaled(.callout))
                         .foregroundStyle(.secondary)
@@ -891,7 +895,7 @@ private struct ConversationListContent: View {
         .accessibilityLabel("Conversation history")
         .accessibilityIdentifier("chat.conversationList")
         .alert(
-            "Delete Question?",
+            "Delete question?",
             isPresented: deletionConfirmationPresented,
             presenting: pendingDeletion
         ) { conversation in
@@ -909,34 +913,13 @@ private struct ConversationListContent: View {
 
     private var historyHeader: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField("Search questions", text: $historyQuery)
-                    .textFieldStyle(.plain)
-                    .font(AppFont.scaled(.body))
-                    .accessibilityIdentifier("chat.history.search")
-                if !historyQuery.isEmpty {
-                    Button {
-                        historyQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .help("Clear question search")
-                    .accessibilityLabel("Clear question search")
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(minHeight: 28)
-            .workspaceControl()
+            ListColumnSearchField(prompt: "Search questions", text: $historyQuery,
+                                  identifier: "chat.history.search")
 
             Button {
                 model.newConversation()
             } label: {
-                Label("New Conversation", systemImage: "square.and.pencil").labelStyle(.iconOnly)
+                Label("New conversation", systemImage: "square.and.pencil").labelStyle(.iconOnly)
                     .font(AppFont.scaled(.body))
                     .frame(width: 28, height: 28)
                     .contentShape(Rectangle())
@@ -947,9 +930,7 @@ private struct ConversationListContent: View {
             .help("Start a new question")
             .accessibilityIdentifier("chat.new")
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(WorkspaceMetric.cardPadding)
     }
 
     private var deletionConfirmationPresented: Binding<Bool> {
@@ -971,8 +952,9 @@ private struct ConversationListContent: View {
 
     private var matchingConversations: [Conversation] {
         let query = historyQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return model.conversations }
-        return model.conversations.filter {
+        let asked = model.conversations.filter { !$0.messages.isEmpty || $0.title != ChatViewModel.newChatTitle }
+        guard !query.isEmpty else { return asked }
+        return asked.filter {
             $0.title.localizedStandardContains(query)
                 || $0.messages.contains { $0.text.localizedStandardContains(query) }
         }
@@ -986,7 +968,7 @@ private struct ConversationListContent: View {
         let groups: [(String, (Conversation) -> Bool)] = [
             ("Today", { calendar.isDateInToday($0.updatedAt) }),
             ("Yesterday", { calendar.isDateInYesterday($0.updatedAt) }),
-            ("Previous 7 Days", {
+            ("Previous 7 days", {
                 !calendar.isDateInToday($0.updatedAt)
                     && !calendar.isDateInYesterday($0.updatedAt)
                     && $0.updatedAt >= weekStart
@@ -1000,9 +982,7 @@ private struct ConversationListContent: View {
     }
 
     private func row(_ conversation: Conversation) -> some View {
-        let title = conversation.messages.isEmpty && conversation.title == ChatViewModel.newChatTitle
-            ? app.settings.appLanguage.localized("New question")
-            : ChatViewModel.displayTitle(for: conversation)
+        let title = ChatViewModel.displayTitle(for: conversation)
         let timestamp = historyTimestamp(conversation.updatedAt)
         return Button { model.select(conversation.id) } label: {
             VStack(alignment: .leading, spacing: 2) {
@@ -1024,10 +1004,9 @@ private struct ConversationListContent: View {
 
     private func historyTimestamp(_ date: Date) -> String {
         let calendar = Calendar.autoupdatingCurrent
-        if calendar.isDateInToday(date) {
+        if calendar.isDateInToday(date) || calendar.isDateInYesterday(date) {
             return date.formatted(date: .omitted, time: .shortened)
         }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
         return date.formatted(date: .abbreviated, time: .omitted)
     }
 }

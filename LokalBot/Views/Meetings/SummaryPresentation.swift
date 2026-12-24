@@ -107,7 +107,7 @@ struct MeetingRecapView: View {
                     .accessibilityIdentifier("meeting.recap.text")
             }
             if points.count > 5 {
-                Button(isExpanded ? "Show Less" : "Show \(points.count - 5) More Points") { isExpanded.toggle() }
+                Button(isExpanded ? "Show less" : "Show \(points.count - 5) more points") { isExpanded.toggle() }
                     .buttonStyle(.plain)
                     .font(AppFont.scaled(.callout).weight(.semibold))
                     .foregroundStyle(Brand.teal)

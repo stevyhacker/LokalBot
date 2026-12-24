@@ -4,13 +4,15 @@ struct ListColumnSearchField: View {
     let prompt: LocalizedStringKey
     @Binding var text: String
     let identifier: String
+    var clearIdentifier: String?
+    var focus: FocusState<Bool>.Binding?
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
-            TextField(prompt, text: $text)
+            field
                 .textFieldStyle(.plain)
                 .font(AppFont.scaled(.body))
                 .accessibilityLabel(Text(prompt))
@@ -23,12 +25,20 @@ struct ListColumnSearchField: View {
                 .foregroundStyle(.secondary)
                 .help("Clear search")
                 .accessibilityLabel("Clear search")
-                .accessibilityIdentifier(identifier + ".clear")
+                .accessibilityIdentifier(clearIdentifier ?? identifier + ".clear")
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .frame(minHeight: 28)
         .workspaceControl()
+    }
+
+    @ViewBuilder private var field: some View {
+        if let focus {
+            TextField(prompt, text: $text).focused(focus)
+        } else {
+            TextField(prompt, text: $text)
+        }
     }
 }
 

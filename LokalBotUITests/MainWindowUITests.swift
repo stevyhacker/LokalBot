@@ -402,7 +402,7 @@ final class MainWindowUITests: XCTestCase {
             identified("timeline.evidencePane").frame.maxX,
             identified("timeline.list").frame.minX + 1,
             "the day's page sits before the rail")
-        XCTAssertFalse(textWithContent("Needs Attention").firstMatch.exists,
+        XCTAssertFalse(textWithContent("Needs attention").firstMatch.exists,
                        "Needs Attention moved to Today and Actions")
         let dayActions = identified("timeline.dayActions")
         XCTAssertTrue(dayActions.waitForExistence(timeout: 6),
@@ -901,7 +901,7 @@ final class MainWindowUITests: XCTestCase {
             XCTAssertTrue(app.menuItems[label].waitForExistence(timeout: 3), "Missing meeting action: \(label)")
         }
         app.menuItems["Reprocess"].hover()
-        for label in ["Transcribe & Summarize", "Transcribe only", "Summarize again"] {
+        for label in ["Transcribe & summarize", "Transcribe only", "Summarize again"] {
             XCTAssertTrue(app.menuItems[label].waitForExistence(timeout: 3), "Missing reprocess action: \(label)")
         }
         app.typeKey(.escape, modifierFlags: [])

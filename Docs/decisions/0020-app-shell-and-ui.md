@@ -219,6 +219,50 @@ The language list is taller than onboarding's window, and GPUI only enables scro
 
 Where: `LinuxWindows/crates/lokalbot-app/src/ui/settings_row.rs` (`picker`).
 
+## Look and wording
+
+### Titles, buttons and links use sentence case; menu bar commands keep title case
+
+Section titles, panel titles, buttons, links and window titles read as sentences on every platform ("Needs attention", "Hand off"). The Mac's menu bar and the iPad's menu commands keep title case, because the system's own commands beside them do. Feature names (Day Digest, Agent Mode, Quick Recall, Live Radar, Shadow Mode, Personal Context) are names and stay capitalised. Windows and Linux share the Mac's strings, so a label that differs only in case would become a second key to translate.
+
+Where: `LokalBot/Resources/en.lproj/Localizable.strings`, `LinuxWindows/crates/lokalbot-i18n/src/catalogs.rs`.
+
+### Three surfaces: list, page, raised panel
+
+Lists and side columns sit on the window colour, what you open sits on the page colour, and a panel is lighter than the page in both themes, so it reads as raised; its footers and bands are recessed. Every selected row uses one neutral grey (`selection`), which leaves teal for links and for what LokalBot found. Panel header icons are neutral for the same reason. A row's meeting link is neutral until the pointer is over it (`quietLink`), so a page of meetings isn't a page of teal.
+
+Where: `LokalBot/Support/DesignTokens.swift` (`Palette`), `LokalBot/Views/Components/SectionPanel.swift`, `LinuxWindows/crates/lokalbot-app/src/theme.rs` (test `panels_are_raised_above_the_page`).
+
+### An icon says what a click does
+
+A play triangle appears only where clicking plays audio; evidence that opens its source has the quote icon. Evidence times sit at the right end of the title row. Ask buttons use the sparkle magnifier, and a sparkle alone marks Ask, LokalBot's answers and text LokalBot wrote, never a sample, an upgrade or a promotion. A menu opened by a symbol has no chevron; one opened by text has.
+
+Where: `LokalBot/Views/Components/WorkspacePageBlocks.swift` (`EvidenceTimeButton`), `LokalBot/Support/WorkspaceMenu.swift` (`WorkspaceMenu`), `LinuxWindows/crates/lokalbot-app/src/ui/action_row.rs`.
+
+### A due date is worded in one place
+
+The Actions page, a meeting, Today and find-in-page all say "Due tomorrow" or "Was due Mon, Dec 21" from one function. The phrase it came from ("tomorrow") is in the details and the tooltip, because beside the date it reads as a second, different date.
+
+Where: `LokalBot/Models/Actions/ActionsListPresentation.swift` (`ActionListWording.dueLabel`), `LinuxWindows/crates/lokalbot-app/src/pages/actions/model.rs` (`DueLabel::of_thread`).
+
+### A settings page's header does not repeat its name or say Off
+
+The title bar names the page, so the header card holds the icon, the description, the switch and the status lines, and a section titled like the page hides its title. A switch that is off already says so; only Autocomplete and Dictation add a line, because it says what stops working. Each missing model has its own line and the first one carries **Download**. Settings content is at most 960 points wide, like the other pages, instead of a narrow centred column.
+
+Where: `LokalBot/Views/Settings/SettingsPageHeader.swift`, `LokalBot/Models/Settings/SettingsStatus.swift` (`missingLines`), `LinuxWindows/crates/lokalbot-app/src/pages/settings/status.rs`.
+
+### A retention change that deletes nothing is not reviewed
+
+The review sheet exists to confirm a deletion. When nothing is past the new limit the change applies at once and says "Nothing needed to be deleted."; otherwise the sheet lists only the kinds of record it removes, without rows of zeros. What gets deleted, and the check that the scope hasn't grown since the review, are unchanged.
+
+Where: `LokalBot/Views/Settings/RetentionSettingsControls.swift` (`loadReview`), `LokalBot/Models/ScreenMemory/RetentionReview.swift` (`isEmpty`, `rows`), `LinuxWindows/crates/lokalbot-app/src/pages/settings/retention_review.rs`.
+
+### A Windows or Linux window always has something focused
+
+GPUI looks up Tab in the focused element's key context, so in a window where nothing has focus Tab does nothing: at launch, and after the focused element disappears with its page. `HomeFocus` keeps an invisible starting point, focuses it when the window opens and returns to it when focus is lost. Clickable elements go through `Pressable`, which makes them tab stops with a visible ring.
+
+Where: `LinuxWindows/crates/lokalbot-app/src/ui/home_focus.rs`, `LinuxWindows/crates/lokalbot-app/src/ui/mod.rs` (`Pressable`).
+
 ## Quick Recall
 
 ### One AppKit responder owns the Quick Recall field's typing and list keys

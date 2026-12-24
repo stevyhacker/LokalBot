@@ -17,7 +17,7 @@ Where: `LinuxWindows/crates/lokalbot-ai/src/ask_agent.rs` (`uses_tool_loop`), `L
 
 ### A day or meeting focus is where an answer starts, not a limit
 
-A question asked from a day or a meeting names it as the place to start, and the prompt must not read as a limit: the tools still reach the whole library. "Ask About Today" on a tablet once held the question to that day, and the answer said the library had only one meeting.
+A question asked from a day or a meeting names it as the place to start, and the prompt must not read as a limit: the tools still reach the whole library. "Ask about today" on a tablet once held the question to that day, and the answer said the library had only one meeting.
 
 Where: `LokalBot/Services/Chat/ChatAgent.swift` (`ChatPrompt.questionFocus`), `LinuxWindows/crates/lokalbot-ai/src/ask.rs` (`QuestionFocus`).
 

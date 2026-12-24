@@ -35,6 +35,19 @@ final class RetentionReviewTests: XCTestCase {
         XCTAssertEqual(store.blocks(in: DateInterval(start: old, end: now.addingTimeInterval(120))).map(\.title), ["", "new activity"])
     }
 
+    func testReviewListsOnlyWhatItChanges() {
+        let empty = RetentionReview(days: 14, keepTextForever: false, reviewedAt: Date(), candidates: [],
+                                    savedCount: 3, bytes: 0)
+        XCTAssertTrue(empty.isEmpty, "saved moments alone leave nothing to confirm")
+
+        let title = RetentionReview.ActivityTitle(id: 1, start: Date(), end: Date(), title: "t")
+        let review = RetentionReview(days: 14, keepTextForever: false, reviewedAt: Date(), candidates: [],
+                                     savedCount: 3, bytes: 0, activityTitles: [title])
+        XCTAssertFalse(review.isEmpty)
+        XCTAssertEqual(review.rows, [.init(title: "Activity titles to clear", count: 1),
+                                     .init(title: "Saved moments preserved", count: 3)])
+    }
+
     func testScheduledSweepRevokesEachDayOnceRatherThanEachRow() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("sweep-days-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

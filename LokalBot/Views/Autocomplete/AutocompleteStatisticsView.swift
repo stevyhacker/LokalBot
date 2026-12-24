@@ -211,13 +211,13 @@ struct AutocompleteStatisticsView: View {
         let hasAnyData = !summary.total.isEmpty || stats.meetingsCaptured > 0
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                Button("Copy Stats Summary") {
+                Button("Copy stats summary") {
                     copyStatsSummary(stats)
                 }
                 .disabled(!hasAnyData)
                 .accessibilityIdentifier("autocomplete.statistics.copySummary")
 
-                Button("Save Stats Card (PNG)…") {
+                Button("Save stats card (PNG)…") {
                     saveStatsCard(stats)
                 }
                 .disabled(!hasAnyData)
@@ -271,7 +271,7 @@ struct AutocompleteStatisticsView: View {
             Button("Clear statistics…", role: .destructive) { confirmingClear = true }
                 .disabled(store.usage.isEmpty)
                 .confirmationDialog("Clear autocomplete statistics?", isPresented: $confirmingClear) {
-                    Button("Clear Statistics", role: .destructive) { store.clearUsage() }
+                    Button("Clear statistics", role: .destructive) { store.clearUsage() }
                 } message: {
                     Text("Deletes the daily and monthly counts. Usage and timing measurements are kept.")
                 }

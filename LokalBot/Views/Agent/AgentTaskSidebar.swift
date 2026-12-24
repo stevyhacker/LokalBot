@@ -23,7 +23,7 @@ struct AgentTaskSidebar: View {
                 HStack {
                     Label("Archived", systemImage: "archivebox").font(.scaled(.callout))
                     Spacer()
-                    Button("Show Active") { showArchived = false }.buttonStyle(.workspaceLink)
+                    Button("Show active") { showArchived = false }.buttonStyle(.workspaceLink)
                 }.padding(.horizontal, 14).padding(.bottom, 8)
             }
             List(selection: Binding<UUID?>(get: { sessions.selectedID }, set: { if let id = $0 { sessions.select(id) } })) {
@@ -56,29 +56,19 @@ struct AgentTaskSidebar: View {
             Button("Cancel", role: .cancel) { renaming = nil }
         }
         .confirmationDialog("Clear all saved Agent history?", isPresented: $confirmingClear) {
-            Button("Clear History", role: .destructive) { Task { do { try await sessions.clearSavedHistory() } catch { sessions.error = error.localizedDescription } } }
+            Button("Clear history", role: .destructive) { Task { do { try await sessions.clearSavedHistory() } catch { sessions.error = error.localizedDescription } } }
         } message: { Text("This stops every Agent task and permanently removes its local conversation, draft, and task metadata. Your meeting library is not affected.") }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search tasks", text: $query)
-                    .textFieldStyle(.plain).focused($searchFocused)
-                    .accessibilityIdentifier("agent.taskSearch")
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 8).padding(.vertical, 6)
-            .workspaceControl()
+            ListColumnSearchField(prompt: "Search tasks", text: $query, identifier: "agent.taskSearch",
+                                  focus: $searchFocused)
             Button { sessions.addSession() } label: { Image(systemName: "square.and.pencil").frame(width: 28, height: 28) }
                 .buttonStyle(.borderless).help("New task (⌘N)")
-                .accessibilityLabel("New Agent Task").accessibilityIdentifier("agent.newSession")
+                .accessibilityLabel("New Agent task").accessibilityIdentifier("agent.newSession")
         }
-        .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 10)
+        .padding(WorkspaceMetric.cardPadding)
     }
 
     private var footer: some View {
@@ -86,7 +76,7 @@ struct AgentTaskSidebar: View {
             Button { showArchived.toggle() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "archivebox").frame(width: 16)
-                    Text(showArchived ? "Show Active" : "Archived")
+                    Text(showArchived ? "Show active" : "Archived")
                     Spacer(minLength: 4)
                     if !showArchived && archivedCount > 0 {
                         Text(verbatim: "\(archivedCount)").monospacedDigit()
@@ -118,7 +108,7 @@ struct AgentTaskSidebar: View {
 
     private var filtered: [AgentSessionTabs.Tab] {
         sessions.orderedTasks.filter {
-            $0.record.isArchived == showArchived && (query.isEmpty ||
+            $0.record.isArchived == showArchived && !$0.isUntouched && (query.isEmpty ||
                 "\($0.title) \($0.controller.workspaceDisplayName) \($0.saved?.preview ?? "")"
                     .localizedCaseInsensitiveContains(query))
         }
@@ -178,7 +168,7 @@ private struct AgentTaskRow: View {
     }
 
     private func tint(_ color: Color) -> AnyShapeStyle {
-        prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(color)
+        prominence == .increased ? AnyShapeStyle(LBTokens.Palette.selectedIcon) : AnyShapeStyle(color)
     }
 
     private var toneColor: Color {

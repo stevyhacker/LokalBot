@@ -57,26 +57,7 @@ struct SettingsSidebar: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .settingsSecondary()
-                .accessibilityHidden(true)
-            TextField("Search settings…", text: $query)
-                .textFieldStyle(.plain)
-                .font(AppFont.scaled(.body))
-                .accessibilityIdentifier("settings.search")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
-                }
-                .buttonStyle(.plain)
-                .settingsSecondary()
-                .accessibilityLabel("Clear settings search")
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .settingsPanel()
+        ListColumnSearchField(prompt: "Search settings", text: $query, identifier: "settings.search")
     }
 }
 
@@ -109,7 +90,7 @@ private struct SettingsIdentityRow: View {
     }
 
     private var summaryStyle: AnyShapeStyle {
-        if prominence == .increased { return AnyShapeStyle(.primary) }
+        if prominence == .increased { return AnyShapeStyle(LBTokens.Palette.selectedIcon) }
         return status.needsAttention ? AnyShapeStyle(LBTokens.Palette.attentionText) : AnyShapeStyle(.secondary)
     }
 }
@@ -128,7 +109,7 @@ private struct SettingsCategoryRow: View {
                 Text(LocalizedStringKey(page.displayName))
             } icon: {
                 Image(systemName: page.icon)
-                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(Brand.teal))
+                    .foregroundStyle(selected ? LBTokens.Palette.selectedIcon : Brand.teal)
             }
             .font(.scaled(.body))
             Spacer(minLength: 4)

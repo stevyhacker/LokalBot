@@ -18,7 +18,7 @@ struct ActionEvidencePassages: View {
                         .lineLimit(1)
                 }
                 .buttonStyle(.workspaceLink)
-                .help("Show Passage in Meeting")
+                .help("Show passage in meeting")
                 .accessibilityIdentifier("actions.passage.meeting.\(reference.id)")
                 Text(verbatim: ActionListWording.day(
                     reference.meetingStartedAt, locale: app.settings.appLanguage.locale,
@@ -48,7 +48,7 @@ struct ActionEvidencePassages: View {
             }
             if reference.textWasCorrected {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Original Wording")
+                    Text("Original wording")
                         .font(AppFont.scaled(.callout).weight(.semibold))
                     Text(verbatim: reference.action.displayText)
                         .font(AppFont.scaled(.callout))

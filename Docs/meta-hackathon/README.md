@@ -29,7 +29,7 @@ git diff --stat v0.11.4...meta-hackathon
   - Views: [`FollowThroughSheet.swift`](../../LokalBot/Views/LiveRadar/FollowThroughSheet.swift).
 - **Settings.** [`MetaMuseSettingsSection.swift`](../../LokalBot/Views/LiveRadar/MetaMuseSettingsSection.swift) covers the key, approval, models, and the folders live answers may read. `lokalbot-cli secret set meta-model-api` also saves the key.
 - **Changes to existing code:**
-  - wiring in `AppState`, the live meeting view, the meeting page, and the action menus (**Follow Through with Muse…**);
+  - wiring in `AppState`, the live meeting view, the meeting page, and the action menus (**Follow through with Muse…**);
   - the Meta Muse settings and their registry entries;
   - `MeetingChatTools.specs` made static;
   - two headless flags.
@@ -54,7 +54,7 @@ Recording, transcription, speaker separation, search, meeting notes, actions, an
 LokalBot keeps meetings on the Mac by default, and the hackathon features keep that boundary:
 
 - **Text by default.** Voices and search never leave the Mac. Muse receives transcript text and the passages local search found. Audio leaves only with fast live text, a separate switch that is off by default, and only while the live transcript preview runs.
-- **Two opt-ins.** Nothing is sent until you approve `https://api.meta.ai` in Settings. Even then, nothing is sent until you press Start Radar or Follow Through for a specific meeting or action. Screen answers and live answers are further switches, and live answers read only the folders you add, never hidden files, untracked files, or secrets.
+- **Two opt-ins.** Nothing is sent until you approve `https://api.meta.ai` in Settings. Even then, nothing is sent until you press Start Radar or Follow through for a specific meeting or action. Screen answers and live answers are further switches, and live answers read only the folders you add, never hidden files, untracked files, or secrets.
 - **Grounding.** Every radar item must quote a line that was just said, and a contradiction must cite a passage the model was shown. An answer must quote the crop, file line, or note it cites. Anything else is dropped.
 - **Approval before action.** Follow-through can only propose. Each step waits for approval and opens as a draft in Mail, Calendar, Claude Code or Codex. Email addresses are filled in on the Mac and never sent to Meta.
 - **No training rights.** Contributor models, which give Meta training rights in exchange for a discount, are not offered.
@@ -78,4 +78,4 @@ LokalBot keeps meetings on the Mac by default, and the hackathon features keep t
 2. Open Settings → Meetings → Meta Muse. Save a Meta Model API key, then turn on "Allow sending meeting text to https://api.meta.ai".
 3. Optionally turn on screen answers and live answers in the same section, and add the folders live answers may read.
 4. Start a recording, open the live meeting, and press **Start Radar**.
-5. After the meeting, open its page. Choose **Follow Through…** on one of your commitments in the Live Radar section, or **Follow Through with Muse…** in any action's menu.
+5. After the meeting, open its page. Choose **Follow through…** on one of your commitments in the Live Radar section, or **Follow through with Muse…** in any action's menu.
