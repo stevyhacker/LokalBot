@@ -192,14 +192,18 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             ToolDefinition(
                 name: "get_timeline",
                 description: "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. "
-                    + "A list cut at the limit sets activity_truncated or screenshots_truncated; call again with after set to its last ended_at or captured_at to continue. "
+                    + "A long day comes in pages: next_after means more follows, so call again with the same day and after set to it. "
+                    + "A block that spans two pages is split between them, so durations still add up. "
+                    + "Today's block in progress may be missing until it ends. "
+                    + "To find a topic use search_screen, and for time per app use get_app_usage. "
                     + "Requires the separate screen-memory permission.",
                 inputSchema: [
                     "type": "object",
                     "properties": [
                         "day": ["type": "string", "description": "Local calendar day (YYYY-MM-DD); defaults to today."],
                         "after": ["type": "string", "description": "Optional ISO 8601 time; return only what follows it within the day."],
-                        "limit": ["type": "integer", "description": "Maximum activity blocks and screenshots (default 200, maximum 500)."],
+                        "limit": ["type": "integer", "description": "Maximum activity blocks, and maximum screenshots, per page (default 200, maximum 500)."],
+                        "max_characters": ["type": "integer", "description": "Characters per page (default 40,000, maximum 200,000)."],
                     ],
                 ]),
             ToolDefinition(
@@ -722,6 +726,11 @@ struct FileLibraryToolProvider: LibraryToolProvider {
         case .success(let value): limit = value
         case .failure(let result): return result
         }
+        let maxCharacters: Int
+        switch boundedInteger(arguments?["max_characters"], name: "max_characters", default: 40_000, maximum: 200_000) {
+        case .success(let value): maxCharacters = value
+        case .failure(let result): return result
+        }
         var after: Date?
         if let raw = arguments?["after"] {
             guard let text = raw.stringValue, let value = ISO8601DateFormatter().date(from: text) else {
@@ -733,13 +742,32 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             guard let scoped = scopedInterval(interval), scoped.end > (after ?? scoped.start) else {
                 return .text(encodeScreenMemory(ScreenMemoryTimeline(
                     start: interval.start, end: interval.end,
-                    activity: [], screenshots: [])))
+                    activity: [], screenshots: []), pretty: false))
             }
-            return .text(encodeScreenMemory(try screenReader.timeline(
-                from: max(scoped.start, after ?? scoped.start), to: scoped.end, limit: limit)))
+            let start = max(scoped.start, after ?? scoped.start)
+            return .text(encodeScreenMemory(
+                try timelinePage(from: start, to: scoped.end, limit: limit, maxCharacters: maxCharacters),
+                pretty: false))
         } catch {
             return screenMemoryFailure(error)
         }
+    }
+
+    private func timelinePage(from start: Date, to end: Date, limit: Int,
+                              maxCharacters: Int) throws -> ScreenMemoryTimeline {
+        let fetched = try screenReader.timeline(from: start, to: end, limit: limit + 1)
+        if let page = fetched.firstPage(limit: limit, fits: {
+            encodeScreenMemory($0, pretty: false).unicodeScalars.count <= maxCharacters
+        }) {
+            return page
+        }
+        let nextSecond = ScreenMemoryTimeline.wholeSecond(start).addingTimeInterval(1)
+        let crowded = try screenReader.timeline(
+            from: start, to: min(nextSecond, end), limit: Int(Int32.max))
+        return ScreenMemoryTimeline(
+            start: start, end: end,
+            activity: crowded.activity, screenshots: crowded.screenshots,
+            nextAfter: nextSecond < end ? nextSecond : nil)
     }
 
     private func getRecentActivity(_ arguments: JSONValue?) -> ToolResult {
@@ -816,10 +844,11 @@ struct FileLibraryToolProvider: LibraryToolProvider {
             "Could not read local screen memory: \(error.localizedDescription)")
     }
 
-    private func encodeScreenMemory<T: Encodable>(_ value: T) -> String {
+    private func encodeScreenMemory<T: Encodable>(_ value: T, pretty: Bool = true) -> String {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        if pretty { encoder.outputFormatting.insert(.prettyPrinted) }
         guard let data = try? encoder.encode(value) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }

@@ -83,6 +83,12 @@ The screen tools return OCR text, window titles and activity metadata from `loka
 
 Where: `LinuxWindows/crates/lokalbot-cli/src/screen.rs`, `LokalBot/CLISupport/FileLibraryToolProvider.swift` (`FileLibraryToolProvider.searchScreen`).
 
+### A long timeline day comes in pages cut at one moment for both lists
+
+`get_timeline` used to cut activity blocks and screenshots at the item limit separately and told agents to continue from the last item of either list, so following one list skipped whatever the other had not returned yet. A busy day also came back as several hundred thousand characters, more than many agents can hold. A page now covers one stretch of time in both lists, within `max_characters` (40,000 unless asked otherwise, as in `get_meeting`), and `next_after` is where the next page starts. The cut falls on a whole second, because `after` has no fraction, and a block that spans it is split so durations add up across pages. A page always moves forward, so a second holding more than a page is returned whole, past the limit and the budget. The Mac saves an activity block only when it ends, so the one in progress is missing from today's pages; the tool description says so. Whether a screenshot has text is looked up once per page, not by scanning the text index for every row, because a day now takes several calls. The JSON is compact, which holds about a quarter more of the day in the same budget.
+
+Where: `LokalBot/CLISupport/ScreenMemoryReader.swift` (`ScreenMemoryTimeline.firstPage`), `LinuxWindows/crates/lokalbot-cli/src/screen.rs` (`Timeline::first_page`).
+
 ### Work-memory items need the grant of every source behind them
 
 In the briefing, a work-memory item needs meeting access for meeting sources and screen access (and its history window) for screen, activity and digest evidence. Items without source attribution are never shown.

@@ -158,6 +158,101 @@ final class ScreenMemoryReaderTests: XCTestCase {
         XCTAssertNil(rest.activityTruncated)
     }
 
+    func testTimelinePagesReturnEveryItemOnceWithinTheBudget() async throws {
+        let provider = try crowdedDay()
+        for (limit, maxCharacters) in [(500, 10_000), (7, 200_000), (5, 5_000)] {
+            var after: String?
+            var shots: [Int] = []
+            var seconds = 0.0
+            var pages = 0
+            repeat {
+                var arguments: [String: JSONValue] = [
+                    "day": "2026-05-27", "limit": .number(Double(limit)), "max_characters": .number(Double(maxCharacters)),
+                ]
+                if let after { arguments["after"] = .string(after) }
+                let result = await provider.call(name: "get_timeline", arguments: .object(arguments))
+                XCTAssertFalse(result.isError, result.text)
+                XCTAssertLessThanOrEqual(result.text.unicodeScalars.count, maxCharacters)
+                let page = try XCTUnwrap(
+                    JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: Any])
+                let screenshots = try XCTUnwrap(page["screenshots"] as? [[String: Any]])
+                let activity = try XCTUnwrap(page["activity"] as? [[String: Any]])
+                shots += screenshots.compactMap { $0["snapshot_id"] as? Int }
+                seconds += activity.compactMap { $0["duration_seconds"] as? Double }.reduce(0, +)
+                pages += 1
+                let next = page["next_after"] as? String
+                if let next, let after { XCTAssertGreaterThan(next, after) }
+                after = next
+            } while after != nil && pages < 500
+            XCTAssertGreaterThan(pages, 1)
+            XCTAssertEqual(shots, Array(1...312))
+            XCTAssertEqual(seconds, 7_200, accuracy: 0.01)
+        }
+    }
+
+    func testASecondWithMoreCapturesThanTheLimitLosesNone() async throws {
+        let provider = try crowdedDay(burst: 600)
+        let start = try crowdedNoon().addingTimeInterval(7_300)
+        let formatter = ISO8601DateFormatter()
+        let result = await provider.call(name: "get_timeline", arguments: [
+            "day": "2026-05-27", "limit": 500, "after": .string(formatter.string(from: start)),
+        ])
+        let page = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(result.text.utf8)) as? [String: Any])
+        XCTAssertEqual((page["screenshots"] as? [[String: Any]])?.count, 600)
+        XCTAssertEqual(page["next_after"] as? String, formatter.string(from: start.addingTimeInterval(1)))
+    }
+
+    func testTimelineThatFitsComesWholeAndTheDefaultPageIsBounded() async throws {
+        let provider = try crowdedDay()
+        let bounded = await provider.call(name: "get_timeline", arguments: ["day": "2026-05-27"])
+        XCTAssertLessThanOrEqual(bounded.text.unicodeScalars.count, 40_000)
+        XCTAssertTrue(bounded.text.contains("\"next_after\""))
+
+        let late = ISO8601DateFormatter().string(from: try crowdedNoon().addingTimeInterval(7_000))
+        let whole = await provider.call(
+            name: "get_timeline", arguments: ["day": "2026-05-27", "after": .string(late)])
+        XCTAssertFalse(whole.isError, whole.text)
+        XCTAssertFalse(whole.text.contains("next_after"), whole.text)
+        XCTAssertFalse(whole.text.contains("truncated"))
+
+        let refused = await provider.call(name: "get_timeline", arguments: ["max_characters": 0])
+        XCTAssertTrue(refused.text.hasPrefix("[invalid_arguments]"), refused.text)
+    }
+
+    private func crowdedNoon() throws -> Date {
+        try XCTUnwrap(Calendar.current.date(
+            from: DateComponents(year: 2026, month: 5, day: 27, hour: 12)))
+    }
+
+    private func crowdedDay(burst burstCount: Int = 12) throws -> FileLibraryToolProvider {
+        let noon = try crowdedNoon().timeIntervalSince1970
+        try database.execute("DELETE FROM activity_blocks; DELETE FROM screenshots; DELETE FROM sqlite_sequence;")
+        for block in 0..<60 {
+            let start: Double = noon + 0.5 + Double(block) * 120
+            try database.run("""
+                INSERT INTO activity_blocks (app, title, start, end)
+                VALUES (?1, ?2, ?3, ?4)
+                """, bind: ["Safari", "Izvještaj \(block)", start, start + 120])
+        }
+        let spread: [Double] = (0..<300).map { (index: Int) -> Double in noon + Double(index) * 24.25 }
+        let burst: [Double] = (0..<burstCount).map { (index: Int) -> Double in
+            noon + 7_300 + Double(index) * 0.6 / Double(burstCount)
+        }
+        let shots = spread + burst
+        for shot in shots {
+            try database.run("""
+                INSERT INTO screenshots (ts, path, app, window_title, capture_trigger)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                """, bind: [shot, "/private/secret/a.heic.enc", "Safari", "Izvještaj", "interval"])
+        }
+        let screenGate = ScreenMemoryAccessGate(root: root)
+        try screenGate.enable(profile: ScreenMemoryAccessProfile(scope: .retainedHistory))
+        return FileLibraryToolProvider(
+            gate: AgentAccessGate(root: root), screenGate: screenGate, screenReader: reader
+        ) { _ in .text("") }
+    }
+
     func testScreenshotDetailReturnsOCRBookmarkAndNoPath() throws {
         let detail = try XCTUnwrap(reader.screenshotDetail(snapshotID: 1))
         XCTAssertEqual(detail.ocrText, "Q3 revenue grew fourteen percent")
