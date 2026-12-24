@@ -3,11 +3,13 @@ import SwiftUI
 
 struct ActionsSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: ActionRoute?
 
     var body: some View {
         NavigationSplitView {
             ActionsList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -34,6 +36,7 @@ struct ActionsSplit: View {
 struct ActionsList: View {
     @Environment(CompanionSession.self) private var session
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isListColumn) private var isListColumn
     @Binding var selection: ActionRoute?
     @State private var model = ActionsModel()
 
@@ -51,6 +54,7 @@ struct ActionsList: View {
                         }
                         .swipeActions(edge: .trailing) { swipeActions(row) }
                         .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listColumnRow(isSelected: selection == ActionRoute(row))
                     }
                 } header: {
                     HStack {
@@ -63,6 +67,7 @@ struct ActionsList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .safeAreaInset(edge: .top, spacing: 0) { filters }
         .overlay {
@@ -120,7 +125,7 @@ struct ActionsList: View {
             }
         }
         .padding(.vertical, 2)
-        .background(Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [])
+        .background(isListColumn ? LBTokens.Palette.sidebar : Color(uiColor: .systemBackground), ignoresSafeAreaEdges: [])
         .overlay(alignment: .bottom) { Divider() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Filters")

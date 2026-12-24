@@ -5,6 +5,7 @@ struct AskSplit: View {
     @Environment(CompanionSession.self) private var session
     @Environment(AppNavigator.self) private var navigator
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = AskModel()
     @State private var compactColumn = NavigationSplitViewColumn.detail
     @State private var handledRequest = 0
@@ -13,6 +14,7 @@ struct AskSplit: View {
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             ConversationList(model: model) { compactColumn = .detail }
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 AskConversationView(model: model, composerFocused: $composerFocused)
@@ -84,9 +86,11 @@ struct ConversationList: View {
                 }
                 .padding(.vertical, 3)
                 .tag(conversation.id)
+                .listColumnRow(isSelected: model.currentID == conversation.id)
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && !model.conversations.contains(where: { !$0.turns.isEmpty }) {

@@ -37,6 +37,7 @@ struct SettingsScreen: View {
                     Label(session.mode == .sample ? "Close the sample library" : "Remove this device",
                           systemImage: session.mode == .sample ? "xmark.circle" : "trash")
                 }
+                .listItemTint(.red)
             } footer: {
                 if session.mode == .paired {
                     Text("Erases everything LokalBot keeps on this device and forgets the pairing. Also remove it on your computer in Settings → Phones & tablets.")

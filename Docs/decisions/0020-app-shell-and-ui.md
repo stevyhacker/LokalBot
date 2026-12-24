@@ -229,7 +229,7 @@ Where: `LokalBot/Resources/en.lproj/Localizable.strings`, `LinuxWindows/crates/l
 
 ### Three surfaces: list, page, raised panel
 
-Lists and side columns sit on the window colour, what you open sits on the page colour, and a panel is lighter than the page in both themes, so it reads as raised; its footers and bands are recessed. Every selected row uses one neutral grey (`selection`), which leaves teal for links and for what LokalBot found. Panel header icons are neutral for the same reason. A row's meeting link is neutral until the pointer is over it (`quietLink`), so a page of meetings isn't a page of teal.
+Lists and side columns sit on the window colour, what you open sits on the page colour, and a panel is lighter than the page in both themes, so it reads as raised; its footers and bands are recessed. Every selected row uses one neutral grey (`selection`), which leaves teal for links and for what LokalBot found. On iPad and Android tablets the row open beside its details has the light accent wash instead, and its text keeps its own colours: the system's solid accent fill turns only the title white and leaves the second line unreadable. Panel header icons are neutral for the same reason. A row's meeting link is neutral until the pointer is over it (`quietLink`), so a page of meetings isn't a page of teal.
 
 Where: `LokalBot/Support/DesignTokens.swift` (`Palette`), `LokalBot/Views/Components/SectionPanel.swift`, `LinuxWindows/crates/lokalbot-app/src/theme.rs` (test `panels_are_raised_above_the_page`).
 

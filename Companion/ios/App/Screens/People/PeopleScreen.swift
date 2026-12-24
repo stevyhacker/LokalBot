@@ -3,11 +3,13 @@ import SwiftUI
 
 struct PeopleSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: PersonRoute?
 
     var body: some View {
         NavigationSplitView {
             PeopleList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -44,6 +46,7 @@ struct PeopleList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && model.people.isEmpty {
@@ -52,6 +55,7 @@ struct PeopleList: View {
             }
         }
         .navigationTitle("People")
+        .toolbarTitleDisplayMode(selection == nil ? .automatic : .inlineLarge)
         .refreshable { await session.syncNow() }
         .task(id: session.revision) { await model.load(session) }
     }
@@ -61,7 +65,9 @@ struct PeopleList: View {
             NavigationLink(value: PersonRoute(id: person.id)) {
                 PersonRow(person: person, today: session.today)
             }
+            .listColumnRow(isSelected: selection?.wrappedValue?.id == person.id)
         }
+        .listSectionSeparator(.hidden, edges: .top)
     }
 }
 
@@ -79,7 +85,7 @@ struct PersonRow: View {
                 Text(summary(yours: yours, theirs: theirs))
                     .font(LBTokens.Typography.secondary)
                     .foregroundStyle(LBTokens.Palette.supporting)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
         }
         .padding(.vertical, 3)

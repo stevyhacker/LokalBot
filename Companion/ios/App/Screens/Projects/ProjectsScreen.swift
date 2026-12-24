@@ -3,11 +3,13 @@ import SwiftUI
 
 struct ProjectsSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: ProjectRoute?
 
     var body: some View {
         NavigationSplitView {
             ProjectsList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -44,6 +46,7 @@ struct ProjectsList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && model.projects.isEmpty {
@@ -52,6 +55,7 @@ struct ProjectsList: View {
             }
         }
         .navigationTitle("Projects")
+        .toolbarTitleDisplayMode(selection == nil ? .automatic : .inlineLarge)
         .refreshable { await session.syncNow() }
         .task(id: session.revision) { await model.load(session) }
     }
@@ -66,13 +70,15 @@ struct ProjectsList: View {
                         Text(summary(project))
                             .font(LBTokens.Typography.secondary)
                             .foregroundStyle(LBTokens.Palette.supporting)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                 }
                 .padding(.vertical, 3)
                 .accessibilityElement(children: .combine)
             }
+            .listColumnRow(isSelected: selection?.wrappedValue?.id == project.id)
         }
+        .listSectionSeparator(.hidden, edges: .top)
     }
 
     private func summary(_ project: Project) -> String {

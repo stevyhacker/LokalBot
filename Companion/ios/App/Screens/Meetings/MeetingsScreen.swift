@@ -3,11 +3,13 @@ import SwiftUI
 
 struct MeetingsSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: MeetingRoute?
 
     var body: some View {
         NavigationSplitView {
             MeetingsList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -54,6 +56,7 @@ struct MeetingsList: View {
                                 MeetingRowView(meeting: meeting)
                             }
                             .contextMenu { menu(for: meeting) }
+                            .listColumnRow(isSelected: selection?.id == meeting.id)
                         }
                     } header: {
                         SectionHeader(DayKey(group.day).map { format.dayTitle($0, today: session.today) } ?? group.day)
@@ -70,6 +73,7 @@ struct MeetingsList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && model.groups.isEmpty && session.recordings.isEmpty {

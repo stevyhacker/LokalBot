@@ -9,7 +9,6 @@ struct DigestHeader<Accessory: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "doc.text").foregroundStyle(LBTokens.Palette.supporting).accessibilityHidden(true)
             Text("Day Digest").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
             if let day {
                 Text("· \(day)")

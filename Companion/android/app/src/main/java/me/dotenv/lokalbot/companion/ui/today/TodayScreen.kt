@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -198,7 +196,6 @@ fun TodayContent(
 private fun DigestSection(state: TodayState, writtenAt: String) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LokalBotTokens.Spacing.headerToContent)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, tint = LokalBotTheme.supportingText, modifier = Modifier.size(18.dp))
             Text(stringResource(R.string.digest_title), style = LokalBotType.section, modifier = Modifier.semantics { heading() })
             if (state.digestIsYesterday) BrandChip(stringResource(R.string.day_yesterday), compact = true)
             Spacer(modifier = Modifier.weight(1f))
