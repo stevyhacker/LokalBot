@@ -68,7 +68,7 @@ struct WelcomeScreen: View {
                         Text(error).workspaceTextRole(.warning)
                     }
                 }
-                Text("On Mac, Windows, or Linux, open LokalBot Settings > Phones & tablets > Add a Device to show the pairing code.")
+                Text("On Mac, Windows, or Linux, open LokalBot Settings > Phones & tablets > Add a device to show the pairing code.")
                     .font(LBTokens.Typography.caption)
                     .workspaceSupportingForeground()
             }

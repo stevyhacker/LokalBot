@@ -62,7 +62,7 @@ struct PairingScreen: View {
     private var isWaiting: Bool { if case .waiting = step { true } else { false } }
 
     @ViewBuilder private var scan: some View {
-        Text("On your computer, open LokalBot Settings → Phones & tablets → Add a Device, then point the camera at the code.")
+        Text("On your computer, open LokalBot Settings → Phones & tablets → Add a device, then point the camera at the code.")
             .font(LBTokens.Typography.body)
             .fixedSize(horizontal: false, vertical: true)
         Group {
