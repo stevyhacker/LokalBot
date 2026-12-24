@@ -106,12 +106,12 @@ struct ProjectDetailScreen: View {
                     }
                     .accessibilityElement(children: .combine)
                     if let stands = project.whereItStands, !stands.isEmpty {
-                        WorkspaceSection("Where It Stands", icon: "text.alignleft") {
+                        WorkspaceSection("Where it stands") {
                             MarkdownText(stands).padding(.vertical, 6)
                         }
                     }
                     if !project.yourActions.isEmpty {
-                        WorkspaceSection("Your Actions", icon: "checklist") {
+                        WorkspaceSection("Your actions") {
                             OpenWorkList(items: project.yourActions.map {
                                 OpenWorkItem(meetingID: $0.meetingId, actionID: $0.actionId, text: $0.text,
                                              dueDate: $0.dueDate, owner: nil, status: $0.status)
@@ -119,7 +119,7 @@ struct ProjectDetailScreen: View {
                         }
                     }
                     if !project.waitingOnOthers.isEmpty {
-                        WorkspaceSection("Waiting on Others", icon: "person.2.badge.gearshape") {
+                        WorkspaceSection("Waiting on others") {
                             OpenWorkList(items: project.waitingOnOthers.map {
                                 OpenWorkItem(meetingID: $0.meetingId, actionID: $0.actionId, text: $0.text,
                                              dueDate: $0.dueDate, owner: $0.owner, status: .open)
@@ -127,7 +127,7 @@ struct ProjectDetailScreen: View {
                         }
                     }
                     if !project.decisions.isEmpty {
-                        WorkspaceSection("Decisions", icon: "checkmark.seal") {
+                        WorkspaceSection("Decisions") {
                             ForEach(Array(project.decisions.enumerated()), id: \.offset) { _, decision in
                                 LinkedTextRow(text: decision.text, meeting: model.meetings[decision.meetingId],
                                               meetingID: decision.meetingId)
@@ -135,7 +135,7 @@ struct ProjectDetailScreen: View {
                         }
                     }
                     if !project.recentWork.isEmpty {
-                        WorkspaceSection("Recent Work", icon: "clock.arrow.circlepath") {
+                        WorkspaceSection("Recent work") {
                             VStack(alignment: .leading, spacing: 10) {
                                 ForEach(Array(project.recentWork.enumerated()), id: \.offset) { _, work in
                                     recentWorkRow(work)
@@ -144,7 +144,7 @@ struct ProjectDetailScreen: View {
                             .padding(.vertical, 6)
                         }
                     }
-                    WorkspaceSection("Time This Week", icon: "clock") {
+                    WorkspaceSection("Time this week") {
                         HStack {
                             StatTile(icon: "clock", value: LBFormat.hm(project.timeThisWeekSeconds), label: "tracked")
                             Spacer()
@@ -152,18 +152,11 @@ struct ProjectDetailScreen: View {
                         .padding(.vertical, 6)
                     }
                     if !project.people.isEmpty {
-                        WorkspaceSection("People", icon: "person.2") {
-                            FlowLayout(spacing: 8, lineSpacing: 8) {
+                        WorkspaceSection("People") {
+                            FlowLayout(spacing: 8, lineSpacing: 12) {
                                 ForEach(project.people) { person in
                                     NavigationLink(value: PersonRoute(id: person.id)) {
-                                        HStack(spacing: 6) {
-                                            InitialsAvatar(name: person.displayName, size: 22)
-                                            Text(person.displayName).font(LBTokens.Typography.secondary)
-                                        }
-                                        .padding(.leading, 3)
-                                        .padding(.trailing, 10)
-                                        .padding(.vertical, 3)
-                                        .background(LBTokens.Palette.chipFill, in: Capsule())
+                                        SubjectChip(person.displayName, kind: .person)
                                     }
                                     .buttonStyle(.plain)
                                     .lbHoverEffect()
@@ -173,7 +166,7 @@ struct ProjectDetailScreen: View {
                         }
                     }
                     if !model.projectMeetings.isEmpty {
-                        WorkspaceSection("Meetings", icon: "waveform.circle") {
+                        WorkspaceSection("Meetings") {
                             MeetingLinkList(meetings: model.projectMeetings)
                         }
                     }
@@ -189,9 +182,9 @@ struct ProjectDetailScreen: View {
             if let project = model.project {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        navigator.ask(about: nil, draft: "What is the latest on \(project.name)?")
+                        navigator.ask(about: nil, draft: "Where does \(project.name) stand?")
                     } label: {
-                        Label("Ask About \(project.name)", systemImage: "sparkle.magnifyingglass")
+                        Label("Ask about \(project.name)", systemImage: "sparkle.magnifyingglass")
                     }
                 }
             }
@@ -205,7 +198,7 @@ struct ProjectDetailScreen: View {
         let content = HStack(alignment: .top, spacing: 10) {
             Image(systemName: recentWorkIcon(work.kind))
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(Brand.teal)
+                .foregroundStyle(LBTokens.Palette.supporting)
                 .frame(width: 18, alignment: .center)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {

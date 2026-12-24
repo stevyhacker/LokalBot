@@ -2,21 +2,17 @@ import SwiftUI
 
 public struct WorkspaceSection<Content: View, Accessory: View>: View {
     let title: String
-    let icon: String
     let accessory: Accessory
     let content: Content
 
-    public init(_ title: String, icon: String, @ViewBuilder content: () -> Content) where Accessory == EmptyView {
+    public init(_ title: String, @ViewBuilder content: () -> Content) where Accessory == EmptyView {
         self.title = title
-        self.icon = icon
         self.accessory = EmptyView()
         self.content = content()
     }
 
-    public init(_ title: String, icon: String, @ViewBuilder content: () -> Content,
-                @ViewBuilder accessory: () -> Accessory) {
+    public init(_ title: String, @ViewBuilder content: () -> Content, @ViewBuilder accessory: () -> Accessory) {
         self.title = title
-        self.icon = icon
         self.accessory = accessory()
         self.content = content()
     }
@@ -142,7 +138,8 @@ public struct FilterChip: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
             .background(isSelected ? Brand.tealFill : LBTokens.Palette.chipFill, in: Capsule())
-            .contentShape(Capsule())
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .lbHoverEffect()
@@ -223,11 +220,56 @@ public struct EvidencePillLabel: View {
             Image(systemName: "quote.bubble")
         }
         .font(LBTokens.Typography.timestamp)
+        .labelStyle(EvidenceLabelStyle())
         .foregroundStyle(Brand.teal)
+        .fixedSize()
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .contentShape(Rectangle())
+        .touchTarget()
         .accessibilityLabel("Evidence at \(LBFormat.stamp(start))")
+    }
+}
+
+private struct EvidenceLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.imageScale(.small)
+            configuration.title
+        }
+    }
+}
+
+public struct SubjectChip: View {
+    public enum Kind: Sendable {
+        case person, project
+    }
+
+    let name: String
+    let kind: Kind
+
+    public init(_ name: String, kind: Kind) {
+        self.name = name
+        self.kind = kind
+    }
+
+    public var body: some View {
+        HStack(spacing: 6) {
+            switch kind {
+            case .person: InitialsAvatar(name: name, size: 22)
+            case .project: ProjectMonogram(name: name, size: 22)
+            }
+            Text(name)
+                .font(LBTokens.Typography.secondary)
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 10)
+        .padding(.vertical, 4)
+        .background(LBTokens.Palette.chipFill, in: Capsule())
+        .touchTarget()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
     }
 }
 

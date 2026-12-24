@@ -72,9 +72,75 @@ struct AskModelTests {
         #expect(AskModel.suggestions(for: .sample) == [
             "What came up about onboarding?", "What came up about pricing?", "What came up in the Northwind call?",
         ])
-        #expect(AskModel.suggestions(for: .paired) == [
-            "What's overdue?", "Summarize yesterday", "What did Maya ask me for?",
+        #expect(AskModel.suggestions(for: .paired) == ["What's overdue?", "Summarize yesterday"])
+        #expect(AskModel.suggestions(for: .paired, subjects: .init(person: "Ana Kovač", project: "Atlas")) == [
+            "What's overdue?", "Summarize yesterday", "What did Ana Kovač ask me to do?", "Where does Atlas stand?",
         ])
+        #expect(AskModel.suggestions(for: .paired, subjects: .init(person: "Ana"), scope: .init(day: "2026-10-30")) == [
+            "Summarize it", "What did we decide?", "What's still open?",
+        ])
+    }
+
+    @Test func suggestionsNameSomeoneFromTheLibrary() async throws {
+        let session = try await session(reachable: true)
+        let model = AskModel()
+        await model.loadSubjects(session)
+        let people = try await session.store.people()
+        let projects = try await session.store.projects()
+        #expect(people.contains { $0.displayName == model.subjects.person })
+        #expect(projects.first?.name == model.subjects.project)
+    }
+
+    @Test func showsWhatAQuestionIsAboutUntilItIsCleared() async throws {
+        let session = try await session(reachable: true)
+        let meeting = try #require(try await session.store.newestMeetings(limit: 1).meetings.first)
+        let model = AskModel()
+        model.newConversation(scope: .init(meetingId: meeting.id))
+        await model.nameScope(session)
+        #expect(model.scopeTitle == meeting.title)
+
+        model.clearScope()
+        #expect(model.scopeTitle == nil)
+        model.draft = "What did we decide?"
+        await model.submit(session)
+        #expect(model.current?.turns.first?.request.scope == nil)
+    }
+
+    @Test func anEarlierConversationKeepsItsOwnSubject() async throws {
+        let session = try await session(reachable: true)
+        let model = AskModel()
+        model.draft = "What did we decide about onboarding?"
+        await model.submit(session)
+        let general = try #require(model.currentID)
+        model.newConversation(scope: .init(day: "2026-10-30"))
+        model.draft = "What did we decide about pricing?"
+        await model.submit(session)
+        let aboutTheDay = try #require(model.currentID)
+
+        model.currentID = general
+        #expect(model.scope == nil)
+        model.currentID = aboutTheDay
+        #expect(model.scope?.day == "2026-10-30")
+    }
+
+    @Test func stoppingKeepsWhatWasAnsweredAndFreesTheComposer() async throws {
+        let session = try await session(reachable: true)
+        let model = AskModel()
+        model.draft = "What did we decide about onboarding?"
+        let submitting = Task { await model.submit(session) }
+        while model.current?.turns.first?.answer.isEmpty != false { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.isAnswering)
+        model.stop()
+        #expect(!model.isAnswering)
+        await submitting.value
+        let turn = try #require(model.current?.turns.first)
+        #expect(turn.state == .stopped)
+        #expect(!turn.answer.isEmpty)
+        #expect(try await session.store.askHistory(limit: 10).isEmpty)
+        #expect(try await session.store.queuedQuestions().isEmpty)
+
+        await model.retry(turn.id, session: session)
+        #expect(model.turn(turn.id)?.state == .answered)
     }
 
     func session(reachable: Bool) async throws -> CompanionSession {

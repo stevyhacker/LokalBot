@@ -11,11 +11,12 @@ struct ActionRowView: View {
     let action: ActionItem
     let meetingID: String
     var meetingTitle: String?
-    var linksMeeting = true
     var pending = false
     var note: ActionSyncNote?
     var today: DayKey
     var evidence: Evidence = .openMeeting
+    var showsYou = true
+    var opensAction = false
     let onToggle: () -> Void
 
     private let format = LBFormat.current
@@ -26,59 +27,64 @@ struct ActionRowView: View {
                 .padding(.top, -10)
                 .padding(.leading, -10)
                 .accessibilityValue(action.text)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(action.text)
-                    .font(LBTokens.Typography.body)
-                    .strikethrough(action.status == .done)
-                    .foregroundStyle(action.status == .open ? Color.primary : LBTokens.Palette.supporting)
-                    .fixedSize(horizontal: false, vertical: true)
-                FlowLayout(spacing: 8, lineSpacing: 4) {
-                    owner
-                    if let due = format.due(action.dueDate, status: action.status, today: today) {
-                        Text(due.text)
-                            .foregroundStyle(due.isOverdue ? LBTokens.Palette.recordingText : LBTokens.Palette.supporting)
-                            .accessibilityLabel(due.isOverdue ? "Overdue. \(due.text)" : due.text)
-                    }
-                    if action.status == .deferred {
-                        Text("Deferred").foregroundStyle(LBTokens.Palette.supporting)
-                    }
-                    if let meetingTitle {
-                        if linksMeeting {
-                            NavigationLink(value: MeetingRoute(id: meetingID)) {
-                                Text(meetingTitle).foregroundStyle(Brand.teal).lineLimit(1)
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            Label(meetingTitle, systemImage: "waveform")
-                                .labelStyle(.titleAndIcon)
-                                .foregroundStyle(LBTokens.Palette.supporting)
-                                .lineLimit(1)
-                        }
-                    }
-                    evidencePill.padding(.horizontal, -6)
+            if opensAction {
+                NavigationLink(value: ActionRoute(meetingID: meetingID, actionID: action.id)) {
+                    details.contentShape(Rectangle())
                 }
-                .font(LBTokens.Typography.secondary)
-                if pending {
-                    Label("Waiting for your computer", systemImage: "clock.arrow.2.circlepath")
-                        .font(LBTokens.Typography.caption)
-                        .foregroundStyle(LBTokens.Palette.attentionText)
-                } else if note != nil {
-                    Label("Not changed on your computer", systemImage: "exclamationmark.circle")
-                        .font(LBTokens.Typography.caption)
-                        .foregroundStyle(LBTokens.Palette.attentionText)
-                }
+                .buttonStyle(.plain)
+                .lbHoverEffect()
+            } else {
+                details
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            evidencePill
         }
         .padding(.vertical, LBTokens.Spacing.rowVerticalPadding - 4)
         .accessibilityElement(children: .contain)
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(action.text)
+                .font(LBTokens.Typography.body)
+                .strikethrough(action.status == .done)
+                .foregroundStyle(action.status == .open ? Color.primary : LBTokens.Palette.supporting)
+                .fixedSize(horizontal: false, vertical: true)
+            FlowLayout(spacing: 8, lineSpacing: 4) {
+                owner
+                if let due = format.due(action.dueDate, status: action.status, today: today) {
+                    Text(due.text)
+                        .foregroundStyle(due.isOverdue ? LBTokens.Palette.recordingText : LBTokens.Palette.supporting)
+                        .accessibilityLabel(due.isOverdue ? "Overdue. \(due.text)" : due.text)
+                }
+                if action.status == .deferred {
+                    Text("Deferred").foregroundStyle(LBTokens.Palette.supporting)
+                }
+                if let meetingTitle {
+                    Text(meetingTitle)
+                        .foregroundStyle(LBTokens.Palette.supporting)
+                        .lineLimit(1)
+                }
+            }
+            .font(LBTokens.Typography.secondary)
+            if pending {
+                Label("Waiting for your computer", systemImage: "clock.arrow.2.circlepath")
+                    .font(LBTokens.Typography.caption)
+                    .foregroundStyle(LBTokens.Palette.attentionText)
+            } else if note != nil {
+                Label("Not changed on your computer", systemImage: "exclamationmark.circle")
+                    .font(LBTokens.Typography.caption)
+                    .foregroundStyle(LBTokens.Palette.attentionText)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
     }
 
     @ViewBuilder private var owner: some View {
         if action.ownerUnclear {
             Text("Owner unclear").foregroundStyle(LBTokens.Palette.attentionText)
         } else if action.ownerIsUser {
-            Text("You").foregroundStyle(LBTokens.Palette.supporting)
+            if showsYou { Text("You").foregroundStyle(LBTokens.Palette.supporting) }
         } else if let owner = action.owner {
             Text(owner).foregroundStyle(LBTokens.Palette.supporting)
         }
@@ -114,7 +120,8 @@ struct ActionRowList: View {
             ForEach(rows) { row in
                 ActionRowView(action: row.action, meetingID: row.meetingId,
                               meetingTitle: showsMeeting ? row.meetingTitle : nil,
-                              pending: row.pending, note: row.syncNote, today: session.today) {
+                              pending: row.pending, note: row.syncNote, today: session.today,
+                              evidence: .hidden, showsYou: false, opensAction: true) {
                     toggle(row)
                 }
                 if row.id != rows.last?.id { Divider() }

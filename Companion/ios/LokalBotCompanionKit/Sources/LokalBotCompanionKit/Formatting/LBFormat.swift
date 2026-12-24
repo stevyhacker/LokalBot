@@ -13,10 +13,12 @@ public struct LBFormat: Sendable {
 
     public static func stamp(_ seconds: Double) -> String {
         let total = max(0, Int(seconds))
-        return String(format: "%02d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
+        guard total >= 3600 else { return String(format: "%d:%02d", total / 60, total % 60) }
+        return String(format: "%d:%02d:%02d", total / 3600, (total % 3600) / 60, total % 60)
     }
 
     public static func meetingDuration(_ seconds: Double) -> String {
+        if seconds > 0, seconds < 60 { return "<1 min" }
         let minutes = max(0, Int(seconds)) / 60
         return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
     }

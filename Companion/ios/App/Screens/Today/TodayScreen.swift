@@ -17,6 +17,7 @@ struct TodayScreen: View {
             .pageColumn()
         }
         .navigationTitle("Today")
+        .toolbarTitleDisplayMode(.inlineLarge)
         .refreshable { await session.syncNow() }
         .toolbar {
             RecordToolbarItem()
@@ -24,7 +25,7 @@ struct TodayScreen: View {
                 Button {
                     navigator.ask(about: .init(day: session.today.description))
                 } label: {
-                    Label("Ask About Today", systemImage: "sparkle.magnifyingglass")
+                    Label("Ask about today", systemImage: "sparkle.magnifyingglass")
                 }
             }
         }
@@ -69,20 +70,20 @@ struct TodayScreen: View {
 
     @ViewBuilder private var attention: some View {
         if !model.attention.isEmpty {
-            WorkspaceSection("Needs Attention", icon: "exclamationmark.circle") {
+            WorkspaceSection("Needs attention") {
                 ActionRowList(rows: model.attention)
             } accessory: {
                 Button {
                     navigator.open(.actions)
                 } label: {
                     Text(model.openActionCount > model.attention.count
-                         ? "All \(model.openActionCount) Actions" : "Review Actions")
+                         ? "All \(model.openActionCount) actions" : "Review actions")
                 }
                 .buttonStyle(.workspaceLink)
                 .font(LBTokens.Typography.secondary)
             }
         } else if model.loaded {
-            WorkspaceSection("Needs Attention", icon: "exclamationmark.circle") {
+            WorkspaceSection("Needs attention") {
                 EmptyWorkspaceRow("Nothing open is waiting on you.")
             }
         }
@@ -90,19 +91,12 @@ struct TodayScreen: View {
 
     @ViewBuilder private var digest: some View {
         VStack(alignment: .leading, spacing: LBTokens.Spacing.headerToContent) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "sparkles").foregroundStyle(Brand.teal).accessibilityHidden(true)
-                Text("Day Digest").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
-                if let record = model.digestRecord, !model.digestIsToday, let day = DayKey(record.date) {
-                    Text("· \(format.dayTitle(day, today: session.today))")
-                        .font(LBTokens.Typography.secondary)
-                        .workspaceSupportingForeground()
-                }
-                Spacer(minLength: 8)
-                if let record = model.digestRecord, let day = DayKey(record.date) {
-                    DigestShareButton(record: record)
+            let digestDay = (model.digestRecord?.date).flatMap(DayKey.init)
+            DigestHeader(day: model.digestIsToday ? nil : digestDay.map { format.dayTitle($0, today: session.today) },
+                         record: model.digestRecord) {
+                if let day = digestDay {
                     NavigationLink(value: DayRoute(day: day)) {
-                        Text("Open Day")
+                        Text("Open day")
                     }
                     .buttonStyle(.workspaceLink)
                     .font(LBTokens.Typography.secondary)
@@ -131,7 +125,7 @@ struct TodayScreen: View {
     }
 
     @ViewBuilder private var meetings: some View {
-        WorkspaceSection("Today's Meetings", icon: "waveform.circle") {
+        WorkspaceSection("Today's meetings") {
             if model.meetings.isEmpty {
                 EmptyWorkspaceRow(model.loaded ? "No meetings recorded today." : "")
             } else {
@@ -161,7 +155,7 @@ struct TodayScreen: View {
         if let timeline = model.todayRecord?.timeline {
             VStack(alignment: .leading, spacing: LBTokens.Spacing.headerToContent) {
                 HStack {
-                    Text("Day So Far").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
+                    Text("Day so far").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
                     Spacer()
                     Button("Open Timeline") { navigator.openDay(session.today) }
                         .buttonStyle(.workspaceLink)

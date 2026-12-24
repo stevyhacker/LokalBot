@@ -55,8 +55,8 @@ public struct ToolbarTabs<Tab: Hashable & Identifiable>: View {
             .lineLimit(1)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 30)
-            .contentShape(Capsule())
+            .frame(maxWidth: .infinity, minHeight: 32)
+            .touchTarget()
         }
         .buttonStyle(.plain)
         .lbHoverEffect()

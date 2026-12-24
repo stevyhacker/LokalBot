@@ -43,7 +43,7 @@ struct PairingScreen: View {
                 .frame(maxWidth: 560, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            .navigationTitle("Pair with Your Computer")
+            .navigationTitle("Pair with your computer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -150,7 +150,7 @@ struct PairingScreen: View {
             .primaryActionButton()
             .controlSize(.large)
             .disabled(deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Scan Again") { step = .scan }
+            Button("Scan again") { step = .scan }
                 .buttonStyle(.workspaceLink)
         }
     }
@@ -188,7 +188,7 @@ struct PairingScreen: View {
                 .font(LBTokens.Typography.columnTitle)
                 .foregroundStyle(LBTokens.Palette.attentionText)
             Text(message).font(LBTokens.Typography.body).fixedSize(horizontal: false, vertical: true)
-            Button("Try Again") { step = .scan }
+            Button("Try again") { step = .scan }
                 .primaryActionButton()
         }
     }
