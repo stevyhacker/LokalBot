@@ -480,7 +480,7 @@ impl SettingsPage {
             h_flex()
                 .gap(px(8.))
                 .child(ui::stat_chip(
-                    ui::Ico::Sparkles,
+                    ui::Ico::ListPlus,
                     stats.generations.to_string(),
                     lokalbot_i18n::tr("suggested"),
                     cx,

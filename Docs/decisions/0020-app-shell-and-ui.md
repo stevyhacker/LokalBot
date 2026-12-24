@@ -235,7 +235,7 @@ Where: `LokalBot/Support/DesignTokens.swift` (`Palette`), `LokalBot/Views/Compon
 
 ### An icon says what a click does
 
-A play triangle appears only where clicking plays audio; evidence that opens its source has the quote icon. Evidence times sit at the right end of the title row. Ask buttons use the sparkle magnifier, and a sparkle alone marks Ask, LokalBot's answers and text LokalBot wrote, never a sample, an upgrade or a promotion. A menu opened by a symbol has no chevron; one opened by text has.
+A play triangle appears only where clicking plays audio; evidence that opens its source has the quote icon. Evidence times sit at the right end of the title row. Ask buttons use the sparkle magnifier (on Windows and Linux, whose icon set has none, the plain magnifier), and a sparkle alone marks Ask, LokalBot's answers and text LokalBot wrote, never a sample, an upgrade or a promotion. A menu opened by a symbol has no chevron; one opened by text has.
 
 Where: `LokalBot/Views/Components/WorkspacePageBlocks.swift` (`EvidenceTimeButton`), `LokalBot/Support/WorkspaceMenu.swift` (`WorkspaceMenu`), `LinuxWindows/crates/lokalbot-app/src/ui/action_row.rs`.
 

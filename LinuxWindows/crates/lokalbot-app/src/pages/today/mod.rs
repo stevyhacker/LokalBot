@@ -529,7 +529,7 @@ impl Page for TodayPage {
                 .child(
                     Button::new("today-ask")
                         .ghost()
-                        .icon(Icon::new(Ico::TextSearch))
+                        .icon(Icon::new(Ico::Search))
                         .label(lokalbot_i18n::tr("Ask about today"))
                         .on_click(cx.listener(|this, _, _, cx| this.ask_today(cx))),
                 )

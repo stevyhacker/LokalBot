@@ -357,7 +357,7 @@ pub fn render_banner(
             h_flex()
                 .gap(px(8.))
                 .items_center()
-                .child(ui::icon(Ico::Sparkles, px(16.), lb.accent_text))
+                .child(ui::icon(Ico::Package, px(16.), lb.accent_text))
                 .child(
                     div()
                         .flex_1()
