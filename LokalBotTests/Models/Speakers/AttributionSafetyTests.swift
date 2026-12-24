@@ -15,21 +15,35 @@ final class AttributionSafetyTests: XCTestCase {
         ], engine: "fixture", speakerAliases: ["local 1": "Stevan", "them 1": "Alice"])
     }
 
-    private func action(transcript: Transcript, index: Int, ownerID: String, owner: String,
-                        forUser: Bool, basis: String = "commitment", quote: String? = nil) throws -> MeetingOutcomes.ActionItem {
-        let item: [String: Any] = ["text": "I will send the report.", "owner": owner, "for_user": forUser,
-            "due": "", "importance": 4, "owner_speaker_id": ownerID, "ownership_basis": basis,
-            "ownership_quote": quote ?? transcript.segments[index].text,
-            "source_segment_ids": [transcript.segmentID(at: index)]]
-        let data = try JSONSerialization.data(withJSONObject: ["action_items": [item], "decisions": [], "open_questions": []])
-        let parsed = try XCTUnwrap(OutcomesExtractor.parseResult(String(decoding: data, as: UTF8.self),
-            sourceSegments: transcript.segmentSourceMap, requireEvidence: true, speakerRoster: transcript.speakerRoster))
-        return try XCTUnwrap(parsed.outcomes.actionItems.first)
+    private func validated(_ transcript: Transcript, index: Int, ownerID: String,
+                           basis: String = "commitment",
+                           context: [Int] = []) throws -> MeetingNotesEvidence.Validated {
+        let evidence = MeetingNotesEvidence(transcript: transcript)
+        let owner = try XCTUnwrap(evidence.speakers.first { $0.value.id == ownerID }?.key)
+        let item: [String: Any] = ["text": "Send the report", "source": transcript.summaryCitationID(at: index),
+            "context": context.map(transcript.summaryCitationID), "owner": owner, "basis": basis, "quote": transcript.segments[index].text,
+            "due": "", "importance": 4]
+        let data = try JSONSerialization.data(withJSONObject: ["notes": [[String: Any]](), "actions": [item], "has_more": false] as [String: Any])
+        return evidence.validate(String(decoding: data, as: UTF8.self), units: evidence.units, template: .meeting,
+                                 meetingID: UUID(), maximumNotes: 1, maximumActions: 1)
+    }
+
+    private func action(transcript: Transcript, index: Int, ownerID: String,
+                        basis: String = "commitment", context: [Int] = []) throws -> MeetingOutcomes.ActionItem {
+        try XCTUnwrap(validated(transcript, index: index, ownerID: ownerID, basis: basis,
+                                context: context).outcomes.actionItems.first)
+    }
+
+    private func assertNeverTheUsers(_ transcript: Transcript, index: Int, ownerID: String,
+                                     line: UInt = #line) throws {
+        let result = try validated(transcript, index: index, ownerID: ownerID)
+        XCTAssertTrue(result.outcomes.userActionItems.isEmpty, line: line)
+        XCTAssertTrue(result.outcomes.actionItems.allSatisfy(\.ownershipIsUnclear), line: line)
     }
 
     func testRemoteFirstPersonKeepsItsOwnerThroughParserReloadIndexAndSummary() throws {
         let source = transcript()
-        let parsed = try action(transcript: source, index: 1, ownerID: "them 1", owner: "Alice", forUser: false)
+        let parsed = try action(transcript: source, index: 1, ownerID: "them 1")
         let outcomes = MeetingOutcomes(actionItems: [parsed])
         let reloaded = try JSONDecoder().decode(MeetingOutcomes.self, from: JSONEncoder().encode(outcomes))
         XCTAssertEqual(reloaded, outcomes)
@@ -38,38 +52,35 @@ final class AttributionSafetyTests: XCTestCase {
         let rendered = MeetingSummaryOutcomeSynchronizer.synchronize("## TL;DR\nAlice discussed the report.",
             outcomes: reloaded, template: .meeting)
         XCTAssertTrue(rendered.contains("### Me\nNone"))
-        XCTAssertTrue(rendered.contains("Alice: I will send the report."))
+        XCTAssertTrue(rendered.contains("Alice: Send the report"))
     }
 
     func testRemoteExplicitRequestForConfirmedUserRemainsARequest() throws {
-        let item = try action(transcript: transcript(), index: 2, ownerID: "local 1", owner: "Me", forUser: true, basis: "request")
+        let item = try action(transcript: transcript(), index: 2, ownerID: "local 1", basis: "request")
         XCTAssertTrue(item.isForUser)
         XCTAssertEqual(item.attribution?.basis, .request)
         XCTAssertTrue(item.displayText.hasPrefix("Requested: "))
     }
 
     func testKnownUserCommitmentSurvivesEvidenceValidation() throws {
-        let item = try action(transcript: transcript(), index: 0, ownerID: "local 1", owner: "Me", forUser: true)
+        let item = try action(transcript: transcript(), index: 0, ownerID: "local 1")
         XCTAssertTrue(item.isForUser)
         XCTAssertEqual(item.attribution?.speakerID, "local 1")
     }
 
     func testExplicitlyUnresolvedLocalVoiceAndWrongSpeakerCannotBecomeUser() throws {
         for id in ["local 1", "local 2"] {
-            let item = try action(transcript: transcript(), index: 3, ownerID: id, owner: "Me", forUser: true)
-            XCTAssertTrue(item.ownershipIsUnclear)
-            XCTAssertFalse(item.isForUser)
+            try assertNeverTheUsers(transcript(), index: 3, ownerID: id)
         }
     }
 
-    func testConflictingOwnerFlagIsUnresolvedEvenWithValidCitation() throws {
-        let item = try action(transcript: transcript(), index: 1, ownerID: "them 1", owner: "Alice", forUser: true)
-        XCTAssertTrue(item.ownershipIsUnclear)
-        XCTAssertNil(item.owner)
+    func testAnotherSpeakersCommitmentCannotBeClaimedForTheUser() throws {
+        let result = try validated(transcript(), index: 1, ownerID: "local 1")
+        XCTAssertTrue(result.outcomes.userActionItems.isEmpty)
     }
 
     func testPersistedConflictingOwnershipMetadataFailsClosed() throws {
-        var original = try action(transcript: transcript(), index: 0, ownerID: "local 1", owner: "Me", forUser: true)
+        var original = try action(transcript: transcript(), index: 0, ownerID: "local 1")
         original.isForUser = false
         let reopened = try JSONDecoder().decode(MeetingOutcomes.ActionItem.self, from: JSONEncoder().encode(original))
         XCTAssertFalse(reopened.isForUser)
@@ -83,15 +94,15 @@ final class AttributionSafetyTests: XCTestCase {
     func testPronounRequestAndThirdPartyMentionCannotProveUserOwnership() throws {
         var source = transcript()
         source.segments[2].text = "Could you send the report?"
-        XCTAssertTrue(try action(transcript: source, index: 2, ownerID: "local 1", owner: "Me", forUser: true, basis: "request").ownershipIsUnclear)
+        XCTAssertTrue(try action(transcript: source, index: 2, ownerID: "local 1", basis: "request").ownershipIsUnclear)
         source.segments[0].text = "Alice will send the report."
-        XCTAssertTrue(try action(transcript: source, index: 0, ownerID: "local 1", owner: "Me", forUser: true).ownershipIsUnclear)
+        try assertNeverTheUsers(source, index: 0, ownerID: "local 1")
     }
 
     func testAliasSpelledMeDoesNotChangeRemoteIdentity() throws {
         var source = transcript()
         source.setSpeakerAlias("Me", for: "them 1")
-        let item = try action(transcript: source, index: 1, ownerID: "them 1", owner: "Me", forUser: false)
+        let item = try action(transcript: source, index: 1, ownerID: "them 1")
         XCTAssertFalse(item.isForUser)
         XCTAssertEqual(item.attribution?.resolution, .other)
         let reopened = try JSONDecoder().decode(MeetingOutcomes.ActionItem.self, from: JSONEncoder().encode(item))
@@ -368,10 +379,10 @@ final class AttributionSafetyTests: XCTestCase {
                 XCTAssertEqual(source.displaySpeaker(for: "local 1"), "Me")
                 XCTAssertEqual(source.confirmedUserSpeakerIDs, ["local 1"])
                 XCTAssertTrue(source.summaryPromptMarkdown.contains("[speaker_id=local 1; identity=user] Me"))
-                let mine = try action(transcript: source, index: 0, ownerID: "local 1", owner: "Me", forUser: true)
+                let mine = try action(transcript: source, index: 0, ownerID: "local 1", context: [1])
                 XCTAssertTrue(mine.isForUser)
                 XCTAssertEqual(mine.attribution?.resolution, .user)
-                let remote = try action(transcript: source, index: 1, ownerID: "them 1", owner: "Them 1", forUser: false)
+                let remote = try action(transcript: source, index: 1, ownerID: "them 1")
                 XCTAssertFalse(remote.isForUser)
                 let outcomes = MeetingOutcomes(actionItems: [remote, mine]).prioritizingActionItems()
                 XCTAssertEqual(outcomes.actionItems.map(\.isForUser), [true, false])
@@ -394,7 +405,7 @@ final class AttributionSafetyTests: XCTestCase {
             let source = try JSONDecoder().decode(Transcript.self, from: JSONEncoder().encode(original))
             XCTAssertTrue(source.confirmedUserSpeakerIDs.isEmpty)
             XCTAssertFalse(source.summaryPromptMarkdown.contains("identity=user"))
-            XCTAssertTrue(try action(transcript: source, index: 0, ownerID: "local 1", owner: "Me", forUser: true).ownershipIsUnclear)
+            try assertNeverTheUsers(source, index: 0, ownerID: "local 1")
         }
         var confirmed = Transcript(segments: [
             .init(start: 0, end: 5, speaker: "local 1", text: "I will send the report.",
@@ -412,7 +423,7 @@ final class AttributionSafetyTests: XCTestCase {
             ], engine: "fixture")
             let source = try JSONDecoder().decode(Transcript.self, from: JSONEncoder().encode(original))
             XCTAssertTrue(source.confirmedUserSpeakerIDs.isEmpty)
-            XCTAssertTrue(try action(transcript: source, index: 0, ownerID: "local 1", owner: "Me", forUser: true).ownershipIsUnclear)
+            try assertNeverTheUsers(source, index: 0, ownerID: "local 1")
         }
         var corrected = Transcript(segments: [
             .init(start: 0, end: 5, speaker: "me", text: "I will send the report.")

@@ -1,5 +1,10 @@
+use std::sync::LazyLock;
+
 use anyhow::Result;
+use regex::Regex;
 use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::is_combining_mark;
 
 use lokalbot_core::Settings;
 use lokalbot_core::settings::{DictationIntent, ReasoningLevel, SummarizerBackend};
@@ -427,11 +432,15 @@ pub fn prepare_with(
         .reasoning(TaskReasoning::Off)
         .temperature(0.2);
     let output = think.complete(&request)?;
-    let text = if writing {
-        compose_normalized_output(&output)
-    } else {
-        cleanup_normalized_output(&output, &speech)
-    };
+    let text = insertable_text(
+        &if writing {
+            compose_normalized_output(&output)
+        } else {
+            cleanup_normalized_output(&output, &speech)
+        },
+        &speech,
+        context.screen.filter(|_| writing),
+    );
     if text.is_empty() {
         return Err(DictationError::EmptyOutput.into());
     }
@@ -763,6 +772,82 @@ pub fn compose_normalized_output(raw: &str) -> String {
     output
 }
 
+pub fn insertable_text(text: &str, spoken: &str, context: Option<&ScreenContext>) -> String {
+    let without_title = removing_echoed_title(text, spoken, context);
+    if spoken_requests_markdown(spoken) {
+        without_title
+    } else {
+        removing_markdown_emphasis(&without_title)
+    }
+}
+
+fn spoken_requests_markdown(spoken: &str) -> bool {
+    spoken.to_lowercase().contains("markdown") || spoken.contains("**") || spoken.contains("# ")
+}
+
+fn comparable_line(line: &str) -> String {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?i:window|application|title)\s*:\s*").expect("valid regex")
+    });
+    let trimmed = line.trim_matches(|c: char| c.is_whitespace() || "#*_\"“”:".contains(c));
+    LABEL
+        .replace(trimmed, "")
+        .nfkd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect::<String>()
+        .to_lowercase()
+}
+
+fn removing_echoed_title(text: &str, spoken: &str, context: Option<&ScreenContext>) -> String {
+    let Some(context) = context else {
+        return text.to_string();
+    };
+    let spoken = spoken.to_lowercase();
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let first = comparable_line(first);
+    let echoed = [&context.window_title, &context.app_name]
+        .into_iter()
+        .map(|name| comparable_line(name))
+        .filter(|name| name.chars().count() >= 3 && !spoken.contains(name.as_str()))
+        .any(|name| name == first);
+    if echoed {
+        rest.trim().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+fn removing_markdown_emphasis(text: &str) -> String {
+    static HEADING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s{0,3}#{1,6}\s+").expect("valid regex"));
+    static EMPHASIS: LazyLock<[fancy_regex::Regex; 3]> = LazyLock::new(|| {
+        [
+            r"\*\*(?=\S)(.+?)(?<=\S)\*\*",
+            r"(?<![\w_])__(?=\S)(.+?)(?<=\S)__(?![\w_])",
+            r"(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])",
+        ]
+        .map(|pattern| fancy_regex::Regex::new(pattern).expect("valid regex"))
+    });
+    let mut in_fence = false;
+    text.split('\n')
+        .map(|line| {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+                return line.to_string();
+            }
+            if in_fence {
+                return line.to_string();
+            }
+            let mut result = HEADING.replace(line, "").into_owned();
+            for pattern in EMPHASIS.iter() {
+                result = pattern.replace_all(&result, "$1").into_owned();
+            }
+            result
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn window_text(text: &str) -> String {
     let clean = sanitize(text, None);
     let chars: Vec<char> = clean.chars().collect();
@@ -946,6 +1031,61 @@ mod tests {
         let empty = Profile::from_settings(&Settings::default());
         assert_eq!(empty.language_hint, None);
         assert_eq!(empty.glossary, None);
+    }
+
+    fn titled_screen() -> ScreenContext {
+        ScreenContext {
+            app_name: "TextEdit".into(),
+            window_title: "Spring campaign — Edited".into(),
+            ..ScreenContext::default()
+        }
+    }
+
+    #[test]
+    fn compose_drops_a_window_title_echoed_as_the_first_line() {
+        let screen = titled_screen();
+        for (written, spoken, expected) in [
+            (
+                "Spring campaign — Edited\nHi Sam, the shoot is on the 12th.",
+                "Reply that the shoot is on the 12th",
+                "Hi Sam, the shoot is on the 12th.",
+            ),
+            (
+                "# Spring campaign — Edited\n\nHi Sam.",
+                "Say hi to Sam",
+                "Hi Sam.",
+            ),
+            ("Window: Spring campaign — Edited", "Reply yes", ""),
+            (
+                "Spring campaign — Edited\nNext line",
+                "Write spring campaign — edited as a heading",
+                "Spring campaign — Edited\nNext line",
+            ),
+        ] {
+            assert_eq!(insertable_text(written, spoken, Some(&screen)), expected);
+        }
+        assert_eq!(
+            insertable_text("Spring campaign — Edited\nHi", "Say hi", None),
+            "Spring campaign — Edited\nHi"
+        );
+    }
+
+    #[test]
+    fn compose_writes_plain_text_unless_markdown_was_asked() {
+        let markdown =
+            "## Plan\nWe **shoot** in the *studio* on __Monday__.\n- 2 * 3 stays\n* bullets stay";
+        assert_eq!(
+            insertable_text(markdown, "Draft the plan", None),
+            "Plan\nWe shoot in the studio on Monday.\n- 2 * 3 stays\n* bullets stay"
+        );
+        assert_eq!(
+            insertable_text(markdown, "Draft the plan in markdown", None),
+            markdown
+        );
+        assert_eq!(
+            insertable_text("```\n**keep**\n```", "Draft it", None),
+            "```\n**keep**\n```"
+        );
     }
 
     #[test]

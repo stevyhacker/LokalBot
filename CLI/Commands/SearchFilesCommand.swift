@@ -10,7 +10,7 @@ struct SearchFilesCommand: AsyncParsableCommand {
             (documents, PDF pages, words in screenshots and pictures, and file
             names), best match first, with the passage that matched. Works
             without launching the app. Search by meaning stays in LokalBot's
-            Ask. Needs file access: LokalBot → Settings → External Agents,
+            Ask. Needs file access: LokalBot → Settings → AI agents,
             with Files ticked. JSON by default.
             """
     )

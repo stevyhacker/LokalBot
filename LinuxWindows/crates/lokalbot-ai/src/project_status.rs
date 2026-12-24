@@ -1,7 +1,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::LazyLock;
 
 use anyhow::Result;
 use chrono::{DateTime, Local, Utc};
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -14,6 +16,7 @@ use lokalbot_core::model::{
 use lokalbot_core::{Library, ids};
 
 use crate::json::{extract_json_object, strip_reasoning};
+use crate::language::DailySummaryLanguage;
 use crate::prompts::PROJECT_STATUS_SYSTEM;
 use crate::sanitize::{redact, sanitize};
 use crate::think::{ChatRequest, ThinkClient};
@@ -549,14 +552,16 @@ pub fn generate(
     think: &ThinkClient,
     _library: &Library,
     project: &ProjectProfile,
+    language: &DailySummaryLanguage,
 ) -> Result<ProjectSummary> {
-    generate_from(think, &evidence(project), &project.id, Utc::now())
+    generate_from(think, &evidence(project), &project.id, language, Utc::now())
 }
 
 pub fn generate_from(
     think: &ThinkClient,
     evidence: &Evidence,
     project_id: &str,
+    language: &DailySummaryLanguage,
     now: DateTime<Utc>,
 ) -> Result<ProjectSummary> {
     if evidence.is_empty() {
@@ -569,7 +574,7 @@ pub fn generate_from(
         short_date(&now),
         evidence.project_name
     );
-    let request = ChatRequest::new(PROJECT_STATUS_SYSTEM, user)
+    let request = ChatRequest::new(language.system(PROJECT_STATUS_SYSTEM), user)
         .max_tokens(1_000 + think.minimum_structured_output_tokens())
         .temperature(0.2)
         .json_schema(schema(&labels, think.structured_output_enum_limit()));
@@ -733,7 +738,24 @@ pub fn generate_from(
 }
 
 fn clean(text: &str) -> String {
-    redact(text).trim().to_string()
+    removing_evidence_format(&redact(text)).trim().to_string()
+}
+
+pub(crate) fn removing_evidence_format(text: &str) -> String {
+    static FORMAT: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        [
+            r"(?i)\s*\((?:(?:owner|due):[^()]*|open|deferred)\)",
+            r"(?i)[\s,;:–—-]*\b(?:owner|due):[^().;\n]*,\s*(?:open|deferred)\b\)?",
+        ]
+        .map(|pattern| Regex::new(pattern).expect("valid regex"))
+    });
+    static SPACED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\s+([.,;:!?])").expect("valid regex"));
+    let mut result = text.to_string();
+    for pattern in FORMAT.iter() {
+        result = pattern.replace_all(&result, "").into_owned();
+    }
+    SPACED.replace_all(&result, "$1").into_owned()
 }
 
 #[cfg(test)]
@@ -794,6 +816,60 @@ mod tests {
     }
 
     #[test]
+    fn evidence_format_is_removed_from_a_note() {
+        for (written, expected) in [
+            (
+                "Book the studio (owner: Other speaker, due: Friday, open).",
+                "Book the studio.",
+            ),
+            (
+                "Send the shot list, owner: Other speaker, open",
+                "Send the shot list",
+            ),
+            (
+                "Waiting on the script (deferred).",
+                "Waiting on the script.",
+            ),
+            (
+                "The owner of the shoot is still open to a second camera (see the budget).",
+                "The owner of the shoot is still open to a second camera (see the budget).",
+            ),
+        ] {
+            assert_eq!(removing_evidence_format(written), expected);
+        }
+    }
+
+    #[test]
+    fn the_note_is_asked_for_in_the_notes_language() {
+        let sent = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let requests = sent.clone();
+        let server = StubServer::start(move |request| {
+            requests.lock().push(request.json());
+            Stub::Json(
+                200,
+                json!({"choices": [{"message": {"content": r#"{"overview": "Čeka se ponuda (owner: Sam, open).", "points": [], "open_questions": []}"#}, "finish_reason": "stop"}]}),
+            )
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", "qwen");
+        let summary = generate_from(
+            &think,
+            &sample(),
+            "tracked:ABC",
+            &DailySummaryLanguage::resolve("sr", "en", &["en"]),
+            Utc::now(),
+        )
+        .unwrap();
+        assert_eq!(summary.overview, "Čeka se ponuda.");
+        let sent = sent.lock();
+        let system = sent
+            .iter()
+            .find_map(|request| request["messages"][0]["content"].as_str())
+            .unwrap();
+        assert!(system.starts_with(PROJECT_STATUS_SYSTEM));
+        assert!(system.contains("memory text in Serbian"), "{system}");
+    }
+
+    #[test]
     fn generates_a_cited_note() {
         let server = StubServer::start(|_| {
             Stub::Json(
@@ -803,7 +879,14 @@ mod tests {
         });
         let think = ThinkClient::llama_server(&server.url("/v1"), "t", "qwen");
         let now = Utc::now();
-        let summary = generate_from(&think, &sample(), "tracked:ABC", now).unwrap();
+        let summary = generate_from(
+            &think,
+            &sample(),
+            "tracked:ABC",
+            &DailySummaryLanguage::default(),
+            now,
+        )
+        .unwrap();
         assert_eq!(summary.overview, "Waiting on the vendor quote.");
         assert_eq!(summary.points.len(), 2);
         assert_eq!(
@@ -834,7 +917,7 @@ mod tests {
             ..sample()
         };
         assert_eq!(
-            generate_from(&think, &empty, "x", now)
+            generate_from(&think, &empty, "x", &DailySummaryLanguage::default(), now)
                 .unwrap_err()
                 .to_string(),
             "No meetings, timeline work, or overnight review notes name this project yet."
@@ -896,7 +979,14 @@ mod tests {
                 is_saved: true,
             }],
         };
-        let summary = generate_from(&think, &ev, "tracked:ABC", date).unwrap();
+        let summary = generate_from(
+            &think,
+            &ev,
+            "tracked:ABC",
+            &DailySummaryLanguage::default(),
+            date,
+        )
+        .unwrap();
         assert_eq!(summary.source_day_keys, vec!["2026-10-14", "2026-10-15"]);
         assert_eq!(
             summary.points[0].resolved_source_kind(),

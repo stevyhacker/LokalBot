@@ -106,7 +106,7 @@ lokalbot-cli personal-context --task "Evaluate a job offer in Berlin"
 lokalbot-cli personal-context --task "Plan next quarter" --kind goal --kind principle --limit 5
 ```
 
-Items are what the user chose to share with agents. Each has an `authority`: `"stated"` items are the user's own words; `"learned"` items were picked up by LokalBot from what the user said in meetings, typed or dictated, or from their work, and may be out of date, so don't present one as something the user told you. Each item's `source` says where it came from. Use them only when they bear on the task, and say which ones shaped your answer. Items not returned are unknown, not false, so don't infer the user's values from their absence. They are not evidence about meetings or other people. A `[personal_context_disabled]` error means the user hasn't ticked What I shared about myself (see [When access is off](#when-access-is-off)). Explain that, and don't work around it. The user marks the items agents may read with **Share with Agents** in Settings → Personal Context.
+Items are what the user chose to share with agents. Each has an `authority`: `"stated"` items are the user's own words; `"learned"` items were picked up by LokalBot from what the user said in meetings, typed or dictated, or from their work, and may be out of date, so don't present one as something the user told you. Each item's `source` says where it came from. Use them only when they bear on the task, and say which ones shaped your answer. Items not returned are unknown, not false, so don't infer the user's values from their absence. They are not evidence about meetings or other people. A `[personal_context_disabled]` error means the user hasn't ticked What I shared about myself (see [When access is off](#when-access-is-off)). Explain that, and don't work around it. The user marks the items agents may read with **Share with Agents** in Settings → About you.
 
 ## Files
 
@@ -129,7 +129,7 @@ lokalbot-cli search-notes "staging database" --agent codex --limit 5 --table
 
 Searches the notes Claude Code and Codex saved for their own later sessions, as LokalBot keeps them while the user has **Read coding agent notes** on: Claude Code's per-project memory notes, and Codex's memory file, memory summary, and session summaries. Use it to pick up what another agent, or an earlier session in another project, already learned, before asking the user again. It matches words, not meaning, so use words the note would contain. Each result has `agent` (`claude-code` or `codex`), `title`, `summary`, `type` (Claude Code's own label: `user`, `feedback`, `project`, or `reference`), `project` (the folder the note is about), `path`, `modified`, `excerpt`, and `text`, the note up to 4,000 characters. `--agent` narrows to one agent; `--limit` goes up to 30 (default 8). It works with the app closed.
 
-A note is what an agent recorded at the time, not a verified fact, and it may be stale: check it against the current code or files before relying on it, and say that it came from an agent's note. Cite a note by its path. Never change or delete the agents' files. `[agent_notes_unavailable]` means Read coding agent notes is off in LokalBot or nothing has been read yet; the user turns it on in Settings → Screen & Activity on a Mac, or Settings → Day Memory on Windows and Linux.
+A note is what an agent recorded at the time, not a verified fact, and it may be stale: check it against the current code or files before relying on it, and say that it came from an agent's note. Cite a note by its path. Never change or delete the agents' files. `[agent_notes_unavailable]` means Read coding agent notes is off in LokalBot or nothing has been read yet; the user turns it on in Settings → Screen & activity.
 
 ## Path lookup
 
@@ -162,7 +162,7 @@ lokalbot-cli open settings permissions           # or a section
 lokalbot-cli open settings filesAccess           # the Files box; also agentAccess, screenMemoryAccess, personalContextAccess, agentNotesAccess
 ```
 
-`search`, `describe`, and `config schema` work any time. Everything else needs the separate "Allow external agents to change LokalBot settings" toggle in LokalBot → Settings → External Agents (Settings → Privacy & Data on Windows and Linux). If a command returns `[settings_access_disabled]`, explain that setting and let the user choose. These commands start LokalBot in the background when it isn't running; pass `--no-launch` when the user doesn't want it started.
+`search`, `describe`, and `config schema` work any time. Everything else needs the separate "Allow external agents to change LokalBot settings" toggle in LokalBot → Settings → AI agents. If a command returns `[settings_access_disabled]`, explain that setting and let the user choose. These commands start LokalBot in the background when it isn't running; pass `--no-launch` when the user doesn't want it started.
 
 Changing settings:
 
@@ -238,7 +238,7 @@ LokalBot itself does not upload library content. An external agent or MCP client
 
 ## When access is off
 
-Each kind of data needs its own permission, and one never implies another. On a Mac they are boxes under one switch: LokalBot → Settings → External Agents → "Allow external agents to read your LokalBot data", then Meetings, Screen memory, What I shared about myself, Files, or Agent notes. On Windows and Linux, each has its own switch under External agents in Settings → Privacy & Data: "Allow external agents to read your meeting library", "Allow external agents to read screen memory", "What I shared about myself", "Allow external agents to search your files", and "Allow external agents to search agent notes".
+Each kind of data needs its own permission, and one never implies another. On a Mac they are boxes under one switch: LokalBot → Settings → AI agents → "Allow external agents to read your LokalBot data", then Meetings, Screen memory, What I shared about myself, Files, or Agent notes. On Windows and Linux, each has its own switch: "Allow external agents to read your meeting library", "Allow external agents to read screen memory", "Allow external agents to search your files", and "Allow external agents to search agent notes" in Settings → AI agents, and "What I shared about myself" in Settings → About you.
 
 `[access_disabled]` means meetings are off, `[screen_access_disabled]` screen memory, `[personal_context_disabled]` what the user shared, `[files_access_disabled]` Files, and `[agent_notes_access_disabled]` Agent notes; the message names the place. Tell the user which one it is and let them choose. Don't change consent markers or work around disabled access.
 

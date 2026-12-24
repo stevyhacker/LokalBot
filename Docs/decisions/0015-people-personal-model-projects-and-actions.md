@@ -15,6 +15,12 @@ After the day's review, the overnight pass reads only the person's own words fro
 
 Where: `LokalBot/Services/PersonalModel/PersonalLearning.swift` (`PersonalLearning`), `LinuxWindows/crates/lokalbot-ai/src/personal_learning.rs`, `LinuxWindows/crates/lokalbot-core/src/personal/learning.rs`.
 
+### A relative year is counted from the reviewed day
+
+The prompt's example turns "next year" into a year. It names the year after the reviewed day, because a fixed year in the example was copied into claims once that year began.
+
+Where: `LokalBot/Services/PersonalModel/PersonalLearning.swift` (`nextYear`), `LinuxWindows/crates/lokalbot-ai/src/personal_learning.rs` (`next_year`).
+
 ### Principles are never learned
 
 Principles are the person's call and are never guessed: the overnight pass never proposes or saves one.
@@ -57,7 +63,7 @@ Where: `LokalBot/Services/PersonalModel/DictationLearningLog.swift` (`DictationL
 
 ### One controller owns the personal model and refuses every edit when the saved file can't be read
 
-The controller (`PersonalModelController` and `PersonalModelStore` on the Mac) is the only owner: Ask reads and adds claims through it, Settings → Personal Context edits them, and the overnight review adds learned ones. Nothing touches the credential store until first use. If the saved file can't be read, every edit is refused instead of overwriting it.
+The controller (`PersonalModelController` and `PersonalModelStore` on the Mac) is the only owner: Ask reads and adds claims through it, Settings → About you edits them, and the overnight review adds learned ones. Nothing touches the credential store until first use. If the saved file can't be read, every edit is refused instead of overwriting it.
 
 Where: `LinuxWindows/crates/lokalbot-core/src/personal/controller.rs`.
 

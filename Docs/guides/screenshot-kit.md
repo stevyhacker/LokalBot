@@ -68,8 +68,8 @@ toolbars below their supported constraints.
 | `quick-recall.png` | Quick Recall | saved, screen, and meeting results in the global shortcut window |
 | `search.png` | Ask search | live cross-library results and source menu |
 | `chat.png` | Ask conversation | grounded assistant answer and citations |
-| `cotyping.png` | Settings → Writing | readiness and the real local autocomplete preview |
-| `dictation.png` | Settings → Writing | shortcut, permissions, and local dictation setup |
+| `cotyping.png` | Settings → Autocomplete | readiness and the real local autocomplete preview |
+| `dictation.png` | Settings → Dictation | shortcut, permissions, and local dictation setup |
 | `models.png` | Settings → Models | Transcribe/Think/Autocomplete readiness, presets, storage |
 | `settings.png` | Settings | searchable settings and current information architecture |
 

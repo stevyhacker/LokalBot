@@ -422,7 +422,12 @@ fn asks_dictates_and_drafts_with_the_real_model() {
         .find(|p| !p.meetings.is_empty())
     {
         let started = Instant::now();
-        match lokalbot_ai::project_status::generate(&think, &library, &project) {
+        match lokalbot_ai::project_status::generate(
+            &think,
+            &library,
+            &project,
+            &lokalbot_ai::language::DailySummaryLanguage::default(),
+        ) {
             Ok(summary) => eprintln!(
                 "project {:?} in {:.1}s: {}\n{:#?}",
                 project.name,

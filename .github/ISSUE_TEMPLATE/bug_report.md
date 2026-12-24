@@ -55,4 +55,4 @@ Describe what happened instead.
 Add screenshots or relevant lines from LokalBot's log here if useful, without
 meeting content, API keys, or other private material. On a Mac the log is
 `~/Library/Application Support/me.dotenv.LokalBot/debug.log`; on Windows and
-Linux it's in the library's `logs` folder (Settings → Advanced → Logs).
+Linux it's in the library's `logs` folder (Settings → Diagnostics → Logs).

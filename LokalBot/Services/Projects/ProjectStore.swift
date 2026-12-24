@@ -167,12 +167,15 @@ final class ProjectStore: ObservableObject {
     }
 
     func writeSummary(for project: ProjectProfile, automatic: Bool, location: String,
+                      language: DailySummaryLanguage = .english,
                       makeEngine: @escaping @MainActor () async throws -> TextEngine) async {
-        await startWritingSummary(for: project, automatic: automatic, location: location, makeEngine: makeEngine)?.value
+        await startWritingSummary(for: project, automatic: automatic, location: location, language: language,
+                                  makeEngine: makeEngine)?.value
     }
 
     @discardableResult
     func startWritingSummary(for project: ProjectProfile, automatic: Bool, location: String,
+                             language: DailySummaryLanguage = .english,
                              makeEngine: @escaping @MainActor () async throws -> TextEngine) -> Task<Void, Never>? {
         guard let id = project.trackedID, !writing.contains(id) else { return nil }
         let evidence = ProjectStatusGenerator.evidence(for: project)
@@ -192,18 +195,20 @@ final class ProjectStore: ObservableObject {
                 attemptKey: attemptKey,
                 startedEpoch: startedEpoch,
                 location: location,
+                language: language,
                 makeEngine: makeEngine)
         }
     }
 
     private func finishWritingSummary(id: UUID, evidence: ProjectStatusGenerator.Evidence,
                                       attemptKey: String, startedEpoch: UInt64, location: String,
+                                      language: DailySummaryLanguage,
                                       makeEngine: @MainActor () async throws -> TextEngine) async {
         defer { writing.remove(id) }
         do {
             let engine = try await makeEngine()
             let summary = try await ProjectStatusGenerator.generate(
-                evidence: evidence, projectID: id, engine: engine, location: location)
+                evidence: evidence, projectID: id, engine: engine, location: location, language: language)
             let citedMeetings = Set(evidence.meetingIDs).union(summary.meetingIDs)
             let citedDays = Set(evidence.sourceDayKeys).union(summary.sourceDayKeys)
             guard curation.tracked(id) != nil,

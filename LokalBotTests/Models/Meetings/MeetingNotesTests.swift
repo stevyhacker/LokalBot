@@ -42,5 +42,7 @@ final class MeetingNotesTests: XCTestCase {
         XCTAssertEqual(context.count, 1)
         XCTAssertTrue(context[0].contains("decision: go with plan B"))
         XCTAssertTrue(context[0].contains("Notes the user typed"))
+        XCTAssertTrue(context[0].contains("never report something that only appears here."))
+        XCTAssertFalse(context[0].contains("incorporate"))
     }
 }

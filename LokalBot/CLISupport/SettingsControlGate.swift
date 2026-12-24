@@ -15,7 +15,7 @@ struct SettingsControlGate {
     static let markerName = "settings-control-enabled"
 
     static let disabledMessage =
-        "External settings access is off. Enable it in LokalBot → Settings → External Agents → " +
+        "External settings access is off. Enable it in LokalBot → Settings → AI agents → " +
         "\"Allow external agents to change LokalBot settings\"."
 
     var root: URL

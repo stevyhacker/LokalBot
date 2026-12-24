@@ -39,6 +39,8 @@ pub mod think;
 pub mod upcoming;
 
 #[cfg(test)]
+mod prompt_parity;
+#[cfg(test)]
 mod test_support;
 
 pub use catalog::{ModelEntry, ModelKind, Preset};

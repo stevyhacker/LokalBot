@@ -112,6 +112,25 @@ final class ProjectStatusGeneratorTests: XCTestCase {
         } catch ProjectStatusGenerator.GenerationError.emptyEvidence {}
     }
 
+    func testTheNoteIsAskedForInTheNotesLanguage() async throws {
+        final class Recording: TextEngine, @unchecked Sendable {
+            var system = ""
+            var displayName: String { "Stub" }
+            func generate(system: String, prompt: String, context: [String]) async throws -> String {
+                self.system = system
+                return #"{"overview": "Pilot je prošao.", "points": [], "open_questions": []}"#
+            }
+        }
+        let engine = Recording()
+        _ = try await ProjectStatusGenerator.generate(
+            evidence: ProjectStatusGenerator.evidence(for: project(meetings: [
+                meetingRef("Standup", daysAgo: 1, lines: ["Larkspur pilot passed."])])),
+            projectID: UUID(), engine: engine, location: "this Mac",
+            language: DailySummaryLanguage(notes: .sr, interface: .english, preferredLanguages: ["en"]))
+        XCTAssertTrue(engine.system.hasPrefix(ProjectStatusGenerator.system))
+        XCTAssertTrue(engine.system.contains("memory text in Serbian"), engine.system)
+    }
+
     func testSchemaListsSourcesOnlyWithinTheEnumLimit() throws {
         func sourceEnum(_ schema: [String: Any]) -> [String]? {
             let properties = schema["properties"] as? [String: Any]

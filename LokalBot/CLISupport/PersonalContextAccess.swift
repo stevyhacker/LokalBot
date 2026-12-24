@@ -165,7 +165,7 @@ enum PersonalContextTool {
     static let disabledMessage =
         "Personal context access is off. The user can turn it on in "
         + AgentReadAccessCopy.path(ticking: "What I shared about myself")
-        + ", then choose items to share in Settings → Personal Context."
+        + ", then choose items to share in Settings → About you."
     static let unavailableMessage =
         "Personal context access is on, but LokalBot hasn't written the shared items yet. " +
         "Open LokalBot once so it can prepare them."

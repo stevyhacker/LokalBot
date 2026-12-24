@@ -60,8 +60,8 @@ If you also ran `lokalbot-cli install-skill`, Claude Code sees the skill twice, 
 
 Reading needs an explicit opt-in in the LokalBot app, and each kind of data needs its own:
 
-- **Mac**: Settings → External Agents → **Allow external agents to read your LokalBot data**, then tick Meetings, Screen memory, What I shared about myself, Files, or Agent notes. Screen memory is further limited to today, the last seven days, or all retained history.
-- **Windows and Linux**: Settings → Privacy & Data, where each has its own switch under External agents: meeting library, screen memory, files, agent notes, and What I shared about myself.
+- **Mac**: Settings → AI agents → **Allow external agents to read your LokalBot data**, then tick Meetings, Screen memory, What I shared about myself, Files, or Agent notes. Screen memory is further limited to today, the last seven days, or all retained history.
+- **Windows and Linux**: each has its own switch: meeting library, screen memory, files, and agent notes in Settings → AI agents, and What I shared about myself in Settings → About you.
 
 When something is off, a tool returns `[access_disabled]` (meetings), `[screen_access_disabled]`, `[files_access_disabled]`, `[agent_notes_access_disabled]`, or `[personal_context_disabled]`, and the plugin tells you where to turn it on rather than working around it.
 
@@ -73,7 +73,7 @@ LokalBot does not upload your library. The plugin's commands run `lokalbot-cli` 
 
 ## CLI availability
 
-The commands run `lokalbot-cli` from your PATH, and so does the MCP server if you connect it. **Settings → External Agents → Agent CLI** in LokalBot (Settings → Advanced on Windows and Linux) installs it: at `~/.local/bin/lokalbot-cli` on macOS and Linux, and at `%LOCALAPPDATA%\Programs\LokalBot\bin\lokalbot-cli.exe` on Windows, whose folder you add to PATH yourself ([how](https://github.com/stevyhacker/LokalBot/blob/master/LinuxWindows/README.md#coding-agents)). On a Mac, the embedded copy also works: `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli`.
+The commands run `lokalbot-cli` from your PATH, and so does the MCP server if you connect it. **Settings → AI agents → Agent CLI** in LokalBot installs it: at `~/.local/bin/lokalbot-cli` on macOS and Linux, and at `%LOCALAPPDATA%\Programs\LokalBot\bin\lokalbot-cli.exe` on Windows, whose folder you add to PATH yourself ([how](https://github.com/stevyhacker/LokalBot/blob/master/LinuxWindows/README.md#coding-agents)). On a Mac, the embedded copy also works: `/Applications/LokalBot.app/Contents/Helpers/lokalbot-cli`.
 
 ## Resources
 

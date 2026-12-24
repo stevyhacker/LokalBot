@@ -26,7 +26,7 @@ struct MCPCommand: AsyncParsableCommand {
             running (it answers with the local model on localhost:17872).
 
             Each group needs its box under "Allow external agents to read
-            your LokalBot data" in Settings → External Agents:
+            your LokalBot data" in Settings → AI agents:
             Meetings, Screen memory, What I shared about myself, Files, or
             Agent notes.
             Screen tools expose only local OCR and metadata — never decrypted

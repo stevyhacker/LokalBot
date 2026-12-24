@@ -39,7 +39,7 @@
 "Activity, captured context, daily briefs, routines, and exports." = "활동, 캡처한 맥락, 일일 브리핑, 루틴 및 내보내기.";
 "Adds titles of documents and pages captured during the call, never their captured text. Requires screen context in Screen & Activity." = "통화 중 캡처한 문서와 페이지의 제목을 추가하며, 캡처한 텍스트는 포함하지 않습니다. 화면 및 활동의 화면 맥락이 필요합니다.";
 "Agents can search only the folders you chose under Files." = "에이전트는 파일에서 선택한 폴더만 검색할 수 있습니다.";
-"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → External Agents." = "허용하면 에이전트가 LokalBot 설정을 변경하고, 모델을 다운로드하고, macOS 권한 설정을 안내할 수 있습니다. 캡처, 데이터 소스 또는 공유를 켤 때는 여전히 여기에서 확인을 요청합니다. 설정 → 외부 에이전트에서 언제든지 끌 수 있습니다.";
+"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → AI agents." = "허용하면 에이전트가 LokalBot 설정을 변경하고, 모델을 다운로드하고, macOS 권한 설정을 안내할 수 있습니다. 캡처, 데이터 소스 또는 공유를 켤 때는 여전히 여기에서 확인을 요청합니다. 설정 → AI 에이전트에서 언제든지 끌 수 있습니다.";
 "Also used by Dictation." = "받아쓰기에도 사용됩니다.";
 "Also writes meeting notes and the overnight review." = "회의 노트와 야간 검토도 작성합니다.";
 "Answers" = "답변";

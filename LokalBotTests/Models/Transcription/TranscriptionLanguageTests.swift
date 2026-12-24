@@ -211,6 +211,21 @@ final class SummaryPromptActionabilityTests: XCTestCase {
         }
     }
 
+    func testFreeFormNotesNameTheirOwnTopics() {
+        let freeform = PromptTemplates.meetingNotesSystem(template: .freeform, language: .matchTranscript)
+        XCTAssertTrue(freeform.contains("Sections:\nTL;DR, Decisions, Open questions, and 3-6 topics you name in a few words each"))
+        XCTAssertFalse(freeform.contains("Key points"))
+        let meeting = PromptTemplates.meetingNotesSystem(template: .meeting, language: .matchTranscript)
+        XCTAssertTrue(meeting.contains("Sections:\nTL;DR, Key points, Decisions, Open questions."))
+    }
+
+    func testFlashcardsMayRewordAStatementAsAQuestion() {
+        let guide = PromptTemplates.meetingNotesSystem(template: .studyGuide, language: .matchTranscript)
+        XCTAssertTrue(guide.contains("only flashcards (\"Q: ... A: ...\") and practice questions reword it"))
+        let meeting = PromptTemplates.meetingNotesSystem(template: .meeting, language: .matchTranscript)
+        XCTAssertTrue(meeting.contains("Each note reports the cited speaker's own statement. The app"))
+    }
+
     func testMeetingPromptPreservesTentativeTermsAndOneRolePerOutcome() {
         let prompt = PromptTemplates.meetingNotesSystem(template: .meeting, language: .matchTranscript)
         for rule in ["explicitly settled", "Tentative", "never duplicate", "Open questions",
