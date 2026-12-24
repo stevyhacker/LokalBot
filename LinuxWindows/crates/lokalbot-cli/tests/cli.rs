@@ -582,6 +582,117 @@ fn mcp_get_meeting_refuses_include_values_it_does_not_know() {
     assert!(!known.text.is_empty());
 }
 
+fn crowded_day() -> (tempfile::TempDir, lokalbot_cli::mcp::Provider, f64) {
+    use chrono::TimeZone as _;
+    let (dir, root) = seeded();
+    let paths = LibraryPaths::new(&root);
+    access::set_screen_access(&paths, Some(access::ScreenScope::RetainedHistory)).unwrap();
+    let noon = chrono::Local
+        .with_ymd_and_hms(2026, 5, 27, 12, 0, 0)
+        .unwrap()
+        .timestamp() as f64;
+    let database = root.join("lokalbotv3.sqlite");
+    let _ = std::fs::remove_file(&database);
+    let connection = rusqlite::Connection::open(&database).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TABLE activity_blocks (id INTEGER PRIMARY KEY, app TEXT, title TEXT, start REAL, end REAL);
+             CREATE TABLE screenshots (id INTEGER PRIMARY KEY, ts REAL, path TEXT, app TEXT, window_title TEXT,
+                 capture_trigger TEXT, source_url TEXT, document_name TEXT, meeting_id TEXT, privacy_redactions INTEGER);",
+        )
+        .unwrap();
+    for block in 0..60 {
+        let start = noon + 0.5 + f64::from(block) * 120.0;
+        connection
+            .execute(
+                "INSERT INTO activity_blocks (app, title, start, end) VALUES ('Safari', ?1, ?2, ?3)",
+                rusqlite::params![format!("Izvještaj {block}"), start, start + 120.0],
+            )
+            .unwrap();
+    }
+    let mut shots: Vec<f64> = (0..300)
+        .map(|shot| noon + f64::from(shot) * 24.25)
+        .collect();
+    shots.extend((0..12).map(|shot| noon + 7_300.0 + f64::from(shot) * 0.05));
+    for at in shots {
+        connection
+            .execute(
+                "INSERT INTO screenshots (ts, path, app, window_title, capture_trigger, source_url, document_name, meeting_id, privacy_redactions)
+                 VALUES (?1, 'secret.enc', 'Safari', 'Izvještaj', 'interval', 'https://example.com/a/b', '', '', 0)",
+                [at],
+            )
+            .unwrap();
+    }
+    let tools = lokalbot_cli::mcp::Provider {
+        session: lokalbot_cli::session::Session::open(paths).unwrap(),
+        now: None,
+    };
+    (dir, tools, noon)
+}
+
+#[test]
+fn timeline_pages_return_every_item_once_within_the_budget() {
+    let (_dir, tools, _) = crowded_day();
+    for (limit, max_characters) in [(500, 10_000), (7, 200_000), (5, 5_000)] {
+        let mut after: Option<String> = None;
+        let (mut shots, mut seconds, mut pages) = (Vec::new(), 0.0, 0);
+        loop {
+            let mut arguments = serde_json::json!({
+                "day": "2026-05-27", "limit": limit, "max_characters": max_characters
+            });
+            if let Some(after) = &after {
+                arguments["after"] = after.as_str().into();
+            }
+            let result = tools.call("get_timeline", &arguments);
+            assert!(!result.is_error, "{}", result.text);
+            assert!(result.text.chars().count() <= max_characters);
+            let page: serde_json::Value = serde_json::from_str(&result.text).unwrap();
+            shots.extend(
+                page["screenshots"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|shot| shot["snapshot_id"].as_i64().unwrap()),
+            );
+            seconds += page["activity"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|block| block["duration_seconds"].as_f64().unwrap())
+                .sum::<f64>();
+            pages += 1;
+            let next = page["next_after"].as_str().map(str::to_string);
+            assert!(next.is_none() || next > after, "a page must move forward");
+            assert!(pages < 500);
+            after = next;
+            if after.is_none() {
+                break;
+            }
+        }
+        assert!(pages > 1);
+        assert_eq!(shots, (1..=312).collect::<Vec<i64>>());
+        assert!((seconds - 7_200.0).abs() < 0.01, "{seconds}");
+    }
+}
+
+#[test]
+fn a_timeline_that_fits_comes_whole_and_the_default_page_is_bounded() {
+    let (_dir, tools, noon) = crowded_day();
+    let call = |arguments: serde_json::Value| tools.call("get_timeline", &arguments);
+
+    let bounded = call(serde_json::json!({"day": "2026-05-27"}));
+    assert!(bounded.text.chars().count() <= 40_000);
+    assert!(bounded.text.contains("\"next_after\""));
+
+    let late = lokalbot_cli::session::iso8601(lokalbot_cli::session::epoch(noon + 7_000.0));
+    let whole = call(serde_json::json!({"day": "2026-05-27", "after": late}));
+    assert!(!whole.text.contains("next_after"), "{}", whole.text);
+    assert!(!whole.text.contains("truncated"));
+
+    let refused = call(serde_json::json!({"max_characters": 0}));
+    assert!(refused.text.starts_with("[invalid_arguments]"));
+}
+
 #[test]
 fn mcp_round_trip() {
     let (_dir, root) = seeded();

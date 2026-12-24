@@ -104,11 +104,61 @@ struct ScreenMemoryTimeline: Codable, Equatable {
     var screenshots: [ScreenMemoryScreenshotSummary]
     var activityTruncated: Bool?
     var screenshotsTruncated: Bool?
+    var nextAfter: Date?
 
     enum CodingKeys: String, CodingKey {
         case start, end, activity, screenshots
         case activityTruncated = "activity_truncated"
         case screenshotsTruncated = "screenshots_truncated"
+        case nextAfter = "next_after"
+    }
+
+    func firstPage(limit: Int, fits: (ScreenMemoryTimeline) -> Bool) -> ScreenMemoryTimeline? {
+        let overflow = [
+            activity.dropFirst(limit).first?.startedAt,
+            screenshots.dropFirst(limit).first?.capturedAt,
+        ].compactMap { $0 }.min()
+        if overflow == nil {
+            var whole = self
+            whole.activityTruncated = nil
+            whole.screenshotsTruncated = nil
+            if fits(whole) { return whole }
+        }
+        let cuts = Set((activity.map(\.startedAt) + screenshots.map(\.capturedAt))
+            .filter { $0 <= overflow ?? .distantFuture }
+            .map(Self.wholeSecond))
+            .filter { $0 > start }
+            .sorted()
+        guard !cuts.isEmpty else { return nil }
+        var kept = 0
+        var tooLong = cuts.count
+        while tooLong - kept > 1 {
+            let middle = (kept + tooLong) / 2
+            if fits(cut(at: cuts[middle])) {
+                kept = middle
+            } else {
+                tooLong = middle
+            }
+        }
+        return cut(at: cuts[kept])
+    }
+
+    static func wholeSecond(_ date: Date) -> Date {
+        Date(timeIntervalSince1970: date.timeIntervalSince1970.rounded(.down))
+    }
+
+    private func cut(at time: Date) -> ScreenMemoryTimeline {
+        ScreenMemoryTimeline(
+            start: start, end: end,
+            activity: activity.filter { $0.startedAt < time }.map { block in
+                guard block.endedAt > time else { return block }
+                var split = block
+                split.endedAt = time
+                split.durationSeconds = time.timeIntervalSince(block.startedAt)
+                return split
+            },
+            screenshots: screenshots.filter { $0.capturedAt < time },
+            nextAfter: time)
     }
 }
 
@@ -413,8 +463,8 @@ struct SQLiteScreenMemoryReader: ScreenMemoryReading {
                 : "'', '', '', 0"
             let screenshots = try connection.query("""
                 SELECT s.id, s.ts, s.app, s.window_title, s.capture_trigger,
-                       EXISTS(SELECT 1 FROM ocr_fts o
-                              WHERE CAST(o.snapshot_id AS INTEGER) = s.id),
+                       s.id IN (SELECT CAST(o.snapshot_id AS INTEGER) FROM ocr_fts o
+                                WHERE o.snapshot_id IS NOT NULL),
                        \(savedExpression), s.path != '', \(metadataColumns)
                 FROM screenshots s WHERE s.ts >= ?1 AND s.ts < ?2
                 ORDER BY s.ts LIMIT ?3

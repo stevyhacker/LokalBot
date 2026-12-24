@@ -168,11 +168,12 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "get_timeline",
-            "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. A list cut at the limit sets activity_truncated or screenshots_truncated; call again with after set to its last ended_at or captured_at to continue. Requires the separate screen-memory permission.",
+            "Get activity blocks and screen-context metadata for one local calendar day, oldest first. No pixels or encrypted file paths are returned. A long day comes in pages: next_after means more follows, so call again with the same day and after set to it. A block that spans two pages is split between them, so durations still add up. To find a topic use search_screen, and for time per app use get_app_usage. Requires the separate screen-memory permission.",
             json!({"type": "object", "properties": {
                 "day": {"type": "string", "description": "Local calendar day (YYYY-MM-DD); defaults to today."},
                 "after": {"type": "string", "description": "Optional ISO 8601 time; return only what follows it within the day."},
-                "limit": {"type": "integer", "description": "Maximum activity blocks and screenshots (default 200, maximum 500)."},
+                "limit": {"type": "integer", "description": "Maximum activity blocks, and maximum screenshots, per page (default 200, maximum 500)."},
+                "max_characters": {"type": "integer", "description": "Characters per page (default 40,000, maximum 200,000)."},
             }}),
         ),
         tool(
@@ -286,6 +287,12 @@ fn screen_failure(err: anyhow::Error) -> ToolResult {
 fn screen_json<T: serde::Serialize>(value: &T) -> String {
     swift_json::pretty(value, false)
 }
+
+fn compact_screen_json<T: serde::Serialize>(value: &T) -> String {
+    swift_json::compact(&serde_json::to_value(value).unwrap_or(Value::Null))
+}
+
+const MAXIMUM_TIMELINE_ITEMS: i64 = 500;
 
 pub struct Provider {
     pub session: Session,
@@ -738,7 +745,8 @@ impl Provider {
 
     fn timeline(&self, arguments: &Value) -> Result<ToolResult, ToolResult> {
         let (start, end) = self.day_interval(arguments, "day")?;
-        let limit = bounded(arguments, "limit", 200, 500)? as usize;
+        let limit = bounded(arguments, "limit", 200, MAXIMUM_TIMELINE_ITEMS)? as usize;
+        let max_characters = bounded(arguments, "max_characters", 40_000, 200_000)? as usize;
         let mut after: Option<DateTime<Utc>> = None;
         if let Some(raw) = arguments.get("after").filter(|v| !v.is_null()) {
             after = Some(
@@ -756,20 +764,42 @@ impl Provider {
             .scoped(start, end)
             .filter(|(s, e)| *e > after.unwrap_or(*s))
         else {
-            return Ok(ToolResult::text(&screen_json(&screen::Timeline {
+            return Ok(ToolResult::text(&compact_screen_json(&screen::Timeline {
                 start,
                 end,
                 activity: Vec::new(),
                 screenshots: Vec::new(),
                 activity_truncated: None,
                 screenshots_truncated: None,
+                next_after: None,
             })));
         };
         let from = after.map_or(scoped_start, |a| a.max(scoped_start));
-        let timeline = screen::ScreenReader::new(self.session.paths.root())
-            .timeline(from, scoped_end, limit)
+        let reader = screen::ScreenReader::new(self.session.paths.root());
+        let page = reader
+            .timeline(from, scoped_end, limit + 1)
+            .map_err(screen_failure)?
+            .first_page(limit, |page| {
+                compact_screen_json(page).chars().count() <= max_characters
+            });
+        if let Some(page) = page {
+            return Ok(ToolResult::text(&compact_screen_json(&page)));
+        }
+        let next_second = screen::whole_second(from) + chrono::Duration::seconds(1);
+        let crowded = reader
+            .timeline(
+                from,
+                next_second.min(scoped_end),
+                MAXIMUM_TIMELINE_ITEMS as usize,
+            )
             .map_err(screen_failure)?;
-        Ok(ToolResult::text(&screen_json(&timeline)))
+        Ok(ToolResult::text(&compact_screen_json(&screen::Timeline {
+            end: scoped_end,
+            activity_truncated: None,
+            screenshots_truncated: None,
+            next_after: (next_second < scoped_end).then_some(next_second),
+            ..crowded
+        })))
     }
 
     fn recent_activity(&self, arguments: &Value) -> Result<ToolResult, ToolResult> {
