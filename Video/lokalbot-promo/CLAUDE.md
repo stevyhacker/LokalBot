@@ -1,3 +1,5 @@
 # LokalBot promo
 
-Follow [AGENTS.md](AGENTS.md), which links the shared video instructions.
+Follow the instructions below, which link the shared video instructions.
+
+@AGENTS.md
