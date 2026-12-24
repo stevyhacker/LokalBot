@@ -140,7 +140,7 @@ impl ActionsPage {
             entries: Vec::new(),
             entry_of_row: HashMap::new(),
             list_state: ListState::new(0, ListAlignment::Top, px(600.)),
-            list_focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             kept: HashSet::new(),
             kept_revision: 0,
             selection: Selection::default(),

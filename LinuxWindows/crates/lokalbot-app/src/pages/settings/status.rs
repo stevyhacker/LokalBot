@@ -658,30 +658,14 @@ impl SettingsStatus {
 
     pub fn lines(&self, page: SettingsCategory) -> Vec<StatusLine> {
         let settings = self.settings();
-        let off = || {
-            vec![StatusLine::new(
-                "off",
-                Tone::Quiet,
-                lokalbot_i18n::tr("Off"),
-            )]
-        };
         match page {
             SettingsCategory::Privacy => self.privacy_lines(),
             SettingsCategory::Models => self.model_lines(),
             SettingsCategory::Writing => self.autocomplete_lines(),
             SettingsCategory::Dictation => self.dictation_lines(),
             SettingsCategory::Meetings => self.meeting_lines(),
-            SettingsCategory::DayMemory => {
-                if settings.tracking_enabled {
-                    self.permission_lines(page)
-                } else {
-                    off()
-                }
-            }
+            SettingsCategory::DayMemory if settings.tracking_enabled => self.permission_lines(page),
             SettingsCategory::Ask => self.permission_lines(page),
-            SettingsCategory::Files if !settings.file_search_enabled => off(),
-            SettingsCategory::Agents if self.row_state(page) == RowState::Off => off(),
-            SettingsCategory::Devices if !settings.companion_sharing_enabled => off(),
             _ => Vec::new(),
         }
     }
@@ -1470,7 +1454,7 @@ mod tests {
         assert_eq!(off.row_state(Page::Agents), RowState::Off);
         assert_eq!(off.row_state(Page::Devices), RowState::Off);
         assert_eq!(off.row_state(Page::General), RowState::Normal);
-        assert_eq!(off.lines(Page::Agents)[0].text, "Off");
+        assert!(off.lines(Page::Agents).is_empty());
         let on = status(StatusInput {
             settings: Settings {
                 cotyping_enabled: true,

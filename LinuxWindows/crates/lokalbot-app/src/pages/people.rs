@@ -679,6 +679,7 @@ impl Render for PeoplePage {
                 div()
                     .size_full()
                     .relative()
+                    .bg(lb.page)
                     .child(measure_detail)
                     .child(detail),
                 &self.data,

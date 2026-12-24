@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, v_flex};
@@ -386,7 +387,7 @@ impl SettingsPage {
                 key_row = key_row.child(
                     Button::new("settings-autocomplete-forget-key")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Forget"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             forget_data.update(cx, |data, cx| {
@@ -632,7 +633,7 @@ impl SettingsPage {
                     .child(
                         Button::new("settings-autocomplete-cancel-server")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Cancel"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let settings = this.data.read(cx).settings.clone();
@@ -643,7 +644,7 @@ impl SettingsPage {
                     .child(
                         Button::new("settings-autocomplete-use-server")
                             .primary()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Use model"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let settings = this.data.read(cx).settings.clone();

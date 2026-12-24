@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -376,7 +377,7 @@ impl SettingsPage {
         let language_data = self.data.clone();
         let picker = Button::new("settings-transcription-language")
             .outline()
-            .small()
+            .control_height()
             .label(lokalbot_i18n::tr(language::language_name(&code)))
             .dropdown_caret(true)
             .dropdown_menu(move |mut menu, _, _| {
@@ -580,7 +581,7 @@ impl SettingsPage {
                 this.child(
                     Button::new("settings-server-forget-key")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Forget"))
                         .on_click(move |_, _, cx| {
                             forget_page.update(cx, |page, cx| {
@@ -643,8 +644,8 @@ impl SettingsPage {
             .child(
                 Button::new("settings-use-server")
                     .primary()
-                    .small()
-                    .label(lokalbot_i18n::tr("Use This Server"))
+                    .control_height()
+                    .label(lokalbot_i18n::tr("Use this server"))
                     .disabled(self.models.setup.is_switching())
                     .on_click(move |_, _, cx| {
                         use_page.update(cx, |page, cx| page.use_transcription_server(cx))
@@ -872,7 +873,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-speech-sample")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(if playing {
                             lokalbot_i18n::tr("Stop sample")
                         } else {
@@ -893,7 +894,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-speech-remove")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Remove download"))
                         .on_click(move |_, window, cx| {
                             stop_sample(cx);
@@ -916,7 +917,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-speech-cancel")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Cancel"))
                         .on_click(move |_, _, cx| {
                             sample_data.update(cx, |data, cx| {
@@ -928,7 +929,7 @@ impl SettingsPage {
         } else {
             Button::new("settings-speech-download")
                 .primary()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Download voice model"))
                 .on_click(move |_, _, cx| {
                     sample_data.update(cx, |data, cx| {
@@ -1003,7 +1004,7 @@ impl SettingsPage {
         let button = if downloading {
             Button::new("settings-remove-kokoro")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Cancel"))
                 .on_click(move |_, _, cx| {
                     data.update(cx, |data, cx| {
@@ -1013,13 +1014,13 @@ impl SettingsPage {
         } else if installed {
             Button::new("settings-remove-kokoro")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Remove…"))
                 .on_click(move |_, window, cx| confirm_remove_voice(data.clone(), window, cx))
         } else {
             Button::new("settings-remove-kokoro")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Retry"))
                 .on_click(move |_, _, cx| {
                     data.update(cx, |data, cx| {

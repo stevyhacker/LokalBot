@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -396,7 +397,7 @@ impl Hud {
                 this.child(
                     Button::new("hud-retry")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Retry").to_string())
                         .on_click(|_, _, cx| {
                             crate::bridge::send(

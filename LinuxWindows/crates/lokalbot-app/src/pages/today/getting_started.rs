@@ -47,7 +47,7 @@ impl TodayPage {
                         .disabled(recording)
                         .on_click(on(|data, cx| data.start_recording(cx)))
                         .into_any_element(),
-                    button("welcome-import", lokalbot_i18n::tr("Import Recording…"))
+                    button("welcome-import", lokalbot_i18n::tr("Import recording…"))
                         .on_click({
                             let data = self.data.clone();
                             move |_, _, cx| {

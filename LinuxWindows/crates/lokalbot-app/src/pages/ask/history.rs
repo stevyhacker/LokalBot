@@ -2,7 +2,7 @@ use chrono::{DateTime, Days, Local, Utc};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 
 use crate::i18n::h_flex;
-use gpui_kit::component::input::Input;
+use crate::ui::Pressable as _;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -36,12 +36,10 @@ impl AskPage {
             .pt(px(10.))
             .pb(px(8.))
             .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.history_input)
-                        .small()
-                        .cleanable(true)
-                        .prefix(ui::icon(Ico::Search, px(14.), lb.text_secondary)),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ui::search_field(&self.history_input, cx)),
             )
             .child(
                 Button::new("ask-new-conversation")
@@ -52,10 +50,8 @@ impl AskPage {
                     .on_click(cx.listener(|this, _, window, cx| this.new_conversation(window, cx))),
             );
 
-        let draft = (self.selected.is_none() && query.is_empty())
-            .then(|| self.render_draft_row(now, cx).into_any_element());
         let mut rows: Vec<AnyElement> = Vec::new();
-        if sections.is_empty() && draft.is_none() {
+        if sections.is_empty() {
             let message = if query.is_empty() {
                 if self.conversations_loaded {
                     lokalbot_i18n::tr("Questions you ask appear here.").to_string()
@@ -78,23 +74,14 @@ impl AskPage {
                     .into_any_element(),
             );
         }
-        let today = lokalbot_i18n::tr("Today");
-        let mut draft = draft;
-        if draft.is_some() && sections.first().is_none_or(|(title, _)| *title != today) {
-            rows.push(section_title(today, &lb).into_any_element());
-            rows.extend(draft.take());
-        }
         for (title, conversations) in sections {
             rows.push(section_title(title, &lb).into_any_element());
-            if title == today {
-                rows.extend(draft.take());
-            }
             for conversation in conversations {
                 rows.push(self.render_history_row(conversation, cx).into_any_element());
             }
         }
 
-        v_flex().size_full().child(header).child(
+        v_flex().size_full().bg(lb.window).child(header).child(
             div()
                 .id("ask-history")
                 .flex_1()
@@ -106,40 +93,6 @@ impl AskPage {
         )
     }
 
-    fn render_draft_row(
-        &self,
-        now: chrono::DateTime<Local>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let lb = cx.lb().clone();
-        div()
-            .id("ask-conversation-draft")
-            .mx(px(8.))
-            .px(px(10.))
-            .py(px(6.))
-            .rounded(metric::ROW_RADIUS)
-            .bg(lb.sidebar_selection)
-            .child(
-                v_flex()
-                    .gap(px(2.))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(ty::BODY)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(lb.text)
-                            .child(lokalbot_i18n::tr("New question")),
-                    )
-                    .child(
-                        div()
-                            .text_size(ty::SECONDARY)
-                            .text_color(lb.text_secondary)
-                            .child(row_timestamp(self.draft_started, now)),
-                    ),
-            )
-    }
-
     fn render_history_row(
         &self,
         conversation: &Conversation,
@@ -149,7 +102,7 @@ impl AskPage {
         let id = conversation.id;
         let selected = self.selected == Some(id);
         let title = display_title(conversation);
-        let stamp = row_timestamp(conversation.updated_at, Local::now());
+        let stamp = listed_timestamp(conversation.updated_at, Local::now());
         let page = cx.entity();
         let menu_title = title.clone();
         div()
@@ -158,8 +111,8 @@ impl AskPage {
             .px(px(10.))
             .py(px(6.))
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .pressable()
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|style| style.bg(lb.hover)))
             .child(
                 v_flex()
@@ -218,7 +171,7 @@ fn confirm_delete(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let page = page.clone();
         alert
-            .title(lokalbot_i18n::tr("Delete Question?"))
+            .title(lokalbot_i18n::tr("Delete question?"))
             .description(lokalbot_i18n::format(
                 "This removes “{title}” from Ask history.",
                 &[("title", title.to_string())],
@@ -309,16 +262,28 @@ pub fn compact_title(text: &str) -> String {
     }
 }
 
+fn clock(at: DateTime<Local>) -> String {
+    at.format_localized(
+        lokalbot_i18n::date_pattern("%-I:%M %p"),
+        lokalbot_i18n::date_locale(),
+    )
+    .to_string()
+}
+
+fn listed_timestamp(at: DateTime<Utc>, now: DateTime<Local>) -> String {
+    let local = at.with_timezone(&Local);
+    if Some(local.date_naive()) == now.date_naive().pred_opt() {
+        clock(local)
+    } else {
+        row_timestamp(at, now)
+    }
+}
+
 pub fn row_timestamp(at: DateTime<Utc>, now: DateTime<Local>) -> String {
     let local = at.with_timezone(&Local);
     let today = now.date_naive();
     if local.date_naive() == today {
-        local
-            .format_localized(
-                lokalbot_i18n::date_pattern("%-I:%M %p"),
-                lokalbot_i18n::date_locale(),
-            )
-            .to_string()
+        clock(local)
     } else if Some(local.date_naive()) == today.pred_opt() {
         lokalbot_i18n::tr("Yesterday").into()
     } else {
@@ -350,7 +315,7 @@ pub fn sections<'a>(
     let mut groups: [(&'static str, Vec<&Conversation>); 4] = [
         (lokalbot_i18n::tr("Today"), Vec::new()),
         (lokalbot_i18n::tr("Yesterday"), Vec::new()),
-        (lokalbot_i18n::tr("Previous 7 Days"), Vec::new()),
+        (lokalbot_i18n::tr("Previous 7 days"), Vec::new()),
         (lokalbot_i18n::tr("Earlier"), Vec::new()),
     ];
     for conversation in matching {
@@ -414,8 +379,11 @@ mod tests {
         ];
         let groups = sections(&list, "", now);
         let titles: Vec<&str> = groups.iter().map(|(t, _)| *t).collect();
-        assert_eq!(titles, ["Today", "Yesterday", "Previous 7 Days", "Earlier"]);
+        assert_eq!(titles, ["Today", "Yesterday", "Previous 7 days", "Earlier"]);
         assert_eq!(sections(&list, "c", now).len(), 1);
         assert_eq!(row_timestamp(utc(1), now), "Yesterday");
+        assert_eq!(listed_timestamp(utc(1), now), "12:00 PM");
+        assert_eq!(listed_timestamp(utc(0), now), "12:00 PM");
+        assert_eq!(listed_timestamp(utc(3), now), row_timestamp(utc(3), now));
     }
 }

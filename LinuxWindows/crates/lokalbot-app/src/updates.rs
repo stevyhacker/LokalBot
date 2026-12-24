@@ -276,7 +276,7 @@ impl Updates {
             self.announced = Some(release.version);
             let body = match self.route(&release) {
                 Route::Install => {
-                    lokalbot_i18n::tr("Choose Install and Relaunch in Settings or the tray menu.")
+                    lokalbot_i18n::tr("Choose Install and relaunch in Settings or the tray menu.")
                         .into()
                 }
                 _ => offer_text(self, &release),

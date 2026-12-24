@@ -9,6 +9,8 @@ use lokalbot_core::{
     OutcomeSourceCitation, Transcript,
 };
 
+use crate::ui::action_row::DueLabel;
+
 pub struct MeetingDoc {
     pub meeting: Meeting,
     pub folder: PathBuf,
@@ -115,11 +117,21 @@ pub struct MeetingAction {
     pub owner: Option<String>,
     pub owner_label: Option<String>,
     pub due: Option<String>,
-    pub due_label: Option<String>,
     pub resolved_due_date: Option<NaiveDate>,
     pub status: ActionStatus,
     pub citation: Option<OutcomeSourceCitation>,
     pub is_for_user: bool,
+}
+
+impl MeetingAction {
+    pub fn due_label(&self, today: NaiveDate) -> Option<DueLabel> {
+        DueLabel::new(
+            self.due.as_deref(),
+            self.resolved_due_date,
+            self.status,
+            today,
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -303,10 +315,6 @@ pub fn meeting_action(reference: ActionReference, speakers: &Speakers) -> Meetin
         .as_deref()
         .filter(|o| !o.trim().is_empty())
         .map(|o| speakers.owner(o, reference.is_for_user));
-    let due_label = reference
-        .due
-        .as_deref()
-        .map(|due| lokalbot_core::due::label(due, reference.due_reference_date()));
     MeetingAction {
         citation: reference.citations.first().cloned(),
         id: reference.action_id,
@@ -315,7 +323,6 @@ pub fn meeting_action(reference: ActionReference, speakers: &Speakers) -> Meetin
         owner: reference.owner,
         owner_label,
         due: reference.due,
-        due_label,
         resolved_due_date: reference.resolved_due_date,
         status: reference.status,
         is_for_user: reference.is_for_user,

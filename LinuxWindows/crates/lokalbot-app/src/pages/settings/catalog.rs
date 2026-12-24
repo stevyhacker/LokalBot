@@ -41,7 +41,7 @@ fn details(_: &Settings) -> String {
 
 pub fn theme_label(theme: AppTheme) -> &'static str {
     match theme {
-        AppTheme::System => lokalbot_i18n::tr("Match System"),
+        AppTheme::System => lokalbot_i18n::tr("Match system"),
         AppTheme::Light => lokalbot_i18n::tr("Light"),
         AppTheme::Dark => lokalbot_i18n::tr("Dark"),
     }
@@ -527,7 +527,7 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "settings.exportDiagnostics",
-        title: "Export Diagnostics…",
+        title: "Export diagnostics…",
         category: Advanced,
         aliases: "support health check logs report zip",
         value: details,
@@ -1238,7 +1238,7 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "settings.modelStorage",
-        title: "Model Storage",
+        title: "Model storage",
         category: Models,
         aliases: "disk space remove delete unused downloaded models folder",
         value: details,
@@ -1346,7 +1346,7 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "settings.setupAgain",
-        title: "Set Up LokalBot Again",
+        title: "Set up LokalBot again",
         category: Advanced,
         aliases: "setup onboarding welcome assistant wizard first run",
         value: details,
@@ -1360,7 +1360,7 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "settings.resourceMonitor",
-        title: "Resource Monitor",
+        title: "Resource monitor",
         category: Advanced,
         aliases: "cpu memory ram activity performance loaded models usage",
         value: details,

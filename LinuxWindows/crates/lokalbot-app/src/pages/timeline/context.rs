@@ -1,7 +1,9 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Icon, Sizable as _, v_flex};
+use gpui_kit::component::{Icon, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement, ObjectFit,
@@ -142,7 +144,7 @@ impl TimelinePage {
                     .id("context-back")
                     .gap(px(4.))
                     .items_center()
-                    .cursor_pointer()
+                    .pressable()
                     .text_size(ty::BODY)
                     .text_color(lb.accent_text)
                     .hover(|s| s.underline())
@@ -365,7 +367,7 @@ impl TimelinePage {
             .into();
         let menu_button = Button::new("timeline-session-project")
             .outline()
-            .small()
+            .control_height()
             .icon(Icon::new(Ico::Folder))
             .label(button_label)
             .dropdown_caret(true)
@@ -515,7 +517,7 @@ impl TimelinePage {
             .id(ElementId::from(("timeline-session-moment", id as u64)))
             .w(px(170.))
             .gap(px(2.))
-            .cursor_pointer()
+            .pressable()
             .child(
                 div()
                     .w_full()
@@ -588,7 +590,7 @@ impl TimelinePage {
                             .gap(px(12.))
                             .items_center()
                             .py(px(9.))
-                            .cursor_pointer()
+                            .pressable()
                             .child(
                                 div()
                                     .flex_1()
@@ -620,7 +622,7 @@ impl TimelinePage {
                                 v_flex()
                                     .id(ElementId::from(("timeline-title-source", id as u64)))
                                     .gap(px(2.))
-                                    .cursor_pointer()
+                                    .pressable()
                                     .child(
                                         div()
                                             .line_clamp(2)

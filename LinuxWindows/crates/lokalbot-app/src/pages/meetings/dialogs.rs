@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState, Date};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -467,7 +468,7 @@ impl Render for CorrectionSheet {
                     .child(
                         Button::new("correction-owner-menu")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(owner_label)
                             .dropdown_caret(true)
                             .dropdown_menu(move |mut menu, _, _| {
@@ -521,7 +522,7 @@ impl Render for CorrectionSheet {
                                 .trigger(
                                     Button::new("correction-resolve-button")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .icon(Icon::new(Ico::Calendar))
                                         .label(picked),
                                 )
@@ -534,7 +535,7 @@ impl Render for CorrectionSheet {
                         .child(
                             Button::new("correction-use-date")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(lokalbot_i18n::tr("Use date"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.use_resolved_date(window, cx)
@@ -861,7 +862,7 @@ impl Render for NameSpeakerSheet {
         let lb = cx.lb().clone();
         v_flex()
             .gap(px(14.))
-            .child(div().text_size(ty::QUESTION).font_weight(FontWeight::BOLD).text_color(lb.text).child(crate::ui::text::paragraph(lokalbot_i18n::tr("Name Speaker"))))
+            .child(div().text_size(ty::QUESTION).font_weight(FontWeight::BOLD).text_color(lb.text).child(crate::ui::text::paragraph(lokalbot_i18n::tr("Name speaker"))))
             .child(match &self.speaker.sample {
                 Some(sample) => v_flex()
                     .gap(px(4.))
@@ -920,7 +921,7 @@ impl Render for NameSpeakerSheet {
                     .child(
                         Button::new("speaker-unidentified")
                             .ghost()
-                            .label(lokalbot_i18n::tr("Leave Unidentified"))
+                            .label(lokalbot_i18n::tr("Leave unidentified"))
                             .on_click(cx.listener(|this, _, window, cx| this.save(None, window, cx))),
                     )
                     .child(div().flex_1())

@@ -7,6 +7,7 @@ use gpui_kit::{
     Pixels, Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, white,
 };
 
+use super::Pressable as _;
 use crate::theme::{LbThemeExt as _, ty};
 
 pub const HEIGHT: Pixels = px(32.);
@@ -48,6 +49,7 @@ pub fn segmented_tabs(
                 .items_center()
                 .justify_center()
                 .rounded_full()
+                .pressable()
                 .text_size(if segment_width < px(76.) {
                     ty::CAPTION
                 } else {

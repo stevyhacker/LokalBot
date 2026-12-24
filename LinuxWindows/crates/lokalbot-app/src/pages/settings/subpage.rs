@@ -1,6 +1,7 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::{
     AnyElement, App, FontWeight, IntoElement as _, ParentElement as _, SharedString, Styled as _,
     Window, div, px,
@@ -101,7 +102,7 @@ pub fn bar(
         .child(
             Button::new(id)
                 .outline()
-                .small()
+                .control_height()
                 .icon(Icon::new(chevron))
                 .label(back.into())
                 .on_click(move |_, window, cx| on_back(window, cx)),

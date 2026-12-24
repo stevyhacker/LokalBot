@@ -31,7 +31,7 @@ More screenshots of both apps are in [docs/screenshots](docs/screenshots).
 | Meeting detection | ✓ (PulseAudio source outputs) | ✓ (WASAPI capture sessions and UI Automation) | Asks with a notification by default. Choosing **Record** there, or **Record automatically**, stops that recording when the same call ends. **Wait before stopping** is the delay after the call's own evidence disappears. In Ask and Automatic modes, **Record** (including the shortcut and tray) also follows a call already detected at start. Use **Record independently** from the arrow next to Record in Meetings or the command palette to keep recording after hang-up. Manual mode and starts without a current call stay independent. Any recording still stops after 15 minutes with no one talking. Windows recognizes Yandex Telemost and MTS Link in the browser and in their desktop clients, plus the native eXpress client. Under Settings → Meetings, **Detect other browser calls** enables microphone-based detection for other sites, and **Additional call apps** lets you choose an application file and remove it from detection later. |
 | System tray, launch at login | ✓ (StatusNotifierItem; GNOME needs the AppIndicator extension) | ✓ | |
 | `lokalbot-cli` + MCP for coding agents | ✓ | ✓ | Library access is read-only and off until you allow it in Settings → AI agents. Changing settings needs its own switch there, and anything that widens capture or sharing waits for your approval in the app. |
-| Signed automatic updates | ✓ (installed with `install.sh`, or run from the extracted folder) | ✓ (installed with the installer, or run from the extracted folder) | Checks GitHub daily; installs only when you choose Install and Relaunch. Package installs are told how to update with the package manager; other copies under `/usr`, `/opt` or Program Files are pointed at the download. On Windows, Installed apps (and winget) then shows the new version. |
+| Signed automatic updates | ✓ (installed with `install.sh`, or run from the extracted folder) | ✓ (installed with the installer, or run from the extracted folder) | Checks GitHub daily; installs only when you choose Install and relaunch. Package installs are told how to update with the package manager; other copies under `/usr`, `/opt` or Program Files are pointed at the download. On Windows, Installed apps (and winget) then shows the new version. |
 | Live transcript preview while recording | ✓ | ✓ | Opt-in from the live meeting view. Each track is transcribed in 4–12 s chunks cut at a pause, as Me and Remote speaker; the full transcript replaces it after the meeting. |
 | Autocomplete in other apps | X11 (GTK; Qt, Chromium/Electron and Firefox once system accessibility is on); on Wayland as an input method on Sway, Hyprland, GNOME and KDE Plasma, see [below](#autocomplete-on-wayland); elsewhere the practice editor in Settings only | ✓ (apps whose fields support UI Automation) | Off until you turn it on in Settings → Autocomplete. Gemma 4 E2B on this computer by default, as on macOS; the Lightweight preset uses LFM2.5 1.2B, about 250 ms to a suggestion on CPU. Accept keys are configurable; Esc dismisses. It can also use a server you approve. Password fields, terminals and excluded apps are never read, and text is stored only as encrypted learned examples, with local counts. |
 | Agent Mode | ✓ | ✓ (Git Bash, or PowerShell without it) | Runs the pi coding agent with your Think model. Setup downloads Bun and pi (pinned and checksum-verified, about 75 MB on Linux and 80 MB on Windows). File changes and commands need your approval. |
@@ -101,7 +101,7 @@ Automatic, Vulkan or CPU to recover. **Check again** stays available for CUDA so
 it can retry detection and repair missing system libraries without reinstalling
 the server. Transient GPU failures
 preserve installed files. Device probes are cached for the session, and healthy
-helpers are reused before probing. Model Storage lists runtime folders even
+helpers are reused before probing. Model storage lists runtime folders even
 after switching backends.
 
 An app update can move to a new llama.cpp build. If you had installed the
@@ -303,9 +303,9 @@ Settings says that too.
 ### Updates
 
 With **Check for updates automatically** on (Settings → General → Updates; on for new installs), LokalBot
-reads the latest release's update feed from GitHub when it starts and once a day. **Check for Updates…**
+reads the latest release's update feed from GitHub when it starts and once a day. **Check for updates…**
 checks at any time. Like the macOS app, it never installs on its own: when a newer version is out, Settings
-and the tray menu offer **Install and Relaunch**, and a notification says so once. `lokalbot install-update`
+and the tray menu offer **Install and relaunch**, and a notification says so once. `lokalbot install-update`
 does the same from a terminal.
 
 `lokalbot --version` and `lokalbot-cli --version` print the installed version. On Windows the app has no
@@ -404,7 +404,7 @@ library used for the screenshots.
 Choose **App language** in Settings → General → Appearance, or during setup.
 Windows and Linux offer the same 24 interface languages as macOS, including
 Serbian Latin, both Chinese scripts, Arabic, Egyptian Arabic and Urdu. The default
-is **Follow System**. Linux honors `LC_ALL`, `LC_MESSAGES`, `LANG` and the GNU
+is **Follow system**. Linux honors `LC_ALL`, `LC_MESSAGES`, `LANG` and the GNU
 `LANGUAGE` preference list; Windows uses its OS language preferences. An explicit
 choice is saved as `appLanguage` in the shared settings format. The notes language,
 transcription, user content, shortcuts and agent commands stay independent.

@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState, Date, Matcher};
@@ -182,7 +183,7 @@ impl TimelinePage {
             calendar_open: false,
             bounds: Rc::new(Cell::new(None)),
             strip_width: Rc::new(Cell::new(0.)),
-            rail_focus: cx.focus_handle(),
+            rail_focus: cx.focus_handle().tab_stop(true),
             rail_scroll: ScrollHandle::new(),
             rail_reveal: None,
             moment_image: None,
@@ -727,7 +728,6 @@ impl TimelinePage {
         Button::new("timeline-day-menu")
             .ghost()
             .icon(Icon::new(Ico::Ellipsis))
-            .dropdown_caret(true)
             .tooltip(lokalbot_i18n::tr("Digest and day memory"))
             .dropdown_menu(move |menu, _, _| {
                 let write = data.clone();
@@ -830,7 +830,7 @@ impl TimelinePage {
                     .id("timeline-back-to-digest")
                     .gap(px(4.))
                     .items_center()
-                    .cursor_pointer()
+                    .pressable()
                     .text_size(ty::BODY)
                     .text_color(lb.accent_text)
                     .hover(|s| s.underline())
@@ -1036,7 +1036,7 @@ impl Page for TimelinePage {
                             "timeline-capture",
                             Ico::Camera,
                             lokalbot_i18n::tr(
-                                "Capture Screen Now: captures the next window you switch to",
+                                "Capture screen now: captures the next window you switch to",
                             ),
                         )
                         .on_click(move |_, _, cx| {

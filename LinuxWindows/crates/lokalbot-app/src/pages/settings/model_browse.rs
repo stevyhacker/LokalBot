@@ -1,4 +1,6 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
@@ -202,7 +204,7 @@ impl SettingsPage {
             .child(
                 Button::new("settings-browse-search")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(if browse.searching {
                         lokalbot_i18n::tr("Searching…")
                     } else {
@@ -228,7 +230,7 @@ impl SettingsPage {
             results = results.child(
                 v_flex()
                     .id(("settings-browse-repository", index))
-                    .cursor_pointer()
+                    .pressable()
                     .gap(px(1.))
                     .child(
                         div()
@@ -372,7 +374,7 @@ impl SettingsPage {
                         this.child(
                             Button::new(("settings-browse-delete", index))
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(lokalbot_i18n::tr("Remove download"))
                                 .disabled(switching)
                                 .on_click(move |_, window, cx| {
@@ -388,8 +390,8 @@ impl SettingsPage {
                     .child(
                         Button::new(("settings-browse-remove", index))
                             .outline()
-                            .small()
-                            .label(lokalbot_i18n::tr("Remove from List"))
+                            .control_height()
+                            .label(lokalbot_i18n::tr("Remove from list"))
                             .disabled(blocker.is_some())
                             .on_click(move |_, _, cx| {
                                 page.update(cx, |page, cx| {

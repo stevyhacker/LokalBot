@@ -22,7 +22,9 @@ use crate::i18n::h_flex;
 use crate::pages::people::model::{hidden_count, initials, meeting_link, short_date, show_more};
 use crate::state::AppEvent;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::Pressable as _;
 use crate::ui::action_row::{self, ThreadRowOptions};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::section_panel::SectionPanelLead;
 use crate::ui::side_column::{self, decision_row, label_chip, section_heading, side_block};
 use crate::ui::{self, Ico, profile};
@@ -62,26 +64,9 @@ fn sparkle(id: impl Into<ElementId>, cx: &App) -> AnyElement {
 }
 
 fn bulleted(content: AnyElement, cx: &App) -> AnyElement {
-    let lb = cx.lb();
-    h_flex()
-        .w_full()
-        .gap(px(8.))
-        .items_start()
-        .child(
-            div()
-                .flex_none()
-                .text_size(ty::BODY)
-                .text_color(lb.text_tertiary)
-                .child("•"),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(ty::BODY)
-                .text_color(lb.text)
-                .child(content),
-        )
+    ui::bulleted(content, px(20.), cx)
+        .text_size(ty::BODY)
+        .text_color(cx.lb().text)
         .into_any_element()
 }
 
@@ -278,7 +263,7 @@ impl ProjectsPage {
             Some(
                 Button::new("project-write-note")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(control_label.to_string())
                     .on_click(move |_, _, cx| {
                         data.update(cx, |data, cx| {
@@ -693,7 +678,7 @@ impl ProjectsPage {
                     .gap(px(10.))
                     .items_start()
                     .py(px(7.))
-                    .cursor_pointer()
+                    .pressable()
                     .on_click(move |_, _, cx| {
                         if let Some(day) = day {
                             page.update(cx, |page, cx| page.open_timeline_day(day, cx));
@@ -820,7 +805,7 @@ impl ProjectsPage {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .cursor_pointer()
+                            .pressable()
                             .child(
                                 div()
                                     .truncate()
@@ -856,10 +841,11 @@ impl ProjectsPage {
                                     .child(short_date(meeting.started_at, now)),
                             )
                             .when_some(mention.zip(seek), |this, (mention, seek)| {
-                                this.child(action_row::play_time(
+                                this.child(action_row::evidence_time(
                                     ("project-meeting-play", index),
                                     seek,
                                     Some(mention.text.into()),
+                                    action_row::Evidence::Opens,
                                     move |_, cx| {
                                         play_page.update(cx, |page, cx| {
                                             page.open_meeting(id, Some(seek), cx)
@@ -1108,7 +1094,7 @@ impl ProjectsPage {
                             .gap(px(8.))
                             .items_center()
                             .py(px(3.))
-                            .cursor_pointer()
+                            .pressable()
                             .child(ui::avatar(
                                 initials(name),
                                 profile::name_tint(name, cx),
@@ -1190,7 +1176,7 @@ impl ProjectsPage {
                         div()
                             .id(("project-remove-rule", index))
                             .flex_none()
-                            .cursor_pointer()
+                            .pressable()
                             .child(ui::icon(Ico::Close, px(11.), lb.text_tertiary))
                             .on_click(move |_, _, cx| {
                                 page.update(cx, |page, cx| page.remove_rule(rule_id, cx))

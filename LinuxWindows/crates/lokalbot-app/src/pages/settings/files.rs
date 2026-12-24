@@ -21,6 +21,7 @@ use super::{Section, SettingsPage};
 use crate::i18n::h_flex;
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 
 const PRIVACY_POLICY: &str = "https://www.lokalbot.com/privacy#files";
@@ -82,7 +83,7 @@ fn confirm_on(data: Entity<AppData>, window: &mut Window, cx: &mut App) {
                                 Button::new("files-privacy-policy")
                                     .ghost()
                                     .small()
-                                    .label(lokalbot_i18n::tr("Privacy Policy"))
+                                    .label(lokalbot_i18n::tr("Privacy policy"))
                                     .on_click(|_, _, _| {
                                         if let Err(err) =
                                             lokalbot_platform::opener::open_url(PRIVACY_POLICY)
@@ -95,15 +96,15 @@ fn confirm_on(data: Entity<AppData>, window: &mut Window, cx: &mut App) {
                             .child(
                                 Button::new("files-notice-cancel")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Cancel"))
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
                             .child(
                                 Button::new("files-notice-on")
                                     .primary()
-                                    .small()
-                                    .label(lokalbot_i18n::tr("Turn On"))
+                                    .control_height()
+                                    .label(lokalbot_i18n::tr("Turn on"))
                                     .on_click(move |_, window, cx| {
                                         turn_on.update(cx, |data, cx| {
                                             data.update_settings(
@@ -128,7 +129,7 @@ fn confirm_off(data: Entity<AppData>, window: &mut Window, cx: &mut App) {
                 "LokalBot stops reading the chosen folders and deletes the file index. Your files are not touched.",
             ))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Turn Off and Delete the Index"))
+            .ok_text(lokalbot_i18n::tr("Turn off and delete the index"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
@@ -365,9 +366,9 @@ impl Render for AddFolderSheet {
             ],
         };
         let add_label = if self.folders.len() == 1 {
-            "Add Folder"
+            "Add folder"
         } else {
-            "Add Folders"
+            "Add folders"
         };
         v_flex()
             .gap(px(14.))
@@ -386,14 +387,14 @@ impl Render for AddFolderSheet {
                     .child(
                         Button::new("files-add-cancel")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("files-add-confirm")
                             .primary()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr(add_label))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let folders = this.folders.clone();
@@ -532,7 +533,7 @@ impl SettingsPage {
                     .child(
                         Button::new(("files-remove-folder", index))
                             .outline()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Remove"))
                             .on_click(move |_, _, cx| {
                                 let removed = removed.clone();
@@ -553,8 +554,8 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-files-add-folder")
                         .outline()
-                        .small()
-                        .label(lokalbot_i18n::tr("Add Folder…"))
+                        .control_height()
+                        .label(lokalbot_i18n::tr("Add folder…"))
                         .on_click(move |_, window, cx| {
                             choose_folders(add_data.clone(), window, cx)
                         }),
@@ -584,7 +585,7 @@ impl SettingsPage {
                     buttons = buttons.child(
                         Button::new(("files-suggested", index))
                             .outline()
-                            .small()
+                            .control_height()
                             .label(label)
                             .tooltip(abbreviate_home(&path))
                             .on_click(move |_, window, cx| {

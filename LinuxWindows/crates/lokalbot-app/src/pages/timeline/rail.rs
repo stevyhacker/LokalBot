@@ -77,6 +77,7 @@ impl TimelinePage {
             .size_full()
             .bg(lb.window)
             .track_focus(&self.rail_focus)
+            .focus_visible(|style| style.shadow(ui::focus_shadow()))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
                     "up" => this.step(-1, cx),
@@ -497,11 +498,7 @@ impl TimelinePage {
     ) -> AnyElement {
         let lb = cx.lb().clone();
         let rtl = lokalbot_i18n::current().rtl;
-        let ground = if selected {
-            lb.sidebar_selection
-        } else {
-            lb.window
-        };
+        let ground = if selected { lb.selection } else { lb.window };
         let time_width = 42.;
         let marker: AnyElement = if row.is_meeting() {
             div()
@@ -599,7 +596,7 @@ impl TimelinePage {
                     .cursor_pointer()
                     .map(|this| {
                         if selected {
-                            this.bg(lb.sidebar_selection)
+                            this.bg(lb.selection)
                         } else {
                             this.hover(|s| s.bg(lb.text.opacity(0.04)))
                         }
@@ -704,7 +701,7 @@ impl TimelinePage {
                     .cursor_pointer()
                     .map(|this| {
                         if selected {
-                            this.bg(lb.sidebar_selection)
+                            this.bg(lb.selection)
                         } else {
                             this.hover(|s| s.bg(lb.text.opacity(0.04)))
                         }

@@ -1,6 +1,7 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariant};
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, FontWeight, IntoElement, ParentElement as _,
     SharedString, Styled as _, Window, div, px,
@@ -454,7 +455,7 @@ impl SettingsPage {
                 h_flex().child(
                     Button::new("settings-clear-autocomplete-statistics")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Clear statistics…"))
                         .disabled(!has_usage)
                         .on_click(move |_, window, cx| confirm_clear(window, cx)),
@@ -542,7 +543,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-autocomplete-copy-measurements")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Copy measurements"))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(report.clone()));
@@ -551,7 +552,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-autocomplete-reset-measurements")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Reset"))
                         .disabled(empty)
                         .on_click(move |_, _, cx| {
@@ -580,7 +581,7 @@ fn confirm_clear(window: &mut Window, cx: &mut App) {
                 "Deletes the daily and monthly counts. Usage and timing measurements are kept.",
             )))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Clear Statistics"))
+            .ok_text(lokalbot_i18n::tr("Clear statistics"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {

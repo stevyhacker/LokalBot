@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use chrono::Local;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
@@ -125,7 +126,7 @@ pub(crate) fn still_open_line(
             Button::new(SharedString::from(format!("{id}-done")))
                 .ghost()
                 .small()
-                .label(lokalbot_i18n::tr("Mark Done"))
+                .label(lokalbot_i18n::tr("Mark done"))
                 .on_click(move |_, window, cx| {
                     set_thread_status(
                         done_data.clone(),
@@ -212,7 +213,7 @@ pub(crate) fn completion_hint_line(
         ],
     );
     let help = lokalbot_i18n::format(
-        "A later screen capture shows “{cue}” with this action's words. Nothing changes until you choose Mark Done.",
+        "A later screen capture shows “{cue}” with this action's words. Nothing changes until you choose Mark done.",
         &[("cue", hint.cue.clone())],
     );
     let done_data = data.clone();
@@ -250,7 +251,7 @@ pub(crate) fn completion_hint_line(
             Button::new(SharedString::from(format!("{id}-done")))
                 .ghost()
                 .small()
-                .label(lokalbot_i18n::tr("Mark Done"))
+                .label(lokalbot_i18n::tr("Mark done"))
                 .on_click(move |_, window, cx| {
                     set_thread_status(
                         done_data.clone(),
@@ -274,7 +275,7 @@ pub(crate) fn completion_hint_line(
             Button::new(SharedString::from(format!("{id}-not-yet")))
                 .ghost()
                 .small()
-                .label(lokalbot_i18n::tr("Not Yet"))
+                .label(lokalbot_i18n::tr("Not yet"))
                 .on_click(move |_, _, cx| on_dismiss(cx)),
         )
         .into_any_element()
@@ -421,7 +422,6 @@ pub(crate) struct ThreadRowOptions<'a> {
     pub show_owner: bool,
     pub show_staleness: bool,
     pub hide_single_meeting_link: bool,
-    pub plays_evidence: bool,
     pub hint: Option<&'a CompletionHint>,
 }
 
@@ -501,16 +501,10 @@ pub(crate) fn thread_row(
             .into_any_element(),
         );
     }
-    if let (Some(due), Some(spoken)) = (thread.due.as_deref(), thread.due_reference_date) {
-        let tone = action_row::DueTone::of_thread(thread, today);
+    if let Some(due) = action_row::DueLabel::of_thread(thread, today) {
         meta.push(
-            action_row::due_text(
-                SharedString::from(format!("{id}-due")),
-                lokalbot_core::due::label(due, spoken),
-                tone,
-                cx,
-            )
-            .into_any_element(),
+            action_row::due_text(SharedString::from(format!("{id}-due")), due, cx)
+                .into_any_element(),
         );
     }
     if thread.due_history().len() > 1 {
@@ -519,32 +513,24 @@ pub(crate) fn thread_row(
                 .into_any_element(),
         );
     }
-    if !multiple && let Some(citation) = latest.first_citation().cloned() {
-        let data = data.clone();
-        let meeting_id = latest.meeting_id;
-        let start = citation.start;
-        let open =
-            move |_: &mut Window, cx: &mut App| open_meeting(&data, meeting_id, Some(start), cx);
-        meta.push(if options.plays_evidence {
-            action_row::play_time(
-                SharedString::from(format!("{id}-play")),
-                start,
-                Some(citation.excerpt.into()),
-                open,
-                cx,
-            )
-            .into_any_element()
-        } else {
-            action_row::evidence_pill(
+    let evidence = latest
+        .first_citation()
+        .filter(|_| !multiple)
+        .cloned()
+        .map(|citation| {
+            let data = data.clone();
+            let meeting_id = latest.meeting_id;
+            let start = citation.start;
+            action_row::evidence_time(
                 SharedString::from(format!("{id}-evidence")),
                 start,
                 Some(citation.excerpt.into()),
-                open,
+                action_row::Evidence::Opens,
+                move |_, cx| open_meeting(&data, meeting_id, Some(start), cx),
                 cx,
             )
             .into_any_element()
         });
-    }
 
     let menu = {
         let data = data.clone();
@@ -633,7 +619,7 @@ pub(crate) fn thread_row(
             thread.text.clone(),
             done,
             meta,
-            None,
+            evidence,
             menu,
             cx,
         ))
@@ -745,7 +731,7 @@ fn source_row(
             h_flex()
                 .id(("thread-source", ix))
                 .gap(px(8.))
-                .cursor_pointer()
+                .pressable()
                 .child(
                     div()
                         .flex_1()
@@ -815,7 +801,7 @@ fn source_row(
                         .id(SharedString::from(format!("thread-source-{ix}-{cite}")))
                         .gap(px(6.))
                         .items_start()
-                        .cursor_pointer()
+                        .pressable()
                         .text_size(ty::SECONDARY)
                         .text_color(lb.accent_text)
                         .child(crate::ui::icon(

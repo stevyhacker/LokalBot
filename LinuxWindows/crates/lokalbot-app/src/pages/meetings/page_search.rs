@@ -172,6 +172,7 @@ pub(crate) fn sources(
 ) -> Vec<Source> {
     use lokalbot_i18n::tr;
     let short = crate::ui::action_row::short_stamp;
+    let today = chrono::Local::now().date_naive();
     let mut out = Vec::new();
     let mut push = |text: String, location: Location| {
         if !text.is_empty() {
@@ -183,10 +184,7 @@ pub(crate) fn sources(
         push(meeting.display_title(), Location::Title);
         let shown = |text: String| lokalbot_i18n::directional(text);
         push(
-            shown(super::presentation::date_text(
-                meeting.started_at,
-                chrono::Local::now().date_naive(),
-            )),
+            shown(super::presentation::date_text(meeting.started_at, today)),
             Location::Metadata(MetadataField::Date),
         );
         push(
@@ -238,11 +236,8 @@ pub(crate) fn sources(
                         Location::Action(index, ActionField::Owner),
                     );
                 }
-                if let Some(due) = &action.due {
-                    push(
-                        action.due_label.clone().unwrap_or_else(|| due.clone()),
-                        Location::Action(index, ActionField::Due),
-                    );
+                if let Some(due) = action.due_label(today) {
+                    push(due.text, Location::Action(index, ActionField::Due));
                 }
                 if let Some(citation) = &action.citation {
                     push(

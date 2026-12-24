@@ -69,7 +69,7 @@ fn list_menu(
     let (done_label, done_next) = if status == ActionStatus::Done {
         (lokalbot_i18n::tr("Mark open"), ActionStatus::Open)
     } else {
-        (lokalbot_i18n::tr("Mark Done"), ActionStatus::Done)
+        (lokalbot_i18n::tr("Mark done"), ActionStatus::Done)
     };
     let (defer_label, defer_next) = if status == ActionStatus::Deferred {
         (lokalbot_i18n::tr("Move back to open"), ActionStatus::Open)
@@ -273,7 +273,7 @@ pub(crate) fn list_row(
         .py(px(7.))
         .rounded(metric::ROW_RADIUS)
         .cursor_pointer()
-        .when(style.selected, |this| this.bg(lb.accent_wash))
+        .when(style.selected, |this| this.bg(lb.selection))
         .when(!style.selected, |this| {
             let hover = lb.hover;
             this.hover(move |s| s.bg(hover))

@@ -14,6 +14,7 @@ use lokalbot_core::retention::RetentionReview;
 use crate::control::{self, ControlHost};
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, UiFont as _, metric, ty};
+use crate::ui::home_focus::HomeFocus;
 use crate::ui::{self, Ico};
 
 const WIDTH: f32 = 560.;
@@ -35,7 +36,7 @@ pub fn open(cx: &mut App) {
         ..TitleBar::window_options()
     };
     match gpui_kit::open_window(options, cx, |window, cx| {
-        window.set_window_title(lokalbot_i18n::tr("Approve Settings Change"));
+        window.set_window_title(lokalbot_i18n::tr("Approve settings change"));
         cx.new(|cx| SettingsApproval::new(window, cx))
     }) {
         Ok((handle, _)) => super::secondary(cx).settings_approval = Some(handle),
@@ -46,6 +47,7 @@ pub fn open(cx: &mut App) {
 pub struct SettingsApproval {
     host: Option<Entity<ControlHost>>,
     showed_request: bool,
+    home_focus: HomeFocus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -71,6 +73,7 @@ impl SettingsApproval {
         Self {
             host,
             showed_request,
+            home_focus: HomeFocus::new(window, cx),
             _subscriptions: subscriptions,
         }
     }
@@ -361,13 +364,14 @@ impl Render for SettingsApproval {
             .bg(lb.window)
             .text_color(lb.text)
             .ui_font()
+            .child(self.home_focus.anchor())
             .child(
                 TitleBar::new().h(metric::TOOLBAR_HEIGHT).child(
                     div()
                         .pl(px(16.))
                         .text_size(ty::BODY)
                         .child(ui::text::paragraph(lokalbot_i18n::tr(
-                            "Approve Settings Change",
+                            "Approve settings change",
                         ))),
                 ),
             )

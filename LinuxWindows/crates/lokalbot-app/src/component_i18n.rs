@@ -17,13 +17,13 @@ const TEXT: &[(&str, &str)] = &[
     ("Input.Decrement", "Decrement"),
     ("Input.Increment", "Increment"),
     ("Input.Replace", "Replace"),
-    ("Input.Replace All", "Replace All"),
+    ("Input.Replace All", "Replace all"),
     ("Input.Cut", "Cut"),
     ("Input.Copy", "Copy"),
     ("Input.Paste", "Paste"),
-    ("Input.Select All", "Select All"),
-    ("Input.Go to Definition", "Go to Definition"),
-    ("Input.Show Code Actions", "Show Code Actions"),
+    ("Input.Select All", "Select all"),
+    ("Input.Go to Definition", "Go to definition"),
+    ("Input.Show Code Actions", "Show code actions"),
 ];
 
 struct ComponentTranslations;
@@ -116,7 +116,7 @@ mod tests {
             {
                 assert!(
                     TEXT.iter()
-                        .any(|(known, text)| *known == key && *text == value),
+                        .any(|(known, text)| *known == key && text.eq_ignore_ascii_case(&value)),
                     "New component text: {key} = {value}"
                 );
             }

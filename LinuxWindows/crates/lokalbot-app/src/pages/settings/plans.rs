@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Context, Div, Entity, FontWeight, ParentElement as _, SharedString, Styled as _, Window,
@@ -343,7 +344,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("settings-chatgpt-sign-in")
                                     .primary()
-                                    .small()
+                                    .control_height()
                                     .label(if signing_in {
                                         lokalbot_i18n::tr("Waiting for your browser…")
                                     } else {
@@ -358,7 +359,7 @@ impl SettingsPage {
                                 this.child(
                                     Button::new("settings-chatgpt-cancel")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(lokalbot_i18n::tr("Cancel"))
                                         .on_click(move |_, _, cx| {
                                             cancel.update(cx, |page, cx| page.cancel_sign_in(cx))
@@ -461,7 +462,7 @@ impl SettingsPage {
                                 h_flex().child(
                                     Button::new("settings-chatgpt-allow-usage")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(if signing_in {
                                             lokalbot_i18n::tr("Waiting for your browser…")
                                         } else {
@@ -515,7 +516,7 @@ impl SettingsPage {
                             .child(
                                 Button::new("settings-chatgpt-notice")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Got it"))
                                     .on_click(move |_, _, cx| {
                                         data.update(cx, |data, cx| {
@@ -609,7 +610,7 @@ impl SettingsPage {
         let check_again = |id: &'static str, page: Entity<SettingsPage>| {
             Button::new(id)
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Check again"))
                 .on_click(move |_, _, cx| page.update(cx, |page, cx| page.check_claude(true, cx)))
         };
@@ -785,7 +786,7 @@ impl SettingsPage {
         let check_again = |id: &'static str, page: Entity<SettingsPage>| {
             Button::new(id)
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Check again"))
                 .on_click(move |_, _, cx| {
                     page.update(cx, |page, cx| page.check_antigravity(true, cx))
@@ -949,7 +950,7 @@ impl SettingsPage {
         let check_again = |id: &'static str, page: Entity<SettingsPage>| {
             Button::new(id)
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Check again"))
                 .on_click(move |_, _, cx| page.update(cx, |page, cx| page.check_gemini(true, cx)))
         };

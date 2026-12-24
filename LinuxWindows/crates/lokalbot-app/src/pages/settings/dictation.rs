@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -453,7 +454,7 @@ impl SettingsPage {
         } else {
             Button::new("settings-dictation-writer-change")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Change…"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.reveal("settings.transcriptionModel", window, cx)
@@ -659,7 +660,7 @@ impl SettingsPage {
                     .child(
                         Button::new(SharedString::from(format!("settings-dictation-copy-{id}")))
                             .outline()
-                            .small()
+                            .control_height()
                             .icon(Icon::new(Ico::Copy))
                             .label(lokalbot_i18n::tr("Copy"))
                             .on_click(move |_, _, cx| {
@@ -827,7 +828,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-try-dictation")
                         .primary()
-                        .small()
+                        .control_height()
                         .icon(Icon::new(Ico::Mic))
                         .label(lokalbot_i18n::tr(match phase {
                             DictationPhase::Starting

@@ -303,7 +303,7 @@ impl Render for FollowUpSheet {
                                 .on_click(cx.listener(|this, _, _, cx| this.write(cx))),
                         )
                         .child(
-                            ui::controls::bordered("follow-up-reset", lokalbot_i18n::tr("Reset to Outline"))
+                            ui::controls::bordered("follow-up-reset", lokalbot_i18n::tr("Reset to outline"))
                                 .disabled(writing)
                                 .on_click(cx.listener(|this, _, window, cx| this.reset(window, cx))),
                         )
@@ -315,7 +315,7 @@ impl Render for FollowUpSheet {
                         .child(
                             Button::new("follow-up-save")
                                 .primary()
-                                .label(lokalbot_i18n::tr("Save Draft"))
+                                .label(lokalbot_i18n::tr("Save draft"))
                                 .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                         ),
                 )

@@ -266,7 +266,7 @@ impl MeetingsPage {
             recap::load_include_attribution(data.read(cx).library.paths().root());
         let mut this = Self {
             data,
-            list_focus: cx.focus_handle(),
+            list_focus: cx.focus_handle().tab_stop(true),
             search,
             query: String::new(),
             entries: Vec::new(),
@@ -1075,18 +1075,6 @@ fn doc_has_journal(doc: &Option<Rc<MeetingDoc>>) -> bool {
     doc.as_ref().is_some_and(|doc| doc.identity.is_some())
 }
 
-fn menu_glyph(icon: Ico, chevron: bool, cx: &App) -> impl IntoElement {
-    use crate::theme::LbThemeExt as _;
-    let color = cx.lb().text;
-    h_flex()
-        .gap(px(3.))
-        .items_center()
-        .child(ui::icon(icon, px(16.), color))
-        .when(chevron, |this| {
-            this.child(ui::icon(Ico::ChevronDown, px(11.), color.opacity(0.7)))
-        })
-}
-
 fn directories_home() -> std::path::PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -1101,7 +1089,13 @@ impl Page for MeetingsPage {
         {
             return meeting.display_title().into();
         }
-        SharedString::default()
+        lokalbot_i18n::tr("Meetings").into()
+    }
+
+    fn subtitle(&self, cx: &App) -> Option<SharedString> {
+        let count = self.data.read(cx).meetings.len();
+        (count > 0 && !self.is_live_selected(cx))
+            .then(|| lokalbot_i18n::count(count, "meeting").into())
     }
 
     fn title_control(
@@ -1161,7 +1155,7 @@ impl Page for MeetingsPage {
                 ui::controls::bordered_icon(
                     "live-stop",
                     Ico::CircleStop,
-                    lokalbot_i18n::tr("Stop Recording"),
+                    lokalbot_i18n::tr("Stop recording"),
                 )
                 .text_color(red)
                 .on_click(move |_, _, cx| data.update(cx, |data, cx| data.stop_recording(cx)))
@@ -1238,7 +1232,7 @@ impl Page for MeetingsPage {
             .child(
                 Button::new("meeting-share")
                     .ghost()
-                    .child(menu_glyph(Ico::Share, !compact, cx))
+                    .icon(Icon::new(Ico::Share))
                     .tooltip(lokalbot_i18n::tr("Share"))
                     .dropdown_menu(move |menu, _, _| {
                         let p = share_page.clone();
@@ -1360,7 +1354,7 @@ impl Page for MeetingsPage {
             .child(
                 Button::new("meeting-more")
                     .ghost()
-                    .child(menu_glyph(Ico::Ellipsis, !compact, cx))
+                    .icon(Icon::new(Ico::Ellipsis))
                     .tooltip(lokalbot_i18n::tr("More meeting actions"))
                     .dropdown_menu(move |menu, window, cx| {
                         let p = more_page.clone();
@@ -1449,7 +1443,7 @@ impl Page for MeetingsPage {
                                             })
                                         };
                                     sub.item(run(
-                                        lokalbot_i18n::tr("Transcribe & Summarize"),
+                                        lokalbot_i18n::tr("Transcribe & summarize"),
                                         true,
                                         true,
                                     ))
@@ -1462,7 +1456,7 @@ impl Page for MeetingsPage {
                                 }
                             })
                             .separator()
-                            .item(item(lokalbot_i18n::tr("Show in Folder"), |this, _, cx| {
+                            .item(item(lokalbot_i18n::tr("Show in folder"), |this, _, cx| {
                                 if let Some(doc) = this.doc.as_ref() {
                                     cx.reveal_path(&doc.folder);
                                 }

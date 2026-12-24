@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use chrono::NaiveDate;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
+use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, HighlightStyle, InteractiveText,
@@ -20,6 +20,7 @@ use super::TodayPage;
 use crate::i18n::h_flex;
 use crate::state::{AppData, AppEvent};
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::section_panel::{SectionPanel, footer_text, panel_label};
 use crate::ui::{self, Ico};
 
@@ -257,25 +258,17 @@ impl TodayPage {
                     .child(panel_label(lokalbot_i18n::tr("Notes"), cx))
                     .child(v_flex().w_full().gap(px(6.)).children(
                         notes.into_iter().enumerate().map(|(index, text)| {
-                            h_flex()
-                                .w_full()
-                                .items_start()
-                                .gap(px(6.))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(ty::BODY)
-                                        .line_height(px(21.))
-                                        .text_color(lb.supporting)
-                                        .child("•"),
-                                )
-                                .child(div().flex_1().min_w_0().child(brief_text(
+                            ui::bulleted(
+                                brief_text(
                                     format!("today-brief-item-{index}").into(),
                                     text,
                                     &meetings,
                                     &self.data,
                                     cx,
-                                )))
+                                ),
+                                px(21.),
+                                cx,
+                            )
                         }),
                     ))
                     .into_any_element()
@@ -364,7 +357,7 @@ impl TodayPage {
                 h_flex().child(
                     Button::new("today-brief-retry")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(if dreaming {
                             lokalbot_i18n::tr("Updating…")
                         } else {
