@@ -519,13 +519,13 @@ pub fn schema(labels: &[String], enum_limit: Option<usize>) -> Value {
         "type": "object",
         "properties": {
             "overview": {"type": "string"},
-            "points": {"type": "array", "items": {
+            "points": {"type": "array", "maxItems": MAXIMUM_POINTS, "items": {
                 "type": "object",
                 "properties": {"text": {"type": "string"}, "source": source},
                 "required": ["text", "source"],
                 "additionalProperties": false
             }},
-            "open_questions": {"type": "array", "items": {"type": "string"}}
+            "open_questions": {"type": "array", "maxItems": MAXIMUM_QUESTIONS, "items": {"type": "string"}}
         },
         "required": ["overview", "points", "open_questions"],
         "additionalProperties": false
@@ -569,12 +569,13 @@ pub fn generate_from(
     }
     let labels = evidence.source_labels();
     let user = format!(
-        "{}\n\nToday is {}. Write the status note for {}.",
+        "{}\n\nToday is {}. Write the status note for {} in {}.",
         prompt_context(evidence),
         short_date(&now),
-        evidence.project_name
+        evidence.project_name,
+        language.name
     );
-    let request = ChatRequest::new(language.system(PROJECT_STATUS_SYSTEM), user)
+    let request = ChatRequest::new(PROJECT_STATUS_SYSTEM, user)
         .max_tokens(1_000 + think.minimum_structured_output_tokens())
         .temperature(0.2)
         .json_schema(schema(&labels, think.structured_output_enum_limit()));
@@ -804,6 +805,8 @@ mod tests {
             schema["properties"]["points"]["items"]["properties"]["source"]["enum"],
             json!(["M1", "review"])
         );
+        assert_eq!(schema["properties"]["points"]["maxItems"], 5);
+        assert_eq!(schema["properties"]["open_questions"]["maxItems"], 3);
         let limited = super::schema(&["M1".into()], Some(1));
         assert!(
             limited["properties"]["points"]["items"]["properties"]["source"]
@@ -861,12 +864,18 @@ mod tests {
         .unwrap();
         assert_eq!(summary.overview, "Čeka se ponuda.");
         let sent = sent.lock();
-        let system = sent
+        let messages = sent
             .iter()
-            .find_map(|request| request["messages"][0]["content"].as_str())
+            .find_map(|request| request["messages"].as_array())
             .unwrap();
-        assert!(system.starts_with(PROJECT_STATUS_SYSTEM));
-        assert!(system.contains("memory text in Serbian"), "{system}");
+        assert_eq!(messages[0]["content"], PROJECT_STATUS_SYSTEM);
+        let user = messages.last().unwrap()["content"].as_str().unwrap();
+        assert!(
+            user.ends_with(
+                "for Laptop refresh in Serbian, in the script the source text uses (Latin or Cyrillic)."
+            ),
+            "{user}"
+        );
     }
 
     #[test]

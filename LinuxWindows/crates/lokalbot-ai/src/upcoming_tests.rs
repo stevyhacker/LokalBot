@@ -392,12 +392,7 @@ fn generator_returns_bounded_structured_brief() {
     );
     assert!(brief.chars().count() <= 700);
     let systems = systems.lock();
-    assert!(systems[0].starts_with(BRIEF_SYSTEM));
-    assert!(
-        systems[0].contains("memory text in Serbian"),
-        "{}",
-        systems[0]
-    );
+    assert_eq!(systems[0], BRIEF_SYSTEM);
     let sent = server.last_json("/v1/chat/completions");
     let user = sent["messages"]
         .as_array()
@@ -409,7 +404,12 @@ fn generator_returns_bounded_structured_brief() {
         .unwrap()
         .to_string();
     assert!(user.contains("Prior decisions:\n- Keep the rollout staged."));
-    assert!(user.ends_with("Prepare me for Atlas review."));
+    assert!(
+        user.ends_with(
+            "Prepare me for Atlas review. Write the brief in Serbian, in the script the source text uses (Latin or Cyrillic)."
+        ),
+        "{user}"
+    );
 }
 
 #[test]

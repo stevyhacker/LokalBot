@@ -1882,11 +1882,12 @@ pub fn generate_brief(
         "additionalProperties": false,
     });
     let user = format!(
-        "{}\n\nPrepare me for {}.",
+        "{}\n\nPrepare me for {}. Write the brief in {}.",
         evidence.prompt_context(),
-        evidence.event.title
+        evidence.event.title,
+        language.name
     );
-    let request = ChatRequest::new(language.system(BRIEF_SYSTEM), user)
+    let request = ChatRequest::new(BRIEF_SYSTEM, user)
         .max_tokens(420 + think.minimum_structured_output_tokens())
         .temperature(0.2)
         .json_schema(schema);

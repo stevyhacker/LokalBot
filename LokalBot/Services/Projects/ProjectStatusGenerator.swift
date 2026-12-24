@@ -377,8 +377,8 @@ enum ProjectStatusGenerator {
             "type": "object",
             "properties": [
                 "overview": ["type": "string"],
-                "points": ["type": "array", "items": point],
-                "open_questions": ["type": "array", "items": ["type": "string"]],
+                "points": ["type": "array", "maxItems": maximumPoints, "items": point],
+                "open_questions": ["type": "array", "maxItems": maximumQuestions, "items": ["type": "string"]],
             ],
             "required": ["overview", "points", "open_questions"],
             "additionalProperties": false,
@@ -407,8 +407,8 @@ enum ProjectStatusGenerator {
         guard !evidence.isEmpty else { throw GenerationError.emptyEvidence }
         let today: String = now.formatted(.dateTime.day().month(.abbreviated).year())
         let output: String = try await engine.generate(
-            system: language.system(system),
-            prompt: "Today is \(today). Write the status note for \(evidence.projectName).",
+            system: system,
+            prompt: "Today is \(today). Write the status note for \(evidence.projectName) in \(language.name).",
             context: [promptContext(evidence)],
             schema: schema(labels: evidence.sourceLabels, enumLimit: engine.structuredOutputEnumLimit),
             options: TextGenerationOptions(maxTokens: 1_000 + engine.minimumStructuredOutputTokens,

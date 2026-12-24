@@ -1360,8 +1360,8 @@ enum UpcomingMeetingBriefGenerator {
                          language: DailySummaryLanguage = .english) async throws -> String {
         guard evidence.hasPreparationContext else { throw GenerationError.emptyEvidence }
         let output = try await engine.generate(
-            system: language.system(system),
-            prompt: "Prepare me for \(evidence.event.title).",
+            system: system,
+            prompt: "Prepare me for \(evidence.event.title). Write the brief in \(language.name).",
             context: [evidence.promptContext],
             schema: schema,
             options: TextGenerationOptions(
