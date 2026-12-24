@@ -25,11 +25,15 @@ import me.dotenv.lokalbot.companion.data.FixtureRepository
 import me.dotenv.lokalbot.companion.data.model.ActionRow
 import me.dotenv.lokalbot.companion.data.model.ActionStatus
 import me.dotenv.lokalbot.companion.data.model.AskRequest
+import me.dotenv.lokalbot.companion.data.model.AskScope
 import me.dotenv.lokalbot.companion.data.model.Meeting
+import me.dotenv.lokalbot.companion.data.model.Person
+import me.dotenv.lokalbot.companion.data.model.Project
 import me.dotenv.lokalbot.companion.data.model.SyncNote
 import me.dotenv.lokalbot.companion.ui.actions.ActionDetailViewModel
 import me.dotenv.lokalbot.companion.ui.actions.ActionsViewModel
 import me.dotenv.lokalbot.companion.ui.actions.OwnerFilter
+import me.dotenv.lokalbot.companion.ui.ask.AskSubjects
 import me.dotenv.lokalbot.companion.ui.ask.AskViewModel
 import me.dotenv.lokalbot.companion.ui.ask.TurnPhase
 import me.dotenv.lokalbot.companion.ui.meetings.MeetingDetailViewModel
@@ -94,6 +98,52 @@ class ViewModelTest {
         assertThat(viewModel.state.value.groups.last().first).isEqualTo(ActionOrdering.Group.Closed)
         viewModel.setOwner(OwnerFilter.Unclear)
         assertThat(viewModel.state.value.groups.single().second.single().action.id).isEqualTo("act-91b0d3f5")
+    }
+
+    @Test
+    fun `owner filters count the actions they would show`() = runTest {
+        val viewModel = ActionsViewModel(repository)
+        observe(viewModel.state)
+        val counts = viewModel.state.value.ownerCounts
+        for (owner in listOf(OwnerFilter.Others, OwnerFilter.Unclear)) {
+            viewModel.setOwner(owner)
+            assertThat(viewModel.state.value.count).isEqualTo(counts[owner])
+        }
+        assertThat(counts[OwnerFilter.Mine]).isEqualTo(3)
+        assertThat(counts[OwnerFilter.Everyone]).isEqualTo(7)
+    }
+
+    @Test
+    fun `Ask suggests people and projects from the library it reads`() = runTest {
+        val subjects = observe(AskViewModel(repository).subjects).value
+        assertThat(subjects.person).isEqualTo("Maya Chen")
+        assertThat(repository.projects().map { it.name }).contains(subjects.project)
+
+        val nobody = object : CompanionRepository by repository {
+            override suspend fun people(): List<Person> = emptyList()
+            override suspend fun projects(): List<Project> = emptyList()
+        }
+        assertThat(observe(AskViewModel(nobody).subjects).value).isEqualTo(AskSubjects())
+    }
+
+    @Test
+    fun `asking about a day sends that day until the scope is cleared`() = runTest {
+        val asked = mutableListOf<AskRequest>()
+        val listening = object : CompanionRepository by repository {
+            override fun ask(request: AskRequest): Flow<AskEvent> = repository.ask(request).also { asked += request }
+        }
+        val viewModel = AskViewModel(listening)
+        val today = AskScope(day = TestLibrary.today.toString())
+        viewModel.newConversation(today)
+        viewModel.ask("What did we decide?")
+        viewModel.clearScope()
+        viewModel.ask("And last week?")
+        assertThat(asked.map { it.scope }).containsExactly(today, null).inOrder()
+
+        viewModel.newConversation(AskScope(meetingId = TestLibrary.STANDUP))
+        assertThat(viewModel.state.value.scopeMeetingTitle).isEqualTo("Product standup")
+        viewModel.newConversation()
+        assertThat(viewModel.state.value.scope).isNull()
     }
 
     @Test

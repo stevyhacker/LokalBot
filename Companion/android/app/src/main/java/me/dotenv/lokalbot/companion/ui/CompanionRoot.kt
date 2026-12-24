@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -36,6 +35,7 @@ import kotlinx.coroutines.withContext
 import me.dotenv.lokalbot.companion.AppContainer
 import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.CompanionRepository
+import me.dotenv.lokalbot.companion.ui.components.accentButtonColors
 import me.dotenv.lokalbot.companion.ui.onboarding.AppMark
 import me.dotenv.lokalbot.companion.ui.onboarding.PairingScreen
 import me.dotenv.lokalbot.companion.ui.onboarding.PairingViewModel
@@ -191,7 +191,7 @@ fun LockScreen(onUnlock: () -> Unit) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(32.dp)) {
             AppMark()
             Text(stringResource(R.string.lock_title), style = LokalBotType.columnTitle, textAlign = TextAlign.Center)
-            Button(onClick = onUnlock, colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill)) {
+            Button(onClick = onUnlock, colors = accentButtonColors()) {
                 Text(stringResource(R.string.lock_unlock))
             }
         }

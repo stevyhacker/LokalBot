@@ -143,11 +143,14 @@ class ScreenshotTest {
 
     @Test
     fun phoneAsk() = show("phone_ask_answer", AppNavigator(Destination.Ask)) {
-        compose.onNodeWithText("What did Maya ask me?").performClick()
+        compose.onNodeWithText("What did Maya Chen ask me to do?").performClick()
     }
 
     @Test
     fun phoneAskEmptyDark() = show("phone_ask_empty_dark", AppNavigator(Destination.Ask), dark = true)
+
+    @Test
+    fun phoneMore() = show("phone_more", AppNavigator(Destination.More))
 
     @Test
     fun phoneSettings() = show("phone_settings_sample", AppNavigator(Destination.Settings))

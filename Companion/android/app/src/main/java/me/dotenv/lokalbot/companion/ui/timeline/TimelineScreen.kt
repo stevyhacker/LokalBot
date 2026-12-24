@@ -82,7 +82,6 @@ import me.dotenv.lokalbot.companion.data.model.SessionKind
 import me.dotenv.lokalbot.companion.data.model.WorkSession
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.adaptive.LocalWindowLayout
 import me.dotenv.lokalbot.companion.ui.adaptive.PaneHost
 import me.dotenv.lokalbot.companion.ui.adaptive.rememberPaneDirective
@@ -90,6 +89,8 @@ import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
 import me.dotenv.lokalbot.companion.ui.components.BarLegend
 import me.dotenv.lokalbot.companion.ui.components.EmptyState
+import me.dotenv.lokalbot.companion.ui.components.LinkButton
+import me.dotenv.lokalbot.companion.ui.components.MeetingRowsPadding
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.ProportionBar
 import me.dotenv.lokalbot.companion.ui.components.StatusDot
@@ -211,7 +212,6 @@ private fun DayPane(
                             IconButton(onClick = { pickerOpen = true }) {
                                 Icon(Icons.Outlined.CalendarMonth, stringResource(R.string.timeline_pick_day), tint = LokalBotTheme.palette.accentText)
                             }
-                            OverflowDestinationsButton()
                         },
                     )
                     DayStrip(state, onSelect, onStep)
@@ -268,7 +268,7 @@ private fun DayPane(
         if (state.meetings.isNotEmpty()) {
             item(key = "meetings") {
                 CenteredColumn(DayMaxWidth, sectionTop) {
-                    WorkspaceSection(stringResource(R.string.timeline_meetings_title), contentPadding = 4.dp) {
+                    WorkspaceSection(stringResource(R.string.timeline_meetings_title), contentPadding = MeetingRowsPadding, spacing = 0.dp) {
                         state.meetings.forEach { MeetingRow(it, onClick = { onOpenMeeting(it.id) }) }
                     }
                 }
@@ -369,7 +369,7 @@ private fun DayStrip(state: TimelineState, onSelect: (LocalDate) -> Unit, onStep
         }
     }
     if (state.day != state.today) {
-        TextButton(onClick = { onSelect(state.today) }) { Text(stringResource(R.string.timeline_go_today)) }
+        LinkButton(stringResource(R.string.timeline_go_today), onClick = { onSelect(state.today) })
     }
 }
 
