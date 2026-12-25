@@ -47,6 +47,14 @@ Someone is waiting to insert the text, and without options the built-in server w
 
 Where: `LokalBot/Dictation/DictationTextPreparation.swift` (`DictationTextPreparation.prepare`).
 
+### Compose drops an echoed window title and Markdown marks, and leaves code alone
+
+A 4B model often starts a reply with the window title or app name it was given as context, and adds bold or headings to text that goes into a plain field. Compose removes a first line only when the whole line is that title or name and the person did not say it, ignoring case and accents on both sides. A greeting that is exactly the window title and nothing else is lost too; keeping every echo would be the more common mistake.
+
+Markdown marks stay when the request mentions Markdown. They also stay in a reply that is one fenced block, unless the fence says `markdown`, because the fence marks it as code: `x**2`, `__init__` and `# comment` are not formatting there. Outside a fence, `**` or `*` right after an ASCII letter, digit or closing bracket is an operator, and `__name__` in lowercase is an identifier. Chinese, Japanese and Korean put bold directly against the text, so their letters do not count as operands.
+
+Where: `LokalBot/Dictation/DictationComposition.swift` (`DictationComposePrompt.insertableText`, `isFencedCode`), `LinuxWindows/crates/lokalbot-ai/src/dictation.rs` (`insertable_text`, `is_fenced_code`), `LokalBotTests/Integration/FilmedBugRegressionTests.swift`, `LokalBotTests/Dictation/DictationWordLockTests.swift` (`testComposeInsertsAFencedReplyAsItWasWritten`).
+
 ### Screen-assisted speech stays bound to its source through delivery
 
 Compose checks the grants, exclusions, model destination and source before and after generation. A local speech model can already have used screen terms even when every spelling in its transcript is correct and cleanup needs no hints; if the prompted decode returned empty and the automatic retry without the vocabulary prompt produced the transcript, it carries unseeded provenance instead. When direct speech did not use screen hints during recognition, cleanup waits at most 150 ms after ASR for optional screen capture and drops stale optional hints before generation if the window moved instead of failing the dictation. Keep a screen-seeded transcript out of previews and history until delivery passes the same checks. If Compose fails, ordinary speech remains recoverable. For speech that used screen hints, decode the original audio locally with the original prompt. If recovery fails or the field is protected, discard the transcript.

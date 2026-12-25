@@ -177,6 +177,21 @@ final class DictationWordLockTests: XCTestCase {
         XCTAssertEqual(composed.text, "The session starts at 14:30.", "a writing request's answer is not locked")
     }
 
+    func testComposeInsertsAFencedReplyAsItWasWritten() async throws {
+        var settings = AppSettings()
+        settings.dictationIntent = .compose
+        for (reply, expected) in [
+            ("```python\n# **Squares**\ntotal = f(**a,**b) + x**2\n```", "# **Squares**\ntotal = f(**a,**b) + x**2"),
+            ("```\nx**2 + y**2\n```", "x**2 + y**2"),
+            ("```markdown\n# Plan\nWe **shoot** on Monday.\n```", "Plan\nWe shoot on Monday."),
+        ] {
+            let prepared = try await DictationTextPreparation.prepare(
+                speech: "Write a Python expression for the sum of squares of x and y", settings: settings,
+                screenContext: { nil }, makeEngine: { _ in WordLockTestEngine(reply: reply) })
+            XCTAssertEqual(prepared.text, expected)
+        }
+    }
+
     func testScreenTermsAllowRespellingsAndBlockUnspokenInjections() {
         let lock = DictationWordLock.production
         XCTAssertEqual(

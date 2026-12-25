@@ -549,18 +549,25 @@ enum DictationComposePrompt {
     }
 
     static func normalizedOutput(_ raw: String) -> String {
-        var output = strippingReasoning(raw)
+        let output = strippingReasoning(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return outerFence(output)?.body ?? output
+    }
+
+    static func isFencedCode(_ raw: String) -> Bool {
+        let output = strippingReasoning(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let language = outerFence(output)?.language else { return false }
+        return !["markdown", "md"].contains(language)
+    }
+
+    private static func outerFence(_ output: String) -> (language: String, body: String)? {
+        let lines = output.components(separatedBy: .newlines)
+        guard lines.count >= 2,
+              let opening = lines.first?.trimmingCharacters(in: .whitespaces), opening.hasPrefix("```"),
+              lines.last?.trimmingCharacters(in: .whitespaces) == "```" else { return nil }
+        let language = opening.drop { $0 == "`" }.trimmingCharacters(in: .whitespaces).lowercased()
+        let body = lines.dropFirst().dropLast().joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        var lines = output.components(separatedBy: .newlines)
-        if lines.count >= 2,
-           lines.first?.trimmingCharacters(in: .whitespaces).hasPrefix("```") == true,
-           lines.last?.trimmingCharacters(in: .whitespaces) == "```" {
-            lines.removeFirst()
-            lines.removeLast()
-            output = lines.joined(separator: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return output
+        return (language, body)
     }
 
     static func insertableText(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
@@ -574,15 +581,19 @@ enum DictationComposePrompt {
     }
 
     private static func comparableLine(_ line: String) -> String {
-        line.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "#*_\"“”:")))
-            .replacingOccurrences(of: #"^(?i:window|application|title)\s*:\s*"#, with: "", options: .regularExpression)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        folded(line.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "#*_\"“”:")))
+            .replacingOccurrences(of: #"^(?i:window|application|title)\s*:\s*"#, with: "", options: .regularExpression))
     }
 
-    private static func removingEchoedTitle(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
+    private static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    static func removingEchoedTitle(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
         guard let context else { return text }
+        let spoken = folded(spokenText)
         let names = [context.windowTitle, context.appName].map(comparableLine).filter { $0.count >= 3 }
-            .filter { !spokenText.localizedCaseInsensitiveContains($0) }
+            .filter { !spoken.contains($0) }
         var lines = text.components(separatedBy: .newlines)
         guard let first = lines.first, names.contains(comparableLine(first)) else { return text }
         lines.removeFirst()
@@ -596,9 +607,9 @@ enum DictationComposePrompt {
             guard !inFence else { return line }
             var result = line.replacingOccurrences(of: #"^\s{0,3}#{1,6}\s+"#, with: "", options: .regularExpression)
             for pattern in [
-                #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#,
-                #"(?<![\w_])__(?=\S)(.+?)(?<=\S)__(?![\w_])"#,
-                #"(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])"#,
+                #"(?<![A-Za-z0-9_)\]])\*\*(?=\S)(.+?)(?<=\S)\*\*"#,
+                #"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])"#,
+                #"(?<![\w*)\]])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])"#,
             ] {
                 result = result.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression)
             }

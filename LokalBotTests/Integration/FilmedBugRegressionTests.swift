@@ -112,6 +112,11 @@ final class FilmedBugRegressionTests: XCTestCase {
         XCTAssertEqual(DictationComposePrompt.insertableText(
             "Spring campaign — Edited\nNext line", spokenText: "Write spring campaign — edited as a heading",
             context: screen()), "Spring campaign — Edited\nNext line")
+        XCTAssertEqual(DictationComposePrompt.insertableText(
+            "Café\nWelcome", spokenText: "Write Café as a heading, then welcome", context: screen(window: "Café")),
+            "Café\nWelcome")
+        XCTAssertEqual(DictationComposePrompt.insertableText(
+            "Café\nWelcome", spokenText: "Write a welcome line", context: screen(window: "Café")), "Welcome")
     }
 
     func testComposeWritesPlainTextUnlessMarkdownWasAsked() {
@@ -122,6 +127,20 @@ final class FilmedBugRegressionTests: XCTestCase {
                        markdown)
         XCTAssertEqual(DictationComposePrompt.insertableText("```\n**keep**\n```", spokenText: "Draft it", context: nil),
                        "```\n**keep**\n```")
+    }
+
+    func testComposeKeepsOperatorsInCode() {
+        for code in [
+            "x**2 + y**2", "(a)**(b) * (c)**(d)", "v[0]**2 + v[1]**2", "(x)*(y)*(z)", "a*b*c",
+            "if __name__ == \"__main__\":", "def __init__(self):",
+        ] {
+            XCTAssertEqual(DictationComposePrompt.insertableText(code, spokenText: "Write the code", context: nil), code)
+        }
+        XCTAssertEqual(DictationComposePrompt.insertableText(
+            "**Note:** use x**2 + y**2 and **not** x*2", spokenText: "Explain it", context: nil),
+            "Note: use x**2 + y**2 and not x*2")
+        XCTAssertEqual(DictationComposePrompt.insertableText("这是**重点**内容", spokenText: "写一句", context: nil),
+                       "这是重点内容")
     }
 
     func testAFreshlyBootedMacGetsMinutesToLoadAModel() {

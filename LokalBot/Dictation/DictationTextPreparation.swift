@@ -105,11 +105,13 @@ enum DictationTextPreparation {
         let output = try await engine.generate(system: system, prompt: prompt, context: [],
                                                options: Self.composeOptions)
         try await validate(canDropOptionalScreen: false)
-        let text = DictationComposePrompt.insertableText(
-            cleansAsData
-                ? DictationCleanupPromptText.normalizedOutput(output, spokenText: speech)
-                : DictationComposePrompt.normalizedOutput(output),
-            spokenText: speech, context: usesContext ? context : nil)
+        let written = cleansAsData
+            ? DictationCleanupPromptText.normalizedOutput(output, spokenText: speech)
+            : DictationComposePrompt.normalizedOutput(output)
+        let screen = usesContext ? context : nil
+        let text = !cleansAsData && DictationComposePrompt.isFencedCode(output)
+            ? DictationComposePrompt.removingEchoedTitle(written, spokenText: speech, context: screen)
+            : DictationComposePrompt.insertableText(written, spokenText: speech, context: screen)
         guard !text.isEmpty else { throw DictationComposeError.emptyOutput }
         let locked = cleansAsData
             ? wordLock.kept(spoken: speech, cleaned: text, glossary: profile.glossary, screenTerms: screenTerms)

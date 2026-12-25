@@ -432,15 +432,17 @@ pub fn prepare_with(
         .reasoning(TaskReasoning::Off)
         .temperature(0.2);
     let output = think.complete(&request)?;
-    let text = insertable_text(
-        &if writing {
-            compose_normalized_output(&output)
-        } else {
-            cleanup_normalized_output(&output, &speech)
-        },
-        &speech,
-        context.screen.filter(|_| writing),
-    );
+    let written = if writing {
+        compose_normalized_output(&output)
+    } else {
+        cleanup_normalized_output(&output, &speech)
+    };
+    let screen = context.screen.filter(|_| writing);
+    let text = if writing && is_fenced_code(&output) {
+        removing_echoed_title(&written, &speech, screen)
+    } else {
+        insertable_text(&written, &speech, screen)
+    };
     if text.is_empty() {
         return Err(DictationError::EmptyOutput.into());
     }
@@ -761,15 +763,29 @@ pub fn compose_user_prompt(
 
 pub fn compose_normalized_output(raw: &str) -> String {
     let output = strip_reasoning(raw).trim().to_string();
+    match outer_fence(&output) {
+        Some((_, body)) => body,
+        None => output,
+    }
+}
+
+fn is_fenced_code(raw: &str) -> bool {
+    outer_fence(strip_reasoning(raw).trim())
+        .is_some_and(|(language, _)| !["markdown", "md"].contains(&language.as_str()))
+}
+
+fn outer_fence(output: &str) -> Option<(String, String)> {
     let normalized = output.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.split(['\n', '\r']).collect();
-    if lines.len() >= 2
-        && lines[0].trim().starts_with("```")
-        && lines[lines.len() - 1].trim() == "```"
-    {
-        return lines[1..lines.len() - 1].join("\n").trim().to_string();
+    let [opening, body @ .., closing] = lines.as_slice() else {
+        return None;
+    };
+    let opening = opening.trim();
+    if !opening.starts_with("```") || closing.trim() != "```" {
+        return None;
     }
-    output
+    let language = opening.trim_start_matches('`').trim().to_lowercase();
+    Some((language, body.join("\n").trim().to_string()))
 }
 
 pub fn insertable_text(text: &str, spoken: &str, context: Option<&ScreenContext>) -> String {
@@ -790,9 +806,11 @@ fn comparable_line(line: &str) -> String {
         Regex::new(r"^(?i:window|application|title)\s*:\s*").expect("valid regex")
     });
     let trimmed = line.trim_matches(|c: char| c.is_whitespace() || "#*_\"“”:".contains(c));
-    LABEL
-        .replace(trimmed, "")
-        .nfkd()
+    folded(&LABEL.replace(trimmed, ""))
+}
+
+fn folded(text: &str) -> String {
+    text.nfkd()
         .filter(|c| !is_combining_mark(*c))
         .collect::<String>()
         .to_lowercase()
@@ -802,7 +820,7 @@ fn removing_echoed_title(text: &str, spoken: &str, context: Option<&ScreenContex
     let Some(context) = context else {
         return text.to_string();
     };
-    let spoken = spoken.to_lowercase();
+    let spoken = folded(spoken);
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     let first = comparable_line(first);
     let echoed = [&context.window_title, &context.app_name]
@@ -822,9 +840,9 @@ fn removing_markdown_emphasis(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"^\s{0,3}#{1,6}\s+").expect("valid regex"));
     static EMPHASIS: LazyLock<[fancy_regex::Regex; 3]> = LazyLock::new(|| {
         [
-            r"\*\*(?=\S)(.+?)(?<=\S)\*\*",
-            r"(?<![\w_])__(?=\S)(.+?)(?<=\S)__(?![\w_])",
-            r"(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])",
+            r"(?<![A-Za-z0-9_)\]])\*\*(?=\S)(.+?)(?<=\S)\*\*",
+            r"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])",
+            r"(?<![\w*)\]])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])",
         ]
         .map(|pattern| fancy_regex::Regex::new(pattern).expect("valid regex"))
     });
@@ -1064,6 +1082,19 @@ mod tests {
         ] {
             assert_eq!(insertable_text(written, spoken, Some(&screen)), expected);
         }
+        let accented = ScreenContext {
+            window_title: "Café".into(),
+            ..titled_screen()
+        };
+        for (spoken, expected) in [
+            ("Write Café as a heading, then welcome", "Café\nWelcome"),
+            ("Write a welcome line", "Welcome"),
+        ] {
+            assert_eq!(
+                insertable_text("Café\nWelcome", spoken, Some(&accented)),
+                expected
+            );
+        }
         assert_eq!(
             insertable_text("Spring campaign — Edited\nHi", "Say hi", None),
             "Spring campaign — Edited\nHi"
@@ -1086,6 +1117,64 @@ mod tests {
             insertable_text("```\n**keep**\n```", "Draft it", None),
             "```\n**keep**\n```"
         );
+    }
+
+    #[test]
+    fn compose_keeps_operators_in_code() {
+        for code in [
+            "x**2 + y**2",
+            "(a)**(b) * (c)**(d)",
+            "v[0]**2 + v[1]**2",
+            "(x)*(y)*(z)",
+            "a*b*c",
+            "if __name__ == \"__main__\":",
+            "def __init__(self):",
+        ] {
+            assert_eq!(insertable_text(code, "Write the code", None), code);
+        }
+        assert_eq!(
+            insertable_text(
+                "**Note:** use x**2 + y**2 and **not** x*2",
+                "Explain it",
+                None
+            ),
+            "Note: use x**2 + y**2 and not x*2"
+        );
+        assert_eq!(
+            insertable_text("这是**重点**内容", "写一句", None),
+            "这是重点内容"
+        );
+    }
+
+    #[test]
+    fn compose_inserts_a_fenced_reply_as_it_was_written() {
+        let settings = Settings {
+            dictation_intent: DictationIntent::Compose,
+            ..Settings::default()
+        };
+        for (reply, expected) in [
+            (
+                "```python\n# **Squares**\ntotal = f(**a,**b) + x**2\n```",
+                "# **Squares**\ntotal = f(**a,**b) + x**2",
+            ),
+            ("```\nx**2 + y**2\n```", "x**2 + y**2"),
+            (
+                "```markdown\n# Plan\nWe **shoot** on Monday.\n```",
+                "Plan\nWe shoot on Monday.",
+            ),
+        ] {
+            let server = StubServer::start(move |_| chat(reply));
+            let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+            let prepared = prepare_with(
+                &think,
+                "Write a Python expression for the sum of squares of x and y",
+                &settings,
+                ComposeContext::default(),
+            )
+            .unwrap();
+            assert!(prepared.was_writing_request);
+            assert_eq!(prepared.text, expected);
+        }
     }
 
     #[test]
