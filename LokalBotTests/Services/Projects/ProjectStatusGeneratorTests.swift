@@ -130,7 +130,7 @@ final class ProjectStatusGeneratorTests: XCTestCase {
             projectID: UUID(), engine: engine, location: "this Mac",
             language: DailySummaryLanguage(notes: .sr, interface: .english, preferredLanguages: ["en"]))
         XCTAssertEqual(engine.system, ProjectStatusGenerator.system)
-        XCTAssertTrue(engine.prompt.hasSuffix(" in Serbian, in the script the source text uses (Latin or Cyrillic)."), engine.prompt)
+        XCTAssertTrue(engine.prompt.contains(". Write the overview, points, and questions in Serbian"), engine.prompt)
     }
 
     func testSchemaListsSourcesOnlyWithinTheEnumLimit() throws {

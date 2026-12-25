@@ -408,7 +408,8 @@ enum ProjectStatusGenerator {
         let today: String = now.formatted(.dateTime.day().month(.abbreviated).year())
         let output: String = try await engine.generate(
             system: system,
-            prompt: "Today is \(today). Write the status note for \(evidence.projectName) in \(language.name).",
+            prompt: "Today is \(today). Write the status note for \(evidence.projectName). "
+                + "Write the overview, points, and questions in \(language.name).",
             context: [promptContext(evidence)],
             schema: schema(labels: evidence.sourceLabels, enumLimit: engine.structuredOutputEnumLimit),
             options: TextGenerationOptions(maxTokens: 1_000 + engine.minimumStructuredOutputTokens,

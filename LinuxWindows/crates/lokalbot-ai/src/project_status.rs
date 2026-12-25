@@ -569,7 +569,7 @@ pub fn generate_from(
     }
     let labels = evidence.source_labels();
     let user = format!(
-        "{}\n\nToday is {}. Write the status note for {} in {}.",
+        "{}\n\nToday is {}. Write the status note for {}. Write the overview, points, and questions in {}.",
         prompt_context(evidence),
         short_date(&now),
         evidence.project_name,
@@ -872,7 +872,7 @@ mod tests {
         let user = messages.last().unwrap()["content"].as_str().unwrap();
         assert!(
             user.ends_with(
-                "for Laptop refresh in Serbian, in the script the source text uses (Latin or Cyrillic)."
+                "for Laptop refresh. Write the overview, points, and questions in Serbian, in the script the source text uses (Latin or Cyrillic)."
             ),
             "{user}"
         );
