@@ -9,7 +9,7 @@ RUNNER_HOME=/Users/runner
 [ "$(sysctl -n kern.hv_vmm_present)" = 1 ] || { echo "This is not a virtual machine." >&2; exit 1; }
 cd /
 
-as_admin() { sudo -u admin -H env PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin HOMEBREW_NO_AUTO_UPDATE=1 "$@"; }
+as_admin() { sudo -u admin -H env PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 "$@"; }
 as_runner() { sudo -u runner -H env PATH="$RUNNER_HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$@"; }
 
 echo "== Xcode $XCODE_VERSION"
@@ -73,8 +73,7 @@ as_runner tee "$RUNNER_HOME/actions-runner/.path" >/dev/null \
 as_runner tee "$RUNNER_HOME/actions-runner/.env" >/dev/null <<<"LANG=en_US.UTF-8"
 
 echo "== network"
-service=$(networksetup -listallnetworkservices | sed -n 2p)
-networksetup -setdnsservers "$service" 1.1.1.1 8.8.8.8
+networksetup -setdnsservers Ethernet 1.1.1.1 8.8.8.8
 install -o root -g wheel -m 644 "$HERE/com.lokalbot.ci.firewall.plist" /Library/LaunchDaemons/
 for service in com.openssh.sshd com.apple.screensharing com.apple.smbd com.apple.AppleFileServer; do
   launchctl disable "system/$service"
@@ -85,6 +84,6 @@ rm -f /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist
 install -o root -g wheel -m 644 "$HERE/org.cirruslabs.tart-guest-daemon.plist" /Library/LaunchDaemons/
 chown -R root:wheel "$HERE"
 chmod -R go-w "$HERE"
-dscl . -passwd /Users/admin "$(openssl rand -hex 32)"
+dscl . -passwd /Users/admin admin "$(openssl rand -hex 32)"
 sync
 echo "Provisioned."
