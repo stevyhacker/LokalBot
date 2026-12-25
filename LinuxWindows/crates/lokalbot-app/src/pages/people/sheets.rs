@@ -13,6 +13,7 @@ use super::PeoplePage;
 use super::model;
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::Pressable as _;
 use crate::ui::{self, profile};
 
 impl PeoplePage {
@@ -61,7 +62,7 @@ impl PeoplePage {
                                     this.child(
                                         Button::new("people-rename-reset")
                                             .outline()
-                                            .label(lokalbot_i18n::tr("Use Name from Meetings"))
+                                            .label(lokalbot_i18n::tr("Use name from meetings"))
                                             .on_click(move |_, window, cx| {
                                                 reset_page.update(cx, |page, cx| {
                                                     page.rename(&reset_id, &reset_members, "", cx)
@@ -199,8 +200,8 @@ impl Render for MergeSheet {
                     .gap(px(8.))
                     .items_center()
                     .rounded(metric::ROW_RADIUS)
-                    .cursor_pointer()
-                    .when(selected, |this| this.bg(lb.sidebar_selection))
+                    .pressable()
+                    .when(selected, |this| this.bg(lb.selection))
                     .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
                     .child(ui::avatar(
                         model::initials(&candidate.name),
@@ -237,7 +238,7 @@ impl Render for MergeSheet {
                     .font_weight(FontWeight::BOLD)
                     .text_color(lb.text)
                     .child(lokalbot_i18n::format(
-                        "Merge {name} Into…",
+                        "Merge {name} into…",
                         &[("name", name.clone())],
                     )),
             )
@@ -250,7 +251,7 @@ impl Render for MergeSheet {
                         &[("name", name)],
                     ))),
             )
-            .child(Input::new(&self.search).cleanable(true))
+            .child(ui::search_field(&self.search, cx))
             .child(
                 v_flex()
                     .id("people-merge-list")

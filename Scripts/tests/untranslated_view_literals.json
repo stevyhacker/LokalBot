@@ -1,37 +1,13 @@
 {
   "missing": {
-    "PersonalContextSettings.swift": [
-      "Add to Personal Context",
-      "Add…",
-      "Always Use",
-      "Deletes every fact, preference, goal, and principle saved here. Your Ask history is kept.",
-      "Forget Everything",
-      "Forget everything…",
-      "Stop Always Using"
-    ],
-    "AgentResultsPanel.swift": [
-      "(empty)",
-      "Preview of recorded output or selected source. Opening a preview does not run a tool."
-    ],
     "AgentSessionView.swift": [
-      "0 matches",
       "\\(…) of \\(…)"
-    ],
-    "AgentTaskSidebar.swift": [
-      "Archive task",
-      "Pin",
-      "Restore task",
-      "This stops every Agent task and permanently removes its local conversation, draft, and task metadata. Your meeting library is not affected."
     ],
     "AgentView.swift": [
       "Downloading \\(…)…"
     ],
     "AutocompleteExperienceView.swift": [
       "macOS can show its own inline predictions where you type, so two suggestions may appear at once. Turn off “Show inline predictive text” in Keyboard → Text Input → Edit…."
-    ],
-    "AutocompleteServerSetup.swift": [
-      "OpenRouter: follows your OpenRouter privacy settings, as chosen under Settings → Models.",
-      "OpenRouter: private endpoints only, as chosen under Settings → Models."
     ],
     "BackgroundActivityCard.swift": [
       "+\\(…) more"
@@ -42,18 +18,11 @@
       "\\(…) saved moments excluded · \\(…) saved moments included"
     ],
     "ChatView.swift": [
-      "Manage…",
       "No questions match “\\(…)”.",
-      "Remembered, then forgotten",
-      "Show full question",
       "This removes “\\(…)” from Ask history."
     ],
     "CotypingModelPreparationView.swift": [
       "This selects \\(…) and keeps inline suggestions separate from the model used for meetings and Ask."
-    ],
-    "FollowUpDraftSheet.swift": [
-      "Write with Think",
-      "Writing…"
     ],
     "GettingStartedCard.swift": [
       "Transcription server ready."
@@ -63,65 +32,31 @@
       "Load files"
     ],
     "LiveMeetingDetailView.swift": [
-      "Me",
-      "Preview starts at \\(…). Earlier audio remains in the full recording.",
-      "Preview starts with the latest 12 seconds. The full transcript covers the whole recording.",
-      "Remote speaker"
-    ],
-    "MeetingBoundaryEditor.swift": [
-      "Keep the part that belongs to this meeting. Transcripts, summaries, and search will be rebuilt. The full audio stays available for playback."
+      "Preview starts at \\(…). Earlier audio remains in the full recording."
     ],
     "MeetingListView.swift": [
-      "Create one timeline and fold the originals into it",
       "Delete \\(…)…",
       "Merge \\(…) meetings…",
-      "Select completed meetings that are not processing",
       "\\(…) failed",
       "\\(…) meetings selected"
     ],
     "MeetingMergeSheet.swift": [
       "Create one reviewable timeline from \\(…) recordings.",
-      "No source transcript is available, so there is nothing to summarize yet.",
-      "Original audio, transcripts, summaries, and speaker decisions stay preserved in their source folders. After the merge, those source rows are folded into one meeting, and each speaker keeps a source label so identities do not get mixed automatically.",
-      "Runs on the merged transcript after the new meeting is created.",
       "\\(…) recordings · \\(…)"
     ],
     "MeetingScreenContextViews.swift": [
-      "On screen at \\(…)",
-      "The call"
+      "On screen at \\(…)"
     ],
     "MeetingWorkspaceView.swift": [
-      "Audio capture was interrupted or saving reported an error. Review the saved recording for missing audio.",
-      "Back to Actions",
       "Delete \\(…) meetings",
-      "Listen, choose a name, then save. These sources suggest names; attendance does not identify a voice.",
-      "Loading recording…",
-      "No clear voice excerpt available. Check the transcript before confirming this speaker.",
-      "No recording available",
       "Remove this merged meeting and restore \\(…) original meetings? Their source folders will stay intact.",
-      "Some recovery audio could not be verified. Saved audio and original checkpoints are retained.",
-      "Source-linked notes and actions are saved below. Actions become editable when the notes finish.",
-      "These saved edits did not match a single regenerated action. Apply them to the correct action after reviewing its source.",
       "\\(…) meetings selected"
     ],
     "MemoryHealthSection.swift": [
-      "Capture, audio, and background work are running as configured.",
-      "Memory capture is working",
       "\\(…) \\(…) attention"
     ],
-    "ModelChecksSheet.swift": [
-      "Check",
-      "Checks confirm that a model responds. They do not measure transcription accuracy or answer quality.",
-      "Not checked yet"
-    ],
     "ModelConnectionsView.swift": [
-      "Available for Think",
-      "Check connection",
-      "Connection checks send a short sample prompt to this server. No meeting or screen content is used.",
-      "List server models",
-      "Remote processing · \\(…)",
-      "Save changes before checking this connection.",
-      "Used by Think"
+      "Remote processing · \\(…)"
     ],
     "ModelDownloadsView.swift": [
       "Remove the downloaded files for \\(…)? \\(…) Your recordings and transcripts are kept.",
@@ -132,33 +67,21 @@
     "ModelPickerSheet.swift": [
       "Available on this Mac. No model download is needed.",
       "Download and use",
-      "Leave empty if the server runs one model.",
-      "Meetings, dictation, and your vocabulary go to this server, including automatically after each meeting.",
       "Model ID: \\(…)",
       "Requests count toward your \\(…)'s usage, including Agent Mode tasks.",
       "Requests count toward your \\(…)'s usage. Agent Mode can't use this plan yet.",
       "Runs on this Mac. Audio stays here.",
       "The change takes effect when you choose Use model.",
-      "Use model",
-      "Use the provider's /v1 URL, or end with /inference for whisper.cpp.",
-      "Uses your Think key for this server.",
       "Your current model stays active while this downloads."
     ],
     "ModelPresetSheet.swift": [
-      "Apply preset",
-      "Download and apply",
       "Existing models are kept. Your current setup stays active until preparation finishes. You can undo the switch."
     ],
     "ModelStackOverviewView.swift": [
       "Text models: \\(…)"
     ],
     "ModelSupportingSettings.swift": [
-      "Download once to use this voice offline.",
-      "Downloaded. Voice synthesis runs locally.",
       "EmbeddingGemma 2 · On this Mac",
-      "Play sample",
-      "Stop sample",
-      "Your transcription server receives this vocabulary, including any added names, with the audio.",
       "\\(…) ignores vocabulary. Whisper and Qwen3-ASR use it."
     ],
     "ModelsView.swift": [
@@ -174,43 +97,23 @@
     ],
     "PeopleWorkspaceView.swift": [
       "Choose who \\(…) really is. Their meetings, open work, and decisions move to that person, and \\(…) becomes another name. Separate them again from that person's More menu.",
-      "Loading people…",
-      "Merge",
       "Merge \\(…) Into…",
-      "People appear after meetings with calendar attendees, named speakers, or named action owners.",
-      "People shows this name, and LokalBot also recognizes it in meeting notes and action owners. Names from your meetings stay listed as other names.",
       "Rename \\(…)",
-      "Select a person.",
-      "Use Name from Meetings",
       "\\(…) meeting\\(…)"
     ],
     "RecordingHealthStrip.swift": [
       "Last recovery \\(…)"
     ],
-    "RetentionSettingsControls.swift": [
-      "Affected captures: \\(…) – \\(…)"
-    ],
-    "ScreenImageViewer.swift": [
-      "Pixels may have expired or could not be read. Retained text remains in the moment inspector."
-    ],
     "ScreenMemoryViews.swift": [
       "Captured text context"
     ],
     "ScreenMomentDetailView.swift": [
-      "Accessible text + pixels",
-      "Accessible text only",
-      "Save Moment",
-      "Saved",
-      "Show Full Captured Text",
-      "Show Less",
       "\\(…) secret\\(…) redacted"
     ],
     "SelectionActionsView.swift": [
-      "Describe what to write, like “a status update on the beta launch”. LokalBot drafts it with the local model and, when on, your meetings and work memory.",
       "Run this instruction",
       "Run this instruction with your memory",
-      "Uses your meetings and work memory",
-      "↑↓ Navigate   ↩ Run   esc Close"
+      "Uses your meetings and work memory"
     ],
     "SessionMomentBrowser.swift": [
       "Retained moments · \\(…) of \\(…)"
@@ -222,23 +125,12 @@
       "\\(…) s after audio stops"
     ],
     "SpeakerIdentityViews.swift": [
-      "No remembered voices yet. Confirm a speaker after a recording with enough clear speech.",
-      "Speaker separation changed. Play the saved speech before choosing a previous name for this speaker.",
-      "This audio mixes voices, so it can't be confirmed as one person. You can still name it.",
       "Voice profiles stay on this Mac. Forgetting a person removes their samples and identity links. Existing transcript names remain.",
       "\\(…) confirmed recording(s) · Profile \\(…)"
     ],
     "SubscriptionPlanSetupView.swift": [
       "Claude Code signs in with \\(…) rather than a Claude plan, so requests are billed that way.",
-      "Eligible requests from LokalBot now use your ChatGPT plan. Manage usage and app access in ChatGPT settings. LokalBot has no charges of its own.",
-      "Last signed in as \\(…).",
-      "Runs your own Claude Code with its tools turned off. You sign in to Claude Code yourself; LokalBot never sees your Claude sign-in.",
-      "Signed out here, but OpenAI didn't confirm it. You can also disconnect LokalBot in ChatGPT settings.",
-      "This sign-in doesn't allow requests on your plan."
-    ],
-    "SummaryPresentation.swift": [
-      "Show Less",
-      "Show \\(…) More Points"
+      "Last signed in as \\(…)."
     ]
   },
   "verbatim": {
@@ -281,9 +173,6 @@
     "OutcomeOverviewViews.swift": [
       "Owner unclear",
       "Owner: "
-    ],
-    "RetentionSettingsControls.swift": [
-      "Keep images and activity titles for \\(…) days. "
     ],
     "SettingsApprovalView.swift": [
       "Keep images and activity titles for \\(…) days. "

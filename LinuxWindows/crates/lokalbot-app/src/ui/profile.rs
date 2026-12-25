@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::Pressable as _;
 
 pub fn name_tint(name: &str, cx: &App) -> Hsla {
     let mut hash: u32 = 5381;
@@ -79,7 +80,7 @@ pub fn link(
     let color = cx.lb().accent_text;
     div()
         .id(id)
-        .cursor_pointer()
+        .pressable()
         .text_size(ty::SECONDARY)
         .text_color(color)
         .hover(|s| s.underline())

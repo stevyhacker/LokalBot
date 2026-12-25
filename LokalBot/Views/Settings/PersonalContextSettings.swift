@@ -67,18 +67,18 @@ struct PersonalContextSettings: View {
             } header: {
                 sectionHeader("To review", count: suggestions.count,
                               subtitle: "Learned from your own words. LokalBot uses them only after you keep them.") {
-                    Button("Keep All") {
+                    Button("Keep all") {
                         report(personalModel.confirm(Set(suggestions.map(\.id))))
                     }
                     .buttonStyle(.workspaceLink)
                     .accessibilityIdentifier("settings.personalContext.suggestions.keepAll")
-                    Button("Dismiss All") { confirmingDismissAll = true }
+                    Button("Dismiss all") { confirmingDismissAll = true }
                         .buttonStyle(.plain)
                         .settingsSecondary()
                         .accessibilityIdentifier("settings.personalContext.suggestions.dismissAll")
                         .confirmationDialog("Dismiss all suggestions?", isPresented: $confirmingDismissAll,
                                             titleVisibility: .visible) {
-                            Button("Dismiss All", role: .destructive) {
+                            Button("Dismiss all", role: .destructive) {
                                 report(personalModel.forget(Set(personalModel.suggestions.map(\.id))))
                             }
                             Button("Cancel", role: .cancel) {}
@@ -122,7 +122,7 @@ struct PersonalContextSettings: View {
                 actionsMenu(for: claim) {
                     Button("Edit…") { editing = .edit(claim) }
                     if case .learned(let meetingID, _) = claim.origin {
-                        Button("Open Meeting") { app.openMeeting(meetingID) }
+                        Button("Open meeting") { app.openMeeting(meetingID) }
                     }
                 }
             }
@@ -200,17 +200,17 @@ struct PersonalContextSettings: View {
             }
             actionsMenu(for: claim) {
                 Button("Edit…") { editing = .edit(claim) }
-                Button(claim.alwaysUse ? "Stop Always Using" : "Always Use") {
+                Button(claim.alwaysUse ? "Stop always using" : "Always use") {
                     report(personalModel.update(claim.id, alwaysUse: !claim.alwaysUse))
                 }
-                Button(claim.sharing == .agents ? "Stop Sharing with Agents" : "Share with Agents") {
+                Button(claim.sharing == .agents ? "Stop sharing with agents" : "Share with agents") {
                     report(personalModel.update(
                         claim.id, sharing: claim.sharing == .agents ? .lokalBotOnly : .agents))
                 }
                 if claim.isLearned, claim.authority != .stated, Self.hasRemovableSource(claim) {
                     Divider()
                     if case .learned(let meetingID, _) = claim.origin {
-                        Button("Open Meeting") { app.openMeeting(meetingID) }
+                        Button("Open meeting") { app.openMeeting(meetingID) }
                     }
                     Button(Self.keepLabel(for: claim)) {
                         report(personalModel.keepAsStatement(claim.id))
@@ -285,7 +285,7 @@ struct PersonalContextSettings: View {
     static func agentSummary(shared: Int, accessEnabled: Bool) -> String {
         if accessEnabled {
             return shared == 0
-                ? "Personal context access is on, but nothing is shared yet. Choose Share with Agents on an item."
+                ? "Personal context access is on, but nothing is shared yet. Choose Share with agents on an item."
                 : shared == 1 ? "Agents can read 1 shared item, when it's relevant to their task."
                 : "Agents can read \(shared) shared items, when they're relevant to their task."
         }
@@ -317,7 +317,7 @@ struct PersonalContextSettings: View {
                             "Forget everything LokalBot remembers about you?",
                             isPresented: $confirmingForgetAll, titleVisibility: .visible
                         ) {
-                            Button("Forget Everything", role: .destructive) {
+                            Button("Forget everything", role: .destructive) {
                                 if case .failure(let failure) = personalModel.forgetAll() {
                                     error = failure.localizedDescription
                                 } else {
@@ -445,9 +445,9 @@ struct PersonalContextSettings: View {
 
     static func keepLabel(for claim: PersonalClaim) -> String {
         switch claim.origin {
-        case .learned: "Keep Even If the Meeting Is Deleted"
-        case .typed(.ask, _): "Keep Even If the Conversation Is Deleted"
-        default: "Keep Even If the Source Is Deleted"
+        case .learned: "Keep even if the meeting is deleted"
+        case .typed(.ask, _): "Keep even if the conversation is deleted"
+        default: "Keep even if the source is deleted"
         }
     }
 

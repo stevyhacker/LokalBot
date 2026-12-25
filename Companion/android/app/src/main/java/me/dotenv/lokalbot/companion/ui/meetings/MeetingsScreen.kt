@@ -43,20 +43,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.CompanionRepository
+import me.dotenv.lokalbot.companion.ui.HeaderRecordButton
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.adaptive.ListDetailLayout
 import me.dotenv.lokalbot.companion.ui.adaptive.ListPaneState
+import me.dotenv.lokalbot.companion.ui.common.RowInset
+import me.dotenv.lokalbot.companion.ui.common.listPadding
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
-import me.dotenv.lokalbot.companion.ui.common.pagePadding
 import me.dotenv.lokalbot.companion.ui.components.EmptyState
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.SectionHeader
 import me.dotenv.lokalbot.companion.ui.recording.DeleteRecordingDialog
 import me.dotenv.lokalbot.companion.ui.recording.DeviceRecordingRow
 import me.dotenv.lokalbot.companion.ui.recording.LocalRecordAction
-import me.dotenv.lokalbot.companion.ui.recording.RecordIconButton
 import me.dotenv.lokalbot.companion.ui.recording.RenameTitleDialog
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 
@@ -96,18 +96,17 @@ private fun MeetingList(repository: CompanionRepository, pane: ListPaneState) {
     var renaming by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = pageContentPadding(horizontal = if (pane.twoPane) 12.dp else pagePadding()),
+        contentPadding = pageContentPadding(horizontal = listPadding(pane.twoPane)),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         item(key = "header") {
-            Column(Modifier.padding(bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(start = RowInset, end = RowInset, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PageHeader(
                     title = stringResource(R.string.nav_meetings),
                     subtitle = if (state.hasMore) stringResource(R.string.meetings_count_more, state.total)
                     else pluralStringResource(R.plurals.meetings_count, state.total, state.total),
                     actions = {
-                        record?.let { RecordIconButton(it) }
-                        OverflowDestinationsButton(offerRecord = false)
+                        HeaderRecordButton()
                     },
                 )
                 SearchField(query, viewModel::setQuery, stringResource(R.string.meetings_search))
@@ -205,7 +204,7 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, placeholder: Str
             unfocusedContainerColor = palette.groupFill,
             focusedContainerColor = palette.groupFill,
             unfocusedBorderColor = palette.groupStroke,
-            focusedBorderColor = palette.accentFill,
+            focusedBorderColor = palette.accentText,
         ),
     )
 }

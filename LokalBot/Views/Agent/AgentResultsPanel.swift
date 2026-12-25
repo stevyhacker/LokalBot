@@ -80,7 +80,7 @@ struct AgentResultsPanel: View {
     }
 
     private func rowBackground(_ id: String) -> some ShapeStyle {
-        selected?.id == id ? Brand.teal.opacity(0.12) : Color.clear
+        selected?.id == id ? LBTokens.Palette.selection : Color.clear
     }
 
     private func fileRow(_ file: AgentChangedFile) -> some View {

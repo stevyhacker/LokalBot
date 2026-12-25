@@ -429,16 +429,11 @@ struct SettingsStatus: Equatable {
         case .dictation: dictationLines
         case .recording: meetingLines
         case .dayMemory: screenLines
-        case .files: settings.fileSearchEnabled ? [] : [offLine()]
-        case .email: input.emailConnected ? [] : [offLine("Not connected")]
-        case .agents: rowState(.agents) == .off ? [offLine()] : []
-        case .devices: settings.companionSharingEnabled ? [] : [offLine()]
-        case .overview, .general, .ask, .personalContext, .daily, .advanced: []
+        case .email: input.emailConnected ? [] : [
+            SettingsStatusLine(id: "off", tone: .quiet, text: SettingsText("Not connected"))
+        ]
+        case .overview, .general, .ask, .personalContext, .daily, .advanced, .files, .agents, .devices: []
         }
-    }
-
-    private func offLine(_ key: String = "Off") -> SettingsStatusLine {
-        SettingsStatusLine(id: "off", tone: .quiet, text: SettingsText(key))
     }
 
     func allowTitle(_ permission: SettingsPermission) -> String {
@@ -481,16 +476,14 @@ struct SettingsStatus: Equatable {
         let downloads = modelsToDownload
         let working = modelsDownloading
         if !downloads.isEmpty {
-            let text: SettingsText
+            let action: SettingsStatusLine.Action? = working.isEmpty ? nil : .download
             if let bytes = Self.totalBytes(downloads), bytes > 0, let free = input.freeBytes {
-                text = SettingsText("Not downloaded yet. They need %@, and this Mac has %@ free.",
-                                    .verbatim(Self.size(bytes)), .verbatim(Self.size(free)))
+                let text = SettingsText("Not downloaded yet. They need %@, and this Mac has %@ free.",
+                                        .verbatim(Self.size(bytes)), .verbatim(Self.size(free)))
+                lines.append(SettingsStatusLine(id: "download", tone: .need, text: text, action: action))
             } else {
-                text = SettingsText("%@ isn’t downloaded yet.",
-                                    .verbatim(downloads.map(\.nameAndSize).joined(separator: ", ")))
+                lines += missingLines(downloads, id: "download", action: action)
             }
-            lines.append(SettingsStatusLine(id: "download", tone: .need, text: text,
-                                            action: working.isEmpty ? nil : .download))
         }
         lines += modelsNeedingAttention.map { model in
             SettingsStatusLine(id: "attention.\(model.role.rawValue)", tone: .need,
@@ -644,18 +637,20 @@ struct SettingsStatus: Equatable {
             lines.append(allowLine(.calendar, "Calendar access is off, so meetings aren’t matched to your events."))
         }
         let downloads = modelsToDownload.filter { $0.role != .autocomplete }
-        if !downloads.isEmpty {
-            lines.append(SettingsStatusLine(
-                id: "model.download", tone: .need,
-                text: SettingsText("%@ isn’t downloaded yet.",
-                                   .verbatim(downloads.map(\.nameAndSize).joined(separator: ", "))),
-                action: .download))
+        return lines + missingLines(downloads, id: "model.download", action: .download)
+    }
+
+    private func missingLines(_ models: [Model], id: String,
+                              action: SettingsStatusLine.Action?) -> [SettingsStatusLine] {
+        models.enumerated().map { index, model in
+            SettingsStatusLine(id: index == 0 ? id : "\(id).\(model.role.rawValue)", tone: .need,
+                               text: SettingsText("%@ isn’t downloaded yet.", .verbatim(model.nameAndSize)),
+                               action: index == 0 ? action : nil)
         }
-        return lines
     }
 
     private var screenLines: [SettingsStatusLine] {
-        guard settings.trackingEnabled else { return [offLine()] }
+        guard settings.trackingEnabled else { return [] }
         var lines: [SettingsStatusLine] = []
         if access(.accessibility) == .missing {
             lines.append(allowLine(.accessibility, "Window titles and screen text need Accessibility."))

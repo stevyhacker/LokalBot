@@ -1,4 +1,3 @@
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::{App, Context, Entity, SharedString};
 use lokalbot_core::Settings;
@@ -6,6 +5,7 @@ use lokalbot_core::settings::{DailyMemoryExportFormat, ExportFormat};
 
 use super::{Section, SettingsPage, hour_label};
 use crate::state::AppData;
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::settings_row;
 
 pub(super) fn choose_folder(
@@ -72,7 +72,7 @@ pub(super) fn folder_button(
         .into();
     Button::new(id)
         .outline()
-        .small()
+        .control_height()
         .label(label)
         .on_click(move |_, _, cx| choose_folder(data.clone(), prompt, set, None, cx))
 }

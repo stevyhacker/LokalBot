@@ -4,7 +4,7 @@ import SwiftUI
 enum RecordingImportPanel {
     @MainActor static func choose(into app: AppState) {
         let panel = NSOpenPanel()
-        panel.title = app.settings.appLanguage.localized("Import Recording")
+        panel.title = app.settings.appLanguage.localized("Import recording")
         panel.prompt = app.settings.appLanguage.localized("Import")
         panel.allowedContentTypes = MeetingImportService.contentTypes
         panel.allowsMultipleSelection = true

@@ -1,15 +1,15 @@
+use crate::ui::controls::ControlHeight as _;
 #[cfg(windows)]
 use crate::{
     i18n::h_flex,
     theme::{LbThemeExt as _, ty},
     ui::{Ico, icon, text::paragraph},
 };
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 #[cfg(windows)]
 use gpui_kit::component::button::ButtonVariants as _;
 #[cfg(windows)]
-use gpui_kit::component::{Icon, v_flex};
+use gpui_kit::component::{Icon, Sizable as _, v_flex};
 #[cfg(windows)]
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Context, SharedString};
@@ -122,9 +122,9 @@ impl SettingsPage {
                 .child(
                     Button::new("call-app-add")
                         .outline()
-                        .small()
+                        .control_height()
                         .icon(Icon::new(Ico::Plus))
-                        .label(lokalbot_i18n::tr("Choose App…"))
+                        .label(lokalbot_i18n::tr("Choose app…"))
                         .on_click(
                             cx.listener(|page, _, window, cx| page.choose_call_app(window, cx)),
                         ),
@@ -457,7 +457,7 @@ impl SettingsPage {
                     None,
                     Button::new("settings-manage-models")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Manage in Models…"))
                         .on_click(move |_, _, cx| {
                             models_data.update(cx, |data, cx| {
@@ -559,7 +559,7 @@ impl SettingsPage {
                     ),
                     Button::new("settings-remembered-people")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Manage remembered people…"))
                         .on_click({
                             let data = data_entity.clone();
@@ -618,7 +618,7 @@ impl SettingsPage {
                 self.toggle(
                     "settings.suggestActionCompletion",
                     lokalbot_i18n::tr("Suggest actions that look done"),
-                    Some(lokalbot_i18n::tr("When later captured text shows an action's words with a completion such as “message sent” or “merged”, the action offers Mark Done. Nothing changes until you confirm.")),
+                    Some(lokalbot_i18n::tr("When later captured text shows an action's words with a completion such as “message sent” or “merged”, the action offers Mark done. Nothing changes until you confirm.")),
                     settings.suggest_action_completion,
                     |s, v| s.suggest_action_completion = v,
                     cx,

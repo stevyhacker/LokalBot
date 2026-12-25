@@ -157,7 +157,7 @@ Where: `LinuxWindows/crates/lokalbot-core/src/jobs.rs`, `LokalBot/Services/Meeti
 
 ### Queued requests merge transcription by OR but take the summary intent from the user
 
-Transcription is the prerequisite for everything downstream, so it merges by OR whoever asked: "Re-summarize" on a meeting whose transcript is still queued must not cancel that transcription. Summarization is discretionary, and OR-ing it let a queued or parked job silently upgrade an explicit "Transcribe" click into "Transcribe & Summarize", so a user-initiated enqueue states the summary intent and the older job defers to it. Automatic work still merges, so a parked summary survives an automatic re-enqueue. The merge is a pure function, so the rule is testable without a live queue.
+Transcription is the prerequisite for everything downstream, so it merges by OR whoever asked: "Re-summarize" on a meeting whose transcript is still queued must not cancel that transcription. Summarization is discretionary, and OR-ing it let a queued or parked job silently upgrade an explicit "Transcribe" click into "Transcribe & summarize", so a user-initiated enqueue states the summary intent and the older job defers to it. Automatic work still merges, so a parked summary survives an automatic re-enqueue. The merge is a pure function, so the rule is testable without a live queue.
 
 Where: `LokalBot/Services/Meetings/ProcessingPipeline.swift` (`ProcessingPipeline.merged(pending:incoming:origin:)`), `LokalBotTests/Services/Meetings/ProcessingPipelineAutomationGateTests.swift` (`ProcessingPipeline.merged`).
 

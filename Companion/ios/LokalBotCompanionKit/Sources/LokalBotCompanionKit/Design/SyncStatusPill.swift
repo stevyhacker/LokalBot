@@ -43,7 +43,7 @@ public struct SyncStatusPill: View {
             case .sample, .notPaired:
                 Image(systemName: "shippingbox").imageScale(.small)
             default:
-                StatusDot(color: state.isAttention ? Brand.amber : LBTokens.Palette.accentFill, size: 7)
+                StatusDot(color: state.isAttention ? Brand.amber : Brand.teal, size: 7)
             }
             Text(text(now: now))
                 .lineLimit(2)

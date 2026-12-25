@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -254,7 +255,7 @@ impl SettingsPage {
                                 .child(
                                     Button::new("settings-install-cli")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .icon(Icon::new(Ico::Terminal))
                                         .label(if installed == Some(true) { lokalbot_i18n::tr("Reinstall…") } else { lokalbot_i18n::tr("Install for your coding agent…") })
                                         .on_click(cx.listener(|this, _, _, cx| this.install_cli(cx))),
@@ -263,7 +264,7 @@ impl SettingsPage {
                                     this.child(
                                         Button::new("settings-uninstall-cli")
                                             .outline()
-                                            .small()
+                                            .control_height()
                                             .label(lokalbot_i18n::tr("Uninstall"))
                                             .on_click(cx.listener(|this, _, _, cx| this.uninstall_cli(cx))),
                                     )
@@ -272,7 +273,7 @@ impl SettingsPage {
                                     this.child(
                                         Button::new("settings-cli-path")
                                             .outline()
-                                            .small()
+                                            .control_height()
                                             .label(lokalbot_i18n::format(
                                                 "Add {0} to PATH",
                                                 &[("0", cli_bin_label())],
@@ -317,8 +318,8 @@ impl SettingsPage {
                 Some(lokalbot_i18n::tr("Walk through meeting recording, day memory, and models again. Nothing changes until you apply your choices at the end.").into()),
                 Button::new("settings-setup-again")
                     .outline()
-                    .small()
-                    .label(lokalbot_i18n::tr("Set Up LokalBot Again…"))
+                    .control_height()
+                    .label(lokalbot_i18n::tr("Set up LokalBot again…"))
                     .on_click(move |_, _, cx| {
                         setup_data.update(cx, |data, cx| data.request(AppEvent::OpenOnboarding, cx))
                     }),
@@ -338,8 +339,8 @@ impl SettingsPage {
                 Some(SharedString::from(logs.display().to_string())),
                 Button::new("settings-open-logs")
                     .outline()
-                    .small()
-                    .label(lokalbot_i18n::tr("Open Folder"))
+                    .control_height()
+                    .label(lokalbot_i18n::tr("Open folder"))
                     .on_click(move |_, _, cx| {
                         let target = if open_logs.is_dir() {
                             open_logs.clone()

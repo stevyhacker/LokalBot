@@ -199,15 +199,9 @@ struct SettingsPageHeader<Accessory: View>: View {
             HStack(alignment: .center, spacing: 12) {
                 IconTile(systemImage: page.icon, tint: Brand.teal, size: 38)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(LocalizedStringKey(page.displayName))
-                        .font(AppFont.scaled(.title2).weight(.bold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(verbatim: summary)
-                        .font(AppFont.scaled(.callout))
-                        .settingsSecondary()
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(verbatim: summary)
+                    .font(AppFont.scaled(.body))
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
                 accessory
                 if let tryIt {

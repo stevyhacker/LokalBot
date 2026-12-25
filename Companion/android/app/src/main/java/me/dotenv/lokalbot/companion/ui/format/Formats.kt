@@ -57,6 +57,8 @@ class Formats(
 
     fun fullDate(date: LocalDate): String = longDayYearFormat.format(date)
 
+    fun longDay(date: LocalDate): String = longDayFormat.format(date)
+
     fun shortDay(date: LocalDate): String = shortDayFormat.format(date)
 
     fun shortDay(day: String): String = parseDayOrNull(day)?.let(::shortDay) ?: day
@@ -78,7 +80,7 @@ class Formats(
     }
 
     fun meetingMeta(meeting: Meeting): String =
-        listOfNotNull(meeting.appName, meetingTime(meeting), meetingDuration(meeting.durationSeconds)).joinToString(" · ")
+        listOfNotNull(meetingTime(meeting), meetingDuration(meeting.durationSeconds), meeting.appName).joinToString(" · ")
 
     fun recordingMeta(startedAt: String, durationSeconds: Double?, today: LocalDate): String {
         val start = parseInstant(startedAt)?.atZone(zone)
@@ -133,5 +135,7 @@ class Formats(
         }
 
         fun offset(seconds: Double): String = formatOffset(seconds)
+
+        fun quoted(text: String): String = "“\u2068$text\u2069”"
     }
 }

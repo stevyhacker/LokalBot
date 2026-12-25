@@ -26,12 +26,17 @@ fn local_date_time(at: chrono::DateTime<Utc>) -> String {
         .to_string()
 }
 
-fn outcome_text(report: &RetentionReport) -> (Option<String>, Option<String>) {
+fn outcome_text(
+    nothing_expired: bool,
+    report: &RetentionReport,
+) -> (Option<String>, Option<String>) {
     if report.failures.is_empty() {
-        (
-            Some(lokalbot_i18n::tr("Retention updated. Reviewed cleanup completed.").to_string()),
-            None,
-        )
+        let message = if nothing_expired {
+            lokalbot_i18n::tr("Nothing needed to be deleted.")
+        } else {
+            lokalbot_i18n::tr("Retention updated. Reviewed cleanup completed.")
+        };
+        (Some(message.to_string()), None)
     } else {
         (
             None,
@@ -94,7 +99,11 @@ impl SettingsPage {
                 Ok(review) => {
                     this.retention_error = None;
                     this.retention_completion = None;
-                    open_sheet(cx.entity(), review, error, window, cx);
+                    if review.is_empty() {
+                        this.apply_retention_review(review, window, cx);
+                    } else {
+                        open_sheet(cx.entity(), review, error, window, cx);
+                    }
                 }
                 Err(err) => {
                     this.retention_error = Some(format!("{err:#}"));
@@ -120,6 +129,7 @@ impl SettingsPage {
     ) {
         let library = self.data.read(cx).library.clone();
         let (days, forever) = (review.days, review.keep_text_forever);
+        let nothing_expired = review.is_empty();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(
@@ -128,7 +138,7 @@ impl SettingsPage {
                 .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(report) => {
-                    let (completion, error) = outcome_text(&report);
+                    let (completion, error) = outcome_text(nothing_expired, &report);
                     this.retention_completion = completion;
                     this.retention_error = error;
                     this.retention_draft = None;
@@ -165,6 +175,29 @@ impl SettingsPage {
     }
 }
 
+fn review_rows(review: &RetentionReview) -> Vec<(&'static str, String)> {
+    let mut rows: Vec<(&'static str, String)> = [
+        ("Images to remove", review.pixel_count()),
+        ("Text records to remove", review.text_count()),
+        ("Search vectors to remove", review.vector_count()),
+        ("Screen metadata records to clear", review.metadata_count()),
+        ("Activity titles to clear", review.activity_titles.len()),
+        (
+            "Coding agent records to remove",
+            review.coding_agent_bursts.len(),
+        ),
+        ("Saved moments preserved", review.saved_count),
+    ]
+    .into_iter()
+    .filter(|(_, count)| *count > 0)
+    .map(|(label, count)| (label, lokalbot_i18n::number(count)))
+    .collect();
+    if review.bytes > 0 {
+        rows.push(("Image space recovered", size_label(review.bytes)));
+    }
+    rows
+}
+
 fn open_sheet(
     page: Entity<SettingsPage>,
     review: RetentionReview,
@@ -172,7 +205,6 @@ fn open_sheet(
     window: &mut Window,
     cx: &mut Context<SettingsPage>,
 ) {
-    let bytes = size_label(review.bytes);
     window.open_dialog(cx, move |dialog, _, cx| {
         let lb = cx.lb().clone();
         let policy = lokalbot_i18n::format(
@@ -192,21 +224,7 @@ fn open_sheet(
                 ),
             ],
         );
-        let mut rows: Vec<(&'static str, String)> = vec![
-            ("Images to remove", review.pixel_count().to_string()),
-            ("Text records to remove", review.text_count().to_string()),
-            ("Search vectors to remove", review.vector_count().to_string()),
-            ("Screen metadata records to clear", review.metadata_count().to_string()),
-            ("Activity titles to clear", review.activity_titles.len().to_string()),
-        ];
-        if !review.coding_agent_bursts.is_empty() {
-            rows.push((
-                "Coding agent records to remove",
-                review.coding_agent_bursts.len().to_string(),
-            ));
-        }
-        rows.push(("Saved moments preserved", review.saved_count.to_string()));
-        rows.push(("Image space recovered", bytes.clone()));
+        let rows = review_rows(&review);
         let range = review.oldest().zip(review.newest()).map(|(first, last)| {
             lokalbot_i18n::format(
                 "Affected captures: {0} – {1}",
@@ -308,13 +326,50 @@ mod tests {
     }
 
     #[test]
+    fn the_review_lists_only_what_it_changes() {
+        let mut review = RetentionReview {
+            days: 7,
+            keep_text_forever: false,
+            reviewed_at: Utc::now(),
+            candidates: Vec::new(),
+            saved_count: 0,
+            bytes: 0,
+            activity_titles: Vec::new(),
+            coding_agent_bursts: vec![("a".into(), Utc::now())],
+        };
+        assert_eq!(
+            review_rows(&review),
+            vec![("Coding agent records to remove", "1".to_string())]
+        );
+        review.saved_count = 2;
+        review.bytes = 4096;
+        let labels: Vec<&str> = review_rows(&review)
+            .iter()
+            .map(|(label, _)| *label)
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Coding agent records to remove",
+                "Saved moments preserved",
+                "Image space recovered"
+            ]
+        );
+    }
+
+    #[test]
     fn failures_keep_the_policy_message_and_list_what_stayed() {
-        let (completion, error) = outcome_text(&RetentionReport::default());
+        let (completion, error) = outcome_text(false, &RetentionReport::default());
         assert!(completion.is_some() && error.is_none());
-        let (completion, error) = outcome_text(&RetentionReport {
-            failures: vec!["Moment 4: gone".into()],
-            ..RetentionReport::default()
-        });
+        let (nothing, _) = outcome_text(true, &RetentionReport::default());
+        assert_eq!(nothing.as_deref(), Some("Nothing needed to be deleted."));
+        let (completion, error) = outcome_text(
+            false,
+            &RetentionReport {
+                failures: vec!["Moment 4: gone".into()],
+                ..RetentionReport::default()
+            },
+        );
         assert!(completion.is_none());
         assert!(error.unwrap().contains("Moment 4: gone"));
     }

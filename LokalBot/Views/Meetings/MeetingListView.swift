@@ -13,40 +13,19 @@ struct MeetingListView: View {
         VStack(spacing: 0) {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                        TextField("Search meetings", text: $query)
-                            .textFieldStyle(.plain)
-                            .font(AppFont.scaled(.body))
-                            .accessibilityLabel("Search meetings")
-                            .accessibilityIdentifier("meeting.search")
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
-                            .help("Clear search")
-                            .accessibilityLabel("Clear search")
-                            .accessibilityIdentifier("meeting.search.clearLibrary")
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .workspaceControl()
+                    ListColumnSearchField(prompt: "Search meetings", text: $query, identifier: "meeting.search",
+                                          clearIdentifier: "meeting.search.clearLibrary")
                     Button {
                         app.isRecording ? app.stopRecording()
                             : app.startRecording(context: app.recordingContext(for: app.detector.activeApp))
                     } label: {
-                        Label(app.isRecording ? "Stop Recording" : "Record",
+                        Label(app.isRecording ? "Stop recording" : "Record",
                               systemImage: app.isRecording ? "stop.circle.fill" : "record.circle.fill")
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
                     .fixedSize()
-                    .help(app.isRecording ? "Stop Recording" : "Record Now")
+                    .help(app.isRecording ? "Stop recording" : "Record now")
                     .accessibilityIdentifier("toolbar.record")
                 }
                 if app.evidenceMeetingID != nil, !query.isEmpty {
@@ -82,7 +61,7 @@ struct MeetingListView: View {
             List(selection: $app.selectedMeetingIDs) {
                 ForEach(groupedMeetings, id: \.label) { group in
                     Group {
-                        SectionHeader(text: group.label)
+                        SectionHeader(text: LocalizedStringKey(group.label))
                             .selectionDisabled(true)
                         ForEach(group.items) { meeting in
                             MeetingRowView(meeting: meeting,
@@ -189,7 +168,7 @@ struct MeetingListView: View {
             } description: {
                 Text("LokalBot detects meeting apps automatically, or start a recording now. You can also drop an audio or video file here.")
             } actions: {
-                Button("Import Recording…") { RecordingImportPanel.choose(into: app) }
+                Button("Import recording…") { RecordingImportPanel.choose(into: app) }
                     .accessibilityIdentifier("meeting.emptyImport")
                 if WisprFlowLibrary.defaultFolder != nil {
                     Button("Import from Wispr Flow…") { ExternalImportPanel.choose(.wisprFlow, into: app) }
@@ -230,10 +209,10 @@ struct MeetingListView: View {
             .filter { matchesQuery($0) || $0.id == app.evidenceMeetingID }
         let groups = Dictionary(grouping: all) { calendar.startOfDay(for: $0.startedAt) }
         var result = groups.keys.sorted(by: >).map { day in
-            (label: Self.dayLabel(day), items: groups[day]!.sorted { $0.startedAt > $1.startedAt })
+            (label: dayLabel(day), items: groups[day]!.sorted { $0.startedAt > $1.startedAt })
         }
         if let live = app.currentMeeting, matchesQuery(live) || live.id == app.evidenceMeetingID {
-            result.insert((label: "Recording Now", items: [live]), at: 0)
+            result.insert((label: "Recording now", items: [live]), at: 0)
         }
         return result
     }
@@ -262,12 +241,12 @@ struct MeetingListView: View {
         app.meetings.filter { !$0.isMergedSource && app.pipeline.stages[$0.id]?.isFailure == true }
     }
 
-    private static func dayLabel(_ day: Date) -> String {
+    private func dayLabel(_ day: Date) -> String {
         if Calendar.current.isDateInToday(day) { return "Today" }
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide)
+            .locale(app.settings.appLanguage.locale))
     }
-
 }
 
 struct MeetingRenameSheet: View {

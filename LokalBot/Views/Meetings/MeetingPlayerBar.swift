@@ -143,19 +143,19 @@ struct MeetingPlayerBar: View {
                 .fill(Self.selectionYellow)
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
-            Text(verbatim: "\(Transcript.stamp(range.start)) – \(Transcript.stamp(range.end))")
+            Text(verbatim: "\(Transcript.shortStamp(range.start)) – \(Transcript.shortStamp(range.end))")
                 .font(AppFont.scaled(.callout).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("meeting.selection.range")
             Spacer(minLength: 8)
-            Button("Trim to Selection") {
+            Button("Trim to selection") {
                 onTrimSelection(range)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(isBusy)
             .accessibilityIdentifier("meeting.selection.trim")
-            Button("New Meeting from Selection") {
+            Button("New meeting from selection") {
                 onExtractSelection(range)
             }
             .buttonStyle(.borderedProminent)
@@ -173,8 +173,8 @@ struct MeetingPlayerBar: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Clear Selection")
-            .accessibilityLabel("Clear Selection")
+            .help("Clear selection")
+            .accessibilityLabel("Clear selection")
             .accessibilityIdentifier("meeting.selection.clear")
         }
         .padding(.top, 2)

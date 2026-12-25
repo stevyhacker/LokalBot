@@ -1,21 +1,30 @@
 package me.dotenv.lokalbot.companion.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.PermanentDrawerSheet
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
@@ -24,19 +33,19 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffo
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
-import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.recording.MeetingRecorder
 import me.dotenv.lokalbot.companion.ui.actions.ActionsScreen
@@ -44,7 +53,11 @@ import me.dotenv.lokalbot.companion.ui.adaptive.LocalWindowLayout
 import me.dotenv.lokalbot.companion.ui.adaptive.WidthClass
 import me.dotenv.lokalbot.companion.ui.adaptive.WindowLayout
 import me.dotenv.lokalbot.companion.ui.ask.AskScreen
+import me.dotenv.lokalbot.companion.ui.components.LocalActionUndo
+import me.dotenv.lokalbot.companion.ui.components.LocalBackToMore
+import me.dotenv.lokalbot.companion.ui.components.rememberActionUndo
 import me.dotenv.lokalbot.companion.ui.meetings.MeetingsScreen
+import me.dotenv.lokalbot.companion.ui.more.MoreScreen
 import me.dotenv.lokalbot.companion.ui.navigation.AppNavigator
 import me.dotenv.lokalbot.companion.ui.navigation.Destination
 import me.dotenv.lokalbot.companion.ui.navigation.rememberAppNavigator
@@ -56,10 +69,10 @@ import me.dotenv.lokalbot.companion.ui.recording.RecordingHost
 import me.dotenv.lokalbot.companion.ui.settings.SettingsActions
 import me.dotenv.lokalbot.companion.ui.settings.SettingsScreen
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
+import me.dotenv.lokalbot.companion.ui.theme.LokalBotTokens
 import me.dotenv.lokalbot.companion.ui.timeline.TimelineScreen
 import me.dotenv.lokalbot.companion.ui.today.TodayScreen
 
-val LocalOverflowDestinations = staticCompositionLocalOf<List<Destination>> { emptyList() }
 val LocalAppNavigator = staticCompositionLocalOf<AppNavigator> { error("AppNavigator not provided") }
 
 @Composable
@@ -81,82 +94,137 @@ fun LokalBotApp(
     }
     val showsAll = suiteType == NavigationSuiteType.NavigationDrawer ||
         (suiteType == NavigationSuiteType.NavigationRail && heightDp >= 640.dp)
-    val shown = Destination.entries.filter { showsAll || it.primary }
-    val overflow = Destination.entries - shown.toSet()
+    val shown = if (showsAll) Destination.everywhere else Destination.entries.filter { it.primary }
     val palette = LokalBotTheme.palette
-
-    val itemColors = NavigationSuiteDefaults.itemColors(
-        navigationBarItemColors = NavigationBarItemDefaults.colors(
-            selectedIconColor = palette.accentText,
-            selectedTextColor = palette.textPrimary,
-            indicatorColor = palette.accentWash,
-            unselectedIconColor = LokalBotTheme.supportingText,
-            unselectedTextColor = LokalBotTheme.supportingText,
-        ),
-        navigationRailItemColors = NavigationRailItemDefaults.colors(
-            selectedIconColor = palette.accentText,
-            selectedTextColor = palette.textPrimary,
-            indicatorColor = palette.accentWash,
-            unselectedIconColor = LokalBotTheme.supportingText,
-            unselectedTextColor = LokalBotTheme.supportingText,
-        ),
-        navigationDrawerItemColors = NavigationDrawerItemDefaults.colors(
-            selectedContainerColor = palette.accentWash,
-            unselectedContainerColor = palette.sidebar,
-            selectedIconColor = palette.accentText,
-            unselectedIconColor = palette.accentText,
-            selectedTextColor = palette.textPrimary,
-            unselectedTextColor = palette.textPrimary,
-        ),
-    )
+    val undo = rememberActionUndo()
+    val pages = remember {
+        movableContentOf<CompanionRepository, SettingsActions, AppNavigator, Boolean> { library, settings, pageNavigator, everywhere ->
+            Pages(library, settings, pageNavigator, everywhere)
+        }
+    }
 
     CompositionLocalProvider(
         LocalWindowLayout provides layout,
         LocalFormats provides rememberFormats(repository.zone()),
-        LocalOverflowDestinations provides overflow,
         LocalAppNavigator provides navigator,
+        LocalActionUndo provides undo,
     ) {
         RecordingHost(libraryRecorder, isPaired = !repository.isSample) {
-            NavigationSuiteScaffold(
-                modifier = modifier,
-                layoutType = suiteType,
-                containerColor = palette.window,
-                navigationSuiteColors = NavigationSuiteDefaults.colors(
-                    navigationBarContainerColor = palette.sidebar,
-                    navigationRailContainerColor = palette.sidebar,
-                    navigationDrawerContainerColor = palette.sidebar,
-                ),
-                navigationSuiteItems = {
-                    shown.forEach { destination ->
-                        item(
-                            selected = navigator.destination == destination,
-                            onClick = { navigator.go(destination) },
-                            icon = { Icon(destination.icon, contentDescription = null) },
-                            label = { NavLabel(stringResource(destination.label)) },
-                            colors = itemColors,
-                        )
-                    }
-                },
-            ) {
-                val saveableState = rememberSaveableStateHolder()
-                Box(Modifier.fillMaxSize()) {
-                    saveableState.SaveableStateProvider(navigator.destination.name) {
-                        when (navigator.destination) {
-                            Destination.Today -> TodayScreen(repository)
-                            Destination.Meetings -> MeetingsScreen(repository)
-                            Destination.Actions -> ActionsScreen(repository)
-                            Destination.Timeline -> TimelineScreen(repository)
-                            Destination.People -> PeopleScreen(repository)
-                            Destination.Projects -> ProjectsScreen(repository)
-                            Destination.Ask -> AskScreen(repository)
-                            Destination.Settings -> SettingsScreen(repository, settingsActions)
+            if (suiteType == NavigationSuiteType.NavigationDrawer) {
+                Row(modifier.fillMaxSize().background(palette.window)) {
+                    Sidebar(shown, navigator)
+                    Box(Modifier.weight(1f)) { pages(repository, settingsActions, navigator, showsAll) }
+                }
+            } else {
+                val itemColors = barItemColors()
+                NavigationSuiteScaffold(
+                    modifier = modifier,
+                    layoutType = suiteType,
+                    containerColor = palette.window,
+                    navigationSuiteColors = NavigationSuiteDefaults.colors(
+                        navigationBarContainerColor = palette.sidebar,
+                        navigationRailContainerColor = palette.sidebar,
+                    ),
+                    navigationSuiteItems = {
+                        shown.forEach { destination ->
+                            item(
+                                selected = navigator.destination == destination ||
+                                    (destination == Destination.More && navigator.destination.underMore),
+                                onClick = { navigator.go(destination) },
+                                icon = { Icon(destination.icon, contentDescription = null) },
+                                label = { NavLabel(stringResource(destination.label)) },
+                                colors = itemColors,
+                            )
                         }
-                    }
+                    },
+                ) {
+                    pages(repository, settingsActions, navigator, showsAll)
                 }
             }
         }
     }
 }
+
+@Composable
+private fun Pages(repository: CompanionRepository, settingsActions: SettingsActions, navigator: AppNavigator, everywhere: Boolean) {
+    LaunchedEffect(everywhere) {
+        if (everywhere && navigator.destination == Destination.More) navigator.go(Destination.Timeline)
+    }
+    val backToMore = { navigator.go(Destination.More) }.takeIf { !everywhere && navigator.destination.underMore }
+    BackHandler(enabled = backToMore != null) { navigator.go(Destination.More) }
+    val saveableState = rememberSaveableStateHolder()
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalBackToMore provides backToMore) {
+            saveableState.SaveableStateProvider(navigator.destination.name) {
+                when (navigator.destination) {
+                    Destination.Today -> TodayScreen(repository)
+                    Destination.Meetings -> MeetingsScreen(repository)
+                    Destination.Actions -> ActionsScreen(repository)
+                    Destination.Timeline -> TimelineScreen(repository)
+                    Destination.People -> PeopleScreen(repository)
+                    Destination.Projects -> ProjectsScreen(repository)
+                    Destination.Ask -> AskScreen(repository)
+                    Destination.Settings -> SettingsScreen(repository, settingsActions)
+                    Destination.More -> MoreScreen(repository)
+                }
+            }
+        }
+        LocalActionUndo.current?.let { undo ->
+            SnackbarHost(undo.snackbar, Modifier.align(Alignment.BottomCenter).widthIn(max = 560.dp))
+        }
+    }
+}
+
+@Composable
+private fun Sidebar(destinations: List<Destination>, navigator: AppNavigator) {
+    val palette = LokalBotTheme.palette
+    val colors = NavigationDrawerItemDefaults.colors(
+        selectedContainerColor = palette.accentWash,
+        unselectedContainerColor = Color.Transparent,
+        selectedIconColor = palette.accentText,
+        unselectedIconColor = LokalBotTheme.supportingText,
+        selectedTextColor = palette.textPrimary,
+        unselectedTextColor = palette.textPrimary,
+    )
+    PermanentDrawerSheet(Modifier.width(SidebarWidth), drawerContainerColor = palette.sidebar) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            destinations.forEach { destination ->
+                NavigationDrawerItem(
+                    label = { Text(stringResource(destination.label), maxLines = 1) },
+                    selected = navigator.destination == destination,
+                    onClick = { navigator.go(destination) },
+                    icon = { Icon(destination.icon, contentDescription = null) },
+                    shape = RoundedCornerShape(LokalBotTokens.Radius.control),
+                    colors = colors,
+                    modifier = Modifier.height(48.dp),
+                )
+            }
+        }
+    }
+}
+
+private val SidebarWidth = 240.dp
+
+@Composable
+private fun barItemColors() = NavigationSuiteDefaults.itemColors(
+    navigationBarItemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = LokalBotTheme.palette.accentText,
+        selectedTextColor = LokalBotTheme.palette.textPrimary,
+        indicatorColor = LokalBotTheme.palette.accentWash,
+        unselectedIconColor = LokalBotTheme.supportingText,
+        unselectedTextColor = LokalBotTheme.supportingText,
+    ),
+    navigationRailItemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = LokalBotTheme.palette.accentText,
+        selectedTextColor = LokalBotTheme.palette.textPrimary,
+        indicatorColor = LokalBotTheme.palette.accentWash,
+        unselectedIconColor = LokalBotTheme.supportingText,
+        unselectedTextColor = LokalBotTheme.supportingText,
+    ),
+)
 
 @Composable
 private fun NavLabel(text: String) {
@@ -170,40 +238,6 @@ private fun NavLabel(text: String) {
 }
 
 @Composable
-fun OverflowDestinationsButton(offerRecord: Boolean = true) {
-    val overflow = LocalOverflowDestinations.current
-    val record = LocalRecordAction.current?.takeIf { offerRecord }
-    if (overflow.isEmpty()) {
-        record?.let { RecordIconButton(it) }
-        return
-    }
-    val navigator = LocalAppNavigator.current
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) {
-            Icon(Icons.Outlined.MoreHoriz, contentDescription = stringResource(R.string.nav_more))
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            record?.let {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.record_menu_item)) },
-                    leadingIcon = { Icon(Icons.Outlined.Mic, contentDescription = null, tint = LokalBotTheme.palette.accentText) },
-                    onClick = {
-                        open = false
-                        it()
-                    },
-                )
-            }
-            overflow.forEach { destination ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(destination.label)) },
-                    leadingIcon = { Icon(destination.icon, contentDescription = null, tint = LokalBotTheme.palette.accentText) },
-                    onClick = {
-                        open = false
-                        navigator.go(destination)
-                    },
-                )
-            }
-        }
-    }
+fun HeaderRecordButton() {
+    LocalRecordAction.current?.let { RecordIconButton(it) }
 }

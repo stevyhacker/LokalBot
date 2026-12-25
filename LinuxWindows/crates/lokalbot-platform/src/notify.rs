@@ -13,7 +13,7 @@ enum Lifetime {
 
 pub fn notifications_unavailable_message(title: &str) -> String {
     format!(
-        "Notifications are unavailable. Choose Record Now in the LokalBot menu to record {title}."
+        "Notifications are unavailable. Choose Record now in the LokalBot menu to record {title}."
     )
 }
 
@@ -510,7 +510,7 @@ mod tests {
     fn unavailable_copy() {
         assert_eq!(
             notifications_unavailable_message("Zoom meeting"),
-            "Notifications are unavailable. Choose Record Now in the LokalBot menu to record Zoom meeting."
+            "Notifications are unavailable. Choose Record now in the LokalBot menu to record Zoom meeting."
         );
     }
 

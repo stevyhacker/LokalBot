@@ -3,11 +3,13 @@ import SwiftUI
 
 struct MeetingsSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: MeetingRoute?
 
     var body: some View {
         NavigationSplitView {
             MeetingsList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -54,6 +56,7 @@ struct MeetingsList: View {
                                 MeetingRowView(meeting: meeting)
                             }
                             .contextMenu { menu(for: meeting) }
+                            .listColumnRow(isSelected: selection?.id == meeting.id)
                         }
                     } header: {
                         SectionHeader(DayKey(group.day).map { format.dayTitle($0, today: session.today) } ?? group.day)
@@ -70,6 +73,7 @@ struct MeetingsList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && model.groups.isEmpty && session.recordings.isEmpty {
@@ -79,7 +83,9 @@ struct MeetingsList: View {
                 ContentUnavailableView.search(text: model.searchedQuery)
             }
         }
+        .listSectionSpacing(.compact)
         .navigationTitle("Meetings")
+        .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar { RecordToolbarItem() }
         .searchable(text: $model.query, isPresented: $searchFocused, prompt: "Meetings, transcripts, digests")
         .refreshable { await session.syncNow() }
@@ -96,13 +102,13 @@ struct MeetingsList: View {
             Button {
                 openWindow(id: MeetingWindow.id, value: meeting.id)
             } label: {
-                Label("Open in New Window", systemImage: "macwindow.badge.plus")
+                Label("Open in new window", systemImage: "macwindow.badge.plus")
             }
         }
         Button {
             navigator.ask(about: .init(meetingId: meeting.id))
         } label: {
-            Label("Ask About This Meeting", systemImage: "sparkle.magnifyingglass")
+            Label("Ask about this meeting", systemImage: "sparkle.magnifyingglass")
         }
     }
 }
@@ -134,7 +140,7 @@ struct SearchHitRow: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon)
                 .font(LBTokens.Typography.secondary)
-                .foregroundStyle(Brand.teal)
+                .foregroundStyle(LBTokens.Palette.supporting)
                 .frame(width: 20)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
@@ -142,7 +148,7 @@ struct SearchHitRow: View {
                     Text(hit.title).font(LBTokens.Typography.body.weight(.semibold)).lineLimit(1)
                     Spacer(minLength: 6)
                     if let at = hit.at {
-                        Text(LBFormat.stamp(at)).font(LBTokens.Typography.timestamp).foregroundStyle(Brand.teal)
+                        Text(LBFormat.stamp(at)).font(LBTokens.Typography.timestamp).workspaceSupportingForeground()
                     } else if let date = hit.date.flatMap(DayKey.init) {
                         Text(LBFormat.current.shortDate(date)).font(LBTokens.Typography.secondary).workspaceSupportingForeground()
                     }
@@ -162,7 +168,7 @@ struct SearchHitRow: View {
         case "transcript": "quote.bubble"
         case "action": "checklist"
         case "decision": "checkmark.seal"
-        case "day", "digest": "sparkles"
+        case "day", "digest": "doc.text"
         default: "waveform.circle"
         }
     }

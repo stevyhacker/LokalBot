@@ -42,7 +42,7 @@ final class AgentModeUITests: XCTestCase {
         XCTAssertTrue(UITestHarness.waitUntil { (try? self.taskRecords().count) == 6 })
         XCTAssertEqual(app.textFields.matching(identifier: "agent.composer").count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("agent-ui-rpc.jsonl").path))
-        XCTAssertTrue(taskRowText.contains("Not started"), "A new task's row says it has not started")
+        XCTAssertFalse(taskRow.exists, "Empty tasks stay out of the list")
     }
 
     func testSwitchingTasksAndReturningToAgentKeepsDrafts() {
@@ -58,11 +58,14 @@ final class AgentModeUITests: XCTestCase {
     }
 
     func testStarterOnlyPrefillsAndRuntimeWaitsForExplicitSend() {
-        XCTAssertTrue(UITestHarness.waitUntil { self.taskRowText.contains("Not started") },
-                      "A new task's row says it has not started")
+        XCTAssertFalse(taskRow.exists, "An empty task stays out of the list")
         XCTAssertTrue(app.descendants(matching: .any)["agent.capability"].exists)
         app.buttons["agent.starter.followUp"].click()
         XCTAssertTrue(UITestHarness.waitUntil { (self.composer.value as? String)?.contains("Draft a follow-up") == true })
+        XCTAssertTrue(taskRow.waitForExistence(timeout: 4), "A task with a draft is listed")
+        let listed = app.outlineRows.containing(NSPredicate(format: "identifier BEGINSWITH 'agent.task.'")).firstMatch
+        XCTAssertGreaterThan(listed.frame.height, 36, "The first task in an empty list shows both of its lines")
+        snapshot("agent-first-task")
         XCTAssertTrue(taskRowText.contains("Not started"), "Choosing a starter does not start the task")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("agent-ui-rpc.jsonl").path))
     }

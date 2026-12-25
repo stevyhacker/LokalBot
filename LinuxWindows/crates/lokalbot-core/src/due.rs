@@ -184,21 +184,6 @@ pub fn resolve(phrase: Option<&str>, spoken_on: NaiveDate) -> Option<NaiveDate> 
         .or_else(|| month_day(&text, day))
 }
 
-pub fn label(phrase: &str, spoken_at: DateTime<Utc>) -> String {
-    let spoken_day = crate::time::local_day(spoken_at);
-    let Some(date) = resolve(Some(phrase), spoken_day) else {
-        return format!("{phrase} — said on {}", spoken_day.format("%b %-d, %Y"));
-    };
-    let resolved = date.format("%a, %b %-d");
-    let trimmed = phrase.trim();
-    let explicit = trimmed.len() == 10 && NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok();
-    if explicit {
-        format!("Due {resolved}")
-    } else {
-        format!("Due {resolved} · said “{trimmed}”")
-    }
-}
-
 fn normalized(phrase: &str) -> String {
     let lowered = phrase.to_lowercase().replace('’', "'");
     let spaced = PUNCTUATION.replace_all(&lowered, " ");
@@ -498,15 +483,5 @@ mod tests {
         }
         assert_eq!(resolve(None, tuesday()), None);
         assert_eq!(resolved(&"x".repeat(81)), None);
-    }
-
-    #[test]
-    fn labels_keep_the_original_phrase() {
-        let at = chrono::TimeZone::with_ymd_and_hms(&Utc, 2026, 9, 22, 10, 30, 0).unwrap();
-        let label = label("Friday", at);
-        assert!(label.starts_with("Due "), "{label}");
-        assert!(label.contains("said “Friday”"), "{label}");
-        assert!(!super::label("2026-10-01", at).contains("said"));
-        assert!(super::label("when ready", at).contains("said on"));
     }
 }

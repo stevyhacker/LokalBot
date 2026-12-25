@@ -599,7 +599,7 @@ struct ModelPickerSheet: View {
                 if let removal = ModelSettingsPresentation.customModelRemoval(
                     entry, in: app.settings, downloaded: isDownloaded(entry)) {
                     HStack(spacing: 10) {
-                        Button("Remove from List") { removeCustomModel(entry) }
+                        Button("Remove from list") { removeCustomModel(entry) }
                             .disabled(removal != .allowed || setup.pending != nil
                                       || downloads.progress[entry.id] != nil)
                             .accessibilityIdentifier("models.picker.removeCustom")

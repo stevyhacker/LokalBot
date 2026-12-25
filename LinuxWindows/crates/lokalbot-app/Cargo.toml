@@ -52,6 +52,7 @@ qrcode = { version = "0.14", default-features = false }
 # The autocomplete probe example presses keys, raises Notepad and grabs the
 # screen through Win32.
 [dev-dependencies]
+gpui-pre = { version = "=0.3.9", features = ["test-support"] }
 tempfile.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies.windows]

@@ -42,8 +42,9 @@ pub(crate) use devices::{history_label, pairing_prompt_changed};
 use std::collections::HashSet;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -118,7 +119,7 @@ pub fn category_icon(category: SettingsCategory) -> Ico {
         SettingsCategory::Meetings => Ico::AudioLines,
         SettingsCategory::DayMemory => Ico::AppWindow,
         SettingsCategory::Files => Ico::Folder,
-        SettingsCategory::Ask => Ico::Sparkles,
+        SettingsCategory::Ask => Ico::Search,
         SettingsCategory::PersonalContext => Ico::CircleUser,
         SettingsCategory::DailyReview => Ico::Moon,
         SettingsCategory::Writing => Ico::TextCursorInput,
@@ -296,7 +297,7 @@ impl SettingsPage {
         let settings = data.read(cx).settings.clone();
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::placeholder(
-                "Search settings…",
+                "Search settings",
                 window,
                 cx,
             ))
@@ -1406,11 +1407,7 @@ impl SettingsPage {
                             .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
                                 cx.stop_propagation()
                             })
-                            .child(Input::new(&self.search).cleanable(true).prefix(ui::icon(
-                                Ico::Search,
-                                px(14.),
-                                lb.text_secondary,
-                            ))),
+                            .child(ui::search_field(&self.search, cx)),
                     ),
             ))
             .child(list)
@@ -1438,8 +1435,8 @@ impl SettingsPage {
             .gap(px(10.))
             .items_center()
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .pressable()
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
             .child(
                 gpui_kit::img("brand/lokalbot.svg")
@@ -1539,8 +1536,8 @@ impl SettingsPage {
             .gap(px(8.))
             .items_center()
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .pressable()
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
             .child(ui::icon(category_icon(page), px(16.), lb.accent_text))
             .child(
@@ -1634,7 +1631,7 @@ impl SettingsPage {
             return ui::empty_state(
                 Ico::Search,
                 lokalbot_i18n::format(
-                    "No Results for “{0}”",
+                    "No results for “{0}”",
                     &[("0", self.query.trim().to_string())],
                 ),
                 lokalbot_i18n::tr("Check the spelling or try a different setting name."),
@@ -1654,7 +1651,7 @@ impl SettingsPage {
                     .px(px(12.))
                     .py(px(9.))
                     .rounded(metric::ROW_RADIUS)
-                    .cursor_pointer()
+                    .pressable()
                     .hover(|s| s.bg(lb.hover))
                     .child(
                         v_flex()
@@ -1700,7 +1697,7 @@ impl SettingsPage {
                 v_flex().w_full().items_center().child(
                     v_flex()
                         .w_full()
-                        .max_w(metric::READING_MAX_WIDTH + px(56.))
+                        .max_w(metric::SETTINGS_MAX_WIDTH)
                         .px(metric::DETAIL_PADDING)
                         .pb(metric::DETAIL_PADDING)
                         .gap(px(2.))
@@ -1755,7 +1752,7 @@ impl Render for SettingsPage {
         let reading_column = || {
             v_flex()
                 .w_full()
-                .max_w(metric::READING_MAX_WIDTH + px(56.))
+                .max_w(metric::SETTINGS_MAX_WIDTH)
                 .px(metric::DETAIL_PADDING)
         };
 
@@ -1833,7 +1830,9 @@ impl Render for SettingsPage {
                     None => settings_row::section(
                         section
                             .title
-                            .map(|key| SharedString::from(lokalbot_i18n::tr(key))),
+                            .map(lokalbot_i18n::tr)
+                            .filter(|name| *name != catalog::category_title(category))
+                            .map(SharedString::from),
                         section.rows,
                         cx,
                     )
@@ -1858,7 +1857,7 @@ impl Render for SettingsPage {
 
         h_flex()
             .size_full()
-            .bg(lb.window)
+            .bg(lb.page)
             .child(self.render_categories(category, searching, &status, cx))
             .child(
                 v_flex()

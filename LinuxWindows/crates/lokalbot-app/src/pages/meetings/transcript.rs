@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -429,7 +430,7 @@ impl MeetingsPage {
                         .id(("segment-speaker", row_ix))
                         .min_w_0()
                         .truncate()
-                        .cursor_pointer()
+                        .pressable()
                         .text_size(ty::SECONDARY)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(lb.text)
@@ -469,7 +470,7 @@ impl MeetingsPage {
             .gap(px(3.))
             .items_center()
             .h(px(22.))
-            .cursor_pointer()
+            .pressable()
             .text_size(ty::SECONDARY)
             .text_color(if is_current {
                 lb.accent_text

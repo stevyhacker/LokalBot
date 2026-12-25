@@ -84,8 +84,8 @@ fun lokalBotColorScheme(palette: LokalBotPalette, dark: Boolean): ColorScheme {
     val outline = palette.textSupporting.copy(alpha = if (dark) 0.45f else 0.38f).over()
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
-        primary = palette.accentFill,
-        onPrimary = Color.White,
+        primary = palette.accentText,
+        onPrimary = if (dark) window else Color.White,
         primaryContainer = palette.accentFill.copy(alpha = 0.16f).over(),
         onPrimaryContainer = palette.accentText,
         inversePrimary = if (dark) LokalBotTokens.Light.accentText else LokalBotTokens.Dark.accentText,

@@ -5,6 +5,7 @@
     <string name="cancel">Cancel</string>
     <string name="done">Done</string>
     <string name="dismiss">Dismiss</string>
+    <string name="undo">Undo</string>
 
     <!-- Navigation, in the Mac sidebar's order -->
     <string name="nav_today">Today</string>
@@ -37,8 +38,14 @@
     <string name="sync_pill_sample">Sample library · not connected to a computer</string>
 
     <!-- Today -->
-    <string name="today_needs_attention">Needs Attention</string>
+    <string name="today_needs_attention">Needs attention</string>
     <string name="today_review_actions">Review actions</string>
+    <plurals name="today_all_actions">
+        <item quantity="one">%1$d action</item>
+        <item quantity="other">All %1$d actions</item>
+    </plurals>
+    <string name="today_nothing_open">Nothing open is waiting on you.</string>
+    <string name="today_no_meetings">No meetings recorded today.</string>
     <string name="today_meetings">Today\'s meetings</string>
     <string name="today_day_so_far">Day so far</string>
     <string name="today_open_timeline">Open Timeline</string>
@@ -69,6 +76,9 @@
     <!-- Actions -->
     <string name="action_mark_done">Mark as done</string>
     <string name="action_mark_open">Mark as open</string>
+    <string name="action_changed_done">Marked done</string>
+    <string name="action_changed_deferred">Deferred</string>
+    <string name="action_changed_open">Marked open</string>
     <string name="action_status_open">Open</string>
     <string name="action_status_done">Done</string>
     <string name="action_status_deferred">Deferred</string>
@@ -83,7 +93,7 @@
     <string name="action_not_changed_message">Your computer didn\'t make the change you made here.</string>
     <string name="action_detail_owner">Owner</string>
     <string name="action_detail_due">Due</string>
-    <string name="action_detail_importance">Importance</string>
+    <string name="action_important">Important</string>
     <string name="action_detail_status">Status</string>
     <string name="action_from_meeting">From the meeting</string>
     <string name="action_mark_done_button">Mark done</string>
@@ -129,9 +139,9 @@
     <string name="meeting_tab_transcript">Transcript</string>
     <string name="meeting_tab_notes">Notes</string>
     <string name="meeting_recap">Recap</string>
-    <string name="meeting_action_items">Action Items</string>
+    <string name="meeting_action_items">Action items</string>
     <string name="meeting_decisions">Decisions</string>
-    <string name="meeting_open_questions">Open Questions</string>
+    <string name="meeting_open_questions">Open questions</string>
     <string name="meeting_no_actions">No action items were extracted from this meeting.</string>
     <string name="meeting_no_decisions">No cited decisions were extracted.</string>
     <string name="meeting_notes_title">Your notes</string>
@@ -146,6 +156,7 @@
     <string name="share_failed">Couldn’t share this content. Try again.</string>
     <string name="share_saved">File saved</string>
     <string name="meeting_rename">Rename meeting</string>
+    <string name="meeting_ask">Ask about this meeting</string>
     <string name="meeting_rename_failed">Couldn’t save the new title. Try renaming the meeting again.</string>
     <string name="meeting_notes_caption">Notes are written on your computer and synced here.</string>
     <string name="meeting_missing_title">This meeting is no longer here</string>
@@ -157,7 +168,6 @@
 
     <!-- Recording -->
     <string name="record_button">Record a meeting</string>
-    <string name="record_menu_item">Record</string>
     <string name="recording_now">Recording</string>
     <string name="recording_starting">Starting…</string>
     <string name="recording_hide">Back to LokalBot. It keeps recording.</string>
@@ -252,12 +262,12 @@
     <string name="people_empty_message">People appear after meetings with named speakers or action owners.</string>
     <string name="person_ask_about">Ask about %1$s</string>
     <string name="person_ask_question">What\'s open between me and %1$s?</string>
-    <string name="person_open_work">Open Work</string>
+    <string name="person_open_work">Open work</string>
     <string name="person_nothing_open">Nothing open between you and %1$s.</string>
-    <string name="person_waiting_on_you">Waiting on You</string>
+    <string name="person_waiting_on_you">Waiting on you</string>
     <string name="person_waiting_on">Waiting on %1$s</string>
-    <string name="person_decisions_together">Decisions Together</string>
-    <string name="person_meetings_together">Meetings Together</string>
+    <string name="person_decisions_together">Decisions together</string>
+    <string name="person_meetings_together">Meetings together</string>
     <string name="person_missing_title">This person is no longer here</string>
     <string name="person_missing_message">They may have been merged or hidden on your computer.</string>
 
@@ -277,13 +287,13 @@
     <string name="projects_empty_message">Projects you track on your computer appear here.</string>
     <string name="project_ask_about">Ask about %1$s</string>
     <string name="project_ask_question">Where does %1$s stand?</string>
-    <string name="project_where_it_stands">Where It Stands</string>
+    <string name="project_where_it_stands">Where it stands</string>
     <string name="project_no_note">No note yet. Your computer can write one from the project\'s meetings.</string>
-    <string name="project_your_actions">Your Actions</string>
-    <string name="project_waiting_on_others">Waiting on Others</string>
+    <string name="project_your_actions">Your actions</string>
+    <string name="project_waiting_on_others">Waiting on others</string>
     <string name="project_decisions">Decisions</string>
-    <string name="project_recent_work">Recent Work</string>
-    <string name="project_time_this_week">Time This Week</string>
+    <string name="project_recent_work">Recent work</string>
+    <string name="project_time_this_week">Time this week</string>
     <string name="project_people">People</string>
     <string name="project_meetings">Meetings</string>
     <string name="project_missing_title">This project is no longer here</string>
@@ -300,7 +310,12 @@
     <string name="ask_empty_message">Your computer answers from your meetings, actions and Day Digests, with sources you can open.</string>
     <string name="ask_suggestion_overdue">What\'s overdue?</string>
     <string name="ask_suggestion_yesterday">Summarize yesterday</string>
-    <string name="ask_suggestion_maya">What did Maya ask me?</string>
+    <string name="ask_suggestion_person">What did %1$s ask me to do?</string>
+    <string name="ask_suggestion_scope_summary">Summarize it</string>
+    <string name="ask_suggestion_scope_decisions">What did we decide?</string>
+    <string name="ask_suggestion_scope_open">What\'s still open?</string>
+    <string name="ask_about_scope">Asking about %1$s</string>
+    <string name="ask_clear_scope">Ask about everything</string>
     <string name="ask_placeholder">Ask about your work…</string>
     <string name="ask_send">Ask</string>
     <string name="ask_stop">Stop</string>

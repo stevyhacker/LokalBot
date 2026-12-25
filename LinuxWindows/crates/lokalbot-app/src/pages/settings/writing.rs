@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{
     Escape as InputEscape, IndentInline, Input, InputEvent, InputState, MoveRight, OutdentInline,
@@ -467,7 +468,7 @@ impl SettingsPage {
                             h_flex().child(
                                 Button::new("settings-autocomplete-upgrade-v4")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Switch to Gemma 4 E2B (LokalBot v4)"))
                                     .on_click(move |_, _, cx| {
                                         let target = lokalbot_ai::catalog::QUALITY_AUTOCOMPLETE_ID;
@@ -1250,7 +1251,7 @@ impl SettingsPage {
                             h_flex().child(
                                 Button::new("settings-forget-learned")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(if learning.forgetting {
                                         lokalbot_i18n::tr("Forgetting…")
                                     } else {
@@ -1378,7 +1379,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-cotyping-add-override")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Add app"))
                         .on_click(move |_, window, cx| {
                             let raw = add_input.read(cx).value().trim().to_string();
@@ -1733,7 +1734,7 @@ impl SettingsPage {
                         this.child(
                             Button::new("settings-cotyping-download")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .icon(Icon::new(Ico::CircleArrowDown))
                                 .label(match progress {
                                     Some(fraction) => lokalbot_i18n::format(
@@ -1873,7 +1874,7 @@ impl SettingsPage {
                     .child(
                         Button::new("settings-insert-suggestion")
                             .primary()
-                            .small()
+                            .control_height()
                             .label(lokalbot_i18n::tr("Insert suggestion"))
                             .disabled(!has_ghost)
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -1980,7 +1981,7 @@ impl SettingsPage {
             row.child(
                 Button::new("settings-cotyping-window-download")
                     .outline()
-                    .small()
+                    .control_height()
                     .icon(Icon::new(Ico::CircleArrowDown))
                     .label(match progress {
                         Some(fraction) => lokalbot_i18n::format(

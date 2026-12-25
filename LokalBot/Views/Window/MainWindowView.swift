@@ -206,7 +206,7 @@ struct MainWindowView: View {
     private func sidebarRowBackground(_ section: AppState.NavSection) -> some View {
         if isScriptedCapture && app.navSection == section {
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(Color(nsColor: .unemphasizedSelectedContentBackgroundColor))
+                .fill(LBTokens.Palette.selection)
                 .padding(.horizontal, 10)
         } else {
             Color.clear
@@ -246,8 +246,7 @@ struct MainWindowView: View {
 
 }
 
-private struct SidebarDestinationLabel: View {
-    @Environment(\.backgroundProminence) private var prominence
+struct SidebarDestinationLabel: View {
     let title: String
     let systemImage: String
     let scriptedLabelColor: Color?
@@ -257,7 +256,7 @@ private struct SidebarDestinationLabel: View {
         HStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(Brand.teal))
+                .foregroundStyle(.selectableRow(Brand.teal))
                 .frame(width: 18)
                 .accessibilityHidden(true)
             Text(LocalizedStringKey(title))
@@ -304,7 +303,7 @@ private struct SidebarFooter: View {
                         MeetingRecordingTimerText(recording: app.recording)
                             .font(.scaled(.callout).monospacedDigit())
                     }
-                    Button("Live Transcript & Notes", action: app.showLiveMeeting)
+                    Button("Live transcript & notes", action: app.showLiveMeeting)
                         .buttonStyle(.plain)
                         .font(.scaled(.callout))
                         .help("Open the current recording")

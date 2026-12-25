@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -151,7 +152,7 @@ fun DeviceRecordingRow(
             }
             text.detail?.let { Text(it, style = LokalBotType.caption, color = palette.attentionText) }
             if (status is RecordingStatus.Failed) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.offset(x = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     RowAction(stringResource(R.string.recording_retry), palette.accentText, onRetry)
                     RowAction(stringResource(R.string.recording_delete), palette.recordingText, onDelete)
                 }

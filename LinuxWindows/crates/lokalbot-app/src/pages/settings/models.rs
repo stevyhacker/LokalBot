@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -697,7 +698,7 @@ impl SettingsPage {
         };
         Button::new(SharedString::from(format!("{}-change", role_setting(role))))
             .outline()
-            .small()
+            .control_height()
             .label(lokalbot_i18n::tr("Change…"))
             .disabled(self.models.setup.is_switching())
             .dropdown_menu(move |mut menu, _, cx| {
@@ -790,7 +791,7 @@ impl SettingsPage {
         };
         Button::new("settings-reasoning")
             .outline()
-            .small()
+            .control_height()
             .label(title)
             .dropdown_caret(true)
             .tooltip(lokalbot_i18n::tr("How much the Think model reasons before it answers in summaries and Ask. The levels are the ones this model accepts. Automatic lets the model use its own default. A level applies to every task except quick ones, such as Compose and selection actions, which always skip reasoning. Agent Mode follows this unless you pick its own level in the Agent composer."))
@@ -1041,7 +1042,7 @@ impl SettingsPage {
                 .child(
                     Button::new("settings-save-connection")
                         .primary()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Save connection"))
                         .disabled(!has_changes)
                         .on_click(move |_, _, cx| {
@@ -1141,7 +1142,7 @@ impl SettingsPage {
             let revoke = origin.clone();
             let button = Button::new(SharedString::from(format!("revoke-{origin}")))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Revoke…"))
                 .on_click(move |_, window, cx| {
                     confirm_revoke(data.clone(), revoke.clone(), window, cx)
@@ -1163,7 +1164,7 @@ impl SettingsPage {
             let revoke = origin.clone();
             let button = Button::new(SharedString::from(format!("revoke-audio-{origin}")))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Revoke…"))
                 .on_click(move |_, window, cx| {
                     confirm_revoke_audio(data.clone(), revoke.clone(), window, cx)
@@ -1300,7 +1301,7 @@ impl SettingsPage {
                     .child(
                         Button::new("settings-ollama-list")
                             .outline()
-                            .small()
+                            .control_height()
                             .label(if listing {
                                 lokalbot_i18n::tr("Loading…")
                             } else {
@@ -1313,7 +1314,7 @@ impl SettingsPage {
                         this.child(
                             Button::new("settings-ollama-models")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(if chosen.is_empty() {
                                     lokalbot_i18n::tr("Choose a model").to_string()
                                 } else {
@@ -1577,7 +1578,7 @@ pub(super) fn confirm_revoke(
             .title(lokalbot_i18n::format("Revoke access to {origin}?", &[("origin", origin.to_string())]))
             .description(lokalbot_i18n::tr("This also revokes scheduled processing for this origin. Any model using it will require approval again."))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Revoke Access"))
+            .ok_text(lokalbot_i18n::tr("Revoke access"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
@@ -1627,7 +1628,7 @@ pub(super) fn confirm_revoke_audio(
             .title(lokalbot_i18n::format("Stop sending audio to {origin}?", &[("origin", origin.to_string())]))
             .description(lokalbot_i18n::tr("Meetings will wait for transcription until you approve this server again or choose a model on this computer."))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Revoke Access"))
+            .ok_text(lokalbot_i18n::tr("Revoke access"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {

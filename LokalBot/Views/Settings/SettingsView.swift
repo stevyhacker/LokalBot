@@ -159,15 +159,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var page: some View {
         if !queryIsEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Results across all categories. Choose a setting to edit its value.")
-                    .font(AppFont.scaled(.callout))
-                    .settingsSecondary()
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, LBTokens.Metric.detailPadding)
-                    .padding(.vertical, 12)
-                searchResults
-            }
+            searchResults
         } else if app.settingsTab == .overview {
             SettingsOverview(status: status, personalModel: app.personalModel)
         } else if app.settingsTab == .models {
@@ -177,9 +169,9 @@ struct SettingsView: View {
             VStack(spacing: 0) {
                 if let openSubpage {
                     SettingsSubpageBar(subpage: openSubpage) { subpage = nil }
-                        .frame(maxWidth: LBTokens.Metric.readingMaxWidth + 16)
+                        .frame(maxWidth: LBTokens.Metric.settingsMaxWidth)
                         .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 2)
+                        .padding(.horizontal, LBTokens.Metric.settingsMargin).padding(.top, 14).padding(.bottom, 2)
                 }
                 ScrollViewReader { proxy in
                     Form {
@@ -188,8 +180,7 @@ struct SettingsView: View {
                     }
                     .formStyle(.grouped)
                     .toggleStyle(LBAccentSwitchStyle())
-                    .frame(maxWidth: LBTokens.Metric.readingMaxWidth + 56)
-                    .frame(maxWidth: .infinity)
+                    .settingsPageWidth()
                     .scrollContentBackground(.hidden)
                     .accessibilityIdentifier("settings.form")
                     .onChange(of: app.focusedSettingID, initial: true) {
@@ -262,27 +253,42 @@ struct SettingsView: View {
 
     private var searchResults: some View {
         let results = SettingDescriptor.search(settingsQuery, language: app.settings.appLanguage)
-        return List(results) { result in
-            Button {
-                app.settingsTab = result.category
-                app.focusedSettingID = result.focusTarget(in: app.settings)
-                settingsQuery = ""
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(LocalizedStringKey(result.displayTitle)).font(AppFont.scaled(.body).weight(.semibold))
-                    Text("\(result.currentValue(in: app.settings, language: app.settings.appLanguage)) · \(app.settings.appLanguage.localized(result.category.displayName))")
-                        .font(AppFont.scaled(.callout)).settingsSecondary()
-                    if let prerequisite = result.prerequisite(in: app.settings) {
-                        Text(LocalizedStringKey(prerequisite)).font(AppFont.scaled(.callout)).settingsSecondary()
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+        return List {
+            Text("Results across all categories. Choose a setting to edit its value.")
+                .font(AppFont.scaled(.callout))
+                .settingsSecondary()
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 6)
+                .listRowSeparator(.hidden)
+            ForEach(results) { result in searchResultRow(result) }
         }
+        .scrollContentBackground(.hidden)
+        .settingsPageWidth()
         .overlay {
             if results.isEmpty { ContentUnavailableView.search(text: settingsQuery) }
         }
         .accessibilityIdentifier("settings.searchResults")
         .accessibilityLabel("Matching settings")
+    }
+
+    private func searchResultRow(_ result: SettingDescriptor) -> some View {
+        Button {
+            app.settingsTab = result.category
+            app.focusedSettingID = result.focusTarget(in: app.settings)
+            settingsQuery = ""
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(LocalizedStringKey(result.displayTitle)).font(AppFont.scaled(.body).weight(.semibold))
+                Text("\(result.currentValue(in: app.settings, language: app.settings.appLanguage)) · \(app.settings.appLanguage.localized(result.category.displayName))")
+                    .font(AppFont.scaled(.callout)).settingsSecondary()
+                if let prerequisite = result.prerequisite(in: app.settings) {
+                    Text(LocalizedStringKey(prerequisite)).font(AppFont.scaled(.callout)).settingsSecondary()
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var exclusionsSection: some View {
@@ -306,7 +312,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var generalSection: some View {
-                Section("General") {
+                Section {
                     LaunchAtLoginToggleRow(state: LaunchAtLoginState.shared)
                         .accessibilityLabel("Launch LokalBot at login")
                         .accessibilityHint("Start automatically so it's ready to catch meetings.")
@@ -568,7 +574,7 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var meetingsSection: some View {
-                Section("Meetings") {
+                Section {
                     Picker(selection: $app.settings.autoRecordMode) {
                         ForEach(AppSettings.AutoRecordMode.allCases) { mode in
                             Text(LocalizedStringKey(mode.rawValue)).tag(mode)
@@ -808,7 +814,7 @@ struct SettingsView: View {
                         .settingTarget("settings.screenshotIntervalMinutes", selected: app.focusedSettingID)
                         Toggle(isOn: $app.settings.suggestActionCompletion) {
                             SettingsLabel("Suggest actions that look done",
-                                          help: "When later captured text shows an action's words with a completion such as “message sent” or “merged”, the action offers Mark Done. Nothing changes until you confirm.")
+                                          help: "When later captured text shows an action's words with a completion such as “message sent” or “merged”, the action offers Mark done. Nothing changes until you confirm.")
                         }
                         .settingTarget("settings.suggestActionCompletion", selected: app.focusedSettingID)
                         if app.settings.effectiveScreenContextCaptureMode.capturesPixels {
@@ -1083,7 +1089,7 @@ struct SettingsView: View {
                     Button("Clear work memory…", role: .destructive) { confirmingDreamMemoryClear = true }
                         .disabled(!app.libraryReady)
                         .confirmationDialog("Clear work memory?", isPresented: $confirmingDreamMemoryClear) {
-                            Button("Clear Work Memory", role: .destructive) { app.clearDreamMemory() }
+                            Button("Clear work memory", role: .destructive) { app.clearDreamMemory() }
                         } message: {
                             Text("Deletes every overnight review and the remembered projects, goals, and patterns, including pinned ones. Reviews start again from today.")
                         }
@@ -1113,7 +1119,7 @@ struct SettingsView: View {
     }
 
     private var agentAccessSection: some View {
-        Section("External agents") {
+        Section {
             AgentReadAccessRows(access: app.agentReadAccess, focusedSettingID: app.focusedSettingID)
             SettingsControlAccessToggleRow(manager: app.settingsControl)
                 .settingTarget("settings.settingsControlAccess", selected: app.focusedSettingID)
@@ -1130,7 +1136,7 @@ struct SettingsView: View {
                     LabeledContent("Current version") {
                         Text(AppUpdateManager.currentVersionString).settingsSecondary()
                     }
-                    Button("Check for Updates…") {
+                    Button("Check for updates…") {
                         AppUpdateManager.shared.checkForUpdates()
                     }
                     .disabled(!updates.isStarted)
@@ -1181,10 +1187,10 @@ struct SettingsView: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Button("Export Diagnostics…") { exportDiagnostics() }
+                            Button("Export diagnostics…") { exportDiagnostics() }
                                 .disabled(exportingDiagnostics)
                                 .accessibilityIdentifier("settings.exportDiagnostics")
-                            Button("Run Health Check Now") {
+                            Button("Run health check now") {
                                 if let url = app.runHealthCheckNow(notify: false) { NSWorkspace.shared.open(url) }
                             }
                             .accessibilityIdentifier("settings.runHealthCheck")

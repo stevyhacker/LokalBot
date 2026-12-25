@@ -2,6 +2,28 @@ import LokalBotCompanionKit
 import LokalBotSync
 import SwiftUI
 
+struct DigestHeader<Accessory: View>: View {
+    var day: String?
+    let record: DayRecord?
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Day Digest").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
+            if let day {
+                Text("· \(day)")
+                    .font(LBTokens.Typography.secondary)
+                    .workspaceSupportingForeground()
+            }
+            Spacer(minLength: 8)
+            if let record {
+                DigestShareButton(record: record)
+            }
+            accessory
+        }
+    }
+}
+
 struct DigestShareButton: View {
     let record: DayRecord
     @State private var sharing = false
@@ -15,6 +37,7 @@ struct DigestShareButton: View {
                 Label("Share Day Digest", systemImage: "square.and.arrow.up")
                     .labelStyle(.iconOnly)
             }
+            .buttonStyle(.workspaceLink)
             .accessibilityIdentifier("digest.share")
             .sheet(isPresented: $sharing) {
                 let content = MeetingShareContent(text: text, preview: nil, filename: "\(day).md")
@@ -41,10 +64,10 @@ struct DayDigestView: View {
                 if !sections.blockers.isEmpty {
                     blockers(sections.blockers)
                 }
-                section("Highlights", icon: "sparkles", items: sections.highlights, tint: Brand.teal)
-                section("Decisions", icon: "checkmark.seal", items: sections.decisions, tint: LBTokens.Palette.successText)
-                section("Tasks", icon: "briefcase", items: sections.tasks, tint: LBTokens.Palette.supporting)
-                section("Follow-ups", icon: "arrow.turn.down.right", items: sections.followUps, tint: LBTokens.Palette.supporting)
+                section("Highlights", icon: "star", items: sections.highlights)
+                section("Decisions", icon: "checkmark.seal", items: sections.decisions)
+                section("Tasks", icon: "briefcase", items: sections.tasks)
+                section("Follow-ups", icon: "arrow.turn.down.right", items: sections.followUps)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -67,7 +90,7 @@ struct DayDigestView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, icon: String, items: [String], tint: Color) -> some View {
+    private func section(_ title: String, icon: String, items: [String]) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Label(title, systemImage: icon)
@@ -75,7 +98,7 @@ struct DayDigestView: View {
                     .accessibilityAddTraits(.isHeader)
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Circle().fill(tint.opacity(0.8)).frame(width: 5, height: 5)
+                        Circle().fill(LBTokens.Palette.supporting).frame(width: 5, height: 5)
                             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                             .accessibilityHidden(true)
                         Text(MarkdownInline.attributed(item)).readingText().fixedSize(horizontal: false, vertical: true)
@@ -147,7 +170,7 @@ struct PageColumn: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .padding(.horizontal, 20)
+            .scenePadding(.horizontal)
             .padding(.top, 4)
             .padding(.bottom, 28)
             .frame(maxWidth: maxWidth, alignment: .leading)

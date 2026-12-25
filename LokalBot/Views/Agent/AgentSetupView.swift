@@ -53,7 +53,7 @@ private struct AgentSetupCard: View {
                         .workspaceTextRole(.trust)
                     HStack {
                         Spacer()
-                        Button("Don't Allow") { decline() }
+                        Button("Don't allow") { decline() }
                             .accessibilityIdentifier("agentSetup.deny")
                         Button("Allow") {
                             requests.allow(meetingLibrary: meetingLibrary, screenMemory: screenMemory, files: files,

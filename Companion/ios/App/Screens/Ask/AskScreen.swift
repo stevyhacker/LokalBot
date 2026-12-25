@@ -5,6 +5,7 @@ struct AskSplit: View {
     @Environment(CompanionSession.self) private var session
     @Environment(AppNavigator.self) private var navigator
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var model = AskModel()
     @State private var compactColumn = NavigationSplitViewColumn.detail
     @State private var handledRequest = 0
@@ -13,13 +14,18 @@ struct AskSplit: View {
     var body: some View {
         NavigationSplitView(preferredCompactColumn: $compactColumn) {
             ConversationList(model: model) { compactColumn = .detail }
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 AskConversationView(model: model, composerFocused: $composerFocused)
                     .companionDestinations()
             }
         }
-        .task(id: session.revision) { await model.load(session) }
+        .task(id: session.revision) {
+            await model.load(session)
+            await model.loadSubjects(session)
+        }
+        .task(id: model.scope) { await model.nameScope(session) }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.resumeWaiting(session) } }
         }
@@ -80,9 +86,11 @@ struct ConversationList: View {
                 }
                 .padding(.vertical, 3)
                 .tag(conversation.id)
+                .listColumnRow(isSelected: model.currentID == conversation.id)
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && !model.conversations.contains(where: { !$0.turns.isEmpty }) {
@@ -97,7 +105,7 @@ struct ConversationList: View {
                     model.newConversation()
                     onOpen()
                 } label: {
-                    Label("New Question", systemImage: "square.and.pencil")
+                    Label("New question", systemImage: "square.and.pencil")
                 }
             }
         }
@@ -111,6 +119,7 @@ struct AskConversationView: View {
     let model: AskModel
     var composerFocused: FocusState<Bool>.Binding
     @State private var citationTarget: MeetingRoute?
+    @State private var followsAnswer = true
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -133,12 +142,17 @@ struct AskConversationView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onScrollPhaseChange { _, phase in
+                if phase == .tracking || phase == .interacting { followsAnswer = false }
+            }
             .onChange(of: model.current?.turns.last?.answer) {
+                guard followsAnswer else { return }
                 withAnimation(WorkspaceMotion.animation(.autoScroll, reduceMotion: reduceMotion)) {
                     proxy.scrollTo("end", anchor: .bottom)
                 }
             }
             .onChange(of: model.current?.turns.count) {
+                followsAnswer = true
                 proxy.scrollTo("end", anchor: .bottom)
             }
         }
@@ -177,13 +191,13 @@ struct AskEmptyState: View {
                     .frame(maxWidth: 420)
             }
             VStack(spacing: 8) {
-                ForEach(AskModel.suggestions(for: session.mode), id: \.self) { suggestion in
+                ForEach(AskModel.suggestions(for: session.mode, subjects: model.subjects, scope: model.scope), id: \.self) { suggestion in
                     Button {
                         model.draft = suggestion
                         Task { await model.submit(session) }
                     } label: {
                         HStack {
-                            Text(suggestion).foregroundStyle(Color.primary)
+                            Text(suggestion).foregroundStyle(Color.primary).multilineTextAlignment(.leading)
                             Spacer(minLength: 8)
                             Image(systemName: "arrow.up.circle.fill").foregroundStyle(Brand.teal)
                         }
@@ -211,28 +225,51 @@ struct AskComposer: View {
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .bottom, spacing: 10) {
-                TextField("Ask your work memory", text: $model.draft, axis: .vertical)
+            if let scope = model.scopeTitle {
+                HStack(spacing: 6) {
+                    Text("Asking about \(scope)")
+                        .font(LBTokens.Typography.secondary)
+                        .workspaceSupportingForeground()
+                        .lineLimit(1)
+                    Button {
+                        model.clearScope()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.workspaceLink)
+                    .accessibilityLabel("Ask about everything")
+                }
+                .padding(.horizontal, 6)
+            }
+            HStack(alignment: .bottom, spacing: 4) {
+                TextField("Question", text: $model.draft,
+                          prompt: Text("Ask about your work…").foregroundStyle(LBTokens.Palette.supporting), axis: .vertical)
                     .font(LBTokens.Typography.body)
                     .lineLimit(1...5)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 44)
                     .focused(focused)
                     .submitLabel(.send)
                     .onSubmit(send)
                     .accessibilityLabel("Question")
-                Button(action: send) {
-                    Image(systemName: model.isAnswering ? "ellipsis.circle.fill" : "arrow.up.circle.fill")
+                Button {
+                    if model.isAnswering { model.stop() } else { send() }
+                } label: {
+                    Image(systemName: model.isAnswering ? "stop.circle.fill" : "arrow.up.circle.fill")
                         .font(.system(size: 30))
-                        .foregroundStyle(model.canSubmit ? Brand.tealFill : LBTokens.Palette.supporting.opacity(0.4))
-                        .symbolEffect(.pulse, isActive: model.isAnswering)
+                        .foregroundStyle(model.isAnswering || model.canSubmit ? Brand.tealFill : LBTokens.Palette.supporting.opacity(0.4))
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!model.canSubmit)
-                .keyboardShortcut(.return, modifiers: .command)
-                .accessibilityLabel("Ask")
+                .disabled(!model.isAnswering && !model.canSubmit)
+                .keyboardShortcut(model.isAnswering ? KeyboardShortcut(".", modifiers: .command) : KeyboardShortcut(.return, modifiers: .command))
+                .accessibilityLabel(model.isAnswering ? "Stop" : "Ask")
             }
             .padding(.leading, 16)
-            .padding(.trailing, 8)
-            .padding(.vertical, 8)
+            .padding(.trailing, 4)
+            .padding(.vertical, 2)
             .composerChrome(focused: focused.wrappedValue)
             statusLine
                 .padding(.horizontal, 6)

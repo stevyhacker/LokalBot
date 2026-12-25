@@ -282,7 +282,7 @@ pub fn commands(data: &AppData, in_workspace: bool, cx: &App) -> Vec<PaletteComm
     list.push(command(
         "recording.import",
         Ico::Import,
-        "Import Recording…",
+        "Import recording…",
         "Recording",
         Workspace,
         A::ImportRecording,

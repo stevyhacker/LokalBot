@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -65,7 +67,9 @@ import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.recording.MeetingRecorder
 import me.dotenv.lokalbot.companion.recording.RecorderProblem
 import me.dotenv.lokalbot.companion.recording.RecorderState
+import me.dotenv.lokalbot.companion.ui.common.IconButtonInset
 import me.dotenv.lokalbot.companion.ui.components.StatusDot
+import me.dotenv.lokalbot.companion.ui.components.accentButtonColors
 import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
@@ -152,7 +156,7 @@ private fun RecordingControls(
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     var title by rememberSaveable(recording?.id) { mutableStateOf(recording?.title.orEmpty()) }
     val hide = @Composable {
-        IconButton(onClick = onHide) {
+        IconButton(onClick = onHide, modifier = Modifier.offset(x = -IconButtonInset)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.recording_hide))
         }
     }
@@ -270,13 +274,10 @@ private fun RecordingActions(enabled: Boolean, isPaired: Boolean, onStop: () -> 
             onClick = onStop,
             enabled = enabled,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill),
+            colors = ButtonDefaults.buttonColors(containerColor = palette.recordingFill, contentColor = Color.White),
         ) {
             Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
             Text(stringResource(R.string.recording_stop))
-        }
-        TextButton(onClick = onAskToDiscard, enabled = enabled) {
-            Text(stringResource(R.string.recording_discard), color = palette.recordingText)
         }
         Text(
             stringResource(if (isPaired) R.string.recording_caption else R.string.recording_caption_unpaired),
@@ -284,6 +285,9 @@ private fun RecordingActions(enabled: Boolean, isPaired: Boolean, onStop: () -> 
             color = LokalBotTheme.supportingText,
             textAlign = TextAlign.Center,
         )
+        TextButton(onClick = onAskToDiscard, enabled = enabled, modifier = Modifier.padding(top = 10.dp)) {
+            Text(stringResource(R.string.recording_discard), color = palette.recordingText)
+        }
     }
 }
 
@@ -307,7 +311,7 @@ private fun ProblemContent(problem: RecorderProblem, onDismiss: () -> Unit) {
             style = LokalBotType.body,
             textAlign = TextAlign.Center,
         )
-        Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill)) {
+        Button(onClick = onDismiss, colors = accentButtonColors()) {
             Text(stringResource(R.string.done))
         }
     }

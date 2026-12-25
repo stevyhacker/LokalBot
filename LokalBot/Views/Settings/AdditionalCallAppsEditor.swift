@@ -10,7 +10,7 @@ struct AdditionalCallAppsEditor: View {
         VStack(alignment: .leading, spacing: 6) {
             LabeledContent {
                 Button(action: chooseApp) {
-                    Label("Choose App…", systemImage: "plus")
+                    Label("Choose app…", systemImage: "plus")
                 }
                 .accessibilityIdentifier("settings.additionalCallApps.add")
             } label: {

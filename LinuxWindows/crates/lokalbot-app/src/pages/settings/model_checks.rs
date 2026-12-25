@@ -1,6 +1,7 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Sizable as _, v_flex};
+use gpui_kit::component::{Disableable as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, FontWeight, IntoElement as _, ParentElement as _, SharedString,
@@ -187,7 +188,7 @@ impl SettingsPage {
                         .child(
                             Button::new(SharedString::from(format!("{id}-run")))
                                 .outline()
-                                .small()
+                                .control_height()
                                 .label(if result.is_some_and(|r| r.failure.is_some()) {
                                     lokalbot_i18n::tr("Retry")
                                 } else {
@@ -206,13 +207,13 @@ impl SettingsPage {
         let action = if checks.running {
             Button::new("settings-checks-cancel")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Cancel checks"))
                 .on_click(move |_, _, cx| crate::bridge::send(Command::CancelModelChecks, cx))
         } else {
             Button::new("settings-checks-available")
                 .primary()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Check available models"))
                 .disabled(available.is_empty())
                 .on_click(move |_, _, cx| {
@@ -250,7 +251,7 @@ impl SettingsPage {
                 h_flex().child(
                     Button::new("settings-check-connection")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(if running {
                             lokalbot_i18n::tr("Checking…")
                         } else {

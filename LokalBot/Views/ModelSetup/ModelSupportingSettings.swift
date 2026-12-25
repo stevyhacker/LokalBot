@@ -174,7 +174,7 @@ struct ModelTranscriptionOptionsSheet: View {
                             Text("Add \(wisprPlan?.terms.count ?? 0) words from Wispr Flow?"),
                             isPresented: Binding(get: { wisprPlan != nil }, set: { if !$0 { wisprPlan = nil } })
                         ) {
-                            Button("Add Words") {
+                            Button("Add words") {
                                 if let plan = wisprPlan {
                                     app.settings.transcriptionPrompt = WisprVocabularyImport.vocabulary(
                                         app.settings.transcriptionPrompt, adding: plan.terms)

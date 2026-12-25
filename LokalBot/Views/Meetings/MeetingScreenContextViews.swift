@@ -8,7 +8,7 @@ struct MeetingScreenMaterialsSection: View {
 
     var body: some View {
         SectionPanel(
-            title: Text(verbatim: "On Screen During the Meeting"),
+            title: Text(verbatim: "On screen during the meeting"),
             systemImage: "rectangle.on.rectangle",
             count: context.materials.count,
             identifier: "meeting.onScreen"
@@ -21,12 +21,12 @@ struct MeetingScreenMaterialsSection: View {
                         Button {
                             onPlay(material)
                         } label: {
-                            Text(Transcript.stamp(material.firstOffset))
+                            Text(Transcript.shortStamp(material.firstOffset))
                                 .font(.scaled(.callout).monospacedDigit())
                         }
                         .buttonStyle(.workspaceLink)
                         .help("Play the recording from when this first appeared")
-                        .accessibilityLabel("Play from \(Transcript.stamp(material.firstOffset))")
+                        .accessibilityLabel("Play from \(Transcript.shortStamp(material.firstOffset))")
                         Button {
                             onOpen(material)
                         } label: {
@@ -46,7 +46,7 @@ struct MeetingScreenMaterialsSection: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         if let url = material.pageURL {
-                            Button("Open Page") { openURL(url) }
+                            Button("Open page") { openURL(url) }
                                 .buttonStyle(.workspaceLink)
                                 .help(url.absoluteString)
                                 .accessibilityLabel("Open \(material.title) in the browser")
@@ -92,7 +92,7 @@ struct MeetingOnScreenNowBar: View {
                 .accessibilityHidden(true)
             if let moment {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("On screen at \(Transcript.stamp(moment.offset))")
+                    Text("On screen at \(Transcript.shortStamp(moment.offset))")
                         .font(.scaled(.callout))
                         .foregroundStyle(.secondary)
                     Text(moment.isCall ? "The call" : moment.title)
@@ -103,7 +103,7 @@ struct MeetingOnScreenNowBar: View {
                 Text(moment.site ?? moment.app)
                     .font(.scaled(.callout))
                     .foregroundStyle(.secondary)
-                Button("Open Capture") { onOpen(moment) }
+                Button("Open capture") { onOpen(moment) }
                     .buttonStyle(.workspaceLink)
             } else {
                 Text("Play or select a transcript line to see what was on screen.")

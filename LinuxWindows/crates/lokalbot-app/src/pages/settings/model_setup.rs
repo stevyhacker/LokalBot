@@ -140,7 +140,7 @@ impl ModelPatch {
                         && !plan.is_approved(&target)
                     {
                         return Some(lokalbot_i18n::format(
-                            "Allow {0} under Manage Connections first.",
+                            "Allow {0} under Manage connections first.",
                             &[("0", lokalbot_i18n::tr(plan.title()).to_string())],
                         ));
                     }
@@ -379,7 +379,7 @@ impl SettingsPage {
                 .child(
                     button(
                         "settings-model-switch-cancel",
-                        lokalbot_i18n::tr("Cancel Switch"),
+                        lokalbot_i18n::tr("Cancel switch"),
                     )
                     .tooltip(lokalbot_i18n::tr(
                         "Keep the current selection. Shared downloads continue.",

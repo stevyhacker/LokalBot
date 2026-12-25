@@ -444,7 +444,7 @@ private struct MeetingWorkspaceDetail: View {
                 Button {
                     app.openAsk(query: "Help me understand this meeting", meetingIDs: [meeting.id])
                 } label: {
-                    Label("Ask about this meeting", systemImage: "magnifyingglass")
+                    Label("Ask about this meeting", systemImage: "sparkle.magnifyingglass")
                         .labelStyle(AskMeetingLabelStyle(compact: compactToolbar))
                 }
                 .help("Ask about this meeting")
@@ -597,7 +597,7 @@ private struct MeetingWorkspaceDetail: View {
             .init(title: "Edit start and end…", identifier: "toolbar.meetingBoundaries", enabled: transcript != nil,
                   action: { editingBoundaries = true }),
             .init(title: "Reprocess", identifier: "toolbar.reprocess", children: [
-                .init(title: "Transcribe & Summarize", identifier: "toolbar.transcribeAndSummarize",
+                .init(title: "Transcribe & summarize", identifier: "toolbar.transcribeAndSummarize",
                       action: { app.reprocess(meeting, transcribe: true, summarize: true) }),
                 .init(title: "Transcribe only", identifier: "toolbar.transcribeOnly",
                       action: { app.reprocess(meeting, transcribe: true, summarize: false) }),
@@ -635,18 +635,15 @@ private struct MeetingWorkspaceDetail: View {
                 onExtractSelection: extractSelection,
                 onRestoreFullRecording: restoreFullRecording)
         } else {
-            HStack(spacing: 12) {
-                Image(systemName: "play.circle.fill").font(.system(size: 28))
+            HStack(spacing: 8) {
+                Image(systemName: documentLoading ? "waveform" : "speaker.slash")
+                    .accessibilityHidden(true)
                 Text(documentLoading ? "Loading recording…" : "No recording available")
-                    .font(AppFont.scaled(.callout))
                 Spacer(minLength: 0)
             }
+            .font(AppFont.scaled(.callout))
             .foregroundStyle(.secondary)
-            .frame(height: 30)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .todayCardSurface()
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .accessibilityIdentifier("meeting.audioPlaceholder")
         }
     }
@@ -820,9 +817,11 @@ private struct MeetingWorkspaceDetail: View {
     @ViewBuilder private var summaryTabContent: some View {
         if hasSummaryContent {
             if let summary = presentedSummary, let recap = SummaryPresentation.recap(summary) {
-                SectionPanelLead {
+                SectionPanel(title: Text("Recap"), systemImage: "doc.text", identifier: "meeting.recap") {
                     MeetingRecapView(text: recap)
                         .frame(maxWidth: proseWidth, alignment: .leading)
+                        .padding(.horizontal, SectionPanelMetric.inset)
+                        .padding(.vertical, 14)
                 }
             }
             decisionsSection
@@ -1238,11 +1237,10 @@ private struct MeetingWorkspaceDetail: View {
                             } ?? MeetingActionOwnerMenu.missingOwnerText,
                             at: .action(id: id, field: .owner))
                     }
-                    if let due = reference.due {
-                        append(
-                            ActionDuePresentation.label(due, spokenAt: reference.dueReferenceDate),
-                            at: .action(id: id, field: .due))
-                    }
+                    append(
+                        ActionListWording.dueLabel(for: reference, locale: app.settings.appLanguage.locale,
+                                                   localize: app.settings.appLanguage.catalog)?.text,
+                        at: .action(id: id, field: .due))
                     if let citation = reference.action.citations.first {
                         append(
                             Transcript.shortStamp(citation.start),
@@ -2136,7 +2134,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Name Speaker").font(.scaled(.title3).bold())
+            Text("Name speaker").font(.scaled(.title3).bold())
             if let sample = draft.sample {
                 HStack(alignment: .top, spacing: 12) {
                     Button { onPlay(sample) } label: {
@@ -2145,14 +2143,14 @@ private struct WorkspaceSpeakerRenameSheet: View {
                     .primaryActionButton()
                     .buttonBorderShape(.circle)
                     .disabled(!canPlay)
-                    .help("Play Voice")
-                    .accessibilityLabel("Play Voice")
+                    .help("Play voice")
+                    .accessibilityLabel("Play voice")
                     .accessibilityIdentifier("speaker.rename.playVoice")
                     VStack(alignment: .leading, spacing: 6) {
                         Text("“\(sample.text)”").font(.scaled(.body))
                             .fixedSize(horizontal: false, vertical: true)
                             .lineLimit(5)
-                        Text(Transcript.stamp(sample.start))
+                        Text(Transcript.shortStamp(sample.start))
                             .font(LBTokens.Typography.timestamp).foregroundStyle(.secondary)
                     }
                 }
@@ -2175,7 +2173,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     if !suggestions.isEmpty {
-                        Text("Suggested Names")
+                        Text("Suggested names")
                             .font(.scaled(.headline))
                         Text("Listen, choose a name, then save. These sources suggest names; attendance does not identify a voice.")
                             .workspaceTextRole(.supporting)
@@ -2214,7 +2212,7 @@ private struct WorkspaceSpeakerRenameSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack {
-                Button("Leave Unidentified", action: onReset)
+                Button("Leave unidentified", action: onReset)
                     .help("Clear the saved name and return to \(SpeakerDisplayName.label(draft.defaultName))")
                     .accessibilityIdentifier("speaker.rename.leaveUnidentified")
                 Spacer()
@@ -2343,41 +2341,6 @@ private struct WorkspaceSpeakerRenameSheet: View {
                 .padding(.vertical, 2)
                 .background(.quaternary, in: Capsule())
         }
-    }
-}
-
-struct EvidencePill: View {
-    let citation: OutcomeSourceCitation
-    var searchQuery = ""
-    var activeMatchIndex: Int?
-    var searchLocation: MeetingPageSearchMatch.Location?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label {
-                if let searchLocation {
-                    SearchHighlightedText(
-                        Transcript.stamp(citation.start),
-                        query: searchQuery,
-                        activeMatchIndex: activeMatchIndex)
-                    .id(searchLocation)
-                } else {
-                    Text(Transcript.stamp(citation.start))
-                }
-            } icon: {
-                Image(systemName: "quote.bubble")
-                    .foregroundStyle(.tint)
-            }
-                .font(AppFont.scaled(.callout).monospacedDigit())
-                .foregroundStyle(Brand.teal)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(citation.excerpt)
-        .accessibilityLabel("Jump to evidence at \(Transcript.stamp(citation.start))")
     }
 }
 

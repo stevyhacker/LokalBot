@@ -3,11 +3,13 @@ import SwiftUI
 
 struct PeopleSplit: View {
     @Environment(AppNavigator.self) private var navigator
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var selection: PersonRoute?
 
     var body: some View {
         NavigationSplitView {
             PeopleList(selection: $selection)
+                .environment(\.isListColumn, sizeClass == .regular)
         } detail: {
             NavigationStack {
                 if let selection {
@@ -44,6 +46,7 @@ struct PeopleList: View {
             }
         }
         .listStyle(.plain)
+        .listColumnSurface()
         .tint(Brand.tealFill)
         .overlay {
             if model.loaded && model.people.isEmpty {
@@ -52,6 +55,7 @@ struct PeopleList: View {
             }
         }
         .navigationTitle("People")
+        .toolbarTitleDisplayMode(selection == nil ? .automatic : .inlineLarge)
         .refreshable { await session.syncNow() }
         .task(id: session.revision) { await model.load(session) }
     }
@@ -61,7 +65,9 @@ struct PeopleList: View {
             NavigationLink(value: PersonRoute(id: person.id)) {
                 PersonRow(person: person, today: session.today)
             }
+            .listColumnRow(isSelected: selection?.wrappedValue?.id == person.id)
         }
+        .listSectionSeparator(.hidden, edges: .top)
     }
 }
 
@@ -79,7 +85,7 @@ struct PersonRow: View {
                 Text(summary(yours: yours, theirs: theirs))
                     .font(LBTokens.Typography.secondary)
                     .foregroundStyle(LBTokens.Palette.supporting)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
         }
         .padding(.vertical, 3)
@@ -124,14 +130,14 @@ struct PersonDetailScreen: View {
                     openWork(person, theirs: false)
                     openWork(person, theirs: true)
                     if !person.decisionsTogether.isEmpty {
-                        WorkspaceSection("Decisions Together", icon: "checkmark.seal") {
+                        WorkspaceSection("Decisions together") {
                             ForEach(Array(person.decisionsTogether.enumerated()), id: \.offset) { _, decision in
                                 LinkedTextRow(text: decision.text, meeting: model.meetings[decision.meetingId],
                                               meetingID: decision.meetingId)
                             }
                         }
                     }
-                    WorkspaceSection("Meetings Together", icon: "waveform.circle") {
+                    WorkspaceSection("Meetings together") {
                         if model.meetingsTogether.isEmpty {
                             EmptyWorkspaceRow("\(person.firstName) appears only as an action owner.")
                         } else {
@@ -152,7 +158,7 @@ struct PersonDetailScreen: View {
                     Button {
                         navigator.ask(about: nil, draft: "What's open between me and \(person.firstName)?")
                     } label: {
-                        Label("Ask About \(person.firstName)", systemImage: "sparkle.magnifyingglass")
+                        Label("Ask about \(person.firstName)", systemImage: "sparkle.magnifyingglass")
                     }
                 }
             }
@@ -179,8 +185,7 @@ struct PersonDetailScreen: View {
     @ViewBuilder private func openWork(_ person: Person, theirs: Bool) -> some View {
         let items = person.openWork.filter { $0.theirs == theirs }
         if !items.isEmpty {
-            WorkspaceSection(theirs ? "Waiting on \(person.firstName)" : "Waiting on You",
-                             icon: theirs ? "arrow.down.left.circle" : "arrow.up.right.circle") {
+            WorkspaceSection(theirs ? "Waiting on \(person.firstName)" : "Waiting on you") {
                 OpenWorkList(items: items.map {
                     OpenWorkItem(meetingID: $0.meetingId, actionID: $0.actionId, text: $0.text, dueDate: $0.dueDate,
                                  owner: theirs ? person.displayName : nil, status: .open)

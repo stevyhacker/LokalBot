@@ -708,6 +708,7 @@ final class RedesignUITests: XCTestCase {
         try launch(["LOKALBOT_SCREEN_MEMORY_DEMO": "1"])
         UITestHarness.clickSidebar("sidebar.settings", in: app)
         UITestHarness.selectSettingsCategory("Screen & activity", in: app)
+        try SyntheticFixture.plantExpiredActivity(in: fixture)
         let before = UserDefaults(suiteName: suite!)?.data(forKey: "lokalbotv3.settings")
         let review = app.buttons["Review expired context…"]
         UITestHarness.scrollTo(review, in: app)
@@ -718,6 +719,20 @@ final class RedesignUITests: XCTestCase {
         XCTAssertTrue(UITestHarness.waitUntil { !self.app.buttons["retention.confirm"].exists },
                       "Cancel should close retention review without applying its policy")
         XCTAssertEqual(UserDefaults(suiteName: suite!)?.data(forKey: "lokalbotv3.settings"), before)
+    }
+
+    func testRetentionReviewWithNothingExpiredDoesNotAskForConfirmation() throws {
+        try launch(["LOKALBOT_SCREEN_MEMORY_DEMO": "1"])
+        UITestHarness.clickSidebar("sidebar.settings", in: app)
+        UITestHarness.selectSettingsCategory("Screen & activity", in: app)
+        let review = app.buttons["Review expired context…"]
+        UITestHarness.scrollTo(review, in: app)
+        review.click()
+        let done = app.staticTexts.matching(NSPredicate(
+            format: "label == %@ OR value == %@", "Nothing needed to be deleted.", "Nothing needed to be deleted.")).firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["retention.confirm"].exists)
+        snapshot("retention-nothing-to-delete")
     }
 
     func testActionSearchPreservesSelectionAndCommandClickSelectsSeveral() throws {

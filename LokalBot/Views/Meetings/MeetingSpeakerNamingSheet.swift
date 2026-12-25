@@ -114,8 +114,8 @@ struct MeetingSpeakerNamingSheet: View {
             .buttonStyle(.plain)
             .disabled(!playable)
             .opacity(playable ? 1 : 0.4)
-            .help("Play Voice")
-            .accessibilityLabel("Play Voice")
+            .help("Play voice")
+            .accessibilityLabel("Play voice")
             .accessibilityValue(voice.label)
             .accessibilityIdentifier("meeting.naming.play.\(voice.id)")
             VStack(alignment: .leading, spacing: 6) {

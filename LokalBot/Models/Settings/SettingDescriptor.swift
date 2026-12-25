@@ -26,6 +26,9 @@ struct SettingDescriptor: Identifiable {
               let value = object[String(id.dropFirst("settings.".count))] else { return language.localized("Open details") }
         if let number = value as? NSNumber {
             if CFGetTypeID(number) == CFBooleanGetTypeID() { return language.localized(number.boolValue ? "On" : "Off") }
+            if id == "settings.retentionDays" {
+                return String(format: language.localized("%lld days"), number.intValue)
+            }
             return number.stringValue
         }
         if let string = value as? String { return string.isEmpty ? language.localized("Not set") : String(string.prefix(70)) }
@@ -294,7 +297,7 @@ struct SettingDescriptor: Identifiable {
               aliases: "read aloud speech voice kokoro text to speech tts"),
         .init(id: "settings.libraryLocation", title: "Library location", category: .privacy,
               aliases: "storage folder data finder application support path"),
-        .init(id: "settings.exportDiagnostics", title: "Export Diagnostics…", category: .advanced,
+        .init(id: "settings.exportDiagnostics", title: "Export diagnostics…", category: .advanced,
               aliases: "diagnostics logs support bug report health check zip"),
     ]
 }

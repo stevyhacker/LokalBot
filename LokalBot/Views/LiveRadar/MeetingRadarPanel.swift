@@ -26,7 +26,7 @@ struct MeetingRadarPanel: View {
                     Button {
                         app.liveRadarPanel.toggle()
                     } label: {
-                        Label("Floating Panel", systemImage: "rectangle.inset.topright.filled")
+                        Label("Floating panel", systemImage: "rectangle.inset.topright.filled")
                     }
                     .accessibilityIdentifier("live.radar.panel")
                 }
@@ -59,7 +59,7 @@ struct MeetingRadarPanel: View {
             Button("Retry Radar") { start() }
                 .accessibilityIdentifier("live.radar.retry")
         } else if unavailableReason != nil {
-            Button("Set Up…") { app.openSettings(tab: .recording) }
+            Button("Set up…") { app.openSettings(tab: .recording) }
                 .accessibilityIdentifier("live.radar.setup")
         } else {
             Button("Start Radar") { start() }
@@ -246,7 +246,7 @@ struct RadarItemList: View {
         let attention = newest.filter { $0.kind == .contradiction || $0.screenAnswer != nil || $0.answer != nil }
         return VStack(alignment: .leading, spacing: 16) {
             if !attention.isEmpty {
-                section(Text("Needs Attention")) {
+                section(Text("Needs attention")) {
                     VStack(spacing: 12) {
                         ForEach(attention) { card($0, prominent: true) }
                     }
@@ -352,7 +352,7 @@ struct RadarCard: View {
                     .accessibilityIdentifier("radar.lookup.\(item.id)")
             }
             if let followThrough, item.isUserCommitment {
-                Button("Follow Through…") { followThrough(item) }
+                Button("Follow through…") { followThrough(item) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .accessibilityIdentifier("radar.followThrough.\(item.id)")
@@ -445,7 +445,7 @@ struct RadarScreenAnswerView: View {
                         HStack {
                             Text(verbatim: source).font(.scaled(.caption)).foregroundStyle(.secondary)
                             Spacer()
-                            Button("Open Capture") {
+                            Button("Open capture") {
                                 enlarged = false
                                 app.openScreenSnapshot(answer.snapshotID)
                             }
@@ -608,7 +608,7 @@ private struct RadarCropThumbnailView: View {
                             Text(verbatim: sourceLabel).font(.scaled(.caption)).foregroundStyle(.secondary)
                             Spacer()
                             if let snapshotID {
-                                Button("Open Capture") {
+                                Button("Open capture") {
                                     enlarged = false
                                     app.openScreenSnapshot(snapshotID)
                                 }

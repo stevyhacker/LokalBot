@@ -781,7 +781,7 @@ pub fn custom_removal_blocker(
             roles.join(", ")
         ));
     }
-    downloaded.then(|| "Remove its download in Model Storage first.".to_string())
+    downloaded.then(|| "Remove its download in Model storage first.".to_string())
 }
 
 pub fn adopt_default_autocomplete(settings: &mut lokalbot_core::Settings) -> bool {

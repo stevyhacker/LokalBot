@@ -63,14 +63,15 @@ import me.dotenv.lokalbot.companion.data.RecordingState
 import me.dotenv.lokalbot.companion.data.SyncState
 import me.dotenv.lokalbot.companion.data.model.Manifest
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
 import me.dotenv.lokalbot.companion.ui.common.LibraryViewModel
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
 import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
+import me.dotenv.lokalbot.companion.ui.components.LinkButton
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.RowDivider
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
+import me.dotenv.lokalbot.companion.ui.components.accentButtonColors
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTokens
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
@@ -128,13 +129,13 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
         item(key = "settings") {
             CenteredColumn(LokalBotTokens.Spacing.readingMaxWidth) {
                 Column(verticalArrangement = Arrangement.spacedBy(LokalBotTokens.Spacing.sectionSpacing)) {
-                    PageHeader(stringResource(R.string.nav_settings), actions = { OverflowDestinationsButton() })
+                    PageHeader(stringResource(R.string.nav_settings))
 
                     if (viewModel.isSample) {
                         WorkspaceSection(stringResource(R.string.settings_sample_title)) {
                             Text(stringResource(R.string.settings_sample_message), style = LokalBotType.secondary, color = LokalBotTheme.supportingText)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = actions.onPair, colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill)) {
+                                Button(onClick = actions.onPair, colors = accentButtonColors()) {
                                     Text(stringResource(R.string.welcome_pair))
                                 }
                                 OutlinedButton(onClick = actions.onRemoveLibrary) { Text(stringResource(R.string.settings_leave_sample)) }
@@ -162,7 +163,7 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
                             Button(
                                 onClick = viewModel::syncNow,
                                 enabled = !syncing,
-                                colors = ButtonDefaults.buttonColors(containerColor = palette.accentFill),
+                                colors = accentButtonColors(),
                             ) { Text(stringResource(if (syncing) R.string.settings_syncing else R.string.settings_sync_now)) }
                             Text(stringResource(R.string.settings_tailscale_hint), style = LokalBotType.caption, color = LokalBotTheme.supportingText)
                         }
@@ -214,7 +215,7 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
                                 checked = actions.appLockEnabled,
                                 onCheckedChange = null,
                                 enabled = actions.appLockAvailable,
-                                colors = SwitchDefaults.colors(checkedTrackColor = palette.accentFill),
+                                colors = SwitchDefaults.colors(checkedTrackColor = palette.accentFill, checkedThumbColor = Color.White),
                             )
                         }
                     }
@@ -230,7 +231,7 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
 
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(stringResource(R.string.settings_version, actions.versionName), style = LokalBotType.caption, color = LokalBotTheme.supportingText)
-                        TextButton(onClick = { licenseOpen = true }) { Text(stringResource(R.string.settings_licenses)) }
+                        LinkButton(stringResource(R.string.settings_licenses), onClick = { licenseOpen = true })
                     }
                 }
             }
