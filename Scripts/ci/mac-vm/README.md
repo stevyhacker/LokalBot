@@ -1,0 +1,79 @@
+# Mac CI in a VM on the maintainer's Mac
+
+GitHub's Mac runners are sometimes so short that a job waits 15 minutes and is
+then dropped ("The job was not acquired by Runner"). While this is running,
+two jobs go to a virtual machine on the maintainer's own Mac instead:
+
+- **Build**: `xcodebuild (macOS)`
+- **Companion iOS**: `Kit tests, app build and end-to-end test`
+
+Everything else stays on GitHub: the unit tests, the UI tests, the nightly runs
+and every release job.
+
+## Using it
+
+```bash
+Scripts/ci/mac-vm/mac-vm.py start     # take jobs; returns at once
+Scripts/ci/mac-vm/mac-vm.py status    # what it's doing, and any job waiting for this Mac
+Scripts/ci/mac-vm/mac-vm.py stop      # finish the current job, then stop
+Scripts/ci/mac-vm/mac-vm.py stop --now
+```
+
+It takes a job about a minute after `start`. It stops by itself after two hours
+without a job (`--idle-minutes` changes that), and it doesn't take new jobs on
+battery. It keeps the Mac awake while it runs, but closing the lid still puts the
+Mac to sleep and fails the job.
+
+A run picks its runner when it starts, so:
+
+- A run that was already waiting for GitHub doesn't move here. Cancel it and use
+  **Re-run all jobs**. **Re-run failed jobs** keeps the earlier pick.
+- A job that was sent here waits for this Mac, even after `stop`. `stop` lists
+  such jobs; cancel those runs and use **Re-run all jobs**.
+- There is one VM, so a second job waits for the first to finish.
+
+`SELF_HOSTED_RUNNERS` set to `off` sends everything to GitHub, as for the
+[Linux and Windows machines](../../../LinuxWindows/scripts/ci/runners/README.md).
+The same `RUNNER_STATUS_TOKEN` lets the picker see whether the VM is idle.
+
+## Setting it up
+
+It needs Apple silicon, 32 GB of memory or more, and about 140 GB on an APFS
+drive. An external SSD is fine.
+
+```bash
+brew install openai/tools/tart gh
+Scripts/ci/mac-vm/mac-vm.py setup --home "/Volumes/DRIVE/LokalBot CI VM"
+```
+
+`setup` downloads the pinned macOS and Xcode image (about 70 GB), adds the pinned
+Actions runner and Rust, locks the VM down, starts a Simulator once so later
+starts are quick, and saves the result as the copy every job starts from. Run it
+again after changing `IMAGE` or `PINS` in `mac-vm.py`, or
+`LinuxWindows/rust-toolchain.toml`. The Xcode version has to match `build.yml`.
+
+To remove it, run `stop` and delete the folder.
+
+## What a job can and can't do
+
+Jobs run code from the repository's branches and pull requests. The picker never
+sends a pull request from a fork here, and the repository requires approval
+before any outside contributor's workflow runs. Beyond that:
+
+| | |
+|---|---|
+| Between jobs | Each job gets a new copy of the VM, which is deleted afterwards. Its runner is registered for one job only |
+| The Mac's files | Nothing is shared: no folders, clipboard, audio or USB devices |
+| Networks | The VM's packet filter blocks Tailscale, the home network and the Mac itself. Names resolve through public DNS servers |
+| Account | Jobs run as `runner`, which has no administrator rights, so a job can't turn the packet filter off. The image's default password is replaced with a random one nobody keeps |
+| Secrets | None: neither job uses a repository secret |
+| GitHub's caches | Read only, because release builds restore some of the same caches |
+
+`check-isolation.sh` tests this inside every new VM, as the account a job uses,
+before the VM registers with GitHub. If anything is reachable that shouldn't be,
+the VM is deleted and takes no job.
+
+The packet filter runs inside the VM. A job that got administrator rights through
+a flaw in macOS could turn it off and reach the home network. Blocking from
+outside the VM (`tart run --net-softnet`) would stop that too, but it needs
+Softnet installed with root rights on the Mac.

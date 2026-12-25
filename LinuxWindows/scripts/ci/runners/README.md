@@ -5,6 +5,8 @@ its Linux and Windows jobs on the maintainer's own machines when they are
 online and idle, and on GitHub's runners otherwise. "Companion Android"
 (`.github/workflows/companion-android.yml`) does the same on a second runner on
 the Linux machine, so the two can run side by side.
+The Mac jobs have a similar arrangement, in a VM that is started by hand:
+[Mac CI in a VM](../../../../Scripts/ci/mac-vm/README.md).
 A self-hosted runner keeps a warm cargo target directory between jobs, so a run
 there rebuilds only what changed instead of restoring a cache.
 

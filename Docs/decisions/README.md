@@ -39,6 +39,6 @@ the bar a decision has to clear.
 | [0020](0020-app-shell-and-ui.md) | App shell and UI | 31 |
 | [0021](0021-storage-sealing-and-retention.md) | Storage, sealing and retention | 63 |
 | [0022](0022-platform-integration.md) | Platform integration | 45 |
-| [0023](0023-updates-packaging-and-release.md) | Updates, packaging and release | 47 |
+| [0023](0023-updates-packaging-and-release.md) | Updates, packaging and release | 58 |
 | [0024](0024-testing.md) | Testing | 25 |
 | [0025](0025-shadow-mode.md) | Shadow Mode | 6 |

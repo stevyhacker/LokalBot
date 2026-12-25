@@ -301,6 +301,30 @@ CI jobs run code from pull requests, so the runner blocks the Tailscale network 
 
 Where: `LinuxWindows/scripts/ci/runners/setup-linux-runner.sh` (`DENY`).
 
+### Mac jobs run on the maintainer's Mac only inside a throwaway VM
+
+GitHub dropped 24 of 111 Mac jobs between 2026-12-20 and 2026-12-25 because no runner was free. The Mac that could take them is the maintainer's everyday laptop, so a runner installed on it directly would hand pull-request code their files, Keychain and Tailscale network. Each job gets its own copy of a Tart VM and a runner registered for that job only, and the copy is deleted afterwards. Only the Build compile job and Companion iOS go there: neither uses a secret, and nothing they build is released. UI tests, unit tests, nightly runs and release jobs stay on GitHub.
+
+Where: `Scripts/ci/mac-vm/mac-vm.py`, `.github/workflows/pick-mac-runner.yml`, `Scripts/tests/test_mac_vm_runner.py`.
+
+### The Mac VM blocks private networks from inside, as an account that cannot undo it
+
+Softnet, Tart's filter outside the VM, needs root on the Mac. Instead, the VM's own packet filter blocks the same networks as the Linux runner, plus the Mac itself, and jobs run as `runner`, which has no administrator rights. The image ships an `admin` account with the password `admin` and passwordless `sudo`, so setup replaces that password with a random one; otherwise a job could become `admin` and turn the filter off. Commands from the Mac reach the VM over a virtual socket that only the Mac can use, so the filter can block every incoming connection. `check-isolation.sh` proves the block as the job's account before each VM registers with GitHub.
+
+Where: `Scripts/ci/mac-vm/guest/pf.conf`, `Scripts/ci/mac-vm/guest/provision.sh`, `Scripts/ci/mac-vm/guest/check-isolation.sh`.
+
+### Self-hosted Macs read GitHub's caches but never write them
+
+`release.yml` restores the same `vendor-` and `lokalbot-sync-`/`lokalbot-infer-` caches as Build, and their keys don't name the machine that built them. Anything saved from a self-hosted Mac could end up in a release, so those steps use `actions/cache/restore` there and `actions/cache` only when `runner.environment` is `github-hosted`.
+
+Where: `.github/workflows/build.yml`, `.github/actions/lokalbot-sync/action.yml`, `.github/actions/lokalbot-infer/action.yml`.
+
+### A failed runner pick falls back to GitHub instead of skipping the check
+
+GitHub counts a skipped required check as passed. If the Build job simply needed the pick job, a pick that failed or was dropped would skip `xcodebuild (macOS)` and let a pull request merge without compiling. The job therefore runs unless cancelled, and uses `macos-26` when there is no pick.
+
+Where: `.github/workflows/build.yml` (`build`), `.github/workflows/companion-ios.yml` (`ios`).
+
 ## Plugin directories
 
 ### The Claude plugin starts no local MCP server
