@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Server transkripsi Anda menerima kosakata ini, termasuk nama yang ditambahkan, bersama audio.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Navigasi   ↩ Jalankan   esc Tutup";
 "Questions you ask appear here." = "Pertanyaan yang Anda ajukan muncul di sini.";
+"Tasks you start appear here." = "Tugas yang Anda mulai muncul di sini.";
 "Retention updated. Reviewed cleanup completed." = "Retensi diperbarui. Pembersihan yang ditinjau selesai.";
 "Keep unsaved screen text and metadata indefinitely." = "Simpan teks layar dan metadata yang tidak disimpan tanpa batas waktu.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Hapus teks layar, metadata, dan vektor pencarian yang tidak disimpan sesuai jadwal yang sama.";

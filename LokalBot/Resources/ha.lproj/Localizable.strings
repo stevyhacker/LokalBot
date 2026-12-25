@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Sabar rubuta magana tana karɓar wannan ƙamus, har da duk sunayen da aka ƙara, tare da sautin.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Kewaya   ↩ Gudanar   esc Rufe";
 "Questions you ask appear here." = "Tambayoyin da kuke yi sun bayyana a nan.";
+"Tasks you start appear here." = "Ayyukan da kuka fara suna bayyana a nan.";
 "Retention updated. Reviewed cleanup completed." = "An sabunta riƙewa. An kammala tsaftacewar da aka duba.";
 "Keep unsaved screen text and metadata indefinitely." = "Riƙe rubutun allo da metadata da ba a adana ba har abada.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Goge rubutun allo da ba a adana ba, metadata, da vectors na bincike a kan jadawali ɗaya.";

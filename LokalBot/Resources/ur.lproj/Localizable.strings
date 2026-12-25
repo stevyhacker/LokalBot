@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "آپ کا نقل نویسی سرور یہ ذخیرۂ الفاظ، بشمول کسی بھی شامل کردہ نام، آڈیو کے ساتھ وصول کرتا ہے۔";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ نیویگیٹ   ↩ چلائیں   esc بند کریں";
 "Questions you ask appear here." = "آپ کے پوچھے گئے سوالات یہاں ظاہر ہوتے ہیں۔";
+"Tasks you start appear here." = "آپ کے شروع کیے گئے کام یہاں ظاہر ہوتے ہیں۔";
 "Retention updated. Reviewed cleanup completed." = "برقرار رکھنے کی ترتیب اپ ڈیٹ ہو گئی۔ جائزہ لی گئی صفائی مکمل ہو گئی۔";
 "Keep unsaved screen text and metadata indefinitely." = "غیر محفوظ اسکرین متن اور میٹا ڈیٹا غیر معینہ مدت تک رکھیں۔";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "غیر محفوظ اسکرین متن، میٹا ڈیٹا اور تلاش کے ویکٹرز اسی شیڈول پر حذف کریں۔";

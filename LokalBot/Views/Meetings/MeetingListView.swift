@@ -61,7 +61,7 @@ struct MeetingListView: View {
             List(selection: $app.selectedMeetingIDs) {
                 ForEach(groupedMeetings, id: \.label) { group in
                     Group {
-                        SectionHeader(text: group.label)
+                        SectionHeader(text: LocalizedStringKey(group.label))
                             .selectionDisabled(true)
                         ForEach(group.items) { meeting in
                             MeetingRowView(meeting: meeting,
@@ -209,7 +209,7 @@ struct MeetingListView: View {
             .filter { matchesQuery($0) || $0.id == app.evidenceMeetingID }
         let groups = Dictionary(grouping: all) { calendar.startOfDay(for: $0.startedAt) }
         var result = groups.keys.sorted(by: >).map { day in
-            (label: Self.dayLabel(day), items: groups[day]!.sorted { $0.startedAt > $1.startedAt })
+            (label: dayLabel(day), items: groups[day]!.sorted { $0.startedAt > $1.startedAt })
         }
         if let live = app.currentMeeting, matchesQuery(live) || live.id == app.evidenceMeetingID {
             result.insert((label: "Recording now", items: [live]), at: 0)
@@ -241,12 +241,12 @@ struct MeetingListView: View {
         app.meetings.filter { !$0.isMergedSource && app.pipeline.stages[$0.id]?.isFailure == true }
     }
 
-    private static func dayLabel(_ day: Date) -> String {
+    private func dayLabel(_ day: Date) -> String {
         if Calendar.current.isDateInToday(day) { return "Today" }
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        return day.formatted(.dateTime.weekday(.wide).day().month(.wide)
+            .locale(app.settings.appLanguage.locale))
     }
-
 }
 
 struct MeetingRenameSheet: View {

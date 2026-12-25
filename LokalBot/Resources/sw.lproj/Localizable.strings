@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Seva yako ya unukuzi hupokea msamiati huu, ikiwemo majina yoyote yaliyoongezwa, pamoja na sauti.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Vinjari   ↩ Endesha   esc Funga";
 "Questions you ask appear here." = "Maswali unayouliza yanaonekana hapa.";
+"Tasks you start appear here." = "Kazi unazoanzisha zinaonekana hapa.";
 "Retention updated. Reviewed cleanup completed." = "Uhifadhi umesasishwa. Usafishaji uliokaguliwa umekamilika.";
 "Keep unsaved screen text and metadata indefinitely." = "Hifadhi maandishi ya skrini yasiyohifadhiwa na metadata bila kikomo.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Futa maandishi ya skrini yasiyohifadhiwa, metadata, na vekta za utafutaji kwa ratiba ileile.";

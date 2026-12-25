@@ -2856,6 +2856,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "你的转写服务器会随音频一起接收此词汇，包括任何添加的姓名。";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ 导航   ↩ 运行   esc 关闭";
 "Questions you ask appear here." = "您提出的问题将出现在这里。";
+"Tasks you start appear here." = "您开始的任务将出现在这里。";
 "Retention updated. Reviewed cleanup completed." = "保留期限已更新。已确认的清理已完成。";
 "Keep unsaved screen text and metadata indefinitely." = "无限期保留未保存的屏幕文字和元数据。";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "按同样的时间表删除未保存的屏幕文字、元数据和搜索向量。";

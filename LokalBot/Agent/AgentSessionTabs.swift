@@ -27,6 +27,7 @@ final class AgentSessionTabs: ObservableObject {
         @MainActor var isUntouched: Bool {
             controller.status(hasSavedConversation: saved != nil) == .notStarted && record.title == nil
                 && controller.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && controller.attachments.isEmpty
         }
     }
 

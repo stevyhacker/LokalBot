@@ -102,17 +102,26 @@ impl AgentPage {
                     .into_any_element(),
             );
         }
-        if rows.is_empty() && !query.is_empty() {
+        let empty_message = if !rows.is_empty() {
+            None
+        } else if !query.is_empty() {
+            Some(lokalbot_i18n::format(
+                "No tasks match “{query}”.",
+                &[("query", query.clone())],
+            ))
+        } else if self.show_archived {
+            None
+        } else {
+            Some(lokalbot_i18n::tr("Tasks you start appear here.").to_string())
+        };
+        if let Some(message) = empty_message {
             list.push(
                 div()
                     .px(px(18.))
                     .py(px(6.))
                     .text_size(ty::SECONDARY)
                     .text_color(lb.text_secondary)
-                    .child(lokalbot_i18n::format(
-                        "No tasks match “{query}”.",
-                        &[("query", query.clone())],
-                    ))
+                    .child(message)
                     .into_any_element(),
             );
         }
@@ -260,7 +269,9 @@ impl AgentPage {
             .filter(|tab| tab.record.is_archived == self.show_archived)
             .filter(|tab| {
                 super::task_status(tab) != TaskStatus::NotStarted
+                    || tab.record.title.is_some()
                     || !tab.session.draft.trim().is_empty()
+                    || !tab.session.attachments.is_empty()
             })
             .filter(|tab| {
                 query.is_empty() || {

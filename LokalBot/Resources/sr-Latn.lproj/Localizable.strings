@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Vaš server za transkripciju prima ovaj rečnik, uključujući sva dodata imena, zajedno sa zvukom.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Kretanje   ↩ Pokreni   esc Zatvori";
 "Questions you ask appear here." = "Ovde se pojavljuju pitanja koja postavljate.";
+"Tasks you start appear here." = "Ovde se pojavljuju zadaci koje započnete.";
 "Retention updated. Reviewed cleanup completed." = "Čuvanje je ažurirano. Pregledano čišćenje je završeno.";
 "Keep unsaved screen text and metadata indefinitely." = "Čuvaj nesačuvani tekst ekrana i metapodatke neograničeno.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Briši nesačuvani tekst ekrana, metapodatke i vektore pretrage po istom rasporedu.";

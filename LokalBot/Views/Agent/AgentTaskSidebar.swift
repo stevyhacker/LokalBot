@@ -27,13 +27,23 @@ struct AgentTaskSidebar: View {
                 }.padding(.horizontal, 14).padding(.bottom, 8)
             }
             List(selection: Binding<UUID?>(get: { sessions.selectedID }, set: { if let id = $0 { sessions.select(id) } })) {
+                if sections.isEmpty, query.isEmpty, !showArchived {
+                    Text("Tasks you start appear here.")
+                        .font(.scaled(.callout))
+                        .workspaceSupportingForeground()
+                        .selectionDisabled(true)
+                        .listRowSeparator(.hidden)
+                }
                 ForEach(sections) { section in
-                    Section {
+                    Group {
+                        SectionHeader(text: section.title(locale: language.locale, localize: language.catalog) as String)
+                            .padding(.top, 6)
+                            .selectionDisabled(true)
+                            .listRowSeparator(.hidden)
+                            .accessibilityAddTraits(.isHeader)
                         ForEach(section.ids.compactMap { id in filtered.first { $0.id == id } }) { task in
                             row(task, in: section)
                         }
-                    } header: {
-                        Text(verbatim: section.title(locale: language.locale, localize: language.catalog))
                     }
                 }
             }
@@ -143,7 +153,6 @@ struct AgentTaskSidebar: View {
 }
 
 private struct AgentTaskRow: View {
-    @Environment(\.backgroundProminence) private var prominence
     let task: AgentSessionTabs.Tab
     let time: String?
     let language: AppLanguage
@@ -167,10 +176,6 @@ private struct AgentTaskRow: View {
         task.record.title ?? controller.sessionTitle ?? task.saved?.title ?? language.localized("New task")
     }
 
-    private func tint(_ color: Color) -> AnyShapeStyle {
-        prominence == .increased ? AnyShapeStyle(LBTokens.Palette.selectedIcon) : AnyShapeStyle(color)
-    }
-
     private var toneColor: Color {
         switch status.tone {
         case .attention: LBTokens.Palette.attentionText
@@ -186,7 +191,7 @@ private struct AgentTaskRow: View {
                     ProgressView().controlSize(.small).scaleEffect(0.75)
                 } else {
                     Image(systemName: task.record.isArchived && status.tone == .quiet ? "archivebox" : status.symbol)
-                        .foregroundStyle(tint(status.tone == .attention ? toneColor : .secondary))
+                        .foregroundStyle(.selectableRow(status.tone == .attention ? toneColor : .secondary))
                 }
             }
             .frame(width: 16, height: 16).padding(.top, 1)
@@ -200,7 +205,7 @@ private struct AgentTaskRow: View {
                             .foregroundStyle(.secondary).fixedSize()
                     }
                 }
-                Text(verbatim: line).font(.scaled(.callout)).foregroundStyle(tint(toneColor)).lineLimit(1)
+                Text(verbatim: line).font(.scaled(.callout)).foregroundStyle(.selectableRow(toneColor)).lineLimit(1)
             }
         }
         .padding(.vertical, 4)

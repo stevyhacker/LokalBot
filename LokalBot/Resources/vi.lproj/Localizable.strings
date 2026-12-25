@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Máy chủ chép lời của bạn nhận từ vựng này, kể cả các tên đã thêm, cùng với âm thanh.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Di chuyển   ↩ Chạy   esc Đóng";
 "Questions you ask appear here." = "Các câu hỏi bạn đặt ra sẽ xuất hiện ở đây.";
+"Tasks you start appear here." = "Các tác vụ bạn bắt đầu sẽ xuất hiện ở đây.";
 "Retention updated. Reviewed cleanup completed." = "Đã cập nhật thời gian lưu giữ. Việc dọn dẹp đã xem lại đã hoàn tất.";
 "Keep unsaved screen text and metadata indefinitely." = "Giữ văn bản màn hình chưa lưu và siêu dữ liệu vô thời hạn.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Xóa văn bản màn hình chưa lưu, siêu dữ liệu và vector tìm kiếm theo cùng lịch.";

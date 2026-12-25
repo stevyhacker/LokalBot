@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "మీ ట్రాన్స్‌క్రిప్షన్ సర్వర్ ఆడియోతో పాటు ఈ పదజాలాన్ని, జోడించిన పేర్లతో సహా, అందుకుంటుంది.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ నావిగేట్   ↩ నడపండి   esc మూసివేయండి";
 "Questions you ask appear here." = "మీరు అడిగే ప్రశ్నలు ఇక్కడ కనిపిస్తాయి.";
+"Tasks you start appear here." = "మీరు ప్రారంభించే పనులు ఇక్కడ కనిపిస్తాయి.";
 "Retention updated. Reviewed cleanup completed." = "నిల్వ వ్యవధి అప్‌డేట్ అయింది. సమీక్షించిన శుభ్రత పూర్తయింది.";
 "Keep unsaved screen text and metadata indefinitely." = "సేవ్ చేయని స్క్రీన్ వచనం, మెటాడేటాను నిరవధికంగా ఉంచండి.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "సేవ్ చేయని స్క్రీన్ వచనం, మెటాడేటా, శోధన వెక్టర్‌లను అదే షెడ్యూల్‌లో తొలగించండి.";

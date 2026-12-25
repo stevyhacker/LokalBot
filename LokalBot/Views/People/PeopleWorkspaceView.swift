@@ -279,12 +279,12 @@ struct PeopleListColumn: View {
                     LoadingStateLabel(language.localized("Loading…"), font: AppFont.scaled(.body))
                 } else if people.isEmpty {
                     Text("People appear after meetings with calendar attendees, named speakers, or named action owners.")
-                        .font(.scaled(.callout)).foregroundStyle(.secondary)
+                        .font(.scaled(.callout)).workspaceSupportingForeground()
                         .multilineTextAlignment(.center)
                         .padding(24)
                 } else if content.isEmpty {
                     Text("No matches")
-                        .font(.scaled(.callout)).foregroundStyle(.secondary)
+                        .font(.scaled(.callout)).workspaceSupportingForeground()
                         .padding(24)
                 }
             }

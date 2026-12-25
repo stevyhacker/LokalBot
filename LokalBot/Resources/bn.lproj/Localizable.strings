@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "আপনার প্রতিলিপি সার্ভার অডিওর সঙ্গে এই শব্দভান্ডার পায়, যোগ করা নামসহ।";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ নেভিগেট   ↩ চালান   esc বন্ধ করুন";
 "Questions you ask appear here." = "আপনি যে প্রশ্নগুলি জিজ্ঞাসা করেন তা এখানে উপস্থিত হয়৷";
+"Tasks you start appear here." = "আপনি যে কাজগুলি শুরু করেন তা এখানে দেখা যাবে।";
 "Retention updated. Reviewed cleanup completed." = "সংরক্ষণকাল আপডেট হয়েছে। পর্যালোচিত পরিষ্কার সম্পূর্ণ হয়েছে।";
 "Keep unsaved screen text and metadata indefinitely." = "সংরক্ষিত নয় এমন স্ক্রিনের পাঠ্য ও মেটাডেটা অনির্দিষ্টকাল রাখুন।";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "সংরক্ষিত নয় এমন স্ক্রিনের পাঠ্য, মেটাডেটা ও সার্চ ভেক্টর একই সময়সূচিতে মুছুন।";

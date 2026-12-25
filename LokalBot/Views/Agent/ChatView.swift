@@ -855,15 +855,15 @@ private struct ConversationListContent: View {
                 if historySections.isEmpty, historyQuery.isEmpty {
                     Text("Questions you ask appear here.")
                         .font(AppFont.scaled(.callout))
-                        .foregroundStyle(.secondary)
+                        .workspaceSupportingForeground()
                 } else if historySections.isEmpty {
                     Text("No questions match “\(historyQuery)”.")
                         .font(AppFont.scaled(.callout))
-                        .foregroundStyle(.secondary)
+                        .workspaceSupportingForeground()
                 } else {
                     ForEach(historySections, id: \.title) { section in
                         Group {
-                            Text(section.title)
+                            Text(LocalizedStringKey(section.title))
                                 .font(AppFont.scaled(.callout).weight(.semibold))
                                 .workspaceTextRole(.metadata)
                                 .accessibilityAddTraits(.isHeader)

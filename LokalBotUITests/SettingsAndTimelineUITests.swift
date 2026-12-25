@@ -82,7 +82,7 @@ final class SettingsUITests: XCTestCase {
         let models = app.buttons["settings.overview.models"]
         UITestHarness.scrollTo(models, in: app, within: overview)
         models.click()
-        XCTAssertTrue(app.descendants(matching: .any)["models.settings"].waitForExistence(timeout: 6),
+        XCTAssertTrue(app.descendants(matching: .any)["models.content"].waitForExistence(timeout: 6),
                       "Overview's Models row opens Models")
 
         UITestHarness.selectSettingsCategory("Overview", in: app)

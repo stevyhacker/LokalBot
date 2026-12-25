@@ -18,7 +18,7 @@ struct ActionDetailsPane: View {
             } else {
                 Text("No action selected")
                     .font(.scaled(.body))
-                    .foregroundStyle(.secondary)
+                    .workspaceSupportingForeground()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityIdentifier("actions.details.empty")
             }

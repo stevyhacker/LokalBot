@@ -291,14 +291,14 @@ struct ProjectsListColumn: View {
                 } else if hasLoaded && hasNoProjects {
                     VStack(spacing: 10) {
                         Text("Add the projects you work on, and LokalBot gathers their meetings, actions, and decisions. It also suggests names that come up in \(ProjectTopicDetector.minimumMeetings) or more meetings.")
-                            .font(.scaled(.callout)).foregroundStyle(.secondary)
+                            .font(.scaled(.callout)).workspaceSupportingForeground()
                             .multilineTextAlignment(.center)
                         Button("Track a project", action: onAdd)
                     }
                     .padding(24)
                 } else if content.isEmpty && !projects.isEmpty {
                     Text("No matches")
-                        .font(.scaled(.callout)).foregroundStyle(.secondary)
+                        .font(.scaled(.callout)).workspaceSupportingForeground()
                         .padding(24)
                 }
             }

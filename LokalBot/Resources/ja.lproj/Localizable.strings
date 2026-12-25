@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "文字起こしサーバーは、追加した名前を含むこの語彙を、音声とともに受け取ります。";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ 移動   ↩ 実行   esc 閉じる";
 "Questions you ask appear here." = "ここに質問が表示されます。";
+"Tasks you start appear here." = "開始したタスクがここに表示されます。";
 "Retention updated. Reviewed cleanup completed." = "保持期間を更新しました。確認済みのクリーンアップが完了しました。";
 "Keep unsaved screen text and metadata indefinitely." = "保存していない画面テキストとメタデータを無期限に保持します。";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "保存していない画面テキスト、メタデータ、検索ベクトルも同じ期間で削除します。";

@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Your transcription server dey receive this vocabulary, including any names wey you add, with the audio.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Move around   ↩ Run   esc Close";
 "Questions you ask appear here." = "Questions wey you ask dey appear here.";
+"Tasks you start appear here." = "Tasks wey you start dey appear here.";
 "Retention updated. Reviewed cleanup completed." = "Retention don update. Reviewed cleanup don complete.";
 "Keep unsaved screen text and metadata indefinitely." = "Keep unsaved screen text and metadata forever.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Delete unsaved screen text, metadata, and search vectors for the same schedule.";

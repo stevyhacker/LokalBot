@@ -63,7 +63,6 @@ struct SettingsSidebar: View {
 
 private struct SettingsIdentityRow: View {
     @EnvironmentObject private var app: AppState
-    @Environment(\.backgroundProminence) private var prominence
     let status: SettingsStatus
 
     var body: some View {
@@ -79,7 +78,7 @@ private struct SettingsIdentityRow: View {
                     .accessibilityIdentifier("settings.identity")
                 Text(verbatim: status.summary.string(app.settings.appLanguage.catalog))
                     .font(.scaled(.callout))
-                    .foregroundStyle(summaryStyle)
+                    .foregroundStyle(.selectableRow(status.needsAttention ? LBTokens.Palette.attentionText : .secondary))
                     .lineLimit(2)
                     .accessibilityIdentifier("settings.identity.summary")
             }
@@ -88,20 +87,12 @@ private struct SettingsIdentityRow: View {
         .padding(.vertical, 5)
         .contentShape(Rectangle())
     }
-
-    private var summaryStyle: AnyShapeStyle {
-        if prominence == .increased { return AnyShapeStyle(LBTokens.Palette.selectedIcon) }
-        return status.needsAttention ? AnyShapeStyle(LBTokens.Palette.attentionText) : AnyShapeStyle(.secondary)
-    }
 }
 
-private struct SettingsCategoryRow: View {
-    @Environment(\.backgroundProminence) private var prominence
+struct SettingsCategoryRow: View {
     let page: AppState.SettingsTab
     let state: SettingsStatus.RowState
     let badge: Int
-
-    private var selected: Bool { prominence == .increased }
 
     var body: some View {
         HStack(spacing: 6) {
@@ -109,7 +100,7 @@ private struct SettingsCategoryRow: View {
                 Text(LocalizedStringKey(page.displayName))
             } icon: {
                 Image(systemName: page.icon)
-                    .foregroundStyle(selected ? LBTokens.Palette.selectedIcon : Brand.teal)
+                    .foregroundStyle(.selectableRow(Brand.teal))
             }
             .font(.scaled(.body))
             Spacer(minLength: 4)
@@ -125,12 +116,12 @@ private struct SettingsCategoryRow: View {
             } else if state == .paused {
                 Text("Paused")
                     .font(.scaled(.subheadline).weight(.semibold))
-                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(LBTokens.Palette.attentionText))
+                    .foregroundStyle(.selectableRow(LBTokens.Palette.attentionText))
                     .accessibilityIdentifier("settings.category.\(page.rawValue).state")
             } else if state == .off {
                 Text("Off")
                     .font(.scaled(.subheadline))
-                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(.selectableRow(.secondary))
                     .accessibilityIdentifier("settings.category.\(page.rawValue).state")
             }
         }

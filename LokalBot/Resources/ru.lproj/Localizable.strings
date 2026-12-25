@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Ваш сервер расшифровки получает этот словарь, включая добавленные имена, вместе с аудио.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Навигация   ↩ Выполнить   esc Закрыть";
 "Questions you ask appear here." = "Здесь отображаются вопросы, которые вы задаете.";
+"Tasks you start appear here." = "Здесь отображаются начатые вами задачи.";
 "Retention updated. Reviewed cleanup completed." = "Срок хранения обновлён. Проверенная очистка выполнена.";
 "Keep unsaved screen text and metadata indefinitely." = "Хранить несохранённый текст экрана и метаданные бессрочно.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Удалять несохранённый текст экрана, метаданные и поисковые векторы по тому же расписанию.";

@@ -46,6 +46,9 @@ final class AgentSessionTabsTests: XCTestCase {
         second.controller.draft = "plan the week"
         XCTAssertFalse(second.isUntouched)
         second.controller.draft = ""
+        second.controller.attachments = [.file(root.appendingPathComponent("plan.md"))]
+        XCTAssertFalse(second.isUntouched, "an attached source is work the list must not hide")
+        second.controller.attachments = []
 
         await first.controller.start()
         await second.controller.start()

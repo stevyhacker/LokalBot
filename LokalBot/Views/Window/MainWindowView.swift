@@ -246,8 +246,7 @@ struct MainWindowView: View {
 
 }
 
-private struct SidebarDestinationLabel: View {
-    @Environment(\.backgroundProminence) private var prominence
+struct SidebarDestinationLabel: View {
     let title: String
     let systemImage: String
     let scriptedLabelColor: Color?
@@ -257,7 +256,7 @@ private struct SidebarDestinationLabel: View {
         HStack(spacing: 10) {
             Image(systemName: systemImage)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(prominence == .increased ? LBTokens.Palette.selectedIcon : Brand.teal)
+                .foregroundStyle(.selectableRow(Brand.teal))
                 .frame(width: 18)
                 .accessibilityHidden(true)
             Text(LocalizedStringKey(title))

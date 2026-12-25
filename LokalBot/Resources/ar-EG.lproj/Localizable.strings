@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "خادم التفريغ النصي بتاعك بيستقبل المفردات دي، بما فيها أي أسماء اتضافت، مع الصوت.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ تنقّل   ↩ شغّل   esc إغلاق";
 "Questions you ask appear here." = "الأسئلة التي تطرحها تظهر هنا.";
+"Tasks you start appear here." = "المهام اللي تبدأها بتظهر هنا.";
 "Retention updated. Reviewed cleanup completed." = "الاحتفاظ اتحدّث. التنظيف اللي اتراجع خلص.";
 "Keep unsaved screen text and metadata indefinitely." = "احتفظ بنص الشاشة غير المحفوظ والبيانات الوصفية لأجل غير مسمى.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "احذف نص الشاشة غير المحفوظ والبيانات الوصفية ومتجهات البحث على نفس الجدول.";

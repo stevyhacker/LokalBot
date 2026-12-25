@@ -54,8 +54,6 @@ struct ModelsView: View {
                 }
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("models.settings")
     }
 
     @ViewBuilder private var pageHeader: some View {

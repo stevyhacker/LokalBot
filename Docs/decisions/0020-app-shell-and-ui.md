@@ -233,6 +233,18 @@ Lists and side columns sit on the window colour, what you open sits on the page 
 
 Where: `LokalBot/Support/DesignTokens.swift` (`Palette`), `LokalBot/Views/Components/SectionPanel.swift`, `LinuxWindows/crates/lokalbot-app/src/theme.rs` (test `panels_are_raised_above_the_page`).
 
+### A highlighted row's colours are picked when it is drawn
+
+A focused list fills the selected row with solid teal, so a teal icon or an orange "Paused" has to turn white on it. SwiftUI sets `backgroundProminence` inside the row's cell: a row view that reads it itself gets the list's value, never sees the highlight, and draws teal on teal. `selectableRow(_:)` is a shape style, so it reads the value where the icon is drawn.
+
+Where: `LokalBot/Support/DesignSystem.swift` (`SelectableRowStyle`, test `SelectableRowStyleTests`).
+
+### A list column's group titles are rows
+
+Meetings, People, Projects, Ask and Agent draw "Today" or "Tracked" as an ordinary row with `SectionHeader`, not as a native section header. On macOS 26 the first row to appear in an empty list under a native header keeps the table's default height of 24 points, which cut the second line off every new Agent task. A task is listed once it has a name, a draft, an attachment or a conversation; until then the column says where tasks will appear.
+
+Where: `LokalBot/Views/Agent/AgentTaskSidebar.swift`, `LokalBot/Agent/AgentSessionTabs.swift` (`isUntouched`, UI test `testStarterOnlyPrefillsAndRuntimeWaitsForExplicitSend`), `LinuxWindows/crates/lokalbot-app/src/pages/agent/sidebar.rs` (`task_rows`).
+
 ### An icon says what a click does
 
 A play triangle appears only where clicking plays audio; evidence that opens its source has the quote icon. Evidence times sit at the right end of the title row. Ask buttons use the sparkle magnifier (on Windows and Linux, whose icon set has none, the plain magnifier), and a sparkle alone marks Ask, LokalBot's answers and text LokalBot wrote, never a sample, an upgrade or a promotion. A menu opened by a symbol has no chevron; one opened by text has.

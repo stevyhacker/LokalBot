@@ -2857,6 +2857,7 @@
 "Your transcription server receives this vocabulary, including any added names, with the audio." = "Dein Transkriptionsserver erhält diesen Wortschatz, einschließlich aller hinzugefügten Namen, zusammen mit dem Audio.";
 "↑↓ Navigate   ↩ Run   esc Close" = "↑↓ Navigieren   ↩ Ausführen   esc Schließen";
 "Questions you ask appear here." = "Die von Ihnen gestellten Fragen werden hier angezeigt.";
+"Tasks you start appear here." = "Von Ihnen gestartete Aufgaben erscheinen hier.";
 "Retention updated. Reviewed cleanup completed." = "Aufbewahrung aktualisiert. Die geprüfte Bereinigung ist abgeschlossen.";
 "Keep unsaved screen text and metadata indefinitely." = "Nicht gespeicherten Bildschirmtext und Metadaten unbegrenzt aufbewahren.";
 "Delete unsaved screen text, metadata, and search vectors on the same schedule." = "Nicht gespeicherten Bildschirmtext, Metadaten und Suchvektoren nach demselben Zeitplan löschen.";

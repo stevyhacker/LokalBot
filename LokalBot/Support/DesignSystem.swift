@@ -69,6 +69,18 @@ private struct WorkspaceSupportingForegroundModifier: ViewModifier {
     }
 }
 
+struct SelectableRowStyle: ShapeStyle {
+    let color: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.backgroundProminence == .increased ? LBTokens.Palette.selectedIcon : color
+    }
+}
+
+extension ShapeStyle where Self == SelectableRowStyle {
+    static func selectableRow(_ color: Color) -> SelectableRowStyle { SelectableRowStyle(color: color) }
+}
+
 enum WorkspaceTextColor {
     static let supporting = NSColor(name: nil) { appearance in
         let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
