@@ -1,3 +1,4 @@
+from html import unescape
 from pathlib import Path
 import re
 import subprocess
@@ -9,8 +10,10 @@ SCANNED = (
     ".agents", ".claude-plugin", ".github/ISSUE_TEMPLATE", "CLI", "Companion", "Distribution", "Docs/decisions",
     "Docs/development", "Docs/guides", "LinuxWindows/README.md", "LinuxWindows/crates", "LokalBot",
     "AGENT_SETUP.md", "PRIVACY.md", "README*.md", "SECURITY.md", "SUPPORT.md",
+    "Website",
 )
-SUFFIXES = {".md", ".swift", ".rs", ".ts", ".tsx", ".json", ".yml", ".kt"}
+SUFFIXES = {".md", ".swift", ".rs", ".ts", ".tsx", ".json", ".yml", ".kt", ".py", ".html", ".txt", ".xml"}
+WEB_SUFFIXES = {".py", ".html", ".txt", ".xml"}
 GENERATED = {"LinuxWindows/crates/lokalbot-i18n/src/catalogs.rs"}
 OTHER_APPS = {"Settings › Recording"}
 SEPARATOR = r"[\s\\\"+]*(?:→|›|▸|->|>)[\s\\\"+*]*"
@@ -24,6 +27,11 @@ def former_names(source):
 def page_names(source):
     body = source.split("var displayName: String", 1)[1].split("var formerNames", 1)[0]
     return re.findall(r'case \.\w+: "([^"]+)"', body)
+
+
+def web_text(source):
+    decoded = unescape(unescape(source))
+    return re.sub(r"</?[a-z][^<>]*>", lambda tag: "\n" * tag.group().count("\n"), decoded, flags=re.IGNORECASE)
 
 
 def stale_paths(text, names):
@@ -50,6 +58,16 @@ class SettingsNamesTests(unittest.TestCase):
                      "Personal Context"):
             self.assertFalse(stale_paths(text, self.names), text)
 
+    def test_former_names_are_found_in_web_pages(self):
+        for text in ("<strong>Settings &gt; External Agents</strong>", "Settings &rarr; Privacy &amp; Data",
+                     "<strong>Settings > Day Memory > Daily note export</strong>", "Settings → <strong>Writing</strong>",
+                     "&lt;strong&gt;Settings &amp;gt; Advanced&lt;/strong&gt;"):
+            self.assertTrue(stale_paths(web_text(text), self.names), text)
+        for text in ("<strong>Settings &gt; AI agents</strong>", "Settings &gt; Privacy &amp; permissions",
+                     "Settings &gt; Models &gt; Advanced"):
+            self.assertFalse(stale_paths(web_text(text), self.names), text)
+        self.assertEqual(stale_paths(web_text("<p\nclass='a'>\nSettings &gt; Writing</p>"), self.names)[0][0], 3)
+
     def test_nothing_sends_people_or_agents_to_a_renamed_settings_page(self):
         listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "--", *SCANNED], cwd=ROOT,
                                 check=True, capture_output=True, text=True).stdout.splitlines()
@@ -59,7 +77,10 @@ class SettingsNamesTests(unittest.TestCase):
             path = ROOT / name
             if path.suffix not in SUFFIXES or name in GENERATED or not path.is_file():
                 continue
-            for line, text in stale_paths(path.read_text(encoding="utf-8", errors="replace"), self.names):
+            source = path.read_text(encoding="utf-8", errors="replace")
+            if path.suffix in WEB_SUFFIXES:
+                source = web_text(source)
+            for line, text in stale_paths(source, self.names):
                 if text not in OTHER_APPS:
                     found.append(f"{name}:{line}: {text}")
         self.assertEqual(found, [], "use the page's current name from SettingsTab.displayName")

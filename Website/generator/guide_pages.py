@@ -64,8 +64,8 @@ GUIDES = [
     {
         "slug": "local-ai-meeting-notes-linux",
         "published": "2026-10-26",
-        "updated": "2026-11-26",
-        "updated_label": "November 26, 2026",
+        "updated": "2026-12-25",
+        "updated_label": "December 25, 2026",
         "title": "Local AI Meeting Notes on Linux: Bot-Free & Open Source",
         "description": "Record, transcribe, and summarize meetings on Linux without a bot or cloud: X11 and Wayland support, apt/dnf/pacman install, and local models.",
         "eyebrow": "Linux",
@@ -81,11 +81,11 @@ GUIDES = [
           <li><strong>Notes and Ask.</strong> Summaries, decisions, action items, and answers with citations come from Qwen3.5 4B in the built-in llama.cpp, or from Ollama, an OpenAI-compatible server you approve, or your ChatGPT or Claude plan.</li>
           <li><strong>Search.</strong> Keyword and meaning search across your meetings, with SQLite full-text search and EmbeddingGemma 2, plus Quick Recall from a shortcut.</li>
           <li><strong>Agent access.</strong> A read-only CLI and MCP server lets Claude Code, Codex, and other agents search your meetings, off until you allow it.</li>
-          <li><strong>Selection actions.</strong> Turn them on in <strong>Settings > General</strong>, select text in any app, and press <kbd>Ctrl+Alt+Space</kbd> to fix the grammar, shorten it, translate it, or draft a reply from what your meetings say. Apps without accessibility get results you can copy but not replace in place.</li>
+          <li><strong>Selection actions.</strong> Turn them on in <strong>Settings > Ask</strong>, select text in any app, and press <kbd>Ctrl+Alt+Space</kbd> to fix the grammar, shorten it, translate it, or draft a reply from what your meetings say. Apps without accessibility get results you can copy but not replace in place.</li>
           <li><strong>Spoken summaries.</strong> Hear summaries and answers read aloud, or export a WAV, with Kokoro 82M on your computer.</li>
           <li><strong>Overnight review and Personal Context.</strong> LokalBot reviews your day overnight, waiting for mains power, and keeps the facts, preferences, goals, and principles you give it. Agents read only the items you choose to share.</li>
           <li><strong>Files.</strong> Search folders you choose by words and meaning, off until you turn it on. Scanned PDF pages are read only when stored as JPEG or plain raster, <code>.doc</code> and RAW files aren't read, and video frames, HEIC, and AVIF need ffmpeg.</li>
-          <li><strong>Exports and coding sessions.</strong> Keep a Markdown note for every meeting and a daily note in your Obsidian or Logseq folder. Coding-agent sessions join day memory only after you choose that in setup or <strong>Settings > Day Memory</strong>.</li>
+          <li><strong>Exports and coding sessions.</strong> Keep a Markdown note for every meeting and a daily note in your Obsidian or Logseq folder. Coding-agent sessions join day memory only after you choose that in setup or <strong>Settings > Screen &amp; activity</strong>.</li>
           <li><strong>Phones and tablets.</strong> LokalBot can share your meetings and day with your own devices, off until you turn it on in <strong>Settings > Phones &amp; tablets</strong>. Pair an iPhone or iPad with the <a href="https://apps.apple.com/app/id6836773709" target="_blank" rel="noopener">app on the App Store</a>, or an Android phone or tablet with the <a href="https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion" target="_blank" rel="noopener">app on Google Play</a>. A firewall must allow TCP port 17890.</li>
         </ul>
 
@@ -105,7 +105,7 @@ GUIDES = [
           </table>
         </div>
         <p>On <a href="/blog/windows-and-linux-alpha">Omarchy and other Hyprland desktops</a>, <code>grim</code>, <code>wtype</code>, <code>wl-clipboard</code>, and PipeWire are already there, and the dictation pill and Quick Recall float instead of tiling.</p>
-        <p>On Wayland, autocomplete in other apps takes part as an input method, the way language input tools do, and shows the suggestion inside the field. Turn it on in <strong>Settings > Writing</strong>. What else it needs depends on your desktop:</p>
+        <p>On Wayland, autocomplete in other apps takes part as an input method, the way language input tools do, and shows the suggestion inside the field. Turn it on in <strong>Settings > Autocomplete</strong>. What else it needs depends on your desktop:</p>
         <ul>
           <li><strong>Sway and Hyprland:</strong> nothing more. A desktop runs one input method at a time, so if Fcitx or IBus is running, LokalBot stays out of its way and Settings says so. Omarchy runs Fcitx 5; if you don't use it, <code>systemctl --user disable --now omarchy-fcitx5.service</code> lets autocomplete start.</li>
           <li><strong>GNOME:</strong> add LokalBot in GNOME Settings > Keyboard > Input Sources > + > Other, then choose it in the top bar or with <kbd>Super+Space</kbd>. With the <code>.tar.gz</code>, first run the command Settings shows. Either way, log out and back in once. Firefox and Chrome stay quiet without the Window Calls extension.</li>
@@ -145,8 +145,8 @@ GUIDES = [
     {
         "slug": "local-ai-meeting-notes-windows",
         "published": "2026-10-26",
-        "updated": "2026-12-14",
-        "updated_label": "December 14, 2026",
+        "updated": "2026-12-25",
+        "updated_label": "December 25, 2026",
         "title": "Local AI Meeting Notes on Windows: Bot-Free & Open Source",
         "description": "Record, transcribe, and summarize Teams, Zoom, and Meet calls on Windows 10/11 without a bot or cloud: per-user install, Vulkan/CUDA, and local models.",
         "eyebrow": "Windows",
@@ -164,11 +164,11 @@ GUIDES = [
           <li><strong>Writing.</strong> Hold <kbd>Alt+Space</kbd> to dictate anywhere. Optional autocomplete suggests the next words in apps whose text fields support UI Automation, with Gemma 4 E2B on your PC, or the smaller LFM2.5 1.2B with the Lightweight local preset.</li>
           <li><strong>Calendar.</strong> Private iCal or CalDAV links from Outlook, Google, or another calendar name your recordings and list today's meetings.</li>
           <li><strong>Agents.</strong> A read-only CLI and MCP server for Claude Code, Codex, and other agents, and an optional Agent Mode that works on your files with your approval, in Git Bash or PowerShell.</li>
-          <li><strong>Selection actions.</strong> Turn them on in <strong>Settings > General</strong>, select text in any app, and press <kbd>Ctrl+Alt+Space</kbd> to fix the grammar, shorten it, translate it, or draft a reply from what your meetings say. Apps without accessibility get results you can copy but not replace in place.</li>
+          <li><strong>Selection actions.</strong> Turn them on in <strong>Settings > Ask</strong>, select text in any app, and press <kbd>Ctrl+Alt+Space</kbd> to fix the grammar, shorten it, translate it, or draft a reply from what your meetings say. Apps without accessibility get results you can copy but not replace in place.</li>
           <li><strong>Spoken summaries.</strong> Hear summaries and answers read aloud, or export a WAV, with Kokoro 82M on your PC.</li>
           <li><strong>Overnight review and Personal Context.</strong> LokalBot reviews your day overnight, waiting for mains power, and keeps the facts, preferences, goals, and principles you give it. Agents read only the items you choose to share.</li>
           <li><strong>Files.</strong> Search folders you choose by words and meaning, off until you turn it on. Scanned PDF pages are read only when stored as JPEG or plain raster, <code>.doc</code> and RAW files aren't read, and video frames, HEIC, and AVIF need ffmpeg.</li>
-          <li><strong>Exports and coding sessions.</strong> Keep a Markdown note for every meeting and a daily note in your Obsidian or Logseq folder. Coding-agent sessions join day memory only after you choose that in setup or <strong>Settings > Day Memory</strong>.</li>
+          <li><strong>Exports and coding sessions.</strong> Keep a Markdown note for every meeting and a daily note in your Obsidian or Logseq folder. Coding-agent sessions join day memory only after you choose that in setup or <strong>Settings > Screen &amp; activity</strong>.</li>
           <li><strong>Phones and tablets.</strong> LokalBot can share your meetings and day with your own devices, off until you turn it on in <strong>Settings > Phones &amp; tablets</strong>. Pair an iPhone or iPad with the <a href="https://apps.apple.com/app/id6836773709" target="_blank" rel="noopener">app on the App Store</a>, or an Android phone or tablet with the <a href="https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion" target="_blank" rel="noopener">app on Google Play</a>. A firewall must allow TCP port 17890.</li>
         </ul>
 
@@ -644,8 +644,8 @@ GUIDES = [
         "slug": "claude-code-codex-meeting-notes",
         "kind": "question",
         "published": "2026-10-14",
-        "updated": "2026-11-26",
-        "updated_label": "November 26, 2026",
+        "updated": "2026-12-25",
+        "updated_label": "December 25, 2026",
         "title": "Meeting Notes MCP for Claude Code, Codex & Cursor",
         "description": "Connect local meeting notes over stdio MCP to Claude Code, Codex, Cursor, Windsurf, Gemini CLI, and Antigravity. Read-only, zero cloud bots.",
         "eyebrow": "Agents and MCP",
@@ -664,8 +664,8 @@ GUIDES = [
         <h2>Step 1: enable read-only access in LokalBot</h2>
         <ol>
           <li>Install LokalBot on Mac, Windows, or Linux (alpha), let the models finish downloading, and record a test call.</li>
-          <li>On Mac, open <strong>Settings &gt; External Agents</strong>, enable <strong>Allow external agents to read your LokalBot data</strong>, and check <strong>Meetings</strong>. On Windows and Linux, enable <strong>Allow external agents to read your meeting library</strong> in <strong>Settings &gt; Privacy &amp; Data</strong>.</li>
-          <li>In <strong>Settings &gt; External Agents &gt; Agent CLI</strong> on a Mac, or <strong>Settings &gt; Advanced &gt; Agent CLI</strong> on Windows and Linux, choose <strong>Install for your coding agent...</strong> to install the skill and the <code>lokalbot-cli</code> binary (<code>~/.local/bin</code> on Mac/Linux, <code>%LOCALAPPDATA%\\Programs\\LokalBot\\bin</code> on Windows). Add that folder to your PATH if it isn't there already, then restart your terminal. Apps opened from the Dock or Finder, such as Cursor or Claude Desktop, don't read your shell's PATH, so give them the full binary path shown below.</li>
+          <li>Open <strong>Settings &gt; AI agents</strong>. On Mac, enable <strong>Allow external agents to read your LokalBot data</strong> and check <strong>Meetings</strong>. On Windows and Linux, enable <strong>Allow external agents to read your meeting library</strong>.</li>
+          <li>In <strong>Settings &gt; AI agents &gt; Agent CLI</strong>, choose <strong>Install for your coding agent...</strong> to install the skill and the <code>lokalbot-cli</code> binary (<code>~/.local/bin</code> on Mac/Linux, <code>%LOCALAPPDATA%\\Programs\\LokalBot\\bin</code> on Windows). Add that folder to your PATH if it isn't there already, then restart your terminal. Apps opened from the Dock or Finder, such as Cursor or Claude Desktop, don't read your shell's PATH, so give them the full binary path shown below.</li>
         </ol>
 
         <h2>Step 2: connect your MCP client</h2>
@@ -713,8 +713,8 @@ GUIDES = [
     {
         "slug": "claude-code-codex-plugins",
         "published": "2026-11-09",
-        "updated": "2026-11-09",
-        "updated_label": "November 9, 2026",
+        "updated": "2026-12-25",
+        "updated_label": "December 25, 2026",
         "title": "LokalBot Plugins for Claude Code and Codex",
         "description": "Add LokalBot to Claude Code or Codex to catch up on your work and find what was said in meetings, from a library that stays on your computer.",
         "eyebrow": "Agent plugins",
@@ -747,8 +747,8 @@ GUIDES = [
         <h2>Before the agent can read anything</h2>
         <ol>
           <li><strong>Install LokalBot.</strong> The plugins work through <code>lokalbot-cli</code>, which comes with the app. The setup skill can install it with you, or you can <a href="https://github.com/stevyhacker/lokalbot/releases/latest" target="_blank" rel="noopener">download it</a>. The Windows and Linux apps are in alpha; see the <a href="system-requirements">system requirements</a>.</li>
-          <li><strong>Turn on access.</strong> On a Mac, in <strong>Settings > External Agents</strong>, turn on <strong>Allow external agents to read your LokalBot data</strong>, then tick Meetings, What I shared about myself, or Files. On Windows and Linux, each has its own switch under External agents in <strong>Settings > Privacy &amp; Data</strong>. Everything is off until you turn it on.</li>
-          <li><strong>Put the CLI on your PATH.</strong> The plugins run <code>lokalbot-cli</code> by name. <strong>Install for your coding agent…</strong>, in <strong>Settings > External Agents > Agent CLI</strong> on a Mac or <strong>Settings > Advanced > Agent CLI</strong> on Windows and Linux, puts it in <code>~/.local/bin</code> on a Mac or Linux. On Windows it goes in <code>%LOCALAPPDATA%\\Programs\\LokalBot\\bin</code>; add that folder to your PATH. The setup skill asks before doing this for you.</li>
+          <li><strong>Turn on access.</strong> Open <strong>Settings > AI agents</strong>. On a Mac, turn on <strong>Allow external agents to read your LokalBot data</strong>, then tick Meetings, What I shared about myself, or Files. On Windows and Linux, each has its own switch, and What I shared about myself is in <strong>Settings > About you</strong>. Everything is off until you turn it on.</li>
+          <li><strong>Put the CLI on your PATH.</strong> The plugins run <code>lokalbot-cli</code> by name. <strong>Install for your coding agent…</strong>, in <strong>Settings > AI agents > Agent CLI</strong>, puts it in <code>~/.local/bin</code> on a Mac or Linux. On Windows it goes in <code>%LOCALAPPDATA%\\Programs\\LokalBot\\bin</code>; add that folder to your PATH. The setup skill asks before doing this for you.</li>
         </ol>
 
         <h2>Screen memory needs the MCP server</h2>
@@ -884,8 +884,8 @@ GUIDES = [
         "slug": "meeting-transcripts-obsidian-markdown",
         "kind": "question",
         "published": "2026-10-14",
-        "updated": "2026-11-19",
-        "updated_label": "November 19, 2026",
+        "updated": "2026-12-25",
+        "updated_label": "December 25, 2026",
         "title": "How to Get Meeting Transcripts into Obsidian as Markdown",
         "description": "Put local meeting transcripts and summaries into an Obsidian vault as Markdown: a note for every meeting, a one-off export, a daily note, or your own script.",
         "eyebrow": "Obsidian and Markdown",
@@ -905,11 +905,11 @@ GUIDES = [
         <p>Open a meeting and choose <strong>Share > Export as Markdown…</strong>, then save it into your vault. The file starts with the title, date, duration, and meeting app, followed by the summary and the full transcript. <strong>Share > Copy as Markdown</strong> puts the same text on the clipboard. This is fine for the occasional meeting and tedious for every one.</p>
 
         <h2>Option 3: a daily note in Obsidian format</h2>
-        <p>In <strong>Settings > Daily Review > Daily note export</strong> on a Mac, or <strong>Settings > Day Memory > Daily note export</strong> on Windows and Linux, turn on <strong>Export a daily memory note</strong>, pick a folder in your vault, and set the format to <strong>Obsidian</strong>. Each evening (6 PM by default) LokalBot writes or refreshes one note for the day, with <code>date</code> and <code>tags</code> properties: the day's digest, a list of its meetings, app time, and saved moments. A day missed while the computer was asleep is written later. If you edit a generated note, LokalBot keeps your edits and pauses the export until you move that note or choose another folder.</p>
+        <p>In <strong>Settings > Daily review > Daily note export</strong>, turn on <strong>Export a daily memory note</strong>, pick a folder in your vault, and set the format to <strong>Obsidian</strong>. Each evening (6 PM by default) LokalBot writes or refreshes one note for the day, with <code>date</code> and <code>tags</code> properties: the day's digest, a list of its meetings, app time, and saved moments. A day missed while the computer was asleep is written later. If you edit a generated note, LokalBot keeps your edits and pauses the export until you move that note or choose another folder.</p>
         <p>The daily note lists meetings by time, title, and ID. It doesn't include their transcripts, so pair it with option 1 if you want the full text in the vault.</p>
 
         <h2>Option 4: your own script</h2>
-        <p>If you want a different layout, the bundled <code>lokalbot-cli</code> prints any meeting as Markdown, so a few lines of shell can write the notes instead. The CLI is read-only and checks the same switch agents do, so first turn it on: on a Mac, <strong>Allow external agents to read your LokalBot data</strong> in <strong>Settings > External Agents</strong>, with <strong>Meetings</strong> ticked; on Windows and Linux, <strong>Allow external agents to read your meeting library</strong> in <strong>Settings > Privacy &amp; Data</strong>. Then install the CLI from <strong>Settings > External Agents > Agent CLI</strong> on a Mac or <strong>Settings > Advanced > Agent CLI</strong> on Windows and Linux, save this as <code>lokalbot-to-obsidian.sh</code>, change the folder, and run it with <code>sh lokalbot-to-obsidian.sh</code>:</p>
+        <p>If you want a different layout, the bundled <code>lokalbot-cli</code> prints any meeting as Markdown, so a few lines of shell can write the notes instead. The CLI is read-only and checks the same switch agents do, so first turn it on in <strong>Settings > AI agents</strong>: on a Mac, <strong>Allow external agents to read your LokalBot data</strong> with <strong>Meetings</strong> ticked; on Windows and Linux, <strong>Allow external agents to read your meeting library</strong>. Then install the CLI from <strong>Settings > AI agents > Agent CLI</strong>, save this as <code>lokalbot-to-obsidian.sh</code>, change the folder, and run it with <code>sh lokalbot-to-obsidian.sh</code>:</p>
         <pre class="code" aria-label="Shell script that writes each LokalBot meeting into an Obsidian vault"><span class="c-op"># Folder inside your vault</span>
 vault=<span class="c-str">"$HOME/Documents/Obsidian/Meetings"</span>
 mkdir -p <span class="c-str">"$vault"</span>
