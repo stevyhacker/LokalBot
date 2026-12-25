@@ -1,8 +1,9 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, Div, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div, img,
@@ -133,7 +134,7 @@ impl Onboarding {
                 lokalbot_i18n::tr("When a call starts"),
                 Button::new("onboarding-meeting-mode")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(meeting_mode_title(mode))
                     .dropdown_caret(true)
                     .tooltip(meeting_mode_detail(mode))
@@ -197,7 +198,7 @@ impl Onboarding {
                 lokalbot_i18n::tr("Keeps"),
                 Button::new("onboarding-context-mode")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(context_mode_title(mode))
                     .dropdown_caret(true)
                     .dropdown_menu(move |mut menu, _, _| {

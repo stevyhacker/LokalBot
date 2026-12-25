@@ -12,7 +12,7 @@ formatting and seven catalog checks passed again after that refresh.
 - The shared Windows/Linux app embeds the same 24 language catalogs as macOS,
   with 852 additional desktop-specific entries in every language. Shared keys
   cannot be overridden by the desktop catalogs.
-- Settings and onboarding expose App language and Follow System. The saved
+- Settings and onboarding expose App language and Follow system. The saved
   `appLanguage` preference, locale aliases and language names match macOS.
 - Interface labels, help, placeholders, settings search, starter questions,
   tray copy, component menus and dates use the selected language. Switching

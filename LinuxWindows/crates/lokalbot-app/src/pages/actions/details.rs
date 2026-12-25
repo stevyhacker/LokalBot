@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use chrono::{Local, NaiveDate};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState, Date};
@@ -51,11 +53,7 @@ impl ActionsPage {
             1 => self.render_thread(&current[0], window, cx),
             _ => self.render_batch(content, current, cx),
         };
-        div()
-            .size_full()
-            .bg(lb.window)
-            .child(body)
-            .into_any_element()
+        div().size_full().bg(lb.page).child(body).into_any_element()
     }
 
     fn render_thread(
@@ -87,7 +85,7 @@ impl ActionsPage {
             let data = self.data.clone();
             Button::new("actions-details-hand-off")
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Hand off"))
                 .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
@@ -181,7 +179,7 @@ impl ActionsPage {
                                 .gap(px(12.))
                                 .child(ui::link(
                                     "actions-hint-done",
-                                    lokalbot_i18n::tr("Mark Done"),
+                                    lokalbot_i18n::tr("Mark done"),
                                     move |window, cx| {
                                         let thread = done_thread.clone();
                                         let _ = done_page.update(cx, |this, cx| {
@@ -207,7 +205,7 @@ impl ActionsPage {
                                 ))
                                 .child(ui::link(
                                     "actions-hint-not-yet",
-                                    lokalbot_i18n::tr("Not Yet"),
+                                    lokalbot_i18n::tr("Not yet"),
                                     move |_, cx| {
                                         let library = dismiss_data.read(cx).library.clone();
                                         if let Err(err) =
@@ -283,7 +281,7 @@ impl ActionsPage {
                 .child(
                     Button::new("actions-details-status")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr(state_key(current)))
                         .dropdown_caret(true)
                         .dropdown_menu(move |mut menu, _, _| {
@@ -430,7 +428,7 @@ impl ActionsPage {
             .trigger(
                 Button::new("actions-details-due-button")
                     .outline()
-                    .small()
+                    .control_height()
                     .label(model::due_title(thread))
                     .dropdown_caret(true),
             )
@@ -454,7 +452,7 @@ impl ActionsPage {
                             .child(
                                 Button::new("actions-due-none")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("No date"))
                                     .disabled(!has_due)
                                     .on_click(move |_, _, cx| {
@@ -466,7 +464,7 @@ impl ActionsPage {
                             .child(
                                 Button::new("actions-due-cancel")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Cancel"))
                                     .on_click(move |_, _, cx| {
                                         let _ = cancel_page.update(cx, |this, cx| {
@@ -478,7 +476,7 @@ impl ActionsPage {
                             .child(
                                 Button::new("actions-due-save")
                                     .primary()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Save"))
                                     .disabled(day.is_none())
                                     .on_click(move |_, _, cx| {
@@ -555,13 +553,13 @@ impl ActionsPage {
             .id(("actions-passage-meeting", ix))
             .min_w_0()
             .truncate()
-            .cursor_pointer()
+            .pressable()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(lb.accent_text)
             .hover(|style| style.underline())
             .child(reference.meeting_title.clone())
             .tooltip(|window, cx| {
-                Tooltip::new(lokalbot_i18n::tr("Show Passage in Meeting")).build(window, cx)
+                Tooltip::new(lokalbot_i18n::tr("Show passage in meeting")).build(window, cx)
             })
             .on_click(move |_, _, cx| {
                 let _ = open_page.update(cx, |this, _| this.stop_passage());
@@ -625,7 +623,7 @@ impl ActionsPage {
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(lokalbot_i18n::tr("Original Wording")),
+                                .child(lokalbot_i18n::tr("Original wording")),
                         )
                         .child(ui::text::paragraph(reference.original_text.clone())),
                 )
@@ -677,7 +675,7 @@ impl ActionsPage {
             .child(stamp)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .when(enabled, |this| {
-                this.cursor_pointer()
+                this.pressable()
                     .hover(move |style| style.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_passage(&reference_id, meeting_id, cite, start, end, cx)
@@ -699,7 +697,7 @@ impl ActionsPage {
         let (first_label, first_status) = if listing == ActionStatus::Done {
             (lokalbot_i18n::tr("Mark open"), ActionStatus::Open)
         } else {
-            (lokalbot_i18n::tr("Mark Done"), ActionStatus::Done)
+            (lokalbot_i18n::tr("Mark done"), ActionStatus::Done)
         };
         let (second_label, second_status) = if listing == ActionStatus::Deferred {
             (lokalbot_i18n::tr("Move back to open"), ActionStatus::Open)

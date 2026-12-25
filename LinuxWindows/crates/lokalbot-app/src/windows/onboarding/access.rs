@@ -1,6 +1,7 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::Button;
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, Styled as _, div, px,
@@ -141,7 +142,7 @@ impl Onboarding {
             let data = data.clone();
             Button::new((id, index))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Open System Settings…"))
                 .on_click(move |_, _, cx| {
                     crate::control::permissions::request("microphone", &data, cx)
@@ -159,13 +160,13 @@ impl Onboarding {
             (RowState::Missing(Gap::GnomeWindowExtension), _) => Some(
                 Button::new(("onboarding-window-calls", index))
                     .outline()
-                    .small()
+                    .control_height()
                     .label(lokalbot_i18n::tr("Get Window Calls…"))
                     .on_click(|_, _, cx| cx.open_url(WINDOW_CALLS_URL))
                     .into_any_element(),
             ),
             (RowState::Missing(_) | RowState::TurnedOff, _) => Some(super::attention_label(
-                lokalbot_i18n::tr("Needs Attention"),
+                lokalbot_i18n::tr("Needs attention"),
                 cx,
             )),
             (RowState::Unchecked, _) => None,

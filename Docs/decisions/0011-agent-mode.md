@@ -29,7 +29,7 @@ Where: `LokalBot/Agent/AgentRuntime.swift` (`AgentRuntimeLayout.isInstalled`).
 
 ### Repair stops every agent first
 
-"Set Up Agent Mode" and "Repair Agent Mode" share one path, and repair stops every agent before touching the runtime because a running Bun keeps its files open on Windows.
+"Set up Agent Mode" and "Repair Agent Mode" share one path, and repair stops every agent before touching the runtime because a running Bun keeps its files open on Windows.
 
 Where: `LinuxWindows/crates/lokalbot-app/src/pages/agent/model.rs` (`AgentModel::install`).
 
@@ -147,7 +147,7 @@ Where: `LokalBot/Agent/AgentContextResolver.swift`, `LinuxWindows/crates/lokalbo
 
 ### Agent read access is granted per kind of data
 
-The Personal context grant is separate from meeting and screen access, and agents also need each item marked Share with Agents. A feature page's own box grants that kind alone: ticking Files on the Files page never lets agents read meetings too.
+The Personal context grant is separate from meeting and screen access, and agents also need each item marked Share with agents. A feature page's own box grants that kind alone: ticking Files on the Files page never lets agents read meetings too.
 
 Where: `LinuxWindows/crates/lokalbot-app/src/pages/settings/personal_context.rs` (`SettingsPage.personal_access_row`), `LokalBotTests/Services/AgentAccess/AgentReadAccessTests.swift` (`AgentReadAccess.setGranted`).
 

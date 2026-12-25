@@ -250,7 +250,7 @@ impl SettingsPage {
                 cx,
             ));
         }
-        Section::new(lokalbot_i18n::tr("Resource Monitor")).row(
+        Section::new(lokalbot_i18n::tr("Resource monitor")).row(
             "settings.resourceMonitor",
             settings_row::content_row(
                 "settings.resourceMonitor",

@@ -47,16 +47,17 @@ import me.dotenv.lokalbot.companion.data.model.OpenWork
 import me.dotenv.lokalbot.companion.data.model.Person
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.adaptive.ListDetailLayout
 import me.dotenv.lokalbot.companion.ui.adaptive.ListPaneState
 import me.dotenv.lokalbot.companion.ui.common.BackButton
 import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
 import me.dotenv.lokalbot.companion.ui.common.LibraryViewModel
+import me.dotenv.lokalbot.companion.ui.common.RowInset
+import me.dotenv.lokalbot.companion.ui.common.listPadding
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
-import me.dotenv.lokalbot.companion.ui.common.pagePadding
 import me.dotenv.lokalbot.companion.ui.components.EmptyState
 import me.dotenv.lokalbot.companion.ui.components.InitialsAvatar
+import me.dotenv.lokalbot.companion.ui.components.MeetingRowsPadding
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.chipChrome
@@ -100,13 +101,12 @@ private fun PeopleList(repository: CompanionRepository, pane: ListPaneState) {
     val people by viewModel.people.collectAsStateWithLifecycle()
     val formats = LocalFormats.current
     val list = people.orEmpty()
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = pageContentPadding(horizontal = if (pane.twoPane) 12.dp else pagePadding())) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = pageContentPadding(horizontal = listPadding(pane.twoPane))) {
         item(key = "header") {
             PageHeader(
                 title = stringResource(R.string.nav_people),
                 subtitle = pluralStringResource(R.plurals.people_count, list.size, list.size),
-                actions = { OverflowDestinationsButton() },
-                modifier = Modifier.padding(bottom = 12.dp),
+                modifier = Modifier.padding(start = RowInset, end = RowInset, bottom = 12.dp),
             )
         }
         if (people != null && list.isEmpty()) {
@@ -214,7 +214,7 @@ private fun PersonDetail(repository: CompanionRepository, id: String, onBack: ((
                         }
                     }
                     if (state.meetings.isNotEmpty()) {
-                        WorkspaceSection(stringResource(R.string.person_meetings_together), contentPadding = 4.dp) {
+                        WorkspaceSection(stringResource(R.string.person_meetings_together), contentPadding = MeetingRowsPadding, spacing = 0.dp) {
                             state.meetings.forEach { MeetingRow(it, onClick = { navigator.openMeeting(it.id) }) }
                         }
                     }

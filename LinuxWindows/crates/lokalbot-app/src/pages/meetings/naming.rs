@@ -23,6 +23,7 @@ use crate::i18n::h_flex;
 use crate::state::AppData;
 use crate::theme::{LbThemeExt as _, ty};
 use crate::ui;
+use crate::ui::Pressable as _;
 
 pub(crate) struct NamingSheet {
     data: Entity<AppData>,
@@ -348,13 +349,13 @@ impl NamingSheet {
                     .justify_center()
                     .when(playback.is_none(), |this| this.opacity(0.4))
                     .when_some(playback, |this, (start, end)| {
-                        this.cursor_pointer()
+                        this.pressable()
                             .on_click(cx.listener(move |this, _, _, cx| this.play(start, end, cx)))
                     })
                     .child(crate::ui::waveform::play_glyph(px(10.), white()))
                     .tooltip(move |window, cx| {
                         let label = if playback.is_some() {
-                            "Play Voice"
+                            "Play voice"
                         } else {
                             "No recording available"
                         };
@@ -484,7 +485,7 @@ fn name_chip(
         .py(px(4.))
         .rounded(px(10.))
         .border_1()
-        .cursor_pointer()
+        .pressable()
         .text_size(ty::SECONDARY)
         .when(selected, |this| {
             this.bg(lb.accent_fill)

@@ -220,7 +220,7 @@ struct AskMatchesList: View {
         }
         .padding(.horizontal, style == .card ? 14 : 10)
         .padding(.vertical, style == .card ? 12 : 9)
-        .background(selected == index ? LBTokens.Palette.accentFill.opacity(0.14) : Color.clear,
+        .background(selected == index ? LBTokens.Palette.selection : Color.clear,
                     in: RoundedRectangle(cornerRadius: Brand.Radius.control, style: .continuous))
         .accessibilityAddTraits(selected == index ? .isSelected : [])
         .id(Self.rowID(index))
@@ -348,7 +348,7 @@ struct AskMatchesHeader: View {
                     Text(verbatim: hint.key)
                         .font(AppFont.scaled(.subheadline))
                         .padding(.horizontal, 4)
-                        .background(Color(nsColor: .controlBackgroundColor),
+                        .background(LBTokens.Palette.panel,
                                     in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
@@ -411,7 +411,7 @@ private struct AskCardModifier: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background(Color(nsColor: .controlBackgroundColor), in: shape)
+            .background(LBTokens.Palette.panel, in: shape)
             .overlay {
                 shape.strokeBorder(contrast == .increased ? Color.primary.opacity(0.5) : LBTokens.Palette.groupStroke,
                                    lineWidth: contrast == .increased ? 2 : 1)

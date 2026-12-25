@@ -42,7 +42,7 @@ enum FileSearchOpener {
         player.seek(to: start, toleranceBefore: .zero, toleranceAfter: .zero) { _ in
             Task { @MainActor in player.play() }
         }
-        let title = hit.seconds.map { "\(hit.name) — \(Transcript.stamp($0))" } ?? hit.name
+        let title = hit.seconds.map { "\(hit.name) — \(Transcript.shortStamp($0))" } ?? hit.name
         present(view, title: title, url: hit.url,
                 size: hit.kind == .video ? NSSize(width: 960, height: 600) : NSSize(width: 560, height: 120)) {
             player.pause()

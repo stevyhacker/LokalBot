@@ -38,6 +38,11 @@ class FormatsTest {
     }
 
     @Test
+    fun `quotes keep their own direction inside right-to-left text`() {
+        assertThat(Formats.quoted("Ship it.")).isEqualTo("“\u2068Ship it.\u2069”")
+    }
+
+    @Test
     fun `day labels are relative, then weekday and date`() {
         assertThat(uk.dayLabel(today, today)).isEqualTo("Today")
         assertThat(uk.dayLabel(today.minusDays(1), today)).isEqualTo("Yesterday")
@@ -51,7 +56,7 @@ class FormatsTest {
     @Test
     fun `meeting times use the Mac's offset at the meeting`() = runBlocking {
         val meeting = TestLibrary.repository().meeting(TestLibrary.DESIGN_REVIEW)!!
-        assertThat(uk.meetingMeta(meeting)).isEqualTo("Zoom · 10:30 · 42 min")
+        assertThat(uk.meetingMeta(meeting)).isEqualTo("10:30 · 42 min · Zoom")
         assertThat(us.meetingTime(meeting)).isEqualTo("10:30 AM")
     }
 

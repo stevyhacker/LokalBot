@@ -1,4 +1,6 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::calendar::Calendar;
 use gpui_kit::component::input::Textarea;
@@ -285,7 +287,7 @@ impl AskPage {
         let lb = cx.lb();
         Button::new(id)
             .outline()
-            .small()
+            .control_height()
             .label(label)
             .dropdown_caret(true)
             .when(highlighted, |this| {
@@ -528,7 +530,7 @@ impl AskPage {
                                         .trigger(
                                             Button::new("ask-specific-date-button")
                                                 .outline()
-                                                .small()
+                                                .control_height()
                                                 .icon(Icon::new(Ico::Calendar))
                                                 .label(picked_label),
                                         )
@@ -542,7 +544,7 @@ impl AskPage {
                             .child(
                                 Button::new("ask-date-use")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Use date"))
                                     .on_click(move |_, window, cx| {
                                         use_page.update(cx, |page, cx| {
@@ -591,7 +593,7 @@ impl AskPage {
                         .items_center()
                         .min_h(px(22.))
                         .pl(px(6.))
-                        .cursor_pointer()
+                        .pressable()
                         .text_size(ty::SECONDARY)
                         .text_color(tint)
                         .hover(|s| s.underline())
@@ -627,7 +629,7 @@ fn time_row(
         .px(px(8.))
         .py(px(5.))
         .rounded(px(6.))
-        .cursor_pointer()
+        .pressable()
         .hover(move |style| style.bg(hover))
         .text_size(ty::SECONDARY)
         .text_color(lb.text)

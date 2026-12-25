@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material.icons.outlined.Apps
@@ -85,7 +85,7 @@ fun DigestView(digest: Digest, modifier: Modifier = Modifier) {
                 sections.blockers.forEach { DigestBullet(it) }
             }
         }
-        DigestSection(Icons.Outlined.AutoAwesome, stringResource(R.string.digest_highlights), sections.highlights)
+        DigestSection(Icons.Outlined.StarOutline, stringResource(R.string.digest_highlights), sections.highlights)
         DigestSection(Icons.Outlined.Verified, stringResource(R.string.digest_decisions), sections.decisions)
         DigestSection(Icons.Outlined.Checklist, stringResource(R.string.digest_tasks), sections.tasks)
         DigestSection(Icons.AutoMirrored.Outlined.Redo, stringResource(R.string.digest_follow_ups), sections.followUps)
@@ -96,7 +96,7 @@ fun DigestView(digest: Digest, modifier: Modifier = Modifier) {
 private fun DigestSection(icon: ImageVector, title: String, items: List<String>) {
     if (items.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        DigestLabel(icon, title, LokalBotTheme.palette.accentText, Color.Unspecified)
+        DigestLabel(icon, title, LokalBotTheme.supportingText, Color.Unspecified)
         items.forEach { DigestBullet(it) }
     }
 }

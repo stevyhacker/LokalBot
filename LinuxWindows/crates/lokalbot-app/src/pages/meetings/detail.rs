@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use crate::windows::screen_image::{self, ScreenImage};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
@@ -23,7 +24,7 @@ use super::presentation::{self, ActionsPanel, FindPlacement, OwnerKind, OwnerOpt
 use super::{MeetingsPage, NotesStatus, status_text};
 use crate::state::{MeetingTab, ProcessingStage};
 use crate::theme::{LbThemeExt as _, metric, ty};
-use crate::ui::action_row::{self, DueTone};
+use crate::ui::action_row;
 use crate::ui::section_panel::{SectionPanel, SectionPanelLead, footer_text, panel_surface};
 use crate::ui::{self, Ico};
 
@@ -138,7 +139,7 @@ impl MeetingsPage {
                         .pb(px(12.))
                         .gap(px(14.))
                         .child(self.render_title_block(&doc, cx))
-                        .child(self.render_player(&doc, cx))
+                        .children(self.render_player(&doc, cx))
                         .when(placement == FindPlacement::PinnedBar, |this| {
                             this.child(self.render_find_bar(cx))
                         }),
@@ -256,6 +257,13 @@ impl MeetingsPage {
                 div().flex_none().child(marked).into_any_element()
             });
         }
+        if !doc.has_audio || (self.player.is_none() && !self.player_loading) {
+            row = row.child(div().flex_none().child(" · ")).child(
+                div()
+                    .flex_none()
+                    .child(lokalbot_i18n::tr("No recording available")),
+            );
+        }
         row.into_any_element()
     }
 
@@ -286,7 +294,7 @@ impl MeetingsPage {
                     .flex_none()
                     .gap(px(6.))
                     .items_center()
-                    .cursor_pointer()
+                    .pressable()
                     .child(ui::status_dot(
                         super::speaker_color(speaker.color, cx),
                         px(7.),
@@ -327,15 +335,21 @@ impl MeetingsPage {
         Some(row.into_any_element())
     }
 
-    fn render_player(&self, doc: &MeetingDoc, cx: &mut Context<Self>) -> AnyElement {
+    fn evidence(&self) -> action_row::Evidence {
+        if self.player.is_some() {
+            action_row::Evidence::Plays
+        } else {
+            action_row::Evidence::Opens
+        }
+    }
+
+    fn render_player(&self, doc: &MeetingDoc, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !doc.has_audio || (self.player.is_none() && !self.player_loading) {
+            return None;
+        }
         let lb = cx.lb().clone();
-        if !doc.has_audio || self.player.is_none() {
-            let label = if doc.has_audio && self.player_loading {
-                lokalbot_i18n::tr("Loading recording…")
-            } else {
-                lokalbot_i18n::tr("No recording available")
-            };
-            return panel_surface(cx)
+        if self.player.is_none() {
+            let placeholder = panel_surface(cx)
                 .id("meeting-audio-placeholder")
                 .px(px(14.))
                 .py(px(9.))
@@ -358,9 +372,10 @@ impl MeetingsPage {
                     div()
                         .text_size(ty::SECONDARY)
                         .text_color(lb.text_secondary)
-                        .child(label),
+                        .child(lokalbot_i18n::tr("Loading recording…")),
                 )
                 .into_any_element();
+            return Some(placeholder);
         }
         let (current, duration) = self.playback_times(doc.meeting.duration_seconds());
         let caption = caption_at(doc, current);
@@ -388,7 +403,7 @@ impl MeetingsPage {
             cx,
         )
         .h(px(if caption.is_some() { 24. } else { 40. }));
-        panel_surface(cx)
+        let player = panel_surface(cx)
             .id("meeting-audio-player")
             .px(px(14.))
             .py(px(9.))
@@ -403,7 +418,7 @@ impl MeetingsPage {
                     .rounded_full()
                     .bg(lb.accent_fill)
                     .hover(|s| s.opacity(0.9))
-                    .cursor_pointer()
+                    .pressable()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -471,7 +486,8 @@ impl MeetingsPage {
                         )
                     }),
             )
-            .into_any_element()
+            .into_any_element();
+        Some(player)
     }
 
     fn render_caption(&self, doc: &MeetingDoc, row: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -844,7 +860,7 @@ impl MeetingsPage {
                     .id("unmatched-edits")
                     .gap(px(6.))
                     .items_center()
-                    .cursor_pointer()
+                    .pressable()
                     .text_size(ty::SECONDARY)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(lb.text)
@@ -939,26 +955,34 @@ impl MeetingsPage {
         };
         let prose = layout::scaled(layout::PROSE, self.text_scale(cx));
         let points = doc.recap.iter().take(shown).map(|point| {
-            div()
+            let row = div()
                 .max_w(prose)
                 .text_size(ty::READING)
-                .line_height(px(22.))
-                .text_color(lb.text)
-                .child(crate::ui::text::paragraph(point.clone()))
-                .into_any_element()
+                .text_color(lb.text);
+            match point.strip_prefix("• ") {
+                Some(text) => row.child(ui::bulleted(
+                    crate::ui::text::paragraph(text.to_string()),
+                    px(22.),
+                    cx,
+                )),
+                None => row
+                    .line_height(px(22.))
+                    .child(crate::ui::text::paragraph(point.clone())),
+            }
+            .into_any_element()
         });
         let toggle = (total > 5).then(|| {
             let label = if self.recap_expanded {
-                lokalbot_i18n::tr("Show Less").to_string()
+                lokalbot_i18n::tr("Show less").to_string()
             } else {
-                lokalbot_i18n::format("Show {0} More Points", &[("0", (total - 5).to_string())])
+                lokalbot_i18n::format("Show {0} more points", &[("0", (total - 5).to_string())])
             };
             div()
                 .id("recap-more")
                 .text_size(ty::SECONDARY)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(lb.accent_text)
-                .cursor_pointer()
+                .pressable()
                 .hover(|s| s.underline())
                 .child(label)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -967,8 +991,16 @@ impl MeetingsPage {
                 }))
                 .into_any_element()
         });
-        SectionPanelLead::new("meeting-recap")
-            .child(v_flex().gap(px(10.)).children(points).children(toggle))
+        SectionPanel::new("meeting-recap", lokalbot_i18n::tr("Recap"))
+            .icon(Ico::FileText)
+            .child(
+                v_flex()
+                    .px(metric::PANEL_INSET)
+                    .py(px(14.))
+                    .gap(px(10.))
+                    .children(points)
+                    .children(toggle),
+            )
             .into_any_element()
     }
 
@@ -1003,10 +1035,11 @@ impl MeetingsPage {
                     .when_some(citation, |this, citation| {
                         let start = citation.start;
                         let page = cx.entity().downgrade();
-                        let time = action_row::play_time(
+                        let time = action_row::evidence_time(
                             ("decision-play", ix),
                             start,
                             Some(citation.excerpt.clone().into()),
+                            self.evidence(),
                             move |_, cx| {
                                 let _ = page.update(cx, |this, cx| this.play_in_place(start, cx));
                             },
@@ -1181,39 +1214,32 @@ impl MeetingsPage {
         if shows_owner {
             meta.push(self.owner_chip(ix, &action, doc, &options, editable, cx));
         }
-        if let Some(due) = action.due.clone() {
-            let label = action.due_label.clone().unwrap_or(due);
-            let tone = DueTone::of(
-                action.resolved_due_date,
-                action.status == ActionStatus::Open,
-                chrono::Local::now().date_naive(),
-            );
+        if let Some(due) = action.due_label(chrono::Local::now().date_naive()) {
             meta.push(
                 self.find_tinted(
-                    action_row::due_text(("action-due", ix), label, tone, cx),
+                    action_row::due_text(("action-due", ix), due, cx),
                     Location::Action(ix, ActionField::Due),
                     cx,
                 )
                 .into_any_element(),
             );
         }
-        if let Some(citation) = action.citation.clone() {
+        let evidence = action.citation.clone().map(|citation| {
             let start = citation.start;
             let page = cx.entity().downgrade();
-            let time = action_row::play_time(
+            let time = action_row::evidence_time(
                 ("action-play", ix),
                 start,
                 Some(citation.excerpt.into()),
+                self.evidence(),
                 move |_, cx| {
                     let _ = page.update(cx, |this, cx| this.play_in_place(start, cx));
                 },
                 cx,
             );
-            meta.push(
-                self.find_tinted(time, Location::Action(ix, ActionField::Evidence), cx)
-                    .into_any_element(),
-            );
-        }
+            self.find_tinted(time, Location::Action(ix, ActionField::Evidence), cx)
+                .into_any_element()
+        });
         let menu: AnyElement = if editable {
             self.action_menu(ix, &action, doc, options, can_set_status, cx)
         } else {
@@ -1234,7 +1260,7 @@ impl MeetingsPage {
             ),
             done,
             meta,
-            None,
+            evidence,
             menu,
             cx,
         )
@@ -1634,7 +1660,7 @@ impl MeetingsPage {
                             .overflow_hidden()
                             .child(thumbnail)
                             .when_some(captured, |this, at| {
-                                this.cursor_pointer()
+                                this.pressable()
                                     .tooltip(|window, cx| {
                                         Tooltip::new(lokalbot_i18n::tr(
                                             "Open this capture in Timeline",
@@ -1672,7 +1698,7 @@ impl MeetingsPage {
                             div().flex_none().child(
                                 ui::link(
                                     ("screen-page", ix),
-                                    lokalbot_i18n::tr("Open Page"),
+                                    lokalbot_i18n::tr("Open page"),
                                     move |_, cx| cx.open_url(&url),
                                     cx,
                                 )
@@ -1685,7 +1711,7 @@ impl MeetingsPage {
             .collect();
         SectionPanel::new(
             "meeting-on-screen",
-            lokalbot_i18n::tr("On Screen During the Meeting"),
+            lokalbot_i18n::tr("On screen during the meeting"),
         )
         .icon(Ico::AppWindow)
         .count(doc.screen.materials.len())
@@ -1812,7 +1838,7 @@ impl MeetingsPage {
                         Button::new("screen-now-open")
                             .ghost()
                             .small()
-                            .label(lokalbot_i18n::tr("Open Capture"))
+                            .label(lokalbot_i18n::tr("Open capture"))
                             .on_click(move |_, _, cx| {
                                 data.update(cx, |data, cx| data.open_screen_moment(id, at, cx));
                             }),
@@ -2177,7 +2203,7 @@ fn attention_chip(
         .border_1()
         .border_color(fill.opacity(0.4))
         .hover(move |s| s.bg(fill.opacity(0.22)))
-        .cursor_pointer()
+        .pressable()
         .text_size(ty::SECONDARY)
         .font_weight(FontWeight::MEDIUM)
         .text_color(lb.attention_text)

@@ -477,13 +477,13 @@ Where: `LokalBot/Views/Meetings/SpeakerIdentityViews.swift` (`SpeakerProfilesVie
 
 ### Speaker evidence stays out of the transcript and everything built on it
 
-Voice evidence and the sealed speaker journal stay out of the transcript model and its search and export paths, the CLI and prompts; only names a person accepts reach them. Review lives inside the existing Name Speaker sheet, and in the port the journal, when this computer can open it, reaches only the speaker sheet and the recognized-voices line. Names recognized from earlier meetings start picked in the naming sheet and are applied only when the person saves.
+Voice evidence and the sealed speaker journal stay out of the transcript model and its search and export paths, the CLI and prompts; only names a person accepts reach them. Review lives inside the existing Name speaker sheet, and in the port the journal, when this computer can open it, reaches only the speaker sheet and the recognized-voices line. Names recognized from earlier meetings start picked in the naming sheet and are applied only when the person saves.
 
 Where: `LokalBot/Views/Meetings/SpeakerIdentityViews.swift` (`SpeakerIdentityReview`), `LinuxWindows/crates/lokalbot-app/src/pages/meetings/speaker_identity.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/model.rs` (`MeetingDoc.identity`), `LinuxWindows/crates/lokalbot-core/src/voice/mod.rs`.
 
 ### Calendar attendance suggests names but never identifies a voice
 
-The meeting's calendar guests and name hints are picker choices in Name Speaker, never a speaker attribution: even one invitee and one mixed remote track do not prove who spoke.
+The meeting's calendar guests and name hints are picker choices in Name speaker, never a speaker attribution: even one invitee and one mixed remote track do not prove who spoke.
 
 Where: `LokalBot/Services/Speakers/SpeakerAutoNamer.swift` (`SpeakerAutoNamer`), `LinuxWindows/crates/lokalbot-core/src/calendar/suggestion.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/meetings/speaker_suggestions.rs`.
 

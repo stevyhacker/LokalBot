@@ -19,7 +19,7 @@ struct PermissionRow: View {
             }
             Spacer()
             if !granted {
-                Button("Grant Access") {
+                Button("Grant access") {
                     PermissionGuidanceController.shared.requestAccess(
                         for: permission,
                         sourceFrameInScreen: actionButtonFrame)

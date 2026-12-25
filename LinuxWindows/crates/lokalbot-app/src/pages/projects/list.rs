@@ -1,5 +1,4 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, v_flex};
@@ -13,6 +12,7 @@ use super::ProjectsPage;
 use super::model::{self, Row};
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::Pressable as _;
 use crate::ui::{self, Ico, profile};
 use lokalbot_i18n::fill;
 
@@ -114,13 +114,12 @@ impl ProjectsPage {
                     .px(px(10.))
                     .pt(px(10.))
                     .pb(px(8.))
-                    .child(div().flex_1().min_w_0().child(
-                        Input::new(&self.search).cleanable(true).prefix(ui::icon(
-                            Ico::Search,
-                            px(14.),
-                            lb.text_secondary,
-                        )),
-                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(ui::search_field(&self.search, cx)),
+                    )
                     .child(
                         Button::new("projects-add")
                             .ghost()
@@ -175,8 +174,8 @@ impl ProjectsPage {
             .gap(px(10.))
             .items_center()
             .rounded(metric::ROW_RADIUS)
-            .cursor_pointer()
-            .when(selected, |this| this.bg(lb.sidebar_selection))
+            .pressable()
+            .when(selected, |this| this.bg(lb.selection))
             .when(!selected, |this| this.hover(|s| s.bg(lb.hover)))
             .child(
                 profile::monogram(&row.name, px(28.), row.is_suggestion, cx)

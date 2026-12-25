@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::Textarea;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
@@ -322,7 +324,7 @@ impl AgentPage {
                             .id(SharedString::from(format!("agent-chip-{}", attachment.id)))
                             .gap(px(4.))
                             .items_center()
-                            .cursor_pointer()
+                            .pressable()
                             .text_size(ty::CAPTION)
                             .text_color(lb.text)
                             .child(ui::icon(
@@ -602,7 +604,7 @@ impl AgentPage {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(lokalbot_i18n::tr("Choose Working Folder").into()),
+            prompt: Some(lokalbot_i18n::tr("Choose working folder").into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = receiver.await;
@@ -664,7 +666,7 @@ fn render_access(
                 .id(("agent-access-level", mode.raw_value() as u64))
                 .gap(px(10.))
                 .items_start()
-                .cursor_pointer()
+                .pressable()
                 .rounded(px(6.))
                 .child(div().pt(px(2.)).child(ui::icon(
                     if selected {
@@ -841,7 +843,7 @@ fn reasoning_menu(
     let choices = choices.clone();
     Button::new("agent-reasoning")
         .outline()
-        .small()
+        .control_height()
         .label(lokalbot_i18n::tr(reasoning_name(shown)))
         .dropdown_caret(true)
         .tooltip(lokalbot_i18n::tr("How much the agent reasons before each step, from the levels this model accepts. Same as Think follows Settings → Models. A change applies from the agent's next step."))
@@ -923,7 +925,7 @@ fn confirm_mode(
             .confirm()
             .ok_text(lokalbot_i18n::tr(mode.confirmation_action()))
             .ok_variant(ButtonVariant::Danger)
-            .cancel_text(lokalbot_i18n::tr("Keep Current Mode"))
+            .cancel_text(lokalbot_i18n::tr("Keep current mode"))
             .on_ok(move |_, _, cx| {
                 page.update(cx, |page, cx| {
                     page.with_session(cx, |s| s.set_approval_mode(mode))

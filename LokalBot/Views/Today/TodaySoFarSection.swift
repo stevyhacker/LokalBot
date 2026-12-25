@@ -104,7 +104,7 @@ struct TodaySoFarSection: View {
         switch state {
         case .writing:
             ProgressView().controlSize(.small)
-            Text("Writing Digest…")
+            Text("Writing digest…")
                 .sectionPanelFooterText()
         case .missing:
             Text("Your digest brings together this day's meetings and captured activity.")
@@ -133,7 +133,7 @@ struct TodaySoFarSection: View {
     }
 
     private var writeButton: some View {
-        Button(model.digest == nil ? "Write Digest" : "Update") {
+        Button(model.digest == nil ? "Write digest" : "Update") {
             Task { await model.generateDigest(app: app) }
         }
         .fixedSize()

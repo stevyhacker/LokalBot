@@ -59,7 +59,7 @@ struct TodayLiveCard: View {
                         .foregroundStyle(LBTokens.Palette.recording)
                 }
             }
-            .accessibilityLabel("Stop Recording")
+            .accessibilityLabel("Stop recording")
             .accessibilityIdentifier("today.live.stop")
         }
         .buttonStyle(.bordered)

@@ -3,6 +3,8 @@ use std::hash::{Hash as _, Hasher as _};
 use std::rc::Rc;
 
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use chrono::{DateTime, Local, Utc};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::spinner::Spinner;
@@ -287,7 +289,7 @@ impl AskPage {
                         .child(
                             Button::new("ask-jump-latest")
                                 .outline()
-                                .small()
+                                .control_height()
                                 .icon(Icon::new(Ico::ArrowDown))
                                 .label(lokalbot_i18n::tr("Jump to latest"))
                                 .bg(lb.elevated)
@@ -385,7 +387,7 @@ impl AskPage {
                         this.child(
                             div()
                                 .id(("ask-question-toggle", key))
-                                .cursor_pointer()
+                                .pressable()
                                 .text_size(ty::SECONDARY)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(lb.accent_text)
@@ -563,7 +565,7 @@ impl AskPage {
                 this.child(
                     Button::new(("ask-model-settings", key))
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Model settings"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.data.update(cx, |data, cx| {
@@ -576,7 +578,7 @@ impl AskPage {
                 this.child(
                     Button::new(("ask-retry", key))
                         .outline()
-                        .small()
+                        .control_height()
                         .icon(Icon::new(Ico::RotateCw))
                         .label(lokalbot_i18n::tr("Retry"))
                         .on_click(cx.listener(move |this, _, _, cx| this.retry(id, cx))),
@@ -846,7 +848,7 @@ impl AskPage {
                         ))
                         .gap(px(3.))
                         .items_center()
-                        .cursor_pointer()
+                        .pressable()
                         .text_size(ty::SECONDARY)
                         .text_color(lb.accent_text)
                         .child(ui::icon(Ico::Play, px(7.), lb.accent_text))
@@ -894,11 +896,11 @@ impl AskPage {
                                 lb.text_secondary
                             })
                             .when(available, |this| {
-                                this.cursor_pointer()
-                                    .hover(|style| style.underline())
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                this.pressable().hover(|style| style.underline()).on_click(
+                                    cx.listener(move |this, _, _, cx| {
                                         this.open_citation(&open_source, cx)
-                                    }))
+                                    }),
+                                )
                             })
                             .child(title),
                     )
@@ -1366,7 +1368,7 @@ fn citation_pill(
         .flex()
         .items_center()
         .justify_center()
-        .cursor_pointer()
+        .pressable()
         .text_size(ty::CAPTION)
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(fg)
@@ -1400,7 +1402,7 @@ fn suggestion_row(
         .items_center()
         .px(px(12.))
         .rounded(px(8.))
-        .cursor_pointer()
+        .pressable()
         .hover(move |style| style.bg(hover))
         .child(
             div()

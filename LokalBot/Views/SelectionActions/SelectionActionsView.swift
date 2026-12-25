@@ -345,7 +345,7 @@ private struct SelectionActionsContent: View {
                     .help("Typed instructions search your meetings and work memory first. Built-in rewrites never do.")
                 inferenceLabel
             } else {
-                Button("Try Again", action: controller.retry)
+                Button("Try again", action: controller.retry)
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(controller.phase == .generating)
                 Spacer(minLength: 0)
@@ -365,13 +365,13 @@ private struct SelectionActionsContent: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!finished)
                 .accessibilityIdentifier("selectionActions.copy")
-            Button(controller.capture.hasSelection ? "Replace Selection" : "Insert", action: insert)
+            Button(controller.capture.hasSelection ? "Replace selection" : "Insert", action: insert)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!finished)
                 .accessibilityIdentifier("selectionActions.insert")
         } else {
             if controller.capture.canInsert {
-                Button(controller.capture.hasSelection ? "Replace Selection" : "Insert", action: insert)
+                Button(controller.capture.hasSelection ? "Replace selection" : "Insert", action: insert)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!finished)
                     .accessibilityIdentifier("selectionActions.insert")

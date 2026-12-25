@@ -46,7 +46,7 @@ struct WaveformView: View {
             ZStack(alignment: .topLeading) {
                 waveform(in: geo.size)
                 if let previewProgress {
-                    Text(Transcript.stamp(viewport.time(atFraction: previewProgress)))
+                    Text(Transcript.shortStamp(viewport.time(atFraction: previewProgress)))
                         .font(.scaledSystem(size: 10, weight: .medium, design: .monospaced))
                         .padding(.horizontal, 4).padding(.vertical, 1)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 3))
@@ -136,17 +136,17 @@ struct WaveformView: View {
                 .allowsHitTesting(false)
         }
         .contextMenu {
-            Button("Trim to Selection") {
+            Button("Trim to selection") {
                 if let selection { onTrimSelection?(selection) }
             }
             .disabled(selection == nil || isBusy)
-            Button("New Meeting from Selection") {
+            Button("New meeting from selection") {
                 if let selection { onExtractSelection?(selection) }
             }
             .disabled(selection == nil || isBusy)
             if selection != nil || pendingSelectionStart != nil {
                 Divider()
-                Button("Clear Selection") {
+                Button("Clear selection") {
                     pendingSelectionStart = nil
                     selection = nil
                 }
@@ -174,7 +174,7 @@ struct WaveformView: View {
                    in: effectiveStart...max(effectiveStart + 1, effectiveEnd)) {
                 Text("Playback position")
             }
-            .accessibilityValue("\(Transcript.stamp(currentTime)) of \(Transcript.stamp(effectiveEnd))")
+            .accessibilityValue("\(Transcript.shortStamp(currentTime)) of \(Transcript.shortStamp(effectiveEnd))")
             .accessibilityHint("Adjust to seek through the recording")
             .accessibilityAdjustableAction { direction in
                 switch direction {

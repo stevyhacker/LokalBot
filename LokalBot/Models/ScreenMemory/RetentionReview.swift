@@ -50,6 +50,20 @@ struct RetentionReview: Identifiable {
     var oldest: Date? { evidenceDates.min() }
     var newest: Date? { evidenceDates.max() }
 
+    var isEmpty: Bool { candidates.isEmpty && activityTitles.isEmpty && codingAgentBursts.isEmpty }
+
+    struct Row: Equatable { let title: String; let count: Int }
+
+    var rows: [Row] {
+        [Row(title: "Images to remove", count: pixelCount),
+         Row(title: "Text records to remove", count: textCount),
+         Row(title: "Search vectors to remove", count: vectorCount),
+         Row(title: "Screen metadata records to clear", count: metadataCount),
+         Row(title: "Activity titles to clear", count: activityTitles.count),
+         Row(title: "Coding agent records to remove", count: codingAgentBursts.count),
+         Row(title: "Saved moments preserved", count: savedCount)].filter { $0.count > 0 }
+    }
+
     func distinctEvidenceDays(adding extra: [Date] = [], calendar: Calendar = .current) -> [Date] {
         struct Day: Hashable { let utc: Int; let local: Int }
         func localDay(_ date: Date) -> Int {

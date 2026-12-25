@@ -6,12 +6,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ViewTimeline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -21,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -33,15 +33,21 @@ import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.data.SyncState
 import me.dotenv.lokalbot.companion.data.model.ActionRow
 import me.dotenv.lokalbot.companion.data.model.ActionStatus
+import me.dotenv.lokalbot.companion.data.model.AskScope
+import me.dotenv.lokalbot.companion.ui.HeaderRecordButton
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.actions.ActionItemRow
 import me.dotenv.lokalbot.companion.ui.common.CenteredColumn
+import me.dotenv.lokalbot.companion.ui.common.IconButtonInset
 import me.dotenv.lokalbot.companion.ui.common.pageContentPadding
+import me.dotenv.lokalbot.companion.ui.components.ActionToggleSize
 import me.dotenv.lokalbot.companion.ui.components.BrandChip
+import me.dotenv.lokalbot.companion.ui.components.MeetingRowsPadding
 import me.dotenv.lokalbot.companion.ui.components.PageHeader
 import me.dotenv.lokalbot.companion.ui.components.RowDivider
+import me.dotenv.lokalbot.companion.ui.components.RowsPadding
+import me.dotenv.lokalbot.companion.ui.components.SectionNote
 import me.dotenv.lokalbot.companion.ui.components.SyncPill
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
@@ -75,7 +81,7 @@ fun TodayScreen(repository: CompanionRepository) {
         onOpenMeeting = { navigator.openMeeting(it) },
         onReviewActions = { navigator.go(Destination.Actions) },
         onOpenTimeline = { navigator.openDay(state.today.toString()) },
-        onAskAboutToday = { navigator.go(Destination.Ask) },
+        onAskAboutToday = { navigator.ask(scope = AskScope(day = state.today.toString())) },
     )
 }
 
@@ -111,32 +117,44 @@ fun TodayContent(
                                 IconButton(onClick = onAskAboutToday) {
                                     Icon(Icons.Outlined.AutoAwesome, stringResource(R.string.today_ask_about_today), tint = LokalBotTheme.palette.accentText)
                                 }
-                                IconButton(onClick = onOpenTimeline) {
-                                    Icon(Icons.Outlined.ViewTimeline, stringResource(R.string.today_open_timeline), tint = LokalBotTheme.palette.accentText)
-                                }
-                                OverflowDestinationsButton()
+                                HeaderRecordButton()
                             },
                         )
                         SyncPill(sync, isSample, now)
                     }
                 }
             }
-            if (state.needsAttention.isNotEmpty()) {
+            if (state.loaded) {
                 item(key = "attention") {
                     CenteredColumn(TodayMaxWidth) {
                         WorkspaceSection(
                             title = stringResource(R.string.today_needs_attention),
-                            trailing = { TextButton(onClick = onReviewActions) { Text(stringResource(R.string.today_review_actions)) } },
-                            contentPadding = 6.dp,
+                            trailing = {
+                                if (state.openActionCount > 0) {
+                                    TextButton(onClick = onReviewActions) {
+                                        Text(
+                                            if (state.openActionCount > state.needsAttention.size) {
+                                                pluralStringResource(R.plurals.today_all_actions, state.openActionCount, state.openActionCount)
+                                            } else {
+                                                stringResource(R.string.today_review_actions)
+                                            },
+                                        )
+                                    }
+                                }
+                            },
+                            contentPadding = RowsPadding,
+                            spacing = 0.dp,
                         ) {
+                            if (state.needsAttention.isEmpty()) SectionNote(stringResource(R.string.today_nothing_open))
                             state.needsAttention.forEachIndexed { index, row ->
-                                if (index > 0) RowDivider(Modifier.padding(start = 40.dp))
+                                if (index > 0) RowDivider(Modifier.padding(start = ActionToggleSize))
                                 ActionItemRow(
                                     action = row.action,
                                     today = state.today,
                                     meetingTitle = row.meetingTitle,
                                     pending = row.pending,
                                     note = row.syncNote,
+                                    showsYou = false,
                                     onToggle = { onToggle(row, it) },
                                     onClick = { onOpenAction(row) },
                                 )
@@ -148,10 +166,11 @@ fun TodayContent(
             item(key = "digest") {
                 CenteredColumn(TodayMaxWidth) { DigestSection(state, formats.time(state.digestDay?.digest?.generatedAt)) }
             }
-            if (state.meetings.isNotEmpty()) {
+            if (state.loaded) {
                 item(key = "meetings") {
                     CenteredColumn(TodayMaxWidth) {
-                        WorkspaceSection(stringResource(R.string.today_meetings), contentPadding = 4.dp) {
+                        WorkspaceSection(stringResource(R.string.today_meetings), contentPadding = MeetingRowsPadding, spacing = 0.dp) {
+                            if (state.meetings.isEmpty()) SectionNote(stringResource(R.string.today_no_meetings))
                             state.meetings.forEach { meeting -> MeetingRow(meeting, onClick = { onOpenMeeting(meeting.id) }) }
                         }
                     }
@@ -175,14 +194,12 @@ fun TodayContent(
 
 @Composable
 private fun DigestSection(state: TodayState, writtenAt: String) {
-    val palette = LokalBotTheme.palette
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(LokalBotTokens.Spacing.headerToContent)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = palette.accentText, modifier = Modifier.size(18.dp))
             Text(stringResource(R.string.digest_title), style = LokalBotType.section, modifier = Modifier.semantics { heading() })
             if (state.digestIsYesterday) BrandChip(stringResource(R.string.day_yesterday), compact = true)
             Spacer(modifier = Modifier.weight(1f))
-            DigestShareButton(state.digestDay)
+            Row(Modifier.offset(x = IconButtonInset)) { DigestShareButton(state.digestDay) }
         }
         val digest = state.digestDay?.digest
         Column(

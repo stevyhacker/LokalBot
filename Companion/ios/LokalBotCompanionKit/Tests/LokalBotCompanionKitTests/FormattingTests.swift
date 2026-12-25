@@ -14,15 +14,16 @@ struct FormattingTests {
     static func plain(_ text: String) -> String { text.replacingOccurrences(of: "\u{202F}", with: " ") }
 
     @Test func transcriptTimestamps() {
-        #expect(LBFormat.stamp(0) == "00:00:00")
-        #expect(LBFormat.stamp(721.4) == "00:12:01")
-        #expect(LBFormat.stamp(59.99) == "00:00:59")
-        #expect(LBFormat.stamp(3725) == "01:02:05")
+        #expect(LBFormat.stamp(0) == "0:00")
+        #expect(LBFormat.stamp(721.4) == "12:01")
+        #expect(LBFormat.stamp(59.99) == "0:59")
+        #expect(LBFormat.stamp(3725) == "1:02:05")
         #expect(LBFormat.stamp(36_000) == "10:00:00")
-        #expect(LBFormat.stamp(-3) == "00:00:00")
+        #expect(LBFormat.stamp(-3) == "0:00")
     }
 
     @Test func durations() {
+        #expect(LBFormat.meetingDuration(4) == "<1 min")
         #expect(LBFormat.meetingDuration(2520) == "42 min")
         #expect(LBFormat.meetingDuration(3900) == "1 hr 5 min")
         #expect(LBFormat.hm(30) == "<1m")

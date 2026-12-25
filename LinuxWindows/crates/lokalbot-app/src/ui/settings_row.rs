@@ -1,8 +1,9 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Sizable as _, v_flex};
+use gpui_kit::component::v_flex;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Div, ElementId, FontWeight, InteractiveElement as _, IntoElement,
@@ -10,18 +11,15 @@ use gpui_kit::{
     Window, div, px,
 };
 
+use super::controls::ControlHeight as _;
+use super::section_panel::panel_surface;
 use super::{Ico, icon};
 use crate::theme::{LbThemeExt as _, metric, ty};
 
 pub fn section(title: Option<SharedString>, rows: Vec<AnyElement>, cx: &App) -> Div {
     let lb = cx.lb();
     let count = rows.len();
-    let mut panel = v_flex()
-        .w_full()
-        .rounded(metric::GROUP_RADIUS)
-        .bg(lb.group_fill)
-        .border_1()
-        .border_color(lb.group_stroke);
+    let mut panel = panel_surface(cx).flex().flex_col();
     for (index, row) in rows.into_iter().enumerate() {
         panel = panel.child(row);
         if index + 1 < count {
@@ -187,7 +185,7 @@ pub fn segmented(
                     this.bg(raised).shadow_sm().font_weight(FontWeight::MEDIUM)
                 })
                 .when(!is_selected, |this| {
-                    this.cursor_pointer().hover(|s| s.bg(lb.hover))
+                    this.pressable().hover(|s| s.bg(lb.hover))
                 })
                 .child(crate::ui::text::paragraph(lokalbot_i18n::tr(label)))
                 .on_click(move |_, window, cx| on_select(index, window, cx))
@@ -203,7 +201,7 @@ pub fn picker(
     let on_select = std::rc::Rc::new(on_select);
     Button::new(id)
         .outline()
-        .small()
+        .control_height()
         .label(current)
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
@@ -240,9 +238,7 @@ pub fn stepper(
             .flex()
             .items_center()
             .justify_center()
-            .when(enabled, |this| {
-                this.cursor_pointer().hover(move |s| s.bg(hover))
-            })
+            .when(enabled, |this| this.pressable().hover(move |s| s.bg(hover)))
             .when(!enabled, |this| this.opacity(0.35))
             .child(icon(glyph, px(12.), lb.text))
             .on_click(move |_, window, cx| {
@@ -293,7 +289,7 @@ pub fn details(
                 .id(id)
                 .gap(px(6.))
                 .items_center()
-                .cursor_pointer()
+                .pressable()
                 .text_size(ty::SECONDARY)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(lb.text_secondary)
@@ -322,7 +318,7 @@ pub fn link_button(
     let color = cx.lb().accent_text;
     div()
         .id(id)
-        .cursor_pointer()
+        .pressable()
         .text_size(ty::BODY)
         .text_color(color)
         .hover(|s| s.underline())

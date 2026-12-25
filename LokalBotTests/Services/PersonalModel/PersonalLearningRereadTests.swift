@@ -227,7 +227,7 @@ final class PersonalContextSettingsRowTests: XCTestCase {
 
     func testAgentSummaryFollowsAccessAndSharedCount() {
         XCTAssertEqual(PersonalContextSettings.agentSummary(shared: 0, accessEnabled: true),
-                       "Personal context access is on, but nothing is shared yet. Choose Share with Agents on an item.")
+                       "Personal context access is on, but nothing is shared yet. Choose Share with agents on an item.")
         XCTAssertEqual(PersonalContextSettings.agentSummary(shared: 2, accessEnabled: true),
                        "Agents can read 2 shared items, when they're relevant to their task.")
         XCTAssertEqual(PersonalContextSettings.agentSummary(shared: 1, accessEnabled: false),

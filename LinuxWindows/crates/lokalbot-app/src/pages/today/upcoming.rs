@@ -18,6 +18,7 @@ use super::{CARD_TITLE, CARD_TITLE_COMPACT, TodayPage, card_surface, record_butt
 use crate::i18n::h_flex;
 use crate::state::{AppData, AppEvent};
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::Pressable as _;
 use crate::ui::{self, Ico, action_row};
 
 const PREPARATION_REFRESH: Duration = Duration::from_secs(5 * 60);
@@ -528,7 +529,7 @@ impl TodayPage {
                     .id(id)
                     .w_full()
                     .rounded(px(6.))
-                    .cursor_pointer()
+                    .pressable()
                     .hover(move |s| s.bg(hover))
                     .child(content)
                     .on_click(move |_, _, cx| action_row::open_meeting(&data, meeting, None, cx))

@@ -533,7 +533,6 @@ mod tests {
             owner: owner.map(str::to_string),
             owner_label: owner.map(str::to_string),
             due: None,
-            due_label: None,
             resolved_due_date: None,
             status: ActionStatus::Open,
             citation: None,

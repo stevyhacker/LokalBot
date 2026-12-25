@@ -643,7 +643,7 @@ impl Render for AgentPage {
             .id("agent-page")
             .size_full()
             .key_context(KEY_CONTEXT)
-            .bg(lb.window)
+            .bg(lb.page)
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
             .on_action(cx.listener(|this, _: &SearchTasks, window, cx| {
                 this.task_search

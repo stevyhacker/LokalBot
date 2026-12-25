@@ -10,6 +10,7 @@ public final class AskModel {
             case queued
             case macUnreachable
             case waiting
+            case stopped
             case failed(String)
         }
 
@@ -33,19 +34,74 @@ public final class AskModel {
         public var updatedAt: Date { turns.last?.askedAt ?? .distantPast }
     }
 
+    public struct Subjects: Hashable, Sendable {
+        public var person: String?
+        public var project: String?
+
+        public init(person: String? = nil, project: String? = nil) {
+            self.person = person.map { String($0.prefix(60)) }
+            self.project = project.map { String($0.prefix(60)) }
+        }
+    }
+
     public private(set) var conversations: [Conversation] = []
-    public var currentID: String?
+    public var currentID: String? {
+        didSet {
+            guard currentID != oldValue, let last = current?.turns.last else { return }
+            scope = last.request.scope
+            scopeTitle = nil
+        }
+    }
     public var draft = ""
-    public var scope: AskRequest.Scope?
+    public private(set) var scope: AskRequest.Scope?
+    public private(set) var scopeTitle: String?
+    public private(set) var subjects = Subjects()
     public private(set) var loaded = false
+    private var answering: [String: Task<AskResult, any Error>] = [:]
 
     public init() {}
 
-    public static func suggestions(for mode: CompanionSession.Mode) -> [String] {
+    public static func suggestions(for mode: CompanionSession.Mode, subjects: Subjects = .init(),
+                                   scope: AskRequest.Scope? = nil) -> [String] {
+        if scope != nil {
+            return ["Summarize it", "What did we decide?", "What's still open?"]
+        }
         if mode == .sample {
             return ["What came up about onboarding?", "What came up about pricing?", "What came up in the Northwind call?"]
         }
-        return ["What's overdue?", "Summarize yesterday", "What did Maya ask me for?"]
+        return ["What's overdue?", "Summarize yesterday"]
+            + [subjects.person.map { "What did \($0) ask me to do?" }, subjects.project.map { "Where does \($0) stand?" }].compactMap { $0 }
+    }
+
+    public func loadSubjects(_ session: CompanionSession) async {
+        let people = (try? await session.store.people()) ?? []
+        let person = people.first { $0.openWork.contains { !$0.theirs } } ?? people.first
+        let project = ((try? await session.store.projects()) ?? []).first
+        subjects = Subjects(person: person?.displayName, project: project?.name)
+    }
+
+    public func nameScope(_ session: CompanionSession, format: LBFormat = .current) async {
+        let scope = scope
+        let title: String? = if let day = scope?.day {
+            DayKey(day).map(format.longDay) ?? day
+        } else if let meetingID = scope?.meetingId {
+            (try? await session.store.meeting(id: meetingID))?.title
+        } else {
+            nil
+        }
+        if self.scope == scope { scopeTitle = title }
+    }
+
+    public func clearScope() {
+        scope = nil
+        scopeTitle = nil
+    }
+
+    public func stop() {
+        for turn in current?.turns ?? [] where turn.state == .answering {
+            update(turn.id) { $0.state = .stopped }
+            answering[turn.id]?.cancel()
+        }
     }
 
     public var current: Conversation? {
@@ -101,6 +157,7 @@ public final class AskModel {
     public func newConversation(scope: AskRequest.Scope? = nil) {
         currentID = nil
         self.scope = scope
+        scopeTitle = nil
         draft = ""
     }
 
@@ -140,8 +197,10 @@ public final class AskModel {
         session.askingIDs.insert(id)
         defer { session.askingIDs.remove(id) }
         let addresses = session.mode == .sample ? [] : await session.discoverAddresses()
-        do {
-            let result = try await session.store.ask(request, extraAddresses: addresses) { [weak self] delta in
+        guard turn(id)?.state != .stopped else { return }
+        let store = session.store
+        let work = Task {
+            try await store.ask(request, extraAddresses: addresses) { [weak self] delta in
                 Task { @MainActor in
                     self?.update(id) {
                         guard $0.state == .answering else { return }
@@ -150,11 +209,18 @@ public final class AskModel {
                     }
                 }
             }
+        }
+        answering[id] = work
+        defer { answering[id] = nil }
+        do {
+            let result = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             update(id) {
                 $0.result = result
                 $0.answer = result.answer
                 $0.state = .answered
             }
+        } catch where turn(id)?.state == .stopped {
+            return
         } catch CompanionStoreError.interrupted {
             update(id) { $0.state = .waiting; $0.interrupted = true }
         } catch CompanionStoreError.revoked {

@@ -20,7 +20,7 @@ struct FileSearchSettingsSection: View {
         + "you step away. On battery it waits for a charger unless Read big folders on battery is on."
 
     var body: some View {
-        Section("Files") {
+        Section {
             SettingsHelp("Search the folders you choose by what is in them: documents and PDFs by their words and meaning, "
                          + "pictures and screenshots by what they show. Files are read on this Mac and never changed.")
                 .settingTarget("settings.fileSearchEnabled", selected: focusedSettingID)
@@ -53,7 +53,7 @@ struct FileSearchSettingsSection: View {
                     }
                     .settingTarget("settings.fileSearchReadsOnBattery", selected: focusedSettingID)
                 }
-                Button("Add Folder…", action: chooseFolders)
+                Button("Add folder…", action: chooseFolders)
                     .accessibilityIdentifier("settings.files.addFolder")
                     .settingTarget("settings.fileSearchFolders", selected: focusedSettingID)
                 FileSearchStatusView(files: app.fileSearch)
@@ -61,8 +61,8 @@ struct FileSearchSettingsSection: View {
             SettingsDetails("What LokalBot reads", Self.readingDetails)
         }
         .alert("Search your files?", isPresented: $confirmingOn) {
-            Button("Turn On") { app.changeSettings { $0.fileSearchEnabled = true } }
-            Button("Privacy Policy") { NSWorkspace.shared.open(Self.privacyPolicyURL) }
+            Button("Turn on") { app.changeSettings { $0.fileSearchEnabled = true } }
+            Button("Privacy policy") { NSWorkspace.shared.open(Self.privacyPolicyURL) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("LokalBot reads the folders you choose and keeps an index of their text, pictures and sound in its library. Nothing leaves this Mac. The first time, it downloads EmbeddingGemma 2's image model (555 MB). Turning Files off deletes the index.")
@@ -78,7 +78,7 @@ struct FileSearchSettingsSection: View {
             }
         }
         .confirmationDialog("Turn off Files?", isPresented: $confirmingOff) {
-            Button("Turn Off and Delete the Index", role: .destructive) {
+            Button("Turn off and delete the index", role: .destructive) {
                 app.changeSettings { $0.fileSearchEnabled = false }
             }
         } message: {
@@ -180,7 +180,7 @@ struct FileFolderAddSheet: View {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button(folders.count == 1 ? "Add Folder" : "Add Folders") {
+                Button(folders.count == 1 ? "Add folder" : "Add folders") {
                     add()
                     dismiss()
                 }

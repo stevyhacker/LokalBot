@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Sizable as _, TitleBar, v_flex};
@@ -30,6 +31,7 @@ pub struct Workspace {
     ask: Entity<AskPage>,
     agent: Entity<AgentPage>,
     recording_elapsed_secs: Option<u64>,
+    home_focus: ui::home_focus::HomeFocus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -68,6 +70,7 @@ impl Workspace {
             ask: cx.new(|cx| AskPage::new(window, cx)),
             agent: cx.new(|cx| AgentPage::new(window, cx)),
             recording_elapsed_secs: None,
+            home_focus: ui::home_focus::HomeFocus::new(window, cx),
             data,
             _subscriptions: subscriptions,
         }
@@ -268,12 +271,12 @@ impl Workspace {
                             div()
                                 .id("sidebar-live")
                                 .mt(px(6.))
-                                .cursor_pointer()
+                                .pressable()
                                 .text_size(ty::SECONDARY)
                                 .text_color(lb.recording_text)
                                 .hover(|s| s.underline())
                                 .child(crate::ui::text::paragraph(lokalbot_i18n::tr(
-                                    "Live Meeting Notes",
+                                    "Live meeting notes",
                                 )))
                                 .on_click(move |_, _, cx| {
                                     data_entity.update(cx, |data, cx| {
@@ -450,8 +453,8 @@ fn sidebar_row(
         .gap(px(10.))
         .items_center()
         .rounded(metric::ROW_RADIUS)
-        .cursor_pointer()
-        .when(selected, |this| this.bg(lb.sidebar_selection))
+        .pressable()
+        .when(selected, |this| this.bg(lb.selection))
         .when(!selected, |this| this.hover(move |style| style.bg(hover)))
         .child(ui::icon(icon, px(16.), lb.accent_text))
         .child(
@@ -560,7 +563,7 @@ pub fn toast(data: &Entity<AppData>, cx: &App) -> Option<AnyElement> {
                     .child(
                         div()
                             .id("toast-dismiss")
-                            .cursor_pointer()
+                            .pressable()
                             .child(ui::icon(Ico::X, px(14.), lb.text_secondary))
                             .on_click(move |_, _, cx| {
                                 data.update(cx, |data, cx| data.dismiss_toast(cx))
@@ -583,6 +586,7 @@ impl Render for Workspace {
             .bg(lb.window)
             .text_color(lb.text)
             .ui_font()
+            .child(self.home_focus.anchor())
             .child(self.render_sidebar(section, cx))
             .child(
                 v_flex()
@@ -650,7 +654,7 @@ fn background_row(
         )
         .when_some(destination, |this, destination| {
             let hover = lb.hover;
-            this.cursor_pointer()
+            this.pressable()
                 .rounded(metric::ROW_RADIUS)
                 .hover(move |s| s.bg(hover))
                 .on_click(move |_, _, cx| {

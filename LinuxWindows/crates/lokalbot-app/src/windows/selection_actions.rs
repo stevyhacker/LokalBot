@@ -1,4 +1,5 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
@@ -655,7 +656,7 @@ impl SelectionActions {
         }
         let finished = view.phase == SelectionPhase::Finished;
         let insert_title = if view.has_selection() {
-            "Replace Selection"
+            "Replace selection"
         } else {
             "Insert"
         };
@@ -673,8 +674,8 @@ impl SelectionActions {
         row.child(
             Button::new("selection-actions-retry")
                 .outline()
-                .small()
-                .label(lokalbot_i18n::tr("Try Again").to_string())
+                .control_height()
+                .label(lokalbot_i18n::tr("Try again").to_string())
                 .disabled(view.phase == SelectionPhase::Generating)
                 .on_click(|_, _, cx| send(SelectionCommand::Retry, cx)),
         )

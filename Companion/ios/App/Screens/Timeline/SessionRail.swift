@@ -194,7 +194,7 @@ struct SessionDetailView: View {
         VStack(alignment: .leading, spacing: LBTokens.Spacing.sectionSpacing) {
             if let onBack {
                 Button(action: onBack) {
-                    Label("Back to the Day", systemImage: "chevron.backward")
+                    Label("Back to the day", systemImage: "chevron.backward")
                 }
                 .buttonStyle(.workspaceLink)
                 .font(LBTokens.Typography.secondary.weight(.semibold))
@@ -219,7 +219,7 @@ struct SessionDetailView: View {
                 }
             }
             if !session.apps.isEmpty {
-                WorkspaceSection("Apps", icon: "square.grid.2x2") {
+                WorkspaceSection("Apps") {
                     let total = max(session.apps.reduce(0) { $0 + $1.seconds }, 1)
                     ForEach(session.apps, id: \.name) { app in
                         VStack(alignment: .leading, spacing: 5) {
@@ -244,7 +244,7 @@ struct SessionDetailView: View {
                 }
             }
             if let titles = session.windowTitles, !titles.isEmpty {
-                WorkspaceSection("Windows", icon: "macwindow") {
+                WorkspaceSection("Windows") {
                     ForEach(titles, id: \.self) { title in
                         Text(title).font(LBTokens.Typography.body).padding(.vertical, 5)
                     }
@@ -256,7 +256,7 @@ struct SessionDetailView: View {
             }
             if let meetingID = session.meetingId {
                 NavigationLink(value: MeetingRoute(id: meetingID)) {
-                    Label("Open Meeting", systemImage: "waveform.circle")
+                    Label("Open meeting", systemImage: "waveform.circle")
                 }
                 .buttonStyle(.bordered)
             }

@@ -35,7 +35,7 @@ struct FollowThroughSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Text("Follow Through").font(.scaled(.title2).bold())
+                Text("Follow through").font(.scaled(.title2).bold())
                 BrandChip(icon: "sparkles", text: MetaModelAPI.displayName(for: session.model), size: .compact)
             }
             Text(session.target.text).font(.scaled(.headline)).textSelection(.enabled)
@@ -272,7 +272,7 @@ private struct ProposalCard: View {
         case .email: "Open in Mail"
         case .event: "Open in Calendar"
         case .codingTask: "Open in \(agent.rawValue)"
-        case .markDone: "Mark Done"
+        case .markDone: "Mark done"
         }
     }
 

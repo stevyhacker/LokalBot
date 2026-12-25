@@ -32,7 +32,7 @@ struct TodayView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { app.openAsk(dayScope: model.day) } label: {
-                    Label("Ask About Today", systemImage: "sparkle.magnifyingglass")
+                    Label("Ask about today", systemImage: "sparkle.magnifyingglass")
                 }
                 .labelStyle(.titleAndIcon)
                 .accessibilityIdentifier("today.askDay")
@@ -48,7 +48,7 @@ struct TodayView: View {
                 }
                 .labelStyle(.titleAndIcon)
                 .disabled(app.isRecording)
-                .help("Record Now")
+                .help("Record now")
                 .accessibilityIdentifier("today.record")
             }
         }
@@ -239,7 +239,7 @@ private struct TodayCardSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: Brand.Radius.panel, style: .continuous)
         content
             .background {
-                shape.fill(Color(nsColor: .controlBackgroundColor))
+                shape.fill(LBTokens.Palette.panel)
                     .overlay { shape.fill((tint ?? .clear).opacity(tint == nil ? 0 : 0.06)) }
                     .shadow(color: .black.opacity(contrast == .increased ? 0 : 0.06), radius: 1.5, y: 1)
             }

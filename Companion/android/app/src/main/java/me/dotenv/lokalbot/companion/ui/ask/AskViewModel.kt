@@ -16,6 +16,7 @@ import me.dotenv.lokalbot.companion.data.SyncState
 import me.dotenv.lokalbot.companion.data.model.AskExchange
 import me.dotenv.lokalbot.companion.data.model.AskRequest
 import me.dotenv.lokalbot.companion.data.model.AskResult
+import me.dotenv.lokalbot.companion.data.model.AskScope
 import me.dotenv.lokalbot.companion.data.model.AskTurn
 import me.dotenv.lokalbot.companion.ui.common.LibraryViewModel
 import me.dotenv.lokalbot.companion.ui.common.runCatchingNonCancellation
@@ -36,10 +37,14 @@ data class AskTurnState(
 
 data class Conversation(val id: String, val title: String, val lastAt: String?, val exchanges: List<AskExchange>)
 
+data class AskSubjects(val project: String? = null, val person: String? = null)
+
 data class AskState(
     val conversationId: String,
     val turns: List<AskTurnState> = emptyList(),
     val conversations: List<Conversation> = emptyList(),
+    val scope: AskScope? = null,
+    val scopeMeetingTitle: String? = null,
 ) {
     val busy: Boolean get() = turns.lastOrNull()?.phase == TurnPhase.Streaming
 }
@@ -50,6 +55,14 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
     val syncState: StateFlow<SyncState> = repository.syncState
     val isSample: Boolean get() = repository.isSample
     private var job: Job? = null
+
+    val subjects: StateFlow<AskSubjects> = library(AskSubjects()) {
+        val people = repository.people()
+        AskSubjects(
+            project = shortened(repository.projects().firstOrNull()?.name),
+            person = shortened((people.firstOrNull { person -> person.openWork.any { !it.theirs } } ?: people.firstOrNull())?.displayName),
+        )
+    }
 
     init {
         refreshHistory()
@@ -65,6 +78,7 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
             conversationId = _state.value.conversationId,
             question = text,
             history = previous.flatMap { listOf(AskTurn("user", it.request.question), AskTurn("assistant", it.answer)) },
+            scope = _state.value.scope,
         )
         _state.update { it.copy(turns = it.turns + AskTurnState(request, repository.now())) }
         run(request)
@@ -126,18 +140,32 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
         }
     }
 
-    fun newConversation() {
+    fun newConversation(scope: AskScope? = null) {
         job?.cancel()
         job = null
-        _state.update { it.copy(conversationId = newId(), turns = emptyList()) }
+        _state.update { it.copy(conversationId = newId(), turns = emptyList(), scope = scope, scopeMeetingTitle = null) }
+        nameScope(scope)
+    }
+
+    fun clearScope() = _state.update { it.copy(scope = null, scopeMeetingTitle = null) }
+
+    private fun nameScope(scope: AskScope?) {
+        val meetingId = scope?.meetingId ?: return
+        viewModelScope.launch {
+            val title = repository.meeting(meetingId)?.title
+            _state.update { if (it.scope == scope) it.copy(scopeMeetingTitle = title) else it }
+        }
     }
 
     fun openConversation(id: String) {
         val conversation = _state.value.conversations.firstOrNull { it.id == id } ?: return
         job?.cancel()
         job = null
+        val scope = conversation.exchanges.lastOrNull()?.request?.scope
         _state.update {
             it.copy(
+                scope = scope,
+                scopeMeetingTitle = null,
                 conversationId = id,
                 turns = conversation.exchanges.map { exchange ->
                     AskTurnState(
@@ -150,6 +178,7 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
                 },
             )
         }
+        nameScope(scope)
     }
 
     private fun refreshHistory() {
@@ -184,6 +213,12 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
     }
 
     private companion object {
+        const val LONGEST_SUBJECT = 60
+
         fun newId() = UUID.randomUUID().toString()
+
+        fun shortened(name: String?): String? = name?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (it.length > LONGEST_SUBJECT) it.take(LONGEST_SUBJECT - 1).trimEnd() + "…" else it
+        }
     }
 }

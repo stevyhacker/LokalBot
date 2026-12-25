@@ -25,8 +25,7 @@ struct SettingsOverview: View {
             shortcuts
         }
         .formStyle(.grouped)
-        .frame(maxWidth: LBTokens.Metric.readingMaxWidth + 56)
-        .frame(maxWidth: .infinity)
+        .settingsPageWidth()
         .scrollContentBackground(.hidden)
         .accessibilityIdentifier("settings.overview")
         .task {
@@ -166,12 +165,18 @@ struct SettingsOverview: View {
         return places.joined(separator: ", ")
     }
 
+    private var modelStatusLines: [SettingsStatusLine] {
+        let lines = status.lines(for: .models)
+        let needs = lines.filter { $0.tone == .need }
+        return needs.isEmpty ? Array(lines.prefix(1)) : needs
+    }
+
     private var modelsRow: some View {
         Button { SettingsStatusActions.perform(.open(.models, focus: nil), in: app) } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Models")
-                    if let line = status.lines(for: .models).first {
+                    ForEach(modelStatusLines) { line in
                         Text(verbatim: line.text.string(localized))
                             .font(.scaled(.callout))
                             .settingsSecondary()

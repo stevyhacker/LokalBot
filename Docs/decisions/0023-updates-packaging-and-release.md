@@ -11,7 +11,7 @@ This feature covers how LokalBot is built, signed, packaged, released and update
 
 ### Updates are found automatically but installed only when the person chooses
 
-While "Check for updates automatically" is on, the Windows and Linux app reads the latest release's feed shortly after launch and once a day, and "Check for Updates…" in Settings checks at any time. As with Sparkle's defaults, which the Mac app's `AppUpdateManager` gets from Sparkle's standard driver, nothing is downloaded or installed until the person chooses Install and Relaunch in Settings → General or the tray menu. A newly found version is announced once with a notification.
+While "Check for updates automatically" is on, the Windows and Linux app reads the latest release's feed shortly after launch and once a day, and "Check for updates…" in Settings checks at any time. As with Sparkle's defaults, which the Mac app's `AppUpdateManager` gets from Sparkle's standard driver, nothing is downloaded or installed until the person chooses Install and relaunch in Settings → General or the tray menu. A newly found version is announced once with a notification.
 
 Where: `LinuxWindows/crates/lokalbot-app/src/updates.rs`.
 

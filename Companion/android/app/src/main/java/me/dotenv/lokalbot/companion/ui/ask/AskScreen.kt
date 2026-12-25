@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.History
@@ -58,10 +60,10 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,6 +96,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -108,12 +111,14 @@ import me.dotenv.lokalbot.companion.data.SyncState
 import me.dotenv.lokalbot.companion.data.model.AnswerLocation
 import me.dotenv.lokalbot.companion.data.model.AskCitation
 import me.dotenv.lokalbot.companion.data.model.AskResult
+import me.dotenv.lokalbot.companion.data.model.AskScope
+import me.dotenv.lokalbot.companion.data.parseDayOrNull
 import me.dotenv.lokalbot.companion.ui.LocalAppNavigator
 import me.dotenv.lokalbot.companion.ui.LocalFormats
-import me.dotenv.lokalbot.companion.ui.OverflowDestinationsButton
 import me.dotenv.lokalbot.companion.ui.adaptive.LocalWindowLayout
 import me.dotenv.lokalbot.companion.ui.adaptive.WidthClass
 import me.dotenv.lokalbot.companion.ui.common.pagePadding
+import me.dotenv.lokalbot.companion.ui.components.LinkButton
 import me.dotenv.lokalbot.companion.ui.components.LoadingStateLabel
 import me.dotenv.lokalbot.companion.ui.components.MarkdownText
 import me.dotenv.lokalbot.companion.ui.components.SourceBadge
@@ -132,6 +137,7 @@ fun AskScreen(repository: CompanionRepository) {
     val viewModel = viewModel(key = "ask-${repository.id}") { AskViewModel(repository) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val sync by viewModel.syncState.collectAsStateWithLifecycle()
+    val subjects by viewModel.subjects.collectAsStateWithLifecycle()
     val layout = LocalWindowLayout.current
     val navigator = LocalAppNavigator.current
     var draft by rememberSaveable { mutableStateOf("") }
@@ -139,7 +145,8 @@ fun AskScreen(repository: CompanionRepository) {
 
     LaunchedEffect(navigator.askDraft) {
         navigator.askDraft?.let {
-            draft = it
+            viewModel.newConversation(it.scope)
+            draft = it.question
             navigator.askDraft = null
         }
     }
@@ -167,7 +174,7 @@ fun AskScreen(repository: CompanionRepository) {
 
     Row(Modifier.fillMaxSize()) {
         if (sideList) {
-            ConversationList(state, onOpen = viewModel::openConversation, onNew = viewModel::newConversation, modifier = Modifier.width(300.dp).fillMaxHeight())
+            ConversationList(state, onOpen = viewModel::openConversation, onNew = { viewModel.newConversation() }, modifier = Modifier.width(300.dp).fillMaxHeight())
             VerticalDivider(color = LokalBotTheme.palette.separator)
         }
         var originY by remember { mutableFloatStateOf(0f) }
@@ -179,7 +186,7 @@ fun AskScreen(repository: CompanionRepository) {
                     isSample = viewModel.isSample,
                     showConversationButtons = !sideList,
                     onHistory = { historyOpen = true },
-                    onNew = viewModel::newConversation,
+                    onNew = { viewModel.newConversation() },
                 )
             }
             val composer: @Composable () -> Unit = {
@@ -189,8 +196,10 @@ fun AskScreen(repository: CompanionRepository) {
                     busy = state.busy,
                     onSend = send,
                     onStop = viewModel::stop,
-                    suggestions = if (state.turns.isEmpty()) suggestions() else emptyList(),
+                    suggestions = if (state.turns.isEmpty()) suggestions(subjects, state.scope) else emptyList(),
                     onSuggestion = { viewModel.ask(it) },
+                    scope = scopeLabel(state),
+                    onClearScope = viewModel::clearScope,
                 )
             }
             if (hinge != null) {
@@ -239,11 +248,28 @@ private data class TurnActions(
 )
 
 @Composable
-private fun suggestions(): List<String> = listOf(
-    stringResource(R.string.ask_suggestion_overdue),
-    stringResource(R.string.ask_suggestion_yesterday),
-    stringResource(R.string.ask_suggestion_maya),
-)
+private fun suggestions(subjects: AskSubjects, scope: AskScope?): List<String> = if (scope != null) {
+    listOf(
+        stringResource(R.string.ask_suggestion_scope_summary),
+        stringResource(R.string.ask_suggestion_scope_decisions),
+        stringResource(R.string.ask_suggestion_scope_open),
+    )
+} else {
+    listOfNotNull(
+        stringResource(R.string.ask_suggestion_overdue),
+        stringResource(R.string.ask_suggestion_yesterday),
+        subjects.person?.let { stringResource(R.string.ask_suggestion_person, it) },
+        subjects.project?.let { stringResource(R.string.project_ask_question, it) },
+    )
+}
+
+@Composable
+private fun scopeLabel(state: AskState): String? {
+    val scope = state.scope ?: return null
+    val formats = LocalFormats.current
+    val subject = scope.day?.let { day -> parseDayOrNull(day)?.let(formats::longDay) ?: day } ?: state.scopeMeetingTitle ?: return null
+    return stringResource(R.string.ask_about_scope, subject)
+}
 
 @Composable
 private fun AskHeader(sync: SyncState, isSample: Boolean, showConversationButtons: Boolean, onHistory: () -> Unit, onNew: () -> Unit) {
@@ -274,7 +300,6 @@ private fun AskHeader(sync: SyncState, isSample: Boolean, showConversationButton
             IconButton(onClick = onHistory) { Icon(Icons.Outlined.History, stringResource(R.string.ask_conversations), tint = palette.accentText) }
             IconButton(onClick = onNew) { Icon(Icons.Outlined.EditNote, stringResource(R.string.ask_new_conversation), tint = palette.accentText) }
         }
-        OverflowDestinationsButton()
     }
 }
 
@@ -282,8 +307,13 @@ private fun AskHeader(sync: SyncState, isSample: Boolean, showConversationButton
 private fun Transcript(state: AskState, actions: TurnActions, modifier: Modifier = Modifier) {
     val listState = rememberLazyListState()
     val last = state.turns.lastOrNull()
+    var following by remember { mutableStateOf(true) }
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) following = false }
+    }
+    LaunchedEffect(state.turns.size) { following = true }
     LaunchedEffect(state.turns.size, last?.phase, last?.answer?.length?.div(200)) {
-        if (state.turns.isNotEmpty()) listState.animateScrollToItem(state.turns.lastIndex)
+        if (state.turns.isNotEmpty() && following) listState.animateScrollToItem(state.turns.lastIndex)
     }
     if (state.turns.isEmpty()) {
         EmptyAsk(modifier)
@@ -301,8 +331,6 @@ private fun Transcript(state: AskState, actions: TurnActions, modifier: Modifier
         }
     }
 }
-
-
 
 @Composable
 private fun EmptyAsk(modifier: Modifier) {
@@ -372,28 +400,26 @@ private fun AnswerActionsRow(answer: String, citations: List<AskCitation>) {
     val shareLabel = stringResource(R.string.ask_share)
     var copied by remember(answer) { mutableStateOf(false) }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = {
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            clipboard?.setPrimaryClip(ClipData.newPlainText(appName, Citations.plainText(answer)))
-            copied = true
-        }) {
-            Icon(
-                if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                contentDescription = null,
-                modifier = Modifier.padding(end = 6.dp).size(16.dp),
-            )
-            Text(stringResource(if (copied) R.string.ask_copied else R.string.ask_copy), style = LokalBotType.secondary)
-        }
-        TextButton(onClick = {
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, Citations.shareText(answer, citations))
-            }
-            context.startActivity(Intent.createChooser(shareIntent, shareLabel))
-        }) {
-            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(16.dp))
-            Text(shareLabel, style = LokalBotType.secondary)
-        }
+        LinkButton(
+            stringResource(if (copied) R.string.ask_copied else R.string.ask_copy),
+            icon = if (copied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+            onClick = {
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText(appName, Citations.plainText(answer)))
+                copied = true
+            },
+        )
+        LinkButton(
+            shareLabel,
+            icon = Icons.Outlined.Share,
+            onClick = {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, Citations.shareText(answer, citations))
+                }
+                context.startActivity(Intent.createChooser(shareIntent, shareLabel))
+            },
+        )
     }
 }
 
@@ -500,6 +526,8 @@ private fun Composer(
     onStop: () -> Unit,
     suggestions: List<String>,
     onSuggestion: (String) -> Unit,
+    scope: String?,
+    onClearScope: () -> Unit,
 ) {
     val palette = LokalBotTheme.palette
     val shape = RoundedCornerShape(LokalBotTokens.Radius.composer)
@@ -510,6 +538,17 @@ private fun Composer(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (scope != null) {
+            Row(
+                Modifier.widthIn(max = LokalBotTokens.Spacing.readingMaxWidth).fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(scope, style = LokalBotType.secondary, color = LokalBotTheme.supportingText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                IconButton(onClick = onClearScope) {
+                    Icon(Icons.Outlined.Close, stringResource(R.string.ask_clear_scope), tint = LokalBotTheme.supportingText, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
         Row(
             Modifier
                 .widthIn(max = LokalBotTokens.Spacing.readingMaxWidth)
@@ -540,8 +579,8 @@ private fun Composer(
                 ),
             )
             if (busy) {
-                FilledIconButton(onClick = onStop, colors = IconButtonDefaults.filledIconButtonColors(containerColor = palette.accentFill)) {
-                    Icon(Icons.Outlined.Stop, stringResource(R.string.ask_stop), tint = Color.White)
+                FilledIconButton(onClick = onStop, colors = IconButtonDefaults.filledIconButtonColors(containerColor = palette.accentFill, contentColor = Color.White)) {
+                    Icon(Icons.Outlined.Stop, stringResource(R.string.ask_stop))
                 }
             } else {
                 FilledIconButton(
@@ -559,8 +598,7 @@ private fun Composer(
                     Text(
                         suggestion,
                         style = LokalBotType.secondary,
-                        color = palette.accentText,
-                        modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { onSuggestion(suggestion) }.chipChrome(),
+                        modifier = Modifier.minimumInteractiveComponentSize().clip(CircleShape).clickable(role = Role.Button) { onSuggestion(suggestion) }.chipChrome(),
                     )
                 }
             }

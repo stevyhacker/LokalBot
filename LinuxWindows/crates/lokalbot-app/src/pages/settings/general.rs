@@ -1,7 +1,8 @@
 use crate::i18n::h_flex;
+use crate::ui::controls::ControlHeight as _;
 use crate::updates;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{Context, IntoElement as _, ParentElement as _, SharedString, Styled as _, div, px};
 use lokalbot_core::settings::{AppTheme, TextSize};
@@ -144,7 +145,7 @@ impl SettingsPage {
                     ),
                     Button::new("settings-github-star")
                         .outline()
-                        .small()
+                        .control_height()
                         .icon(Icon::new(Ico::Star))
                         .label(lokalbot_i18n::tr("Star on GitHub"))
                         .on_click(|_, _, cx| cx.open_url(REPOSITORY))
@@ -353,8 +354,8 @@ impl SettingsPage {
                         row.child(
                             Button::new("settings-check-updates")
                                 .outline()
-                                .small()
-                                .label(lokalbot_i18n::tr("Check for Updates…"))
+                                .control_height()
+                                .label(lokalbot_i18n::tr("Check for updates…"))
                                 .disabled(busy)
                                 .on_click(move |_, _, cx| {
                                     check.update(cx, |updates, cx| updates.check(true, cx))
@@ -378,8 +379,8 @@ impl SettingsPage {
                 updates::Route::Install => Some(
                     Button::new("settings-install-update")
                         .primary()
-                        .small()
-                        .label(lokalbot_i18n::tr("Install and Relaunch"))
+                        .control_height()
+                        .label(lokalbot_i18n::tr("Install and relaunch"))
                         .disabled(busy)
                         .on_click(move |_, _, cx| {
                             install.update(cx, |updates, cx| updates.install(cx))
@@ -388,7 +389,7 @@ impl SettingsPage {
                 updates::Route::Download => Some(
                     Button::new("settings-download-update")
                         .outline()
-                        .small()
+                        .control_height()
                         .label(lokalbot_i18n::tr("Download"))
                         .on_click(|_, _, cx| updates::open_release_page(cx)),
                 ),

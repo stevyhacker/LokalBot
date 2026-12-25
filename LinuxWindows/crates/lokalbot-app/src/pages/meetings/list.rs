@@ -1,6 +1,7 @@
 use crate::i18n::h_flex;
+use crate::ui::Pressable as _;
+use crate::ui::controls::ControlHeight as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::spinner::Spinner;
@@ -44,7 +45,7 @@ impl MeetingsPage {
         let mut entries = Vec::new();
         let live_id = live.as_ref().map(|m| m.id);
         if let Some(live) = live.filter(|m| matches(m)) {
-            entries.push(Entry::Header(lokalbot_i18n::tr("Recording Now").into()));
+            entries.push(Entry::Header(lokalbot_i18n::tr("Recording now").into()));
             entries.push(Entry::Meeting {
                 meeting: Box::new(live),
                 live: true,
@@ -163,16 +164,16 @@ impl MeetingsPage {
             h_flex()
                 .id("meetings-record")
                 .flex_none()
-                .h(px(26.))
-                .px(px(9.))
-                .gap(px(6.))
+                .h(px(32.))
+                .px(px(10.))
+                .gap(px(7.))
                 .items_center()
-                .rounded(px(7.))
+                .rounded(metric::ROW_RADIUS)
                 .bg(lb.panel)
                 .border_1()
                 .border_color(lb.separator)
                 .hover(move |s| s.bg(hover))
-                .cursor_pointer()
+                .pressable()
                 .child(if recording {
                     div()
                         .size(px(10.))
@@ -196,16 +197,16 @@ impl MeetingsPage {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(lb.text)
                         .child(if recording {
-                            lokalbot_i18n::tr("Stop Recording")
+                            lokalbot_i18n::tr("Stop recording")
                         } else {
                             lokalbot_i18n::tr("Record")
                         }),
                 )
                 .tooltip(move |window, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(if recording {
-                        lokalbot_i18n::tr("Stop Recording")
+                        lokalbot_i18n::tr("Stop recording")
                     } else {
-                        lokalbot_i18n::tr("Record Now")
+                        lokalbot_i18n::tr("Record now")
                     })
                     .build(window, cx)
                 })
@@ -218,7 +219,6 @@ impl MeetingsPage {
             let data = data_entity.clone();
             Button::new("meetings-record-options")
                 .ghost()
-                .small()
                 .icon(Icon::new(Ico::ChevronDown))
                 .tooltip(lokalbot_i18n::tr("Record independently"))
                 .dropdown_menu(move |menu, _, _| {
@@ -233,21 +233,19 @@ impl MeetingsPage {
 
         let header = v_flex()
             .flex_none()
-            .p(metric::PANEL_PADDING)
-            .gap(px(10.))
+            .px(px(10.))
+            .pt(px(10.))
+            .pb(px(8.))
+            .gap(px(8.))
+            .child(ui::search_field(&self.search, cx))
             .child(
                 h_flex()
-                    .gap(px(6.))
+                    .gap(px(2.))
                     .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(&self.search).small().cleanable(true)),
-                    )
-                    .child(import_button)
                     .child(record_button)
-                    .children(record_options),
+                    .children(record_options)
+                    .child(div().flex_1())
+                    .child(import_button),
             )
             .when_some(importing, |this, name| {
                 this.child(
@@ -339,7 +337,7 @@ impl MeetingsPage {
                                 div().pt(px(8.)).child(
                                     Button::new("meetings-try-sample")
                                         .outline()
-                                        .small()
+                                        .control_height()
                                         .label(lokalbot_i18n::tr("Try a sample meeting"))
                                         .on_click(move |_, _, cx| {
                                             sample_data.update(cx, |data, cx| data.try_sample(cx))
@@ -435,6 +433,7 @@ impl MeetingsPage {
             .id("meetings-column")
             .size_full()
             .track_focus(&self.list_focus)
+            .focus_visible(|style| style.shadow(ui::focus_shadow()))
             .on_key_down(cx.listener(Self::on_list_key))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_target.opacity(0.08)))
             .on_drop(move |paths: &ExternalPaths, _, cx| {
@@ -502,7 +501,7 @@ impl MeetingsPage {
                     .items_center()
                     .rounded(metric::ROW_RADIUS)
                     .cursor_pointer()
-                    .when(selected, |this| this.bg(lb.sidebar_selection))
+                    .when(selected, |this| this.bg(lb.selection))
                     .when(!selected, |this| this.hover(move |s| s.bg(hover)))
                     .child(
                         v_flex()
@@ -662,7 +661,7 @@ pub(crate) fn choose_recordings(data: gpui_kit::Entity<AppData>, cx: &mut gpui_k
         files: true,
         directories: false,
         multiple: true,
-        prompt: Some(lokalbot_i18n::tr("Import Recording").into()),
+        prompt: Some(lokalbot_i18n::tr("Import recording").into()),
     });
     cx.spawn(async move |cx| {
         let picked = receiver.await;
@@ -694,7 +693,7 @@ fn stage_badge(
             .id(id)
             .text_size(ty::SECONDARY)
             .text_color(lb.accent_text)
-            .cursor_pointer()
+            .pressable()
             .hover(|s| s.underline())
             .child(label)
             .on_click(move |_, _, cx| {

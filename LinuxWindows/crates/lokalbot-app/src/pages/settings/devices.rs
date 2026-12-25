@@ -4,7 +4,7 @@ use std::time::Duration;
 use chrono::{Local, Utc};
 use gpui_kit::component::button::{Button, ButtonVariant};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _, v_flex};
+use gpui_kit::component::{Disableable as _, WindowExt as _, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, IntoElement, ParentElement as _,
@@ -21,6 +21,7 @@ use super::{Section, SettingsPage, sync_input};
 use crate::i18n::h_flex;
 use crate::state::{AppData, SettingsCategory};
 use crate::theme::{LbThemeExt as _, metric, ty};
+use crate::ui::controls::ControlHeight as _;
 use crate::ui::{self, Ico, settings_row};
 
 const QR_SIZE: f32 = 196.;
@@ -147,8 +148,8 @@ impl SettingsPage {
                     ),
                     Button::new("settings.companionAddDevice")
                         .outline()
-                        .small()
-                        .label(lokalbot_i18n::tr("Add a Device…"))
+                        .control_height()
+                        .label(lokalbot_i18n::tr("Add a device…"))
                         .disabled(!listening)
                         .on_click(|_, _, cx| send(CompanionCommand::BeginPairing, cx)),
                     self.is_focused("settings.companionDevices"),
@@ -263,7 +264,7 @@ impl SettingsPage {
                             h_flex().child(
                                 Button::new("settings.companionCancelPairing")
                                     .outline()
-                                    .small()
+                                    .control_height()
                                     .label(lokalbot_i18n::tr("Cancel"))
                                     .on_click(|_, _, cx| {
                                         send(CompanionCommand::CancelPairing, cx)
@@ -675,7 +676,7 @@ fn device_row(device: &CompanionDevice, connected: bool, cx: &App) -> AnyElement
                     device.id
                 )))
                 .outline()
-                .small()
+                .control_height()
                 .label(lokalbot_i18n::tr("Remove…"))
                 .on_click(move |_, window, cx| confirm_removal(&confirm, window, cx)),
             ),
@@ -754,7 +755,7 @@ fn confirm_removal(device: &CompanionDevice, window: &mut Window, cx: &mut App) 
                 "It can no longer connect, and if it is connected now it erases its copy.",
             ))
             .confirm()
-            .ok_text(lokalbot_i18n::tr("Remove Device"))
+            .ok_text(lokalbot_i18n::tr("Remove device"))
             .ok_variant(ButtonVariant::Danger)
             .cancel_text(lokalbot_i18n::tr("Cancel"))
             .on_ok(move |_, _, cx| {
@@ -895,7 +896,7 @@ fn open_pairing_prompt(
             .confirm()
             .keyboard(false)
             .ok_text(lokalbot_i18n::tr("Allow"))
-            .cancel_text(lokalbot_i18n::tr("Don't Allow"))
+            .cancel_text(lokalbot_i18n::tr("Don't allow"))
             .on_ok(move |_, _, cx| {
                 allow(true, cx);
                 true

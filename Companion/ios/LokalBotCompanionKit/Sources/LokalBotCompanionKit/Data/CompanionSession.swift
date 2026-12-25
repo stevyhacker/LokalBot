@@ -26,6 +26,7 @@ public final class CompanionSession {
     public private(set) var isUploading = false
     public private(set) var uploadProgress: [String: Double] = [:]
     var askingIDs: Set<String> = []
+    public private(set) var actionChange: ActionChange?
     private var answeringQueued = false
     private var editedDuringSync = false
 
@@ -200,9 +201,32 @@ public final class CompanionSession {
         libraryEdited()
     }
 
+    public struct ActionChange: Identifiable, Equatable, Sendable {
+        public let id = UUID()
+        public let meetingID: String
+        public let actionID: String
+        public let from: ActionStatus
+        public let to: ActionStatus
+    }
+
     public func setActionStatus(_ status: ActionStatus, meetingID: String, actionID: String) async throws {
+        let previous = try? await store.meeting(id: meetingID)?.actions.first { $0.id == actionID }?.status
         try await store.setActionStatus(meetingID: meetingID, actionID: actionID, status: status)
+        if let previous, previous != status {
+            actionChange = ActionChange(meetingID: meetingID, actionID: actionID, from: previous, to: status)
+        }
         libraryEdited()
+    }
+
+    public func undoActionChange() async throws {
+        guard let change = actionChange else { return }
+        actionChange = nil
+        try await store.setActionStatus(meetingID: change.meetingID, actionID: change.actionID, status: change.from)
+        libraryEdited()
+    }
+
+    public func dismissActionChange(_ id: UUID) {
+        if actionChange?.id == id { actionChange = nil }
     }
 
     private func libraryEdited() {

@@ -62,10 +62,10 @@ impl ApprovalMode {
 
     pub fn confirmation_action(self) -> &'static str {
         match self {
-            ApprovalMode::AskBeforeChanges => "Keep Asking",
-            ApprovalMode::ApproveReads => "Auto-approve Reads",
-            ApprovalMode::ApproveReadsAndEdits => "Auto-approve Reads & Edits",
-            ApprovalMode::FullAccess => "Give Full Access",
+            ApprovalMode::AskBeforeChanges => "Keep asking",
+            ApprovalMode::ApproveReads => "Auto-approve reads",
+            ApprovalMode::ApproveReadsAndEdits => "Auto-approve reads & edits",
+            ApprovalMode::FullAccess => "Give full access",
         }
     }
 }

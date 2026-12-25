@@ -8,7 +8,9 @@ maintainer. Each snapshot crate declares the Zed commit it was taken from in
 `package.metadata.gpui-pre.zed-rev`.
 
 Pins: `gpui-kit = "=0.7.3"` in `Cargo.toml`; GPUI Kit pins every `gpui-pre-*` crate to
-`=0.3.9`; `Cargo.lock` pins the exact checksums.
+`=0.3.9`; `Cargo.lock` pins the exact checksums. `lokalbot-app` also names
+`gpui-pre` itself as a dev-dependency, at the same version, for its test windows; move
+the two together.
 
 ## Verified against Zed's source
 

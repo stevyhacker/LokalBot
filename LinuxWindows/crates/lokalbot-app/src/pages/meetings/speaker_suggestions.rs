@@ -14,6 +14,7 @@ use lokalbot_core::{Meeting, Transcript};
 use super::dialogs::NameSpeakerSheet;
 use crate::i18n::h_flex;
 use crate::theme::{LbThemeExt as _, ty};
+use crate::ui::Pressable as _;
 use crate::ui::{self, Ico};
 
 const LIST_MAX_HEIGHT: f32 = 220.;
@@ -135,7 +136,7 @@ impl SpeakerSuggestions {
                         .text_size(ty::BODY)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(lb.text)
-                        .child(lokalbot_i18n::tr("Suggested Names")),
+                        .child(lokalbot_i18n::tr("Suggested names")),
                 )
                 .child(
                     div()
@@ -198,7 +199,7 @@ impl SpeakerSuggestions {
         });
         div()
             .id(SharedString::from(format!("speaker-suggestion-{index}")))
-            .cursor_pointer()
+            .pressable()
             .p(px(10.))
             .rounded(px(9.))
             .border_1()
