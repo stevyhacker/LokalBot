@@ -784,6 +784,17 @@ fn outer_fence(output: &str) -> Option<(String, String)> {
     if !opening.starts_with("```") || closing.trim() != "```" {
         return None;
     }
+    let mut open_fences = 1;
+    for line in body.iter().map(|line| line.trim()) {
+        if line == "```" {
+            open_fences -= 1;
+        } else if line.starts_with("```") {
+            open_fences += 1;
+        }
+        if open_fences == 0 {
+            return None;
+        }
+    }
     let language = opening.trim_start_matches('`').trim().to_lowercase();
     Some((language, body.join("\n").trim().to_string()))
 }
@@ -816,11 +827,32 @@ fn folded(text: &str) -> String {
         .to_lowercase()
 }
 
+fn asks_for_title(folded_speech: &str) -> bool {
+    const STEMS: [&str; 8] = [
+        "title",
+        "titre",
+        "titel",
+        "titulo",
+        "titolo",
+        "naslov",
+        "наслов",
+        "заголов",
+    ];
+    let words: Vec<&str> = folded_speech.split(|c: char| !c.is_alphabetic()).collect();
+    words
+        .iter()
+        .any(|word| STEMS.iter().any(|stem| word.starts_with(stem)))
+        || (words.contains(&"name")
+            && ["window", "app", "application"]
+                .iter()
+                .any(|place| words.contains(place)))
+}
+
 fn removing_echoed_title(text: &str, spoken: &str, context: Option<&ScreenContext>) -> String {
-    let Some(context) = context else {
+    let spoken = folded(spoken);
+    let Some(context) = context.filter(|_| !asks_for_title(&spoken)) else {
         return text.to_string();
     };
-    let spoken = folded(spoken);
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     let first = comparable_line(first);
     let echoed = [&context.window_title, &context.app_name]
@@ -840,9 +872,9 @@ fn removing_markdown_emphasis(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"^\s{0,3}#{1,6}\s+").expect("valid regex"));
     static EMPHASIS: LazyLock<[fancy_regex::Regex; 3]> = LazyLock::new(|| {
         [
-            r"(?<![A-Za-z0-9_)\]])\*\*(?=\S)(.+?)(?<=\S)\*\*",
+            r"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?!\S))",
             r"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])",
-            r"(?<![\w*)\]])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])",
+            r"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?!\S))(?![\w*])",
         ]
         .map(|pattern| fancy_regex::Regex::new(pattern).expect("valid regex"))
     });
@@ -1088,7 +1120,17 @@ mod tests {
         };
         for (spoken, expected) in [
             ("Write Café as a heading, then welcome", "Café\nWelcome"),
+            (
+                "Write the current window title on the first line, then say welcome",
+                "Café\nWelcome",
+            ),
+            ("Napiši naslov prozora, pa dobrodošlicu", "Café\nWelcome"),
+            (
+                "Write the name of this window, then welcome",
+                "Café\nWelcome",
+            ),
             ("Write a welcome line", "Welcome"),
+            ("Write that they are entitled to a welcome", "Welcome"),
         ] {
             assert_eq!(
                 insertable_text("Café\nWelcome", spoken, Some(&accented)),
@@ -1127,6 +1169,12 @@ mod tests {
             "v[0]**2 + v[1]**2",
             "(x)*(y)*(z)",
             "a*b*c",
+            "f(**a,**b)",
+            "f(**a, **b)",
+            "f(*args, **kwargs)",
+            "{**a,**b}",
+            "[*a,*[1]]",
+            "src/**/*.ts and lib/**/*.ts",
             "if __name__ == \"__main__\":",
             "def __init__(self):",
         ] {
@@ -1140,10 +1188,13 @@ mod tests {
             ),
             "Note: use x**2 + y**2 and not x*2"
         );
-        assert_eq!(
-            insertable_text("这是**重点**内容", "写一句", None),
-            "这是重点内容"
-        );
+        for (written, expected) in [
+            ("这是**重点**内容", "这是重点内容"),
+            ("(**bold**) and **First,** then", "(bold) and First, then"),
+            ("f(**a,**b) and **bold**", "f(**a,**b) and bold"),
+        ] {
+            assert_eq!(insertable_text(written, "Draft it", None), expected);
+        }
     }
 
     #[test]
@@ -1161,6 +1212,14 @@ mod tests {
             (
                 "```markdown\n# Plan\nWe **shoot** on Monday.\n```",
                 "Plan\nWe shoot on Monday.",
+            ),
+            (
+                "```\nfirst\n```\nSome **bold** text.\n```\nsecond\n```",
+                "```\nfirst\n```\nSome bold text.\n```\nsecond\n```",
+            ),
+            (
+                "```markdown\n# Plan\n```python\nx = **a\n```\n```",
+                "Plan\n```python\nx = **a\n```",
             ),
         ] {
             let server = StubServer::start(move |_| chat(reply));

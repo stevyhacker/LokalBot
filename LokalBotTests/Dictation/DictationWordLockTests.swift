@@ -184,6 +184,9 @@ final class DictationWordLockTests: XCTestCase {
             ("```python\n# **Squares**\ntotal = f(**a,**b) + x**2\n```", "# **Squares**\ntotal = f(**a,**b) + x**2"),
             ("```\nx**2 + y**2\n```", "x**2 + y**2"),
             ("```markdown\n# Plan\nWe **shoot** on Monday.\n```", "Plan\nWe shoot on Monday."),
+            ("```\nfirst\n```\nSome **bold** text.\n```\nsecond\n```",
+             "```\nfirst\n```\nSome bold text.\n```\nsecond\n```"),
+            ("```markdown\n# Plan\n```python\nx = **a\n```\n```", "Plan\n```python\nx = **a\n```"),
         ] {
             let prepared = try await DictationTextPreparation.prepare(
                 speech: "Write a Python expression for the sum of squares of x and y", settings: settings,

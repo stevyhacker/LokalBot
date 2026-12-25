@@ -565,9 +565,13 @@ enum DictationComposePrompt {
               let opening = lines.first?.trimmingCharacters(in: .whitespaces), opening.hasPrefix("```"),
               lines.last?.trimmingCharacters(in: .whitespaces) == "```" else { return nil }
         let language = opening.drop { $0 == "`" }.trimmingCharacters(in: .whitespaces).lowercased()
-        let body = lines.dropFirst().dropLast().joined(separator: "\n")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return (language, body)
+        let inner = lines.dropFirst().dropLast()
+        var openFences = 1
+        for line in inner.map({ $0.trimmingCharacters(in: .whitespaces) }) where line.hasPrefix("```") {
+            openFences += line == "```" ? -1 : 1
+            guard openFences > 0 else { return nil }
+        }
+        return (language, inner.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     static func insertableText(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
@@ -589,9 +593,17 @@ enum DictationComposePrompt {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 
+    private static func asksForTitle(_ foldedSpeech: String) -> Bool {
+        let words = Set(foldedSpeech.split { !$0.isLetter }.map(String.init))
+        return words.contains { word in titleStems.contains { word.hasPrefix($0) } }
+            || (words.contains("name") && !words.isDisjoint(with: ["window", "app", "application"]))
+    }
+
+    private static let titleStems = ["title", "titre", "titel", "titulo", "titolo", "naslov", "наслов", "заголов"]
+
     static func removingEchoedTitle(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
-        guard let context else { return text }
         let spoken = folded(spokenText)
+        guard let context, !asksForTitle(spoken) else { return text }
         let names = [context.windowTitle, context.appName].map(comparableLine).filter { $0.count >= 3 }
             .filter { !spoken.contains($0) }
         var lines = text.components(separatedBy: .newlines)
@@ -607,9 +619,9 @@ enum DictationComposePrompt {
             guard !inFence else { return line }
             var result = line.replacingOccurrences(of: #"^\s{0,3}#{1,6}\s+"#, with: "", options: .regularExpression)
             for pattern in [
-                #"(?<![A-Za-z0-9_)\]])\*\*(?=\S)(.+?)(?<=\S)\*\*"#,
+                #"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?!\S))"#,
                 #"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])"#,
-                #"(?<![\w*)\]])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])"#,
+                #"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?!\S))(?![\w*])"#,
             ] {
                 result = result.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression)
             }
