@@ -269,7 +269,7 @@ enum ProjectStatusGenerator {
         sections.append(header)
         for meeting in evidence.meetings {
             var lines: [String] = [
-                "\(meeting.label) · \(meeting.title) · "
+                "\(meeting.label) · \(PlantedInstructions.title(meeting.title)) · "
                     + meeting.date.formatted(.dateTime.day().month(.abbreviated).year()),
             ]
             for line in meeting.lines { lines.append("- " + line) }
