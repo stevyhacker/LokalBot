@@ -144,6 +144,8 @@ class FakeProcess:
     def terminate(self):
         self.terminated = True
 
+    kill = terminate
+
 
 class FakeGitHub:
     def __init__(self, busy=0):
@@ -190,6 +192,7 @@ class ServiceTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name)
         (self.home / 'logs').mkdir()
+        (self.home / 'lock').touch()
         self.now = 0
         quiet = contextlib.redirect_stdout(io.StringIO())
         quiet.__enter__()
@@ -242,6 +245,27 @@ class ServiceTests(unittest.TestCase):
             self.service(github, tart).one_job()
         self.assertEqual(tart.kept, {'lokalbot-ci'})
         self.assertEqual(tart.events[-2:], ['shut down', 'discard'])
+
+    def test_unplugging_the_drive_ends_the_vm_and_the_service(self):
+        github = FakeGitHub(busy=1000)
+        github.register = lambda name: (7, 'configuration')
+        tart = FakeTart()
+        machine, listener = FakeProcess(), FakeProcess(lines=['Running job: ios'])
+        listener.stdin = io.StringIO()
+        tart.boot = lambda name, output: machine
+        service = self.service(github, tart)
+        sleep = service.sleep
+
+        def unplug(seconds):
+            (self.home / 'lock').unlink(missing_ok=True)
+            sleep(seconds)
+        service.sleep = unplug
+        with patch.object(mac_vm, 'isolate'), patch.object(mac_vm, 'require_space'), \
+                patch.object(mac_vm.subprocess, 'Popen', return_value=listener):
+            self.assertEqual(service.serve(), 1)
+        self.assertTrue(listener.terminated)
+        self.assertTrue(machine.terminated)
+        self.assertNotIn('discard', tart.events)
 
     def test_repeated_failures_stop_the_service(self):
         service = self.service(FakeGitHub())

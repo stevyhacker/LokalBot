@@ -22,7 +22,8 @@ Scripts/ci/mac-vm/mac-vm.py stop --now
 It takes a job about a minute after `start`. It stops by itself after two hours
 without a job (`--idle-minutes` changes that), and it doesn't take new jobs on
 battery. It keeps the Mac awake while it runs, but closing the lid still puts the
-Mac to sleep and fails the job.
+Mac to sleep and fails the job. Run `stop` before unplugging the VM's drive:
+unplugging it ends the VM and fails the job it was running.
 
 A run picks its runner when it starts, so:
 

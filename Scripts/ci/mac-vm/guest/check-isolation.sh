@@ -24,7 +24,7 @@ done
 
 if as_runner sudo -n true 2>/dev/null; then fail "a job can use sudo"; fi
 if dseditgroup -o checkmember -m runner admin >/dev/null; then fail "a job runs as an administrator"; fi
-if dscl . -authonly admin admin 2>/dev/null; then fail "the admin account has the image's password"; fi
+if dscl . -authonly admin admin >/dev/null 2>&1; then fail "the admin account has the image's password"; fi
 for path in "$HERE" "$HERE/pf.conf" /opt/homebrew/bin /Library/LaunchDaemons /Users/admin; do
   if as_runner test -w "$path"; then fail "a job can write to $path"; fi
 done

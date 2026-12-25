@@ -12,6 +12,7 @@ See Scripts/ci/mac-vm/README.md.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -53,6 +54,10 @@ MAX_FAILURES = 3
 
 
 class Failure(Exception):
+    pass
+
+
+class DriveGone(Failure):
     pass
 
 
@@ -303,6 +308,9 @@ class Service:
     def idle(self):
         return self.clock() - self.last_work > self.idle_limit
 
+    def drive_is_there(self):
+        return (self.home / "lock").exists()
+
     def mains(self):
         return on_mains(subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout)
 
@@ -324,7 +332,10 @@ class Service:
             try:
                 self.one_job()
                 failures = 0
-            except (Failure, subprocess.TimeoutExpired) as error:
+            except (Failure, OSError, subprocess.TimeoutExpired) as error:
+                if not self.drive_is_there():
+                    log("Stopped: the VM's drive was disconnected")
+                    return 1
                 failures += 1
                 log(f"Failed ({failures} of {MAX_FAILURES}): {error}")
                 if failures == MAX_FAILURES:
@@ -358,9 +369,13 @@ class Service:
                     self.github.remove(runner)
                 except Failure as error:
                     log(str(error))
-            self.tart.shut_down(name, process)
-            output.close()
-            self.tart.discard(name)
+            if self.drive_is_there():
+                self.tart.shut_down(name, process)
+                self.tart.discard(name)
+            else:
+                process.kill()
+            with contextlib.suppress(OSError):
+                output.close()
 
     def follow(self, job, process, runner):
         lines = queue.SimpleQueue()
@@ -378,6 +393,9 @@ class Service:
                 self.last_work = self.clock()
             if ended:
                 return
+            if not self.drive_is_there():
+                job.terminate()
+                raise DriveGone("The VM's drive was disconnected")
             if process.poll() is not None:
                 raise Failure("The VM stopped while it was waiting for a job or running one")
             if not working and (self.stopping or self.idle or not self.mains()) and self.github.remove(runner):
