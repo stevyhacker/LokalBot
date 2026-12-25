@@ -809,7 +809,7 @@ pub fn insertable_text(text: &str, spoken: &str, context: Option<&ScreenContext>
 }
 
 fn spoken_requests_markdown(spoken: &str) -> bool {
-    spoken.to_lowercase().contains("markdown") || spoken.contains("**") || spoken.contains("# ")
+    spoken.to_lowercase().contains("markdown") || spoken.contains('*') || spoken.contains("# ")
 }
 
 fn comparable_line(line: &str) -> String {
@@ -828,7 +828,7 @@ fn folded(text: &str) -> String {
 }
 
 fn asks_for_title(folded_speech: &str) -> bool {
-    const STEMS: [&str; 8] = [
+    const TITLES: [&str; 8] = [
         "title",
         "titre",
         "titel",
@@ -838,14 +838,49 @@ fn asks_for_title(folded_speech: &str) -> bool {
         "наслов",
         "заголов",
     ];
-    let words: Vec<&str> = folded_speech.split(|c: char| !c.is_alphabetic()).collect();
-    words
-        .iter()
-        .any(|word| STEMS.iter().any(|stem| word.starts_with(stem)))
-        || (words.contains(&"name")
-            && ["window", "app", "application"]
+    const PLACES: [&str; 16] = [
+        "window",
+        "page",
+        "document",
+        "prozor",
+        "stranic",
+        "dokument",
+        "fenetre",
+        "fenster",
+        "seite",
+        "ventana",
+        "pagina",
+        "finestra",
+        "прозор",
+        "окн",
+        "страниц",
+        "документ",
+    ];
+    const LEAVES_OUT: [&str; 15] = [
+        "without", "no", "not", "don", "omit", "skip", "bez", "ne", "nemoj", "sans", "ohne", "sin",
+        "senza", "без", "не",
+    ];
+    let starts = |word: &str, stems: &[&str]| stems.iter().any(|stem| word.starts_with(stem));
+    let is_place = |word: &&str| ["app", "application"].contains(word) || starts(word, &PLACES);
+    let words: Vec<&str> = folded_speech
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| word.chars().count() > 1)
+        .collect();
+    words.iter().enumerate().any(|(at, word)| {
+        let (before, after) = (&words[..at], &words[at + 1..]);
+        (*word == "name" || starts(word, &TITLES))
+            && before
                 .iter()
-                .any(|place| words.contains(place)))
+                .rev()
+                .take(1)
+                .chain(after.iter().take(4))
+                .any(is_place)
+            && !before
+                .iter()
+                .rev()
+                .take(4)
+                .any(|word| LEAVES_OUT.contains(word))
+    })
 }
 
 fn removing_echoed_title(text: &str, spoken: &str, context: Option<&ScreenContext>) -> String {
@@ -872,9 +907,9 @@ fn removing_markdown_emphasis(text: &str) -> String {
         LazyLock::new(|| Regex::new(r"^\s{0,3}#{1,6}\s+").expect("valid regex"));
     static EMPHASIS: LazyLock<[fancy_regex::Regex; 3]> = LazyLock::new(|| {
         [
-            r"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?!\S))",
+            r"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?![A-Za-z0-9_({\[]))",
             r"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])",
-            r"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?!\S))(?![\w*])",
+            r"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?![A-Za-z0-9_({\[]))(?![\w*])",
         ]
         .map(|pattern| fancy_regex::Regex::new(pattern).expect("valid regex"))
     });
@@ -1129,6 +1164,15 @@ mod tests {
                 "Write the name of this window, then welcome",
                 "Café\nWelcome",
             ),
+            ("Напиши заголовок окна", "Café\nWelcome"),
+            ("Write a reply without a title, then say welcome", "Welcome"),
+            ("Write a welcome without the window title", "Welcome"),
+            ("Don't include the window title, write a welcome", "Welcome"),
+            ("Napiši dobrodošlicu bez naslova prozora", "Welcome"),
+            (
+                "Reply that I approve the application, my name is Sam",
+                "Welcome",
+            ),
             ("Write a welcome line", "Welcome"),
             ("Write that they are entitled to a welcome", "Welcome"),
         ] {
@@ -1156,6 +1200,10 @@ mod tests {
             markdown
         );
         assert_eq!(
+            insertable_text("Look for *config* files.", "look for *config* files", None),
+            "Look for *config* files."
+        );
+        assert_eq!(
             insertable_text("```\n**keep**\n```", "Draft it", None),
             "```\n**keep**\n```"
         );
@@ -1170,6 +1218,7 @@ mod tests {
             "(x)*(y)*(z)",
             "a*b*c",
             "f(**a,**b)",
+            "f(**a,**{'b': 1})",
             "f(**a, **b)",
             "f(*args, **kwargs)",
             "{**a,**b}",
@@ -1192,6 +1241,7 @@ mod tests {
             ("这是**重点**内容", "这是重点内容"),
             ("(**bold**) and **First,** then", "(bold) and First, then"),
             ("f(**a,**b) and **bold**", "f(**a,**b) and bold"),
+            ("(**Note,**) and \"*Hi,*\"", "(Note,) and \"Hi,\""),
         ] {
             assert_eq!(insertable_text(written, "Draft it", None), expected);
         }

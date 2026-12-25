@@ -580,7 +580,7 @@ enum DictationComposePrompt {
     }
 
     private static func spokenRequestsMarkdown(_ spokenText: String) -> Bool {
-        spokenText.localizedCaseInsensitiveContains("markdown") || spokenText.contains("**")
+        spokenText.localizedCaseInsensitiveContains("markdown") || spokenText.contains("*")
             || spokenText.contains("# ")
     }
 
@@ -594,12 +594,26 @@ enum DictationComposePrompt {
     }
 
     private static func asksForTitle(_ foldedSpeech: String) -> Bool {
-        let words = Set(foldedSpeech.split { !$0.isLetter }.map(String.init))
-        return words.contains { word in titleStems.contains { word.hasPrefix($0) } }
-            || (words.contains("name") && !words.isDisjoint(with: ["window", "app", "application"]))
+        let words = foldedSpeech.split { !$0.isLetter }.map(String.init).filter { $0.count > 1 }
+        func isPlace(_ word: String) -> Bool {
+            ["app", "application"].contains(word) || placeStems.contains { word.hasPrefix($0) }
+        }
+        return words.indices.contains { index in
+            guard words[index] == "name" || titleStems.contains(where: { words[index].hasPrefix($0) }) else { return false }
+            let before = words[..<index], after = words[(index + 1)...]
+            return (before.suffix(1) + after.prefix(4)).contains(where: isPlace)
+                && !before.suffix(4).contains(where: leavesOut.contains)
+        }
     }
 
     private static let titleStems = ["title", "titre", "titel", "titulo", "titolo", "naslov", "наслов", "заголов"]
+    private static let placeStems = [
+        "window", "page", "document", "prozor", "stranic", "dokument", "fenetre", "fenster", "seite", "ventana",
+        "pagina", "finestra", "прозор", "окн", "страниц", "документ",
+    ]
+    private static let leavesOut: Set<String> = [
+        "without", "no", "not", "don", "omit", "skip", "bez", "ne", "nemoj", "sans", "ohne", "sin", "senza", "без", "не",
+    ]
 
     static func removingEchoedTitle(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
         let spoken = folded(spokenText)
@@ -619,9 +633,9 @@ enum DictationComposePrompt {
             guard !inFence else { return line }
             var result = line.replacingOccurrences(of: #"^\s{0,3}#{1,6}\s+"#, with: "", options: .regularExpression)
             for pattern in [
-                #"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?!\S))"#,
+                #"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?![A-Za-z0-9_({\[]))"#,
                 #"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])"#,
-                #"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?!\S))(?![\w*])"#,
+                #"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?![A-Za-z0-9_({\[]))(?![\w*])"#,
             ] {
                 result = result.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression)
             }

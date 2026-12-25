@@ -117,6 +117,12 @@ final class FilmedBugRegressionTests: XCTestCase {
             ("Write the current window title on the first line, then say welcome", "Café\nWelcome"),
             ("Napiši naslov prozora, pa dobrodošlicu", "Café\nWelcome"),
             ("Write the name of this window, then welcome", "Café\nWelcome"),
+            ("Напиши заголовок окна", "Café\nWelcome"),
+            ("Write a reply without a title, then say welcome", "Welcome"),
+            ("Write a welcome without the window title", "Welcome"),
+            ("Don't include the window title, write a welcome", "Welcome"),
+            ("Napiši dobrodošlicu bez naslova prozora", "Welcome"),
+            ("Reply that I approve the application, my name is Sam", "Welcome"),
             ("Write a welcome line", "Welcome"),
             ("Write that they are entitled to a welcome", "Welcome"),
         ] {
@@ -131,6 +137,8 @@ final class FilmedBugRegressionTests: XCTestCase {
                        "Plan\nWe shoot in the studio on Monday.\n- 2 * 3 stays\n* bullets stay")
         XCTAssertEqual(DictationComposePrompt.insertableText(markdown, spokenText: "Draft the plan in markdown", context: nil),
                        markdown)
+        XCTAssertEqual(DictationComposePrompt.insertableText(
+            "Look for *config* files.", spokenText: "look for *config* files", context: nil), "Look for *config* files.")
         XCTAssertEqual(DictationComposePrompt.insertableText("```\n**keep**\n```", spokenText: "Draft it", context: nil),
                        "```\n**keep**\n```")
     }
@@ -138,7 +146,7 @@ final class FilmedBugRegressionTests: XCTestCase {
     func testComposeKeepsOperatorsInCode() {
         for code in [
             "x**2 + y**2", "(a)**(b) * (c)**(d)", "v[0]**2 + v[1]**2", "(x)*(y)*(z)", "a*b*c",
-            "f(**a,**b)", "f(**a, **b)", "f(*args, **kwargs)", "{**a,**b}", "[*a,*[1]]", "src/**/*.ts and lib/**/*.ts",
+            "f(**a,**b)", "f(**a,**{'b': 1})", "f(**a, **b)", "f(*args, **kwargs)", "{**a,**b}", "[*a,*[1]]", "src/**/*.ts and lib/**/*.ts",
             "if __name__ == \"__main__\":", "def __init__(self):",
         ] {
             XCTAssertEqual(DictationComposePrompt.insertableText(code, spokenText: "Write the code", context: nil), code)
@@ -150,6 +158,7 @@ final class FilmedBugRegressionTests: XCTestCase {
             ("这是**重点**内容", "这是重点内容"),
             ("(**bold**) and **First,** then", "(bold) and First, then"),
             ("f(**a,**b) and **bold**", "f(**a,**b) and bold"),
+            ("(**Note,**) and \"*Hi,*\"", "(Note,) and \"Hi,\""),
         ] {
             XCTAssertEqual(DictationComposePrompt.insertableText(written, spokenText: "Draft it", context: nil), expected)
         }
