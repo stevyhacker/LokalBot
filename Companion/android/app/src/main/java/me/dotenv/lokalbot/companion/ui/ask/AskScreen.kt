@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -84,8 +86,10 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -102,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import java.util.Locale
 import me.dotenv.lokalbot.companion.R
 import me.dotenv.lokalbot.companion.data.CompanionRepository
 import me.dotenv.lokalbot.companion.data.MacRoute
@@ -196,7 +201,7 @@ fun AskScreen(repository: CompanionRepository) {
                     busy = state.busy,
                     onSend = send,
                     onStop = viewModel::stop,
-                    suggestions = if (state.turns.isEmpty()) suggestions(subjects, state.scope) else emptyList(),
+                    suggestions = if (state.turns.isEmpty()) suggestions(subjects, state.scope, viewModel.isSample) else emptyList(),
                     onSuggestion = { viewModel.ask(it) },
                     scope = scopeLabel(state),
                     onClearScope = viewModel::clearScope,
@@ -248,19 +253,31 @@ private data class TurnActions(
 )
 
 @Composable
-private fun suggestions(subjects: AskSubjects, scope: AskScope?): List<String> = if (scope != null) {
-    listOf(
-        stringResource(R.string.ask_suggestion_scope_summary),
-        stringResource(R.string.ask_suggestion_scope_decisions),
-        stringResource(R.string.ask_suggestion_scope_open),
-    )
-} else {
-    listOfNotNull(
-        stringResource(R.string.ask_suggestion_overdue),
-        stringResource(R.string.ask_suggestion_yesterday),
-        subjects.person?.let { stringResource(R.string.ask_suggestion_person, it) },
-        subjects.project?.let { stringResource(R.string.project_ask_question, it) },
-    )
+private fun suggestions(subjects: AskSubjects, scope: AskScope?, isSample: Boolean): List<String> {
+    val resources = if (isSample) sampleLibraryResources() else LocalResources.current
+    return if (scope != null) {
+        listOf(
+            resources.getString(R.string.ask_suggestion_scope_summary),
+            resources.getString(R.string.ask_suggestion_scope_decisions),
+            resources.getString(R.string.ask_suggestion_scope_open),
+        )
+    } else {
+        listOfNotNull(
+            resources.getString(R.string.ask_suggestion_overdue),
+            resources.getString(R.string.ask_suggestion_yesterday),
+            subjects.person?.let { resources.getString(R.string.ask_suggestion_person, it) },
+            subjects.project?.let { resources.getString(R.string.project_ask_question, it) },
+        )
+    }
+}
+
+@Composable
+private fun sampleLibraryResources(): Resources {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    return remember(context, configuration) {
+        context.createConfigurationContext(Configuration(configuration).apply { setLocale(Locale.ENGLISH) }).resources
+    }
 }
 
 @Composable
@@ -409,13 +426,14 @@ private fun AnswerActionsRow(answer: String, citations: List<AskCitation>) {
                 copied = true
             },
         )
+        val sourcesLabel = stringResource(R.string.ask_share_sources)
         LinkButton(
             shareLabel,
             icon = Icons.Outlined.Share,
             onClick = {
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, Citations.shareText(answer, citations))
+                    putExtra(Intent.EXTRA_TEXT, Citations.shareText(answer, citations, sourcesLabel))
                 }
                 context.startActivity(Intent.createChooser(shareIntent, shareLabel))
             },

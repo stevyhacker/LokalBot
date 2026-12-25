@@ -201,7 +201,7 @@ struct DayStrip: View {
     private var summary: String {
         var parts = [format.longDay(model.day)]
         if let tracked = model.record?.timeline?.trackedSeconds, tracked > 0 {
-            parts.append("\(LBFormat.hm(tracked)) tracked")
+            parts.append(String(localized: "\(LBFormat.hm(tracked)) tracked"))
         }
         return parts.joined(separator: " · ")
     }
@@ -219,7 +219,7 @@ struct DayStrip: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
                     .foregroundStyle(selected ? Color.white.opacity(0.9) : LBTokens.Palette.supporting)
-                Text("\(day.day)")
+                Text(day.day, format: .number)
                     .font(LBTokens.Typography.body.weight(.semibold).monospacedDigit())
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
@@ -241,7 +241,7 @@ struct DayStrip: View {
         .disabled(future)
         .lbHoverEffect()
         .accessibilityLabel(format.longDay(day))
-        .accessibilityValue([isToday ? "Today" : nil, model.hasRecord(day) ? "Has activity" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([isToday ? String(localized: "Today") : nil, model.hasRecord(day) ? String(localized: "Has activity") : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -346,8 +346,8 @@ struct TimelineDayPane: View {
                     VStack(alignment: .leading, spacing: 12) {
                         DayDigestView(digest: digest)
                         let meta = [
-                            digest.userEdited ? "Edited on your computer" : nil,
-                            digest.generatedAt.map { "Written \(format.time($0, in: model.timeZone))" },
+                            digest.userEdited ? String(localized: "Edited on your computer") : nil,
+                            digest.generatedAt.map { String(localized: "Written \(format.time($0, in: model.timeZone))") },
                         ].compactMap { $0 }.joined(separator: " · ")
                         if !meta.isEmpty {
                             Text(meta)

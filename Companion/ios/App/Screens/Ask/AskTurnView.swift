@@ -25,7 +25,7 @@ struct AskTurnView: View {
 
     private var question: some View {
         VStack(alignment: .leading, spacing: 7) {
-            metadata("You", systemImage: "person.crop.circle", time: turn.askedAt)
+            metadata(Text("You"), systemImage: "person.crop.circle", time: turn.askedAt)
             Text(turn.request.question)
                 .font(LBTokens.Typography.question)
                 .fixedSize(horizontal: false, vertical: true)
@@ -39,7 +39,7 @@ struct AskTurnView: View {
             LoadingStateLabel(session.mode == .sample ? "Checking the sample library…" : "Asking \(session.macName)…")
         case .answering, .answered:
             VStack(alignment: .leading, spacing: 10) {
-                metadata(turn.state == .answering ? "LokalBot is answering" : "LokalBot",
+                metadata(turn.state == .answering ? Text("LokalBot is answering") : Text(verbatim: "LokalBot"),
                          systemImage: "sparkles", time: turn.result?.answeredAt)
                 answerText
                 if let result = turn.result {
@@ -53,7 +53,7 @@ struct AskTurnView: View {
         case .waiting:
             VStack(alignment: .leading, spacing: 10) {
                 if !turn.answer.isEmpty {
-                    metadata("LokalBot", systemImage: "sparkles", time: nil)
+                    metadata(Text(verbatim: "LokalBot"), systemImage: "sparkles", time: nil)
                     answerText
                 }
                 Label {
@@ -81,7 +81,7 @@ struct AskTurnView: View {
         case .stopped:
             VStack(alignment: .leading, spacing: 10) {
                 if !turn.answer.isEmpty {
-                    metadata("LokalBot", systemImage: "sparkles", time: nil)
+                    metadata(Text(verbatim: "LokalBot"), systemImage: "sparkles", time: nil)
                     answerText
                 }
                 HStack(spacing: 16) {
@@ -173,7 +173,7 @@ struct AskTurnView: View {
 
     private func sourceRow(_ citation: AskCitation, available: Bool) -> some View {
         HStack(spacing: 10) {
-            Text("\(citation.index)")
+            Text(citation.index, format: .number)
                 .font(LBTokens.Typography.secondary.weight(.semibold).monospacedDigit())
                 .foregroundStyle(.white)
                 .frame(minWidth: 22, minHeight: 22)
@@ -247,12 +247,12 @@ struct AskTurnView: View {
         .lbStatusSurface(LBTokens.Palette.attention)
     }
 
-    private func metadata(_ title: String, systemImage: String, time: Date?) -> some View {
+    private func metadata(_ title: Text, systemImage: String, time: Date?) -> some View {
         HStack(spacing: 7) {
             Image(systemName: systemImage).frame(width: 14)
-            Text(title).fontWeight(.semibold)
+            title.fontWeight(.semibold)
             if let time {
-                Text("·").foregroundStyle(.tertiary)
+                Text(verbatim: "·").foregroundStyle(.tertiary)
                 Text(format.time(time)).monospacedDigit()
             }
         }

@@ -187,9 +187,9 @@ public enum ActionStatus: String, Codable, Sendable, CaseIterable, Hashable {
 
     public var label: String {
         switch self {
-        case .open: "Open"
-        case .done: "Done"
-        case .deferred: "Deferred"
+        case .open: String(localized: "status.open", defaultValue: "Open")
+        case .done: String(localized: "status.done", defaultValue: "Done")
+        case .deferred: String(localized: "Deferred")
         }
     }
 }
@@ -444,7 +444,9 @@ public struct TimeShare: Codable, Sendable, Hashable {
         self.seconds = seconds
     }
 
-    public var isOther: Bool { name == "Other" }
+    public static let otherName = "Other"
+
+    public var isOther: Bool { name == Self.otherName }
 }
 
 public struct SavedMoment: Codable, Sendable, Hashable {

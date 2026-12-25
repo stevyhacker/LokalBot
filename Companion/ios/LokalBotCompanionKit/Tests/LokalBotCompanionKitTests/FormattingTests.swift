@@ -65,6 +65,23 @@ struct FormattingTests {
         #expect(f.longDay(today) == "Saturday, October 31")
     }
 
+    @Test(arguments: ["sr_RS", "sr_ME", "sr-Cyrl_RS", "sr-Latn_ME", "cnr_ME"])
+    func serbianAndMontenegrinDatesUseLatinScript(identifier: String) {
+        var calendar = Self.format.calendar
+        let locale = Locale(identifier: identifier).writtenInAppScript
+        calendar.locale = locale
+        let f = LBFormat(locale: locale, calendar: calendar)
+        let day = f.longDay(DayKey("2026-10-30")!)
+        #expect(day.contains("petak"))
+        #expect(day.contains("oktobar"))
+    }
+
+    @Test func otherLanguagesKeepTheirScript() {
+        for identifier in ["de_DE", "ru_RU", "ar_EG", "zh-Hant_TW"] {
+            #expect(Locale(identifier: identifier).writtenInAppScript == Locale(identifier: identifier))
+        }
+    }
+
     @Test func dayKeys() {
         let key = DayKey("2026-02-28")!
         #expect(key.adding(days: 1).description == "2026-03-01")
@@ -73,6 +90,19 @@ struct FormattingTests {
         #expect(DayKey("2026-1-1")?.description == nil)
         #expect(DayKey("2026-10-30")! < DayKey("2026-10-31")!)
         #expect(DayKey("2026-10-01")!.days(until: DayKey("2026-11-01")!) == 31)
+    }
+
+    @Test(arguments: [Calendar.Identifier.islamicUmmAlQura, .buddhist, .japanese, .persian])
+    func dayKeysMatchTheComputerInEveryCalendar(identifier: Calendar.Identifier) {
+        var calendar = Calendar(identifier: identifier)
+        calendar.timeZone = TimeZone(identifier: "Asia/Riyadh")!
+        let key = DayKey("2026-10-30")!
+        #expect(DayKey(CompanionJSON.parseInstant("2026-10-30T09:00:00.000Z")!, calendar: calendar) == key)
+        #expect(DayKey(key.date(in: calendar), calendar: calendar) == key)
+        #expect(key.adding(days: 3, calendar: calendar).description == "2026-11-02")
+        #expect(key.days(until: DayKey("2026-11-30")!, calendar: calendar) == 31)
+        let format = LBFormat(locale: Locale(identifier: "en_US"), calendar: calendar)
+        #expect(format.due("2026-10-29", status: .open, today: key)?.isOverdue == true)
     }
 
     @Test func syncAgo() {

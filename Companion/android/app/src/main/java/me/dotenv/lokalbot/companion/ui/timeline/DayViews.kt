@@ -40,6 +40,7 @@ import me.dotenv.lokalbot.companion.data.model.DayRecord
 import me.dotenv.lokalbot.companion.data.model.DayTimeline
 import me.dotenv.lokalbot.companion.data.model.Digest
 import me.dotenv.lokalbot.companion.data.parseDayOrNull
+import me.dotenv.lokalbot.companion.ui.LocalFormats
 import me.dotenv.lokalbot.companion.ui.components.ShareDialog
 import me.dotenv.lokalbot.companion.ui.components.BarLegend
 import me.dotenv.lokalbot.companion.ui.components.MarkdownText
@@ -48,7 +49,6 @@ import me.dotenv.lokalbot.companion.ui.components.RichText
 import me.dotenv.lokalbot.companion.ui.components.StatTile
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.components.rememberSegments
-import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotTheme
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 import me.dotenv.lokalbot.sync.MeetingShareContent
@@ -119,12 +119,13 @@ private fun DigestBullet(text: String) {
 
 @Composable
 fun DayOverview(timeline: DayTimeline, meetingCount: Int, modifier: Modifier = Modifier, showLegend: Boolean = true) {
+    val formats = LocalFormats.current
     val segments = rememberSegments(timeline.byProject.ifEmpty { timeline.byApp })
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatTile(Icons.Outlined.Schedule, Formats.duration(timeline.trackedSeconds), stringResource(R.string.stat_tracked))
-            StatTile(Icons.Outlined.GraphicEq, meetingCount.toString(), pluralStringResource(R.plurals.stat_meetings, meetingCount))
-            StatTile(Icons.Outlined.Apps, timeline.byApp.size.toString(), pluralStringResource(R.plurals.stat_apps, timeline.byApp.size))
+            StatTile(Icons.Outlined.Schedule, formats.duration(timeline.trackedSeconds), stringResource(R.string.stat_tracked))
+            StatTile(Icons.Outlined.GraphicEq, formats.number(meetingCount), pluralStringResource(R.plurals.stat_meetings, meetingCount))
+            StatTile(Icons.Outlined.Apps, formats.number(timeline.byApp.size), pluralStringResource(R.plurals.stat_apps, timeline.byApp.size))
         }
         if (segments.isNotEmpty()) {
             ProportionBar(segments)

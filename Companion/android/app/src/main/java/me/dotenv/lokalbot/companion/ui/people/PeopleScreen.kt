@@ -152,7 +152,7 @@ private fun PeopleList(repository: CompanionRepository, pane: ListPaneState) {
 private fun CountBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, color: Color, description: String) {
     Row(Modifier.chipChrome(compact = true), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         Icon(icon, description, tint = color, modifier = Modifier.size(12.dp))
-        Text(count.toString(), style = LokalBotType.caption.copy(fontFeatureSettings = "tnum"), color = color)
+        Text(LocalFormats.current.number(count), style = LokalBotType.caption.copy(fontFeatureSettings = "tnum"), color = color)
     }
 }
 

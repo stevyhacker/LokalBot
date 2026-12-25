@@ -54,7 +54,7 @@ struct ActionRowView: View {
                 if let due = format.due(action.dueDate, status: action.status, today: today) {
                     Text(due.text)
                         .foregroundStyle(due.isOverdue ? LBTokens.Palette.recordingText : LBTokens.Palette.supporting)
-                        .accessibilityLabel(due.isOverdue ? "Overdue. \(due.text)" : due.text)
+                        .accessibilityLabel(due.text)
                 }
                 if action.status == .deferred {
                     Text("Deferred").foregroundStyle(LBTokens.Palette.supporting)

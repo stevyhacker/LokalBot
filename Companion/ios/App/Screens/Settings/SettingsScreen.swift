@@ -74,15 +74,16 @@ struct SettingsScreen: View {
 
     private var sampleCloseMessage: String {
         let held = session.recordings.filter(\.isOnlyCopy).count
-        guard held > 0 else { return "You'll return to the welcome screen." }
-        return "You'll return to the welcome screen. \(held) recording\(held == 1 ? "" : "s") saved on this device stay\(held == 1 ? "s" : "") until you pair or delete \(held == 1 ? "it" : "them")."
+        let base = String(localized: "You'll return to the welcome screen.")
+        guard held > 0 else { return base }
+        return "\(base) \(String(localized: "\(held) recordings saved on this device stay until you pair or delete them."))"
     }
 
     private var removalMessage: String {
         let unsent = session.recordings.filter(\.isOnlyCopy).count
-        let base = "Meetings, actions and answers on this device are erased. Your computer keeps everything."
+        let base = String(localized: "Meetings, actions and answers on this device are erased. Your computer keeps everything.")
         guard unsent > 0 else { return base }
-        return "\(base) \(unsent) recording\(unsent == 1 ? " hasn't" : "s haven't") reached your computer and will be lost."
+        return "\(base) \(String(localized: "\(unsent) recordings haven't reached your computer and will be lost."))"
     }
 
     private var macSection: some View {
@@ -108,7 +109,7 @@ struct SettingsScreen: View {
                 LabeledContent("Last sync", value: format.ago(last, now: session.referenceDateOverride ?? Date()))
             }
             if session.status.pendingOps > 0 {
-                LabeledContent("Waiting to send", value: "\(session.status.pendingOps) change\(session.status.pendingOps == 1 ? "" : "s")")
+                LabeledContent("Waiting to send", value: String(localized: "\(session.status.pendingOps) changes"))
             }
             Button {
                 Task {
@@ -162,7 +163,7 @@ struct SettingsScreen: View {
 
     private var receivesSection: some View {
         let classes = session.manifest?.dataClasses ?? Manifest.DataClasses()
-        let items: [(String, String, Bool)] = [
+        let items: [(LocalizedStringKey, String, Bool)] = [
             ("Meetings and summaries", "waveform.circle", classes.meetings),
             ("Transcripts", "text.quote", classes.transcripts),
             ("Day Digests", "doc.text", classes.digests),
@@ -172,7 +173,7 @@ struct SettingsScreen: View {
             ("Projects", "folder", classes.projects),
         ]
         return Section {
-            ForEach(items, id: \.0) { title, icon, on in
+            ForEach(items, id: \.1) { title, icon, on in
                 LabeledContent {
                     Image(systemName: on ? "checkmark" : "minus")
                         .foregroundStyle(on ? Brand.teal : LBTokens.Palette.supporting)
@@ -182,7 +183,8 @@ struct SettingsScreen: View {
                 }
             }
             if let manifest = session.manifest {
-                LabeledContent("History", value: manifest.historyDays == 0 ? "All" : "Last \(manifest.historyDays) days")
+                LabeledContent("History", value: manifest.historyDays == 0
+                               ? String(localized: "All") : String(localized: "Last \(manifest.historyDays) days"))
             }
             LabeledContent("Storage used", value: ByteCountFormatter.string(fromByteCount: storageBytes, countStyle: .file))
         } header: {

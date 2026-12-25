@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LokalBot</string>
+    <string name="app_name" translatable="false">LokalBot</string>
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
     <string name="done">Done</string>
@@ -25,6 +25,14 @@
     <string name="time_just_now">just now</string>
     <string name="time_minutes_ago">%1$d min ago</string>
     <string name="time_hours_ago">%1$d h ago</string>
+    <string name="duration_under_minute">&lt;1m</string>
+    <string name="duration_minutes">%1$dm</string>
+    <string name="duration_hours_minutes">%1$dh %2$dm</string>
+    <string name="meeting_duration_minutes">%1$d min</string>
+    <string name="meeting_duration_hours">%1$d hr</string>
+    <string name="meeting_duration_hours_minutes">%1$d hr %2$d min</string>
+    <string name="time_other">Other</string>
+    <string name="quotation">“%1$s”</string>
 
     <!-- Sync status -->
     <string name="route_wifi">Wi-Fi</string>
@@ -327,6 +335,7 @@
     <string name="ask_engine_unknown">its Ask engine</string>
     <string name="ask_answered_sample">Answered from the sample library on this device</string>
     <string name="ask_sources">Sources</string>
+    <string name="ask_share_sources">Sources:</string>
     <string name="ask_source_number">Source %1$d</string>
     <string name="ask_unreachable">Your computer isn\'t reachable right now, so it can\'t answer.</string>
     <string name="ask_search_device">Search this device</string>
@@ -441,7 +450,6 @@
         <item quantity="one">%d recording on this device</item>
         <item quantity="other">%d recordings on this device</item>
     </plurals>
-    <string name="welcome_held_recordings_message">Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.</string>
     <string name="welcome_held_recordings_delete">Delete</string>
     <string name="welcome_held_recordings_delete_all">Delete all</string>
     <string name="welcome_held_recordings_confirm_single_title">Delete this recording?</string>

@@ -313,6 +313,36 @@ Material 3 Adaptive's `calculatePaneScaffoldDirective` sets `maxVerticalPartitio
 
 Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/adaptive/WindowLayout.kt` (`rememberPaneDirective`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/timeline/TimelineScreen.kt` (`TimelineScreen`, `DayPane`).
 
+### Both apps draw their translations from one catalog
+
+`Companion/localization/<code>.json` maps each English text to its translation, and `generate.py` writes Android's `values-*/strings.xml` and `locales_config.xml` and iOS's `Localizable.xcstrings` and `InfoPlist.xcstrings` from it. The apps show mostly the same texts, so one catalog keeps them from drifting apart. It started from the Mac's catalogs but is independent of them, so Mac wording can change without touching the phones. The English text is the key, because it is what Swift extracts. Three keys are symbolic (`status.open`, `status.done`, `recording.noun`), where one English word needs two translations. CI fails when the generated files are stale, when Android's `strings.xml` or the texts Swift extracted hold something the catalog lacks, and when neither app uses an entry any more.
+
+Where: `Companion/localization/generate.py`, `.github/workflows/companion-android.yml`, `.github/workflows/companion-ios.yml`.
+
+### The apps follow the phone's language, and the system offers the per-app choice
+
+The languages are the desktop apps', except Egyptian Arabic. The desktop uses that only when someone picks it in the app, and reads the system's Arabic (Egypt) as Modern Standard Arabic; a phone app offering `ar-EG` would switch every Egyptian phone to the dialect. There is no language setting inside the apps, because iOS and Android 13 have one for each app. Google Play's language splits are off, so a language chosen there is already on the phone, as it is with the APK from GitHub. Texts the shared Rust core writes, exported documents, the sample library and everything the computer sends stay as they are.
+
+Where: `Companion/android/app/build.gradle.kts` (`bundle`), `Companion/android/app/src/main/AndroidManifest.xml` (`localeConfig`).
+
+### Serbian is Latin script for every Serbian and Montenegrin phone
+
+As on the desktop, Serbian is the ekavian Latin catalog. Neither system falls back from Serbian in Cyrillic to Serbian in Latin script, so the Latin texts are also generated as plain `sr`, and dates are formatted in Latin script to match. Android's language list leaves plain `sr` out so Serbian appears once.
+
+Where: `Companion/localization/generate.py` (`ANDROID_FOLDERS`, `IOS_COPIES`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/LibraryEnvironment.kt` (`inAppScript`), `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Formatting/CompanionLocale.swift`.
+
+### Text direction follows the text, alignment follows the language
+
+A meeting title in English on an Arabic phone, or the reverse, needs its own reading direction or its full stop lands on the wrong side. iOS does this by itself; Android's typography asks for it and aligns to the layout's side. Arabic and Urdu texts that start with a Latin name get a right-to-left mark from the generator, or the whole line would be read left to right.
+
+Where: `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/ui/theme/Type.kt`, `Companion/localization/generate.py` (`marked_right_to_left`).
+
+### Day keys are Gregorian whatever calendar the phone uses
+
+The computer names days `2026-10-30`. An iPhone set to the Hijri or Buddhist calendar shows dates in it, but turning a date into a day key, or back, always counts Gregorian days. Otherwise today's meetings and overdue actions go missing.
+
+Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Formatting/DayKey.swift`.
+
 ## Consequences
 
 - What a device receives or can ask about is decided only on the computer, by the declared record types and the shared classes; a new field, tool or Ask scope reaches a device only if it is added there, and the exclusion and empty-set tests must keep failing on a leak.

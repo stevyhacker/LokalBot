@@ -103,10 +103,17 @@ public final class MeetingsModel {
 @MainActor @Observable
 public final class MeetingDetailModel {
     public enum Tab: String, CaseIterable, Identifiable, Sendable {
-        case summary = "Summary"
-        case transcript = "Transcript"
-        case notes = "Notes"
+        case summary, transcript, notes
+
         public var id: String { rawValue }
+
+        public var title: String {
+            switch self {
+            case .summary: String(localized: "Summary")
+            case .transcript: String(localized: "Transcript")
+            case .notes: String(localized: "Notes")
+            }
+        }
     }
 
     public let meetingID: String

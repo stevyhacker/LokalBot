@@ -5,8 +5,6 @@ import androidx.compose.material3.adaptive.HingeInfo
 import androidx.compose.material3.adaptive.Posture
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -65,17 +63,13 @@ class ScreenshotTest {
         heightDp: Int = 891,
         dark: Boolean = false,
         posture: Posture = Posture(),
-        rtl: Boolean = false,
         library: CompanionRepository = repository,
         recorder: MeetingRecorder? = null,
         before: () -> Unit = {},
     ) {
         compose.setContent {
-            val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
-            CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                Themed(dark) {
-                    LokalBotApp(library, SettingsActions(versionName = "0.1.0"), adaptiveInfo = windowInfo(widthDp, heightDp, posture), navigator = navigator, recorder = recorder)
-                }
+            Themed(dark) {
+                LokalBotApp(library, SettingsActions(versionName = "0.1.0"), adaptiveInfo = windowInfo(widthDp, heightDp, posture), navigator = navigator, recorder = recorder)
             }
         }
         compose.waitForIdle()
@@ -184,7 +178,20 @@ class ScreenshotTest {
     fun phoneLargeText() = show("phone_today_large_text", AppNavigator(Destination.Today))
 
     @Test
-    fun phoneRightToLeft() = show("phone_actions_rtl", AppNavigator(Destination.Actions).apply { openAction(TestLibrary.DESIGN_REVIEW, "act-1f2e3d4c") }, rtl = true)
+    @Config(qualifiers = "ar-w411dp-h891dp-hdpi")
+    fun phoneArabic() = show("phone_today_arabic", AppNavigator(Destination.Today))
+
+    @Test
+    @Config(qualifiers = "ar-w411dp-h891dp-hdpi")
+    fun phoneRightToLeft() = show("phone_actions_rtl", AppNavigator(Destination.Actions).apply { openAction(TestLibrary.DESIGN_REVIEW, "act-1f2e3d4c") })
+
+    @Test
+    @Config(qualifiers = "de-w411dp-h891dp-hdpi")
+    fun phoneGerman() = show("phone_meeting_german", AppNavigator(Destination.Meetings).apply { openMeeting(TestLibrary.DESIGN_REVIEW) })
+
+    @Test
+    @Config(qualifiers = "b+sr+Latn-w411dp-h891dp-hdpi")
+    fun phoneSerbian() = show("phone_timeline_serbian", AppNavigator(Destination.Timeline).apply { openDay(TestLibrary.yesterday.toString()) })
 
     private fun pairedLibrary() = PairedTestLibrary(
         rows = listOf(

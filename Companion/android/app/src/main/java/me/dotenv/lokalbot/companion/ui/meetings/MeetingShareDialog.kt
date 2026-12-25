@@ -34,7 +34,6 @@ import me.dotenv.lokalbot.companion.data.model.Transcript
 import me.dotenv.lokalbot.companion.data.parseDayOrNull
 import me.dotenv.lokalbot.companion.ui.LocalFormats
 import me.dotenv.lokalbot.companion.ui.components.ShareDialog
-import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotType
 import me.dotenv.lokalbot.sync.MeetingShare
 import me.dotenv.lokalbot.sync.MeetingShareContent
@@ -70,10 +69,10 @@ internal data class ShareSelection(
 ) {
     val document get() = format == ShareFormat.MARKDOWN || format == ShareFormat.HTML
 
-    fun input(meeting: Meeting, record: Transcript?, date: String) = MeetingShare(
+    fun input(meeting: Meeting, record: Transcript?, date: String, duration: String) = MeetingShare(
         title = meeting.title,
         date = date,
-        duration = Formats.meetingDuration(meeting.durationSeconds).orEmpty(),
+        duration = duration,
         appName = meeting.appName,
         summary = meeting.summaryMarkdown,
         decisions = meeting.decisions.map { it.text },
@@ -113,6 +112,7 @@ internal fun MeetingShareDialog(meeting: Meeting, transcript: Transcript?, forma
         listOf(parseDayOrNull(meeting.day)?.let(formatter::fullDate) ?: meeting.day, formatter.meetingTime(meeting))
             .filter { it.isNotBlank() }.joinToString(" · ")
     }
+    val duration = remember(meeting, formatter) { formatter.meetingDuration(meeting.durationSeconds).orEmpty() }
     var selection by remember(meeting, transcript) {
         mutableStateOf(ShareSelection(if (ShareFormat.RECAP in formats) ShareFormat.RECAP else ShareFormat.MARKDOWN))
     }
@@ -122,7 +122,7 @@ internal fun MeetingShareDialog(meeting: Meeting, transcript: Transcript?, forma
         val request = selection
         try {
             output = withContext(Dispatchers.Default) {
-                renderMeetingShare(request.input(meeting, transcript, date), request.format, request.attribution)
+                renderMeetingShare(request.input(meeting, transcript, date, duration), request.format, request.attribution)
             }
         } catch (error: CancellationException) {
             throw error

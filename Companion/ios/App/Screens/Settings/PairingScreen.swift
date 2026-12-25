@@ -95,7 +95,7 @@ struct PairingScreen: View {
                 .font(LBTokens.Typography.secondary)
                 .workspaceSupportingForeground()
             HStack(spacing: 8) {
-                TextField("lokalbot://pair?d=…", text: $pasted)
+                TextField(text: $pasted, prompt: Text(verbatim: "lokalbot://pair?d=…")) { Text("Pairing link") }
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(LBTokens.Typography.secondary.monospaced())

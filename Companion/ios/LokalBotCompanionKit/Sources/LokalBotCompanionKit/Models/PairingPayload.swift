@@ -27,10 +27,10 @@ public struct PairingPayload: Sendable, Hashable {
 
         public var errorDescription: String? {
             switch self {
-            case .notAPairingLink: "This isn't a LokalBot pairing link. On your computer, open Settings → Phones & tablets → Add a device."
-            case .unreadable: "The pairing link is incomplete. Scan the code on your computer again."
-            case .unsupportedVersion: "This pairing link needs a newer version of LokalBot on this device."
-            case .disallowedAddress: "This pairing code contains an address outside your local network or Tailscale."
+            case .notAPairingLink: String(localized: "This isn't a LokalBot pairing link. On your computer, open Settings → Phones & tablets → Add a device.")
+            case .unreadable: String(localized: "The pairing link is incomplete. Scan the code on your computer again.")
+            case .unsupportedVersion: String(localized: "This pairing link needs a newer version of LokalBot on this device.")
+            case .disallowedAddress: String(localized: "This pairing code contains an address outside your local network or Tailscale.")
             }
         }
     }

@@ -9,7 +9,7 @@ public struct LBFormat: Sendable {
         self.calendar = calendar
     }
 
-    public static let current = LBFormat()
+    public static let current = LBFormat(locale: .companion)
 
     public static func stamp(_ seconds: Double) -> String {
         let total = max(0, Int(seconds))
@@ -18,15 +18,16 @@ public struct LBFormat: Sendable {
     }
 
     public static func meetingDuration(_ seconds: Double) -> String {
-        if seconds > 0, seconds < 60 { return "<1 min" }
+        if seconds > 0, seconds < 60 { return String(localized: "<1 min") }
         let minutes = max(0, Int(seconds)) / 60
-        return minutes >= 60 ? "\(minutes / 60) hr \(minutes % 60) min" : "\(minutes) min"
+        return minutes >= 60 ? String(localized: "\(minutes / 60) hr \(minutes % 60) min")
+            : String(localized: "\(minutes) min")
     }
 
     public static func hm(_ seconds: Double) -> String {
-        if seconds > 0, seconds < 60 { return "<1m" }
+        if seconds > 0, seconds < 60 { return String(localized: "<1m") }
         let minutes = max(0, Int(seconds)) / 60
-        return minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
+        return minutes >= 60 ? String(localized: "\(minutes / 60)h \(minutes % 60)m") : String(localized: "\(minutes)m")
     }
 
     public func time(_ date: Date, in timeZone: TimeZone? = nil) -> String {
@@ -46,10 +47,18 @@ public struct LBFormat: Sendable {
     public func dayTitle(_ day: DayKey, today: DayKey) -> String {
         let distance = day.days(until: today, calendar: calendar)
         switch distance {
-        case 0: return "Today"
-        case 1: return "Yesterday"
+        case 0: return String(localized: "Today")
+        case 1: return String(localized: "Yesterday")
         case 2...6: return format(day, .dateTime.weekday(.wide))
         default: return format(day, .dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        }
+    }
+
+    public func dayInSentence(_ day: DayKey, today: DayKey) -> String {
+        switch day.days(until: today, calendar: calendar) {
+        case 0: String(localized: "today")
+        case 1: String(localized: "yesterday")
+        default: dayTitle(day, today: today)
         }
     }
 
@@ -89,24 +98,28 @@ public struct LBFormat: Sendable {
         let distance = today.days(until: day, calendar: calendar)
         if distance < 0 && status == .open {
             let when = distance >= -6 ? format(day, .dateTime.weekday(.abbreviated)) : shortDate(day)
-            return Due(text: "Overdue · \(when)", isOverdue: true)
+            return Due(text: String(localized: "Overdue · \(when)"), isOverdue: true)
         }
         switch distance {
-        case 0 where status == .open: return Due(text: "Due today", isOverdue: false)
-        case 1 where status == .open: return Due(text: "Due tomorrow", isOverdue: false)
-        case 2...6 where status == .open: return Due(text: "Due \(format(day, .dateTime.weekday(.abbreviated)))", isOverdue: false)
-        default: return Due(text: "Due \(format(day, .dateTime.weekday(.abbreviated).day().month(.abbreviated)))", isOverdue: false)
+        case 0 where status == .open: return Due(text: String(localized: "Due today"), isOverdue: false)
+        case 1 where status == .open: return Due(text: String(localized: "Due tomorrow"), isOverdue: false)
+        case 2...6 where status == .open: return dueOn(format(day, .dateTime.weekday(.abbreviated)))
+        default: return dueOn(format(day, .dateTime.weekday(.abbreviated).day().month(.abbreviated)))
         }
+    }
+
+    private func dueOn(_ when: String) -> Due {
+        Due(text: String(localized: "Due \(when)"), isOverdue: false)
     }
 
     public func ago(_ date: Date, now: Date) -> String {
         let seconds = now.timeIntervalSince(date)
-        if seconds < 60 { return "just now" }
-        if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
+        if seconds < 60 { return String(localized: "just now") }
+        if seconds < 3600 { return String(localized: "\(Int(seconds / 60)) min ago") }
         let today = DayKey(now, calendar: calendar)
         let then = DayKey(date, calendar: calendar)
-        if then == today { return "\(Int(seconds / 3600)) hr ago" }
-        if then.days(until: today, calendar: calendar) == 1 { return "yesterday" }
+        if then == today { return String(localized: "\(Int(seconds / 3600)) hr ago") }
+        if then.days(until: today, calendar: calendar) == 1 { return String(localized: "yesterday") }
         return shortDate(then)
     }
 }

@@ -16,7 +16,7 @@ public struct DayKey: Hashable, Comparable, Sendable, CustomStringConvertible, I
     }
 
     public init(_ date: Date, calendar: Calendar = .current) {
-        let components = calendar.dateComponents([.year, .month, .day], from: date)
+        let components = calendar.countingGregorianDays.dateComponents([.year, .month, .day], from: date)
         year = components.year ?? 1970
         month = components.month ?? 1
         day = components.day ?? 1
@@ -30,7 +30,7 @@ public struct DayKey: Hashable, Comparable, Sendable, CustomStringConvertible, I
     }
 
     public func date(in calendar: Calendar = .current) -> Date {
-        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12)) ?? Date()
+        calendar.countingGregorianDays.date(from: DateComponents(year: year, month: month, day: day, hour: 12)) ?? Date()
     }
 
     public func adding(days: Int, calendar: Calendar = .current) -> DayKey {
@@ -39,5 +39,14 @@ public struct DayKey: Hashable, Comparable, Sendable, CustomStringConvertible, I
 
     public func days(until other: DayKey, calendar: Calendar = .current) -> Int {
         calendar.dateComponents([.day], from: date(in: calendar), to: other.date(in: calendar)).day ?? 0
+    }
+}
+
+private extension Calendar {
+    var countingGregorianDays: Calendar {
+        guard identifier != .gregorian else { return self }
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = timeZone
+        return gregorian
     }
 }

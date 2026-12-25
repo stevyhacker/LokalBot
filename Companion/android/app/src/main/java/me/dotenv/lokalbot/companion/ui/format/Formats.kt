@@ -1,34 +1,43 @@
 package me.dotenv.lokalbot.companion.ui.format
 
 import android.text.format.DateFormat
+import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import me.dotenv.lokalbot.companion.data.formatOffset
 import me.dotenv.lokalbot.companion.data.model.Meeting
 import me.dotenv.lokalbot.companion.data.parseDayOrNull
 
-data class RelativeWords(
+data class FormatWords(
     val today: String = "Today",
     val yesterday: String = "Yesterday",
     val tomorrow: String = "Tomorrow",
     val justNow: String = "just now",
     val minutesAgo: (Long) -> String = { "$it min ago" },
     val hoursAgo: (Long) -> String = { "$it h ago" },
+    val underMinute: String = "<1m",
+    val minutes: (Long) -> String = { "${it}m" },
+    val hoursMinutes: (Long, Long) -> String = { hours, minutes -> "${hours}h ${minutes}m" },
+    val meetingMinutes: (Long) -> String = { "$it min" },
+    val meetingHours: (Long) -> String = { "$it hr" },
+    val meetingHoursMinutes: (Long, Long) -> String = { hours, minutes -> "$hours hr $minutes min" },
 )
 
 class Formats(
     val locale: Locale,
     val zone: ZoneId,
-    private val words: RelativeWords = RelativeWords(),
+    private val words: FormatWords = FormatWords(),
 ) {
     private fun pattern(skeleton: String): DateTimeFormatter =
         DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+            .withDecimalStyle(DecimalStyle.of(locale))
 
     private val timeFormat by lazy { pattern("jmm") }
     private val longDayFormat by lazy { pattern("EEEEdMMMM") }
@@ -37,6 +46,27 @@ class Formats(
     private val weekdayFormat by lazy { pattern("EEE") }
     private val dayNumberFormat by lazy { pattern("d") }
     private val monthYearFormat by lazy { pattern("MMMMy") }
+
+    private val numberFormat by lazy { NumberFormat.getIntegerInstance(locale) }
+
+    fun number(value: Int): String = numberFormat.format(value)
+
+    fun duration(seconds: Double): String {
+        if (seconds > 0 && seconds < 60) return words.underMinute
+        val minutes = (seconds / 60).toLong()
+        return if (minutes >= 60) words.hoursMinutes(minutes / 60, minutes % 60) else words.minutes(minutes)
+    }
+
+    fun meetingDuration(seconds: Double): String? {
+        if (seconds <= 0) return null
+        val minutes = ((seconds + 30) / 60).toLong().coerceAtLeast(1)
+        val rest = minutes % 60
+        return when {
+            minutes < 60 -> words.meetingMinutes(minutes)
+            rest == 0L -> words.meetingHours(minutes / 60)
+            else -> words.meetingHoursMinutes(minutes / 60, rest)
+        }
+    }
 
     fun time(instant: Instant, zone: ZoneId = this.zone): String = timeFormat.format(instant.atZone(zone))
 
@@ -119,23 +149,8 @@ class Formats(
     companion object {
         fun parseInstant(iso: String): Instant? = runCatching { Instant.parse(iso) }.getOrNull()
 
-        fun duration(seconds: Double): String {
-            if (seconds > 0 && seconds < 60) return "<1m"
-            val minutes = (seconds / 60).toLong()
-            return if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m"
-        }
-
-        fun meetingDuration(seconds: Double): String? {
-            if (seconds <= 0) return null
-            val minutes = ((seconds + 30) / 60).toLong().coerceAtLeast(1)
-            return if (minutes >= 60) {
-                val rest = minutes % 60
-                if (rest == 0L) "${minutes / 60} hr" else "${minutes / 60} hr $rest min"
-            } else "$minutes min"
-        }
-
         fun offset(seconds: Double): String = formatOffset(seconds)
 
-        fun quoted(text: String): String = "“\u2068$text\u2069”"
+        fun isolated(text: String): String = "\u2068$text\u2069"
     }
 }

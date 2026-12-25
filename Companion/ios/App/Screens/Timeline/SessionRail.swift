@@ -119,14 +119,14 @@ struct SessionRail: View {
                     in: RoundedRectangle(cornerRadius: LBTokens.Radius.row, style: .continuous))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.kind == .agent ? "Coding agent session" : "Work session"), \(session.displayTitle)")
-        .accessibilityValue("\(LBFormat.current.timeRange(session.start, session.end, in: model.timeZone)), \(LBFormat.hm(session.duration))")
+        .accessibilityLabel(session.kind == .agent ? "Coding agent session, \(session.displayTitle)" : "Work session, \(session.displayTitle)")
+        .accessibilityValue(Text(verbatim: "\(LBFormat.current.timeRange(session.start, session.end, in: model.timeZone)), \(LBFormat.hm(session.duration))"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func detail(_ session: WorkSession) -> String {
         let apps = session.apps.prefix(3).map(\.name).joined(separator: " · ")
-        if session.kind == .agent { return ["Coding agent", apps].filter { !$0.isEmpty }.joined(separator: " · ") }
+        if session.kind == .agent { return [String(localized: "Coding agent"), apps].filter { !$0.isEmpty }.joined(separator: " · ") }
         return [session.project, apps].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -161,7 +161,7 @@ struct SessionRail: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Meeting, \(session.displayTitle)")
-        .accessibilityValue("\(LBFormat.current.time(session.start, in: model.timeZone)), \(LBFormat.hm(session.duration))")
+        .accessibilityValue(Text(verbatim: "\(LBFormat.current.time(session.start, in: model.timeZone)), \(LBFormat.hm(session.duration))"))
         .accessibilityHint("Opens the meeting")
     }
 

@@ -93,7 +93,7 @@ struct ActionsList: View {
         let status: ActionStatus
     }
 
-    private var emptyTitle: String {
+    private var emptyTitle: LocalizedStringKey {
         switch model.status {
         case .open: model.owner == .mine ? "Nothing open for you" : "Nothing open"
         case .done: "Nothing done yet"
@@ -198,7 +198,7 @@ struct ActionDetailScreen: View {
                     if action.ownerUnclear {
                         BrandChip(icon: "person.crop.circle.badge.questionmark", "Owner unclear", tint: LBTokens.Palette.attentionText)
                     } else {
-                        BrandChip(icon: "person", action.ownerIsUser ? "You" : action.owner ?? "Someone")
+                        BrandChip(icon: "person", action.ownerIsUser ? String(localized: "You") : action.owner ?? String(localized: "Someone"))
                     }
                     if let due = format.due(action.dueDate, status: action.status, today: session.today) {
                         BrandChip(icon: "calendar", due.text, tint: due.isOverdue ? LBTokens.Palette.recordingText : nil)
@@ -226,7 +226,7 @@ struct ActionDetailScreen: View {
                 .lbStatusSurface(LBTokens.Palette.attention)
             } else if let note = row.syncNote {
                 Label {
-                    Text(["Your computer didn't make the change you made here.", note.message].compactMap { $0 }.joined(separator: " "))
+                    Text([String(localized: "Your computer didn't make the change you made here."), note.message].compactMap { $0 }.joined(separator: " "))
                 } icon: {
                     Image(systemName: "exclamationmark.circle")
                 }

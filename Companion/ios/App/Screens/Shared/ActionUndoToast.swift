@@ -66,9 +66,9 @@ private struct ActionUndoToast: ViewModifier {
 
     private func message(_ status: ActionStatus) -> String {
         switch status {
-        case .done: "Marked done"
-        case .deferred: "Deferred"
-        case .open: "Marked open"
+        case .done: String(localized: "Marked done")
+        case .deferred: String(localized: "Deferred")
+        case .open: String(localized: "Marked open")
         }
     }
 

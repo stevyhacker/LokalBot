@@ -210,6 +210,9 @@ jobs:
         working-directory: Companion/android
         run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:verifyRoborazziDebug :app:lintDebug
 
+      - name: Translations are complete and up to date
+        run: python3 Companion/localization/generate.py --check
+
       - name: Tests of the end-to-end helpers
         run: python3 -m unittest discover -s Companion/e2e
 

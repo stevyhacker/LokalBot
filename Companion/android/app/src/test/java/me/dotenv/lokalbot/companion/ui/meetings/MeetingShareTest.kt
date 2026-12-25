@@ -72,18 +72,18 @@ class MeetingShareTest {
     @Test
     fun notesAndTranscriptNeedExplicitSelectionAndNeverCarryAcrossFormats() {
         val document = ShareSelection(ShareFormat.HTML)
-        val input = document.input(meeting, transcript, meeting.day)
+        val input = document.input(meeting, transcript, meeting.day, "42 min")
         assertThat(input.notes).isNull()
         assertThat(input.transcript).isEmpty()
         assertThat(input.actions.single().status).isEqualTo(ShareStatus.DONE)
         assertThat(input.actions.single().due).isEqualTo("2026-03-03")
         val full = document.copy(notes = true, transcript = true)
-        val all = full.input(meeting, transcript, meeting.day)
+        val all = full.input(meeting, transcript, meeting.day, "42 min")
         assertThat(all.notes).isEqualTo(meeting.notesMarkdown)
         assertThat(all.transcript.single().text).isEqualTo("Private turn")
-        assertThat(full.input(meeting.copy(hasTranscript = false), transcript, meeting.day).transcript).isEmpty()
-        assertThat(full.input(meeting, transcript.copy(meetingId = "other"), meeting.day).transcript).isEmpty()
-        val recap = full.copy(format = ShareFormat.RECAP).input(meeting, transcript, meeting.day)
+        assertThat(full.input(meeting.copy(hasTranscript = false), transcript, meeting.day, "42 min").transcript).isEmpty()
+        assertThat(full.input(meeting, transcript.copy(meetingId = "other"), meeting.day, "42 min").transcript).isEmpty()
+        val recap = full.copy(format = ShareFormat.RECAP).input(meeting, transcript, meeting.day, "42 min")
         assertThat(recap.notes).isNull()
         assertThat(recap.transcript).isEmpty()
     }

@@ -78,10 +78,10 @@ class MarkdownTest {
             AskCitation(index = 3, meetingId = null, at = null, label = "Figma · 11:02"),
             AskCitation(index = 4, meetingId = "m2", at = 120.0, label = "Call with Northwind · 02:00"),
         )
-        val shared = Citations.shareText("Cut onboarding to three steps [1] and confirm pricing [2][4].", citations)
+        val shared = Citations.shareText("Cut onboarding to three steps [1] and confirm pricing [2][4].", citations, "Sources:")
         assertThat(shared).isEqualTo(
             "Cut onboarding to three steps and confirm pricing.\n\nSources:\n- Design review\n- Call with Northwind",
         )
-        assertThat(Citations.shareText("Nothing cited.", emptyList())).isEqualTo("Nothing cited.")
+        assertThat(Citations.shareText("Nothing cited.", emptyList(), "Sources:")).isEqualTo("Nothing cited.")
     }
 }

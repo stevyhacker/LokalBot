@@ -6,7 +6,7 @@ public enum NetworkRoute: String, Sendable, Hashable {
 
     public var label: String {
         switch self {
-        case .localNetwork: "Wi-Fi"
+        case .localNetwork: String(localized: "Wi-Fi")
         case .tailscale: "Tailscale"
         }
     }

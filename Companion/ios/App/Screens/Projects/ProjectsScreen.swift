@@ -84,10 +84,10 @@ struct ProjectsList: View {
     private func summary(_ project: Project) -> String {
         let open = project.yourActions.filter { $0.status == .open }.count
         var parts: [String] = []
-        if open > 0 { parts.append("\(open) yours open") }
-        if !project.waitingOnOthers.isEmpty { parts.append("\(project.waitingOnOthers.count) waiting on others") }
-        if project.timeThisWeekSeconds > 0 { parts.append("\(LBFormat.hm(project.timeThisWeekSeconds)) this week") }
-        return parts.isEmpty ? "\(project.meetingIds.count) meetings" : parts.joined(separator: " · ")
+        if open > 0 { parts.append(String(localized: "\(open) yours open")) }
+        if !project.waitingOnOthers.isEmpty { parts.append(String(localized: "\(project.waitingOnOthers.count) waiting on others")) }
+        if project.timeThisWeekSeconds > 0 { parts.append(String(localized: "\(LBFormat.hm(project.timeThisWeekSeconds)) this week")) }
+        return parts.isEmpty ? String(localized: "\(project.meetingIds.count) meetings") : parts.joined(separator: " · ")
     }
 }
 
@@ -152,7 +152,7 @@ struct ProjectDetailScreen: View {
                     }
                     WorkspaceSection("Time this week") {
                         HStack {
-                            StatTile(icon: "clock", value: LBFormat.hm(project.timeThisWeekSeconds), label: "tracked")
+                            StatTile.tracked(project.timeThisWeekSeconds)
                             Spacer()
                         }
                         .padding(.vertical, 6)

@@ -177,7 +177,7 @@ struct SidebarSyncCard: View {
                 .foregroundStyle(Brand.teal)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.mode == .sample ? "Sample library" : session.macName)
+                Text(session.mode == .sample ? String(localized: "Sample library") : session.macName)
                     .font(LBTokens.Typography.secondary.weight(.semibold))
                     .lineLimit(1)
                 SyncStatusLine()

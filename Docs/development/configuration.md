@@ -57,7 +57,8 @@ shows such a String verbatim). It also checks `var title = "…"` defaults shown
 through `LocalizedStringKey(title)`. `Scripts/tests/untranslated_view_literals.json`
 lists the older untranslated literals; delete an entry when you translate it. `AppLanguageTests`
 covers preference migration, persistence, language resolution, bundled lookup,
-binary catalogs in the built app, and translated settings search.
+binary catalogs in the built app, and translated settings search. The phone and
+tablet apps have [their own catalogs](../../Companion/README.md#languages).
 `AppLanguageRootTests` verifies live locale propagation and preserved content
 identity in offscreen hosting views. Hosted Settings and Onboarding UI tests cover
 switching and relaunch; the UI test host is pinned to English with

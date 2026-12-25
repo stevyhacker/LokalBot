@@ -70,7 +70,8 @@ public enum AskCitationParser {
         let titles = citedMeetingTitles(from: citations)
         guard !titles.isEmpty else { return body }
         let sources = titles.map { "- \($0)" }.joined(separator: "\n")
-        return body.isEmpty ? "Sources:\n\(sources)" : "\(body)\n\nSources:\n\(sources)"
+        let list = "\(String(localized: "Sources:"))\n\(sources)"
+        return body.isEmpty ? list : "\(body)\n\n\(list)"
     }
 
     private struct Match {

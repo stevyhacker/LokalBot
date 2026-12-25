@@ -95,17 +95,11 @@ struct PersonRow: View {
     private func summary(yours: Int, theirs: Int) -> String {
         var parts: [String] = []
         if let met = person.lastMetAt {
-            parts.append("Met \(LBFormat.current.dayTitle(DayKey(met), today: today).lowercasedFirstWordIfRelative)")
+            parts.append(String(localized: "Met \(LBFormat.current.dayInSentence(DayKey(met), today: today))"))
         }
-        if yours > 0 { parts.append("\(yours) waiting on you") }
-        if theirs > 0 { parts.append("\(theirs) waiting on \(person.firstName)") }
+        if yours > 0 { parts.append(String(localized: "\(yours) waiting on you")) }
+        if theirs > 0 { parts.append(String(localized: "\(theirs) waiting on \(person.firstName)")) }
         return parts.joined(separator: " · ")
-    }
-}
-
-extension String {
-    var lowercasedFirstWordIfRelative: String {
-        ["Today", "Yesterday"].contains(self) ? lowercased() : self
     }
 }
 
@@ -156,7 +150,7 @@ struct PersonDetailScreen: View {
             if let person = model.person {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        navigator.ask(about: nil, draft: "What's open between me and \(person.firstName)?")
+                        navigator.ask(about: nil, draft: String(localized: "What's open between me and \(person.firstName)?"))
                     } label: {
                         Label("Ask about \(person.firstName)", systemImage: "sparkle.magnifyingglass")
                     }
@@ -173,7 +167,7 @@ struct PersonDetailScreen: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(person.displayName).font(LBTokens.Typography.pageTitle).lineLimit(2)
                 if let met = person.lastMetAt {
-                    Text("Last met \(format.dayTitle(DayKey(met), today: session.today).lowercasedFirstWordIfRelative)")
+                    Text("Last met \(format.dayInSentence(DayKey(met), today: session.today))")
                         .font(LBTokens.Typography.secondary)
                         .workspaceSupportingForeground()
                 }
@@ -271,7 +265,7 @@ struct LinkedTextRow: View {
             Text(text).font(LBTokens.Typography.body).fixedSize(horizontal: false, vertical: true)
             if let meeting {
                 NavigationLink(value: MeetingRoute(id: meetingID)) {
-                    Text("\(meeting.title) · \(LBFormat.current.shortDate(DayKey(meeting.day) ?? DayKey(meeting.startedAt)))")
+                    Text(verbatim: "\(meeting.title) · \(LBFormat.current.shortDate(DayKey(meeting.day) ?? DayKey(meeting.startedAt)))")
                         .lineLimit(1)
                 }
                 .buttonStyle(.workspaceLink)

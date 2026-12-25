@@ -186,7 +186,7 @@ struct HeldRecordingsNotice: View {
         let held = session.recordings.filter(\.isOnlyCopy)
         if !held.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("\(held.count) recording\(held.count == 1 ? "" : "s") on this device")
+                Text("\(held.count) recordings on this device")
                     .font(LBTokens.Typography.body.weight(.semibold))
                 Text("Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.")
                     .font(LBTokens.Typography.secondary)
@@ -199,7 +199,7 @@ struct HeldRecordingsNotice: View {
                                 .foregroundStyle(LBTokens.Palette.supporting)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title.isEmpty ? "Recording" : item.title)
+                                Text(item.displayTitle)
                                     .font(LBTokens.Typography.secondary.weight(.semibold))
                                     .lineLimit(1)
                                 Text(metadata(for: item))
@@ -216,7 +216,7 @@ struct HeldRecordingsNotice: View {
                                         .font(LBTokens.Typography.secondary)
                                 }
                                 .buttonStyle(.borderless)
-                                .accessibilityLabel("Delete \(item.title.isEmpty ? "Recording" : item.title)")
+                                .accessibilityLabel("Delete \(item.displayTitle)")
                             }
                         }
                         if item.id != held.last?.id {
@@ -260,6 +260,10 @@ struct HeldRecordingsNotice: View {
         let durationPart = item.durationSeconds.map(LBFormat.meetingDuration)
         return [dayPart, timePart, durationPart].compactMap { $0 }.joined(separator: " · ")
     }
+}
+
+private extension RecordingItem {
+    var displayTitle: String { title.isEmpty ? String(localized: "recording.noun", defaultValue: "Recording") : title }
 }
 
 struct DeviceRecordingsSection: View {
@@ -356,7 +360,7 @@ struct RecordingRow: View {
                 .frame(width: 20)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.title.isEmpty ? "Recording" : item.title)
+                Text(item.displayTitle)
                     .font(LBTokens.Typography.body.weight(.semibold))
                     .lineLimit(2)
                 Text(detail)
@@ -400,17 +404,17 @@ struct RecordingRow: View {
     private var stateText: String {
         switch item.state {
         case .recording:
-            return "Recording"
+            return String(localized: "Recording")
         case .waiting:
             if session.mode != .paired {
-                return "Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize."
+                return String(localized: "Saved on this device. Pair with LokalBot on Mac, Windows, or Linux over Wi-Fi or Tailscale to transcribe and summarize.")
             }
-            if let progress { return "Sending… \(Int(progress * 100))%" }
-            return item.message ?? "Waiting for \(session.macName)"
+            if let progress { return String(localized: "Sending… \(progress.formatted(.percent.precision(.fractionLength(0))))") }
+            return item.message ?? String(localized: "Waiting for \(session.macName)")
         case .failed:
-            return item.message ?? "\(session.macName) couldn't use this recording."
+            return item.message ?? String(localized: "\(session.macName) couldn't use this recording.")
         case .uploaded:
-            return "Processing on \(session.macName)"
+            return String(localized: "Processing on \(session.macName)")
         }
     }
 }

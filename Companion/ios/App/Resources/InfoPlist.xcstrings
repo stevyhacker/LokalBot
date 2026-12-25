@@ -1,0 +1,602 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSCameraUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم LokalBot الكاميرا لمسح رمز الإقران الذي يعرضه حاسوبك. لا يُسجَّل أو يُحفظ أي شيء."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনার কম্পিউটারে দেখানো পেয়ারিং কোড স্ক্যান করতে LokalBot ক্যামেরা ব্যবহার করে। কিছুই রেকর্ড বা সংরক্ষণ করা হয় না।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot verwendet die Kamera, um den Kopplungscode zu scannen, den dein Computer zeigt. Nichts wird aufgezeichnet oder gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot uses the camera to scan the pairing code your computer shows. Nothing is recorded or saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot usa la cámara para escanear el código de vinculación que muestra tu ordenador. No se graba ni se guarda nada."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot utilise l’appareil photo pour scanner le code de jumelage affiché par votre ordinateur. Rien n’est enregistré ni conservé."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot yana amfani da kyamara don duba lambar haɗawa da kwamfutarka take nunawa. Ba a naɗar ko adana komai."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot आपके कंप्यूटर पर दिख रहे पेयरिंग कोड को स्कैन करने के लिए कैमरे का इस्तेमाल करता है। कुछ भी रिकॉर्ड या सहेजा नहीं जाता।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot memakai kamera untuk memindai kode pemasangan yang ditampilkan komputer Anda. Tidak ada yang direkam atau disimpan."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot usa la fotocamera per scansionare il codice di abbinamento mostrato dal tuo computer. Non viene registrato né salvato nulla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot は、コンピュータに表示されるペアリングコードを読み取るためにカメラを使います。何も記録、保存されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot은 컴퓨터에 표시된 페어링 코드를 스캔하기 위해 카메라를 사용합니다. 아무것도 기록하거나 저장하지 않습니다."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "तुमच्या संगणकावर दिसणारा पेअरिंग कोड स्कॅन करण्यासाठी LokalBot कॅमेरा वापरते. काहीही रेकॉर्ड किंवा जतन होत नाही."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot dey use the camera to scan the pairing code wey your computer show. E no dey record or save anything."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O LokalBot usa a câmera para escanear o código de pareamento mostrado pelo seu computador. Nada é gravado nem salvo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot использует камеру, чтобы сканировать код создания пары на экране компьютера. Ничего не записывается и не сохраняется."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot koristi kameru da skenira kôd za uparivanje koji prikazuje vaš računar. Ništa se ne snima niti čuva."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot koristi kameru da skenira kôd za uparivanje koji prikazuje vaš računar. Ništa se ne snima niti čuva."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot hutumia kamera kuchanganua msimbo wa kuoanisha unaoonyeshwa na kompyuta yako. Hakuna kinachorekodiwa au kuhifadhiwa."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "మీ కంప్యూటర్ చూపే జత చేసే కోడ్‌ను స్కాన్ చేయడానికి LokalBot కెమెరాను ఉపయోగిస్తుంది. ఏదీ రికార్డ్ కాదు లేదా సేవ్ కాదు."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\u200fLokalBot آپ کے کمپیوٹر پر دکھائے گئے جوڑنے کے کوڈ کو اسکین کرنے کے لیے کیمرا استعمال کرتا ہے۔ کچھ بھی ریکارڈ یا محفوظ نہیں ہوتا۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot dùng camera để quét mã ghép đôi hiển thị trên máy tính của bạn. Không có gì được ghi lại hay lưu trữ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot 使用相机扫描你电脑上显示的配对码，不会记录或保存任何内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot 使用相機掃描你電腦上顯示的配對 QR 碼，不會記錄或儲存任何內容。"
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن لتطبيق LokalBot طلب Face ID قبل عرض اجتماعاتك وإجراءاتك إذا شغّلت قفل التطبيق."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি অ্যাপ লক চালু করলে LokalBot আপনার মিটিং ও কাজ দেখানোর আগে Face ID চাইতে পারে।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot kann nach Face ID fragen, bevor es deine Besprechungen und Aktionen zeigt, wenn du die App-Sperre einschaltest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot can ask for Face ID before showing your meetings and actions, if you turn on App Lock."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot puede pedir Face ID antes de mostrar tus reuniones y acciones si activas el bloqueo de la app."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot peut demander Face ID avant d’afficher vos réunions et vos actions si vous activez le verrouillage de l’app."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot zai iya neman Face ID kafin ya nuna tarukanka da matakanka, idan ka kunna Kulle Manhaja."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अगर आप ऐप लॉक चालू करते हैं, तो LokalBot आपकी मीटिंग और काम दिखाने से पहले Face ID माँग सकता है।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot dapat meminta Face ID sebelum menampilkan rapat dan tindakan Anda, jika Anda mengaktifkan kunci aplikasi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot può richiedere Face ID prima di mostrare le tue riunioni e azioni, se attivi il blocco dell’app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリロックをオンにすると、LokalBot は会議やアクションを表示する前に Face ID での確認を求められます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 잠금을 켜면 LokalBot이 회의와 실행 항목을 표시하기 전에 Face ID를 요청할 수 있습니다."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "तुम्ही अॅप लॉक सुरू केल्यास LokalBot तुमच्या बैठका आणि कामे दाखवण्यापूर्वी Face ID मागू शकते."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot fit ask for Face ID before e show your meetings and actions, if you turn on App Lock."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O LokalBot pode pedir o Face ID antes de mostrar suas reuniões e ações, se você ativar o bloqueio do app."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot может запрашивать Face ID, прежде чем показать встречи и действия, если включить блокировку приложения."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot može da traži Face ID pre nego što prikaže vaše sastanke i obaveze, ako uključite zaključavanje aplikacije."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot može da traži Face ID pre nego što prikaže vaše sastanke i obaveze, ako uključite zaključavanje aplikacije."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot inaweza kuomba Face ID kabla ya kuonyesha mikutano na hatua zako, ukiwasha Kufuli ya Programu."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "మీరు యాప్ లాక్‌ను ఆన్ చేస్తే, మీ సమావేశాలు, పనులను చూపే ముందు LokalBot Face ID అడగగలదు."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اگر آپ ایپ لاک آن کریں تو LokalBot آپ کے اجلاس اور کارروائیاں دکھانے سے پہلے Face ID مانگ سکتا ہے۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot có thể yêu cầu Face ID trước khi hiển thị các cuộc họp và hành động của bạn, nếu bạn bật khóa ứng dụng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果你开启 App 锁定，LokalBot 可以在显示你的会议和行动项之前要求使用 Face ID。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果你開啟 App 鎖定，LokalBot 可以在顯示你的會議和行動項之前要求使用 Face ID。"
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعثر LokalBot على حاسوبك ويتزامن معه عبر شبكتك المحلية أو Tailscale. بياناتك مشفّرة من الطرف إلى الطرف."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot আপনার লোকাল নেটওয়ার্ক বা Tailscale-এ আপনার কম্পিউটার খুঁজে তার সঙ্গে সিঙ্ক করে। আপনার ডেটা এন্ড-টু-এন্ড এনক্রিপ্টেড।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot findet deinen Computer und synchronisiert über dein lokales Netzwerk oder Tailscale mit ihm. Deine Daten sind Ende-zu-Ende-verschlüsselt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot finds your computer and syncs with it over your local network or Tailscale. Your data is end-to-end encrypted."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot encuentra tu ordenador y se sincroniza con él por tu red local o Tailscale. Tus datos están cifrados de extremo a extremo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot trouve votre ordinateur et se synchronise avec lui via votre réseau local ou Tailscale. Vos données sont chiffrées de bout en bout."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot yana nemo kwamfutarka kuma yana daidaitawa da ita ta cibiyar sadarwarka ta gida ko Tailscale. An ɓoye bayananka daga farko zuwa ƙarshe."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot आपके लोकल नेटवर्क या Tailscale पर आपका कंप्यूटर ढूँढकर उससे सिंक करता है। आपका डेटा एंड-टू-एंड एन्क्रिप्टेड है।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot menemukan komputer Anda dan melakukan sinkronisasi melalui jaringan lokal atau Tailscale. Data Anda terenkripsi ujung ke ujung."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot trova il tuo computer e si sincronizza con esso tramite la rete locale o Tailscale. I tuoi dati sono protetti da crittografia end-to-end."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot は、ローカルネットワークまたは Tailscale でコンピュータを見つけて同期します。データはエンドツーエンドで暗号化されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot은 로컬 네트워크 또는 Tailscale로 컴퓨터를 찾아 동기화합니다. 데이터는 종단간 암호화됩니다."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot तुमच्या लोकल नेटवर्क किंवा Tailscale वर तुमचा संगणक शोधून त्याच्याशी सिंक करते. तुमचा डेटा एंड-टू-एंड एन्क्रिप्टेड आहे."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot dey find your computer and sync with am through your local network or Tailscale. Your data dey end-to-end encrypted."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O LokalBot encontra seu computador e sincroniza com ele pela rede local ou pelo Tailscale. Seus dados são criptografados de ponta a ponta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot находит ваш компьютер и синхронизируется с ним по локальной сети или Tailscale. Данные защищены сквозным шифрованием."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot pronalazi vaš računar i sinhronizuje se sa njim preko lokalne mreže ili Tailscale mreže. Vaši podaci su šifrovani s kraja na kraj."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot pronalazi vaš računar i sinhronizuje se sa njim preko lokalne mreže ili Tailscale mreže. Vaši podaci su šifrovani s kraja na kraj."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot hupata kompyuta yako na kusawazisha nayo kupitia mtandao wako wa karibu au Tailscale. Data yako imesimbwa kutoka mwanzo hadi mwisho."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot మీ లోకల్ నెట్‌వర్క్ లేదా Tailscale ద్వారా మీ కంప్యూటర్‌ను కనుగొని దానితో సింక్ అవుతుంది. మీ డేటా ఎండ్-టు-ఎండ్ ఎన్‌క్రిప్ట్ చేయబడింది."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\u200fLokalBot آپ کے مقامی نیٹ ورک یا Tailscale پر آپ کا کمپیوٹر ڈھونڈ کر اس سے ہم آہنگ ہوتا ہے۔ آپ کا ڈیٹا اینڈ ٹو اینڈ خفیہ کردہ ہے۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot tìm máy tính của bạn và đồng bộ qua mạng cục bộ hoặc Tailscale. Dữ liệu của bạn được mã hóa đầu cuối."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot 通过本地网络或 Tailscale 查找你的电脑并与其同步。你的数据经过端到端加密。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot 透過區域網路或 Tailscale 尋找你的電腦並與其同步。你的資料經過端對端加密。"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسجّل LokalBot الاجتماعات عندما تطلب ذلك، ويرسلها إلى حاسوبك فقط، حيث تُفرَّغ نصيًا."
+          }
+        },
+        "bn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "আপনি বললে LokalBot মিটিং রেকর্ড করে এবং শুধু আপনার নিজের কম্পিউটারে পাঠায়, যা সেগুলোর প্রতিলিপি তৈরি করে।"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot nimmt Besprechungen auf, wenn du es möchtest, und schickt sie nur an deinen eigenen Computer, der sie transkribiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot records meetings when you ask it to, and sends them only to your own computer, which transcribes them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot graba reuniones cuando se lo pides y las envía solo a tu propio ordenador, que las transcribe."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot enregistre des réunions quand vous le lui demandez et les envoie uniquement à votre propre ordinateur, qui les transcrit."
+          }
+        },
+        "ha" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot yana rikodin taruka idan ka nema, kuma yana aika su zuwa kwamfutarka kawai, wadda take mayar da su rubutu."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot आपके कहने पर मीटिंग रिकॉर्ड करता है और उन्हें केवल आपके अपने कंप्यूटर पर भेजता है, जो उनका लिप्यंतरण करता है।"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot merekam rapat saat Anda memintanya, dan mengirimnya hanya ke komputer Anda sendiri, yang mentranskripsinya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot registra le riunioni quando glielo chiedi e le invia solo al tuo computer, che le trascrive."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot は、あなたが指示したときに会議を録音し、文字起こしを行うあなた自身のコンピュータにだけ送ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot은 요청할 때 회의를 녹음하고, 전사를 수행하는 내 컴퓨터로만 보냅니다."
+          }
+        },
+        "mr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "तुम्ही सांगितल्यावर LokalBot बैठका रेकॉर्ड करते आणि त्या फक्त तुमच्या स्वतःच्या संगणकावर पाठवते, जो त्यांचे प्रतिलेखन करतो."
+          }
+        },
+        "pcm" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot dey record meetings when you ask am to, and e dey send dem only to your own computer, wey go transcribe dem."
+          }
+        },
+        "pt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O LokalBot grava reuniões quando você pede e as envia apenas para o seu próprio computador, que faz a transcrição."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot записывает встречи по вашей просьбе и отправляет их только на ваш компьютер, где они расшифровываются."
+          }
+        },
+        "sr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot snima sastanke kada to zatražite i šalje ih samo na vaš računar, koji ih transkribuje."
+          }
+        },
+        "sr-Latn" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot snima sastanke kada to zatražite i šalje ih samo na vaš računar, koji ih transkribuje."
+          }
+        },
+        "sw" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot hurekodi mikutano unapoiomba, na huituma kwenye kompyuta yako mwenyewe pekee, ambayo huandaa nakala ya sauti."
+          }
+        },
+        "te" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "మీరు కోరినప్పుడు LokalBot సమావేశాలను రికార్డ్ చేసి, ట్రాన్స్‌క్రిప్ట్ తయారుచేసే మీ సొంత కంప్యూటర్‌కు మాత్రమే పంపుతుంది."
+          }
+        },
+        "ur" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "\u200fLokalBot آپ کے کہنے پر اجلاس ریکارڈ کرتا ہے اور انہیں صرف آپ کے اپنے کمپیوٹر پر بھیجتا ہے، جو انہیں متن میں بدلتا ہے۔"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot ghi âm cuộc họp khi bạn yêu cầu và chỉ gửi đến máy tính của chính bạn để chép lời."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot 会在你要求时录制会议，并仅发送到你自己的电脑进行转写。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LokalBot 會在你要求時錄製會議，並僅傳送到你自己的電腦製作逐字稿。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

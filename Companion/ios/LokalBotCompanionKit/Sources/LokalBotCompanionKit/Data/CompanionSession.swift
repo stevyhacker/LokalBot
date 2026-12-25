@@ -65,7 +65,7 @@ public final class CompanionSession {
     }
 
     public var macName: String {
-        pairedMac?.macName ?? status.macName ?? manifest?.macName ?? "your computer"
+        pairedMac?.macName ?? status.macName ?? manifest?.macName ?? String(localized: "your computer")
     }
 
     public func start() async {
@@ -196,7 +196,7 @@ public final class CompanionSession {
 
     public func renameMeeting(_ meetingID: String, to title: String) async throws {
         let title = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !title.isEmpty else { throw CompanionStoreError.failed("Enter a meeting title.") }
+        guard !title.isEmpty else { throw CompanionStoreError.failed(String(localized: "Enter a meeting title.")) }
         try await store.renameMeeting(meetingID: meetingID, title: title)
         libraryEdited()
     }
