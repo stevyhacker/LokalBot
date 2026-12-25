@@ -33,13 +33,15 @@ The MLX loader discovers safetensors by extension, so an unreviewed leftover sha
 
 Where: `LokalBot/Engines/PinnedSpeechModels.swift` (`PinnedModelSnapshot.validateDiscoveredFiles`), `LokalBot/Engines/TranscriptionEngine.swift` (`WhisperEngine.performPreparation`), `LokalBot/Services/Transcription/NemotronDiarizationModels.swift` (`NemotronDiarizationModels`).
 
-### Parakeet archives replaced upstream stay accepted
+### Sherpa speech models pin immutable `csukuangfj` Hugging Face revisions
 
-Upstream replaced both Parakeet archives on 2026-11-07 with a new export of the same weights under the same names. The archives this app downloaded, checked against its pin and ran until then stay accepted, because the previous model files (still in the Hugging Face mirror's history) gave the same text as the new export on the archives' own clips and on the sample meetings; nobody with one installed downloads half a gigabyte again. New downloads get the archive pinned in the catalog.
+`k2-fsa/sherpa-onnx` publishes release archives under floating GitHub release tags (`asr-models`, `speaker-segmentation-models`, `speaker-recongition-models`, `tts-models`) and replaces assets in place when re-exporting. Upstream overwrote Parakeet v3 and v2 on 2026-11-07, overwrote Parakeet v3 again on 2026-12-14, and on 2026-12-25 replaced both Parakeet archives with `--external-data` split graphs (`encoder.int8.onnx` + external weights), breaking every shipped binary's SHA-256 check each time.
 
-On 2026-12-14 the Parakeet v3 archive changed again. The new export retains the expected encoder, decoder, joiner and tokens. All three graphs passed ONNX validation and Sherpa 1.13.8 decoded the four bundled clips with timestamps. Existing installations retain both previously verified archive hashes.
+To stop upstream re-exports from breaking shipped builds, all eight sherpa-onnx speech models that have clean per-file repos under `csukuangfj` (and `csukuangfj2` for legacy Qwen3-ASR 0.6B) pin immutable 40-character Hugging Face commit revisions and per-file byte counts and SHA-256 digests instead of floating GitHub release tarballs: `parakeet-v3` (pinned to the verified 2026-12-14 commit `47ae16ffe8296c615b38407145d645adf5f9e8c0`), `parakeet-v2` (pinned to the verified 2026-11-07 commit `84b478d541cdbf0c296a7ab5f1e20a6f8f998114`), `whisper-large-v3-turbo`, legacy `qwen3-asr-0.6b`, `sense-voice`, `gigaam-russian`, `pyannote-segmentation-3.0`, and `speaker-titanet-small`. Both macOS (`OnnxTranscriptionEngine` for SenseVoice and GigaAM) and Windows/Linux (`lokalbot-speech`) pin the exact same Hugging Face commit URLs and digests, which also enables HF-Mirror / ModelScope routing through `ModelDownloadRouting` and `download_source`.
 
-Where: `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`earlier_archives`).
+Two models remain on `k2-fsa/sherpa-onnx` GitHub Releases and continue to be monitored nightly by `Scripts/ci/check-model-pins.py`: `silero-vad` (the verified 643 KB 16 kHz-only export is not published in `csukuangfj/vad`) and `kokoro-82m` (`csukuangfj/kokoro-multi-lang-v1_0` stores 378 loose files including 355 inside `espeak-ng-data/`, making per-file HTTP downloads slow and prone to rate limits). Every previously verified GitHub archive SHA-256 stays accepted in `earlier_archives` (Windows/Linux) and `legacyArchiveSHA256` (macOS) so existing installations keep working without re-downloading.
+
+Where: `LinuxWindows/crates/lokalbot-speech/src/models.rs` (`HuggingFaceFiles`, `earlier_archives`), `LokalBot/Engines/OnnxTranscriptionEngine.swift` (`PinnedFile`, `legacyArchiveSHA256`), `Scripts/ci/check-model-pins.py`.
 
 ### Parakeet decodes a span again when its search stops early
 

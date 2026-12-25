@@ -5,6 +5,12 @@ import Foundation
 
 actor OnnxTranscriptionEngine: TranscriptionEngine {
 
+    struct PinnedFile: Sendable, Equatable {
+        let name: String
+        let bytes: Int64
+        let sha256: String
+    }
+
     enum Model: Sendable {
         case senseVoice
         case gigaamRussian
@@ -21,20 +27,44 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
             case .gigaamRussian: "sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16"
             }
         }
-        var archiveURL: URL {
-            URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/\(folderName).tar.bz2")!
+        var repository: String {
+            "csukuangfj/\(folderName)"
         }
-        var archiveBytes: Int64 {
+        var revision: String {
             switch self {
-            case .senseVoice: 165_783_878
-            case .gigaamRussian: 163_286_197
+            case .senseVoice: "355f4d4884d8afd08aef04b9007a8556d7b463b2"
+            case .gigaamRussian: "32a4c7cc81809bd132e2d935ab99e9e6ab47fbec"
             }
         }
-        var archiveSHA256: String {
+        var pinnedFiles: [PinnedFile] {
+            switch self {
+            case .senseVoice:
+                [
+                    PinnedFile(name: "model.int8.onnx", bytes: 237_115_547,
+                               sha256: "12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d"),
+                    PinnedFile(name: "tokens.txt", bytes: 315_894,
+                               sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+                ]
+            case .gigaamRussian:
+                [
+                    PinnedFile(name: "model.int8.onnx", bytes: 224_721_476,
+                               sha256: "f86ebfa0429ced91be6054fc344827e9c6c2572f3c318416cd974b06f66437ec"),
+                    PinnedFile(name: "tokens.txt", bytes: 196,
+                               sha256: "17cc514451bcceac9c280068c71502f8448f99e9fb1456b8d0761651fd0392f2"),
+                ]
+            }
+        }
+        var legacyArchiveSHA256: String {
             switch self {
             case .senseVoice: "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"
             case .gigaamRussian: "e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52"
             }
+        }
+        var receiptKey: String {
+            pinnedFiles.map(\.sha256).joined(separator: ":")
+        }
+        func downloadURL(for file: PinnedFile) -> URL {
+            URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(file.name)")!
         }
         var modelType: String {
             switch self {
@@ -125,17 +155,23 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
         let stage = Self.modelsRoot.appendingPathComponent(".install-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: stage) }
-        let (tmp, response) = try await Self.downloadSession.download(
-            from: model.archiveURL, delegate: DownloadURLSession.redirectGuard)
-        defer { try? FileManager.default.removeItem(at: tmp) }
-        guard let response = response as? HTTPURLResponse,
-              (200..<300).contains(response.statusCode) else { throw EngineError.modelUnavailable }
-        let archive = stage.appendingPathComponent("model.tar.bz2")
-        try FileManager.default.moveItem(at: tmp, to: archive)
-        try await DownloadIntegrity.verifyDownloaded(
-            at: archive, expectedBytes: model.archiveBytes, expectedSHA256: model.archiveSHA256)
-        try ArchiveExtractor.extractBzip2Tar(archive, into: stage)
         let extracted = stage.appendingPathComponent(model.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: extracted, withIntermediateDirectories: true)
+        for file in model.pinnedFiles {
+            try Task.checkCancellation()
+            let stashed = try await ModelDownloadRouting.download(
+                from: model.downloadURL(for: file),
+                session: Self.downloadSession,
+                expectedSHA256: file.sha256,
+                expectedBytes: file.bytes
+            ) { _ in }
+            defer { DownloadFileRescuer.cleanup(stashed) }
+            try await DownloadIntegrity.verifyDownloaded(
+                at: stashed, expectedBytes: file.bytes, expectedSHA256: file.sha256)
+            let destination = extracted.appendingPathComponent(file.name)
+            try DownloadFileRescuer.install(stashed: stashed, to: destination)
+            DownloadIntegrity.removeFileAndMarker(at: stashed)
+        }
         try Self.markInstalled(in: extracted, model: model)
         try Task.checkCancellation()
         let publicationLock = open(dir.appendingPathExtension("install-lock").path,
@@ -193,7 +229,7 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
                 sha256: NativeRuntimeInstaller.sha256(file),
                 bytes: file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         }
-        let receipt = Receipt(archiveSHA256: model.archiveSHA256, files: files)
+        let receipt = Receipt(archiveSHA256: model.receiptKey, files: files)
         try JSONEncoder().encode(receipt).write(
             to: directory.appendingPathComponent(".lokalbot-model.json"), options: .atomic)
     }
@@ -202,7 +238,7 @@ actor OnnxTranscriptionEngine: TranscriptionEngine {
         guard let weights = try? locateModel(in: directory),
               let data = try? Data(contentsOf: directory.appendingPathComponent(".lokalbot-model.json")),
               let receipt = try? JSONDecoder().decode(Receipt.self, from: data),
-              receipt.archiveSHA256 == model.archiveSHA256,
+              receipt.archiveSHA256 == model.receiptKey || receipt.archiveSHA256 == model.legacyArchiveSHA256,
               Set(receipt.files.keys) == [weights.lastPathComponent, "tokens.txt"] else { return false }
         return receipt.files.allSatisfy { name, expected in
             let file = directory.appendingPathComponent(name)

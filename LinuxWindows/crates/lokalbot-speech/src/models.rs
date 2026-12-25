@@ -68,8 +68,42 @@ impl LlamaWeights {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinnedFile {
+    pub path: &'static str,
+    pub size: u64,
+    pub sha256: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HuggingFaceFiles {
+    pub repo: &'static str,
+    pub revision: &'static str,
+    pub files: &'static [PinnedFile],
+}
+
+impl HuggingFaceFiles {
+    pub const fn total_size(&self) -> u64 {
+        let mut total = 0;
+        let mut i = 0;
+        while i < self.files.len() {
+            total += self.files[i].size;
+            i += 1;
+        }
+        total
+    }
+
+    pub fn url(&self, file: PinnedFile) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repo, self.revision, file.path
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelSource {
     Sherpa(DownloadInfo),
+    HuggingFace(HuggingFaceFiles),
     Llama(LlamaWeights),
 }
 
@@ -106,6 +140,7 @@ impl SpeechModel {
     pub const fn size_bytes(&self) -> u64 {
         match self.source {
             ModelSource::Sherpa(info) => info.size,
+            ModelSource::HuggingFace(hf) => hf.total_size(),
             ModelSource::Llama(weights) => weights.total_size(),
         }
     }
@@ -117,7 +152,7 @@ impl SpeechModel {
     pub const fn llama_weights(&self) -> Option<LlamaWeights> {
         match self.source {
             ModelSource::Llama(weights) => Some(weights),
-            ModelSource::Sherpa(_) => None,
+            ModelSource::Sherpa(_) | ModelSource::HuggingFace(_) => None,
         }
     }
 
@@ -127,7 +162,7 @@ impl SpeechModel {
                 QwenAsrTier::Accuracy => 30.0,
                 QwenAsrTier::Compact => 15.0,
             },
-            ModelSource::Sherpa(_) => match self.kind {
+            ModelSource::Sherpa(_) | ModelSource::HuggingFace(_) => match self.kind {
                 ModelKind::Transcription(Family::Qwen3Asr) => 15.0,
                 ModelKind::Transcription(
                     Family::NemoTransducer | Family::SenseVoice | Family::NemoCtc,
@@ -227,11 +262,31 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "Parakeet TDT 0.6B v3",
         kind: ModelKind::Transcription(Family::NemoTransducer),
         languages: PARAKEET_V3_LANGUAGES,
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-            sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
-            size: 488_251_891,
-            archive_root: Some("sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"),
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+            revision: "47ae16ffe8296c615b38407145d645adf5f9e8c0",
+            files: &[
+                PinnedFile {
+                    path: "encoder.int8.onnx",
+                    size: 653_312_901,
+                    sha256: "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8",
+                },
+                PinnedFile {
+                    path: "decoder.int8.onnx",
+                    size: 11_845_274,
+                    sha256: "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+                },
+                PinnedFile {
+                    path: "joiner.int8.onnx",
+                    size: 6_355_277,
+                    sha256: "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+                },
+                PinnedFile {
+                    path: "tokens.txt",
+                    size: 93_939,
+                    sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+                },
+            ],
         }),
         files: &[
             "encoder.int8.onnx",
@@ -249,11 +304,26 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "Whisper large-v3 turbo",
         kind: ModelKind::Transcription(Family::Whisper),
         languages: WHISPER_LANGUAGES,
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2",
-            sha256: WHISPER_TURBO_SHA256,
-            size: 563_790_207,
-            archive_root: Some("sherpa-onnx-whisper-turbo"),
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj/sherpa-onnx-whisper-turbo",
+            revision: "2ca6ff69fc878651b770880507669577ac41c2ff",
+            files: &[
+                PinnedFile {
+                    path: "turbo-encoder.int8.onnx",
+                    size: 674_716_297,
+                    sha256: "b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b",
+                },
+                PinnedFile {
+                    path: "turbo-decoder.int8.onnx",
+                    size: 361_080_764,
+                    sha256: "20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547",
+                },
+                PinnedFile {
+                    path: "turbo-tokens.txt",
+                    size: 816_730,
+                    sha256: "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
+                },
+            ],
         }),
         files: &[
             "turbo-encoder.int8.onnx",
@@ -328,11 +398,41 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "Qwen3-ASR 0.6B",
         kind: ModelKind::Transcription(Family::Qwen3Asr),
         languages: QWEN3_LANGUAGES,
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25.tar.bz2",
-            sha256: "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
-            size: 878_702_423,
-            archive_root: Some("sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25"),
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25",
+            revision: "68818b2313fe77bd06f6a7c5068ff3ef59d02b8a",
+            files: &[
+                PinnedFile {
+                    path: "conv_frontend.onnx",
+                    size: 44_148_281,
+                    sha256: "d22dc4423e0940e49884e903d2ea2f7e5567c14fc1aed97e4e26d6b8f208ef9e",
+                },
+                PinnedFile {
+                    path: "encoder.int8.onnx",
+                    size: 182_491_662,
+                    sha256: "60748d3e6744a57c9c91e1b17424a6c2990567e8adceb0783940c03ed98fa9d9",
+                },
+                PinnedFile {
+                    path: "decoder.int8.onnx",
+                    size: 755_914_231,
+                    sha256: "4f6885be5959ae26af3089d38ee7972c5fafbeeb1cf8d5e76eab6d8b61ca5771",
+                },
+                PinnedFile {
+                    path: "tokenizer/vocab.json",
+                    size: 2_776_833,
+                    sha256: "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+                },
+                PinnedFile {
+                    path: "tokenizer/merges.txt",
+                    size: 1_671_853,
+                    sha256: "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+                },
+                PinnedFile {
+                    path: "tokenizer/tokenizer_config.json",
+                    size: 12_487,
+                    sha256: "4942d005604266809309cabc9f4e9cb89ce855d59b14681fdc0e1cc62ea26c4c",
+                },
+            ],
         }),
         files: &[
             "conv_frontend.onnx",
@@ -352,11 +452,31 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "Parakeet TDT 0.6B v2",
         kind: ModelKind::Transcription(Family::NemoTransducer),
         languages: &["en"],
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
-            sha256: "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
-            size: 482_440_461,
-            archive_root: Some("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"),
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+            revision: "84b478d541cdbf0c296a7ab5f1e20a6f8f998114",
+            files: &[
+                PinnedFile {
+                    path: "encoder.int8.onnx",
+                    size: 652_282_309,
+                    sha256: "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b",
+                },
+                PinnedFile {
+                    path: "decoder.int8.onnx",
+                    size: 7_257_753,
+                    sha256: "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41",
+                },
+                PinnedFile {
+                    path: "joiner.int8.onnx",
+                    size: 1_739_080,
+                    sha256: "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428",
+                },
+                PinnedFile {
+                    path: "tokens.txt",
+                    size: 9_384,
+                    sha256: "ec182b70dd42113aff6c5372c75cac58c952443eb22322f57bbd7f53977d497d",
+                },
+            ],
         }),
         files: &[
             "encoder.int8.onnx",
@@ -374,11 +494,21 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "SenseVoice (zh/ja/ko/yue/en)",
         kind: ModelKind::Transcription(Family::SenseVoice),
         languages: SENSE_VOICE_LANGUAGES,
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
-            sha256: "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63",
-            size: 165_783_878,
-            archive_root: Some("sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09"),
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
+            revision: "355f4d4884d8afd08aef04b9007a8556d7b463b2",
+            files: &[
+                PinnedFile {
+                    path: "model.int8.onnx",
+                    size: 237_115_547,
+                    sha256: "12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d",
+                },
+                PinnedFile {
+                    path: "tokens.txt",
+                    size: 315_894,
+                    sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+                },
+            ],
         }),
         files: &["model.int8.onnx", "tokens.txt"],
         summary: "Chinese, Japanese, Korean, Cantonese and English. Very fast.",
@@ -391,11 +521,21 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "GigaAM (Russian)",
         kind: ModelKind::Transcription(Family::NemoCtc),
         languages: &["ru"],
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16.tar.bz2",
-            sha256: "e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52",
-            size: 163_286_197,
-            archive_root: Some("sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16"),
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj/sherpa-onnx-nemo-ctc-giga-am-v3-russian-2025-12-16",
+            revision: "32a4c7cc81809bd132e2d935ab99e9e6ab47fbec",
+            files: &[
+                PinnedFile {
+                    path: "model.int8.onnx",
+                    size: 224_721_476,
+                    sha256: "f86ebfa0429ced91be6054fc344827e9c6c2572f3c318416cd974b06f66437ec",
+                },
+                PinnedFile {
+                    path: "tokens.txt",
+                    size: 196,
+                    sha256: "17cc514451bcceac9c280068c71502f8448f99e9fb1456b8d0761651fd0392f2",
+                },
+            ],
         }),
         files: &["model.int8.onnx", "tokens.txt"],
         summary: "Russian only.",
@@ -425,11 +565,14 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "Pyannote segmentation 3.0",
         kind: ModelKind::SpeakerSegmentation,
         languages: &[],
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
-            sha256: "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
-            size: 6_958_444,
-            archive_root: Some("sherpa-onnx-pyannote-segmentation-3-0"),
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0",
+            revision: "9403a6902bb58e3d5ae8c7e77c3422de279db2e0",
+            files: &[PinnedFile {
+                path: "model.onnx",
+                size: 5_992_913,
+                sha256: "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079",
+            }],
         }),
         files: &["model.onnx"],
         summary: "Finds where each voice speaks.",
@@ -442,11 +585,14 @@ static MODELS: [SpeechModel; 14] = [
         display_name: "NeMo TitaNet small",
         kind: ModelKind::SpeakerEmbedding,
         languages: &[],
-        source: ModelSource::Sherpa(DownloadInfo {
-            url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/nemo_en_titanet_small.onnx",
-            sha256: "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e",
-            size: 40_257_283,
-            archive_root: None,
+        source: ModelSource::HuggingFace(HuggingFaceFiles {
+            repo: "csukuangfj/speaker-embedding-models",
+            revision: "7829dca2f727a909e19d85983779c16db91a8f98",
+            files: &[PinnedFile {
+                path: "nemo_en_titanet_small.onnx",
+                size: 40_257_283,
+                sha256: "ad4a1802485d8b34c722d2a9d04249662f2ece5d28a7a039063ca22f515a789e",
+            }],
         }),
         files: &["nemo_en_titanet_small.onnx"],
         summary: "Tells voices apart.",
@@ -584,6 +730,18 @@ pub fn downloads(paths: &LibraryPaths, model: &SpeechModel) -> Vec<ModelDownload
             dest: sherpa_download_dest(paths, model, info),
             archive: info.archive_root.is_some(),
         }],
+        ModelSource::HuggingFace(hf) => hf
+            .files
+            .iter()
+            .copied()
+            .map(|file| ModelDownload {
+                url: hf.url(file),
+                sha256: file.sha256.to_string(),
+                size: file.size,
+                dest: model_file(paths, model, file.path),
+                archive: false,
+            })
+            .collect(),
         ModelSource::Llama(weights) => [weights.model, weights.projector]
             .into_iter()
             .map(|file| ModelDownload {
@@ -619,6 +777,12 @@ struct Marker {
 fn marker_sha256(model: &SpeechModel) -> String {
     match model.source {
         ModelSource::Sherpa(info) => info.sha256.to_string(),
+        ModelSource::HuggingFace(hf) => hf
+            .files
+            .iter()
+            .map(|file| file.sha256)
+            .collect::<Vec<_>>()
+            .join(":"),
         ModelSource::Llama(weights) => {
             format!("{}:{}", weights.model.sha256, weights.projector.sha256)
         }
@@ -628,10 +792,21 @@ fn marker_sha256(model: &SpeechModel) -> String {
 fn earlier_archives(model: &SpeechModel) -> &'static [&'static str] {
     match model.id {
         "parakeet-v3" => &[
+            "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
             "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
             "5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf",
         ],
-        "parakeet-v2" => &["157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad"],
+        "parakeet-v2" => &[
+            "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+            "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad",
+        ],
+        "whisper-large-v3-turbo" => &[WHISPER_TURBO_SHA256],
+        PREVIOUS_COMPACT_TRANSCRIPTION_MODEL => {
+            &["393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96"]
+        }
+        "sense-voice" => &["7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63"],
+        "gigaam-russian" => &["e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52"],
+        SEGMENTATION_MODEL => &["24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"],
         _ => &[],
     }
 }
@@ -756,6 +931,37 @@ mod tests {
                         assert!(info.url.ends_with(model.files[0]), "{}", model.id);
                     }
                 }
+                ModelSource::HuggingFace(hf) => {
+                    assert_eq!(hf.revision.len(), 40, "{}", model.id);
+                    assert!(
+                        hf.revision.chars().all(|c| c.is_ascii_hexdigit()),
+                        "{}",
+                        model.id
+                    );
+                    assert!(!hf.files.is_empty(), "{}", model.id);
+                    let paths_from_hf: Vec<&str> = hf.files.iter().map(|f| f.path).collect();
+                    assert_eq!(paths_from_hf, model.files, "{}", model.id);
+                    for file in hf.files {
+                        assert!(file.size > 0, "{}:{}", model.id, file.path);
+                        assert_eq!(file.sha256.len(), 64, "{}:{}", model.id, file.path);
+                        assert!(
+                            file.sha256.chars().all(|c| c.is_ascii_hexdigit()),
+                            "{}:{}",
+                            model.id,
+                            file.path
+                        );
+                    }
+                    let list = downloads(&paths, model);
+                    assert_eq!(list.len(), hf.files.len(), "{}", model.id);
+                    for item in &list {
+                        assert!(item.url.starts_with(HUGGING_FACE), "{}", item.url);
+                        assert!(!item.archive);
+                    }
+                    assert_eq!(
+                        list.iter().map(|item| item.size).sum::<u64>(),
+                        model.size_bytes()
+                    );
+                }
                 ModelSource::Llama(weights) => {
                     assert_eq!(weights.revision.len(), 40, "{}", model.id);
                     assert!(
@@ -853,10 +1059,14 @@ mod tests {
     }
 
     #[test]
-    fn a_parakeet_installed_from_the_earlier_archive_is_still_installed() {
+    fn a_model_installed_from_an_earlier_archive_is_still_installed() {
         let root = tempfile::tempdir().unwrap();
         let paths = LibraryPaths::new(root.path());
         for (id, earlier) in [
+            (
+                "parakeet-v3",
+                "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+            ),
             (
                 "parakeet-v3",
                 "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9",
@@ -867,7 +1077,28 @@ mod tests {
             ),
             (
                 "parakeet-v2",
+                "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714",
+            ),
+            (
+                "parakeet-v2",
                 "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad",
+            ),
+            ("whisper-large-v3-turbo", WHISPER_TURBO_SHA256),
+            (
+                PREVIOUS_COMPACT_TRANSCRIPTION_MODEL,
+                "393f8a14e2f5fb96746aaab342997a40641001fbd5bf9592a080a8329178ee96",
+            ),
+            (
+                "sense-voice",
+                "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63",
+            ),
+            (
+                "gigaam-russian",
+                "e1291d704460cab4a01716081170c86c12f6b15338a1534f71cc5956922adb52",
+            ),
+            (
+                SEGMENTATION_MODEL,
+                "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
             ),
         ] {
             let model = find(id).unwrap();
@@ -878,7 +1109,7 @@ mod tests {
                 is_installed(&paths, model),
                 "{id} would be downloaded again"
             );
-            std::fs::remove_file(model_file(&paths, model, "tokens.txt")).unwrap();
+            std::fs::remove_file(model_file(&paths, model, model.files[0])).unwrap();
             assert!(!is_installed(&paths, model));
             installed_from(&paths, model, &"0".repeat(64));
             assert!(!is_installed(&paths, model));
@@ -898,23 +1129,47 @@ mod tests {
     fn install_flattens_archives_and_writes_a_marker() {
         let root = tempfile::tempdir().unwrap();
         let paths = LibraryPaths::new(root.path());
-        let model = find("sense-voice").unwrap();
-        let sense = &downloads(&paths, model)[0];
-        assert!(sense.dest.ends_with("models/speech/.downloads/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2"));
+        let model = kokoro_model();
+        let kokoro = &downloads(&paths, model)[0];
+        assert!(
+            kokoro
+                .dest
+                .ends_with("models/speech/.downloads/kokoro-multi-lang-v1_0.tar.bz2")
+        );
         let ModelSource::Sherpa(info) = model.source else {
             panic!("expected sherpa archive");
         };
         let nested = model_dir(&paths, model).join(info.archive_root.unwrap());
         std::fs::create_dir_all(nested.join("test_wavs")).unwrap();
-        std::fs::write(nested.join("model.int8.onnx"), b"onnx").unwrap();
+        std::fs::create_dir_all(nested.join("espeak-ng-data")).unwrap();
+        for file in model.files.iter().skip(1) {
+            let path = nested.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"kokoro").unwrap();
+        }
         assert!(
             finish_install(&paths, model).is_err(),
-            "tokens.txt is missing"
+            "model.onnx is missing"
         );
-        std::fs::write(model_dir(&paths, model).join("tokens.txt"), b"a 0").unwrap();
+        std::fs::write(model_dir(&paths, model).join("model.onnx"), b"onnx").unwrap();
         finish_install(&paths, model).unwrap();
         assert!(is_installed(&paths, model));
         assert!(!model_dir(&paths, model).join("test_wavs").exists());
+
+        let parakeet = find("parakeet-v3").unwrap();
+        let parakeet_files = downloads(&paths, parakeet);
+        assert_eq!(parakeet_files.len(), 4);
+        assert!(parakeet_files.iter().all(|item| !item.archive));
+        for item in &parakeet_files[..3] {
+            std::fs::create_dir_all(item.dest.parent().unwrap()).unwrap();
+            std::fs::write(&item.dest, b"onnx").unwrap();
+        }
+        assert!(finish_install(&paths, parakeet).is_err());
+        std::fs::write(&parakeet_files[3].dest, b"a 0").unwrap();
+        finish_install(&paths, parakeet).unwrap();
+        assert!(is_installed(&paths, parakeet));
+        uninstall(&paths, parakeet).unwrap();
+        assert!(!is_installed(&paths, parakeet));
 
         let vad = vad_model();
         let dest = downloads(&paths, vad)[0].dest.clone();
