@@ -336,7 +336,7 @@ enum ProjectStatusGenerator {
             for note in evidence.reviewNotes { lines.append("- " + note) }
             sections.append(lines.joined(separator: "\n"))
         }
-        return PromptContextSanitizer.sanitize(sections.joined(separator: "\n\n"),
+        return PromptContextSanitizer.sanitize(PlantedInstructions.removed(from: sections.joined(separator: "\n\n")),
                                                maxCharacters: maximumContextCharacters)
     }
 

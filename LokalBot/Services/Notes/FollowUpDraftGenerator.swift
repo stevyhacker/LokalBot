@@ -59,7 +59,7 @@ enum FollowUpDraftGenerator {
 
     static func promptContext(_ evidence: Evidence) -> String {
         var sections = [
-            "Meeting: \(evidence.meetingTitle) on "
+            "Meeting: \(PlantedInstructions.title(evidence.meetingTitle)) on "
                 + evidence.meetingDate.formatted(date: .long, time: .omitted),
         ]
         if !evidence.participantNames.isEmpty {
@@ -80,7 +80,8 @@ enum FollowUpDraftGenerator {
         if !evidence.openQuestions.isEmpty {
             sections.append("Open questions:\n" + evidence.openQuestions.map { "- \($0)" }.joined(separator: "\n"))
         }
-        return PromptContextSanitizer.sanitize(sections.joined(separator: "\n\n"), maxCharacters: 8_000)
+        return PromptContextSanitizer.sanitize(PlantedInstructions.removed(from: sections.joined(separator: "\n\n")),
+                                               maxCharacters: 8_000)
     }
 
     private static let schema: [String: Any] = [
@@ -110,7 +111,7 @@ enum FollowUpDraftGenerator {
         guard !evidence.isEmpty else { throw GenerationError.emptyEvidence }
         let output = try await engine.generate(
             system: system,
-            prompt: "Draft the follow-up email for \(evidence.meetingTitle).",
+            prompt: "Draft the follow-up email for \(PlantedInstructions.title(evidence.meetingTitle)).",
             context: [promptContext(evidence)],
             schema: schema,
             options: TextGenerationOptions(maxTokens: 900, temperature: 0.3))

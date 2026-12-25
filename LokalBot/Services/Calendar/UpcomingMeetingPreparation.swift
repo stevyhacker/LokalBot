@@ -155,7 +155,7 @@ struct UpcomingMeetingEvidence: Equatable, Sendable {
 
     var promptContext: String {
         var head = [
-            "Upcoming meeting: \(event.title)",
+            "Upcoming meeting: \(PlantedInstructions.title(event.title))",
             "Scheduled: \(event.startDate.formatted(date: .complete, time: .shortened))–"
                 + event.endDate.formatted(date: .omitted, time: .shortened),
         ]
@@ -188,7 +188,8 @@ struct UpcomingMeetingEvidence: Equatable, Sendable {
             sections.append(heading + "\n" + rows.joined(separator: "\n"))
         }
         return PromptContextSanitizer.sanitize(
-            (sections + tail).joined(separator: "\n\n"), maxCharacters: Self.promptContextCharacters)
+            PlantedInstructions.removed(from: (sections + tail).joined(separator: "\n\n")),
+            maxCharacters: Self.promptContextCharacters)
     }
 
     private var promptParticipantLabels: [String] {
@@ -1361,7 +1362,7 @@ enum UpcomingMeetingBriefGenerator {
         guard evidence.hasPreparationContext else { throw GenerationError.emptyEvidence }
         let output = try await engine.generate(
             system: system,
-            prompt: "Prepare me for \(evidence.event.title). Write the brief in \(language.name).",
+            prompt: "Prepare me for \(PlantedInstructions.title(evidence.event.title)). Write the brief in \(language.name).",
             context: [evidence.promptContext],
             schema: schema,
             options: TextGenerationOptions(

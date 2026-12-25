@@ -1,3 +1,8 @@
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use regex::Regex;
+
 pub fn sanitize(text: &str, max_characters: Option<usize>) -> String {
     let mut folded = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -38,6 +43,21 @@ pub fn sanitize(text: &str, max_characters: Option<usize>) -> String {
         Some(0) => String::new(),
         Some(cap) if trimmed.chars().count() <= cap => trimmed,
         Some(cap) => hard_cap(&trimmed, cap),
+    }
+}
+
+pub fn without_control_tokens(text: &str) -> Cow<'_, str> {
+    static MARKER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"<([|｜][A-Za-z_/]|[A-Za-z_]+[|｜]>|(?:start|end)_of_turn>|/?(?:think|tool_call|tool_response)>)",
+        )
+        .expect("valid regex")
+    });
+    static BRACKET: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\[(/?INST\])").expect("valid regex"));
+    match MARKER.replace_all(text, "< $1") {
+        Cow::Borrowed(text) => BRACKET.replace_all(text, "[ $1"),
+        Cow::Owned(text) => Cow::Owned(BRACKET.replace_all(&text, "[ $1").into_owned()),
     }
 }
 

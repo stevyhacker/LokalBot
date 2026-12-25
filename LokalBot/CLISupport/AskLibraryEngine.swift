@@ -123,13 +123,7 @@ struct URLSessionLlamaChatClient: LlamaChatClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         LocalLlamaServerAuthentication.apply(to: &request, token: token)
         request.timeoutInterval = 300
-        request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": 1024,
-            "thinking_budget_tokens": 0,
-            "chat_template_kwargs": ["enable_thinking": false],
-        ] as [String: Any])
+        request.httpBody = try JSONSerialization.data(withJSONObject: Self.body(messages: messages))
 
         let (data, _) = try await URLSession.shared.data(for: request)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -139,6 +133,16 @@ struct URLSessionLlamaChatClient: LlamaChatClient {
             throw URLError(.cannotParseResponse)
         }
         return content
+    }
+
+    static func body(messages: [[String: String]]) -> [String: Any] {
+        [
+            "messages": messages.map { $0.mapValues(ChatControlTokens.defused) },
+            "temperature": 0.2,
+            "max_tokens": 1024,
+            "thinking_budget_tokens": 0,
+            "chat_template_kwargs": ["enable_thinking": false],
+        ]
     }
 }
 
