@@ -35,11 +35,9 @@ struct SettingsSidebar: View {
                         .accessibilityIdentifier("settings.group.\(group)")
                     ForEach(AppState.SettingsTab.allCases.filter { $0.group == group }, id: \.self) { row($0) }
                 }
-                Color.clear.frame(height: 14)
-                    .selectionDisabled(true)
-                    .listRowSeparator(.hidden)
-                    .accessibilityHidden(true)
-                ForEach(AppState.SettingsTab.trailingPages, id: \.self) { row($0) }
+                ForEach(AppState.SettingsTab.trailingPages, id: \.self) { page in
+                    row(page).padding(.top, page == AppState.SettingsTab.trailingPages.first ? 14 : 0)
+                }
             }
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
