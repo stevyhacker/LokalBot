@@ -169,7 +169,7 @@ STATIC_PAGES = {
     "wrapped": "2026-12-14",
     "migrate": "2026-12-14",
     "calculator": "2026-12-14",
-    "privacy": "2026-11-26",
+    "privacy": "2026-12-25",
     "terms": "2026-11-26",
     "support": "2026-11-26",
     "enshittification-proof": "2026-11-26",

@@ -1,4 +1,6 @@
-pub use lokalbot_core::text::{is_iban, is_payment_card_number, redact, redaction, sanitize};
+pub use lokalbot_core::text::{
+    is_iban, is_payment_card_number, redact, redaction, sanitize, without_control_tokens,
+};
 
 pub fn single_line(text: &str, max_characters: usize) -> String {
     sanitize(text, Some(max_characters))
@@ -24,6 +26,26 @@ mod tests {
         assert_eq!(sanitize("raw\u{7}output", None), "raw output");
         assert_eq!(sanitize("  a \t b \r\n\n\n\n c  ", None), "a b\n\nc");
         assert_eq!(sanitize("\n\nx\n", None), "x");
+    }
+
+    #[test]
+    fn control_tokens_lose_their_meaning_and_ordinary_text_is_untouched() {
+        #[derive(serde::Deserialize)]
+        struct Lines {
+            control_tokens: Vec<ControlTokens>,
+        }
+        #[derive(serde::Deserialize)]
+        struct ControlTokens {
+            text: String,
+            sent: String,
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../LokalBotTests/Fixtures/planted-instructions/lines.json");
+        let lines: Lines = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        for tokens in lines.control_tokens {
+            assert_eq!(without_control_tokens(&tokens.text), tokens.sent);
+            assert_eq!(without_control_tokens(&tokens.sent), tokens.sent);
+        }
     }
 
     #[test]

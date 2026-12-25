@@ -31,6 +31,8 @@ on:
       - "LokalBot/Services/PersonalModel/PersonalLearning.swift"
       - "LokalBot/Services/Projects/ProjectStatusGenerator.swift"
       - "LokalBot/Services/Timeline/DayDigestEvidence.swift"
+      - "LokalBot/Support/PlantedInstructions.swift"
+      - "LokalBotTests/Fixtures/planted-instructions/**"
       - "LokalBotTests/Fixtures/upgrade/0.10.9/**"
       # lokalbot-sync's tests and examples read the companion fixture library.
       - "Companion/protocol/fixtures/**"
@@ -65,6 +67,8 @@ on:
       - "LokalBot/Services/PersonalModel/PersonalLearning.swift"
       - "LokalBot/Services/Projects/ProjectStatusGenerator.swift"
       - "LokalBot/Services/Timeline/DayDigestEvidence.swift"
+      - "LokalBot/Support/PlantedInstructions.swift"
+      - "LokalBotTests/Fixtures/planted-instructions/**"
       - "LokalBotTests/Fixtures/upgrade/0.10.9/**"
       - "Companion/protocol/fixtures/**"
       - ".github/actions/windows-desktop-checks/**"

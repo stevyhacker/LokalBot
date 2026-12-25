@@ -269,7 +269,7 @@ enum ProjectStatusGenerator {
         sections.append(header)
         for meeting in evidence.meetings {
             var lines: [String] = [
-                "\(meeting.label) · \(meeting.title) · "
+                "\(meeting.label) · \(PlantedInstructions.title(meeting.title)) · "
                     + meeting.date.formatted(.dateTime.day().month(.abbreviated).year()),
             ]
             for line in meeting.lines { lines.append("- " + line) }
@@ -336,7 +336,7 @@ enum ProjectStatusGenerator {
             for note in evidence.reviewNotes { lines.append("- " + note) }
             sections.append(lines.joined(separator: "\n"))
         }
-        return PromptContextSanitizer.sanitize(sections.joined(separator: "\n\n"),
+        return PromptContextSanitizer.sanitize(PlantedInstructions.removed(from: sections.joined(separator: "\n\n")),
                                                maxCharacters: maximumContextCharacters)
     }
 

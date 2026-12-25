@@ -22,6 +22,7 @@ use lokalbot_core::{Library, Meeting};
 use crate::follow_up;
 use crate::json::{extract_json_object, strip_reasoning};
 use crate::language::DailySummaryLanguage;
+use crate::planted;
 use crate::sanitize::sanitize;
 use crate::think::{ChatRequest, ThinkClient};
 
@@ -470,7 +471,7 @@ impl UpcomingEvidence {
         let start = self.event.start.with_timezone(&Local);
         let end = self.event.end.with_timezone(&Local);
         let mut head = vec![
-            format!("Upcoming meeting: {}", self.event.title),
+            format!("Upcoming meeting: {}", planted::title(&self.event.title)),
             format!(
                 "Scheduled: {}–{}",
                 start.format("%A, %B %-d, %Y at %-I:%M %p"),
@@ -523,7 +524,10 @@ impl UpcomingEvidence {
             sections.push(format!("{heading}\n{}", rows.join("\n")));
         }
         sections.extend(tail);
-        sanitize(&sections.join("\n\n"), Some(PROMPT_CONTEXT_CHARACTERS))
+        sanitize(
+            &planted::removed(&sections.join("\n\n")),
+            Some(PROMPT_CONTEXT_CHARACTERS),
+        )
     }
 
     fn prompt_participant_labels(&self) -> Vec<String> {
@@ -1884,7 +1888,7 @@ pub fn generate_brief(
     let user = format!(
         "{}\n\nPrepare me for {}. Write the brief in {}.",
         evidence.prompt_context(),
-        evidence.event.title,
+        planted::title(&evidence.event.title),
         language.name
     );
     let request = ChatRequest::new(BRIEF_SYSTEM, user)

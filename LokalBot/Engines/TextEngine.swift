@@ -517,7 +517,7 @@ struct OllamaEngine: TextEngine {
                   !label.isEmpty else { return nil }
             return label
         }
-        let content = labels.isEmpty ? user : (labels + [user]).joined(separator: "\n\n")
+        let content = ChatControlTokens.defused(labels.isEmpty ? user : (labels + [user]).joined(separator: "\n\n"))
         var userMessage: [String: Any] = ["role": "user", "content": content]
         if !images.isEmpty {
             userMessage["images"] = images.map { $0.data.base64EncodedString() }
@@ -526,7 +526,7 @@ struct OllamaEngine: TextEngine {
             "model": model,
             "stream": false,
             "messages": [
-                ["role": "system", "content": system],
+                ["role": "system", "content": ChatControlTokens.defused(system)],
                 userMessage,
             ],
         ]
@@ -996,7 +996,8 @@ struct OpenAICompatibleEngine: TextEngine {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
 
-        let user = (context + [prompt]).joined(separator: "\n\n")
+        let original = (context + [prompt]).joined(separator: "\n\n")
+        let user = ChatControlTokens.defused(original)
         let images = options?.images ?? []
         let userContent: Any
         if images.isEmpty {
@@ -1005,7 +1006,7 @@ struct OpenAICompatibleEngine: TextEngine {
             var parts: [[String: Any]] = []
             for image in images {
                 if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-                    parts.append(["type": "text", "text": label])
+                    parts.append(["type": "text", "text": ChatControlTokens.defused(label)])
                 }
                 parts.append(["type": "image_url", "image_url": ["url": image.dataURI]])
             }
@@ -1015,12 +1016,12 @@ struct OpenAICompatibleEngine: TextEngine {
         var body: [String: Any] = [
             "model": model,
             "messages": [
-                ["role": "system", "content": system],
+                ["role": "system", "content": ChatControlTokens.defused(system)],
                 ["role": "user", "content": userContent],
             ],
         ]
         if unifiedRuntime, chatDialect == .llamaServer, InferenceEndpointPolicy.isLoopback(baseURL),
-           images.isEmpty, let prefix = options?.localPrefix, prefix.userBytes > 0, prefix.userBytes <= user.utf8.count {
+           images.isEmpty, user == original, let prefix = options?.localPrefix, prefix.userBytes > 0, prefix.userBytes <= user.utf8.count {
             body["x_lokalbot_prefix_key"] = prefix.id.uuidString
             body["x_lokalbot_user_prefix_bytes"] = prefix.userBytes
         }
