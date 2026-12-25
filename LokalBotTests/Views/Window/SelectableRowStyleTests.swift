@@ -62,4 +62,23 @@ final class SelectableRowStyleTests: XCTestCase {
         XCTAssertGreaterThan(brightest(image, from: 0.04, to: 0.15), 0.8, "the icon is teal on teal")
         XCTAssertGreaterThan(brightest(image, from: 0.8, to: 0.95), 0.8, "Paused is orange on teal")
     }
+
+    func testTheHighlightIsTheSameHeightOnEverySettingsPage() async throws {
+        let app = AppState()
+        var heights: [CGFloat] = []
+        for page in [AppState.SettingsTab.general, .advanced] {
+            app.settingsTab = page
+            let content = NSHostingView(rootView: SettingsSidebar(status: SettingsStatus(.init()), query: .constant(""))
+                .environmentObject(app).frame(width: 240, height: 900))
+            let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 240, height: 900),
+                                  styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = content
+            defer { window.close() }
+            content.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(300))
+            heights.append(try XCTUnwrap(descendants(of: NSTableRowView.self, in: content).first { $0.isSelected }).frame.height)
+        }
+        XCTAssertEqual(heights[0], heights[1], accuracy: 1)
+    }
 }
