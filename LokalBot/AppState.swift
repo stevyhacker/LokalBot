@@ -536,7 +536,10 @@ final class AppState: ObservableObject {
         } else {
             location = provenance.origin.flatMap { URL(string: $0)?.host } ?? provenance.origin ?? "a server"
         }
-        projectStore.startWritingSummary(for: project, automatic: automatic, location: location) { [weak self] in
+        projectStore.startWritingSummary(
+            for: project, automatic: automatic, location: location,
+            language: DailySummaryLanguage(notes: settings.summaryLanguage, interface: settings.appLanguage)
+        ) { [weak self] in
             guard let self else { throw TextEngineError.unavailable("LokalBot is shutting down.") }
             if automatic && !self.settings.allowsAutomaticMainInference { throw CancellationError() }
             return try await self.thinkExecution.makeTextEngine(

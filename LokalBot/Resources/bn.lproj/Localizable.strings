@@ -39,7 +39,7 @@
 "Activity, captured context, daily briefs, routines, and exports." = "কার্যকলাপ, ধারণ করা প্রসঙ্গ, দৈনিক সারাংশ, রুটিন ও রপ্তানি।";
 "Adds titles of documents and pages captured during the call, never their captured text. Requires screen context in Screen & Activity." = "কলের সময় ধারণ করা নথি ও পৃষ্ঠার শিরোনাম যোগ করে, কখনোই সেগুলোর ধারণ করা পাঠ্য নয়। “স্ক্রিন ও কার্যকলাপ”-এ স্ক্রিন প্রসঙ্গ চালু থাকা প্রয়োজন।";
 "Agents can search only the folders you chose under Files." = "এজেন্টরা শুধু “ফাইল”-এ আপনার বেছে নেওয়া ফোল্ডারেই খুঁজতে পারে।";
-"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → External Agents." = "অনুমতি দিলে এজেন্ট আপনার LokalBot সেটিংস বদলাতে, মডেল ডাউনলোড করতে এবং macOS-এর অনুমতিগুলোর ধাপে ধাপে আপনাকে পথ দেখাতে পারবে। ধারণ, কোনো ডেটা উৎস বা ভাগ করা চালু করতে এখনও এখানে আপনাকে জিজ্ঞাসা করা হয়। আপনি যেকোনো সময় সেটিংস → বাহ্যিক এজেন্ট থেকে এটি বন্ধ করতে পারেন।";
+"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → AI agents." = "অনুমতি দিলে এজেন্ট আপনার LokalBot সেটিংস বদলাতে, মডেল ডাউনলোড করতে এবং macOS-এর অনুমতিগুলোর ধাপে ধাপে আপনাকে পথ দেখাতে পারবে। ধারণ, কোনো ডেটা উৎস বা ভাগ করা চালু করতে এখনও এখানে আপনাকে জিজ্ঞাসা করা হয়। আপনি যেকোনো সময় সেটিংস → AI এজেন্ট থেকে এটি বন্ধ করতে পারেন।";
 "Also used by Dictation." = "শ্রুতিলিখনও এটি ব্যবহার করে।";
 "Also writes meeting notes and the overnight review." = "মিটিংয়ের নোট ও রাতের পর্যালোচনাও লেখে।";
 "Answers" = "উত্তর";

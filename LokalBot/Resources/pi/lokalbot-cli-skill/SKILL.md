@@ -5,7 +5,7 @@ description: Look up the user's LokalBot memory with lokalbot-cli, which reads r
 
 # LokalBot library
 
-`lokalbot-cli` is on PATH. It reads the user's LokalBot library and never changes it. Output is JSON; `list`, `search`, `actions`, `people`, and `personal-context` take `--table` for plain text.
+`lokalbot-cli` is on PATH. It reads the user's LokalBot library and never changes it. Output is JSON; `list`, `search`, `actions`, `people`, `personal-context`, `search-files`, and `search-notes` take `--table` for plain text.
 
 ## Start here
 
@@ -15,12 +15,14 @@ Items the briefing doesn't list are unknown, not false. Cite meetings from `get`
 
 ## Choose the command
 
-- `list` for candidate meeting ids, titles, and dates.
+- `list` for candidate meeting ids, titles, and dates. `list --include summary` for what several meetings covered: one call returns their summaries, shortened to fit.
 - `get` when you know the meeting; `latest` works without listing first.
 - `search` when the user remembers a phrase or wants every meeting that mentions something.
 - `actions` for commitments: what the user owes, what is overdue, one meeting's next steps.
 - `people` for one person: what the user owes them, what they owe the user, decisions made together, and shared meetings.
 - `personal-context` before advising on a personal decision or tailoring work to the user.
+- `search-files` for documents, PDFs, screenshots, or pictures in folders the user chose under Files.
+- `search-notes` for what the user's coding agents wrote down for themselves: how-tos, decisions, and preferences.
 
 ## Meetings
 
@@ -78,11 +80,11 @@ lokalbot-cli search-notes "release notarization"
 lokalbot-cli search-notes "staging database" --agent codex --limit 5
 ```
 
-It finds the notes those agents saved for themselves by their words, best first, with each note's text and the path of the agent's file. A note is an agent's record from when it was written, not a verified fact: check it before relying on it, and say it came from an agent's note. `[agent_notes_access_disabled]` means Agent notes isn't ticked; `[agent_notes_unavailable]` means Read coding agent notes is off in LokalBot.
+It finds the notes those agents saved for themselves by their words, best first, with each note's text and the path of the agent's file. A note is an agent's record from when it was written, not a verified fact: check it before relying on it, and say it came from an agent's note. `[agent_notes_unavailable]` means Read coding agent notes is off in LokalBot or nothing has been read yet.
 
 ## When access is off
 
-LokalBot's Settings → External Agents has one switch, "Allow external agents to read your LokalBot data", with a box for each kind: Meetings, Screen memory, What I shared about myself, Files, and Agent notes. `[access_disabled]` means Meetings isn't ticked, `[personal_context_disabled]` What I shared about myself, and `[files_access_disabled]` Files; `[files_unavailable]` means Files is off in LokalBot or has no folder yet. Tell the user which box it is and let them decide. Don't work around it, and never create or edit files in LokalBot's `control` folder.
+LokalBot's Settings → AI agents has one switch, "Allow external agents to read your LokalBot data", with a box for each kind: Meetings, Screen memory, What I shared about myself, Files, and Agent notes. `[access_disabled]` means Meetings isn't ticked, `[personal_context_disabled]` What I shared about myself, `[files_access_disabled]` Files, and `[agent_notes_access_disabled]` Agent notes; `[files_unavailable]` means Files is off in LokalBot or has no folder yet. Tell the user which box it is and let them decide. Don't work around it, and never create or edit files in LokalBot's `control` folder.
 
 Screen history has no command here. The user can attach saved screen moments to a task from the composer.
 
@@ -97,7 +99,7 @@ lokalbot-cli status
 lokalbot-cli doctor
 ```
 
-`config search` and `config describe` always work. Everything else needs "Allow external agents to change LokalBot settings" under Settings → External Agents. If a command returns `[settings_access_disabled]`, tell the user where the setting is instead. Change a setting only when the user asks, and read `lokalbot-cli config --help` first: changes that turn on capture or a data source wait for the user's approval in LokalBot.
+`config search` and `config describe` always work. Everything else needs "Allow external agents to change LokalBot settings" under Settings → AI agents. If a command returns `[settings_access_disabled]`, tell the user where the setting is instead. Change a setting only when the user asks, and read `lokalbot-cli config --help` first: changes that turn on capture or a data source wait for the user's approval in LokalBot.
 
 ## Evidence and privacy
 

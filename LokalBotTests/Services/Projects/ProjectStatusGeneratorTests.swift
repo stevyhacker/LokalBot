@@ -112,6 +112,27 @@ final class ProjectStatusGeneratorTests: XCTestCase {
         } catch ProjectStatusGenerator.GenerationError.emptyEvidence {}
     }
 
+    func testTheNoteIsAskedForInTheNotesLanguage() async throws {
+        final class Recording: TextEngine, @unchecked Sendable {
+            var system = ""
+            var prompt = ""
+            var displayName: String { "Stub" }
+            func generate(system: String, prompt: String, context: [String]) async throws -> String {
+                self.system = system
+                self.prompt = prompt
+                return #"{"overview": "Pilot je prošao.", "points": [], "open_questions": []}"#
+            }
+        }
+        let engine = Recording()
+        _ = try await ProjectStatusGenerator.generate(
+            evidence: ProjectStatusGenerator.evidence(for: project(meetings: [
+                meetingRef("Standup", daysAgo: 1, lines: ["Larkspur pilot passed."])])),
+            projectID: UUID(), engine: engine, location: "this Mac",
+            language: DailySummaryLanguage(notes: .sr, interface: .english, preferredLanguages: ["en"]))
+        XCTAssertEqual(engine.system, ProjectStatusGenerator.system)
+        XCTAssertTrue(engine.prompt.contains(". Write the overview, points, and questions in Serbian"), engine.prompt)
+    }
+
     func testSchemaListsSourcesOnlyWithinTheEnumLimit() throws {
         func sourceEnum(_ schema: [String: Any]) -> [String]? {
             let properties = schema["properties"] as? [String: Any]
@@ -123,6 +144,13 @@ final class ProjectStatusGeneratorTests: XCTestCase {
         XCTAssertEqual(sourceEnum(ProjectStatusGenerator.schema(labels: ["M1", "M2"], enumLimit: nil)),
                        ["M1", "M2", "review"])
         XCTAssertNil(sourceEnum(ProjectStatusGenerator.schema(labels: ["M1", "M2"], enumLimit: 2)))
+    }
+
+    func testSchemaCapsTheListsSoASmallModelCannotRepeatPointsUntilItIsCutOff() throws {
+        let schema = ProjectStatusGenerator.schema(labels: ["M1"], enumLimit: nil)
+        let properties = try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+        XCTAssertEqual(properties["points"]?["maxItems"] as? Int, 5)
+        XCTAssertEqual(properties["open_questions"]?["maxItems"] as? Int, 3)
     }
 
     func testMultiSourceTimelineEvidenceGeneratesTypedCitationsAndDayKeys() async throws {

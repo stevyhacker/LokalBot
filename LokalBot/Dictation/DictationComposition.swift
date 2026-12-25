@@ -549,18 +549,29 @@ enum DictationComposePrompt {
     }
 
     static func normalizedOutput(_ raw: String) -> String {
-        var output = strippingReasoning(raw)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        var lines = output.components(separatedBy: .newlines)
-        if lines.count >= 2,
-           lines.first?.trimmingCharacters(in: .whitespaces).hasPrefix("```") == true,
-           lines.last?.trimmingCharacters(in: .whitespaces) == "```" {
-            lines.removeFirst()
-            lines.removeLast()
-            output = lines.joined(separator: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        let output = strippingReasoning(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return outerFence(output)?.body ?? output
+    }
+
+    static func isFencedCode(_ raw: String) -> Bool {
+        let output = strippingReasoning(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let language = outerFence(output)?.language else { return false }
+        return !["markdown", "md"].contains(language)
+    }
+
+    private static func outerFence(_ output: String) -> (language: String, body: String)? {
+        let lines = output.components(separatedBy: .newlines)
+        guard lines.count >= 2,
+              let opening = lines.first?.trimmingCharacters(in: .whitespaces), opening.hasPrefix("```"),
+              lines.last?.trimmingCharacters(in: .whitespaces) == "```" else { return nil }
+        let language = opening.drop { $0 == "`" }.trimmingCharacters(in: .whitespaces).lowercased()
+        let inner = lines.dropFirst().dropLast()
+        var openFences = 1
+        for line in inner.map({ $0.trimmingCharacters(in: .whitespaces) }) where line.hasPrefix("```") {
+            openFences += line == "```" ? -1 : 1
+            guard openFences > 0 else { return nil }
         }
-        return output
+        return (language, inner.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     static func insertableText(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
@@ -569,20 +580,46 @@ enum DictationComposePrompt {
     }
 
     private static func spokenRequestsMarkdown(_ spokenText: String) -> Bool {
-        spokenText.localizedCaseInsensitiveContains("markdown") || spokenText.contains("**")
+        spokenText.localizedCaseInsensitiveContains("markdown") || spokenText.contains("*")
             || spokenText.contains("# ")
     }
 
     private static func comparableLine(_ line: String) -> String {
-        line.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "#*_\"“”:")))
-            .replacingOccurrences(of: #"^(?i:window|application|title)\s*:\s*"#, with: "", options: .regularExpression)
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        folded(line.trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "#*_\"“”:")))
+            .replacingOccurrences(of: #"^(?i:window|application|title)\s*:\s*"#, with: "", options: .regularExpression))
     }
 
-    private static func removingEchoedTitle(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
-        guard let context else { return text }
+    private static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    private static func asksForTitle(_ foldedSpeech: String) -> Bool {
+        let words = foldedSpeech.split { !$0.isLetter }.map(String.init).filter { $0.count > 1 }
+        func isPlace(_ word: String) -> Bool {
+            ["app", "application"].contains(word) || placeStems.contains { word.hasPrefix($0) }
+        }
+        return words.indices.contains { index in
+            guard words[index] == "name" || titleStems.contains(where: { words[index].hasPrefix($0) }) else { return false }
+            let before = words[..<index], after = words[(index + 1)...]
+            return (before.suffix(1) + after.prefix(4)).contains(where: isPlace)
+                && !before.suffix(4).contains(where: leavesOut.contains)
+        }
+    }
+
+    private static let titleStems = ["title", "titre", "titel", "titulo", "titolo", "naslov", "наслов", "заголов"]
+    private static let placeStems = [
+        "window", "page", "document", "prozor", "stranic", "dokument", "fenetre", "fenster", "seite", "ventana",
+        "pagina", "finestra", "прозор", "окн", "страниц", "документ",
+    ]
+    private static let leavesOut: Set<String> = [
+        "without", "no", "not", "don", "omit", "skip", "bez", "ne", "nemoj", "sans", "ohne", "sin", "senza", "без", "не",
+    ]
+
+    static func removingEchoedTitle(_ text: String, spokenText: String, context: DictationScreenContext?) -> String {
+        let spoken = folded(spokenText)
+        guard let context, !asksForTitle(spoken) else { return text }
         let names = [context.windowTitle, context.appName].map(comparableLine).filter { $0.count >= 3 }
-            .filter { !spokenText.localizedCaseInsensitiveContains($0) }
+            .filter { !spoken.contains($0) }
         var lines = text.components(separatedBy: .newlines)
         guard let first = lines.first, names.contains(comparableLine(first)) else { return text }
         lines.removeFirst()
@@ -596,9 +633,9 @@ enum DictationComposePrompt {
             guard !inFence else { return line }
             var result = line.replacingOccurrences(of: #"^\s{0,3}#{1,6}\s+"#, with: "", options: .regularExpression)
             for pattern in [
-                #"\*\*(?=\S)(.+?)(?<=\S)\*\*"#,
-                #"(?<![\w_])__(?=\S)(.+?)(?<=\S)__(?![\w_])"#,
-                #"(?<![\w*])\*(?=[^\s*])([^*]+?)(?<=[^\s*])\*(?![\w*])"#,
+                #"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?![A-Za-z0-9_({\[]))"#,
+                #"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])"#,
+                #"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?![A-Za-z0-9_({\[]))(?![\w*])"#,
             ] {
                 result = result.replacingOccurrences(of: pattern, with: "$1", options: .regularExpression)
             }

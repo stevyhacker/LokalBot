@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
+use chrono::{Datelike, Local};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,8 +20,19 @@ const MAX_OUTPUT_TOKENS: u32 = 1_024;
 pub const CROSS_LANGUAGE_FLOOR: f32 = 0.82;
 pub const CONFIDENT_SIMILARITY: f32 = 0.90;
 
+fn next_year(day_key: Option<&str>) -> i32 {
+    day_key
+        .and_then(|day| day.split('-').next())
+        .and_then(|year| year.parse::<i32>().ok())
+        .unwrap_or_else(|| Local::now().year())
+        + 1
+}
+
 pub fn prompt(utterances: &[Utterance], known: &[Claim]) -> String {
-    let mut lines = vec![prompts::personal_learning_rules(MAX_PER_NIGHT)];
+    let mut lines = vec![prompts::personal_learning_rules(
+        MAX_PER_NIGHT,
+        next_year(utterances.first().map(|u| u.day_key.as_str())),
+    )];
     if !known.is_empty() {
         lines.push(String::new());
         lines.push("Already known (do not repeat):".into());
@@ -367,6 +379,19 @@ mod tests {
         assert!(text.contains("Return {\"items\": []} when nothing qualifies"));
         assert!(text.contains("U1 (Weekly): I live in Belgrade"));
         assert!(!text.contains("Already known"));
+    }
+
+    #[test]
+    fn next_year_is_counted_from_the_reviewed_day() {
+        let mut said = line("U1", "I want to run a marathon next year");
+        for (day, year) in [("2026-12-31", "in 2027"), ("2027-01-01", "in 2028")] {
+            said.day_key = day.into();
+            let text = prompt(std::slice::from_ref(&said), &[]);
+            assert!(
+                text.contains(&format!("(\"next year\" becomes \"{year}\")")),
+                "{text}"
+            );
+        }
     }
 
     #[test]

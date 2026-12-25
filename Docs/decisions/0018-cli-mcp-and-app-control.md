@@ -33,9 +33,9 @@ The one way the terminal can ask for access is a short-lived request file in the
 
 Where: `LokalBot/CLISupport/AgentSetup.swift` (`AgentSetup`), `LinuxWindows/crates/lokalbot-core/src/control/setup.rs`, `LinuxWindows/crates/lokalbot-app/src/control/setup.rs` (`grant_read_access`).
 
-### The External Agents read switch mirrors the markers, so nothing widens on upgrade
+### The AI agents read switch mirrors the markers, so nothing widens on upgrade
 
-Settings → External Agents has one switch for reading LokalBot data with a box per kind; each kind keeps its own marker in `control/`, and the switch only writes and removes those markers. Turning it off removes them all and remembers the boxes and the screen history range for next time. The switch is on exactly while some kind is granted, so grants made before it existed (a toggle per kind) or by an agent setup request show as they are and nothing widens on upgrade. Changing LokalBot's settings stays a separate grant.
+Settings → AI agents has one switch for reading LokalBot data with a box per kind; each kind keeps its own marker in `control/`, and the switch only writes and removes those markers. Turning it off removes them all and remembers the boxes and the screen history range for next time. The switch is on exactly while some kind is granted, so grants made before it existed (a toggle per kind) or by an agent setup request show as they are and nothing widens on upgrade. Changing LokalBot's settings stays a separate grant.
 
 Where: `LokalBot/Services/AgentAccess/AgentReadAccess.swift` (`AgentReadAccess`).
 
@@ -53,7 +53,7 @@ Where: `LokalBot/CLISupport/ScreenMemoryAccessGate.swift` (`ScreenMemoryAccessGa
 
 ### Files access publishes the chosen folders in `control/files-access.json`
 
-While the Files grant is on and Files is on with a folder, the app keeps `control/files-access.json` listing the chosen folders, so `lokalbot-cli` and its MCP server can search the Files index with the app closed and without reading the app's settings. Anything else removes that list. The grant is set from Settings → External Agents on the Mac, and from Settings → AI agents or Settings → Files on Windows and Linux.
+While the Files grant is on and Files is on with a folder, the app keeps `control/files-access.json` listing the chosen folders, so `lokalbot-cli` and its MCP server can search the Files index with the app closed and without reading the app's settings. Anything else removes that list. The grant is set from Settings → AI agents on the Mac, and from Settings → AI agents or Settings → Files on Windows and Linux.
 
 Where: `LokalBot/Services/FileSearch/FilesAccessManager.swift` (`FilesAccessManager`), `LinuxWindows/crates/lokalbot-core/src/files/access.rs`.
 

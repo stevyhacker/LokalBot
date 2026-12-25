@@ -190,7 +190,7 @@ release has none yet, use a CI run's artifacts (`lokalbot-linux-x86_64`, `lokalb
   `%LOCALAPPDATA%\Programs\LokalBot` without administrator rights, add a Start menu shortcut (which also
   lets notifications show LokalBot's name) and an Installed apps entry, and put `lokalbot-cli` on your
   `PATH` by default (an optional installer task since v0.13.2; you can also install the CLI from
-  **Settings → Advanced → Agent CLI**). Uninstalling keeps your library. IT administrators can pass
+  **Settings → AI agents → Agent CLI**). Uninstalling keeps your library. IT administrators can pass
   `/ALLUSERS /VERYSILENT` to the installer for machine-wide deployment into `%ProgramFiles%\LokalBot`.
   Also available via [Scoop](https://github.com/stevyhacker/scoop-bucket)
   (`scoop bucket add lokalbot https://github.com/stevyhacker/scoop-bucket`, then `scoop install lokalbot/lokalbot`),

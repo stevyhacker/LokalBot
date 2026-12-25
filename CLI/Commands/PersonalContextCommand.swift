@@ -7,9 +7,9 @@ struct PersonalContextCommand: AsyncParsableCommand {
         abstract: "Show what the user shared about themselves that is relevant to a task.",
         discussion: """
             Returns the facts, preferences, goals, and principles the user
-            marked as shared in LokalBot → Settings → Personal Context,
+            marked as shared in LokalBot → Settings → About you,
             most relevant to --task first. Needs the separate personal-context
-            permission in Settings → External Agents. JSON by default.
+            permission in Settings → AI agents. JSON by default.
             """
     )
 

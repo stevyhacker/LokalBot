@@ -349,11 +349,18 @@ fn prior(index: i64, summary: &str) -> RelatedMeeting {
 
 #[test]
 fn generator_returns_bounded_structured_brief() {
-    let server = StubServer::start(|request| match request.path.as_str() {
-        "/v1/chat/completions" => Reply::Json(
-            200,
-            serde_json::json!({"choices": [{"message": {"role": "assistant", "content": "{\"brief\":\"The staged rollout is still the key decision. Confirm the review status before expanding access.\"}"}, "finish_reason": "stop"}]}),
-        ),
+    let systems = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let seen = systems.clone();
+    let server = StubServer::start(move |request| match request.path.as_str() {
+        "/v1/chat/completions" => {
+            let system = request.json()["messages"][0]["content"].clone();
+            seen.lock()
+                .push(system.as_str().unwrap_or_default().to_string());
+            Reply::Json(
+                200,
+                serde_json::json!({"choices": [{"message": {"role": "assistant", "content": "{\"brief\":\"The staged rollout is still the key decision. Confirm the review status before expanding access.\"}"}, "finish_reason": "stop"}]}),
+            )
+        }
         "/tokenize" => Reply::Json(200, serde_json::json!({"tokens": [1, 2, 3]})),
         "/props" => Reply::Json(
             200,
@@ -372,13 +379,20 @@ fn generator_returns_bounded_structured_brief() {
     )];
     evidence.related_meetings = vec![related];
 
-    let brief = generate_brief(&think, &evidence).unwrap();
+    let brief = generate_brief(
+        &think,
+        &evidence,
+        &DailySummaryLanguage::resolve("sr", "en", &["en"]),
+    )
+    .unwrap();
 
     assert_eq!(
         brief,
         "The staged rollout is still the key decision. Confirm the review status before expanding access."
     );
     assert!(brief.chars().count() <= 700);
+    let systems = systems.lock();
+    assert_eq!(systems[0], BRIEF_SYSTEM);
     let sent = server.last_json("/v1/chat/completions");
     let user = sent["messages"]
         .as_array()
@@ -390,7 +404,12 @@ fn generator_returns_bounded_structured_brief() {
         .unwrap()
         .to_string();
     assert!(user.contains("Prior decisions:\n- Keep the rollout staged."));
-    assert!(user.ends_with("Prepare me for Atlas review."));
+    assert!(
+        user.ends_with(
+            "Prepare me for Atlas review. Write the brief in Serbian, in the script the source text uses (Latin or Cyrillic)."
+        ),
+        "{user}"
+    );
 }
 
 #[test]
@@ -459,7 +478,9 @@ fn remote_main_llm_is_never_eligible_for_pre_meeting_generation() {
     assert!(!remote.is_local());
     let mut evidence = empty_evidence(event("next", "Atlas review", 600, 1_800, &[]));
     evidence.agenda = Some("Renewal terms".into());
-    let error = generate_brief(&remote, &evidence).unwrap_err().to_string();
+    let error = generate_brief(&remote, &evidence, &DailySummaryLanguage::default())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("on-device"), "{error}");
     let local = ThinkClient::openai_compatible(
         "http://127.0.0.1:1234/v1",

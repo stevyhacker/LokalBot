@@ -11,7 +11,7 @@ LokalBot reads the session transcripts of coding agents — Claude Code, Codex, 
 
 ### Nothing from the agents is read until the person chooses
 
-Nothing under `~/.claude`, `~/.codex`, `~/.gemini/antigravity*`, or `~/.t3` is opened until the person has chosen to allow it, in setup or in Settings → Day Memory → Coding agent sessions; `Settings::enabled_coding_agents` is empty before that. On a new install no session is read until setup is finished: `finishOnboarding` starts reading.
+Nothing under `~/.claude`, `~/.codex`, `~/.gemini/antigravity*`, or `~/.t3` is opened until the person has chosen to allow it, in setup or in Settings → Screen & activity → Coding agent sessions; `Settings::enabled_coding_agents` is empty before that. On a new install no session is read until setup is finished: `finishOnboarding` starts reading.
 
 Where: `LokalBot/AppState.swift` (`AppState.init`), `LokalBot/Views/Settings/CodingAgentEvidenceSettings.swift`, `LinuxWindows/crates/lokalbot-app/src/pages/settings/coding_agents.rs`, `LinuxWindows/crates/lokalbot-engine/src/coding_agents/mod.rs`.
 

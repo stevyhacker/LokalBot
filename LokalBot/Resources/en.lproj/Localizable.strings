@@ -39,7 +39,7 @@
 "Activity, captured context, daily briefs, routines, and exports." = "Activity, captured context, daily briefs, routines, and exports.";
 "Adds titles of documents and pages captured during the call, never their captured text. Requires screen context in Screen & Activity." = "Adds titles of documents and pages captured during the call, never their captured text. Requires screen context in Screen & Activity.";
 "Agents can search only the folders you chose under Files." = "Agents can search only the folders you chose under Files.";
-"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → External Agents." = "Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → External Agents.";
+"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → AI agents." = "Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → AI agents.";
 "Also used by Dictation." = "Also used by Dictation.";
 "Also writes meeting notes and the overnight review." = "Also writes meeting notes and the overnight review.";
 "Answers" = "Answers";

@@ -15,6 +15,14 @@ The model answers by calling tools (search, list and read meetings, action items
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/ask_agent.rs` (`uses_tool_loop`), `LinuxWindows/crates/lokalbot-ai/src/ask.rs`, `LokalBot/Services/Chat/ChatAgent.swift` (`ChatPrompt.toolCallSchema`).
 
+### The prompt recommends only the tools the question may use
+
+The prompt lists the tools left after the chosen sources, and its advice, example call and citation rules come from the same list. Fixed advice told the model to prefer `search_meetings` on a question where Meetings was off, which cost a step on a refused call. Without any tool the prompt says so instead of showing an empty list.
+
+The prompt also says that the first reply to a question about the user's work is a tool call. Without that line the built-in model often answered "I did not find any messages" without looking: with only screen and activity offered it called the right tool 9 of 21 times, and 21 of 21 with the line (qwen3.5-4b-lokalbot-v4, December 2026).
+
+Where: `LokalBot/Services/Chat/ChatAgent.swift` (`ChatPrompt.toolGuidance`), `LinuxWindows/crates/lokalbot-ai/src/ask_agent.rs` (`tool_guidance`).
+
 ### A day or meeting focus is where an answer starts, not a limit
 
 A question asked from a day or a meeting names it as the place to start, and the prompt must not read as a limit: the tools still reach the whole library. "Ask about today" on a tablet once held the question to that day, and the answer said the library had only one meeting.

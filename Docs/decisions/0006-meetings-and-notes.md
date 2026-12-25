@@ -21,6 +21,18 @@ For multi-part transcripts, every incomplete part finishes its extraction phase 
 
 Where: `LokalBot/Services/Notes/MeetingGenerationBudget.swift` (`holdAllowance`, `releaseAllowance`, `reserve`), `LokalBot/Services/Notes/MeetingNotesGenerator.swift` (`MeetingNotesGenerator.generate`, `effectiveConcurrency`, `CheckpointStore`, `runParts`), `LokalBot/Services/Notes/MeetingNotesRecovery.swift` (`extractPart`, `repairPart`), `LokalBot/Engines/TextEngine.swift` (`OpenAICompatibleEngine.maxConcurrentRequests`), `LinuxWindows/crates/lokalbot-ai/src/notes/budget.rs` (`hold_allowance`, `release_allowance`, `reserve_with_grant`), `LinuxWindows/crates/lokalbot-ai/src/notes/mod.rs` (`generate_meeting_notes_with`, `effective_concurrency`, `HeldAllowance`, `run_phase`, `extract_part`, `repair_part`), `LinuxWindows/crates/lokalbot-ai/src/runtime.rs` (`main_supports_parallel_unified_kv`), `LinuxWindows/crates/lokalbot-ai/src/think.rs` (`ThinkClient::max_concurrent_notes_parts`).
 
+### Typed notes steer the choice of rows and are never evidence
+
+The prompt used to ask the model to "incorporate and prioritize" what the user typed, while every note must cite a transcript row. A typed line nobody said could only be dropped or pinned to an unrelated row. Typed notes now say what matters to the user and how names are spelled; the notes page shows the user's own text separately, so nothing they wrote is lost.
+
+Where: `LokalBot/Models/Meetings/MeetingNotes.swift` (`promptContext`), `LinuxWindows/crates/lokalbot-ai/src/prompts.rs` (`user_notes_context`).
+
+### Free-form notes name their own topics, and study material may ask questions
+
+The prompt listed four fixed sections for every template, which contradicted free-form's "3-6 topic sections". Free-form now lists only TL;DR, Decisions and Open questions, which the app reads by name, plus topics the model names. "Each note reports the speaker's own statement" also ruled out flashcards and practice questions, so study guides and lectures may reword a statement as a question its row answers.
+
+Where: `LokalBot/Services/Notes/PromptTemplates.swift` (`sectionList`, `statementRule`), `LinuxWindows/crates/lokalbot-ai/src/prompts.rs` (`section_list`, `statement_rule`).
+
 ### The transcript travels as context, not inside the instruction
 
 A server with prompt caching (Anthropic) then reuses the transcript across one meeting's requests. Every other server gets it joined in front of the instruction.
@@ -117,11 +129,11 @@ The port stores the owner of the user's own action exactly as macOS writes it, a
 
 Where: `LinuxWindows/crates/lokalbot-app/src/pages/meetings/dialogs.rs` (`OWNER_ME`).
 
-### The outcome schema keeps a fixed object shape
+### The notes schema keeps a fixed object shape
 
-For grammar-constrained backends, `owner` and `due` are required but may be empty rather than optional, and `for_user` and `importance` are required, so strict grammars keep the object shape fixed.
+For grammar-constrained backends, every action field is required, and `quote` and `due` may be empty rather than optional, so strict grammars keep the object shape fixed.
 
-Where: `LokalBot/Services/Actions/OutcomesExtractor.swift` (`OutcomesExtractor.schema`).
+Where: `LokalBot/Services/Notes/MeetingNotesEvidence.swift` (`MeetingNotesEvidence.schema`).
 
 ### Outcome IDs are derived with FNV-1a
 

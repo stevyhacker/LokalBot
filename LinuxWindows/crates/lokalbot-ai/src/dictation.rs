@@ -1,5 +1,10 @@
+use std::sync::LazyLock;
+
 use anyhow::Result;
+use regex::Regex;
 use serde_json::{Value, json};
+use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::is_combining_mark;
 
 use lokalbot_core::Settings;
 use lokalbot_core::settings::{DictationIntent, ReasoningLevel, SummarizerBackend};
@@ -427,10 +432,16 @@ pub fn prepare_with(
         .reasoning(TaskReasoning::Off)
         .temperature(0.2);
     let output = think.complete(&request)?;
-    let text = if writing {
+    let written = if writing {
         compose_normalized_output(&output)
     } else {
         cleanup_normalized_output(&output, &speech)
+    };
+    let screen = context.screen.filter(|_| writing);
+    let text = if writing && is_fenced_code(&output) {
+        removing_echoed_title(&written, &speech, screen)
+    } else {
+        insertable_text(&written, &speech, screen)
     };
     if text.is_empty() {
         return Err(DictationError::EmptyOutput.into());
@@ -752,15 +763,174 @@ pub fn compose_user_prompt(
 
 pub fn compose_normalized_output(raw: &str) -> String {
     let output = strip_reasoning(raw).trim().to_string();
+    match outer_fence(&output) {
+        Some((_, body)) => body,
+        None => output,
+    }
+}
+
+fn is_fenced_code(raw: &str) -> bool {
+    outer_fence(strip_reasoning(raw).trim())
+        .is_some_and(|(language, _)| !["markdown", "md"].contains(&language.as_str()))
+}
+
+fn outer_fence(output: &str) -> Option<(String, String)> {
     let normalized = output.replace("\r\n", "\n");
     let lines: Vec<&str> = normalized.split(['\n', '\r']).collect();
-    if lines.len() >= 2
-        && lines[0].trim().starts_with("```")
-        && lines[lines.len() - 1].trim() == "```"
-    {
-        return lines[1..lines.len() - 1].join("\n").trim().to_string();
+    let [opening, body @ .., closing] = lines.as_slice() else {
+        return None;
+    };
+    let opening = opening.trim();
+    if !opening.starts_with("```") || closing.trim() != "```" {
+        return None;
     }
-    output
+    let mut open_fences = 1;
+    for line in body.iter().map(|line| line.trim()) {
+        if line == "```" {
+            open_fences -= 1;
+        } else if line.starts_with("```") {
+            open_fences += 1;
+        }
+        if open_fences == 0 {
+            return None;
+        }
+    }
+    let language = opening.trim_start_matches('`').trim().to_lowercase();
+    Some((language, body.join("\n").trim().to_string()))
+}
+
+pub fn insertable_text(text: &str, spoken: &str, context: Option<&ScreenContext>) -> String {
+    let without_title = removing_echoed_title(text, spoken, context);
+    if spoken_requests_markdown(spoken) {
+        without_title
+    } else {
+        removing_markdown_emphasis(&without_title)
+    }
+}
+
+fn spoken_requests_markdown(spoken: &str) -> bool {
+    spoken.to_lowercase().contains("markdown") || spoken.contains('*') || spoken.contains("# ")
+}
+
+fn comparable_line(line: &str) -> String {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?i:window|application|title)\s*:\s*").expect("valid regex")
+    });
+    let trimmed = line.trim_matches(|c: char| c.is_whitespace() || "#*_\"“”:".contains(c));
+    folded(&LABEL.replace(trimmed, ""))
+}
+
+fn folded(text: &str) -> String {
+    text.nfkd()
+        .filter(|c| !is_combining_mark(*c))
+        .collect::<String>()
+        .to_lowercase()
+}
+
+fn asks_for_title(folded_speech: &str) -> bool {
+    const TITLES: [&str; 8] = [
+        "title",
+        "titre",
+        "titel",
+        "titulo",
+        "titolo",
+        "naslov",
+        "наслов",
+        "заголов",
+    ];
+    const PLACES: [&str; 16] = [
+        "window",
+        "page",
+        "document",
+        "prozor",
+        "stranic",
+        "dokument",
+        "fenetre",
+        "fenster",
+        "seite",
+        "ventana",
+        "pagina",
+        "finestra",
+        "прозор",
+        "окн",
+        "страниц",
+        "документ",
+    ];
+    const LEAVES_OUT: [&str; 15] = [
+        "without", "no", "not", "don", "omit", "skip", "bez", "ne", "nemoj", "sans", "ohne", "sin",
+        "senza", "без", "не",
+    ];
+    let starts = |word: &str, stems: &[&str]| stems.iter().any(|stem| word.starts_with(stem));
+    let is_place = |word: &&str| ["app", "application"].contains(word) || starts(word, &PLACES);
+    let words: Vec<&str> = folded_speech
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| word.chars().count() > 1)
+        .collect();
+    words.iter().enumerate().any(|(at, word)| {
+        let (before, after) = (&words[..at], &words[at + 1..]);
+        (*word == "name" || starts(word, &TITLES))
+            && before
+                .iter()
+                .rev()
+                .take(1)
+                .chain(after.iter().take(4))
+                .any(is_place)
+            && !before
+                .iter()
+                .rev()
+                .take(4)
+                .any(|word| LEAVES_OUT.contains(word))
+    })
+}
+
+fn removing_echoed_title(text: &str, spoken: &str, context: Option<&ScreenContext>) -> String {
+    let spoken = folded(spoken);
+    let Some(context) = context.filter(|_| !asks_for_title(&spoken)) else {
+        return text.to_string();
+    };
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    let first = comparable_line(first);
+    let echoed = [&context.window_title, &context.app_name]
+        .into_iter()
+        .map(|name| comparable_line(name))
+        .filter(|name| name.chars().count() >= 3 && !spoken.contains(name.as_str()))
+        .any(|name| name == first);
+    if echoed {
+        rest.trim().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+fn removing_markdown_emphasis(text: &str) -> String {
+    static HEADING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s{0,3}#{1,6}\s+").expect("valid regex"));
+    static EMPHASIS: LazyLock<[fancy_regex::Regex; 3]> = LazyLock::new(|| {
+        [
+            r"(?<![A-Za-z0-9_)\]/])\*\*(?=\S)((?:(?!\*\*).)+)(?:(?<=[^\s,])\*\*|(?<=,)\*\*(?![A-Za-z0-9_({\[]))",
+            r"(?<![\w_])__(?=\S)(?![a-z0-9_]+__)(.+?)(?<=\S)__(?![\w_])",
+            r"(?<![\w*)\]/])\*(?=[^\s*])([^*]+?)(?:(?<=[^\s*,])\*|(?<=,)\*(?![A-Za-z0-9_({\[]))(?![\w*])",
+        ]
+        .map(|pattern| fancy_regex::Regex::new(pattern).expect("valid regex"))
+    });
+    let mut in_fence = false;
+    text.split('\n')
+        .map(|line| {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+                return line.to_string();
+            }
+            if in_fence {
+                return line.to_string();
+            }
+            let mut result = HEADING.replace(line, "").into_owned();
+            for pattern in EMPHASIS.iter() {
+                result = pattern.replace_all(&result, "$1").into_owned();
+            }
+            result
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn window_text(text: &str) -> String {
@@ -946,6 +1116,174 @@ mod tests {
         let empty = Profile::from_settings(&Settings::default());
         assert_eq!(empty.language_hint, None);
         assert_eq!(empty.glossary, None);
+    }
+
+    fn titled_screen() -> ScreenContext {
+        ScreenContext {
+            app_name: "TextEdit".into(),
+            window_title: "Spring campaign — Edited".into(),
+            ..ScreenContext::default()
+        }
+    }
+
+    #[test]
+    fn compose_drops_a_window_title_echoed_as_the_first_line() {
+        let screen = titled_screen();
+        for (written, spoken, expected) in [
+            (
+                "Spring campaign — Edited\nHi Sam, the shoot is on the 12th.",
+                "Reply that the shoot is on the 12th",
+                "Hi Sam, the shoot is on the 12th.",
+            ),
+            (
+                "# Spring campaign — Edited\n\nHi Sam.",
+                "Say hi to Sam",
+                "Hi Sam.",
+            ),
+            ("Window: Spring campaign — Edited", "Reply yes", ""),
+            (
+                "Spring campaign — Edited\nNext line",
+                "Write spring campaign — edited as a heading",
+                "Spring campaign — Edited\nNext line",
+            ),
+        ] {
+            assert_eq!(insertable_text(written, spoken, Some(&screen)), expected);
+        }
+        let accented = ScreenContext {
+            window_title: "Café".into(),
+            ..titled_screen()
+        };
+        for (spoken, expected) in [
+            ("Write Café as a heading, then welcome", "Café\nWelcome"),
+            (
+                "Write the current window title on the first line, then say welcome",
+                "Café\nWelcome",
+            ),
+            ("Napiši naslov prozora, pa dobrodošlicu", "Café\nWelcome"),
+            (
+                "Write the name of this window, then welcome",
+                "Café\nWelcome",
+            ),
+            ("Напиши заголовок окна", "Café\nWelcome"),
+            ("Write a reply without a title, then say welcome", "Welcome"),
+            ("Write a welcome without the window title", "Welcome"),
+            ("Don't include the window title, write a welcome", "Welcome"),
+            ("Napiši dobrodošlicu bez naslova prozora", "Welcome"),
+            (
+                "Reply that I approve the application, my name is Sam",
+                "Welcome",
+            ),
+            ("Write a welcome line", "Welcome"),
+            ("Write that they are entitled to a welcome", "Welcome"),
+        ] {
+            assert_eq!(
+                insertable_text("Café\nWelcome", spoken, Some(&accented)),
+                expected
+            );
+        }
+        assert_eq!(
+            insertable_text("Spring campaign — Edited\nHi", "Say hi", None),
+            "Spring campaign — Edited\nHi"
+        );
+    }
+
+    #[test]
+    fn compose_writes_plain_text_unless_markdown_was_asked() {
+        let markdown =
+            "## Plan\nWe **shoot** in the *studio* on __Monday__.\n- 2 * 3 stays\n* bullets stay";
+        assert_eq!(
+            insertable_text(markdown, "Draft the plan", None),
+            "Plan\nWe shoot in the studio on Monday.\n- 2 * 3 stays\n* bullets stay"
+        );
+        assert_eq!(
+            insertable_text(markdown, "Draft the plan in markdown", None),
+            markdown
+        );
+        assert_eq!(
+            insertable_text("Look for *config* files.", "look for *config* files", None),
+            "Look for *config* files."
+        );
+        assert_eq!(
+            insertable_text("```\n**keep**\n```", "Draft it", None),
+            "```\n**keep**\n```"
+        );
+    }
+
+    #[test]
+    fn compose_keeps_operators_in_code() {
+        for code in [
+            "x**2 + y**2",
+            "(a)**(b) * (c)**(d)",
+            "v[0]**2 + v[1]**2",
+            "(x)*(y)*(z)",
+            "a*b*c",
+            "f(**a,**b)",
+            "f(**a,**{'b': 1})",
+            "f(**a, **b)",
+            "f(*args, **kwargs)",
+            "{**a,**b}",
+            "[*a,*[1]]",
+            "src/**/*.ts and lib/**/*.ts",
+            "if __name__ == \"__main__\":",
+            "def __init__(self):",
+        ] {
+            assert_eq!(insertable_text(code, "Write the code", None), code);
+        }
+        assert_eq!(
+            insertable_text(
+                "**Note:** use x**2 + y**2 and **not** x*2",
+                "Explain it",
+                None
+            ),
+            "Note: use x**2 + y**2 and not x*2"
+        );
+        for (written, expected) in [
+            ("这是**重点**内容", "这是重点内容"),
+            ("(**bold**) and **First,** then", "(bold) and First, then"),
+            ("f(**a,**b) and **bold**", "f(**a,**b) and bold"),
+            ("(**Note,**) and \"*Hi,*\"", "(Note,) and \"Hi,\""),
+        ] {
+            assert_eq!(insertable_text(written, "Draft it", None), expected);
+        }
+    }
+
+    #[test]
+    fn compose_inserts_a_fenced_reply_as_it_was_written() {
+        let settings = Settings {
+            dictation_intent: DictationIntent::Compose,
+            ..Settings::default()
+        };
+        for (reply, expected) in [
+            (
+                "```python\n# **Squares**\ntotal = f(**a,**b) + x**2\n```",
+                "# **Squares**\ntotal = f(**a,**b) + x**2",
+            ),
+            ("```\nx**2 + y**2\n```", "x**2 + y**2"),
+            (
+                "```markdown\n# Plan\nWe **shoot** on Monday.\n```",
+                "Plan\nWe shoot on Monday.",
+            ),
+            (
+                "```\nfirst\n```\nSome **bold** text.\n```\nsecond\n```",
+                "```\nfirst\n```\nSome bold text.\n```\nsecond\n```",
+            ),
+            (
+                "```markdown\n# Plan\n```python\nx = **a\n```\n```",
+                "Plan\n```python\nx = **a\n```",
+            ),
+        ] {
+            let server = StubServer::start(move |_| chat(reply));
+            let think = ThinkClient::llama_server(&server.url("/v1"), "t", "m");
+            let prepared = prepare_with(
+                &think,
+                "Write a Python expression for the sum of squares of x and y",
+                &settings,
+                ComposeContext::default(),
+            )
+            .unwrap();
+            assert!(prepared.was_writing_request);
+            assert_eq!(prepared.text, expected);
+        }
     }
 
     #[test]

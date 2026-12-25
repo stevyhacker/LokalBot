@@ -39,7 +39,7 @@
 "Activity, captured context, daily briefs, routines, and exports." = "النشاط والسياق اللي اتلقط والملخصات اليومية والمهام الدورية والتصدير.";
 "Adds titles of documents and pages captured during the call, never their captured text. Requires screen context in Screen & Activity." = "بيضيف عناوين المستندات والصفحات اللي اتلقطت أثناء المكالمة، ومبيضيفش النص اللي اتلقط منها أبدًا. محتاج سياق الشاشة في «الشاشة والنشاط».";
 "Agents can search only the folders you chose under Files." = "الوكلاء يقدروا يدوّروا بس في الفولدرات اللي اخترتها في «الملفات».";
-"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → External Agents." = "لو سمحت بكده، الوكيل يقدر يغيّر إعدادات LokalBot بتاعتك، وينزّل نماذج، ويرشدك خلال صلاحيات macOS. تشغيل الالتقاط أو مصدر بيانات أو المشاركة لسه بيسألك هنا. تقدر تقفل ده في أي وقت من الإعدادات ← الوكلاء الخارجيون.";
+"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → AI agents." = "لو سمحت بكده، الوكيل يقدر يغيّر إعدادات LokalBot بتاعتك، وينزّل نماذج، ويرشدك خلال صلاحيات macOS. تشغيل الالتقاط أو مصدر بيانات أو المشاركة لسه بيسألك هنا. تقدر تقفل ده في أي وقت من الإعدادات ← وكلاء الذكاء الاصطناعي.";
 "Also used by Dictation." = "الإملاء بيستخدمه كمان.";
 "Also writes meeting notes and the overnight review." = "بيكتب كمان ملاحظات الاجتماعات والمراجعة الليلية.";
 "Answers" = "الإجابات";

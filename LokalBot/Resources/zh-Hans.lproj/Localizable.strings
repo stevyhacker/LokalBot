@@ -39,7 +39,7 @@
 "Activity, captured context, daily briefs, routines, and exports." = "活动、采集的上下文、每日简报、例行任务和导出。";
 "Adds titles of documents and pages captured during the call, never their captured text. Requires screen context in Screen & Activity." = "添加通话期间采集的文档和页面标题，绝不添加其中采集的正文。需要在屏幕与活动中启用屏幕上下文。";
 "Agents can search only the folders you chose under Files." = "智能体只能搜索你在“文件”中选择的文件夹。";
-"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → External Agents." = "允许后，智能体可以更改你的 LokalBot 设置、下载模型，并引导你完成 macOS 权限设置。开启采集、数据来源或共享仍会在这里询问你。你可以随时在“设置”→“外部智能体”中关闭此权限。";
+"Allowing it lets the agent change your LokalBot settings, download models, and walk you through macOS permissions. Turning on capture, a data source, or sharing still asks you here. You can turn this off at any time in Settings → AI agents." = "允许后，智能体可以更改你的 LokalBot 设置、下载模型，并引导你完成 macOS 权限设置。开启采集、数据来源或共享仍会在这里询问你。你可以随时在“设置”→“AI 智能体”中关闭此权限。";
 "Also used by Dictation." = "听写也会使用。";
 "Also writes meeting notes and the overnight review." = "也用于撰写会议笔记和夜间回顾。";
 "Answers" = "回答";

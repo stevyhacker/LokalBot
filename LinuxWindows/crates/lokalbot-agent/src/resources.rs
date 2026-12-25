@@ -81,6 +81,23 @@ mod tests {
     }
 
     #[test]
+    fn the_cli_skill_is_the_macos_text_apart_from_the_access_switches() {
+        let mac = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../LokalBot/Resources/pi/lokalbot-cli-skill/SKILL.md");
+        let Ok(mac) = std::fs::read_to_string(mac) else {
+            return;
+        };
+        let without_switches = |skill: &str| {
+            let (before, access) = skill
+                .split_once("## When access is off")
+                .expect("the access section");
+            let after = access.trim_start().split_once('\n').expect("more rules").1;
+            format!("{before}{after}").replace("\r\n", "\n")
+        };
+        assert_eq!(without_switches(SKILL), without_switches(&mac));
+    }
+
+    #[test]
     fn the_extension_gates_tools_and_registers_the_provider() {
         assert!(EXTENSION_INDEX.contains("pi.registerProvider(\"lokalbot\""));
         assert!(EXTENSION_INDEX.contains("lokalbot_tool_approval"));

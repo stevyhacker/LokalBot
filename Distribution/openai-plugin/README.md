@@ -26,7 +26,7 @@ Once the directory listing is approved, install it from the plugin directory in 
 
 ## Permissions and privacy
 
-Reading needs an explicit opt-in in LokalBot. On a Mac: Settings → External Agents → **Allow external agents to read your LokalBot data**, then tick Meetings, What I shared about myself, Files, or Agent notes. On Windows and Linux: each has its own switch under External agents in Settings → Privacy & Data. Changing settings is a separate switch, and anything that widens what LokalBot captures, plus every API key, waits for your approval in the app.
+Reading needs an explicit opt-in in LokalBot. On a Mac: Settings → AI agents → **Allow external agents to read your LokalBot data**, then tick Meetings, What I shared about myself, Files, or Agent notes. On Windows and Linux: each has its own switch in Settings → AI agents, with What I shared about myself in Settings → About you. Changing settings is a separate switch, and anything that widens what LokalBot captures, plus every API key, waits for your approval in the app.
 
 LokalBot doesn't upload your library. The commands run on your computer, but ChatGPT and Codex process what they return under OpenAI's terms. The skills retrieve only what a question needs and never change your meetings or files.
 

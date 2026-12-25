@@ -80,9 +80,9 @@ option or value exits 64 with a usage message and no code.
 1. **Gatekeeper.** The first-open confirmation, if macOS shows one.
 2. **Access.** One Allow in LokalBot for `setup start`, ticking the read
    boxes they agreed to. Later they can change what agents read in Settings →
-   External Agents: **Allow external agents to read your LokalBot data**, with
+   AI agents: **Allow external agents to read your LokalBot data**, with
    a box each for Meetings, Screen memory, What I shared about myself, and
-   Files. The Screen & Activity, Personal Context, and Files pages show the same
+   Files. The Screen & activity, About you, and Files pages show the same
    box for their kind. What I shared about myself is turned on only in the app.
 3. **Consent review.** One card for the consent changes in the plan, such as
    capture level, calendar, automatic recording, or a remote server.
@@ -113,10 +113,11 @@ and the person work through it like this:
 2. **Onboarding.** The person chooses what LokalBot remembers and which models to
    download, in the app.
 3. **Access.** If the person wants you to read their library, they turn on "Allow
-   external agents to read your meeting library" in Settings → Privacy & Data. Screen
-   memory, files, and what they shared about themselves each have their own switch there. Never create LokalBot's `control/` files yourself.
+   external agents to read your meeting library" in Settings → AI agents. Screen
+   memory, files, and agent notes each have their own switch there, and what they shared about
+   themselves has one in Settings → About you. Never create LokalBot's `control/` files yourself.
 4. **CLI and skill.** Run `lokalbot-cli install-skill`, or have the person click
-   **Install for your coding agent…** in Settings → Advanced → Agent CLI. The CLI goes
+   **Install for your coding agent…** in Settings → AI agents → Agent CLI. The CLI goes
    to `~/.local/bin` on Linux and `%LOCALAPPDATA%\Programs\LokalBot\bin` on Windows;
    [the Windows and Linux README](LinuxWindows/README.md#coding-agents) shows how to add
    it to PATH.
