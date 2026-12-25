@@ -158,7 +158,7 @@ fun SettingsScreen(repository: CompanionRepository, actions: SettingsActions) {
                                 status.lastSyncAt?.let { formats.ago(it, viewModel.now()) } ?: stringResource(R.string.settings_never),
                             )
                             if (status.pendingOps > 0) {
-                                SettingLine(stringResource(R.string.settings_pending), status.pendingOps.toString())
+                                SettingLine(stringResource(R.string.settings_pending), formats.number(status.pendingOps))
                             }
                             Button(
                                 onClick = viewModel::syncNow,

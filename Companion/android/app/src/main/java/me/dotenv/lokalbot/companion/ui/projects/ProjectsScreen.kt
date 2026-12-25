@@ -71,7 +71,6 @@ import me.dotenv.lokalbot.companion.ui.components.StatTile
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.chipChrome
 import me.dotenv.lokalbot.companion.ui.components.rowSelection
-import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.meetings.MeetingRow
 import me.dotenv.lokalbot.companion.ui.people.DecisionRow
 import me.dotenv.lokalbot.companion.ui.people.OpenWorkRow
@@ -115,7 +114,7 @@ fun ProjectsScreen(repository: CompanionRepository) {
 private fun projectSummary(project: Project): String = listOf(
     pluralStringResource(R.plurals.people_meetings, project.meetingIds.size, project.meetingIds.size),
     pluralStringResource(R.plurals.projects_yours, project.yourActions.size, project.yourActions.size),
-    stringResource(R.string.projects_this_week, Formats.duration(project.timeThisWeekSeconds)),
+    stringResource(R.string.projects_this_week, LocalFormats.current.duration(project.timeThisWeekSeconds)),
 ).joinToString(" · ")
 
 @Composable
@@ -232,7 +231,7 @@ private fun ProjectDetail(repository: CompanionRepository, id: String, onBack: (
                         }
                     }
                     WorkspaceSection(stringResource(R.string.project_time_this_week)) {
-                        StatTile(Icons.Outlined.Schedule, Formats.duration(project.timeThisWeekSeconds), stringResource(R.string.stat_tracked))
+                        StatTile(Icons.Outlined.Schedule, LocalFormats.current.duration(project.timeThisWeekSeconds), stringResource(R.string.stat_tracked))
                     }
                     if (project.people.isNotEmpty()) {
                         WorkspaceSection(stringResource(R.string.project_people)) {
@@ -270,7 +269,7 @@ private fun RecentWorkRow(work: ProjectWork, dayLabel: String, onClick: () -> Un
     }
     val meta = listOfNotNull(
         work.detail?.takeIf { it.isNotBlank() },
-        work.seconds?.takeIf { it > 0.0 }?.let { Formats.duration(it) },
+        work.seconds?.takeIf { it > 0.0 }?.let { LocalFormats.current.duration(it) },
     ).joinToString(" · ")
     Row(
         Modifier

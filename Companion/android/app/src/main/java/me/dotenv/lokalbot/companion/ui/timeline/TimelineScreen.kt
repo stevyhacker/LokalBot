@@ -97,7 +97,6 @@ import me.dotenv.lokalbot.companion.ui.components.StatusDot
 import me.dotenv.lokalbot.companion.ui.components.WorkspaceSection
 import me.dotenv.lokalbot.companion.ui.components.groupedSurface
 import me.dotenv.lokalbot.companion.ui.components.rememberSegments
-import me.dotenv.lokalbot.companion.ui.format.Formats
 import me.dotenv.lokalbot.companion.ui.meetings.MeetingRow
 import me.dotenv.lokalbot.companion.ui.theme.BrandColors
 import me.dotenv.lokalbot.companion.ui.theme.LokalBotMotion
@@ -233,7 +232,7 @@ private fun DayPane(
                 CenteredColumn(DayMaxWidth, sectionTop) {
                     Column(Modifier.fillMaxWidth().groupedSurface().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(Formats.duration(timeline.trackedSeconds), style = LokalBotType.timestamp.copy(fontSize = 26.sp, fontWeight = FontWeight.SemiBold))
+                            Text(formats.duration(timeline.trackedSeconds), style = LokalBotType.timestamp.copy(fontSize = 26.sp, fontWeight = FontWeight.SemiBold))
                             Text(stringResource(R.string.stat_tracked), style = LokalBotType.secondary, color = LokalBotTheme.supportingText, modifier = Modifier.padding(bottom = 3.dp))
                         }
                         val sessions = timeline.sessions.count { it.kind != SessionKind.Meeting }
@@ -283,7 +282,7 @@ private fun DayPane(
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.timeline_sessions), style = LokalBotType.section, modifier = Modifier.semantics { heading() })
-                        Text(inlineSessions.size.toString(), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
+                        Text(formats.number(inlineSessions.size), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
                     }
                 }
             }
@@ -404,7 +403,7 @@ private fun SessionRail(state: TimelineState, onOpenMeeting: (String) -> Unit) {
             Column(Modifier.padding(bottom = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.timeline_sessions), style = LokalBotType.columnTitle)
-                    Text(sessions.size.toString(), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
+                    Text(LocalFormats.current.number(sessions.size), style = LokalBotType.timestamp, color = LokalBotTheme.supportingText)
                 }
             }
         }
@@ -471,7 +470,7 @@ private fun SessionRow(session: WorkSession, onOpenMeeting: (String) -> Unit) {
             }
         }
         Text(
-            Formats.duration(seconds),
+            formats.duration(seconds),
             style = LokalBotType.caption.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum"),
             color = if (isMeeting) palette.accentText else Color.Unspecified,
             modifier = Modifier.padding(top = 2.dp),

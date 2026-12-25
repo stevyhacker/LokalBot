@@ -216,7 +216,7 @@ public actor FixtureStore: CompanionStore {
         let kind = RecordKind.meeting.rawValue
         guard let record = records[kind]?[meetingID], case .meeting(var meeting) = record.body,
               meeting.mergedInto == nil else {
-            throw CompanionStoreError.failed("This meeting is no longer available.")
+            throw CompanionStoreError.failed(String(localized: "This meeting is no longer available."))
         }
         meeting.title = title
         records[kind]?[meetingID] = (record.version, .meeting(meeting))
@@ -227,7 +227,7 @@ public actor FixtureStore: CompanionStore {
         guard case .meeting(var meeting)? = records[RecordKind.meeting.rawValue]?[meetingID]?.body,
               let index = meeting.actions.firstIndex(where: { $0.id == actionID }),
               let version = records[RecordKind.meeting.rawValue]?[meetingID]?.version else {
-            throw CompanionStoreError.failed("That action is no longer in this meeting.")
+            throw CompanionStoreError.failed(String(localized: "That action is no longer in this meeting."))
         }
         meeting.actions[index].status = status
         records[RecordKind.meeting.rawValue]?[meetingID] = (version, .meeting(meeting))
@@ -342,13 +342,13 @@ public actor FixtureStore: CompanionStore {
 
     public func finishRecording(id: String, durationSeconds: Double) throws -> RecordingItem {
         guard let index = recordingItems.firstIndex(where: { $0.id == id }) else {
-            throw CompanionStoreError.failed("There is no such recording.")
+            throw CompanionStoreError.failed(String(localized: "There is no such recording."))
         }
         let path = recordingItems[index].filePath
         let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64) ?? 0
         guard size > 0 else {
             recordingItems.remove(at: index)
-            throw CompanionStoreError.failed("Nothing was recorded.")
+            throw CompanionStoreError.failed(String(localized: "Nothing was recorded."))
         }
         recordingItems[index].state = .waiting
         recordingItems[index].durationSeconds = durationSeconds
@@ -442,7 +442,7 @@ public enum SampleLibrary {
     public static var url: URL? { Bundle.module.url(forResource: "sample-library", withExtension: "json") }
 
     public static func json() throws -> String {
-        guard let url else { throw CompanionStoreError.failed("The sample library is missing from this build.") }
+        guard let url else { throw CompanionStoreError.failed(String(localized: "The sample library is missing from this build.")) }
         return try String(contentsOf: url, encoding: .utf8)
     }
 

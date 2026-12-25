@@ -1,7 +1,7 @@
 import SwiftUI
 
 public struct ToolbarTabs<Tab: Hashable & Identifiable>: View {
-    let label: String
+    let label: LocalizedStringKey
     let tabs: [Tab]
     @Binding var selection: Tab
     let title: (Tab) -> String
@@ -9,7 +9,7 @@ public struct ToolbarTabs<Tab: Hashable & Identifiable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
-    public init(label: String, tabs: [Tab], selection: Binding<Tab>, title: @escaping (Tab) -> String) {
+    public init(label: LocalizedStringKey, tabs: [Tab], selection: Binding<Tab>, title: @escaping (Tab) -> String) {
         self.label = label
         self.tabs = tabs
         self._selection = selection

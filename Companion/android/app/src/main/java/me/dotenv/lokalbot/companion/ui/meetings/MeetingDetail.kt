@@ -235,7 +235,7 @@ fun MeetingDetail(
             onDismissRequest = { evidence = null },
             confirmButton = { TextButton(onClick = { evidence = null }) { Text(stringResource(R.string.done)) } },
             title = { Text(listOfNotNull(citation.speaker, Formats.offset(citation.start)).joinToString(" · ")) },
-            text = { Text(Formats.quoted(citation.excerpt), style = LokalBotType.reading.copy(fontStyle = FontStyle.Italic)) },
+            text = { Text(stringResource(R.string.quotation, Formats.isolated(citation.excerpt)), style = LokalBotType.reading.copy(fontStyle = FontStyle.Italic)) },
         )
     }
 }

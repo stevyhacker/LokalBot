@@ -18,6 +18,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 
 val LocalLokalBotPalette = staticCompositionLocalOf { LokalBotTokens.Light }
@@ -48,6 +49,7 @@ fun LokalBotTheme(
 ) {
     val palette = if (darkTheme) LokalBotTokens.Dark else LokalBotTokens.Light
     val context = LocalContext.current
+    val layoutDirection = LocalLayoutDirection.current
     val increasedContrast = remember(context) {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
             (context.getSystemService(UiModeManager::class.java)?.contrast ?: 0f) >= 0.5f
@@ -56,7 +58,7 @@ fun LokalBotTheme(
     val colorScheme = lokalBotColorScheme(palette, darkTheme)
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = LokalBotTypography,
+        typography = remember(layoutDirection) { lokalBotTypography(layoutDirection) },
         shapes = LokalBotShapes,
     ) {
         CompositionLocalProvider(

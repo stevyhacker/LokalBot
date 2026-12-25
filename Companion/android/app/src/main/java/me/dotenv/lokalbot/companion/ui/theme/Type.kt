@@ -8,6 +8,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
 import me.dotenv.lokalbot.companion.R
 
@@ -20,26 +23,35 @@ val Inter = FontFamily(
 
 private val default = Typography()
 
-private fun TextStyle.inter(weight: FontWeight? = null) =
-    copy(fontFamily = Inter, fontWeight = weight ?: fontWeight, letterSpacing = 0.sp)
+fun lokalBotTypography(layoutDirection: LayoutDirection): Typography {
+    val align = if (layoutDirection == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left
 
-val LokalBotTypography = Typography(
-    displayLarge = default.displayLarge.inter(),
-    displayMedium = default.displayMedium.inter(),
-    displaySmall = default.displaySmall.inter(),
-    headlineLarge = default.headlineLarge.inter(FontWeight.Bold),
-    headlineMedium = default.headlineMedium.inter(FontWeight.Bold),
-    headlineSmall = default.headlineSmall.inter(FontWeight.SemiBold),
-    titleLarge = default.titleLarge.inter(FontWeight.SemiBold),
-    titleMedium = default.titleMedium.inter(FontWeight.SemiBold),
-    titleSmall = default.titleSmall.inter(FontWeight.SemiBold),
-    bodyLarge = default.bodyLarge.inter().copy(lineHeight = 24.sp),
-    bodyMedium = default.bodyMedium.inter(),
-    bodySmall = default.bodySmall.inter(),
-    labelLarge = default.labelLarge.inter(FontWeight.Medium),
-    labelMedium = default.labelMedium.inter(FontWeight.Medium),
-    labelSmall = default.labelSmall.inter(FontWeight.Medium),
-)
+    fun TextStyle.inter(weight: FontWeight? = null) = copy(
+        fontFamily = Inter,
+        fontWeight = weight ?: fontWeight,
+        letterSpacing = 0.sp,
+        textAlign = align,
+        textDirection = TextDirection.Content,
+    )
+
+    return Typography(
+        displayLarge = default.displayLarge.inter(),
+        displayMedium = default.displayMedium.inter(),
+        displaySmall = default.displaySmall.inter(),
+        headlineLarge = default.headlineLarge.inter(FontWeight.Bold),
+        headlineMedium = default.headlineMedium.inter(FontWeight.Bold),
+        headlineSmall = default.headlineSmall.inter(FontWeight.SemiBold),
+        titleLarge = default.titleLarge.inter(FontWeight.SemiBold),
+        titleMedium = default.titleMedium.inter(FontWeight.SemiBold),
+        titleSmall = default.titleSmall.inter(FontWeight.SemiBold),
+        bodyLarge = default.bodyLarge.inter().copy(lineHeight = 24.sp),
+        bodyMedium = default.bodyMedium.inter(),
+        bodySmall = default.bodySmall.inter(),
+        labelLarge = default.labelLarge.inter(FontWeight.Medium),
+        labelMedium = default.labelMedium.inter(FontWeight.Medium),
+        labelSmall = default.labelSmall.inter(FontWeight.Medium),
+    )
+}
 
 object LokalBotType {
     val pageTitle: TextStyle

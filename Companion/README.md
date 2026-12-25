@@ -21,6 +21,7 @@ network traffic until you pair. The plan and its decisions are in
 | --- | --- |
 | [protocol/](protocol/) | Wire contract, record schema, FFI API, sample fixture |
 | [design/](design/) | Shared design tokens and Swift/Kotlin generator |
+| [localization/](localization/) | Shared translations and the generator for both apps |
 | `../LinuxWindows/crates/lokalbot-sync/` | Shared Rust core (Noise sessions, pairing, local store, UniFFI) |
 | [ios/](ios/) | iPhone and iPad app (SwiftUI) and `LokalBotCompanionKit` |
 | [android/](android/) | Android app (Jetpack Compose, Material 3 Adaptive) |
@@ -101,6 +102,9 @@ Scripts/build/build-sync-android.sh
 
 # Design tokens after editing tokens.json
 node Companion/design/generate.mjs
+
+# Translations after editing localization/*.json or Android's English strings.xml
+python3 Companion/localization/generate.py
 ```
 
 The iOS and Android READMEs in their folders cover building and installing
@@ -108,6 +112,31 @@ each app. The iPhone and iPad app is on the [App Store](https://apps.apple.com/a
 (iOS and iPadOS 18 or later). The Android app is on [Google Play](https://play.google.com/store/apps/details?id=me.dotenv.lokalbot.companion), and each
 LokalBot release also attaches the signed APK, under a different key from Play's
 ([Android releases](../Docs/releasing/android.md)).
+
+## Languages
+
+Both apps follow the phone's language, in the [languages of the desktop
+app](../Docs/development/configuration.md#interface-languages) except Egyptian
+Arabic. To use another one, choose it for LokalBot in the system settings (iOS, or
+Android 13 and later). What you recorded, the sample library, exported documents
+and errors from the shared sync core stay in the language they were written in.
+
+English lives in the code: Swift literals on iOS and
+`android/app/src/main/res/values/strings.xml` on Android. Translations live in
+[localization/](localization/), one file per language, keyed by the English text.
+Counted texts hold one form for each plural category of the language. `en.json`
+holds only the entries whose English differs from the key.
+
+After adding or changing a text:
+
+1. Add it to every `localization/<code>.json` with `%@` for text and `%lld` for
+   numbers, numbered (`%1$@`) when there are several.
+2. Run `python3 Companion/localization/generate.py`. Never edit the generated
+   `values-*/strings.xml`, `locales_config.xml` or `.xcstrings` files.
+
+CI runs it with `--check`. The iOS job also compares the catalog with the texts
+Swift extracted. To do that locally, build with `SWIFT_EMIT_LOC_STRINGS=YES` and
+pass the derived data folder as `--swift`.
 
 ## Trying it without a desktop app
 

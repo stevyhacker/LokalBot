@@ -81,7 +81,7 @@ struct WelcomeScreen: View {
         .task(id: navigator.demoPairingLink) { if navigator.demoPairingLink != nil { showingPairing = true } }
     }
 
-    private func point(_ icon: String, _ title: String, _ detail: String) -> some View {
+    private func point(_ icon: String, _ title: LocalizedStringKey, _ detail: LocalizedStringKey) -> some View {
         HStack(alignment: .top, spacing: 12) {
             IconTile(systemImage: icon, size: 34)
             VStack(alignment: .leading, spacing: 2) {

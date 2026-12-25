@@ -1,18 +1,18 @@
 import SwiftUI
 
 public struct WorkspaceSection<Content: View, Accessory: View>: View {
-    let title: String
+    let title: Text
     let accessory: Accessory
     let content: Content
 
-    public init(_ title: String, @ViewBuilder content: () -> Content) where Accessory == EmptyView {
-        self.title = title
+    public init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) where Accessory == EmptyView {
+        self.title = Text(title)
         self.accessory = EmptyView()
         self.content = content()
     }
 
-    public init(_ title: String, @ViewBuilder content: () -> Content, @ViewBuilder accessory: () -> Accessory) {
-        self.title = title
+    public init(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content, @ViewBuilder accessory: () -> Accessory) {
+        self.title = Text(title)
         self.accessory = accessory()
         self.content = content()
     }
@@ -20,7 +20,7 @@ public struct WorkspaceSection<Content: View, Accessory: View>: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: LBTokens.Spacing.headerToContent) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title)
+                title
                     .font(LBTokens.Typography.section)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -39,12 +39,12 @@ public struct WorkspaceSection<Content: View, Accessory: View>: View {
 }
 
 public struct EmptyWorkspaceRow: View {
-    let text: String
+    let text: Text
 
-    public init(_ text: String) { self.text = text }
+    public init(_ text: LocalizedStringKey) { self.text = Text(text) }
 
     public var body: some View {
-        Text(text)
+        text
             .font(LBTokens.Typography.body)
             .workspaceSupportingForeground()
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,12 +53,15 @@ public struct EmptyWorkspaceRow: View {
 }
 
 public struct SectionHeader: View {
-    let text: String
+    let text: Text
 
-    public init(_ text: String) { self.text = text }
+    public init(_ text: LocalizedStringKey) { self.text = Text(text) }
+
+    @_disfavoredOverload
+    public init(_ text: String) { self.text = Text(text) }
 
     public var body: some View {
-        Text(text)
+        text
             .font(LBTokens.Typography.caption.weight(.semibold))
             .workspaceSupportingForeground()
             .accessibilityAddTraits(.isHeader)
@@ -83,12 +86,21 @@ extension View {
 
 public struct BrandChip: View {
     let icon: String?
-    let text: String
+    let text: Text
     var size: ChipSize
     var tint: Color?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    public init(icon: String? = nil, _ text: LocalizedStringKey, size: ChipSize = .regular, tint: Color? = nil) {
+        self.init(icon: icon, text: Text(text), size: size, tint: tint)
+    }
+
+    @_disfavoredOverload
     public init(icon: String? = nil, _ text: String, size: ChipSize = .regular, tint: Color? = nil) {
+        self.init(icon: icon, text: Text(text), size: size, tint: tint)
+    }
+
+    private init(icon: String?, text: Text, size: ChipSize, tint: Color?) {
         self.icon = icon
         self.text = text
         self.size = size
@@ -98,9 +110,9 @@ public struct BrandChip: View {
     public var body: some View {
         Group {
             if let icon {
-                Label(text, systemImage: icon).labelStyle(.titleAndIcon)
+                Label { text } icon: { Image(systemName: icon) }.labelStyle(.titleAndIcon)
             } else {
-                Text(text)
+                text
             }
         }
         .font(size.font.monospacedDigit())
@@ -346,20 +358,23 @@ public struct ProjectMonogram: View {
 
 public struct StatTile: View {
     let icon: String
-    let value: String
-    let label: String
+    let text: AttributedString
 
-    public init(icon: String, value: String, label: String) {
+    public init(icon: String, _ text: String, emphasizing value: String) {
+        var attributed = AttributedString(text)
+        attributed.foregroundColor = LBTokens.Palette.supporting
+        if let range = attributed.range(of: value) {
+            attributed[range].foregroundColor = Color.primary
+            attributed[range].inlinePresentationIntent = .stronglyEmphasized
+        }
         self.icon = icon
-        self.value = value
-        self.label = label
+        self.text = attributed
     }
 
     public var body: some View {
         HStack(spacing: 5) {
             Image(systemName: icon).foregroundStyle(LBTokens.Palette.supporting).accessibilityHidden(true)
-            Text(value).fontWeight(.semibold).monospacedDigit()
-            Text(label).foregroundStyle(LBTokens.Palette.supporting)
+            Text(text).monospacedDigit()
         }
         .font(LBTokens.Typography.secondary)
         .lineLimit(1)
@@ -393,14 +408,14 @@ public struct IconTile: View {
 }
 
 public struct LoadingStateLabel: View {
-    let text: String
+    let text: Text
 
-    public init(_ text: String) { self.text = text }
+    public init(_ text: LocalizedStringKey) { self.text = Text(text) }
 
     public var body: some View {
         HStack(spacing: 7) {
             ProgressView().controlSize(.small)
-            Text(text).font(LBTokens.Typography.secondary).workspaceSupportingForeground()
+            text.font(LBTokens.Typography.secondary).workspaceSupportingForeground()
         }
         .accessibilityElement(children: .combine)
     }

@@ -135,11 +135,11 @@ object Citations {
         return seen.toList()
     }
 
-    fun shareText(answer: String, citations: List<AskCitation>): String {
+    fun shareText(answer: String, citations: List<AskCitation>, sourcesLabel: String): String {
         val body = plainText(answer)
         val titles = citedMeetingTitles(citations)
         if (titles.isEmpty()) return body
         val sources = titles.joinToString("\n") { "- $it" }
-        return if (body.isEmpty()) "Sources:\n$sources" else "$body\n\nSources:\n$sources"
+        return if (body.isEmpty()) "$sourcesLabel\n$sources" else "$body\n\n$sourcesLabel\n$sources"
     }
 }

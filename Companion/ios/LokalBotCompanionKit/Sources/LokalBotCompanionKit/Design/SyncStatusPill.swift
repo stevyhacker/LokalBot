@@ -60,18 +60,20 @@ public struct SyncStatusPill: View {
     nonisolated public func text(now: Date) -> String {
         switch state {
         case .sample:
-            return "Sample library · not connected to a computer"
+            return String(localized: "Sample library · not connected to a computer")
         case .notPaired:
-            return "Not paired with a computer"
+            return String(localized: "Not paired with a computer")
         case .neverSynced:
-            return "Waiting for the first sync with your computer"
+            return String(localized: "Waiting for the first sync with your computer")
         case .syncing:
-            return "Syncing with your computer…"
+            return String(localized: "Syncing with your computer…")
         case .synced(let at, let route):
-            return (["Synced with your computer", format.ago(at, now: now)] + [route?.label].compactMap { $0 })
+            return ([String(localized: "Synced with your computer"), format.ago(at, now: now)] + [route?.label].compactMap { $0 })
                 .joined(separator: " · ")
         case .unreachable(let lastSync):
-            return "Computer not reachable" + (lastSync.map { " · last synced \(format.ago($0, now: now))" } ?? "")
+            return [String(localized: "Computer not reachable"),
+                    lastSync.map { String(localized: "last synced \(format.ago($0, now: now))") }]
+                .compactMap { $0 }.joined(separator: " · ")
         case .failed(let message, _):
             return message
         }

@@ -30,7 +30,7 @@ public final class AskModel {
         public let id: String
         public var turns: [Turn]
 
-        public var title: String { turns.first?.request.question ?? "New question" }
+        public var title: String { turns.first?.request.question ?? String(localized: "New question") }
         public var updatedAt: Date { turns.last?.askedAt ?? .distantPast }
     }
 
@@ -64,13 +64,14 @@ public final class AskModel {
     public static func suggestions(for mode: CompanionSession.Mode, subjects: Subjects = .init(),
                                    scope: AskRequest.Scope? = nil) -> [String] {
         if scope != nil {
-            return ["Summarize it", "What did we decide?", "What's still open?"]
+            return mode == .sample ? ["Summarize it", "What did we decide?", "What's still open?"]
+                : [String(localized: "Summarize it"), String(localized: "What did we decide?"), String(localized: "What's still open?")]
         }
         if mode == .sample {
             return ["What came up about onboarding?", "What came up about pricing?", "What came up in the Northwind call?"]
         }
-        return ["What's overdue?", "Summarize yesterday"]
-            + [subjects.person.map { "What did \($0) ask me to do?" }, subjects.project.map { "Where does \($0) stand?" }].compactMap { $0 }
+        return [String(localized: "What's overdue?"), String(localized: "Summarize yesterday")]
+            + [subjects.person.map { String(localized: "What did \($0) ask me to do?") }, subjects.project.map { String(localized: "Where does \($0) stand?") }].compactMap { $0 }
     }
 
     public func loadSubjects(_ session: CompanionSession) async {

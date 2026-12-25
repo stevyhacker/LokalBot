@@ -68,7 +68,7 @@ struct ConversationList: View {
                     HStack(spacing: 6) {
                         Text(LBFormat.current.ago(conversation.updatedAt, now: Date()))
                         if conversation.turns.count > 1 {
-                            Text("· \(conversation.turns.count) questions")
+                            Text(verbatim: "· \(String(localized: "\(conversation.turns.count) questions"))")
                         }
                         if conversation.turns.contains(where: { $0.state == .queued }) {
                             Label("Waiting for your computer", systemImage: "clock")
@@ -304,10 +304,10 @@ struct AskComposer: View {
 
     private var statusText: String {
         switch session.presentation {
-        case .sample: return "Answers come from the sample library"
-        case .unreachable: return "Computer not reachable · questions can wait for it"
-        case .synced(_, let route): return ["Your computer answers", route?.label].compactMap { $0 }.joined(separator: " · ")
-        default: return "Your computer answers"
+        case .sample: return String(localized: "Answers come from the sample library")
+        case .unreachable: return String(localized: "Computer not reachable · questions can wait for it")
+        case .synced(_, let route): return [String(localized: "Your computer answers"), route?.label].compactMap { $0 }.joined(separator: " · ")
+        default: return String(localized: "Your computer answers")
         }
     }
 

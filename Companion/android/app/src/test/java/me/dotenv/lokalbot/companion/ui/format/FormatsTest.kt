@@ -20,14 +20,14 @@ class FormatsTest {
 
     @Test
     fun `durations read like the Mac`() {
-        assertThat(Formats.duration(0.0)).isEqualTo("0m")
-        assertThat(Formats.duration(20.0)).isEqualTo("<1m")
-        assertThat(Formats.duration(2520.0)).isEqualTo("42m")
-        assertThat(Formats.duration(3900.0)).isEqualTo("1h 5m")
-        assertThat(Formats.meetingDuration(2520.0)).isEqualTo("42 min")
-        assertThat(Formats.meetingDuration(3900.0)).isEqualTo("1 hr 5 min")
-        assertThat(Formats.meetingDuration(7200.0)).isEqualTo("2 hr")
-        assertThat(Formats.meetingDuration(0.0)).isNull()
+        assertThat(uk.duration(0.0)).isEqualTo("0m")
+        assertThat(uk.duration(20.0)).isEqualTo("<1m")
+        assertThat(uk.duration(2520.0)).isEqualTo("42m")
+        assertThat(uk.duration(3900.0)).isEqualTo("1h 5m")
+        assertThat(uk.meetingDuration(2520.0)).isEqualTo("42 min")
+        assertThat(uk.meetingDuration(3900.0)).isEqualTo("1 hr 5 min")
+        assertThat(uk.meetingDuration(7200.0)).isEqualTo("2 hr")
+        assertThat(uk.meetingDuration(0.0)).isNull()
     }
 
     @Test
@@ -39,7 +39,7 @@ class FormatsTest {
 
     @Test
     fun `quotes keep their own direction inside right-to-left text`() {
-        assertThat(Formats.quoted("Ship it.")).isEqualTo("“\u2068Ship it.\u2069”")
+        assertThat(Formats.isolated("Ship it.")).isEqualTo("\u2068Ship it.\u2069")
     }
 
     @Test

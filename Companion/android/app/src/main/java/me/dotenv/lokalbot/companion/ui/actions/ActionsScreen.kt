@@ -170,7 +170,7 @@ private fun ChoiceChip(label: String, selected: Boolean, count: Int? = null, onC
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(if (count == null) label else "$label $count") },
+        label = { Text(if (count == null) label else "$label ${LocalFormats.current.number(count)}") },
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = palette.accentFill,
             selectedLabelColor = Color.White,
@@ -244,7 +244,7 @@ private fun ActionDetail(repository: CompanionRepository, link: ActionLink, onBa
                                         color = palette.accentText,
                                     )
                                 }
-                                Text(Formats.quoted(citation.excerpt), style = LokalBotType.reading.copy(fontStyle = FontStyle.Italic))
+                                Text(stringResource(R.string.quotation, Formats.isolated(citation.excerpt)), style = LokalBotType.reading.copy(fontStyle = FontStyle.Italic))
                             }
                         }
                     }

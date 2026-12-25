@@ -108,7 +108,7 @@ struct MeetingDetailScreen: View {
                     .first { $0.start == focus }
             })
         }
-        if let tab = navigator.demoMeetingTab.flatMap({ MeetingDetailModel.Tab(rawValue: $0.capitalized) }) {
+        if let tab = navigator.demoMeetingTab.flatMap({ MeetingDetailModel.Tab(rawValue: $0.lowercased()) }) {
             model.tab = tab
             navigator.demoMeetingTab = nil
         }
@@ -117,7 +117,7 @@ struct MeetingDetailScreen: View {
     private var tabs: some View {
         @Bindable var model = model
         return ToolbarTabs(label: "Meeting content", tabs: MeetingDetailModel.Tab.allCases,
-                           selection: $model.tab, title: \.rawValue)
+                           selection: $model.tab, title: \.title)
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -301,7 +301,7 @@ struct TranscriptList: View {
                     }
                     .id(MeetingDetailScreen.segmentID(index))
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(segment.speaker), \(LBFormat.stamp(segment.start)): \(segment.text)")
+                    .accessibilityLabel(Text(verbatim: "\(segment.speaker), \(LBFormat.stamp(segment.start)): \(segment.text)"))
             }
         }
     }

@@ -11,7 +11,7 @@ struct DigestHeader<Accessory: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text("Day Digest").font(LBTokens.Typography.section).accessibilityAddTraits(.isHeader)
             if let day {
-                Text("· \(day)")
+                Text(verbatim: "· \(day)")
                     .font(LBTokens.Typography.secondary)
                     .workspaceSupportingForeground()
             }
@@ -90,7 +90,7 @@ struct DayDigestView: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, icon: String, items: [String]) -> some View {
+    private func section(_ title: LocalizedStringKey, icon: String, items: [String]) -> some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 Label(title, systemImage: icon)
@@ -118,13 +118,13 @@ struct DayOverview: View {
         let segments = ProportionBarMath.segments(timeline.byProject.isEmpty ? timeline.byApp : timeline.byProject)
         VStack(alignment: .leading, spacing: 10) {
             FlowLayout(spacing: 8, lineSpacing: 8) {
-                StatTile(icon: "clock", value: LBFormat.hm(timeline.trackedSeconds), label: "tracked")
-                StatTile(icon: "square.grid.2x2", value: timeline.byApp.count.formatted(),
-                         label: timeline.byApp.count == 1 ? "app" : "apps")
-                StatTile(icon: "waveform", value: meetingCount.formatted(), label: meetingCount == 1 ? "meeting" : "meetings")
+                StatTile.tracked(timeline.trackedSeconds)
+                StatTile(icon: "square.grid.2x2", String(localized: "\(timeline.byApp.count) apps"),
+                         emphasizing: timeline.byApp.count.formatted())
+                StatTile(icon: "waveform", String(localized: "\(meetingCount) meetings"), emphasizing: meetingCount.formatted())
                 if !timeline.savedMoments.isEmpty {
-                    StatTile(icon: "bookmark", value: timeline.savedMoments.count.formatted(),
-                             label: timeline.savedMoments.count == 1 ? "moment" : "moments")
+                    StatTile(icon: "bookmark", String(localized: "\(timeline.savedMoments.count) moments"),
+                             emphasizing: timeline.savedMoments.count.formatted())
                 }
             }
             if !segments.isEmpty {
@@ -132,6 +132,13 @@ struct DayOverview: View {
                 if showsLegend { ProportionLegend(segments: segments) }
             }
         }
+    }
+}
+
+extension StatTile {
+    static func tracked(_ seconds: Double) -> StatTile {
+        let duration = LBFormat.hm(seconds)
+        return StatTile(icon: "clock", String(localized: "\(duration) tracked"), emphasizing: duration)
     }
 }
 

@@ -1,0 +1,117 @@
+{
+  "%1$lld waiting on %2$@": {
+    "one": "%1$lld waiting on %2$@",
+    "other": "%1$lld waiting on %2$@"
+  },
+  "%lld actions": {
+    "one": "%lld action",
+    "other": "%lld actions"
+  },
+  "%lld actions waiting on them": {
+    "one": "%lld action waiting on them",
+    "other": "%lld actions waiting on them"
+  },
+  "%lld actions waiting on you": {
+    "one": "%lld action waiting on you",
+    "other": "%lld actions waiting on you"
+  },
+  "%lld apps": {
+    "one": "%lld app",
+    "other": "%lld apps"
+  },
+  "%lld changes": {
+    "one": "%lld change",
+    "other": "%lld changes"
+  },
+  "%lld meetings": {
+    "one": "%lld meeting",
+    "other": "%lld meetings"
+  },
+  "%lld moments": {
+    "one": "%lld moment",
+    "other": "%lld moments"
+  },
+  "%lld open": {
+    "one": "%lld open",
+    "other": "%lld open"
+  },
+  "%lld people from your meetings": {
+    "one": "%lld person from your meetings",
+    "other": "%lld people from your meetings"
+  },
+  "%lld projects": {
+    "one": "%lld project",
+    "other": "%lld projects"
+  },
+  "%lld questions": {
+    "one": "%lld question",
+    "other": "%lld questions"
+  },
+  "%lld recordings haven't reached your computer and will be deleted.": {
+    "one": "%lld recording hasn't reached your computer and will be deleted.",
+    "other": "%lld recordings haven't reached your computer and will be deleted."
+  },
+  "%lld recordings haven't reached your computer and will be lost.": {
+    "one": "%lld recording hasn't reached your computer and will be lost.",
+    "other": "%lld recordings haven't reached your computer and will be lost."
+  },
+  "%lld recordings on this device": {
+    "one": "%lld recording on this device",
+    "other": "%lld recordings on this device"
+  },
+  "%lld recordings saved on this device stay until you pair or delete them.": {
+    "one": "%lld recording saved on this device stays until you pair or delete it.",
+    "other": "%lld recordings saved on this device stay until you pair or delete them."
+  },
+  "%lld waiting on others": {
+    "one": "%lld waiting on others",
+    "other": "%lld waiting on others"
+  },
+  "%lld waiting on you": {
+    "one": "%lld waiting on you",
+    "other": "%lld waiting on you"
+  },
+  "%lld work sessions": {
+    "one": "%lld work session",
+    "other": "%lld work sessions"
+  },
+  "%lld yours": {
+    "one": "%lld yours",
+    "other": "%lld yours"
+  },
+  "%lld yours open": {
+    "one": "%lld yours open",
+    "other": "%lld yours open"
+  },
+  "All %lld actions": {
+    "one": "%lld action",
+    "other": "All %lld actions"
+  },
+  "apps": {
+    "one": "app",
+    "other": "apps"
+  },
+  "Blockers": {
+    "one": "Blocker",
+    "other": "Blockers"
+  },
+  "Delete all %lld recordings?": {
+    "one": "Delete all %lld recordings?",
+    "other": "Delete all %lld recordings?"
+  },
+  "Last %lld days": {
+    "one": "Last %lld day",
+    "other": "Last %lld days"
+  },
+  "meetings": {
+    "one": "meeting",
+    "other": "meetings"
+  },
+  "recording.noun": "Recording",
+  "status.done": "Done",
+  "status.open": "Open",
+  "The last %lld days": {
+    "one": "The last %lld day",
+    "other": "The last %lld days"
+  }
+}

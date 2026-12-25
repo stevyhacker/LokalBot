@@ -29,9 +29,9 @@ public enum ActionOrdering {
 
         public var title: String {
             switch self {
-            case .mine: "Mine"
-            case .others: "Others"
-            case .unclear: "Owner unclear"
+            case .mine: String(localized: "Mine")
+            case .others: String(localized: "Others")
+            case .unclear: String(localized: "Owner unclear")
             }
         }
 
@@ -49,12 +49,12 @@ public enum ActionOrdering {
 
         public var title: String {
             switch self {
-            case .overdue: "Overdue"
-            case .today: "Today"
-            case .thisWeek: "This week"
-            case .later: "Later"
-            case .earlier: "Earlier"
-            case .noDate: "No due date"
+            case .overdue: String(localized: "Overdue")
+            case .today: String(localized: "Today")
+            case .thisWeek: String(localized: "This week")
+            case .later: String(localized: "Later")
+            case .earlier: String(localized: "Earlier")
+            case .noDate: String(localized: "No due date")
             }
         }
     }
