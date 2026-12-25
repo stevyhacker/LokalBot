@@ -212,8 +212,9 @@ protect them at least as much as Microsoft's own terms.
 The app doesn't include any AI model. It downloads the ones below when you
 choose them, or when you turn on a feature that needs them, and each stays
 under the license of the model it comes from. The speech models are
-sherpa-onnx's ONNX conversions from its `asr-models`,
-`speaker-segmentation-models`, `speaker-recongition-models` and `tts-models` releases
+sherpa-onnx's ONNX conversions pinned by commit on Hugging Face (`csukuangfj`
+and `csukuangfj2`) plus `silero_vad.onnx` and `kokoro-multi-lang-v1_0` from
+sherpa-onnx's `asr-models` and `tts-models` releases
 (https://github.com/k2-fsa/sherpa-onnx/releases), the ocrs models come from
 ocrs's own storage, Tesseract's language data comes from GitHub, and the text
 models come from Hugging Face, each pinned to a revision or digest. Tesseract

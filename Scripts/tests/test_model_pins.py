@@ -1,4 +1,5 @@
 """check-model-pins.py must keep finding every pin and flag a replaced asset."""
+import hashlib
 import importlib.util
 from pathlib import Path
 import unittest
@@ -10,6 +11,9 @@ SPEC.loader.exec_module(pins)
 
 URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/model.tar.bz2"
 PIN = pins.Pin("source", URL, 10, "a" * 64)
+REV = "0123456789abcdef0123456789abcdef01234567"
+HF_URL = f"https://huggingface.co/csukuangfj/example/resolve/{REV}/tokens.txt"
+HF_PIN = pins.Pin("source", HF_URL, 5, hashlib.sha256(b"hello").hexdigest())
 
 
 class ModelPinTests(unittest.TestCase):
@@ -18,8 +22,11 @@ class ModelPinTests(unittest.TestCase):
         by_source = {source: [pin for pin in found if pin.source == source]
                      for source in (pins.KOKORO, pins.ONNX, pins.RUST)}
         self.assertEqual([pin.asset for pin in by_source[pins.KOKORO]], ["kokoro-multi-lang-v1_0.tar.bz2"])
-        self.assertEqual(len(by_source[pins.ONNX]), 2)
-        self.assertGreaterEqual(len(by_source[pins.RUST]), 7)
+        self.assertEqual(len(by_source[pins.ONNX]), 4)
+        self.assertTrue(all(pin.hf is not None for pin in by_source[pins.ONNX]))
+        self.assertGreaterEqual(len(by_source[pins.RUST]), 25)
+        self.assertTrue(any(pin.release is not None for pin in by_source[pins.RUST]))
+        self.assertTrue(any(pin.hf is not None for pin in by_source[pins.RUST]))
         for pin in found:
             self.assertRegex(pin.sha256, r"^[0-9a-f]{64}$", pin)
             self.assertGreater(pin.size, 0, pin)
@@ -32,6 +39,20 @@ class ModelPinTests(unittest.TestCase):
             size: 1_000,
         '''
         self.assertEqual(pins.rust_pins(source), [pins.Pin(pins.RUST, URL, 1000, "b" * 64)])
+
+    def test_rust_huggingface_files_are_parsed(self):
+        source = f'''HuggingFaceFiles {{
+            repo: "csukuangfj/example",
+            revision: "{REV}",
+            files: &[
+                PinnedFile {{
+                    path: "tokens.txt",
+                    size: 5,
+                    sha256: "{HF_PIN.sha256}",
+                }},
+            ],
+        }}'''
+        self.assertEqual(pins.rust_pins(source), [pins.Pin(pins.RUST, HF_URL, 5, HF_PIN.sha256)])
 
     def test_both_apps_pin_the_same_files(self):
         self.assertEqual(pins.disagreements(pins.all_pins()), [])
@@ -57,6 +78,17 @@ class ModelPinTests(unittest.TestCase):
 
     def test_a_removed_asset_is_reported(self):
         self.assertIn("no longer has", pins.compare(PIN, None))
+
+    def test_hf_lfs_entry_passes_and_flags_mismatches(self):
+        lfs_pin = pins.Pin("source", HF_URL, 10, "c" * 64)
+        self.assertIsNone(pins.compare_hf(lfs_pin, {"size": 10, "lfs": {"oid": "c" * 64}}))
+        self.assertIn("11 served", pins.compare_hf(lfs_pin, {"size": 11, "lfs": {"oid": "c" * 64}}))
+        self.assertIn("d" * 64, pins.compare_hf(lfs_pin, {"size": 10, "lfs": {"oid": "d" * 64}}))
+        self.assertIn("no longer has", pins.compare_hf(lfs_pin, None))
+
+    def test_hf_git_blob_is_verified_by_bytes(self):
+        self.assertIsNone(pins.compare_hf(HF_PIN, {"size": 5}, fetch_bytes=lambda _: b"hello"))
+        self.assertIn("SHA-256", pins.compare_hf(HF_PIN, {"size": 5}, fetch_bytes=lambda _: b"wrong"))
 
 
 if __name__ == "__main__":
