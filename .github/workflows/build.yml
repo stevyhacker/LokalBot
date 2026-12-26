@@ -286,22 +286,12 @@ jobs:
           CODE_SIGNING_ALLOWED: "NO"
         run: python3 Scripts/ci/test-products.py unpack unit
       - name: Fetch pinned Bun for the model stub
-        run: echo "TEST_RUNNER_LOKALBOT_TEST_BUN=$(bash Scripts/ci/fetch-bun.sh | tail -1)" >> "$GITHUB_ENV"
-      - name: Require the verified Silero model before starting test processes
-        wait: silero
-      # The workday and the crash probe run beside the unit tests instead of
-      # waiting for another macOS runner. Each keeps its own library, defaults
-      # suite, temp folder and stub port. The workday reports through the
-      # day-in-the-life job, so its failure does not fail the unit tests.
-      - name: Run one synthetic workday through the real pipelines
-        id: workday
+        id: bun
         background: true
-        continue-on-error: true
-        timeout-minutes: 15
         run: |
-          export LOKALBOT_TEST_BUN="$TEST_RUNNER_LOKALBOT_TEST_BUN"
-          export LOKALBOT_APP="$PWD/.build/dd/Build/Products/Debug/LokalBot.app"
-          bash Scripts/test/day-in-the-life.sh 2>&1 | tee .build/day-in-the-life.log
+          bun=$(bash Scripts/ci/fetch-bun.sh | tail -1)
+          test -x "$bun"
+          echo "TEST_RUNNER_LOKALBOT_TEST_BUN=$bun" >> "$GITHUB_ENV"
       - name: Verify audio recovery after SIGKILL
         id: audio-recovery
         background: true
@@ -313,11 +303,25 @@ jobs:
         background: true
         timeout-minutes: 10
         run: python3 -m unittest discover -s Scripts/tests -v -k SeedProfileTests -k CotypingProbeContractTests
+      - name: Wait for the model stub runtime
+        wait: bun
       - name: Verify Agent Mode extension boundaries (standalone)
         id: pi-runtime
         background: true
         timeout-minutes: 5
         run: LOKALBOT_TEST_BUN="$TEST_RUNNER_LOKALBOT_TEST_BUN" bash Scripts/tests/run-pi-runtime-tests.sh --standalone
+      - name: Finish Silero preparation before accessing the shared model directory
+        wait: silero
+      - name: Run one synthetic workday through the real pipelines
+        id: workday
+        if: ${{ !cancelled() && steps.bun.outcome == 'success' }}
+        background: true
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          export LOKALBOT_TEST_BUN="$TEST_RUNNER_LOKALBOT_TEST_BUN"
+          export LOKALBOT_APP="$PWD/.build/dd/Build/Products/Debug/LokalBot.app"
+          bash Scripts/test/day-in-the-life.sh 2>&1 | tee .build/day-in-the-life.log
       - name: Run unit tests without rebuilding
         env:
           TEST_RUNNER_CI: "true"

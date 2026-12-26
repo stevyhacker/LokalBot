@@ -63,3 +63,17 @@ class PrepareUnitVADTests(unittest.TestCase):
         self.assertLess(start, wait)
         self.assertLess(wait, workflow.index("Scripts/test/day-in-the-life.sh"))
         self.assertLess(wait, workflow.index("xcodebuild test-without-building"))
+
+    def test_silero_failure_blocks_xctest_but_preserves_the_other_checks(self):
+        workflow = (ROOT / ".github/workflows/build.yml").read_text().split("\n  tests:\n", 1)[1]
+        before, after = workflow.split("wait: silero", 1)
+        preparing, ready = before.split("wait: bun", 1)
+        for probe in ("audio-recovery", "macos-helpers"):
+            self.assertIn(f"id: {probe}\n        background: true", preparing)
+        self.assertIn("id: pi-runtime\n        background: true", ready)
+        self.assertNotIn("continue-on-error:", before.split("id: silero\n", 1)[1].split("run:", 1)[0])
+        self.assertLess(preparing.index("test-products.py unpack unit"), preparing.index("id: bun\n"))
+        workday = after.split("id: workday\n", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: ${{ !cancelled() && steps.bun.outcome == 'success' }}", workday)
+        xctest = after.split("Run unit tests without rebuilding\n", 1)[1].split("run:", 1)[0]
+        self.assertNotIn("if:", xctest)
