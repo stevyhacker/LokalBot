@@ -183,9 +183,13 @@ Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetin
 
 ### The Meetings filter takes meeting IDs from FTS5's stored rows
 
-Reading one column of `docs` makes FTS5 load the whole row, text included, for every match, and the Mac runs this query on the main thread. The filter joins the matched rowids to `docs_content`, the table where FTS5 keeps the same rows, and reads only the meeting ID column (`c1`); the scan for Chinese, Japanese and Korean rows reads that table too. `search_document_rows` holds the same IDs and is slightly faster, but it is a copy: a library opened by a version older than 0.2.0 after an upgrade gets rows with no mapping or another meeting's, and the filter would then miss meetings. `CROSS JOIN` fixes the order, matches first and then one row by its rowid, so the plan does not depend on `sqlite_stat` tables. The column order in `CREATE VIRTUAL TABLE docs` is part of this query.
+Reading a column of `docs` makes FTS5 load the full text for each match. On the Mac this runs on the main thread. The filter joins matching rowids to `docs_content`, where FTS5 keeps those rows, and reads the meeting ID from `c1`. The Chinese, Japanese and Korean substring scan reads that table directly too. These queries depend on the column order in `CREATE VIRTUAL TABLE docs`.
 
-Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDsSQL`, `SearchIndex.substringMeetingIDsSQL`), `LinuxWindows/crates/lokalbot-core/src/search.rs` (`MATCHING_MEETING_IDS_SQL`), `LokalBotTests/Services/Search/MeetingContentLookupTests.swift`.
+The slightly faster `search_document_rows` mapping is a separate copy. A library opened by a version older than 0.2.0 after an upgrade can have missing or stale mappings, which would cause the filter to miss meetings.
+
+`CROSS JOIN` puts the FTS matches first. If the planner still believes that `docs_content` has one row, it can scan that entire table for each match. The filter checks `EXPLAIN QUERY PLAN` before each lookup and uses the original `docs` query unless SQLite reports an integer primary key lookup on the stored row. This also handles unrecognized plan output. A correlated subquery avoided repeated scans in testing but gave up about half the measured speedup.
+
+Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDsSQL`, `SearchIndex.substringMeetingIDsSQL`), `LinuxWindows/crates/lokalbot-core/src/search.rs` (`matching_meeting_ids_sql`), `LokalBotTests/Services/Search/MeetingContentLookupTests.swift`.
 
 ### Index writes recheck deletion and freshness inside their write transaction
 

@@ -124,26 +124,60 @@ final class MeetingContentLookupTests: XCTestCase {
         XCTAssertEqual(index.matchingMeetingIDs("pricing"), [])
     }
 
+    private func plan(_ sql: String, _ values: [Any], in database: SQLiteDatabase) throws -> [String] {
+        try database.queryChecked("EXPLAIN QUERY PLAN \(sql)", bind: values) { statement in
+            sqlite3_column_text(statement, 3).map { String(cString: $0) }
+        }
+    }
+
+    private func assertSubstringLookupIsOnePass(in database: SQLiteDatabase) throws {
+        let steps = try plan(SearchIndex.substringMeetingIDsSQL(conditions: ["text LIKE ?1", Self.liveCondition]),
+                             ["%a%"], in: database)
+        XCTAssertEqual(steps.filter { $0.hasPrefix("SCAN") }, ["SCAN docs_content"], "\(steps)")
+    }
+
     func testLookupsReadStoredRowsDirectlyWithAndWithoutPlannerStatistics() throws {
         let index = SearchIndex(databaseURL: url)
         let database = try XCTUnwrap(SQLiteDatabase(url: url))
         for text in Self.texts { addDocument(text, meeting: UUID().uuidString, to: database, mapped: nil) }
         XCTAssertFalse(index.matchingMeetingIDs("pricing").isEmpty)
 
-        func plan(_ sql: String, _ values: [Any]) throws -> [String] {
-            try database.queryChecked("EXPLAIN QUERY PLAN \(sql)", bind: values) { statement in
-                sqlite3_column_text(statement, 3).map { String(cString: $0) }
-            }
-        }
+        let match = "\"a\" *"
         for analyzed in [false, true] {
             if analyzed { XCTAssertTrue(database.exec("ANALYZE")) }
             XCTAssertEqual(database.hasRow("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'"), analyzed)
-            let words = try plan(SearchIndex.matchingMeetingIDsSQL, ["\"a\" *"])
-            let scan = try XCTUnwrap(words.firstIndex { $0.hasPrefix("SCAN docs VIRTUAL TABLE") }, "\(words)")
-            XCTAssertEqual(words[scan + 1], "SEARCH stored USING INTEGER PRIMARY KEY (rowid=?)", "\(words)")
-            let substrings = try plan(SearchIndex.substringMeetingIDsSQL(conditions: ["text LIKE ?1"]), ["%a%"])
-            XCTAssertTrue(substrings.contains("SCAN docs_content"), "\(substrings)")
-            XCTAssertFalse(substrings.contains { $0.contains("VIRTUAL TABLE") }, "\(substrings)")
+            let steps = try plan(SearchIndex.matchingMeetingIDsSQL(for: match, in: database), [match], in: database)
+            XCTAssertTrue(steps.contains("SEARCH stored USING INTEGER PRIMARY KEY (rowid=?)"), "\(steps)")
+            try assertSubstringLookupIsOnePass(in: database)
+        }
+    }
+
+    func testStaleStatisticsNeverScanTheStoredRowsForEveryMatch() throws {
+        let writer = SearchIndex(databaseURL: url)
+        var meetings: Set<UUID> = [UUID()]
+        do {
+            let database = try XCTUnwrap(SQLiteDatabase(url: url))
+            addDocument("pricing 对比度", meeting: try XCTUnwrap(meetings.first).uuidString, to: database, mapped: nil)
+            XCTAssertTrue(database.exec("ANALYZE"))
+            for _ in 0..<500 {
+                let id = UUID()
+                meetings.insert(id)
+                addDocument("pricing 对比度", meeting: id.uuidString, to: database, mapped: nil)
+            }
+        }
+        XCTAssertEqual(writer.matchingMeetingIDs("pricing"), meetings)
+
+        let match = "\"pricing\" *"
+        for readOnly in [false, true] {
+            let reopened = try XCTUnwrap(SQLiteDatabase(url: url, readOnly: readOnly))
+            let steps = try plan(SearchIndex.matchingMeetingIDsSQL(for: match, in: reopened), [match], in: reopened)
+            XCTAssertEqual(steps.filter { $0.hasPrefix("SCAN") && !$0.contains("VIRTUAL TABLE") && $0 != "SCAN matched" },
+                           [], "\(steps)")
+            try assertSubstringLookupIsOnePass(in: reopened)
+            let index = SearchIndex(databaseURL: url, readOnly: readOnly)
+            for query in ["pricing", "对比度"] {
+                XCTAssertEqual(index.matchingMeetingIDs(query), meetings, query)
+            }
         }
     }
 }

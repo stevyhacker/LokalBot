@@ -320,7 +320,7 @@ final class SearchIndex {
         }.filter { !locallyDeletedMeetingIDs.contains($0.meetingID) }
     }
 
-    static let matchingMeetingIDsSQL = """
+    static let storedMeetingIDsSQL = """
         SELECT meeting_id FROM (
             SELECT DISTINCT stored.c1 AS meeting_id
             FROM docs CROSS JOIN docs_content AS stored ON stored.id = docs.rowid
@@ -331,6 +331,23 @@ final class SearchIndex {
             WHERE deleted.meeting_id = matched.meeting_id
         )
         """
+
+    static let fullRowMeetingIDsSQL = """
+        SELECT DISTINCT meeting_id FROM docs WHERE docs MATCH ?1
+          AND NOT EXISTS (
+              SELECT 1 FROM deleted_meetings AS deleted
+              WHERE deleted.meeting_id = docs.meeting_id
+          )
+        """
+
+    static func matchingMeetingIDsSQL(for match: String, in database: SQLiteDatabase) -> String {
+        let plan: [String] = database.query(
+            "EXPLAIN QUERY PLAN \(storedMeetingIDsSQL)", bind: [match]) { statement in
+            sqlite3_column_text(statement, 3).map { String(cString: $0) }
+        }
+        let readsByRowID = plan.contains { $0.hasPrefix("SEARCH stored USING INTEGER PRIMARY KEY") }
+        return readsByRowID ? storedMeetingIDsSQL : fullRowMeetingIDsSQL
+    }
 
     static func substringMeetingIDsSQL(conditions: [String]) -> String {
         """
@@ -344,7 +361,8 @@ final class SearchIndex {
         if CJKSearch.containsCJK(query) { return substringMeetingIDs(query, cjkRowsOnly: false) }
         guard let match = Self.ftsQuery(from: query, matchAll: true, dropStopWords: false),
               let database else { return [] }
-        let ids: [UUID] = database.query(Self.matchingMeetingIDsSQL, bind: [match]) { statement in
+        let ids: [UUID] = database.query(Self.matchingMeetingIDsSQL(for: match, in: database),
+                                         bind: [match]) { statement in
             sqlite3_column_text(statement, 0).flatMap { UUID(uuidString: String(cString: $0)) }
         }
         let found = Set(ids).subtracting(locallyDeletedMeetingIDs)
