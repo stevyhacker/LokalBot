@@ -281,6 +281,12 @@ A page asks the store for `limit + 1` rows. A meeting this build can't read is l
 
 Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Models/StoreTypes.swift` (`MeetingsPage.init(rows:limit:)`).
 
+### The list of recorded days doesn't open the days
+
+Timeline asks for up to ten years of day names on every load, so the store answers from the record keys and never reads a day's body. Reading them all, even only to check that they are valid JSON, grows with the whole library. The phone only stores bodies it has already parsed, so an unreadable one means the file was damaged; that day is listed and opens like a day with no record.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/client/queries.rs` (`ClientStore::days`).
+
 ### Name colours use the Mac's hue formula
 
 Android's name hue is the Mac's `CaptureStyle.color` hue in degrees: djb2 over the UTF-8 bytes with 64-bit unsigned wrapping arithmetic (tokens.json `nameColor`).

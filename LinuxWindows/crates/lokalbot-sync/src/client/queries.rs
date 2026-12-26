@@ -21,14 +21,6 @@ pub struct ActionFilter {
     pub due_before: Option<String>,
 }
 
-fn take<T>(items: Vec<T>, limit: u32) -> Vec<T> {
-    if limit == 0 {
-        items
-    } else {
-        items.into_iter().take(limit as usize).collect()
-    }
-}
-
 fn is_merged(meeting: &Value) -> bool {
     meeting.get("mergedInto").is_some_and(|v| !v.is_null())
 }
@@ -108,12 +100,7 @@ impl ClientStore {
     }
 
     pub fn days(&self, limit: u32) -> Result<Vec<String>> {
-        let days = self
-            .bodies(DAY, "key DESC")?
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect();
-        Ok(take(days, limit))
+        self.keys(DAY, "key DESC", limit)
     }
 
     pub fn day(&self, date: &str) -> Result<Option<String>> {

@@ -413,6 +413,16 @@ impl ClientStore {
         Ok(version.map(|v| v as u64))
     }
 
+    pub fn keys(&self, kind: &str, order_by: &str, limit: u32) -> Result<Vec<String>> {
+        let mut statement = self.db.prepare(&format!(
+            "SELECT key FROM records WHERE kind = ?1 AND deleted = 0 ORDER BY {order_by} LIMIT ?2"
+        ))?;
+        let limit = if limit == 0 { -1 } else { i64::from(limit) };
+        Ok(statement
+            .query_map(params![kind, limit], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     pub fn bodies(&self, kind: &str, order_by: &str) -> Result<Vec<(String, Value)>> {
         let mut statement = self.db.prepare(&format!(
             "SELECT key, body FROM records WHERE kind = ?1 AND deleted = 0 ORDER BY {order_by}"
