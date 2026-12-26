@@ -136,6 +136,31 @@ final class CotypingCoordinatorTests: XCTestCase {
         XCTAssertEqual(coordinator.state, .disabled("Cotyping is off."))
     }
 
+    func testTurningLearningOrAutocompleteOffDropsLearnedTermsAndKeepsTheExamples() {
+        defer { CotypingAXHelper.configureAppReadPolicy(CotypingAppReadPolicy()) }
+        settings.cotypingEnabled = true
+        settings.cotypingUseLocalLearning = true
+        let field = CotypingField(appName: "TextEdit", bundleID: "com.apple.TextEdit", processID: 0,
+            role: "AXTextArea", precedingText: "renewal contract review", trailingText: "", selectionLength: 0,
+            caretRect: .zero, isSecure: false, caretIsExact: true, learningScopeKey: "document-a")
+        for turnOff in [\AppSettings.cotypingUseLocalLearning, \AppSettings.cotypingEnabled] {
+            let box = CotypingSettingsBox(settings)
+            let coordinator = makeCoordinator(settingsBox: box)
+            let store = coordinator.learningStore
+            store.recordCompletedSuggestion(field: field, acceptedText: "the usual next step")
+            XCTAssertEqual(store.examples(for: field, limit: 1), ["the usual next step"])
+            XCTAssertEqual(store.learned.map(\.hasReadText), [true])
+
+            box.value[keyPath: turnOff] = false
+            XCTAssertTrue(AppState.cotypingLifecycleChanged(from: settings, to: box.value))
+            coordinator.applySettings()
+            coordinator.stop()
+
+            XCTAssertEqual(store.learned.map(\.hasReadText), [false])
+            XCTAssertEqual(store.exampleCount, 1)
+        }
+    }
+
     func testStopWithoutReasonReturnsToIdle() {
         settings.cotypingEnabled = false
         let coordinator = makeCoordinator()

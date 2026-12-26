@@ -1391,6 +1391,9 @@ impl Worker {
             }
             return;
         }
+        if !settings.cotyping_use_local_learning {
+            self.learning.drop_ranking_terms();
+        }
         if !settings.cotyping_use_clipboard {
             self.clipboard.clear();
             self.host.forget_clipboard();
@@ -3578,6 +3581,24 @@ mod tests {
         assert_eq!(h.next(), Some(AutocompleteUpdate::Clear));
         std::thread::sleep(Duration::from_millis(40));
         assert!(h.host.learning_saves.lock().is_empty());
+    }
+
+    #[test]
+    fn turning_learning_off_drops_the_ranking_terms_and_keeps_the_examples() {
+        let h = harness(&[], 0);
+        let mut worker = Worker::new(h.host.clone(), unbounded().0);
+        let settings = h.host.settings.lock().clone();
+        let field = google_doc("renewal contract review");
+        let place = place(&field, &field.before, &settings);
+        let now = chrono::Utc::now();
+        worker.learning.record(&place, "the usual next step", now);
+        assert_eq!(worker.learning.examples(&place, 1, now).len(), 1);
+        worker.on_settings_changed();
+        assert!(worker.learning.holds_ranking_terms());
+        h.host.settings.lock().cotyping_use_local_learning = false;
+        worker.on_settings_changed();
+        assert!(!worker.learning.holds_ranking_terms());
+        assert_eq!(worker.learning.len(), 1);
     }
 
     #[test]
