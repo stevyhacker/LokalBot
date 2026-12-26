@@ -399,4 +399,58 @@ final class ProjectLinksTests: XCTestCase {
         let suggested = projects.first { $0.name == "standalone-cli" }
         XCTAssertEqual(suggested?.kind, .suggestedWork)
     }
+
+    func testOneBuildSharesActivityAndBurstNamesBetweenProjects() {
+        let names = ["atlas", "borealis", "cobalt", "dynamo", "ember"]
+        let bursts = (0..<40).map { index in
+            CodingAgentBurst(
+                agent: .claudeCode, sessionID: "session-\(index)", title: "Synthetic task \(index)",
+                project: names[index % names.count], branch: "main",
+                start: now.addingTimeInterval(Double(-index - 1) * 3_600),
+                end: now.addingTimeInterval(Double(-index - 1) * 3_600 + 1_800), activeDuration: 1_800,
+                prompts: ["Synthetic request"], promptCount: 1, finalReply: nil, changedFiles: [],
+                changedFileCount: 0, actions: [], pullRequests: [], toolCallCount: 1)
+        }
+        let blocks = (0..<60).map { index in
+            ActivityBlock(id: Int64(index), app: index % 3 == 0 ? "Safari" : "Claude",
+                          title: index % 3 == 0 ? "Cobalt plan \(index)" : "",
+                          start: now.addingTimeInterval(Double(-index - 1) * 2_400),
+                          end: now.addingTimeInterval(Double(-index - 1) * 2_400 + 1_200))
+        }
+
+        func build(_ tracked: [String]) -> (profiles: [ProjectProfile], counts: ProjectLinkingWork.Counts) {
+            let work = ProjectLinkingWork()
+            let profiles = ProjectLinkingWork.$current.withValue(work) {
+                ProjectLinks.build(.init(curation: tracking(tracked), meetings: [], summaries: [:],
+                                         projections: [], activity: blocks, agentBursts: bursts), now: now)
+            }
+            return (profiles, work.counts)
+        }
+
+        let one = build(["Atlas"])
+        let five = build(["Atlas", "Borealis", "Cobalt", "Dynamo", "Ember"])
+        XCTAssertEqual(one.counts.shareComputations, 2 * blocks.count,
+                       "once for the work sessions, once for tracked time")
+        XCTAssertEqual(five.counts, one.counts, "more projects ask for no more work")
+        XCTAssertEqual(five.counts.nameLookups, names.count)
+
+        let attribution = TimelineProjectAttribution(
+            bursts: bursts, curation: tracking(["Atlas", "Borealis", "Cobalt", "Dynamo", "Ember"]))
+        for profile in five.profiles where profile.isTracked {
+            let expected = blocks.reduce(0) { total, block in
+                total + (attribution.shares(for: block).first { $0.project == profile.name }?.seconds ?? 0)
+            }
+            XCTAssertGreaterThan(expected, 0)
+            XCTAssertEqual(profile.days.reduce(0) { $0 + $1.seconds }, expected, accuracy: 0.001)
+        }
+    }
+
+    func testABurstOutsideTheBuildStillResolvesItsProject() {
+        let attribution = TimelineProjectAttribution(bursts: [], curation: tracking(["Atlas"]))
+        let burst = CodingAgentBurst(
+            agent: .codex, sessionID: "session", title: "Synthetic task", project: "atlas", branch: nil,
+            start: now, end: now.addingTimeInterval(60), activeDuration: 60, prompts: [], promptCount: 0,
+            finalReply: nil, changedFiles: [], changedFileCount: 0, actions: [], pullRequests: [], toolCallCount: 0)
+        XCTAssertEqual(attribution.canonicalProject(for: burst), "Atlas")
+    }
 }

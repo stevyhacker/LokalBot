@@ -48,6 +48,7 @@ pub struct Attribution {
     pub bursts: Vec<CodingAgentBurst>,
     projects: Vec<(String, Vec<HashSet<String>>)>,
     burst_projects: Vec<Option<String>>,
+    canonical_names: HashMap<String, Option<String>>,
     assignments: Vec<AssignmentEntry>,
     window_rules: Vec<WindowRule>,
     agent_project_rules: HashMap<String, String>,
@@ -66,6 +67,28 @@ pub fn ranked(mut shares: Vec<Share>) -> Vec<Share> {
             .then_with(|| a.project.cmp(&b.project))
     });
     shares
+}
+
+#[cfg(test)]
+pub(crate) mod linking_work {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SHARES: Cell<usize> = const { Cell::new(0) };
+        static NAMES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn record_share_computation() {
+        SHARES.set(SHARES.get() + 1);
+    }
+
+    pub(super) fn record_name_lookup() {
+        NAMES.set(NAMES.get() + 1);
+    }
+
+    pub(crate) fn take() -> (usize, usize) {
+        (SHARES.take(), NAMES.take())
+    }
 }
 
 fn sorted_terms(terms: &HashSet<String>) -> Vec<String> {
@@ -170,14 +193,17 @@ impl Attribution {
             .cloned()
             .collect();
         bursts.sort_by_key(|b| b.start);
+        let mut canonical_names: HashMap<String, Option<String>> = HashMap::new();
         let burst_projects: Vec<Option<String>> = bursts
             .iter()
             .map(|burst| {
-                Self::canonicalize(
-                    burst.work_project().as_deref(),
-                    &agent_project_rules,
-                    &tracked_matchers,
-                )
+                let raw = burst.work_project()?;
+                if let Some(known) = canonical_names.get(&raw) {
+                    return known.clone();
+                }
+                let name = Self::canonicalize(&raw, &agent_project_rules, &tracked_matchers);
+                canonical_names.insert(raw, name.clone());
+                name
             })
             .collect();
         let mut active: HashMap<String, f64> = HashMap::new();
@@ -266,6 +292,7 @@ impl Attribution {
             bursts,
             projects,
             burst_projects,
+            canonical_names,
             assignments,
             window_rules,
             agent_project_rules,
@@ -278,11 +305,11 @@ impl Attribution {
     }
 
     pub fn canonical_project(&self, burst: &CodingAgentBurst) -> Option<String> {
-        Self::canonicalize(
-            burst.work_project().as_deref(),
-            &self.agent_project_rules,
-            &self.tracked_matchers,
-        )
+        let raw = burst.work_project()?;
+        if let Some(known) = self.canonical_names.get(&raw) {
+            return known.clone();
+        }
+        Self::canonicalize(&raw, &self.agent_project_rules, &self.tracked_matchers)
     }
 
     pub fn tracked_project_id(&self, name: &str) -> Option<Uuid> {
@@ -305,11 +332,6 @@ impl Attribution {
             .iter()
             .find(|entry| entry.assignment.end > start && entry.assignment.start < end)
             .map(|entry| &entry.assignment)
-    }
-
-    pub fn shares(&self, block: &ActivityBlock) -> Vec<Share> {
-        let named = self.named_project(&block.title, &block.app);
-        self.shares_with(block, named.as_deref())
     }
 
     pub fn shares_of(&self, blocks: &[&ActivityBlock]) -> Vec<Vec<Share>> {
@@ -354,6 +376,8 @@ impl Attribution {
     }
 
     fn shares_with(&self, block: &ActivityBlock, named: Option<&str>) -> Vec<Share> {
+        #[cfg(test)]
+        linking_work::record_share_computation();
         let duration = seconds(block.end - block.start);
         if duration <= 0.0 || self.is_empty() {
             return Vec::new();
@@ -488,11 +512,12 @@ impl Attribution {
     }
 
     fn canonicalize(
-        raw_project: Option<&str>,
+        raw: &str,
         agent_rules: &HashMap<String, String>,
         matchers: &[TrackedMatcher],
     ) -> Option<String> {
-        let raw = raw_project?;
+        #[cfg(test)]
+        linking_work::record_name_lookup();
         let norm = crate::people::normalized(raw);
         if norm.is_empty() {
             return None;

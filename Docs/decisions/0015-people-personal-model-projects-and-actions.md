@@ -235,6 +235,12 @@ Lines like "**[00:13:21] Them 3:** text" from `transcript.md` are parsed by hand
 
 Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`ProjectLinks.transcriptLines(fromMarkdown:)`).
 
+### One build attributes each activity block once and resolves each agent project name once
+
+Every project profile needs the project shares of the same seven days of activity blocks, and work sessions, agent work and suggestions all ask which project an agent session belongs to. A build computes the block shares once, when the first profile asks for them, and keeps the resolved name of each distinct agent project with the attribution. Both live only as long as that build, so a changed name, rule or assignment applies to the next one without anything to invalidate. Transcripts are still read again for every phone publish: keeping them between publishes would hold transcript text in memory and needs its own decision.
+
+Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`AttributedActivity`), `LokalBot/Models/Timeline/TimelineProjectAttribution.swift` (`canonicalProject`), `LinuxWindows/crates/lokalbot-core/src/projects.rs` (`attributed_activity`), `LinuxWindows/crates/lokalbot-core/src/coding_agents/attribution.rs` (`canonical_project`).
+
 ## Memory routines
 
 ### Routines are fixed-scope and write one private file inside the chosen folder
