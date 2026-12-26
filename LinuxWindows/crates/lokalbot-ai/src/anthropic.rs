@@ -371,7 +371,7 @@ impl Engine {
         let attempt = |omitted: &BTreeSet<OptionalField>| -> Result<Completion> {
             let (body, fallbacks) = self.body(request, false, omitted)?;
             let headers = self.headers(fallbacks);
-            let agent = http::agent(&self.base, TIMEOUT);
+            let agent = http::reuse::agent(&self.base, TIMEOUT);
             let reply = http::post_json_with(&agent, &self.url(), &headers, &body)?;
             if !reply.ok() {
                 return Err(reply.status_error().into());

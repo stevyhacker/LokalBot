@@ -6,7 +6,16 @@ use serde_json::Value;
 
 use crate::error::AiError;
 
+pub(crate) mod reuse;
+
 pub(crate) fn agent(base_url: &str, timeout: Duration) -> ureq::Agent {
+    ureq::Agent::new_with_config(config(base_url, timeout).build())
+}
+
+fn config(
+    base_url: &str,
+    timeout: Duration,
+) -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     let mut builder = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
@@ -16,7 +25,7 @@ pub(crate) fn agent(base_url: &str, timeout: Duration) -> ureq::Agent {
     if lokalbot_core::access::is_loopback_url(base_url) {
         builder = builder.proxy(None);
     }
-    ureq::Agent::new_with_config(builder.build())
+    builder
 }
 
 pub(crate) struct Reply {
