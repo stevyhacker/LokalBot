@@ -221,7 +221,7 @@ fn run_session(
         tuning: tuning.clone(),
         sent_seq: 0,
         syncing: false,
-        deflate: false,
+        deflate_upto: 0,
         asked: false,
         uploading: false,
         incoming: None,
@@ -285,7 +285,7 @@ struct Worker<'a> {
     tuning: Tuning,
     sent_seq: u64,
     syncing: bool,
-    deflate: bool,
+    deflate_upto: u64,
     asked: bool,
     uploading: bool,
     incoming: Option<Incoming>,
@@ -345,7 +345,8 @@ impl Worker<'_> {
         match purpose.as_str() {
             "sync" => {
                 self.syncing = true;
-                self.deflate = deflate;
+                let first_sync = self.first_sync_snapshot(cursor);
+                self.deflate_upto = if deflate { first_sync } else { 0 };
                 self.catch_up(cursor)?;
             }
             "ask" => {}
@@ -434,6 +435,15 @@ impl Worker<'_> {
         }
     }
 
+    fn first_sync_snapshot(&self, cursor: u64) -> u64 {
+        self.inner
+            .store
+            .lock()
+            .first_sync_snapshot(&self.device.device_id, cursor)
+            .inspect_err(|e| log::warn!("companion session: sending plain records: {e}"))
+            .unwrap_or(0)
+    }
+
     fn catch_up(&mut self, cursor: u64) -> Result<()> {
         let (snapshot, keys) = {
             let store = self.inner.store.lock();
@@ -463,6 +473,7 @@ impl Worker<'_> {
     fn send_records(&self, keys: &[(String, String)], last_seq: u64) -> Result<()> {
         let mut batch: Vec<String> = Vec::new();
         let mut size = 0;
+        let mut newest = 0;
         for chunk in keys.chunks(64) {
             let envelopes: Vec<Envelope> = {
                 let store = self.inner.store.lock();
@@ -476,23 +487,25 @@ impl Worker<'_> {
                 let json = serde_json::to_string(&envelope)
                     .map_err(|e| SyncError::protocol(e.to_string()))?;
                 if !batch.is_empty() && size + json.len() > self.tuning.batch_bytes {
-                    self.send_batch(&batch, last_seq, false)?;
+                    self.send_batch(&batch, last_seq, false, newest)?;
                     batch.clear();
                     size = 0;
+                    newest = 0;
                 }
                 size += json.len() + 1;
+                newest = envelope.seq.max(newest);
                 batch.push(json);
             }
         }
-        self.send_batch(&batch, last_seq, true)
+        self.send_batch(&batch, last_seq, true, newest)
     }
 
-    fn send_batch(&self, items: &[String], last_seq: u64, done: bool) -> Result<()> {
+    fn send_batch(&self, items: &[String], last_seq: u64, done: bool, newest: u64) -> Result<()> {
         let json = format!(
             r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}}}"#,
             items.join(",")
         );
-        if self.deflate {
+        if newest <= self.deflate_upto {
             self.channel.send_bulk_json(json.as_bytes())
         } else {
             self.channel.send_json(json.as_bytes())

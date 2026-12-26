@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
-use super::{DESIGN_REVIEW, Host, Phone, days_after_latest, fast_tuning};
+use super::{DESIGN_REVIEW, Host, Phone, STANDUP, days_after_latest, fast_tuning};
 use crate::messages::{Envelope, Message};
 use crate::wire::{Channel, Inbox, PREFACE_SESSION, RawConn, session_handshake};
 use crate::{AskListener, ClientConfig, OpOutcome, SyncClient, SyncError};
@@ -1301,17 +1301,53 @@ fn stopping_the_server_closes_sessions_and_it_can_start_again() {
     assert_eq!(phone.client.sync(vec![address]).unwrap().received, 0);
 }
 
-fn publish_long_transcript(host: &Host) -> usize {
+fn publish_transcript(host: &Host, meeting: &str, word: &str) -> usize {
     let segments: Vec<Value> = (0..4_000)
-        .map(
-            |i| json!({ "start": i, "end": i + 1, "speaker": "Maya", "text": format!("line {i}") }),
-        )
+        .map(|i| json!({ "start": i, "end": i + 1, "speaker": "Maya", "text": format!("{word} {i}") }))
         .collect();
-    let body = json!({ "meetingId": DESIGN_REVIEW, "segments": segments }).to_string();
+    let body = json!({ "meetingId": meeting, "segments": segments }).to_string();
     host.server
-        .publish("transcript".into(), DESIGN_REVIEW.into(), body.clone())
+        .publish("transcript".into(), meeting.into(), body.clone())
         .unwrap();
     body.len()
+}
+
+fn publish_long_transcript(host: &Host) -> usize {
+    publish_transcript(host, DESIGN_REVIEW, "line")
+}
+
+fn bytes_from_host(host: &Host, sync: impl FnOnce(String)) -> usize {
+    let (address, from_host) = counting_proxy(host.server.bound_port());
+    sync(address);
+    from_host.load(Ordering::SeqCst)
+}
+
+fn say_hello(phone: &Phone, cursor: u64) -> (Arc<Channel>, Inbox) {
+    let (channel, inbox) = phone.client.connect_raw().unwrap();
+    channel
+        .send(&Message::Hello {
+            protocol_version: 1,
+            schema_version: 1,
+            device_id: phone.device_id.clone(),
+            cursor,
+            purpose: "sync".into(),
+            deflate: true,
+        })
+        .unwrap();
+    (channel, inbox)
+}
+
+fn sends_compressed(phone: &Phone, cursor: u64) -> bool {
+    let (channel, mut inbox) = say_hello(phone, cursor);
+    let deadline = Some(Instant::now() + Duration::from_secs(10));
+    loop {
+        match inbox.recv(&channel, &fast_tuning(), deadline) {
+            Ok(Message::Records { done: true, .. }) => return false,
+            Ok(_) => {}
+            Err(SyncError::Protocol(_)) => return true,
+            Err(other) => panic!("{other:?}"),
+        }
+    }
 }
 
 fn counting_proxy(host_port: u16) -> (String, Arc<AtomicUsize>) {
@@ -1374,4 +1410,63 @@ fn a_phone_that_does_not_offer_compression_gets_plain_records() {
         _ => 0,
     });
     assert_eq!(items.sum::<usize>(), 19);
+}
+
+#[test]
+fn syncs_after_the_first_are_plain() {
+    let host = Host::new();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    phone.client.sync(vec![]).unwrap();
+    let changed = publish_transcript(&host, DESIGN_REVIEW, "changed");
+    let sent = bytes_from_host(&host, |address| {
+        assert_eq!(phone.client.sync(vec![address]).unwrap().received, 1);
+    });
+    assert!(sent > changed, "{sent} of {changed}");
+}
+
+#[test]
+fn a_device_that_always_claims_a_first_sync_gets_changed_records_plain() {
+    let host = Host::empty();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    assert!(sends_compressed(&phone, 0));
+    assert!(sends_compressed(&phone, 0));
+    publish_transcript(&host, DESIGN_REVIEW, "changed");
+    assert!(!sends_compressed(&phone, 0));
+    assert!(!sends_compressed(&phone, 0));
+}
+
+#[test]
+fn a_device_that_synced_before_compression_existed_stays_plain() {
+    let host = Host::empty();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    assert!(!sends_compressed(&phone, 1));
+    assert!(!sends_compressed(&phone, 0));
+}
+
+#[test]
+fn a_cut_first_sync_retries_compressed_except_for_changed_records() {
+    let host = Host::new();
+    let mut tuning = fast_tuning();
+    tuning.batch_bytes = 2048;
+    host.server.set_tuning(tuning);
+    let unchanged = publish_transcript(&host, STANDUP, "line");
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (channel, mut inbox) = say_hello(&phone, 0);
+    recv_until(&channel, &mut inbox, |m| {
+        matches!(m, Message::Welcome { .. })
+    });
+    channel.close();
+    let changed = publish_transcript(&host, DESIGN_REVIEW, "changed");
+    let sent = bytes_from_host(&host, |address| {
+        phone.client.sync(vec![address]).unwrap();
+    });
+    assert!(sent > changed, "{sent} of {changed}");
+    assert!(
+        sent < changed + unchanged / 2,
+        "{sent} of {changed} + {unchanged}"
+    );
 }

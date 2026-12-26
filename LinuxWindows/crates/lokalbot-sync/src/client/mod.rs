@@ -699,7 +699,7 @@ impl SyncClient {
         purpose: &str,
         cancel: Option<&CancelToken>,
     ) -> Result<String> {
-        let deflate = purpose == "sync";
+        let deflate = purpose == "sync" && cursor == 0;
         if deflate {
             inbox.accept_deflate();
         }
