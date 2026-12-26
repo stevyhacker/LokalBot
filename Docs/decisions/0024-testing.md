@@ -37,6 +37,8 @@ Where: `LokalBotTests/Engines/LlamaCoreSmokeTests.swift` (`testBackendInitAndDef
 
 Build asks Xcode to distribute unit test classes across two workers in a single test invocation. This leaves capacity for the synthetic workday, recovery probe and script tests that already run on the same machine. A single result bundle keeps the full list of opt-in skips enforceable. Local schemes and UI test scheduling are independent of this setting.
 
+Meeting imports can finish before the background search indexer opens its SQLite database. `MeetingImportFlowTests` waits for indexing to finish and the connection to close before deleting its temporary library. Otherwise the worker can crash during the next test's setup.
+
 The installed Silero speech test can run before anything else has populated FluidAudio's model directory. On the fresh hosted Mac, Build prepares the model alongside test product retrieval. XCTest requires every file to match the app's pinned speech catalog so the test stays offline and runs regardless of class order.
 
 The audio recovery probe, helper tests and Agent Mode checks start independently of Silero. The synthetic workday uses the app's transcription pipeline, which can populate that same directory and can also transcribe without voice detection. Build waits for the installer to finish to avoid competing writes. Once the compiled products and Bun are ready, the workday runs even if model verification failed. Its own check reports the outcome, while the failed model step still blocks XCTest and fails the unit job.
