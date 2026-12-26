@@ -120,6 +120,7 @@ struct FollowUpDraft: Codable, Equatable, Sendable {
         return FollowUpDraft(
             subject: "Follow-up: \(meeting.displayTitle)",
             body: sections.joined(separator: "\n"),
+            updatedAt: meeting.startedAt,
             seeded: true,
             reviewed: false,
             sourceMeetingID: meeting.id)
