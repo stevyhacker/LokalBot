@@ -33,7 +33,21 @@ runs:
         fi
 
     - name: Cache Rust build
+      if: runner.environment == 'github-hosted'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          LinuxWindows/target
+        key: lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
+        restore-keys: |
+          lokalbot-infer-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore Rust build
+      if: runner.environment == 'self-hosted'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |
           ~/.cargo/registry/index

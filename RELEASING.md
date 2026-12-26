@@ -219,7 +219,9 @@ stale products fail instead of rebuilding silently. When a Build or UI Tests job
 fails or never gets a runner ("The job was not acquired by Runner"), use **Re-run
 failed jobs**: the jobs that passed keep their results, and the re-run ones
 reuse the build from the earlier attempt of the same run. **Re-run all jobs**
-rebuilds everything. UI Tests runs on pull requests that are
+rebuilds everything. When GitHub is short of Mac runners, the maintainer's Mac can take the
+Build and Companion iOS jobs in a VM ([Mac CI in a VM](Scripts/ci/mac-vm/README.md)).
+Release jobs never run there. UI Tests runs on pull requests that are
 ready for review, weekly on `master`, and for a release candidate that its
 merged pull request's run doesn't cover, when `Scripts/release/prepare-release.sh`
 dispatches it with the candidate's SHA; it no longer runs on every `master`
