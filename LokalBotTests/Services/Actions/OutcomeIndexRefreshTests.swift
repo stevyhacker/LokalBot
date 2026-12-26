@@ -18,9 +18,21 @@ final class OutcomeIndexRefreshTests: XCTestCase {
         }
     }
 
+    private final class ReadFailures: @unchecked Sendable {
+        private let lock = NSLock()
+        private var paths: Set<String> = []
+
+        func set(_ urls: [URL]) { lock.withLock { paths = Set(urls.map(\.path)) } }
+        func read(_ url: URL) throws -> Data {
+            if lock.withLock({ paths.contains(url.path) }) { throw CocoaError(.fileReadUnknown) }
+            return try Data(contentsOf: url)
+        }
+    }
+
     private var root: URL!
     private var storage: StorageManager!
     private let loads = Loads()
+    private let failures = ReadFailures()
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("outcome-refresh-\(UUID())")
@@ -32,9 +44,10 @@ final class OutcomeIndexRefreshTests: XCTestCase {
     }
 
     private func makeIndex(settled: Bool = true) -> OutcomeIndex {
-        OutcomeIndex(storage: storage, load: { [loads] meeting, root in
+        OutcomeIndex(storage: storage, load: { [loads, failures] meeting, root in
             loads.add(meeting.id)
-            return LoadedOutcomes.load(for: meeting, root: root, now: settled ? Date().addingTimeInterval(60) : Date())
+            return LoadedOutcomes.load(for: meeting, root: root, now: settled ? Date().addingTimeInterval(60) : Date(),
+                                       read: failures.read)
         })
     }
 
@@ -179,6 +192,33 @@ final class OutcomeIndexRefreshTests: XCTestCase {
         XCTAssertEqual(loads.take(), [meeting.id, meeting.id])
     }
 
+    func testAPassingReadFailureIsReadAgainThoughTheFilesNeverChanged() throws {
+        let meeting = try makeMeeting("flaky"), untouched = try makeMeeting("untouched")
+        let meetings = [meeting, untouched]
+        try editState(of: meeting, due: "tomorrow")
+        try MeetingOutcomeStore.writeFollowUp(.init(subject: "Saved draft", seeded: false), to: folder(meeting))
+        for name in [MeetingOutcomeState.fileName, FollowUpDraft.fileName] {
+            let index = makeIndex()
+            let before = OutcomeSourceStamp(folder: folder(meeting).path)
+            failures.set([folder(meeting).appendingPathComponent(name)])
+            index.refresh(meetings: meetings)
+            index.refresh(meeting: meeting)
+            let damaged = try XCTUnwrap(index.projection(for: meeting.id))
+            XCTAssertEqual(damaged.state.actions.isEmpty, name == MeetingOutcomeState.fileName)
+            XCTAssertEqual(damaged.followUp.seeded, name == FollowUpDraft.fileName)
+
+            failures.set([])
+            XCTAssertEqual(OutcomeSourceStamp(folder: folder(meeting).path), before)
+            _ = loads.take()
+            index.refresh(meetings: meetings)
+            XCTAssertEqual(loads.take(), [meeting.id])
+            assertMatchesFreshIndex(index, meetings)
+            XCTAssertEqual(savedDrafts(index), savedDrafts(freshIndex(meetings)))
+            index.refresh(meetings: meetings)
+            XCTAssertEqual(loads.take(), [])
+        }
+    }
+
     func testDrivesWithoutDependableChangeTimesAreReadAgain() throws {
         let meeting = try makeMeeting("external")
         let index = OutcomeIndex(storage: storage, load: { [loads] meeting, root in
@@ -204,7 +244,7 @@ final class OutcomeIndexRefreshTests: XCTestCase {
             for step in 0..<60 {
                 let name = "s\(seed)-new\(step)"
                 let target = meetings.randomElement(using: &random)
-                switch Int.random(in: 0..<10, using: &random) {
+                switch Int.random(in: 0..<12, using: &random) {
                 case 0:
                     if let thread = index.allActionThreads.randomElement(using: &random) {
                         XCTAssertTrue(index.setStatus(
@@ -244,6 +284,28 @@ final class OutcomeIndexRefreshTests: XCTestCase {
                     }
                 case 8:
                     meetings.append(try makeMeeting(name, daysAgo: step % 9, action: "Send the weekly report"))
+                case 9:
+                    if let target {
+                        try editState(of: target, due: "tomorrow")
+                        try MeetingOutcomeStore.writeFollowUp(
+                            .init(subject: "Outside \(step)", updatedAt: target.startedAt, seeded: false), to: folder(target))
+                        let names = [MeetingOutcomeState.fileName, FollowUpDraft.fileName].filter { _ in
+                            Bool.random(using: &random)
+                        }
+                        failures.set(names.map { folder(target).appendingPathComponent($0) })
+                        index.refresh(meetings: meetings)
+                        failures.set([])
+                    }
+                case 10:
+                    if let target {
+                        let name = try XCTUnwrap(OutcomeSourceStamp.fileNames.randomElement(using: &random))
+                        let path = folder(target).appendingPathComponent(name).path
+                        if FileManager.default.fileExists(atPath: path) {
+                            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+                            index.refresh(meetings: meetings)
+                            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+                        }
+                    }
                 default:
                     if let position = meetings.indices.randomElement(using: &random) {
                         meetings[position].title = "Renamed \(step)"

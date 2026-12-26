@@ -1,8 +1,13 @@
 import Foundation
 
 enum MeetingOutcomeStore {
-    static func loadState(from folder: URL) -> MeetingOutcomeState {
-        decode(MeetingOutcomeState.self, at: folder.appendingPathComponent(MeetingOutcomeState.fileName))
+    struct Reader {
+        var read: (URL) throws -> Data = { try Data(contentsOf: $0) }
+        var didFail: (String) -> Void = { _ in }
+    }
+
+    static func loadState(from folder: URL, reader: Reader = Reader()) -> MeetingOutcomeState {
+        decode(MeetingOutcomeState.self, at: folder.appendingPathComponent(MeetingOutcomeState.fileName), reader)
             ?? MeetingOutcomeState()
     }
 
@@ -10,8 +15,8 @@ enum MeetingOutcomeStore {
         try write(state, to: folder.appendingPathComponent(MeetingOutcomeState.fileName))
     }
 
-    static func loadFollowUp(from folder: URL) -> FollowUpDraft? {
-        decode(FollowUpDraft.self, at: folder.appendingPathComponent(FollowUpDraft.fileName))
+    static func loadFollowUp(from folder: URL, reader: Reader = Reader()) -> FollowUpDraft? {
+        decode(FollowUpDraft.self, at: folder.appendingPathComponent(FollowUpDraft.fileName), reader)
     }
 
     static func writeFollowUp(_ draft: FollowUpDraft, to folder: URL) throws {
@@ -48,8 +53,7 @@ enum MeetingOutcomeStore {
         return reconciled
     }
 
-    private static func decode<T: Decodable>(_ type: T.Type, at url: URL) -> T? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
+    private static func decode<T: Decodable>(_ type: T.Type, at url: URL, _ reader: Reader) -> T? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)
@@ -61,7 +65,12 @@ enum MeetingOutcomeStore {
                 in: try decoder.singleValueContainer(),
                 debugDescription: "Invalid ISO-8601 date: \(value)")
         }
-        return try? decoder.decode(type, from: data)
+        do {
+            return try decoder.decode(type, from: reader.read(url))
+        } catch {
+            reader.didFail(url.lastPathComponent)
+            return nil
+        }
     }
 
     private static func write<T: Encodable>(_ value: T, to url: URL) throws {

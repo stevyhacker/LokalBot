@@ -34,6 +34,10 @@ struct OutcomeSourceStamp: Equatable, Sendable {
         files = Self.fileNames.map { FileStamp(path: folder + "/" + $0) }
     }
 
+    func hasFile(_ name: String) -> Bool {
+        zip(Self.fileNames, files).contains { $0 == name && $1 != nil }
+    }
+
     func isSettled(at date: Date) -> Bool {
         let limit = date.timeIntervalSince1970 - Self.settlingInterval
         return files.allSatisfy { file in
@@ -56,11 +60,16 @@ struct LoadedOutcomes: Sendable {
     let stamp: OutcomeSourceStamp?
 
     static func load(for meeting: Meeting, root: URL, now: Date = Date(),
+                     read: @escaping (URL) throws -> Data = { try Data(contentsOf: $0) },
                      keepsChangeTimes: (String) -> Bool = OutcomeSourceStamp.keepsChangeTimes) -> Self? {
         let folder = root.path + "/" + meeting.relativePath
         let stamp = OutcomeSourceStamp(folder: folder)
         let isTrusted = stamp.isSettled(at: now) && keepsChangeTimes(folder)
-        guard let projection = MeetingOutcomeProjection.load(for: meeting, root: root) else { return nil }
-        return Self(projection: projection, stamp: isTrusted ? stamp : nil)
+        var isComplete = true
+        let reader = MeetingOutcomeStore.Reader(read: read) { name in
+            if stamp.hasFile(name) { isComplete = false }
+        }
+        guard let projection = MeetingOutcomeProjection.load(for: meeting, root: root, reader: reader) else { return nil }
+        return Self(projection: projection, stamp: isTrusted && isComplete ? stamp : nil)
     }
 }
