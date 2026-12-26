@@ -26,56 +26,34 @@ verify_sha256() {
   fi
 }
 
-version_exceeds() {
-  local lhs_major lhs_minor lhs_patch rhs_major rhs_minor rhs_patch
-  IFS=. read -r lhs_major lhs_minor lhs_patch <<< "$1"
-  IFS=. read -r rhs_major rhs_minor rhs_patch <<< "$2"
-  lhs_minor=${lhs_minor:-0}; lhs_patch=${lhs_patch:-0}
-  rhs_minor=${rhs_minor:-0}; rhs_patch=${rhs_patch:-0}
-  (( lhs_major > rhs_major \
-     || (lhs_major == rhs_major && lhs_minor > rhs_minor) \
-     || (lhs_major == rhs_major && lhs_minor == rhs_minor && lhs_patch > rhs_patch) ))
-}
-
 validate_runtime() {
-  local file minos asr_help tts_help flag
+  local asr_help tts_help flag
   test -s "$1/libonnxruntime.dylib" && test -s "$1/libsherpa-onnx-c-api.dylib" || return 1
-for file in "$1/sherpa-onnx-offline" "$1/sherpa-onnx-offline-tts" "$1"/*.dylib; do
-  if ! file -b "$file" | grep -q 'Mach-O 64-bit.*arm64'; then
-    echo "fetch-sherpa: $file is not an arm64 Mach-O runtime" >&2
-    return 1
-  fi
-  minos=$(otool -l "$file" | awk '/minos/{print $2; exit}')
-  if [ -z "$minos" ] || version_exceeds "$minos" "$DEPLOYMENT_TARGET"; then
-    echo "fetch-sherpa: $file requires macOS ${minos:-unknown}; app supports $DEPLOYMENT_TARGET" >&2
-    return 1
-  fi
-  if ! otool -l "$file" | awk '
-    /cmd LC_RPATH/ { in_rpath = 1; next }
-    in_rpath && /path @loader_path/ { found = 1 }
-    in_rpath && /path / { in_rpath = 0 }
-    END { exit found ? 0 : 1 }
+  local files=("$1/sherpa-onnx-offline" "$1/sherpa-onnx-offline-tts" "$1"/*.dylib)
+  if ! file -b "${files[@]}" | awk -v count="${#files[@]}" '
+    /Mach-O 64-bit.*arm64/ { valid++ }
+    END { exit NR != count || valid != count }
   '; then
-    echo "fetch-sherpa: $file has no bundle-relative @loader_path rpath" >&2
+    echo "fetch-sherpa: expected $1 to contain only arm64 Mach-O runtimes" >&2
     return 1
   fi
-done
+  otool -l "${files[@]}" | awk -v vendor=sherpa -v target="$DEPLOYMENT_TARGET" \
+    -f Scripts/build/check-runtime-layout.awk "${files[@]}" || return 1
 
-asr_help=$(DYLD_LIBRARY_PATH="$1" "$1/sherpa-onnx-offline" --help 2>&1)
-for flag in --model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn; do
-  grep -q -- "$flag" <<< "$asr_help" || {
-    echo "fetch-sherpa: ASR runtime is missing required option $flag" >&2
-    return 1
-  }
-done
-tts_help=$(DYLD_LIBRARY_PATH="$1" "$1/sherpa-onnx-offline-tts" --help 2>&1)
-for flag in --kokoro-model --kokoro-voices --kokoro-tokens --kokoro-data-dir; do
-  grep -q -- "$flag" <<< "$tts_help" || {
-    echo "fetch-sherpa: TTS runtime is missing required option $flag" >&2
-    return 1
-  }
-done
-
+  asr_help=$(DYLD_LIBRARY_PATH="$1" "$1/sherpa-onnx-offline" --help 2>&1)
+  for flag in --model-type --nemo-ctc-model --sense-voice-model --sense-voice-use-itn; do
+    grep -q -- "$flag" <<< "$asr_help" || {
+      echo "fetch-sherpa: ASR runtime is missing required option $flag" >&2
+      return 1
+    }
+  done
+  tts_help=$(DYLD_LIBRARY_PATH="$1" "$1/sherpa-onnx-offline-tts" --help 2>&1)
+  for flag in --kokoro-model --kokoro-voices --kokoro-tokens --kokoro-data-dir; do
+    grep -q -- "$flag" <<< "$tts_help" || {
+      echo "fetch-sherpa: TTS runtime is missing required option $flag" >&2
+      return 1
+    }
+  done
 }
 
 if [ -x "$DEST/sherpa-onnx-offline" ] \

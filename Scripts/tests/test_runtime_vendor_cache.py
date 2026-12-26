@@ -16,12 +16,24 @@ class VendorCacheTests(unittest.TestCase):
         (self.root / "Scripts" / "build").mkdir(parents=True)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for script in ["fetch-llama.sh", "fetch-sherpa.sh"]:
+        for script in ["fetch-llama.sh", "fetch-sherpa.sh", "check-runtime-layout.awk"]:
             shutil.copyfile(Path(__file__).resolve().parents[1] / "build" / script, self.root / "Scripts" / "build" / script)
         self.stub("otool", '''#!/bin/sh
-printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-15.0}"
+shift
+for path do
+    [ "$path" != "${OMIT:-}" ] || continue
+    echo "$path:"
+    echo "minos ${TEST_MINOS:-15.0}"
+    echo "cmd LC_RPATH"
+    [ "$path" = "${NO_RPATH:-}" ] || echo "path @loader_path (offset 12)"
+done
 ''')
-        self.stub("file", "#!/bin/sh\necho 'Mach-O 64-bit arm64'\n")
+        self.stub("file", '''#!/bin/sh
+shift
+for path do
+    if [ "$path" = "${BAD_ARCH:-}" ]; then echo "Mach-O 64-bit x86_64"; else echo "Mach-O 64-bit arm64"; fi
+done
+''')
         self.stub("curl", "#!/bin/sh\necho 'NETWORK MUST NOT RUN' >&2\nexit 99\n")
         self.stub("cmake", "#!/bin/sh\nexit 99\n")
         self.stub("cargo", "#!/bin/sh\nexit 99\n")
@@ -83,6 +95,26 @@ printf 'minos %s\ncmd LC_RPATH\npath @loader_path (offset 12)\n' "${TEST_MINOS:-
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("expected 15.0", result.stderr)
         self.assertEqual(self.run_script("fetch-llama.sh").returncode, 0)
+
+    def test_every_file_needs_its_own_header_and_loader_path(self):
+        for runtime, script, library in [
+            ("llama-cpp", "fetch-llama.sh", "libggml.dylib"),
+            ("sherpa-onnx", "fetch-sherpa.sh", "libonnxruntime.dylib"),
+        ]:
+            self.prepare(runtime)
+            for failure in ("OMIT", "NO_RPATH"):
+                with self.subTest(runtime=runtime, failure=failure):
+                    result = self.run_script(script, **{failure: f"Vendor/{runtime}/{library}"})
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(library, result.stderr)
+
+    def test_sherpa_checks_each_architecture_and_compares_version_components(self):
+        self.prepare("sherpa-onnx")
+        self.assertEqual(self.run_script("fetch-sherpa.sh", TEST_MINOS="14.10.1").returncode, 0)
+        self.assertNotEqual(self.run_script("fetch-sherpa.sh", TEST_MINOS="15.0.1").returncode, 0)
+        result = self.run_script("fetch-sherpa.sh", BAD_ARCH="Vendor/sherpa-onnx/libonnxruntime.dylib")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("arm64", result.stderr)
 
     def test_missing_llama_dependency_does_not_pass_cached_marker(self):
         destination = self.prepare("llama-cpp")
