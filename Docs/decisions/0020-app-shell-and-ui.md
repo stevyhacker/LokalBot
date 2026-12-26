@@ -341,7 +341,7 @@ People and Projects share one build (`LibraryProfiles`). One build runs at a tim
 
 An explicit deletion drops the old contents of all three pages at once, even while they are hidden, and a build that started before the deletion is thrown away. The next time one of them opens it says it is loading. `evidence::removals` counts deletions per library: meetings, screen moments, time ranges, retention, coding-agent sessions, saved moments and cleared work memory. It is separate from `AppData.revision`, which also advances for every new activity block.
 
-Because a page can now open with older contents, an edit to people or projects starts from the saved choices on disk, not from the copy on screen. Otherwise it would overwrite a project assignment made from Timeline. While an earlier edit is still being saved, the next one starts from that edit instead, including after a deletion has emptied the page. Each save writes the whole file, so saves run in the order the edits were made.
+Because a page can now open with older contents, an edit to people or projects must not write back the copy on screen: that would overwrite a project assignment made from Timeline. Each edit is saved as a change applied to the file as it is on disk at that moment, under the library lock, never as a copy of the whole file from the page. So nothing the page has not seen yet can be lost, whether it came from Timeline, an earlier edit or a save of the other file. Saves run in the order the edits were made.
 
 A minimized window keeps its page, so People or Projects still rebuild there if one of them was showing.
 

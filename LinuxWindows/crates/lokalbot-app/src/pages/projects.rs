@@ -170,29 +170,27 @@ impl ProjectsPage {
         }));
     }
 
-    fn editable_curation(&mut self, cx: &App) -> ProjectCuration {
+    fn refresh_curation(&mut self, cx: &App) {
         if !self.profiles.read(cx).is_saving() {
             match self.data.read(cx).library.project_curation() {
                 Ok(curation) => self.curation = curation,
                 Err(err) => log::warn!("reading projects choices: {err:#}"),
             }
         }
-        self.curation.clone()
     }
 
-    fn save_curation(
+    fn edit_curation(
         &mut self,
-        curation: ProjectCuration,
-        select: Option<String>,
+        change: impl Fn(&mut ProjectCuration) -> bool + Send + 'static,
         cx: &mut Context<Self>,
-    ) {
-        self.curation = curation.clone();
-        if let Some(select) = select {
-            self.select(Some(select));
+    ) -> bool {
+        self.refresh_curation(cx);
+        if !change(&mut self.curation) {
+            return false;
         }
         self.profiles.update(cx, |profiles, cx| {
             profiles.save(
-                move |library| library.save_project_curation(&curation),
+                move |library| library.update_project_curation(change),
                 |err| {
                     lokalbot_i18n::format("Could not save project changes: {err}", &[("err", err)])
                 },
@@ -200,6 +198,7 @@ impl ProjectsPage {
             )
         });
         cx.notify();
+        true
     }
 
     fn track(&mut self, name: &str, other_names: Vec<String>, cx: &mut Context<Self>) {
@@ -207,23 +206,32 @@ impl ProjectsPage {
         if cleaned.is_empty() {
             return;
         }
-        let mut curation = self.editable_curation(cx);
-        if let Some(existing) = curation.tracked_named(&cleaned) {
+        self.refresh_curation(cx);
+        if let Some(existing) = self.curation.tracked_named(&cleaned) {
             self.select(Some(selection_id(existing.id)));
             cx.notify();
             return;
         }
         let key = lokalbot_core::people::normalized(&cleaned);
         let id = Uuid::new_v4();
-        let others = clean_other_names(&other_names, &cleaned);
-        curation.tracked.push(TrackedProject {
+        let project = TrackedProject {
             id,
+            other_names: clean_other_names(&other_names, &cleaned),
             name: cleaned,
-            other_names: others,
             created_at: lokalbot_core::time::now_seconds(),
-        });
-        curation.hidden_names.retain(|n| n != &key);
-        self.save_curation(curation, Some(selection_id(id)), cx);
+        };
+        self.edit_curation(
+            move |curation| {
+                if curation.tracked_named(&project.name).is_some() {
+                    return false;
+                }
+                curation.tracked.push(project.clone());
+                curation.hidden_names.retain(|n| n != &key);
+                true
+            },
+            cx,
+        );
+        self.select(Some(selection_id(id)));
     }
 
     fn rename(&mut self, id: Uuid, name: &str, other_names: Vec<String>, cx: &mut Context<Self>) {
@@ -231,42 +239,42 @@ impl ProjectsPage {
         if cleaned.is_empty() {
             return;
         }
-        let mut curation = self.editable_curation(cx);
-        let Some(project) = curation.tracked.iter_mut().find(|p| p.id == id) else {
-            return;
-        };
-        project.other_names = clean_other_names(&other_names, &cleaned);
-        project.name = cleaned;
-        self.save_curation(curation, None, cx);
+        let other_names = clean_other_names(&other_names, &cleaned);
+        self.edit_curation(
+            move |curation| {
+                let Some(project) = curation.tracked.iter_mut().find(|p| p.id == id) else {
+                    return false;
+                };
+                project.other_names = other_names.clone();
+                project.name = cleaned.clone();
+                true
+            },
+            cx,
+        );
     }
 
     fn stop_tracking(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.editable_curation(cx);
-        curation.stop_tracking(id);
+        self.edit_curation(move |curation| curation.stop_tracking(id), cx);
         self.select(None);
-        self.save_curation(curation, None, cx);
+        cx.notify();
         self.remove_note(id, cx);
     }
 
     fn remove_rule(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.editable_curation(cx);
-        if curation.remove_rule(id) {
-            self.save_curation(curation, None, cx);
-        }
+        self.edit_curation(move |curation| curation.remove_rule(id), cx);
     }
 
     fn merge(&mut self, source: Uuid, target: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.editable_curation(cx);
-        if curation.merge(source, target) {
-            self.save_curation(curation, Some(selection_id(target)), cx);
+        if self.edit_curation(move |curation| curation.merge(source, target), cx) {
+            self.select(Some(selection_id(target)));
             self.remove_note(source, cx);
         }
     }
 
     fn add_name(&mut self, name: &str, target: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.editable_curation(cx);
-        if curation.add_name(name, target) {
-            self.save_curation(curation, Some(selection_id(target)), cx);
+        let name = name.to_string();
+        if self.edit_curation(move |curation| curation.add_name(&name, target), cx) {
+            self.select(Some(selection_id(target)));
         }
     }
 
@@ -292,18 +300,29 @@ impl ProjectsPage {
                 .selection_after_removing(&project.id);
             self.select(next);
         }
-        let mut curation = self.editable_curation(cx);
-        curation.hidden_names.push(key);
-        self.save_curation(curation, None, cx);
+        self.edit_curation(
+            move |curation| {
+                let is_new = !curation.hidden_names.contains(&key);
+                if is_new {
+                    curation.hidden_names.push(key.clone());
+                }
+                is_new
+            },
+            cx,
+        );
     }
 
     fn restore_hidden(&mut self, cx: &mut Context<Self>) {
         if self.curation.hidden_names.is_empty() {
             return;
         }
-        let mut curation = self.editable_curation(cx);
-        curation.hidden_names.clear();
-        self.save_curation(curation, None, cx);
+        self.edit_curation(
+            |curation| {
+                curation.hidden_names.clear();
+                true
+            },
+            cx,
+        );
     }
 
     fn select(&mut self, id: Option<String>) {
@@ -805,7 +824,8 @@ mod tests {
     fn tracking_while_projects_load_keeps_choices_made_elsewhere(cx: &mut TestAppContext) {
         let test = TestLibrary::with_a_meeting(cx);
         let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
-        let page = test.open(cx, |window, cx| ProjectsPage::new(profiles, window, cx));
+        let shown = profiles.clone();
+        let page = test.open(cx, |window, cx| ProjectsPage::new(shown, window, cx));
         test.reload(cx);
         test.show(Section::Projects, cx);
         test.show(Section::Today, cx);
@@ -824,6 +844,18 @@ mod tests {
             .update(cx, |data, cx| data.mark_library_changed(cx));
         cx.run_until_parked();
 
+        profiles.update(cx, |profiles, cx| {
+            profiles.save(
+                |library| {
+                    library.update_people_curation(|curation| {
+                        curation.names.insert("name:bo".into(), "Bo Chosen".into());
+                        true
+                    })
+                },
+                |err| err,
+                cx,
+            )
+        });
         test.data
             .update(cx, |data, cx| data.navigate(Section::Projects, cx));
         page.update(cx, |page, cx| page.track("Borealis", Vec::new(), cx));
@@ -837,6 +869,7 @@ mod tests {
             .map(|project| project.name)
             .collect();
         assert_eq!(names, ["Atlas", "Borealis"]);
+        assert_eq!(test.library.people_curation().unwrap().names.len(), 1);
         page.read_with(cx, |page, _| {
             assert_eq!(page.snapshot.projects.len(), 2);
             assert!(

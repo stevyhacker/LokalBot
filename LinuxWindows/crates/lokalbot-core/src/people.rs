@@ -1422,6 +1422,19 @@ impl Library {
         Ok(())
     }
 
+    pub fn update_people_curation(
+        &self,
+        mutate: impl FnOnce(&mut PeopleCuration) -> bool,
+    ) -> Result<bool> {
+        let _lock = crate::evidence::StoreLock::acquire(self.paths().root())?;
+        let mut curation = self.people_curation()?;
+        if !mutate(&mut curation) {
+            return Ok(false);
+        }
+        self.save_people_curation(&curation)?;
+        Ok(true)
+    }
+
     pub fn people(&self) -> Result<Vec<PersonProfile>> {
         Ok(crate::projects::build_people_and_projects(self)?.0)
     }

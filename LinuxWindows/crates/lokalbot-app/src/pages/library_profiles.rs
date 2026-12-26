@@ -11,7 +11,7 @@ use crate::state::{AppData, Section};
 
 const PRELOAD_DELAY: Duration = Duration::from_secs(3);
 
-type Write = Box<dyn FnOnce(&Library) -> anyhow::Result<()> + Send>;
+type Write = Box<dyn FnOnce(&Library) -> Result<(), String> + Send>;
 
 #[derive(Default)]
 struct Writes {
@@ -27,7 +27,7 @@ impl Writes {
             .push_back(write);
     }
 
-    fn run_oldest(&self, library: &Library) -> anyhow::Result<()> {
+    fn run_oldest(&self, library: &Library) -> Result<(), String> {
         let _running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         let oldest = self
             .waiting
@@ -185,14 +185,18 @@ impl LibraryProfiles {
 
     pub fn save(
         &mut self,
-        write: impl FnOnce(&Library) -> anyhow::Result<()> + Send + 'static,
+        write: impl FnOnce(&Library) -> anyhow::Result<bool> + Send + 'static,
         failure: fn(String) -> String,
         cx: &mut Context<Self>,
     ) {
         self.load = None;
         self.loaded_revision = None;
         self.saves += 1;
-        self.writes.add(Box::new(write));
+        self.writes.add(Box::new(move |library| {
+            write(library)
+                .map(drop)
+                .map_err(|err| failure(format!("{err:#}")))
+        }));
         let writes = self.writes.clone();
         let data = self.data.clone();
         let library = data.read(cx).library.clone();
@@ -207,8 +211,8 @@ impl LibraryProfiles {
                 }
             });
             data.update(cx, |data, cx| {
-                if let Err(err) = result {
-                    data.show_error(failure(format!("{err:#}")), cx);
+                if let Err(message) = result {
+                    data.show_error(message, cx);
                 }
                 data.mark_library_changed(cx);
             });
@@ -296,13 +300,16 @@ mod tests {
         test.reload(cx);
         test.data
             .update(cx, |data, cx| data.navigate(Section::People, cx));
-        let mut curation = PeopleCuration::default();
-        curation
-            .names
-            .insert("name:ana example".into(), "Ana Renamed".into());
         profiles.update(cx, |profiles, cx| {
             profiles.save(
-                move |library| library.save_people_curation(&curation),
+                |library| {
+                    library.update_people_curation(|curation| {
+                        curation
+                            .names
+                            .insert("name:ana example".into(), "Ana Renamed".into());
+                        true
+                    })
+                },
                 |err| err,
                 cx,
             );
@@ -314,6 +321,35 @@ mod tests {
             1,
             "the load that follows the save reads what was saved"
         );
+    }
+
+    #[gpui_kit::test(iterations = 10)]
+    fn a_failed_save_reports_its_own_message(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        test.reload(cx);
+        for people_fail in [true, false] {
+            profiles.update(cx, |profiles, cx| {
+                let write = |fails: bool| {
+                    move |_: &Library| {
+                        anyhow::ensure!(!fails, "disk full");
+                        Ok(true)
+                    }
+                };
+                profiles.save(write(people_fail), |err| format!("people: {err}"), cx);
+                profiles.save(write(!people_fail), |err| format!("projects: {err}"), cx);
+            });
+            cx.run_until_parked();
+            let message = test.data.update(cx, |data, _| data.toast.take());
+            assert_eq!(
+                message.map(|toast| toast.message.to_string()).as_deref(),
+                Some(if people_fail {
+                    "people: disk full"
+                } else {
+                    "projects: disk full"
+                })
+            );
+        }
     }
 
     #[gpui_kit::test]

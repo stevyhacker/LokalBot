@@ -261,22 +261,24 @@ impl PeoplePage {
         }
     }
 
-    fn editable_curation(&mut self, cx: &App) -> PeopleCuration {
+    fn edit_curation(
+        &mut self,
+        change: impl Fn(&mut PeopleCuration) -> bool + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.profiles.read(cx).is_saving() {
             match self.data.read(cx).library.people_curation() {
                 Ok(curation) => self.curation = curation,
                 Err(err) => log::warn!("reading people choices: {err:#}"),
             }
         }
-        self.curation.clone()
-    }
-
-    fn save_curation(&mut self, curation: PeopleCuration, cx: &mut Context<Self>) {
-        self.curation = curation.clone();
+        if !change(&mut self.curation) {
+            return false;
+        }
         self.generation += 1;
         self.profiles.update(cx, |profiles, cx| {
             profiles.save(
-                move |library| library.save_people_curation(&curation),
+                move |library| library.update_people_curation(change),
                 |err| {
                     lokalbot_i18n::format("Could not save People changes: {err}", &[("err", err)])
                 },
@@ -284,6 +286,7 @@ impl PeoplePage {
             )
         });
         cx.notify();
+        true
     }
 
     fn rename(
@@ -294,14 +297,21 @@ impl PeoplePage {
         cx: &mut Context<Self>,
     ) {
         let cleaned = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut curation = self.editable_curation(cx);
-        for id in member_ids.iter().map(String::as_str).chain([person_id]) {
-            curation.names.remove(id);
-        }
-        if !lokalbot_core::people::normalized(&cleaned).is_empty() {
-            curation.names.insert(person_id.to_string(), cleaned);
-        }
-        self.save_curation(curation, cx);
+        let clears = lokalbot_core::people::normalized(&cleaned).is_empty();
+        let person_id = person_id.to_string();
+        let member_ids = member_ids.to_vec();
+        self.edit_curation(
+            move |curation| {
+                for id in member_ids.iter().chain([&person_id]) {
+                    curation.names.remove(id);
+                }
+                if !clears {
+                    curation.names.insert(person_id.clone(), cleaned.clone());
+                }
+                true
+            },
+            cx,
+        );
     }
 
     fn chosen_name(&self, person: &PersonProfile) -> Option<&String> {
@@ -311,38 +321,52 @@ impl PeoplePage {
     }
 
     fn merge(&mut self, source: &PersonProfile, target: &PersonProfile, cx: &mut Context<Self>) {
-        let mut curation = self.editable_curation(cx);
-        if curation.merge(source, target) {
-            self.select(Some(target.id.clone()));
-            self.save_curation(curation, cx);
+        let target_id = target.id.clone();
+        let (source, target) = (source.clone(), target.clone());
+        if self.edit_curation(move |curation| curation.merge(&source, &target), cx) {
+            self.select(Some(target_id));
         }
     }
 
     fn separate(&mut self, merge: &PersonMerge, cx: &mut Context<Self>) {
-        let mut curation = self.editable_curation(cx);
-        curation.merges.retain(|m| m != merge);
-        self.save_curation(curation, cx);
+        let merge = merge.clone();
+        self.edit_curation(
+            move |curation| {
+                curation.merges.retain(|m| *m != merge);
+                true
+            },
+            cx,
+        );
     }
 
     fn hide(&mut self, person: &PersonProfile, cx: &mut Context<Self>) {
-        if self.curation.hidden.iter().any(|h| h.id == person.id) {
-            return;
-        }
-        let mut curation = self.editable_curation(cx);
-        curation.hidden.push(HiddenPerson {
+        let hidden = HiddenPerson {
             id: person.id.clone(),
             name: person.name.clone(),
-        });
-        if self.selected.as_deref() == Some(person.id.as_str()) {
+        };
+        let hides = self.edit_curation(
+            move |curation| {
+                let is_new = !curation.hidden.iter().any(|h| h.id == hidden.id);
+                if is_new {
+                    curation.hidden.push(hidden.clone());
+                }
+                is_new
+            },
+            cx,
+        );
+        if hides && self.selected.as_deref() == Some(person.id.as_str()) {
             self.select(None);
         }
-        self.save_curation(curation, cx);
     }
 
     fn restore_hidden(&mut self, cx: &mut Context<Self>) {
-        let mut curation = self.editable_curation(cx);
-        curation.hidden.clear();
-        self.save_curation(curation, cx);
+        self.edit_curation(
+            |curation| {
+                curation.hidden.clear();
+                true
+            },
+            cx,
+        );
     }
 
     fn select(&mut self, id: Option<String>) {
@@ -812,5 +836,45 @@ mod tests {
         assert!(restored.hidden.is_empty());
         assert_eq!(restored.names, kept.names);
         assert_eq!(restored.merges, kept.merges);
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_during_a_projects_save_keeps_choices_made_elsewhere(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let shown = profiles.clone();
+        let page = test.open(cx, |window, cx| PeoplePage::new(shown, window, cx));
+        test.reload(cx);
+        test.show(Section::People, cx);
+        let ana = page.read_with(cx, |page, _| page.snapshot.people[0].clone());
+        test.library
+            .update_people_curation(|curation| {
+                curation.names.insert("name:bo".into(), "Bo Chosen".into());
+                true
+            })
+            .unwrap();
+        profiles.update(cx, |profiles, cx| {
+            profiles.save(
+                |library| {
+                    library.update_project_curation(|curation| {
+                        curation.hidden_names.push("echo".into());
+                        true
+                    })
+                },
+                |err| err,
+                cx,
+            )
+        });
+        page.update(cx, |page, cx| page.hide(&ana, cx));
+        cx.run_until_parked();
+
+        let kept = test.library.people_curation().unwrap();
+        assert_eq!(kept.names["name:bo"], "Bo Chosen");
+        assert_eq!(kept.hidden.len(), 1);
+        assert_eq!(
+            test.library.project_curation().unwrap().hidden_names,
+            ["echo"]
+        );
+        page.read_with(cx, |page, _| assert_eq!(page.curation, kept));
     }
 }
