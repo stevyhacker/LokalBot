@@ -153,6 +153,164 @@ struct AskModelTests {
         return session
     }
 
+    nonisolated private static func history(_ count: Int, conversation: String? = nil) -> [AskExchange] {
+        (0..<count).reversed().map { index in
+            let request = AskRequest(requestId: "q\(index)", conversationId: conversation ?? "c\(index)", question: "Question \(index)")
+            let result = AskResult(requestId: request.id, answer: "Answer \(index)", engineLabel: "Test",
+                                   answeredAt: Date(timeIntervalSince1970: TimeInterval(index)))
+            return AskExchange(request: request, result: result)
+        }
+    }
+
+    @Test(arguments: [499, 500, 501], [false, true])
+    func savingAnAnswerPreservesTheOpenFollowUpContext(count: Int, otherWindow: Bool) async throws {
+        let store = RefreshStubStore(paired: true)
+        await store.edit { $0.history = Self.history(count) }
+        let session = CompanionSession(store: store)
+        await session.start()
+        let reader = AskModel()
+        await reader.load(session)
+        let first = max(count - 500, 0)
+        reader.currentID = "c\(first)"
+        let writer = otherWindow ? AskModel() : reader
+        let revision = session.askRevision
+        writer.draft = "Any updates?"
+        await writer.submit(session)
+        #expect(session.askRevision != revision)
+        await reader.load(session)
+        #expect(reader.current?.turns.first?.id == "q\(first)")
+        #expect(await store.lookups == (count < 500 ? [] : [["q\(first)"]]))
+        reader.draft = "And then?"
+        await reader.submit(session)
+        let sent = try #require(await store.library.history?.first?.request)
+        #expect(sent.conversationId == "c\(first)")
+        #expect(sent.history.map(\.text) == ["Question \(first)", "Answer \(first)"] + (otherWindow ? [] : ["Any updates?", "Answer"]))
+        #expect(await store.historyLimits == [500, 500])
+    }
+
+    @Test func onlySixDisplacedExchangesFromTheOpenConversationAreRead() async throws {
+        let store = RefreshStubStore(paired: true)
+        await store.edit { $0.history = Self.history(20, conversation: "active") }
+        let session = CompanionSession(store: store)
+        await session.start()
+        let reader = AskModel()
+        await reader.load(session)
+        reader.currentID = "active"
+        await store.edit { $0.history?.insert(contentsOf: Self.history(1020).prefix(1000), at: 0) }
+        session.askHistoryDidChange()
+        await reader.load(session)
+        let ids = (14...19).map { "q\($0)" }
+        #expect(await store.lookups == [ids])
+        #expect(reader.current?.turns.map(\.id) == ids)
+        reader.draft = "Continue"
+        await reader.submit(session)
+        let sent = try #require(await store.library.history?.first?.request)
+        #expect(sent.history.count == 12)
+        #expect(sent.history.first?.text == "Question 14")
+        #expect(sent.history.last?.text == "Answer 19")
+        reader.newConversation()
+        await reader.load(session)
+        #expect(reader.turn("q19") == nil)
+        #expect(await store.lookups == [ids])
+    }
+
+    @Test(arguments: [true, false])
+    func failedHistoryReadsHideDisplacedAnswersAndRetryOnce(lookupOnly: Bool) async throws {
+        let store = RefreshStubStore(paired: true)
+        await store.edit { $0.history = Self.history(500) }
+        let session = CompanionSession(store: store)
+        await session.start()
+        let model = AskModel()
+        await model.load(session)
+        model.currentID = "c0"
+        model.draft = "Any updates?"
+        await model.submit(session)
+        await store.edit {
+            $0.readsFail = !lookupOnly
+            $0.lookupFails = lookupOnly
+        }
+        await model.load(session)
+        #expect(model.turn("q0") == nil)
+        await store.edit {
+            $0.readsFail = false
+            $0.lookupFails = false
+        }
+        let before = session.askRevision
+        await session.syncNow()
+        #expect(session.askRevision == before + 1)
+        await model.load(session)
+        #expect(model.current?.turns.count == 2)
+        #expect(model.current?.turns.first?.id == "q0")
+        #expect(await store.lookups.last == ["q0"])
+        await session.syncNow()
+        #expect(session.askRevision == before + 1)
+    }
+
+    @Test(arguments: ["remove", "revoke", "replace"])
+    func anAbsentAnswerIsNeverCarriedForward(_ change: String) async throws {
+        let store = RefreshStubStore(paired: true)
+        await store.edit { $0.history = Self.history(500) }
+        let session = CompanionSession(store: store)
+        await session.start()
+        let model = AskModel()
+        await model.load(session)
+        model.currentID = "c0"
+        let remaining = Array(Self.history(501).dropLast())
+        if change == "replace" {
+            let replacement = RefreshStubStore(paired: true)
+            await replacement.edit { $0.history = remaining }
+            await session.replaceStore(replacement)
+        } else if change == "revoke" {
+            await store.setPaired(false)
+            await store.edit { $0.history = [] }
+            await session.handleRevoked()
+        } else {
+            await store.edit { $0.history = remaining }
+            session.askHistoryDidChange()
+        }
+        await model.load(session)
+        #expect(model.turn("q0") == nil)
+        #expect(model.current?.turns.isEmpty == true)
+        if change == "revoke" {
+            #expect(session.mode == .unpaired)
+        } else {
+            model.draft = "Continue"
+            await model.submit(session)
+            let sent = try #require(try await session.store.askHistory(limit: 1).first?.request)
+            #expect(sent.history.isEmpty)
+        }
+    }
+
+    @Test func aLateLookupCannotRestoreAnswersFromAReplacedStore() async {
+        let store = RefreshStubStore(paired: true)
+        await store.edit { $0.history = Self.history(500) }
+        let session = CompanionSession(store: store)
+        await session.start()
+        let model = AskModel()
+        await model.load(session)
+        model.currentID = "c0"
+        let started = AsyncStream<Void>.makeStream()
+        let resume = AsyncStream<Void>.makeStream()
+        await store.edit {
+            $0.history = Self.history(501)
+            $0.beforeLookup = {
+                started.continuation.yield()
+                for await _ in resume.stream { break }
+            }
+        }
+        let loading = Task {
+            await model.load(session)
+            started.continuation.finish()
+        }
+        for await _ in started.stream { break }
+        await session.replaceStore(RefreshStubStore(paired: true))
+        await model.load(session)
+        resume.continuation.finish()
+        await loading.value
+        #expect(await store.lookups == [["q0"]])
+        #expect(model.conversations.allSatisfy { $0.turns.isEmpty })
+    }
+
     @Test(arguments: [true, false])
     func anotherWindowSeesSavedAnswersAndQueuedQuestions(reachable: Bool) async throws {
         let session = try await session(reachable: reachable)

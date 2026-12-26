@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS ask_history (
     result TEXT NOT NULL,
     answered_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS ask_history_request ON ask_history(request_id);
 CREATE TABLE IF NOT EXISTS recordings (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '',
@@ -699,20 +700,29 @@ impl ClientStore {
         let mut statement = self
             .db
             .prepare("SELECT request, result FROM ask_history ORDER BY id DESC LIMIT ?1")?;
-        let rows = statement
-            .query_map([limit], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows
-            .into_iter()
-            .map(|(request, result)| {
-                let request: Value = serde_json::from_str(&request).unwrap_or(Value::Null);
-                let result: Value = serde_json::from_str(&result).unwrap_or(Value::Null);
-                serde_json::json!({ "request": request, "result": result }).to_string()
-            })
-            .collect())
+        Ok(statement
+            .query_map([limit], ask_exchange_row)?
+            .collect::<rusqlite::Result<_>>()?)
     }
+
+    pub fn ask_exchanges(&self, request_ids: &[String]) -> Result<Vec<String>> {
+        let mut statement = self.db.prepare(
+            "SELECT request, result FROM ask_history WHERE request_id = ?1 ORDER BY id DESC LIMIT 1",
+        )?;
+        let mut exchanges = Vec::new();
+        for id in request_ids {
+            if let Some(exchange) = statement.query_row([id], ask_exchange_row).optional()? {
+                exchanges.push(exchange);
+            }
+        }
+        Ok(exchanges)
+    }
+}
+
+fn ask_exchange_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<String> {
+    let request: Value = serde_json::from_str(&row.get::<_, String>(0)?).unwrap_or(Value::Null);
+    let result: Value = serde_json::from_str(&row.get::<_, String>(1)?).unwrap_or(Value::Null);
+    Ok(json!({ "request": request, "result": result }).to_string())
 }
 
 fn pending_title(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {

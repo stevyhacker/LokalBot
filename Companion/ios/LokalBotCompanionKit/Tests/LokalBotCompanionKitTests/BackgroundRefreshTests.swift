@@ -44,6 +44,9 @@ struct StubLibrary: Sendable {
     var readsFail = false
     var pageGate: AsyncStream<Void>?
     var fixture: FixtureStore?
+    var history: [AskExchange]?
+    var lookupFails = false
+    var beforeLookup: (@Sendable () async -> Void)?
 }
 
 actor RefreshStubStore: CompanionStore {
@@ -53,6 +56,8 @@ actor RefreshStubStore: CompanionStore {
     let statusError: CompanionStoreError?
     let syncHandler: @Sendable ([String]) async throws -> SyncReport
     private(set) var syncCalls = 0
+    private(set) var historyLimits: [Int] = []
+    private(set) var lookups: [[String]] = []
 
     init(
         paired: Bool,
@@ -125,13 +130,26 @@ actor RefreshStubStore: CompanionStore {
     func renameMeeting(meetingID: String, title: String) async throws {}
     func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws { library.pendingOps += 1 }
     func ask(_ request: AskRequest, extraAddresses: [String], onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult {
-        throw CompanionStoreError.notPaired
+        guard library.history != nil else { throw CompanionStoreError.notPaired }
+        let result = AskResult(requestId: request.id, answer: "Answer", engineLabel: "Test", answeredAt: Date())
+        library.history?.insert(AskExchange(request: request, result: result), at: 0)
+        return result
     }
     func queueQuestion(_ request: AskRequest) async throws {}
     func queuedQuestions() async throws -> [AskRequest] { [] }
     func askHistory(limit: Int) async throws -> [AskExchange] {
+        historyLimits.append(limit)
         try readable()
+        if let history = library.history { return Array(history.prefix(limit)) }
         return await library.fixture?.askHistory(limit: limit) ?? []
+    }
+    func askExchanges(requestIDs: [String]) async throws -> [AskExchange] {
+        lookups.append(requestIDs)
+        await library.beforeLookup?()
+        try readable()
+        if library.lookupFails { throw CompanionStoreError.failed("Busy") }
+        if let history = library.history { return requestIDs.compactMap { id in history.first { $0.id == id } } }
+        return await library.fixture?.askExchanges(requestIDs: requestIDs) ?? []
     }
     func beginRecording(title: String?) async throws -> RecordingItem { throw CompanionStoreError.notPaired }
     func finishRecording(id: String, durationSeconds: Double) async throws -> RecordingItem { throw CompanionStoreError.notPaired }

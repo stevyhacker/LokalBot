@@ -275,6 +275,8 @@ An iOS screen shows nothing when a read of the local copy fails, so it can't kee
 
 Each iOS window has its own Ask conversation and draft. Saving an answer or queuing a question changes shared history independently of sync. Ask observes both library and history changes through `askRevision`, so other windows pick up those writes immediately while unrelated screens stay put. A history read that spans a change yields to the newer read, and reloading keeps local turns still in progress.
 
+On iOS a new answer in any window can push a turn from the open conversation past the newest 500 exchanges. The next question includes up to six exchanges. When the page is full, Ask checks up to six missing request IDs from the selected conversation against the local store. An index on `ask_history.request_id` keeps that lookup independent of the size of the conversation list. Only records returned by the store for that conversation reappear. A failed read leaves just the missing IDs for a retry, and changing conversations clears those IDs. Android already keeps the active turns separate from its recent list.
+
 Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`refresh(changed:)`, `read`, `pullToRefresh`, `askRevision`), `Companion/ios/App/Screens/Ask/AskScreen.swift`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/ReloadGate.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
 
 ### Phones show five destinations and a More page; Record is a button, not a menu item
