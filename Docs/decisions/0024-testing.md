@@ -101,6 +101,10 @@ Where: `Scripts/media/autocomplete-demo/stage.py` (`SETTINGS`).
 
 ## Windows and Linux tests and captures
 
+### Only GitHub-hosted desktop builds split off workspace tests
+
+Debug tests and release builds have separate Cargo profiles and neither needs the other's products. On GitHub a second runner can work on the tests while the first prepares and checks the package. The caches include the profile in the key and store only that profile's outputs. Windows test timings have their own artifact. Each self-hosted platform has a single warm target directory, so an extra job there would have to wait for the same machine.
+
 ### The Linux capture script waits until the window manager advertises `_GTK_FRAME_EXTENTS`
 
 GPUI draws its own frame and shadow only if, as it starts, the window manager lists `_GTK_FRAME_EXTENTS` as supported on the root window. Otherwise xfwm4 frames the window.
