@@ -40,7 +40,7 @@ use uuid::Uuid;
 use self::context::MeetingPreview;
 use self::day_list::{DayList, ListSelection, Row, RowKind};
 use crate::pages::Page;
-use crate::state::{AppData, AppEvent};
+use crate::state::{AppData, AppEvent, Section};
 use crate::theme::{LbThemeExt as _, metric, ty};
 use crate::ui::action_row;
 use crate::ui::section_panel::panel_column;
@@ -212,7 +212,7 @@ impl TimelinePage {
             }
         }
         let data = self.data.read(cx);
-        if !data.meetings_loaded {
+        if !data.meetings_loaded || data.section != Section::Timeline {
             return;
         }
         let key = (data.revision, self.day);
@@ -1102,5 +1102,41 @@ impl Render for TimelinePage {
             }
         };
         div().relative().size_full().child(measure).child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestLibrary;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn a_hidden_timeline_loads_when_it_shows(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.record_activity("one", cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert_eq!(page.load_generation, 0);
+        });
+
+        test.show(Section::Timeline, cx);
+        let blocks = |page: &TimelinePage| page.model.as_ref().map(|m| m.activity.blocks.len());
+        page.read_with(cx, |page, _| assert_eq!(blocks(page), Some(1)));
+
+        test.show(Section::Today, cx);
+        test.record_activity("two", cx);
+        page.read_with(cx, |page, _| assert_eq!(blocks(page), Some(1)));
+
+        let day = Local::now().date_naive() - Days::new(1);
+        test.data
+            .update(cx, |data, cx| data.open_timeline(day, None, cx));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.day, day);
+            assert_eq!(blocks(page), Some(0));
+        });
     }
 }

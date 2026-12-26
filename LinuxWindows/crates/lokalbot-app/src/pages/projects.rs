@@ -5,6 +5,7 @@ mod model;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use chrono::Utc;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -13,7 +14,8 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, WindowExt as _, v_flex};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, IntoElement, ParentElement as _,
-    Pixels, Render, ScrollHandle, SharedString, Styled as _, Subscription, Window, canvas, div, px,
+    Pixels, Render, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, canvas,
+    div, px,
 };
 use lokalbot_core::action_completion::CompletionHint;
 use lokalbot_core::{ProjectCuration, ProjectProfile, TrackedProject, clean_other_names};
@@ -22,24 +24,27 @@ use uuid::Uuid;
 use self::model::{ListContent, selection_id};
 use crate::i18n::h_flex;
 use crate::pages::Page;
-use crate::state::{AppData, AskRequest, MeetingTab};
+use crate::pages::library_profiles::{LibraryProfiles, Snapshot};
+use crate::state::{AppData, AskRequest, MeetingTab, Section};
 use crate::theme::{LbThemeExt as _, metric, ty};
 use crate::ui::{self, Ico};
 use lokalbot_i18n::fill;
 
 pub struct ProjectsPage {
     data: Entity<AppData>,
-    projects: Vec<ProjectProfile>,
+    profiles: Entity<LibraryProfiles>,
+    snapshot: Arc<Snapshot>,
     curation: ProjectCuration,
-    loaded: bool,
-    loaded_revision: Option<u64>,
+    details: Option<Task<()>>,
+    details_revision: Option<u64>,
     selected: Option<String>,
+    reveal: Option<String>,
     search: Entity<InputState>,
     query: String,
     name_input: Entity<InputState>,
     other_names_input: Entity<InputState>,
     hints: HashMap<String, CompletionHint>,
-    note_considered: Option<(String, Option<u64>)>,
+    note_considered: Option<(String, u64)>,
     shows_all_others: bool,
     shows_all_meetings: bool,
     shows_all_recent_work: bool,
@@ -51,7 +56,11 @@ pub struct ProjectsPage {
 }
 
 impl ProjectsPage {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        profiles: Entity<LibraryProfiles>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let data = AppData::global(cx);
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::placeholder(
@@ -72,12 +81,14 @@ impl ProjectsPage {
         });
         let subscriptions = vec![
             cx.observe(&data, |this, data, cx| {
-                if this.loaded_revision != Some(data.read(cx).revision) {
-                    this.reload(cx);
-                }
+                this.sync(cx);
                 if data.read(cx).project_focus.is_some() {
                     this.take_focus(cx);
                 }
+            }),
+            cx.observe(&profiles, |this, _, cx| {
+                this.sync(cx);
+                cx.notify();
             }),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -86,13 +97,15 @@ impl ProjectsPage {
                 }
             }),
         ];
-        let mut page = Self {
+        Self {
             data,
-            projects: Vec::new(),
+            profiles,
+            snapshot: Arc::default(),
             curation: ProjectCuration::default(),
-            loaded: false,
-            loaded_revision: None,
+            details: None,
+            details_revision: None,
             selected: None,
+            reveal: None,
             search,
             query: String::new(),
             name_input,
@@ -107,41 +120,58 @@ impl ProjectsPage {
             page_bounds: Rc::new(Cell::new(None)),
             detail_bounds: Rc::new(Cell::new(None)),
             _subscriptions: subscriptions,
-        };
-        page.reload(cx);
-        page
+        }
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        crate::agent_handoff::refresh_in_background();
-        let library = self.data.read(cx).library.clone();
-        let suggest_done = crate::ui::action_row::suggests_completion(&self.data.read(cx).settings);
-        self.loaded_revision = Some(self.data.read(cx).revision);
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_spawn(async move {
-                    let projects = library.projects();
-                    let hints = match &projects {
-                        Ok(projects) if suggest_done => hints_for(&library, projects),
-                        _ => Default::default(),
-                    };
-                    (projects, library.project_curation(), hints)
-                })
+    fn is_showing(&self, cx: &App) -> bool {
+        self.data.read(cx).section == Section::Projects
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.profiles.read(cx).snapshot().clone();
+        if !Arc::ptr_eq(&snapshot, &self.snapshot) {
+            self.curation = snapshot.project_curation.clone();
+            self.snapshot = snapshot;
+            cx.notify();
+        }
+        self.reveal_project(cx);
+        if self.profiles.read(cx).is_loaded()
+            && self.is_showing(cx)
+            && self.details_revision != Some(self.snapshot.revision)
+        {
+            self.load_details(cx);
+        }
+    }
+
+    fn load_details(&mut self, cx: &mut Context<Self>) {
+        self.details_revision = Some(self.snapshot.revision);
+        let data = self.data.read(cx);
+        if !crate::ui::action_row::suggests_completion(&data.settings) {
+            self.details = None;
+            self.hints = HashMap::new();
+            return;
+        }
+        let library = data.library.clone();
+        let snapshot = self.snapshot.clone();
+        self.details = Some(cx.spawn(async move |this, cx| {
+            let hints = cx
+                .background_spawn(async move { hints_for(&library, &snapshot.projects) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                match loaded {
-                    (Ok(projects), curation, hints) => {
-                        this.projects = projects;
-                        this.curation = curation.unwrap_or_default();
-                        this.hints = hints;
-                    }
-                    (Err(err), _, _) => log::warn!("loading projects failed: {err:#}"),
-                }
-                this.loaded = true;
+                this.hints = hints;
                 cx.notify();
             });
-        })
-        .detach();
+        }));
+    }
+
+    fn editable_curation(&mut self, cx: &App) -> ProjectCuration {
+        if self.profiles.read(cx).curation_may_be_outdated() {
+            match self.data.read(cx).library.project_curation() {
+                Ok(curation) => self.curation = curation,
+                Err(err) => log::warn!("reading projects choices: {err:#}"),
+            }
+        }
+        self.curation.clone()
     }
 
     fn save_curation(
@@ -154,28 +184,15 @@ impl ProjectsPage {
         if let Some(select) = select {
             self.select(Some(select));
         }
-        let library = self.data.read(cx).library.clone();
-        let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { library.save_project_curation(&curation) })
-                .await;
-            if let Err(err) = result {
-                data.update(cx, |data, cx| {
-                    data.show_error(
-                        lokalbot_i18n::format(
-                            "Could not save project changes: {err}",
-                            &[("err", format!("{:#}", err))],
-                        ),
-                        cx,
-                    )
-                });
-            } else {
-                data.update(cx, |data, cx| data.mark_library_changed(cx));
-            }
-            let _ = this.update(cx, |this, cx| this.reload(cx));
-        })
-        .detach();
+        self.profiles.update(cx, |profiles, cx| {
+            profiles.save(
+                move |library| library.save_project_curation(&curation),
+                |err| {
+                    lokalbot_i18n::format("Could not save project changes: {err}", &[("err", err)])
+                },
+                cx,
+            )
+        });
         cx.notify();
     }
 
@@ -184,13 +201,13 @@ impl ProjectsPage {
         if cleaned.is_empty() {
             return;
         }
-        if let Some(existing) = self.curation.tracked_named(&cleaned) {
+        let mut curation = self.editable_curation(cx);
+        if let Some(existing) = curation.tracked_named(&cleaned) {
             self.select(Some(selection_id(existing.id)));
             cx.notify();
             return;
         }
         let key = lokalbot_core::people::normalized(&cleaned);
-        let mut curation = self.curation.clone();
         let id = Uuid::new_v4();
         let others = clean_other_names(&other_names, &cleaned);
         curation.tracked.push(TrackedProject {
@@ -208,7 +225,7 @@ impl ProjectsPage {
         if cleaned.is_empty() {
             return;
         }
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         let Some(project) = curation.tracked.iter_mut().find(|p| p.id == id) else {
             return;
         };
@@ -218,7 +235,7 @@ impl ProjectsPage {
     }
 
     fn stop_tracking(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         curation.stop_tracking(id);
         self.select(None);
         self.save_curation(curation, None, cx);
@@ -226,14 +243,14 @@ impl ProjectsPage {
     }
 
     fn remove_rule(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         if curation.remove_rule(id) {
             self.save_curation(curation, None, cx);
         }
     }
 
     fn merge(&mut self, source: Uuid, target: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         if curation.merge(source, target) {
             self.save_curation(curation, Some(selection_id(target)), cx);
             self.remove_note(source, cx);
@@ -241,7 +258,7 @@ impl ProjectsPage {
     }
 
     fn add_name(&mut self, name: &str, target: Uuid, cx: &mut Context<Self>) {
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         if curation.add_name(name, target) {
             self.save_curation(curation, Some(selection_id(target)), cx);
         }
@@ -269,7 +286,7 @@ impl ProjectsPage {
                 .selection_after_removing(&project.id);
             self.select(next);
         }
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         curation.hidden_names.push(key);
         self.save_curation(curation, None, cx);
     }
@@ -278,7 +295,7 @@ impl ProjectsPage {
         if self.curation.hidden_names.is_empty() {
             return;
         }
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         curation.hidden_names.clear();
         self.save_curation(curation, None, cx);
     }
@@ -292,24 +309,41 @@ impl ProjectsPage {
                 .set_offset(gpui_kit::point(px(0.), px(0.)));
         }
         self.selected = id;
+        self.reveal = None;
     }
 
     fn take_focus(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.data.update(cx, |data, _| data.project_focus.take()) {
-            if let Some(index) = self.list_content(None).child_index(&id) {
-                self.list_scroll.scroll_to_item(index);
-            }
-            self.select(Some(id));
+            self.select(Some(id.clone()));
+            self.reveal = Some(id);
+            self.reveal_project(cx);
             cx.notify();
         }
     }
 
+    fn reveal_project(&mut self, cx: &App) {
+        let Some(id) = &self.reveal else {
+            return;
+        };
+        let index = self.list_content(None).child_index(id);
+        if let Some(index) = index {
+            self.list_scroll.scroll_to_item(index);
+        }
+        if index.is_some() || !self.profiles.read(cx).is_refreshing() {
+            self.reveal = None;
+        }
+    }
+
     fn settling(&self) -> Option<ProjectProfile> {
-        model::settling_profile(self.selected.as_deref(), &self.curation, &self.projects)
+        model::settling_profile(
+            self.selected.as_deref(),
+            &self.curation,
+            &self.snapshot.projects,
+        )
     }
 
     fn list_content(&self, settling: Option<&ProjectProfile>) -> ListContent {
-        let shown = model::list_projects(&self.projects, settling);
+        let shown = model::list_projects(&self.snapshot.projects, settling);
         ListContent::build(&shown, &self.curation.hidden_names, &self.query, Utc::now())
     }
 
@@ -319,7 +353,8 @@ impl ProjectsPage {
                 if let Some(settling) = self.settling().filter(|s| &s.id == id) {
                     return Some((settling, true));
                 }
-                self.projects
+                self.snapshot
+                    .projects
                     .iter()
                     .find(|p| &p.id == id)
                     .map(|p| (p.clone(), false))
@@ -327,7 +362,8 @@ impl ProjectsPage {
             None => {
                 let content = self.list_content(None);
                 let first = content.project_ids().next()?;
-                self.projects
+                self.snapshot
+                    .projects
                     .iter()
                     .find(|p| p.id == first)
                     .map(|p| (p.clone(), false))
@@ -343,11 +379,16 @@ impl ProjectsPage {
         else {
             return;
         };
-        let current = (id.clone(), self.loaded_revision);
+        let current = (id.clone(), self.snapshot.revision);
         if self.note_considered.as_ref() != Some(&current) {
             self.note_considered = Some(current);
             crate::bridge::send(lokalbot_engine::Command::ProjectOpened(id), cx);
         }
+    }
+
+    fn awaits_project(&self, cx: &App) -> bool {
+        let profiles = self.profiles.read(cx);
+        !profiles.is_loaded() || (self.selected.is_some() && profiles.is_refreshing())
     }
 
     fn open_meeting(&self, id: Uuid, at: Option<f64>, cx: &mut App) {
@@ -675,7 +716,7 @@ impl Page for ProjectsPage {
 impl Render for ProjectsPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let lb = cx.lb().clone();
-        if self.loaded {
+        if !self.profiles.read(cx).is_refreshing() {
             self.consider_note(cx);
         }
         let detail = match self.selected_project() {
@@ -688,7 +729,7 @@ impl Render for ProjectsPage {
                 .text_size(ty::BODY)
                 .text_color(lb.text_secondary)
                 .child(
-                    if !self.loaded
+                    if self.awaits_project(cx)
                         || self
                             .selected
                             .as_deref()
@@ -745,5 +786,57 @@ impl Render for ProjectsPage {
                 &self.data,
                 cx,
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestLibrary;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn tracking_while_projects_load_keeps_choices_made_elsewhere(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let page = test.open(cx, |window, cx| ProjectsPage::new(profiles, window, cx));
+        test.reload(cx);
+        test.show(Section::Projects, cx);
+        test.show(Section::Today, cx);
+        test.library
+            .update_project_curation(|curation| {
+                curation.tracked.push(TrackedProject {
+                    id: Uuid::from_u128(1),
+                    name: "Atlas".into(),
+                    other_names: Vec::new(),
+                    created_at: lokalbot_core::time::now_seconds(),
+                });
+                true
+            })
+            .unwrap();
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+        cx.run_until_parked();
+
+        test.data
+            .update(cx, |data, cx| data.navigate(Section::Projects, cx));
+        page.update(cx, |page, cx| page.track("Borealis", Vec::new(), cx));
+        cx.run_until_parked();
+        let names: Vec<String> = test
+            .library
+            .project_curation()
+            .unwrap()
+            .tracked
+            .into_iter()
+            .map(|project| project.name)
+            .collect();
+        assert_eq!(names, ["Atlas", "Borealis"]);
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.snapshot.projects.len(), 2);
+            assert!(
+                page.selected_project()
+                    .is_some_and(|(p, _)| p.name == "Borealis")
+            );
+        });
     }
 }

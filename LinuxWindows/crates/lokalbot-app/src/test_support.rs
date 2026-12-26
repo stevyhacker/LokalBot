@@ -2,6 +2,98 @@ use chrono::{NaiveDate, TimeZone as _, Utc};
 use lokalbot_core::{ActionItem, ActionReference, ActionStatus, ActionThread};
 use uuid::Uuid;
 
+pub struct TestLibrary {
+    pub library: lokalbot_core::Library,
+    pub data: gpui_kit::Entity<crate::state::AppData>,
+    _root: tempfile::TempDir,
+}
+
+impl TestLibrary {
+    pub fn with_a_meeting(cx: &mut gpui_kit::TestAppContext) -> Self {
+        use gpui_kit::AppContext as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("meetings/2026/10/02-atlas");
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, value: serde_json::Value| {
+            std::fs::write(folder.join(name), value.to_string()).unwrap();
+        };
+        write(
+            "meta.json",
+            serde_json::json!({
+                "id": Uuid::from_u128(1).to_string().to_uppercase(),
+                "title": "Atlas planning",
+                "appName": "Zoom",
+                "startedAt": "2026-10-02T09:00:00Z",
+                "endedAt": "2026-10-02T09:30:00Z",
+                "relativePath": "meetings/2026/10/02-atlas",
+                "hasSystemTrack": true,
+                "participantNameHints": ["Ana Example"],
+            }),
+        );
+        write(
+            "transcript.json",
+            serde_json::json!({
+                "segments": [{
+                    "start": 0.0, "end": 5.0, "speaker": "them",
+                    "text": "Atlas ships on Friday.", "confidence": 0.9,
+                }],
+                "engine": "test",
+                "speakerAliases": {"them": "Ana Example"},
+            }),
+        );
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(root.path())).unwrap();
+        let opened = library.clone();
+        let data = cx.update(|cx| {
+            gpui_kit::init(cx);
+            let data = cx.new(|cx| crate::state::AppData::new(opened, Default::default(), cx));
+            cx.set_global(crate::state::AppHandle(data.clone()));
+            data
+        });
+        Self {
+            library,
+            data,
+            _root: root,
+        }
+    }
+
+    pub fn open<P: gpui_kit::Render>(
+        &self,
+        cx: &mut gpui_kit::TestAppContext,
+        page: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::Context<P>) -> P + 'static,
+    ) -> gpui_kit::Entity<P> {
+        use gpui_kit::AppContext as _;
+
+        cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                crate::theme::apply(true, 1.0, Some(window), cx);
+                cx.new(|cx| page(window, cx))
+            })
+            .unwrap()
+            .1
+        })
+    }
+
+    pub fn reload(&self, cx: &mut gpui_kit::TestAppContext) {
+        self.data.update(cx, |data, cx| data.reload(cx));
+        cx.run_until_parked();
+    }
+
+    pub fn record_activity(&self, title: &str, cx: &mut gpui_kit::TestAppContext) {
+        let now = Utc::now();
+        self.library
+            .append_activity("Firefox", title, now - chrono::Duration::seconds(10), now)
+            .unwrap();
+        self.reload(cx);
+    }
+
+    pub fn show(&self, section: crate::state::Section, cx: &mut gpui_kit::TestAppContext) {
+        self.data.update(cx, |data, cx| data.navigate(section, cx));
+        cx.run_until_parked();
+    }
+}
+
 pub fn reference(
     id: &str,
     status: ActionStatus,

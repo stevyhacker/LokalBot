@@ -333,6 +333,18 @@ A Timeline list row shows "9:10" on a 12-hour clock, without AM or PM (the list 
 
 Where: `LokalBot/Models/Timeline/TimelineDayList.swift` (`TimelineListClock`).
 
+### On Windows and Linux, a page rebuilds the library only while it shows
+
+Every new activity block and stored capture advances `AppData.revision`. People, Projects and Timeline used to reload on each one even when another page was showing, and People and Projects each re-read every transcript, summary and outcome file, which cost seconds of processor time per window switch in a large library. They now reload only when they show and are out of date, as Actions does. On the Mac, views exist only while they show, so there is nothing to gate.
+
+People and Projects share one build (`LibraryProfiles`). One build runs at a time; changes that arrive meanwhile cause a single later build. It is preloaded once, three seconds after the library first loads, so opening either page shows its last contents at once and replaces them when the new build arrives. If a meeting has been deleted since, the old contents are dropped and the page says it is loading.
+
+Because a page can now open with older contents, an edit to people or projects made before the new build arrives starts from the saved choices on disk, not from the copy on screen. Otherwise it would overwrite a project assignment made from Timeline.
+
+A minimized window keeps its page, so People or Projects still rebuild there if one of them was showing.
+
+Where: `LinuxWindows/crates/lokalbot-app/src/pages/library_profiles.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/timeline/mod.rs` (`TimelinePage.on_data_changed`).
+
 ## Consequences
 
 - A menu-bar-only launch must show no window and closing the window must not quit; changes to the launch path have to keep window restoration off before SwiftUI starts and the eviction backstop in place.

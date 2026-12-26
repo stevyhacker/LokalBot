@@ -6,6 +6,7 @@ mod sheets;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -27,7 +28,8 @@ use uuid::Uuid;
 use self::model::ListContent;
 use crate::i18n::h_flex;
 use crate::pages::Page;
-use crate::state::{AppData, AskRequest, MeetingTab};
+use crate::pages::library_profiles::{LibraryProfiles, Snapshot};
+use crate::state::{AppData, AskRequest, MeetingTab, Section};
 use crate::theme::{LbThemeExt as _, metric};
 use crate::ui::{self, Ico};
 
@@ -57,12 +59,13 @@ struct UpcomingKey {
 
 pub struct PeoplePage {
     data: Entity<AppData>,
-    people: Vec<PersonProfile>,
+    profiles: Entity<LibraryProfiles>,
+    snapshot: Arc<Snapshot>,
     curation: PeopleCuration,
-    self_names: Vec<String>,
-    loaded: bool,
-    loaded_revision: Option<u64>,
+    details: Option<Task<()>>,
+    details_revision: Option<u64>,
     selected: Option<String>,
+    reveal: Option<String>,
     search: Entity<InputState>,
     query: String,
     rename_input: Entity<InputState>,
@@ -85,7 +88,11 @@ pub struct PeoplePage {
 }
 
 impl PeoplePage {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        profiles: Entity<LibraryProfiles>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let data = AppData::global(cx);
         let search = cx.new(|cx| {
             InputState::new(window, cx).placeholder(crate::i18n::placeholder(
@@ -99,13 +106,15 @@ impl PeoplePage {
         });
         let subscriptions = vec![
             cx.observe(&data, |this, data, cx| {
-                if this.loaded_revision != Some(data.read(cx).revision) {
-                    this.reload(cx);
-                }
+                this.sync(cx);
                 if data.read(cx).person_focus.is_some() {
                     this.take_focus(cx);
                 }
                 this.refresh_upcoming(false, cx);
+            }),
+            cx.observe(&profiles, |this, _, cx| {
+                this.sync(cx);
+                cx.notify();
             }),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -125,14 +134,15 @@ impl PeoplePage {
                 }
             }
         });
-        let mut page = Self {
+        Self {
             data,
-            people: Vec::new(),
+            profiles,
+            snapshot: Arc::default(),
             curation: PeopleCuration::default(),
-            self_names: Vec::new(),
-            loaded: false,
-            loaded_revision: None,
+            details: None,
+            details_revision: None,
             selected: None,
+            reveal: None,
             search,
             query: String::new(),
             rename_input,
@@ -152,57 +162,54 @@ impl PeoplePage {
             detail_bounds: Rc::new(Cell::new(None)),
             _refresh: refresh,
             _subscriptions: subscriptions,
-        };
-        page.reload(cx);
-        page
+        }
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        crate::agent_handoff::refresh_in_background();
-        let library = self.data.read(cx).library.clone();
-        let suggest_done = crate::ui::action_row::suggests_completion(&self.data.read(cx).settings);
-        let meetings = self.data.read(cx).meetings.clone();
-        self.loaded_revision = Some(self.data.read(cx).revision);
-        cx.spawn(async move |this, cx| {
-            let loaded = cx
+    fn is_showing(&self, cx: &App) -> bool {
+        self.data.read(cx).section == Section::People
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.profiles.read(cx).snapshot().clone();
+        if !Arc::ptr_eq(&snapshot, &self.snapshot) {
+            self.curation = snapshot.people_curation.clone();
+            self.snapshot = snapshot;
+            self.people_generation += 1;
+            self.generation += 1;
+            self.refresh_upcoming(true, cx);
+            cx.notify();
+        }
+        self.reveal_person(cx);
+        if self.profiles.read(cx).is_loaded()
+            && self.is_showing(cx)
+            && self.details_revision != Some(self.snapshot.revision)
+        {
+            self.load_details(cx);
+        }
+    }
+
+    fn load_details(&mut self, cx: &mut Context<Self>) {
+        self.details_revision = Some(self.snapshot.revision);
+        let data = self.data.read(cx);
+        let library = data.library.clone();
+        let meetings = data.meetings.clone();
+        let suggest_done = crate::ui::action_row::suggests_completion(&data.settings);
+        let snapshot = self.snapshot.clone();
+        self.details = Some(cx.spawn(async move |this, cx| {
+            let (hints, follow_ups) = cx
                 .background_spawn(async move {
-                    let people = library.people();
-                    let (hints, follow_ups) = match &people {
-                        Ok(people) => (
-                            hints_for(&library, people, suggest_done),
-                            follow_up_meetings(&library, people, &meetings),
-                        ),
-                        Err(_) => Default::default(),
-                    };
-                    let self_names = library.self_names();
                     (
-                        people,
-                        library.people_curation(),
-                        hints,
-                        follow_ups,
-                        self_names,
+                        hints_for(&library, &snapshot.people, suggest_done),
+                        follow_up_meetings(&library, &snapshot.people, &meetings),
                     )
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                match loaded {
-                    (Ok(people), curation, hints, follow_ups, self_names) => {
-                        this.people = people;
-                        this.curation = curation.unwrap_or_default();
-                        this.hints = hints;
-                        this.follow_ups = follow_ups;
-                        this.self_names = self_names;
-                        this.people_generation += 1;
-                        this.generation += 1;
-                    }
-                    (Err(err), ..) => log::warn!("loading people failed: {err:#}"),
-                }
-                this.loaded = true;
-                this.refresh_upcoming(true, cx);
+                this.hints = hints;
+                this.follow_ups = follow_ups;
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn refresh_upcoming(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -233,9 +240,9 @@ impl PeoplePage {
             .collect();
         let matched = upcoming::match_people(
             events.as_deref(),
-            &self.people,
+            &self.snapshot.people,
             &recorded,
-            &self.self_names,
+            &self.snapshot.self_names,
             now,
         );
         self.upcoming_key = Some(key);
@@ -246,29 +253,28 @@ impl PeoplePage {
         }
     }
 
+    fn editable_curation(&mut self, cx: &App) -> PeopleCuration {
+        if self.profiles.read(cx).curation_may_be_outdated() {
+            match self.data.read(cx).library.people_curation() {
+                Ok(curation) => self.curation = curation,
+                Err(err) => log::warn!("reading people choices: {err:#}"),
+            }
+        }
+        self.curation.clone()
+    }
+
     fn save_curation(&mut self, curation: PeopleCuration, cx: &mut Context<Self>) {
         self.curation = curation.clone();
         self.generation += 1;
-        let library = self.data.read(cx).library.clone();
-        let data = self.data.clone();
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { library.save_people_curation(&curation) })
-                .await;
-            if let Err(err) = result {
-                data.update(cx, |data, cx| {
-                    data.show_error(
-                        lokalbot_i18n::format(
-                            "Could not save People changes: {err}",
-                            &[("err", format!("{:#}", err))],
-                        ),
-                        cx,
-                    )
-                });
-            }
-            let _ = this.update(cx, |this, cx| this.reload(cx));
-        })
-        .detach();
+        self.profiles.update(cx, |profiles, cx| {
+            profiles.save(
+                move |library| library.save_people_curation(&curation),
+                |err| {
+                    lokalbot_i18n::format("Could not save People changes: {err}", &[("err", err)])
+                },
+                cx,
+            )
+        });
         cx.notify();
     }
 
@@ -280,7 +286,7 @@ impl PeoplePage {
         cx: &mut Context<Self>,
     ) {
         let cleaned = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         for id in member_ids.iter().map(String::as_str).chain([person_id]) {
             curation.names.remove(id);
         }
@@ -297,7 +303,7 @@ impl PeoplePage {
     }
 
     fn merge(&mut self, source: &PersonProfile, target: &PersonProfile, cx: &mut Context<Self>) {
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         if curation.merge(source, target) {
             self.select(Some(target.id.clone()));
             self.save_curation(curation, cx);
@@ -305,7 +311,7 @@ impl PeoplePage {
     }
 
     fn separate(&mut self, merge: &PersonMerge, cx: &mut Context<Self>) {
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         curation.merges.retain(|m| m != merge);
         self.save_curation(curation, cx);
     }
@@ -314,7 +320,7 @@ impl PeoplePage {
         if self.curation.hidden.iter().any(|h| h.id == person.id) {
             return;
         }
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         curation.hidden.push(HiddenPerson {
             id: person.id.clone(),
             name: person.name.clone(),
@@ -326,7 +332,7 @@ impl PeoplePage {
     }
 
     fn restore_hidden(&mut self, cx: &mut Context<Self>) {
-        let mut curation = self.curation.clone();
+        let mut curation = self.editable_curation(cx);
         curation.hidden.clear();
         self.save_curation(curation, cx);
     }
@@ -338,22 +344,35 @@ impl PeoplePage {
             self.expanded_series.clear();
         }
         self.selected = id;
+        self.reveal = None;
         self.detail_scroll
             .set_offset(gpui_kit::point(px(0.), px(0.)));
     }
 
     fn take_focus(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.data.update(cx, |data, _| data.person_focus.take()) {
-            let shown = self
-                .people
-                .iter()
-                .find(|p| p.id == id || p.member_ids.contains(&id))
-                .map(|p| p.id.clone());
-            if let Some(index) = shown.and_then(|id| self.list_content().child_index(&id)) {
-                self.list_scroll.scroll_to_item(index);
-            }
-            self.select(Some(id));
+            self.select(Some(id.clone()));
+            self.reveal = Some(id);
+            self.reveal_person(cx);
             cx.notify();
+        }
+    }
+
+    fn reveal_person(&mut self, cx: &App) {
+        let Some(id) = &self.reveal else {
+            return;
+        };
+        let index = self
+            .snapshot
+            .people
+            .iter()
+            .find(|p| &p.id == id || p.member_ids.contains(id))
+            .and_then(|p| self.list_content().child_index(&p.id));
+        if let Some(index) = index {
+            self.list_scroll.scroll_to_item(index);
+        }
+        if index.is_some() || !self.profiles.read(cx).is_refreshing() {
+            self.reveal = None;
         }
     }
 
@@ -375,7 +394,7 @@ impl PeoplePage {
             return content.clone();
         }
         let content = Rc::new(ListContent::build(
-            &self.people,
+            &self.snapshot.people,
             &self.hidden_ids(),
             &self.upcoming,
             &self.query,
@@ -390,6 +409,7 @@ impl PeoplePage {
         let visible = |p: &&PersonProfile| !hidden.contains(&p.id);
         match &self.selected {
             Some(id) => self
+                .snapshot
                 .people
                 .iter()
                 .filter(visible)
@@ -397,9 +417,14 @@ impl PeoplePage {
             None => {
                 let content = self.list_content();
                 let first = content.person_ids().next()?.to_string();
-                self.people.iter().find(|p| p.id == first)
+                self.snapshot.people.iter().find(|p| p.id == first)
             }
         }
+    }
+
+    fn awaits_person(&self, cx: &App) -> bool {
+        let profiles = self.profiles.read(cx);
+        !profiles.is_loaded() || (self.selected.is_some() && profiles.is_refreshing())
     }
 
     fn open_meeting(&self, id: Uuid, at: Option<f64>, cx: &mut App) {
@@ -634,10 +659,10 @@ impl Render for PeoplePage {
                 .items_center()
                 .justify_center()
                 .text_color(lb.text_secondary)
-                .child(if self.loaded {
-                    lokalbot_i18n::tr("Select a person.")
-                } else {
+                .child(if self.awaits_person(cx) {
                     lokalbot_i18n::tr("Loading people…")
+                } else {
+                    lokalbot_i18n::tr("Select a person.")
                 })
                 .into_any_element(),
         };
@@ -685,5 +710,41 @@ impl Render for PeoplePage {
                 &self.data,
                 cx,
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TestLibrary;
+    use gpui_kit::TestAppContext;
+
+    #[gpui_kit::test]
+    fn opening_a_person_before_people_loaded_selects_them_once_loaded(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let id = test.library.people().unwrap()[0].id.clone();
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let page = test.open(cx, |window, cx| PeoplePage::new(profiles, window, cx));
+        test.reload(cx);
+        page.read_with(cx, |page, _| assert!(page.selected_person().is_none()));
+
+        test.data
+            .update(cx, |data, cx| data.open_person(id.clone(), cx));
+        page.read_with(cx, |page, cx| {
+            assert!(page.awaits_person(cx));
+            assert_eq!(page.reveal.as_ref(), Some(&id));
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, cx| {
+            assert!(!page.awaits_person(cx));
+            assert_eq!(page.selected_person().map(|p| &p.id), Some(&id));
+            assert_eq!(page.reveal, None);
+        });
+
+        test.show(Section::Today, cx);
+        test.record_activity("elsewhere", cx);
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.selected_person().map(|p| &p.id), Some(&id));
+        });
     }
 }
