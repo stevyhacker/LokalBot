@@ -118,8 +118,10 @@ public final class AskModel {
     }
 
     public func load(_ session: CompanionSession) async {
+        let revision = session.askRevision
         let history = (await session.read { try await $0.askHistory(limit: 500) }) ?? []
         let queued = (await session.read { try await $0.queuedQuestions() }) ?? []
+        guard revision == session.askRevision else { return }
         var turnsByConversation: [String: [Turn]] = [:]
         for exchange in history {
             turnsByConversation[exchange.request.conversationId, default: []].append(Turn(
@@ -128,7 +130,7 @@ public final class AskModel {
         }
         let saved = Set(history.map(\.request.requestId))
         for request in queued where !saved.contains(request.requestId) {
-            if let memory = memoryTurn(request.requestId), memory.interrupted {
+            if let memory = memoryTurn(request.requestId), memory.interrupted || memory.state == .answering {
                 turnsByConversation[request.conversationId, default: []].append(memory)
                 continue
             }
@@ -220,10 +222,12 @@ public final class AskModel {
                 $0.answer = result.answer
                 $0.state = .answered
             }
+            session.askHistoryDidChange()
         } catch where turn(id)?.state == .stopped {
             return
         } catch CompanionStoreError.interrupted {
             update(id) { $0.state = .waiting; $0.interrupted = true }
+            session.askHistoryDidChange()
         } catch CompanionStoreError.revoked {
             update(id) { $0.state = .failed(CompanionStoreError.revoked.errorDescription ?? "") }
             await session.handleRevoked()
@@ -239,6 +243,7 @@ public final class AskModel {
         do {
             try await session.store.queueQuestion(turn.request)
             update(turnID) { $0.state = .queued }
+            session.askHistoryDidChange()
         } catch {
             update(turnID) { $0.state = .failed(error.localizedDescription) }
         }

@@ -175,7 +175,7 @@ struct BackgroundRefreshTests {
             storeProvider: { store },
             scheduleNext: { scheduled.increment() },
             cancelScheduled: { cancelled.increment() },
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .seconds(5)
         )
 
@@ -216,7 +216,7 @@ struct BackgroundRefreshTests {
             discoverAddresses: { _ in ["192.168.1.20:17890"] },
             scheduleNext: { scheduled.increment() },
             cancelScheduled: { cancelled.increment() },
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .seconds(5)
         )
 
@@ -244,7 +244,7 @@ struct BackgroundRefreshTests {
             storeProvider: { store },
             scheduleNext: {},
             cancelScheduled: {},
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .milliseconds(80)
         )
 
@@ -276,7 +276,7 @@ struct BackgroundRefreshTests {
             storeProvider: { store },
             scheduleNext: {},
             cancelScheduled: {},
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .seconds(10)
         )
 

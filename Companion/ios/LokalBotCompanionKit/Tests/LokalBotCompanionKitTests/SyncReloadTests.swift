@@ -77,6 +77,26 @@ struct SyncReloadTests {
         #expect(model.groups.flatMap(\.meetings).count == shown - 1)
     }
 
+    @Test(arguments: [CompanionStoreError.unreachable as any Error, CompanionStoreError.failed("Dropped"), CancellationError()])
+    func pullReloadsADeletionAfterAnEarlierRecordingUpdate(_ error: any Error) async throws {
+        let today = TodayModel()
+        await today.load(session)
+        let removed = try #require(await store.library.meetings.first).id
+        let before = session.revision
+        await store.onSync { [session] store in
+            await session.recordingsDidChange()
+            await today.load(session)
+            await store.edit { $0.meetings.removeFirst() }
+            throw error
+        }
+        await session.pullToRefresh()
+        if session.revision > before + 1 { await today.load(session) }
+        #expect(today.meetings.count == 2)
+        #expect(!today.meetings.contains { $0.id == removed })
+        #expect(await reloadsOnSync { store in await store.finish() } == 1)
+        #expect(await reloads { await session.syncNow() } == 0)
+    }
+
     @Test func aRefusedChangeReloads() async {
         await store.edit { $0.pendingOps = 1 }
         #expect(session.status.pendingOps == 0)
@@ -173,13 +193,51 @@ struct SyncReloadTests {
         #expect(session.lastSyncError == nil)
     }
 
+    private var background: BackgroundRefreshCoordinator {
+        BackgroundRefreshCoordinator(
+            storeProvider: { [store] in store }, scheduleNext: {}, cancelScheduled: {},
+            onSynced: { [session] report, hadPendingOps, startingRevision in
+                await session.refresh(after: report, hadPendingOps: hadPendingOps, startingRevision: startingRevision)
+            },
+            currentRevision: { [session] in await session.revision },
+            onInterrupted: { [session] in await session.reloadAfterNextSync() })
+    }
+
+    @Test func backgroundSkipsUnchangedSyncsAndRepairsFailedReadsOnce() async {
+        let original = session.revision
+        #expect(await background.run() == .completed)
+        #expect(session.revision == original)
+        session.reloadAfterNextSync()
+        #expect(await background.run() == .completed)
+        #expect(session.revision == original + 1)
+        #expect(await background.run() == .completed)
+        #expect(session.revision == original + 1)
+    }
+
+    @Test func backgroundReloadsForRecordsPendingEditsAndConcurrentChanges() async {
+        let original = session.revision
+        await store.onSync { store in await store.finish(deleted: 1) }
+        #expect(await background.run() == .completed)
+        #expect(session.revision == original + 1)
+        await store.edit { $0.pendingOps = 1 }
+        await store.onSync { store in
+            await store.edit { $0.pendingOps = 0 }
+            return await store.finish()
+        }
+        #expect(await background.run() == .completed)
+        #expect(session.revision == original + 2)
+        await store.onSync { [session] store in
+            await session.recordingsDidChange()
+            return await store.finish()
+        }
+        #expect(await background.run() == .completed)
+        #expect(session.revision == original + 4)
+    }
+
     @Test(arguments: [CompanionStoreError.unreachable as any Error, CancellationError()])
     func theFirstSyncAfterABackgroundFailureReloads(_ error: any Error) async {
         await store.onSync { _ in throw error }
-        let coordinator = BackgroundRefreshCoordinator(
-            storeProvider: { [store] in store }, scheduleNext: {}, cancelScheduled: {},
-            onInterrupted: { [session] in await session.reloadAfterNextSync() })
-        #expect(await coordinator.run() != .completed)
+        #expect(await background.run() != .completed)
         #expect(await reloadsOnSync { store in await store.finish() } == 1)
         #expect(await reloads { await session.syncNow() } == 0)
     }

@@ -153,6 +153,74 @@ struct AskModelTests {
         return session
     }
 
+    @Test(arguments: [true, false])
+    func anotherWindowSeesSavedAnswersAndQueuedQuestions(reachable: Bool) async throws {
+        let session = try await session(reachable: reachable)
+        let writer = AskModel()
+        let reader = AskModel()
+        await reader.load(session)
+        let before = session.askRevision
+        let library = session.revision
+        writer.draft = "What did we decide?"
+        await writer.submit(session)
+        let id = try #require(writer.current?.turns.first?.id)
+        if !reachable {
+            #expect(session.askRevision == before)
+            await writer.queue(id, session: session)
+        }
+        if session.askRevision != before { await reader.load(session) }
+        #expect(reader.turn(id)?.state == (reachable ? .answered : .queued))
+        #expect(session.revision == library)
+    }
+
+    @Test func reloadingAnotherWindowsAnswerKeepsTheLocalQuestionInFlight() async throws {
+        let session = try await session(reachable: true)
+        let reader = AskModel()
+        let writer = AskModel()
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        session.discoverAddresses = {
+            started.continuation.yield()
+            for await _ in release.stream { break }
+            return []
+        }
+        reader.draft = "First question?"
+        let sending = Task { await reader.submit(session) }
+        for await _ in started.stream { break }
+        session.discoverAddresses = { [] }
+        let before = session.askRevision
+        writer.draft = "Second question?"
+        await writer.submit(session)
+        if session.askRevision != before { await reader.load(session) }
+        #expect(reader.conversations.count == 2)
+        #expect(reader.current?.turns.first?.state == .answering)
+        release.continuation.finish()
+        await sending.value
+        #expect(reader.current?.turns.first?.state == .answered)
+    }
+
+    @Test func interruptedAndThenAnsweredQuestionsUpdateOnlyAsk() async throws {
+        let store = try FixtureStore.sampleLibrary(configuration: .init(
+            now: { SampleLibrary.referenceDate }, pairedStatus: SyncStatus(paired: true), droppedAnswers: 1))
+        let session = CompanionSession(store: store)
+        await session.start()
+        let first = AskModel()
+        let second = AskModel()
+        await second.load(session)
+        let before = session.askRevision
+        let library = session.revision
+        first.draft = "What did we decide?"
+        await first.submit(session)
+        let id = try #require(first.current?.turns.first?.id)
+        if session.askRevision != before { await second.load(session) }
+        #expect(second.turn(id)?.state == .queued)
+        let queued = session.askRevision
+        await session.syncNow()
+        if session.askRevision != queued { await second.load(session) }
+        #expect(second.turn(id)?.state == .answered)
+        #expect(session.revision == library)
+    }
+
     @Test func answersWithCitationsAndKeepsTheConversation() async throws {
         let session = try await session(reachable: true)
         let model = AskModel()

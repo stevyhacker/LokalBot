@@ -18,6 +18,8 @@ public final class CompanionSession {
     public private(set) var pairedMac: PairedMac?
     public private(set) var manifest: Manifest?
     public private(set) var revision = 0
+    private var askChanges = 0
+    public var askRevision: Int { revision + askChanges }
     public private(set) var isSyncing = false
     public private(set) var macUnreachable = false
     public private(set) var lastSyncError: String?
@@ -91,6 +93,11 @@ public final class CompanionSession {
         await refresh(changed: true)
     }
 
+    public func refresh(after report: SyncReport, hadPendingOps: Bool, startingRevision: Int) async {
+        await refresh(changed: hadPendingOps || revision != startingRevision
+            || report.received > 0 || report.deleted > 0 || report.opsApplied > 0)
+    }
+
     public func reloadAfterNextSync() {
         reloadOwed = true
     }
@@ -107,7 +114,7 @@ public final class CompanionSession {
     public func pullToRefresh() async {
         let startingRevision = revision
         await syncNow()
-        if revision == startingRevision { revision += 1 }
+        if reloadOwed || revision == startingRevision { revision += 1 }
     }
 
     private func refresh(changed: Bool) async {
@@ -146,8 +153,7 @@ public final class CompanionSession {
             let report = try await store.sync(extraAddresses: addresses)
             macUnreachable = false
             lastSyncError = nil
-            await refresh(changed: hadPendingOps || revision != startingRevision
-                || report.received > 0 || report.deleted > 0 || report.opsApplied > 0)
+            await refresh(after: report, hadPendingOps: hadPendingOps, startingRevision: startingRevision)
             synced = true
         } catch CompanionStoreError.unreachable {
             reloadAfterNextSync()
@@ -176,6 +182,10 @@ public final class CompanionSession {
         await refresh()
     }
 
+    func askHistoryDidChange() {
+        askChanges += 1
+    }
+
     private func answerQueuedQuestions(addresses: [String]) async {
         guard !answeringQueued else { return }
         answeringQueued = true
@@ -186,6 +196,7 @@ public final class CompanionSession {
             defer { askingIDs.remove(request.requestId) }
             do {
                 let result = try await store.ask(request, extraAddresses: addresses, onDelta: { _ in })
+                askHistoryDidChange()
                 onQueuedAnswer(request, result)
             } catch CompanionStoreError.revoked {
                 await handleRevoked()
@@ -194,7 +205,6 @@ public final class CompanionSession {
                 break
             }
         }
-        revision += 1
     }
 
     public func uploadRecordings() async {
