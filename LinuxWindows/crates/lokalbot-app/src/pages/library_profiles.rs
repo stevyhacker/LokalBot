@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
@@ -9,6 +10,33 @@ use lokalbot_core::{
 use crate::state::{AppData, Section};
 
 const PRELOAD_DELAY: Duration = Duration::from_secs(3);
+
+type Write = Box<dyn FnOnce(&Library) -> anyhow::Result<()> + Send>;
+
+#[derive(Default)]
+struct Writes {
+    waiting: Mutex<VecDeque<Write>>,
+    running: Mutex<()>,
+}
+
+impl Writes {
+    fn add(&self, write: Write) {
+        self.waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(write);
+    }
+
+    fn run_oldest(&self, library: &Library) -> anyhow::Result<()> {
+        let _running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let oldest = self
+            .waiting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front();
+        oldest.map_or(Ok(()), |write| write(library))
+    }
+}
 
 #[derive(Default)]
 pub struct Snapshot {
@@ -43,6 +71,7 @@ pub struct LibraryProfiles {
     load: Option<Task<()>>,
     preload: Option<Task<()>>,
     saves: usize,
+    writes: Arc<Writes>,
     _subscription: Subscription,
 }
 
@@ -60,6 +89,7 @@ impl LibraryProfiles {
             load: None,
             preload: None,
             saves: 0,
+            writes: Arc::default(),
             _subscription: subscription,
         };
         this.refresh(cx);
@@ -74,8 +104,8 @@ impl LibraryProfiles {
         self.loaded
     }
 
-    pub fn curation_may_be_outdated(&self) -> bool {
-        self.saves == 0 && self.is_refreshing()
+    pub fn is_saving(&self) -> bool {
+        self.saves > 0
     }
 
     pub fn is_refreshing(&self) -> bool {
@@ -162,10 +192,14 @@ impl LibraryProfiles {
         self.load = None;
         self.loaded_revision = None;
         self.saves += 1;
+        self.writes.add(Box::new(write));
+        let writes = self.writes.clone();
         let data = self.data.clone();
         let library = data.read(cx).library.clone();
         cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move { write(&library) }).await;
+            let result = cx
+                .background_spawn(async move { writes.run_oldest(&library) })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 this.saves -= 1;
                 if !this.is_showing(cx) {
@@ -180,6 +214,15 @@ impl LibraryProfiles {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+impl LibraryProfiles {
+    pub fn fail_after_a_deletion(&mut self, cx: &mut Context<Self>) {
+        evidence::record_removal(self.data.read(cx).library.paths().root());
+        self.refresh(cx);
+        self.finish(Err(anyhow::anyhow!("unreadable")), cx);
     }
 }
 
@@ -346,12 +389,7 @@ mod tests {
         test.show(Section::People, cx);
         assert_ne!(title(&page, cx), "People");
 
-        let root = test.library.paths().root().to_path_buf();
-        profiles.update(cx, |profiles, cx| {
-            evidence::record_removal(&root);
-            profiles.refresh(cx);
-            profiles.finish(Err(anyhow::anyhow!("unreadable")), cx);
-        });
+        profiles.update(cx, |profiles, cx| profiles.fail_after_a_deletion(cx));
         cx.run_until_parked();
         assert_eq!(title(&page, cx), "People");
         profiles.read_with(cx, |profiles, _| {

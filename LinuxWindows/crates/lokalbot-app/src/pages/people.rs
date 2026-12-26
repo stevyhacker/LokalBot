@@ -172,9 +172,10 @@ impl PeoplePage {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.profiles.read(cx).snapshot().clone();
         if !Arc::ptr_eq(&snapshot, &self.snapshot) {
-            self.curation = snapshot.people_curation.clone();
             self.snapshot = snapshot;
-            if !self.profiles.read(cx).is_loaded() {
+            if self.profiles.read(cx).is_loaded() {
+                self.curation = self.snapshot.people_curation.clone();
+            } else {
                 self.details = None;
                 self.details_revision = None;
                 self.hints.clear();
@@ -261,7 +262,7 @@ impl PeoplePage {
     }
 
     fn editable_curation(&mut self, cx: &App) -> PeopleCuration {
-        if self.profiles.read(cx).curation_may_be_outdated() {
+        if !self.profiles.read(cx).is_saving() {
             match self.data.read(cx).library.people_curation() {
                 Ok(curation) => self.curation = curation,
                 Err(err) => log::warn!("reading people choices: {err:#}"),
@@ -753,5 +754,63 @@ mod tests {
         page.read_with(cx, |page, _| {
             assert_eq!(page.selected_person().map(|p| &p.id), Some(&id));
         });
+    }
+
+    #[gpui_kit::test(iterations = 5)]
+    fn edits_in_a_row_during_a_load_and_a_deletion_all_last(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let mut saved = PeopleCuration::default();
+        saved.names.insert("name:bo".into(), "Bo Chosen".into());
+        test.library.save_people_curation(&saved).unwrap();
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let shown = profiles.clone();
+        let page = test.open(cx, |window, cx| PeoplePage::new(shown, window, cx));
+        test.reload(cx);
+        test.show(Section::People, cx);
+        let ana = page.read_with(cx, |page, _| page.snapshot.people[0].clone());
+        let other = |id: &str| PersonProfile {
+            id: id.into(),
+            name: id.into(),
+            member_ids: vec![id.into()],
+            ..ana.clone()
+        };
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+        profiles.read_with(cx, |profiles, _| assert!(profiles.is_refreshing()));
+
+        page.update(cx, |page, cx| {
+            page.rename(&ana.id, &ana.member_ids, "Ana Chosen", cx)
+        });
+        lokalbot_core::evidence::record_removal(test.library.paths().root());
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+        page.read_with(cx, |page, _| assert!(page.snapshot.people.is_empty()));
+        page.update(cx, |page, cx| page.hide(&other("name:cy"), cx));
+        page.update(cx, |page, cx| {
+            page.merge(&other("name:di"), &other("name:ed"), cx)
+        });
+        page.update(cx, |page, cx| {
+            page.merge(&other("name:fi"), &other("name:gus"), cx)
+        });
+        page.update(cx, |page, cx| {
+            let merge = page.curation.merges[0].clone();
+            page.separate(&merge, cx);
+        });
+        cx.run_until_parked();
+
+        let kept = test.library.people_curation().unwrap();
+        assert_eq!(kept.names["name:bo"], "Bo Chosen");
+        assert_eq!(kept.names[&ana.id], "Ana Chosen");
+        assert_eq!(kept.hidden.len(), 1);
+        assert_eq!(kept.merges.len(), 1);
+        page.update(cx, |page, cx| {
+            assert_eq!(page.curation, kept);
+            page.restore_hidden(cx);
+        });
+        cx.run_until_parked();
+        let restored = test.library.people_curation().unwrap();
+        assert!(restored.hidden.is_empty());
+        assert_eq!(restored.names, kept.names);
+        assert_eq!(restored.merges, kept.merges);
     }
 }

@@ -130,9 +130,10 @@ impl ProjectsPage {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let snapshot = self.profiles.read(cx).snapshot().clone();
         if !Arc::ptr_eq(&snapshot, &self.snapshot) {
-            self.curation = snapshot.project_curation.clone();
             self.snapshot = snapshot;
-            if !self.profiles.read(cx).is_loaded() {
+            if self.profiles.read(cx).is_loaded() {
+                self.curation = self.snapshot.project_curation.clone();
+            } else {
                 self.details = None;
                 self.details_revision = None;
                 self.hints.clear();
@@ -170,7 +171,7 @@ impl ProjectsPage {
     }
 
     fn editable_curation(&mut self, cx: &App) -> ProjectCuration {
-        if self.profiles.read(cx).curation_may_be_outdated() {
+        if !self.profiles.read(cx).is_saving() {
             match self.data.read(cx).library.project_curation() {
                 Ok(curation) => self.curation = curation,
                 Err(err) => log::warn!("reading projects choices: {err:#}"),
@@ -843,5 +844,101 @@ mod tests {
                     .is_some_and(|(p, _)| p.name == "Borealis")
             );
         });
+    }
+
+    #[gpui_kit::test(iterations = 5)]
+    fn edits_in_a_row_during_a_load_and_a_deletion_all_last(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let ids: Vec<Uuid> = (1..=4).map(Uuid::from_u128).collect();
+        test.library
+            .update_project_curation(|curation| {
+                for (id, name) in ids.iter().zip(["Atlas", "Borealis", "Cobalt", "Delta"]) {
+                    curation.tracked.push(TrackedProject {
+                        id: *id,
+                        name: name.into(),
+                        other_names: Vec::new(),
+                        created_at: lokalbot_core::time::now_seconds(),
+                    });
+                }
+                for value in ["one", "two"] {
+                    curation.add_rule(
+                        lokalbot_core::MatchRuleKind::WindowTitle,
+                        value,
+                        None,
+                        ids[0],
+                    );
+                }
+                true
+            })
+            .unwrap();
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let shown = profiles.clone();
+        let page = test.open(cx, |window, cx| ProjectsPage::new(shown, window, cx));
+        test.reload(cx);
+        test.show(Section::Projects, cx);
+        let mut suggestion = page.read_with(cx, |page, _| page.snapshot.projects[0].clone());
+        suggestion.name = "Echo".into();
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+        profiles.read_with(cx, |profiles, _| assert!(profiles.is_refreshing()));
+
+        page.update(cx, |page, cx| {
+            page.rename(ids[0], "Atlas Chosen", Vec::new(), cx)
+        });
+        lokalbot_core::evidence::record_removal(test.library.paths().root());
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+        page.read_with(cx, |page, _| assert!(page.snapshot.projects.is_empty()));
+        page.update(cx, |page, cx| page.merge(ids[1], ids[0], cx));
+        page.update(cx, |page, cx| page.stop_tracking(ids[2], cx));
+        page.update(cx, |page, cx| page.add_name("Delta Two", ids[3], cx));
+        page.update(cx, |page, cx| page.hide_suggestion(&suggestion, cx));
+        page.update(cx, |page, cx| {
+            let rule = page.curation.rules[0].id;
+            page.remove_rule(rule, cx);
+        });
+        page.update(cx, |page, cx| page.track("Foxglove", Vec::new(), cx));
+        cx.run_until_parked();
+
+        let kept = test.library.project_curation().unwrap();
+        let names: Vec<&str> = kept.tracked.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Atlas Chosen", "Delta", "Foxglove"]);
+        assert!(
+            kept.tracked[0]
+                .other_names
+                .contains(&"Borealis".to_string())
+        );
+        assert_eq!(kept.tracked[1].other_names, ["Delta Two"]);
+        assert!(kept.hidden_names.contains(&"echo".to_string()));
+        assert_eq!(kept.rules.len(), 1);
+        page.update(cx, |page, cx| {
+            assert_eq!(page.curation, kept);
+            page.restore_hidden(cx);
+        });
+        cx.run_until_parked();
+        let restored = test.library.project_curation().unwrap();
+        assert!(restored.hidden_names.is_empty());
+        assert_eq!(restored.tracked, kept.tracked);
+        assert_eq!(restored.rules, kept.rules);
+    }
+
+    #[gpui_kit::test]
+    fn an_edit_after_a_failed_build_keeps_saved_choices(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let shown = profiles.clone();
+        let page = test.open(cx, |window, cx| ProjectsPage::new(shown, window, cx));
+        test.reload(cx);
+        test.show(Section::Projects, cx);
+        page.update(cx, |page, cx| page.track("Atlas", Vec::new(), cx));
+        cx.run_until_parked();
+
+        profiles.update(cx, |profiles, cx| profiles.fail_after_a_deletion(cx));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| assert!(page.snapshot.projects.is_empty()));
+        page.update(cx, |page, cx| page.track("Borealis", Vec::new(), cx));
+        cx.run_until_parked();
+        let kept = test.library.project_curation().unwrap();
+        assert_eq!(kept.tracked.len(), 2);
     }
 }
