@@ -289,7 +289,7 @@ jobs:
         id: bun
         background: true
         run: |
-          bun=$(bash Scripts/ci/fetch-bun.sh | tail -1)
+          bun=$(bash Scripts/ci/fetch-bun.sh --allow-path-fallback)
           test -x "$bun"
           echo "TEST_RUNNER_LOKALBOT_TEST_BUN=$bun" >> "$GITHUB_ENV"
       - name: Verify audio recovery after SIGKILL

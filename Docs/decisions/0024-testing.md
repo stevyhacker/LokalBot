@@ -43,6 +43,8 @@ The installed Silero speech test can run before anything else has populated Flui
 
 The audio recovery probe, helper tests and Agent Mode checks start independently of Silero. The synthetic workday uses the app's transcription pipeline, which can populate that same directory and can also transcribe without voice detection. Build waits for the installer to finish to avoid competing writes. Once the compiled products and Bun are ready, the workday runs even if model verification failed. Its own check reports the outcome, while the failed model step still blocks XCTest and fails the unit job.
 
+Build prefers the Bun version pinned by the app. If the download fails, the unit job keeps the workday and standalone Agent Mode scripts' existing fallback to an executable Bun on `PATH`. It warns and passes that same path to XCTest so all three checks use one runtime. An archive or binary checksum mismatch always fails setup. Only the Build test job opts into this fallback.
+
 ### Unit tests build outside the checkout, one folder per checkout
 
 A test host inside `~/Documents` makes macOS ask for access to Documents after every build.
