@@ -302,6 +302,55 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testDeletingARecordingThatIsStillSettlingRemovesItOnceItIsSettled() async throws {
+        let (storage, meeting) = try makeFinalizationFixture()
+        let folder = meeting.folderURL(in: storage)
+        try writeRecording(to: folder, tracks: [.mic], primarySeconds: 6, recoverySeconds: 6)
+        let app = AppState(storage: storage)
+        app.pipeline.setCaptureActive(true)
+
+        app.recording.settle(meeting, process: true)
+        XCTAssertEqual(app.settlingMeetings.map(\.id), [meeting.id])
+        await app.deleteMeetings([meeting.id]).value
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        XCTAssertTrue(app.settlingMeetings.isEmpty)
+        XCTAssertTrue(app.meetings.isEmpty)
+        XCTAssertNil(app.pipelineJobStore.job(meetingID: meeting.id))
+        XCTAssertNil(app.pipeline.stages[meeting.id])
+        XCTAssertTrue(app.recording.prepareForTermination())
+    }
+
+    func testDeletingASettlingAndASavedMeetingTogetherRemovesBothAndKeepsTheRest() async throws {
+        let (storage, saved) = try makeFinalizationFixture()
+        let app = AppState(storage: storage)
+        app.pipeline.setCaptureActive(true)
+        var others: [Meeting] = []
+        for title in ["Kept", "Settling"] {
+            var meeting = try storage.createMeetingFolder(title: title, appName: "Fixture")
+            meeting.endedAt = meeting.startedAt.addingTimeInterval(60)
+            others.append(meeting)
+        }
+        for meeting in [saved] + others {
+            try writeRecording(to: meeting.folderURL(in: storage), tracks: [.mic], primarySeconds: 6, recoverySeconds: 6)
+        }
+        app.recording.settle(saved, process: true)
+        app.recording.settle(others[0], process: true)
+        await app.recording.waitForSettlements()
+        XCTAssertEqual(Set(app.meetings.map(\.id)), [saved.id, others[0].id])
+
+        app.recording.settle(others[1], process: true)
+        await app.deleteMeetings([saved.id, others[1].id]).value
+
+        XCTAssertEqual(app.meetings.map(\.id), [others[0].id])
+        for meeting in [saved, others[1]] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: meeting.folderURL(in: storage).path))
+            XCTAssertNil(app.pipelineJobStore.job(meetingID: meeting.id))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: others[0].folderURL(in: storage).path))
+        XCTAssertNotNil(app.pipelineJobStore.job(meetingID: others[0].id))
+    }
+
     private func makeSettlingController(storage: StorageManager, pipeline: ProcessingPipeline,
                                         onError: @escaping (String) -> Void = { _ in },
                                         onMeetingFinished: @escaping (Meeting) -> Void) -> RecordingController {

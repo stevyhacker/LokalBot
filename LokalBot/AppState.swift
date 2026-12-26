@@ -3567,9 +3567,13 @@ final class AppState: ObservableObject {
         openMeeting(meeting.id, seek: citation.seconds)
     }
 
-    func deleteMeetings(_ ids: Set<Meeting.ID>) {
-        let candidates = meetings.filter { ids.contains($0.id) }
-        Task {
+    @discardableResult
+    func deleteMeetings(_ ids: Set<Meeting.ID>) -> Task<Void, Never> {
+        let includesSettling = settlingMeetings.contains { ids.contains($0.id) }
+        let saved = meetings.filter { ids.contains($0.id) }
+        return Task {
+            if includesSettling { await recording.waitForSettlements() }
+            let candidates = includesSettling ? meetings.filter { ids.contains($0.id) } : saved
             var deletedIDs: Set<Meeting.ID> = []
             var deletedMeetings: [Meeting] = []
             for meeting in candidates {
