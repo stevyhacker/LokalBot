@@ -385,10 +385,11 @@ final class T3CodeThreadMemoryTests: XCTestCase {
             return "replaced file"
         case 16:
             try run("""
-                UPDATE \(items) SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search',
-                    '$.input', 'lokalbot-cli brief') WHERE thread_id = '\(thread)'
+                UPDATE \(items) SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search')
+                WHERE turn_item_id = (SELECT MIN(turn_item_id) FROM \(items)
+                    WHERE type = 'dynamic_tool' AND payload_json NOT LIKE '%lokalbot%')
                 """)
-            return "LokalBot read written in place in \(thread), nothing marked"
+            return "LokalBot read written in place, nothing marked"
         default:
             return "nothing"
         }

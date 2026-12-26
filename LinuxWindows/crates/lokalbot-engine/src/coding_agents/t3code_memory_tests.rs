@@ -517,8 +517,9 @@ fn apply_random_edit(fixture: &mut Fixture, step: u64, random: &mut Seeded) -> &
         }
         16 => {
             fixture.run(&format!(
-                "UPDATE {ITEMS} SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search', \
-                 '$.input', 'lokalbot-cli brief') WHERE thread_id = '{thread}'"
+                "UPDATE {ITEMS} SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search') \
+                 WHERE turn_item_id = (SELECT MIN(turn_item_id) FROM {ITEMS} \
+                     WHERE type = 'dynamic_tool' AND payload_json NOT LIKE '%lokalbot%')"
             ));
             "LokalBot read written in place, nothing marked"
         }
