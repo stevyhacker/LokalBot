@@ -3,28 +3,20 @@ import Foundation
 
 enum ParallelRangeDownloader {
 
-    struct PartialPart: Codable, Equatable {
-        let index: Int
-        let bytes: Int64
-        let version: String
-    }
-
     struct ResumeState: Codable, Equatable {
         let url: String
         let totalBytes: Int64
         let partSize: Int64
         let validator: String?
         var completedParts: [Int]
-        var partialParts: [PartialPart]?
 
         init(url: String, totalBytes: Int64, partSize: Int64,
-             validator: String? = nil, completedParts: [Int], partialParts: [PartialPart]? = nil) {
+             validator: String? = nil, completedParts: [Int]) {
             self.url = url
             self.totalBytes = totalBytes
             self.partSize = partSize
             self.validator = validator
             self.completedParts = completedParts
-            self.partialParts = partialParts
         }
     }
     struct Progress: Sendable {
@@ -56,7 +48,6 @@ enum ParallelRangeDownloader {
         case unexpectedRangeStatus(Int)
         case wrongPartSize(expected: Int64, actual: Int64)
         case assemblySizeMismatch(expected: Int64, actual: Int64)
-        case fileChanged
 
         var errorDescription: String? {
             switch self {
@@ -72,8 +63,6 @@ enum ParallelRangeDownloader {
                 "Download failed: received \(actual) bytes for a \(expected)-byte chunk."
             case .assemblySizeMismatch(let expected, let actual):
                 "Download failed: assembled \(actual) bytes for a \(expected)-byte model."
-            case .fileChanged:
-                "Download failed: the file kept changing on the server. Try again later."
             }
         }
     }
@@ -81,8 +70,34 @@ enum ParallelRangeDownloader {
     static let minimumAcceleratedSize: Int64 = 256 * 1024 * 1024
     static let defaultPartSize: Int64 = 64 * 1024 * 1024
     static let defaultMaxConcurrentParts = 6
-    private static let progressInterval: Duration = .milliseconds(500)
-    private static let reportsPerSave = 10
+
+    struct RetryPolicy: Sendable {
+        var idleTimeout: TimeInterval = 20
+        var triesWithoutProgress = 8
+        var firstDelay: TimeInterval = 0.5
+        var longestDelay: TimeInterval = 16
+        var longestServerDelay: TimeInterval = 60
+
+        func delay(fruitlessTries: Int, retryAfter: TimeInterval?,
+                   jitter: Double = .random(in: 0.8...1.2)) -> TimeInterval {
+            let backoff = min(longestDelay, firstDelay * pow(2, Double(max(0, fruitlessTries - 1)))) * jitter
+            return max(backoff, min(longestServerDelay, retryAfter ?? 0))
+        }
+
+        static func isTransient(_ error: Error) -> Bool {
+            switch error {
+            case DownloadError.unexpectedRangeStatus(let status):
+                [408, 429, 502, 503, 504].contains(status)
+            case DownloadError.wrongPartSize(let expected, let actual):
+                actual < expected
+            case let error as URLError:
+                [.networkConnectionLost, .timedOut, .cannotConnectToHost, .notConnectedToInternet,
+                 .dnsLookupFailed, .cannotFindHost, .secureConnectionFailed].contains(error.code)
+            default:
+                false
+            }
+        }
+    }
 
     static func ranges(totalBytes: Int64, partSize: Int64 = defaultPartSize) -> [ByteRange] {
         guard totalBytes > 0, partSize > 0 else { return [] }
@@ -105,11 +120,9 @@ enum ParallelRangeDownloader {
         maxConcurrentParts: Int = defaultMaxConcurrentParts,
         minimumRangedBytes: Int64 = ParallelRangeDownloader.minimumAcceleratedSize,
         stashDirectory: URL? = nil,
-        retry: DownloadRetryPolicy = .init(),
+        retry: RetryPolicy = .init(),
         progress: @escaping @Sendable (Progress) -> Void
     ) async throws -> URL {
-        let session = DownloadURLSession.failingFast(like: session)
-        defer { session.finishTasksAndInvalidate() }
         do {
             return try await downloadRanged(
                 from: url, session: session, partSize: partSize,
@@ -117,30 +130,7 @@ enum ParallelRangeDownloader {
                 minimumRangedBytes: minimumRangedBytes,
                 stashDirectory: stashDirectory, retry: retry, progress: progress)
         } catch is FallbackRequired {
-            return try await retrying(tries: retry.wholeFileTries, retry: retry) { () async throws -> URL in
-                try await downloadWhole(from: url, session: session, retry: retry, progress: progress)
-            }
-        }
-    }
-
-    private static func retrying<Value>(
-        tries: Int, retry: DownloadRetryPolicy, waitsWhileOffline: Bool = false,
-        _ attempt: () async throws -> Value
-    ) async throws -> Value {
-        var failures = 0
-        while true {
-            try Task.checkCancellation()
-            do {
-                return try await attempt()
-            } catch where waitsWhileOffline && DownloadRetryPolicy.isOffline(error) {
-                try await Task.sleep(for: .seconds(retry.offlineRecheck))
-            } catch {
-                failures += 1
-                guard failures < tries, DownloadRetryPolicy.isTransient(error) else {
-                    throw DownloadRetryPolicy.underlying(error)
-                }
-                try await Task.sleep(for: .seconds(retry.delay(fruitlessTries: failures, after: error)))
-            }
+            return try await downloadWhole(from: url, session: session, progress: progress)
         }
     }
 
@@ -176,15 +166,11 @@ enum ParallelRangeDownloader {
         maxConcurrentParts: Int,
         minimumRangedBytes: Int64,
         stashDirectory: URL?,
-        retry: DownloadRetryPolicy,
+        retry: RetryPolicy,
         progress: @escaping @Sendable (Progress) -> Void
     ) async throws -> URL {
         try Task.checkCancellation()
-        let probe: Probe = try await retrying(
-            tries: retry.probeTries, retry: retry, waitsWhileOffline: true
-        ) { () async throws -> Probe in
-            try await Self.probe(url: url, session: session)
-        }
+        let probe = try await probe(url: url, session: session)
         guard probe.supportsByteRanges,
               probe.totalBytes >= minimumRangedBytes else {
             throw FallbackRequired.unsupported
@@ -199,18 +185,16 @@ enum ParallelRangeDownloader {
         let byteRanges = ranges(totalBytes: probe.totalBytes, partSize: partSize)
         guard !byteRanges.isEmpty else { throw DownloadError.invalidContentLength }
 
-        var state = ResumeState(url: url.absoluteString, totalBytes: probe.totalBytes,
-                                partSize: partSize, validator: probe.validator,
-                                completedParts: [])
+        var completed: Set<Int> = []
         if let data = try? Data(contentsOf: manifestURL),
-           let saved = try? JSONDecoder().decode(ResumeState.self, from: data),
-           saved.url == url.absoluteString,
-           saved.totalBytes == probe.totalBytes,
-           saved.partSize == partSize,
+           let state = try? JSONDecoder().decode(ResumeState.self, from: data),
+           state.url == url.absoluteString,
+           state.totalBytes == probe.totalBytes,
+           state.partSize == partSize,
            probe.validator != nil,
-           saved.validator == probe.validator,
+           state.validator == probe.validator,
            fileManager.fileExists(atPath: assembled.path) {
-            state = RangeDownloadLedger.usable(saved, ranges: byteRanges, fileSize: fileSize(assembled))
+            completed = Set(state.completedParts).intersection(byteRanges.map(\.index))
         } else {
             try? fileManager.removeItem(at: assembled)
             try? fileManager.removeItem(at: manifestURL)
@@ -221,15 +205,27 @@ enum ParallelRangeDownloader {
         let output = try FileHandle(forWritingTo: assembled)
         defer { try? output.close() }
 
-        let ledger = RangeDownloadLedger(
-            state: state, ranges: byteRanges, manifestURL: manifestURL, partialURL: assembled,
-            fileDescriptor: output.fileDescriptor, progress: progress)
-        try await savingProgress(of: ledger) {
-            try await downloadParts(
-                byteRanges, ledger: ledger, url: url, session: session,
-                fileDescriptor: output.fileDescriptor, totalBytes: probe.totalBytes,
-                maxConcurrentParts: max(1, maxConcurrentParts), retry: retry)
-        }
+        var state = ResumeState(url: url.absoluteString, totalBytes: probe.totalBytes,
+                                partSize: partSize, validator: probe.validator,
+                                completedParts: completed.sorted())
+        let partSession = DownloadURLSession.failingFast(like: session)
+        defer { partSession.finishTasksAndInvalidate() }
+        try await downloadParts(
+            byteRanges,
+            skipping: completed,
+            url: url,
+            session: partSession,
+            fileDescriptor: output.fileDescriptor,
+            totalBytes: probe.totalBytes,
+            maxConcurrentParts: max(1, maxConcurrentParts),
+            retry: retry,
+            progress: progress,
+            partCompleted: { index in
+                state.completedParts.append(index)
+                if let data = try? JSONEncoder().encode(state) {
+                    try? data.write(to: manifestURL, options: .atomic)
+                }
+            })
 
         let actual = fileSize(assembled)
         guard actual == probe.totalBytes else {
@@ -243,39 +239,14 @@ enum ParallelRangeDownloader {
         return assembled
     }
 
-    private static func savingProgress(
-        of ledger: RangeDownloadLedger, _ work: () async throws -> Void
-    ) async throws {
-        ledger.report()
-        let ticker = Task(priority: .utility) {
-            var reports = 0
-            while (try? await Task.sleep(for: progressInterval)) != nil {
-                ledger.report()
-                reports += 1
-                if reports.isMultiple(of: reportsPerSave) { ledger.save() }
-            }
-        }
-        do {
-            try await work()
-        } catch {
-            ticker.cancel()
-            await ticker.value
-            ledger.save()
-            throw error
-        }
-        ticker.cancel()
-        await ticker.value
-    }
-
     private static func downloadWhole(
         from url: URL,
         session: URLSession,
-        retry: DownloadRetryPolicy,
         progress: @escaping @Sendable (Progress) -> Void
     ) async throws -> URL {
         try Task.checkCancellation()
         var request = URLRequest(url: url)
-        request.timeoutInterval = retry.wholeFileIdleTimeout
+        request.timeoutInterval = 600
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue(AppIdentifiers.bundleID, forHTTPHeaderField: "User-Agent")
 
@@ -292,7 +263,7 @@ enum ParallelRangeDownloader {
             throw DownloadError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw refusal(http, as: DownloadError.httpStatus(http.statusCode))
+            throw DownloadError.httpStatus(http.statusCode)
         }
         let expectedBytes = parseContentLength(http)
         let actualBytes = fileSize(temporary)
@@ -333,7 +304,7 @@ enum ParallelRangeDownloader {
             if http.statusCode == 405 || http.statusCode == 501 {
                 throw FallbackRequired.unsupported
             }
-            throw refusal(http, as: DownloadError.httpStatus(http.statusCode))
+            throw DownloadError.httpStatus(http.statusCode)
         }
 
         let totalBytes = parseContentLength(http)
@@ -348,19 +319,6 @@ enum ParallelRangeDownloader {
             totalBytes: totalBytes,
             supportsByteRanges: supportsByteRanges,
             validator: validator)
-    }
-
-    private static func refusal(_ response: HTTPURLResponse, as error: DownloadError) -> Error {
-        guard DownloadRetryPolicy.isTransientStatus(response.statusCode) else { return error }
-        return DownloadRetryPolicy.Postponed(
-            error: error, retryAfter: DownloadRetryPolicy.retryAfter(response))
-    }
-
-    private static func fileVersion(_ response: HTTPURLResponse) -> String? {
-        if let etag = response.value(forHTTPHeaderField: "ETag"), !etag.isEmpty, !etag.hasPrefix("W/") {
-            return etag
-        }
-        return response.value(forHTTPHeaderField: "Last-Modified")
     }
 
     private static func parseContentLength(_ response: HTTPURLResponse) -> Int64 {
@@ -380,41 +338,56 @@ enum ParallelRangeDownloader {
 
     private static func downloadParts(
         _ byteRanges: [ByteRange],
-        ledger: RangeDownloadLedger,
+        skipping alreadyCompleted: Set<Int> = [],
         url: URL,
         session: URLSession,
         fileDescriptor: Int32,
         totalBytes: Int64,
         maxConcurrentParts: Int,
-        retry: DownloadRetryPolicy
+        retry: RetryPolicy,
+        progress: @escaping @Sendable (Progress) -> Void,
+        partCompleted: (Int) -> Void = { _ in }
     ) async throws {
-        let alreadyCompleted = ledger.completedParts
         let remaining = byteRanges.filter { !alreadyCompleted.contains($0.index) }
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        try await withThrowingTaskGroup(of: ByteRange.self) { group in
             var iterator = remaining.makeIterator()
+            var active = 0
+            var completedBytes: Int64 = byteRanges
+                .filter { alreadyCompleted.contains($0.index) }
+                .reduce(0) { $0 + $1.length }
+            var completedParts = alreadyCompleted.count
+            progress(.init(bytesWritten: completedBytes, totalBytes: totalBytes))
 
             func addNextPart() {
                 guard let range = iterator.next() else { return }
+                active += 1
                 group.addTask {
                     try await downloadPart(
-                        range, totalBytes: totalBytes, from: url, into: fileDescriptor,
-                        session: session, ledger: ledger, retry: retry)
-                    ledger.complete(range)
+                        range, totalBytes: totalBytes,
+                        from: url, into: fileDescriptor, session: session, retry: retry)
+                    return range
                 }
             }
 
             for _ in 0..<min(maxConcurrentParts, remaining.count) {
                 addNextPart()
             }
-            while try await group.next() != nil {
-                ledger.save()
-                ledger.report()
+
+            while active > 0 {
+                guard let range = try await group.next() else { break }
+                active -= 1
+                completedBytes += range.length
+                completedParts += 1
+                partCompleted(range.index)
+                progress(.init(bytesWritten: completedBytes, totalBytes: totalBytes))
                 addNextPart()
             }
-        }
-        guard ledger.completedParts.count == byteRanges.count else {
-            throw DownloadError.assemblySizeMismatch(
-                expected: totalBytes, actual: ledger.bytesWritten)
+
+            guard completedParts == byteRanges.count else {
+                throw DownloadError.assemblySizeMismatch(
+                    expected: totalBytes,
+                    actual: completedBytes)
+            }
         }
     }
 
@@ -424,26 +397,24 @@ enum ParallelRangeDownloader {
         from url: URL,
         into fileDescriptor: Int32,
         session: URLSession,
-        ledger: RangeDownloadLedger,
-        retry: DownloadRetryPolicy
+        retry: RetryPolicy
     ) async throws {
+        var kept: Int64 = 0
+        var version: String?
         var fruitlessTries = 0
-        var versionChanges = 0
+        var restarts = 0
         while true {
             try Task.checkCancellation()
-            let resume = ledger.resumePoint(range.index)
-            let rest = ByteRange(index: range.index, start: range.start + resume.bytes, end: range.end)
-            guard rest.length > 0 else { return }
 
+            let rest = ByteRange(index: range.index, start: range.start + kept, end: range.end)
             var request = URLRequest(url: url)
             request.timeoutInterval = retry.idleTimeout
             request.cachePolicy = .reloadIgnoringLocalCacheData
             request.setValue(AppIdentifiers.bundleID, forHTTPHeaderField: "User-Agent")
             request.setValue("bytes=\(rest.start)-\(rest.end)", forHTTPHeaderField: "Range")
 
-            let writer = RangeWriter(
-                range: rest, totalBytes: totalBytes, fileDescriptor: fileDescriptor,
-                ledger: ledger, expectedVersion: resume.bytes > 0 ? resume.version : nil)
+            let writer = RangeWriter(range: rest, totalBytes: totalBytes, fileDescriptor: fileDescriptor,
+                                     expectedVersion: kept > 0 ? version : nil)
             let task = session.dataTask(with: request)
             task.delegate = writer
             do {
@@ -454,22 +425,30 @@ enum ParallelRangeDownloader {
                 }
                 return
             } catch is VersionChanged {
-                ledger.restart(range.index)
-                versionChanges += 1
-                guard versionChanges < retry.versionChanges else { throw DownloadError.fileChanged }
+                kept = 0
+                restarts += 1
+                guard restarts < 3 else { throw DownloadError.invalidResponse }
             } catch {
-                guard DownloadRetryPolicy.isTransient(error) else { throw error }
-                fruitlessTries = ledger.resumePoint(range.index).bytes > resume.bytes ? 0 : fruitlessTries + 1
-                guard fruitlessTries < retry.triesWithoutProgress else {
-                    throw DownloadRetryPolicy.underlying(error)
-                }
-                try await Task.sleep(
-                    for: .seconds(retry.delay(fruitlessTries: fruitlessTries, after: error)))
+                guard RetryPolicy.isTransient(error) else { throw error }
+                if writer.written > 0 { version = writer.version }
+                kept = version == nil ? 0 : kept + writer.written
+                if kept == range.length { return }
+                fruitlessTries = writer.written > 0 && kept > 0 ? 0 : fruitlessTries + 1
+                guard fruitlessTries < retry.triesWithoutProgress else { throw error }
+                try await Task.sleep(for: .seconds(
+                    retry.delay(fruitlessTries: fruitlessTries, retryAfter: writer.retryAfter)))
             }
         }
     }
 
     private struct VersionChanged: Error {}
+
+    private static func fileVersion(_ response: HTTPURLResponse) -> String? {
+        if let etag = response.value(forHTTPHeaderField: "ETag"), !etag.isEmpty, !etag.hasPrefix("W/") {
+            return etag
+        }
+        return response.value(forHTTPHeaderField: "Last-Modified")
+    }
 
     private static func rangeResponseError(
         _ response: URLResponse, range: ByteRange, totalBytes: Int64
@@ -478,7 +457,7 @@ enum ParallelRangeDownloader {
             return DownloadError.invalidResponse
         }
         guard http.statusCode == 206 else {
-            return refusal(http, as: DownloadError.unexpectedRangeStatus(http.statusCode))
+            return DownloadError.unexpectedRangeStatus(http.statusCode)
         }
         guard contentRangeMatches(
             http.value(forHTTPHeaderField: "Content-Range"),
@@ -519,20 +498,23 @@ enum ParallelRangeDownloader {
         private let range: ByteRange
         private let totalBytes: Int64
         private let fileDescriptor: Int32
-        private let ledger: RangeDownloadLedger
         private let expectedVersion: String?
         private let lock = NSLock()
+        private var responseVersion: String?
+        private var serverDelay: TimeInterval?
         private var received: Int64 = 0
         private var failure: Error?
         private var continuation: CheckedContinuation<Void, Error>?
         private var outcome: Result<Void, Error>?
 
-        init(range: ByteRange, totalBytes: Int64, fileDescriptor: Int32,
-             ledger: RangeDownloadLedger, expectedVersion: String?) {
+        var written: Int64 { lock.withLock { received } }
+        var version: String? { lock.withLock { responseVersion } }
+        var retryAfter: TimeInterval? { lock.withLock { serverDelay } }
+
+        init(range: ByteRange, totalBytes: Int64, fileDescriptor: Int32, expectedVersion: String?) {
             self.range = range
             self.totalBytes = totalBytes
             self.fileDescriptor = fileDescriptor
-            self.ledger = ledger
             self.expectedVersion = expectedVersion
             super.init()
         }
@@ -568,20 +550,22 @@ enum ParallelRangeDownloader {
             didReceive response: URLResponse,
             completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
         ) {
+            let http = response as? HTTPURLResponse
+            let version = http.flatMap(ParallelRangeDownloader.fileVersion)
             if let error = ParallelRangeDownloader.rangeResponseError(
                 response, range: range, totalBytes: totalBytes) {
                 record(error)
+                lock.withLock {
+                    serverDelay = http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                }
                 completionHandler(.cancel)
-                return
-            }
-            let version = (response as? HTTPURLResponse).flatMap(ParallelRangeDownloader.fileVersion)
-            if let expectedVersion, version != expectedVersion {
+            } else if let expectedVersion, version != expectedVersion {
                 record(VersionChanged())
                 completionHandler(.cancel)
-                return
+            } else {
+                lock.withLock { responseVersion = version }
+                completionHandler(.allow)
             }
-            ledger.accept(range.index, version: version)
-            completionHandler(.allow)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -603,7 +587,6 @@ enum ParallelRangeDownloader {
                     try ParallelRangeDownloader.writeFully($0, to: fileDescriptor, at: offset)
                 }
                 lock.withLock { received += Int64(data.count) }
-                ledger.wrote(range.index, bytes: data.count)
             } catch {
                 record(error)
                 dataTask.cancel()
@@ -627,9 +610,8 @@ enum ParallelRangeDownloader {
                 } else if let error {
                     settled = .failure(error)
                 } else if received != range.length {
-                    settled = .failure(DownloadRetryPolicy.Postponed(
-                        error: DownloadError.wrongPartSize(expected: range.length, actual: received),
-                        retryAfter: nil))
+                    settled = .failure(DownloadError.wrongPartSize(
+                        expected: range.length, actual: received))
                 } else {
                     settled = .success(())
                 }

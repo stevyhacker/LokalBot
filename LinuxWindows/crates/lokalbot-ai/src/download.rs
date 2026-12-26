@@ -3,12 +3,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -27,10 +26,7 @@ const PART_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CONCURRENT_PARTS: usize = 6;
 const CHUNK: usize = 256 * 1024;
 const MAX_REDIRECTS: usize = 10;
-const FILE_KEEPS_CHANGING_MESSAGE: &str =
-    "Download failed: the file kept changing on the server. Try again later.";
-const SAVE_INTERVAL: Duration = Duration::from_secs(5);
-const CANCEL_CHECK: Duration = Duration::from_millis(50);
+const MAX_RESTARTS: u32 = 3;
 
 pub const UNPINNED_HUGGING_FACE_MESSAGE: &str = "For safety, Hugging Face models must use an immutable revision and an advertised SHA-256 digest. Remove this model, then add it again from Browse Hugging Face.";
 
@@ -48,8 +44,6 @@ pub(crate) struct Options {
 pub(crate) struct RetryPolicy {
     pub idle_timeout: Duration,
     pub tries_without_progress: u32,
-    pub probe_tries: u32,
-    pub version_changes: u32,
     pub first_delay: Duration,
     pub longest_delay: Duration,
     pub longest_server_delay: Duration,
@@ -60,8 +54,6 @@ impl Default for RetryPolicy {
         Self {
             idle_timeout: Duration::from_secs(20),
             tries_without_progress: 8,
-            probe_tries: 3,
-            version_changes: 3,
             first_delay: Duration::from_millis(500),
             longest_delay: Duration::from_secs(16),
             longest_server_delay: Duration::from_secs(60),
@@ -71,82 +63,20 @@ impl Default for RetryPolicy {
 
 impl RetryPolicy {
     fn delay(&self, fruitless: u32, retry_after: Option<Duration>) -> Duration {
+        use std::hash::{BuildHasher as _, Hasher as _};
+        let noise = std::hash::RandomState::new().build_hasher().finish() % 401;
         let doubling = 2u32.saturating_pow(fruitless.saturating_sub(1).min(16));
         let backoff = self
             .first_delay
             .saturating_mul(doubling)
             .min(self.longest_delay)
-            .mul_f64(jitter());
-        let asked = retry_after
-            .unwrap_or_default()
-            .min(self.longest_server_delay);
-        backoff.max(asked)
+            .mul_f64(0.8 + noise as f64 / 1000.0);
+        backoff.max(
+            retry_after
+                .unwrap_or_default()
+                .min(self.longest_server_delay),
+        )
     }
-}
-
-fn jitter() -> f64 {
-    use std::hash::{BuildHasher as _, Hasher as _};
-    let noise = std::hash::RandomState::new().build_hasher().finish() % 401;
-    0.8 + noise as f64 / 1000.0
-}
-
-fn wait(pause: Duration, stopped: impl Fn() -> bool) {
-    let until = std::time::Instant::now() + pause;
-    while !stopped() {
-        let left = until.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() {
-            return;
-        }
-        std::thread::sleep(left.min(CANCEL_CHECK));
-    }
-}
-
-#[derive(Debug)]
-enum FetchError {
-    Transient(anyhow::Error, Option<Duration>),
-    VersionChanged,
-    Stopped,
-    Fatal(anyhow::Error),
-}
-
-impl FetchError {
-    fn from_transport(error: anyhow::Error) -> Self {
-        let network = match error.downcast_ref::<io::Error>() {
-            Some(io) => io.kind() != io::ErrorKind::InvalidData,
-            None => matches!(
-                error.downcast_ref::<AiError>(),
-                Some(AiError::ServerUnreachable(_))
-            ),
-        };
-        if network {
-            Self::Transient(error, None)
-        } else {
-            Self::Fatal(error)
-        }
-    }
-
-    fn from_status(response: &ureq::http::Response<ureq::Body>, error: anyhow::Error) -> Self {
-        if matches!(response.status().as_u16(), 408 | 429 | 502 | 503 | 504) {
-            let asked = header(response, "retry-after").and_then(|v| crate::http::retry_after(&v));
-            Self::Transient(error, asked)
-        } else {
-            Self::Fatal(error)
-        }
-    }
-}
-
-fn header(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<String> {
-    response
-        .headers()
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_string)
-}
-
-fn file_version(response: &ureq::http::Response<ureq::Body>) -> Option<String> {
-    header(response, "etag")
-        .filter(|tag| !tag.is_empty() && !tag.starts_with("W/"))
-        .or_else(|| header(response, "last-modified"))
 }
 
 impl Default for Options {
@@ -286,7 +216,7 @@ fn download_from(
     }
 
     let agent = download_agent(options);
-    let probe = probe_retrying(&agent, &spec.url, options, cancel)?;
+    let probe = probe(&agent, &spec.url, options.allow_loopback_http)?;
     if let Some(total) = probe.total_bytes
         && total != spec.size
     {
@@ -316,7 +246,7 @@ fn download_from(
             spec,
             &part,
             probe.supports_ranges,
-            options,
+            options.allow_loopback_http,
             cancel,
             progress,
         )?;
@@ -638,7 +568,6 @@ fn download_agent(options: &Options) -> ureq::Agent {
         .user_agent(concat!("LokalBot/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
-        .timeout_per_read(Some(options.retry.idle_timeout))
         .build();
     ureq::Agent::new_with_config(config)
 }
@@ -649,43 +578,10 @@ struct Probe {
     validator: Option<String>,
 }
 
-fn probe_retrying(
-    agent: &ureq::Agent,
-    url: &str,
-    options: &Options,
-    cancel: &AtomicBool,
-) -> Result<Probe> {
-    let mut failures = 0;
-    loop {
-        crate::error::check_cancelled(cancel)?;
-        match probe(agent, url, options.allow_loopback_http) {
-            Ok(probe) => return Ok(probe),
-            Err(FetchError::Transient(err, asked)) => {
-                failures += 1;
-                if failures >= options.retry.probe_tries {
-                    return Err(err);
-                }
-                wait(options.retry.delay(failures, asked), || {
-                    cancel.load(Ordering::Relaxed)
-                });
-            }
-            Err(FetchError::Fatal(err)) => return Err(err),
-            Err(FetchError::VersionChanged | FetchError::Stopped) => {
-                return Err(AiError::Cancelled.into());
-            }
-        }
-    }
-}
-
-fn probe(
-    agent: &ureq::Agent,
-    url: &str,
-    allow_loopback_http: bool,
-) -> std::result::Result<Probe, FetchError> {
+fn probe(agent: &ureq::Agent, url: &str, allow_loopback_http: bool) -> Result<Probe> {
     let response = send_following_safe_redirects(url, allow_loopback_http, MAX_REDIRECTS, |u| {
         agent.head(u).call()
-    })
-    .map_err(FetchError::from_transport)?;
+    })?;
     let status = response.status().as_u16();
     if status == 405 || status == 501 {
         return Ok(Probe {
@@ -695,12 +591,15 @@ fn probe(
         });
     }
     if !(200..300).contains(&status) {
-        return Err(FetchError::from_status(
-            &response,
-            anyhow!("Download failed (HTTP {status})."),
-        ));
+        bail!("Download failed (HTTP {status}).");
     }
-    let header = |name: &str| header(&response, name);
+    let header = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
     let total_bytes = header("content-length")
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|n| *n > 0)
@@ -757,89 +656,6 @@ struct ResumeState {
     part_size: u64,
     validator: Option<String>,
     completed_parts: Vec<usize>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    partial_parts: Vec<PartialPart>,
-}
-
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-struct PartialPart {
-    index: usize,
-    bytes: u64,
-    version: String,
-}
-
-#[derive(Clone, Debug, Default)]
-struct Kept {
-    bytes: u64,
-    version: Option<String>,
-}
-
-struct Ledger {
-    parts: Vec<Mutex<Kept>>,
-}
-
-impl Ledger {
-    fn new(ranges: &[ByteRange], completed: &BTreeSet<usize>, partial: &[PartialPart]) -> Self {
-        let mut parts = vec![Kept::default(); ranges.len()];
-        for range in ranges.iter().filter(|r| completed.contains(&r.index)) {
-            parts[range.index].bytes = range.len();
-        }
-        for part in partial {
-            let Some(range) = ranges.get(part.index) else {
-                continue;
-            };
-            if !completed.contains(&part.index) && part.bytes <= range.len() {
-                parts[part.index] = Kept {
-                    bytes: part.bytes,
-                    version: Some(part.version.clone()),
-                };
-            }
-        }
-        Self {
-            parts: parts.into_iter().map(Mutex::new).collect(),
-        }
-    }
-
-    fn bytes(&self) -> u64 {
-        self.parts.iter().map(|part| part.lock().bytes).sum()
-    }
-
-    fn resume_point(&self, index: usize) -> Kept {
-        let mut part = self.parts[index].lock();
-        if part.version.is_none() {
-            *part = Kept::default();
-        }
-        part.clone()
-    }
-
-    fn accept(&self, index: usize, version: Option<String>) {
-        self.parts[index].lock().version = version;
-    }
-
-    fn wrote(&self, index: usize, bytes: u64) {
-        self.parts[index].lock().bytes += bytes;
-    }
-
-    fn restart(&self, index: usize) {
-        *self.parts[index].lock() = Kept::default();
-    }
-
-    fn partial(&self, completed: &BTreeSet<usize>) -> Vec<PartialPart> {
-        self.parts
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !completed.contains(index))
-            .filter_map(|(index, part)| {
-                let part = part.lock();
-                let version = part.version.clone().filter(|_| part.bytes > 0)?;
-                Some(PartialPart {
-                    index,
-                    bytes: part.bytes,
-                    version,
-                })
-            })
-            .collect()
-    }
 }
 
 enum PartEvent {
@@ -860,7 +676,7 @@ fn download_ranged(
 ) -> Result<()> {
     let total = spec.size;
     let byte_ranges = ranges(total, options.part_bytes);
-    let saved = fs::read(manifest)
+    let mut completed: BTreeSet<usize> = fs::read(manifest)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<ResumeState>(&bytes).ok())
         .filter(|state| {
@@ -869,20 +685,17 @@ fn download_ranged(
                 && state.part_size == options.part_bytes
                 && validator.is_some()
                 && state.validator.as_deref() == validator
-                && fs::metadata(part).is_ok_and(|m| m.is_file() && m.len() == total)
-        });
-    let (mut completed, partial): (BTreeSet<usize>, _) = saved
+                && part.is_file()
+        })
         .map(|state| {
-            let completed = state
+            state
                 .completed_parts
                 .into_iter()
                 .filter(|i| *i < byte_ranges.len())
-                .collect();
-            (completed, state.partial_parts)
+                .collect()
         })
         .unwrap_or_default();
-    let ledger = Ledger::new(&byte_ranges, &completed, &partial);
-    if ledger.bytes() == 0 {
+    if completed.is_empty() {
         let _ = fs::remove_file(part);
         let _ = fs::remove_file(manifest);
     }
@@ -899,6 +712,13 @@ fn download_ranged(
         .copied()
         .filter(|r| !completed.contains(&r.index))
         .collect();
+    let done = AtomicU64::new(
+        byte_ranges
+            .iter()
+            .filter(|r| completed.contains(&r.index))
+            .map(ByteRange::len)
+            .sum(),
+    );
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let mut first_error: Option<anyhow::Error> = None;
@@ -909,11 +729,7 @@ fn download_ranged(
             part_size: options.part_bytes,
             validator: validator.map(str::to_string),
             completed_parts: completed.iter().copied().collect(),
-            partial_parts: ledger.partial(completed),
         };
-        if !part.is_file() {
-            return;
-        }
         if let Ok(bytes) = serde_json::to_vec(&state) {
             let _ = lokalbot_core::library::write_atomic(manifest, &bytes);
         }
@@ -924,7 +740,7 @@ fn download_ranged(
         let workers = options.max_concurrent_parts.max(1).min(remaining.len());
         for _ in 0..workers {
             let tx = tx.clone();
-            let (remaining, next, stop, ledger) = (&remaining, &next, &stop, &ledger);
+            let (remaining, next, stop, done) = (&remaining, &next, &stop, &done);
             scope.spawn(move || {
                 loop {
                     if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
@@ -936,13 +752,12 @@ fn download_ranged(
                     };
                     let stopped = || stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed);
                     let outcome = fetch_part_retrying(
-                        agent, &spec.url, range, total, part, ledger, options, &stopped,
+                        agent, &spec.url, range, total, part, done, options, cancel, &stopped,
                     );
                     match outcome {
-                        Ok(true) => {
+                        Ok(()) => {
                             let _ = tx.send(PartEvent::Done(range.index));
                         }
-                        Ok(false) => return,
                         Err(err) => {
                             stop.store(true, Ordering::Relaxed);
                             let _ = tx.send(PartEvent::Failed(err));
@@ -953,15 +768,13 @@ fn download_ranged(
             });
         }
         drop(tx);
-        let mut reported = ledger.bytes().min(total);
-        let mut last_save = std::time::Instant::now();
+        let mut reported = done.load(Ordering::Relaxed);
         progress(reported, total);
         loop {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(PartEvent::Done(index)) => {
                     completed.insert(index);
                     save(&completed);
-                    last_save = std::time::Instant::now();
                 }
                 Ok(PartEvent::Failed(err)) => {
                     if first_error.is_none() {
@@ -971,18 +784,11 @@ fn download_ranged(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            if last_save.elapsed() >= SAVE_INTERVAL {
-                save(&completed);
-                last_save = std::time::Instant::now();
-            }
-            reported = reported.max(ledger.bytes().min(total));
+            reported = reported.max(done.load(Ordering::Relaxed).min(total));
             progress(reported, total);
         }
     });
 
-    if completed.len() != byte_ranges.len() {
-        save(&completed);
-    }
     if let Some(err) = first_error {
         if crate::error::is_cancelled(&err) {
             return Err(AiError::Cancelled.into());
@@ -993,11 +799,47 @@ fn download_ranged(
     if completed.len() != byte_ranges.len() {
         bail!(
             "Download failed: assembled {} bytes for a {total}-byte file.",
-            ledger.bytes()
+            done.load(Ordering::Relaxed)
         );
     }
     let _ = fs::remove_file(manifest);
     Ok(())
+}
+
+fn is_network_error(err: &anyhow::Error) -> bool {
+    match err.downcast_ref::<io::Error>() {
+        Some(io) => io.kind() != io::ErrorKind::InvalidData,
+        None => matches!(
+            err.downcast_ref::<AiError>(),
+            Some(AiError::ServerUnreachable(_))
+        ),
+    }
+}
+
+fn file_version(response: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok());
+    header("etag")
+        .filter(|tag| !tag.is_empty() && !tag.starts_with("W/"))
+        .or_else(|| header("last-modified"))
+        .map(str::to_string)
+}
+
+#[derive(Default)]
+struct Kept {
+    bytes: u64,
+    version: Option<String>,
+}
+
+enum FetchError {
+    Transient(anyhow::Error, Option<Duration>),
+    VersionChanged,
+    Fatal(anyhow::Error),
+}
+
+impl From<anyhow::Error> for FetchError {
+    fn from(err: anyhow::Error) -> Self {
+        Self::Fatal(err)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1007,46 +849,54 @@ fn fetch_part_retrying(
     range: ByteRange,
     total: u64,
     part: &Path,
-    ledger: &Ledger,
+    done: &AtomicU64,
     options: &Options,
+    cancel: &AtomicBool,
     stopped: &dyn Fn() -> bool,
-) -> Result<bool> {
-    let retry = &options.retry;
+) -> Result<()> {
+    let mut kept = Kept::default();
     let mut fruitless = 0;
-    let mut version_changes = 0;
+    let mut restarts = 0;
     loop {
-        if stopped() {
-            return Ok(false);
-        }
-        let before = ledger.resume_point(range.index);
-        if before.bytes >= range.len() {
-            return Ok(true);
-        }
-        let loopback = options.allow_loopback_http;
-        match fetch_part(
-            agent, url, range, &before, total, part, ledger, loopback, stopped,
+        let before = kept.bytes;
+        let (err, asked) = match fetch_part(
+            agent, url, range, &mut kept, total, part, done, options, cancel,
         ) {
-            Ok(()) => return Ok(true),
-            Err(FetchError::Stopped) => return Ok(false),
+            Ok(()) => return Ok(()),
             Err(FetchError::Fatal(err)) => return Err(err),
             Err(FetchError::VersionChanged) => {
-                ledger.restart(range.index);
-                version_changes += 1;
-                if version_changes >= retry.version_changes {
-                    bail!(FILE_KEEPS_CHANGING_MESSAGE);
+                done.fetch_sub(kept.bytes, Ordering::Relaxed);
+                kept = Kept::default();
+                restarts += 1;
+                if restarts >= MAX_RESTARTS {
+                    bail!("Download failed: invalid server response.");
                 }
+                continue;
             }
-            Err(FetchError::Transient(err, asked)) => {
-                fruitless = if ledger.resume_point(range.index).bytes > before.bytes {
-                    0
-                } else {
-                    fruitless + 1
-                };
-                if fruitless >= retry.tries_without_progress {
-                    return Err(err);
-                }
-                wait(retry.delay(fruitless, asked), stopped);
-            }
+            Err(FetchError::Transient(err, asked)) => (err, asked),
+        };
+        if kept.version.is_none() {
+            done.fetch_sub(kept.bytes, Ordering::Relaxed);
+            kept.bytes = 0;
+        }
+        if kept.bytes == range.len() {
+            return Ok(());
+        }
+        fruitless = if kept.bytes > before {
+            0
+        } else {
+            fruitless + 1
+        };
+        if fruitless >= options.retry.tries_without_progress {
+            return Err(err);
+        }
+        let until = std::time::Instant::now() + options.retry.delay(fruitless, asked);
+        while std::time::Instant::now() < until && !stopped() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        crate::error::check_cancelled(cancel)?;
+        if stopped() {
+            return Err(err);
         }
     }
 }
@@ -1056,73 +906,90 @@ fn fetch_part(
     agent: &ureq::Agent,
     url: &str,
     range: ByteRange,
-    kept: &Kept,
+    kept: &mut Kept,
     total: u64,
     part: &Path,
-    ledger: &Ledger,
-    allow_loopback_http: bool,
-    stopped: &dyn Fn() -> bool,
+    done: &AtomicU64,
+    options: &Options,
+    cancel: &AtomicBool,
 ) -> std::result::Result<(), FetchError> {
     let start = range.start + kept.bytes;
     let mut response =
-        send_following_safe_redirects(url, allow_loopback_http, MAX_REDIRECTS, |u| {
+        send_following_safe_redirects(url, options.allow_loopback_http, MAX_REDIRECTS, |u| {
             agent
                 .get(u)
-                .header("Range", format!("bytes={start}-{}", range.end))
+                .header("Range", format!("bytes={}-{}", start, range.end))
+                .config()
+                .timeout_per_read(Some(options.retry.idle_timeout))
+                .build()
                 .call()
         })
-        .map_err(FetchError::from_transport)?;
+        .map_err(|err| {
+            if is_network_error(&err) {
+                FetchError::Transient(err, None)
+            } else {
+                FetchError::Fatal(err)
+            }
+        })?;
     let status = response.status().as_u16();
     if status != 206 {
-        return Err(FetchError::from_status(
-            &response,
-            anyhow!("Download failed: server did not honor byte ranges (HTTP {status})."),
-        ));
+        let err = anyhow!("Download failed: server did not honor byte ranges (HTTP {status}).");
+        if matches!(status, 408 | 429 | 502 | 503 | 504) {
+            let asked = response.headers().get("retry-after");
+            let asked = asked.and_then(|v| crate::http::retry_after(v.to_str().ok()?));
+            return Err(FetchError::Transient(err, asked));
+        }
+        return Err(err.into());
     }
-    let expected = format!("bytes {start}-{}/{total}", range.end);
-    let content_range = header(&response, "content-range").unwrap_or_default();
+    let expected = format!("bytes {}-{}/{}", start, range.end, total);
+    let content_range = response
+        .headers()
+        .get("content-range")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     if !content_range.eq_ignore_ascii_case(&expected) {
-        return Err(FetchError::Fatal(anyhow!(
-            "Download failed: invalid server response."
-        )));
+        return Err(anyhow!("Download failed: invalid server response.").into());
     }
     let version = file_version(&response);
     if kept.bytes > 0 && version != kept.version {
         return Err(FetchError::VersionChanged);
     }
-    ledger.accept(range.index, version);
-    let fatal = |err: io::Error| FetchError::Fatal(err.into());
-    let mut file = OpenOptions::new().write(true).open(part).map_err(fatal)?;
-    file.seek(SeekFrom::Start(start)).map_err(fatal)?;
-    let wanted = range.end + 1 - start;
+    kept.version = version;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(part)
+        .map_err(anyhow::Error::from)?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(anyhow::Error::from)?;
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; CHUNK];
-    let mut received = 0u64;
     loop {
-        if stopped() {
-            return Err(FetchError::Stopped);
-        }
+        crate::error::check_cancelled(cancel)?;
         let n = match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(FetchError::from_transport(err.into())),
+            Err(err) => return Err(FetchError::Transient(err.into(), None)),
         };
-        if received + n as u64 > wanted {
-            return Err(FetchError::Fatal(anyhow!(
-                "Download failed: received {} bytes for a {wanted}-byte chunk.",
-                received + n as u64
-            )));
+        let received = kept.bytes + n as u64;
+        if received > range.len() {
+            return Err(anyhow!(
+                "Download failed: received {received} bytes for a {}-byte chunk.",
+                range.len()
+            )
+            .into());
         }
-        file.write_all(&buffer[..n]).map_err(fatal)?;
-        received += n as u64;
-        ledger.wrote(range.index, n as u64);
+        file.write_all(&buffer[..n]).map_err(anyhow::Error::from)?;
+        kept.bytes = received;
+        done.fetch_add(n as u64, Ordering::Relaxed);
     }
-    if received != wanted {
-        return Err(FetchError::Transient(
-            anyhow!("Download failed: received {received} bytes for a {wanted}-byte chunk."),
-            None,
-        ));
+    if kept.bytes != range.len() {
+        let err = anyhow!(
+            "Download failed: received {} bytes for a {}-byte chunk.",
+            kept.bytes,
+            range.len()
+        );
+        return Err(FetchError::Transient(err, None));
     }
     Ok(())
 }
@@ -1132,144 +999,74 @@ fn download_single(
     spec: &DownloadSpec,
     part: &Path,
     supports_ranges: bool,
-    options: &Options,
+    allow_loopback_http: bool,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<()> {
-    let retry = &options.retry;
-    let mut version = None;
-    let mut reported = 0;
-    let mut fruitless = 0;
-    let mut version_changes = 0;
-    loop {
-        crate::error::check_cancelled(cancel)?;
-        let existing = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-        let offset = if supports_ranges && existing > 0 && existing < spec.size {
-            existing
-        } else {
-            0
-        };
-        let result = stream_file(
-            agent,
-            spec,
-            part,
-            offset,
-            &mut version,
-            options.allow_loopback_http,
-            cancel,
-            &mut |written| {
-                reported = written.max(reported);
-                progress(reported, spec.size);
-            },
-        );
-        match result {
-            Ok(()) => return Ok(()),
-            Err(FetchError::Stopped) => return Err(AiError::Cancelled.into()),
-            Err(FetchError::Fatal(err)) => return Err(err),
-            Err(FetchError::VersionChanged) => {
-                version = None;
-                File::create(part)?;
-                version_changes += 1;
-                if version_changes >= retry.version_changes {
-                    bail!(FILE_KEEPS_CHANGING_MESSAGE);
-                }
-            }
-            Err(FetchError::Transient(err, asked)) => {
-                let written = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-                fruitless = if supports_ranges && written > offset {
-                    0
-                } else {
-                    fruitless + 1
-                };
-                if fruitless >= retry.tries_without_progress {
-                    return Err(err);
-                }
-                wait(retry.delay(fruitless, asked), || {
-                    cancel.load(Ordering::Relaxed)
-                });
-            }
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn stream_file(
-    agent: &ureq::Agent,
-    spec: &DownloadSpec,
-    part: &Path,
-    offset: u64,
-    version: &mut Option<String>,
-    allow_loopback_http: bool,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(u64),
-) -> std::result::Result<(), FetchError> {
+    let existing = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    let mut offset = if supports_ranges && existing > 0 && existing < spec.size {
+        existing
+    } else {
+        0
+    };
     let mut response =
         send_following_safe_redirects(&spec.url, allow_loopback_http, MAX_REDIRECTS, |u| {
             let mut request = agent.get(u);
             if offset > 0 {
                 request = request.header("Range", format!("bytes={offset}-"));
             }
-            request.call()
-        })
-        .map_err(FetchError::from_transport)?;
+            request
+                .config()
+                .timeout_recv_body(Some(Duration::from_secs(60 * 60)))
+                .build()
+                .call()
+        })?;
     let status = response.status().as_u16();
-    let current = file_version(&response);
-    let resumed = status == 206 && offset > 0;
-    if resumed {
-        let expected = format!("bytes {offset}-{}/{}", spec.size - 1, spec.size);
-        if !header(&response, "content-range")
-            .unwrap_or_default()
-            .eq_ignore_ascii_case(&expected)
-        {
-            return Err(FetchError::Fatal(anyhow!(
-                "Download failed: invalid server response."
-            )));
+    match status {
+        206 if offset > 0 => {
+            let content_range = response
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            if !content_range
+                .to_ascii_lowercase()
+                .starts_with(&format!("bytes {offset}-"))
+            {
+                bail!("Download failed: invalid server response.");
+            }
         }
-        if version.is_some() && *version != current {
-            return Err(FetchError::VersionChanged);
-        }
-    } else if !(200..300).contains(&status) {
-        return Err(FetchError::from_status(
-            &response,
-            anyhow!("Download failed (HTTP {status})."),
-        ));
+        200..=299 => offset = 0,
+        _ => bail!("Download failed (HTTP {status})."),
     }
-    *version = current;
-    let fatal = |err: io::Error| FetchError::Fatal(err.into());
-    let mut file = if resumed {
-        OpenOptions::new().append(true).open(part)
+    let mut file = if offset > 0 {
+        OpenOptions::new().append(true).open(part)?
     } else {
-        File::create(part)
-    }
-    .map_err(fatal)?;
-    let mut written = if resumed { offset } else { 0 };
-    progress(written);
+        File::create(part)?
+    };
+    let mut written = offset;
+    progress(written, spec.size);
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; CHUNK];
     loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(FetchError::Stopped);
-        }
+        crate::error::check_cancelled(cancel)?;
         let n = match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => {
-                let err = anyhow::Error::new(err).context("Download failed");
-                return Err(FetchError::from_transport(err));
-            }
+            Err(err) => return Err(anyhow::Error::new(err).context("Download failed")),
         };
         if written + n as u64 > spec.size {
-            return Err(FetchError::Fatal(anyhow!(
+            bail!(
                 "Download failed: the server sent more than the expected {} bytes.",
                 spec.size
-            )));
+            );
         }
-        file.write_all(&buffer[..n]).map_err(fatal)?;
+        file.write_all(&buffer[..n])?;
         written += n as u64;
-        progress(written);
+        progress(written, spec.size);
     }
-    file.sync_all().map_err(fatal)?;
+    file.sync_all()?;
     Ok(())
 }
 
@@ -1594,6 +1391,7 @@ fn extract_zip(file: File, dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::http::testing::{StubResponse, StubServer};
+    use parking_lot::Mutex;
 
     fn options() -> Options {
         Options {
@@ -2012,22 +1810,6 @@ mod tests {
     }
 
     #[test]
-    fn small_files_continue_after_a_drop() {
-        let bytes = payload(900);
-        let served = Answer::whole(&bytes);
-        let server = FaultyServer::start(bytes.len(), move |number, _| {
-            served
-                .clone()
-                .cut(if number == 0 { 400 } else { usize::MAX })
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let spec = server.spec(&bytes, dir.path());
-        download_with(&spec, &AtomicBool::new(false), &mut |_, _| {}, &options()).unwrap();
-        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
-        assert_eq!(server.ranges(), [(0, 899), (400, 899)]);
-    }
-
-    #[test]
     fn a_silent_connection_is_replaced() {
         let bytes = payload(2_000);
         let served = Answer::whole(&bytes);
@@ -2086,7 +1868,7 @@ mod tests {
     }
 
     #[test]
-    fn giving_up_is_bounded_and_the_next_run_keeps_the_partial_part() {
+    fn giving_up_is_bounded_and_the_next_run_starts_clean() {
         let bytes = payload(2_000);
         let served = Answer::whole(&bytes);
         let healed = std::sync::Arc::new(AtomicBool::new(false));
@@ -2120,8 +1902,8 @@ mod tests {
             &one_at_a_time(),
         )
         .unwrap();
-        assert_eq!(first, Some(700));
-        assert_eq!(server.ranges()[5..], [(700, 999), (1000, 1999)]);
+        assert_eq!(first, Some(0));
+        assert_eq!(server.ranges()[5..], [(0, 999), (1000, 1999)]);
         assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
     }
 
@@ -2239,22 +2021,25 @@ mod tests {
         let served = Answer::whole(&bytes);
         let server = FaultyServer::start(bytes.len(), move |_, _| served.clone());
         let options = one_at_a_time();
-        let parts = ranges(2_000, 1_000);
-        let ledger = Ledger::new(&parts, &BTreeSet::new(), &[]);
+        let done = AtomicU64::new(0);
         let err = fetch_part_retrying(
             &download_agent(&options),
             &server.spec(&bytes, Path::new("/")).url,
-            parts[0],
+            ranges(2_000, 1_000)[0],
             2_000,
             Path::new("/dev/full"),
-            &ledger,
+            &done,
             &options,
+            &AtomicBool::new(false),
             &|| false,
         )
         .unwrap_err();
         let io = err.downcast_ref::<io::Error>().unwrap();
         assert_eq!(io.kind(), io::ErrorKind::StorageFull);
-        assert_eq!((server.ranges().len(), ledger.bytes()), (1, 0));
+        assert_eq!(
+            (server.ranges().len(), done.load(Ordering::Relaxed)),
+            (1, 0)
+        );
     }
 
     fn tar_gz(entries: &[(&str, &[u8])], links: &[(&str, &str)]) -> Vec<u8> {

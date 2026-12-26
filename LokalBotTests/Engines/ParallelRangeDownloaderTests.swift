@@ -123,7 +123,7 @@ final class ParallelRangeDownloaderTests: XCTestCase {
         XCTAssertEqual(RangeServerStub.rangeStarts, [0, 0, 0, 0])
     }
 
-    func testGivingUpIsBoundedAndTheNextRunKeepsThePartialPart() async throws {
+    func testGivingUpIsBoundedAndTheNextRunStartsClean() async throws {
         let blob = Self.numberedBytes(count: 256 * 1024)
         let offline = RangeFault(error: .notConnectedToInternet)
         let dropped = RangeFault(bytesBeforeFault: 128 * 1024, error: .networkConnectionLost)
@@ -136,8 +136,8 @@ final class ParallelRangeDownloaderTests: XCTestCase {
         let seen = ProgressLog()
         let staged = try await download(partSize: 256 * 1024, maxConcurrentParts: 1, seen: seen)
 
-        XCTAssertEqual(RangeServerStub.rangeStarts, [131_072])
-        XCTAssertEqual(seen.values.first, 131_072)
+        XCTAssertEqual(RangeServerStub.rangeStarts, [0])
+        XCTAssertEqual(seen.values.first, 0)
         XCTAssertEqual(try Data(contentsOf: staged), blob)
     }
 
@@ -196,13 +196,6 @@ final class ParallelRangeDownloaderTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - cancelled, .seconds(2))
     }
 
-    func testStartingOfflineWaitsForTheConnection() async throws {
-        let blob = Self.numberedBytes(count: 256 * 1024)
-        RangeServerStub.configure(blob: blob, offlineProbes: 6)
-        let staged = try await download(partSize: 256 * 1024, maxConcurrentParts: 1)
-        XCTAssertEqual(try Data(contentsOf: staged), blob)
-    }
-
     func testDownloadsNeverWaitForConnectivitySoSilentConnectionsTimeOut() {
         let shared = DownloadURLSession.make()
         let own = DownloadURLSession.failingFast(like: shared)
@@ -213,53 +206,17 @@ final class ParallelRangeDownloaderTests: XCTestCase {
         XCTAssertFalse(own.configuration.httpShouldSetCookies)
     }
 
-    func testFailedWritesAreNeverCountedOrSaved() throws {
-        let partial = stashDirectory.appendingPathComponent("part")
-        let manifest = stashDirectory.appendingPathComponent("manifest.json")
-        try FileManager.default.createDirectory(at: stashDirectory, withIntermediateDirectories: true)
-        try Data(count: 100).write(to: partial)
-        let file = try FileHandle(forWritingTo: partial)
-        defer { try? file.close() }
-        let ranges = ParallelRangeDownloader.ranges(totalBytes: 400, partSize: 200)
-        let saved = ParallelRangeDownloader.ResumeState(
-            url: "u", totalBytes: 400, partSize: 200, validator: "v", completedParts: [1, 7],
-            partialParts: [.init(index: 0, bytes: 150, version: "v"), .init(index: 9, bytes: 1, version: "v")])
-        let usable = RangeDownloadLedger.usable(saved, ranges: ranges, fileSize: 100)
-        XCTAssertEqual(usable.completedParts, [])
-        XCTAssertEqual(usable.partialParts, [])
-
-        let ledger = RangeDownloadLedger(
-            state: usable, ranges: ranges, manifestURL: manifest, partialURL: partial,
-            fileDescriptor: file.fileDescriptor, progress: { _ in })
-        ledger.accept(0, version: "v")
-        ledger.wrote(0, bytes: 100)
-        ledger.save()
-        let state = try JSONDecoder().decode(
-            ParallelRangeDownloader.ResumeState.self, from: Data(contentsOf: manifest))
-        XCTAssertEqual(state.partialParts, [.init(index: 0, bytes: 100, version: "v")])
-
-        try FileManager.default.removeItem(at: manifest)
-        try FileManager.default.removeItem(at: partial)
-        try Data(count: 100).write(to: partial)
-        ledger.save()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: manifest.path))
-    }
-
-    func testRetryDelayIsBoundedAndHonoursRetryAfter() throws {
-        let policy = DownloadRetryPolicy()
-        let dropped = URLError(.networkConnectionLost)
-        XCTAssertEqual(policy.delay(fruitlessTries: 0, after: dropped, jitter: 1), 0.5)
-        XCTAssertEqual(policy.delay(fruitlessTries: 4, after: dropped, jitter: 1), 4)
-        XCTAssertEqual(policy.delay(fruitlessTries: 40, after: dropped, jitter: 1), 16)
-        let busy = DownloadRetryPolicy.Postponed(error: dropped, retryAfter: 9_000)
-        XCTAssertEqual(policy.delay(fruitlessTries: 1, after: busy, jitter: 1), 60)
-        let response = try XCTUnwrap(HTTPURLResponse(
-            url: url, statusCode: 503, httpVersion: nil,
-            headerFields: ["Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"]))
-        let now = Date(timeIntervalSince1970: 1_792_567_660)
-        XCTAssertEqual(DownloadRetryPolicy.retryAfter(response, now: now), 20)
-        XCTAssertFalse(DownloadRetryPolicy.isTransient(POSIXError(.ENOSPC)))
-        XCTAssertFalse(DownloadRetryPolicy.isTransient(URLError(.serverCertificateUntrusted)))
+    func testRetryDelayIsBoundedAndOnlyNetworkErrorsAreRetried() {
+        typealias Policy = ParallelRangeDownloader.RetryPolicy
+        let policy = Policy()
+        XCTAssertEqual(policy.delay(fruitlessTries: 0, retryAfter: nil, jitter: 1), 0.5)
+        XCTAssertEqual(policy.delay(fruitlessTries: 4, retryAfter: nil, jitter: 1), 4)
+        XCTAssertEqual(policy.delay(fruitlessTries: 40, retryAfter: nil, jitter: 1), 16)
+        XCTAssertEqual(policy.delay(fruitlessTries: 1, retryAfter: 9_000, jitter: 1), 60)
+        XCTAssertTrue(Policy.isTransient(URLError(.networkConnectionLost)))
+        XCTAssertFalse(Policy.isTransient(POSIXError(.ENOSPC)))
+        XCTAssertFalse(Policy.isTransient(URLError(.serverCertificateUntrusted)))
+        XCTAssertFalse(Policy.isTransient(URLError(.cancelled)))
     }
 
     private func assertDownloadFails(with code: URLError.Code) async {
@@ -271,12 +228,11 @@ final class ParallelRangeDownloaderTests: XCTestCase {
         }
     }
 
-    private static let quickRetry: DownloadRetryPolicy = {
-        var policy = DownloadRetryPolicy()
+    private static let quickRetry: ParallelRangeDownloader.RetryPolicy = {
+        var policy = ParallelRangeDownloader.RetryPolicy()
         policy.triesWithoutProgress = 4
         policy.firstDelay = 0.005
         policy.longestDelay = 0.02
-        policy.offlineRecheck = 0.01
         return policy
     }()
 
@@ -342,7 +298,6 @@ private final class RangeServerStub: URLProtocol {
         var failingRangeStarts: Set<Int64> = []
         var rangeRequests: [String] = []
         var faults: [RangeFault] = []
-        var offlineProbes = 0
     }
 
     private static let deliveryPause: TimeInterval = 0.05
@@ -350,12 +305,10 @@ private final class RangeServerStub: URLProtocol {
     nonisolated(unsafe) private static var state = State()
 
     static func configure(blob: Data, ignoresRanges: Bool = false,
-                          failingRangeStarts: Set<Int64> = [], faults: [RangeFault] = [],
-                          offlineProbes: Int = 0) {
+                          failingRangeStarts: Set<Int64> = [], faults: [RangeFault] = []) {
         lock.withLock {
             state = State(blob: blob, ignoresRanges: ignoresRanges,
-                          failingRangeStarts: failingRangeStarts, faults: faults,
-                          offlineProbes: offlineProbes)
+                          failingRangeStarts: failingRangeStarts, faults: faults)
         }
     }
 
@@ -378,20 +331,12 @@ private final class RangeServerStub: URLProtocol {
         let rangeHeader = request.value(forHTTPHeaderField: "Range")
         let isHead = request.httpMethod == "HEAD"
         let (current, fault): (State, RangeFault?) = Self.lock.withLock {
-            if isHead, Self.state.offlineProbes > 0 {
-                Self.state.offlineProbes -= 1
-                return (Self.state, RangeFault(error: .notConnectedToInternet))
-            }
             if !isHead, let rangeHeader { Self.state.rangeRequests.append(rangeHeader) }
             let fault = isHead || Self.state.faults.isEmpty ? nil : Self.state.faults.removeFirst()
             return (Self.state, fault)
         }
         let total = current.blob.count
 
-        if isHead, let error = fault?.error {
-            client?.urlProtocol(self, didFailWithError: URLError(error))
-            return
-        }
         if isHead {
             respond(status: 200, headers: [
                 "Content-Length": "\(total)",
