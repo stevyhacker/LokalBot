@@ -76,6 +76,7 @@ final class DictationCoordinator: ObservableObject {
     private let onDictatedForLearning: (_ spokenText: String, _ appName: String) -> Void
     private var learningReadTask: Task<Void, Never>?
     private let focusSnapshotExecutor: DictationFocusSnapshotExecutor
+    private let services: DictationCaptureServices
     private let recorder: MicRecorder
     private let inputMonitor = DictationInputMonitor()
     private let overlay: DictationOverlayController
@@ -130,8 +131,10 @@ final class DictationCoordinator: ObservableObject {
             await DictationScreenContextCapture.shared.capture(
                 target: target, policy: policy)
         },
-        historyStore: DictationHistoryStore? = nil
+        historyStore: DictationHistoryStore? = nil,
+        services: DictationCaptureServices = .live
     ) {
+        self.services = services
         self.storageRoot = storageRoot
         self.historyStore = historyStore ?? DictationHistoryStore(root: storageRoot)
         self.settingsStore = settingsStore
@@ -446,7 +449,7 @@ final class DictationCoordinator: ObservableObject {
                     }
                 }
             }
-            guard await MicRecorder.requestPermission() else {
+            guard await self.services.requestMicrophone() else {
                 guard self.generation == session, !Task.isCancelled else { return }
                 self.onMicPermissionDenied()
                 return
@@ -460,7 +463,7 @@ final class DictationCoordinator: ObservableObject {
                 candidateAudioURL = audioURL
                 let pausedMedia: MediaPlaybackController.PauseSession
                 if self.settingsProvider().dictationPauseMedia {
-                    pausedMedia = await MediaPlaybackController.pauseActiveMediaPlayers(reason: "dictation")
+                    pausedMedia = await self.services.pauseMedia("dictation")
                 } else {
                     pausedMedia = .empty
                 }
@@ -469,7 +472,7 @@ final class DictationCoordinator: ObservableObject {
                     try await Task.sleep(for: .milliseconds(250))
                 }
                 guard self.generation == session, !Task.isCancelled else {
-                    await MediaPlaybackController.resume(pausedMedia, reason: "cancelled dictation start")
+                    await self.services.resumeMedia(pausedMedia, "cancelled dictation start")
                     return
                 }
                 self.recorder.onFirstAudio = { [weak self] in
@@ -514,8 +517,8 @@ final class DictationCoordinator: ObservableObject {
                 }
             } catch where error is CancellationError || self.generation != session {
                 if let localMediaSession {
-                    await MediaPlaybackController.resume(
-                        localMediaSession, reason: "cancelled dictation start")
+                    await self.services.resumeMedia(
+                        localMediaSession, "cancelled dictation start")
                 } else {
                     await self.resumePausedMedia(reason: "cancelled dictation start")
                 }
@@ -526,8 +529,8 @@ final class DictationCoordinator: ObservableObject {
                 self.activeAudioURL = nil
             } catch {
                 if let localMediaSession {
-                    await MediaPlaybackController.resume(
-                        localMediaSession, reason: "failed dictation start")
+                    await self.services.resumeMedia(
+                        localMediaSession, "failed dictation start")
                 } else {
                     await self.resumePausedMedia(reason: "failed dictation start")
                 }
@@ -569,15 +572,14 @@ final class DictationCoordinator: ObservableObject {
         refreshOverlay()
         generation += 1
         let session = generation
-        let mediaCleanup = mediaSession.map {
-            scheduleMediaResume($0, reason: "dictation capture finished")
+        if let mediaSession {
+            scheduleMediaResume(mediaSession, reason: "dictation capture finished")
         }
         transcribeTask?.cancel()
         pendingAudioHandoff?.discard()
         let handoff = DictationAudioHandoff(audioURL: audioURL)
         pendingAudioHandoff = handoff
         transcribeTask = Task { [weak self] in
-            if let mediaCleanup { await mediaCleanup.value }
             guard !Task.isCancelled, let self, self.generation == session else {
                 handoff.discard()
                 return
@@ -642,7 +644,7 @@ final class DictationCoordinator: ObservableObject {
         }
         let config = activeConfig ?? settingsProvider()
         let choice = config.transcriptionModel
-        let engine = config.transcriptionEngine()
+        let engine = services.transcriptionEngine(config)
         beginModelPreparation()
         do {
             try await engine.prepare { [weak self] update in
@@ -1325,25 +1327,23 @@ final class DictationCoordinator: ObservableObject {
     private func resumePausedMedia(reason: String) async {
         guard let pausedMediaSession else { return }
         self.pausedMediaSession = nil
-        await MediaPlaybackController.resume(pausedMediaSession, reason: reason)
+        await services.resumeMedia(pausedMediaSession, reason)
     }
 
-    @discardableResult
     private func scheduleMediaResume(
         _ session: MediaPlaybackController.PauseSession,
         reason: String
-    ) -> Task<Void, Never> {
+    ) {
         mediaCleanupGeneration += 1
         let cleanupGeneration = mediaCleanupGeneration
         let precedingCleanup = mediaCleanupTask
-        let task = Task { [weak self] in
+        let task = Task { [weak self, services] in
             if let precedingCleanup { await precedingCleanup.value }
-            await MediaPlaybackController.resume(session, reason: reason)
+            await services.resumeMedia(session, reason)
             guard let self, self.mediaCleanupGeneration == cleanupGeneration else { return }
             self.mediaCleanupTask = nil
         }
         mediaCleanupTask = task
-        return task
     }
 
     private func completeWithMessage(_ message: String, notice: DictationProblemNotice) {
@@ -1775,7 +1775,7 @@ final class DictationCoordinator: ObservableObject {
         prewarmTask?.cancel()
         let config = settingsProvider()
         let choice = config.transcriptionModel
-        let engine = config.transcriptionEngine()
+        let engine = services.transcriptionEngine(config)
         let session = generation
         beginModelPreparation()
         prewarmTask = Task { [weak self, choice, engine, reason, session] in

@@ -245,11 +245,13 @@ Dictation resumes what it paused, unless the person changed it since. A browser 
 
 Where: `LinuxWindows/crates/lokalbot-platform/src/media.rs` (`resume`), `LokalBot/Services/Audio/MediaPlaybackController.swift` (`MediaPlaybackController.pausedTarget`), `LokalBotTests/Services/Audio/MediaPlaybackPauseTests.swift` (`MediaPlaybackController.pausedTarget`).
 
-### A new dictation waits for an earlier cancel's resume
+### A new dictation waits for an earlier resume, transcription does not
 
-An earlier cancel may still be restoring the players it paused; dictation waits for it, or its late resume could interrupt this capture. Then it pauses what is playing now and gives the sound a moment to stop.
+An earlier dictation, finished or cancelled, may still be restoring the players it paused; a new dictation waits for it, or its late resume could interrupt this capture. Then it pauses what is playing now and gives the sound a moment to stop.
 
-Where: `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`Dictation.start`).
+Transcription never waits for the resume. Stopping the recorder has already written and closed the audio file, so nothing the resume does can change what is transcribed, and a browser resume that visits every tab may run until its time limit.
+
+Where: `LinuxWindows/crates/lokalbot-engine/src/dictation.rs` (`Dictation.start`), `LokalBot/Dictation/DictationCoordinator.swift` (`start`, `finishRecordingAndTranscribe`), `LokalBotTests/Dictation/DictationMediaResumeTests.swift`.
 
 ## History, learning and background work
 
