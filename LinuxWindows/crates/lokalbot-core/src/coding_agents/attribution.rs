@@ -334,6 +334,11 @@ impl Attribution {
             .map(|entry| &entry.assignment)
     }
 
+    pub fn shares(&self, block: &ActivityBlock) -> Vec<Share> {
+        let named = self.named_project(&block.title, &block.app);
+        self.shares_with(block, named.as_deref())
+    }
+
     pub fn shares_of(&self, blocks: &[&ActivityBlock]) -> Vec<Vec<Share>> {
         let mut named: HashMap<(&str, &str), Option<String>> = HashMap::new();
         blocks

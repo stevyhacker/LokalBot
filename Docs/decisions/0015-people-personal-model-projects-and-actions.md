@@ -235,9 +235,11 @@ Lines like "**[00:13:21] Them 3:** text" from `transcript.md` are parsed by hand
 
 Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`ProjectLinks.transcriptLines(fromMarkdown:)`).
 
-### One build attributes each activity block once and resolves each agent project name once
+### Project profiles share one week of attributed activity
 
-Every project profile needs the project shares of the same seven days of activity blocks, and work sessions, agent work and suggestions all ask which project an agent session belongs to. A build computes the block shares once, when the first profile asks for them, and keeps the resolved name of each distinct agent project with the attribution. Both live only as long as that build, so a changed name, rule or assignment applies to the next one without anything to invalidate. Transcripts are still read again for every phone publish: keeping them between publishes would hold transcript text in memory and needs its own decision.
+The first profile in a build clips the week's activity blocks and computes their project shares. All profiles use those shares, including their original order for projects with overlapping names. Work sessions still attribute their own day boundaries. An app name and window title form a pair because either field can contain a separator.
+
+Work sessions, agent work and suggestions reuse the same resolution of each distinct agent project name. Swift keys the names by UTF-8 bytes because an unmatched name must retain its original spelling even when two strings compare equal. Both tables live only for the build. The next build sees changed names, rules and assignments, and no transcript text is kept between phone publishes.
 
 Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`AttributedActivity`), `LokalBot/Models/Timeline/TimelineProjectAttribution.swift` (`canonicalProject`), `LinuxWindows/crates/lokalbot-core/src/projects.rs` (`attributed_activity`), `LinuxWindows/crates/lokalbot-core/src/coding_agents/attribution.rs` (`canonical_project`).
 

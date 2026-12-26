@@ -26,7 +26,7 @@ struct TimelineProjectAttribution: Sendable {
     let bursts: [CodingAgentBurst]
     private let projects: [(name: String, termSets: [Set<String>])]
     private let burstProjects: [String?]
-    private let canonicalNames: [String: String?]
+    private let canonicalNames: [Data: String?]
     private let assignments: [AssignmentEntry]
     private let windowRules: [WindowRule]
     private let agentProjectRules: [String: String]
@@ -86,12 +86,13 @@ struct TimelineProjectAttribution: Sendable {
 
         bursts = source.filter { !$0.isScheduledRun && $0.end > $0.start }
             .sorted { $0.start < $1.start }
-        var names: [String: String?] = [:]
+        var names: [Data: String?] = [:]
         let resolvedBurstProjects: [String?] = bursts.map { burst in
             guard let raw = burst.workProject else { return nil }
-            if let known = names[raw] { return known }
+            let key = Data(raw.utf8)
+            if let known = names[key] { return known }
             let name = Self.canonicalize(raw, agentRules: agentRules, matchers: matchers)
-            names[raw] = .some(name)
+            names[key] = .some(name)
             return name
         }
         canonicalNames = names
@@ -143,7 +144,7 @@ struct TimelineProjectAttribution: Sendable {
 
     func canonicalProject(for burst: CodingAgentBurst) -> String? {
         guard let raw = burst.workProject else { return nil }
-        if let known = canonicalNames[raw] { return known }
+        if let known = canonicalNames[Data(raw.utf8)] { return known }
         return Self.canonicalize(raw, agentRules: agentProjectRules, matchers: trackedMatchers)
     }
 
@@ -166,11 +167,15 @@ struct TimelineProjectAttribution: Sendable {
     }
 
     func shares(for blocks: [ActivityBlock]) -> [[Share]] {
-        var named: [String: String?] = [:]
+        struct Window: Hashable {
+            let app: String
+            let title: String
+        }
+        var named: [Window: String?] = [:]
         var result: [[Share]] = []
         result.reserveCapacity(blocks.count)
         for block in blocks {
-            let key = block.app + "\u{1f}" + block.title
+            let key = Window(app: block.app, title: block.title)
             let project: String?
             if let cached = named[key] {
                 project = cached

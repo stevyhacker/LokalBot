@@ -437,7 +437,9 @@ final class ProjectLinksTests: XCTestCase {
 
         let attribution = TimelineProjectAttribution(
             bursts: bursts, curation: tracking(["Atlas", "Borealis", "Cobalt", "Dynamo", "Ember"]))
-        for profile in five.profiles where profile.isTracked {
+        let tracked = five.profiles.filter(\.isTracked)
+        XCTAssertEqual(tracked.count, names.count)
+        for profile in tracked {
             var expected: TimeInterval = 0
             for block in blocks {
                 expected += attribution.shares(for: block).first { $0.project == profile.name }?.seconds ?? 0

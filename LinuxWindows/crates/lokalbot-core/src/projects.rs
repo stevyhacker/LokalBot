@@ -2797,7 +2797,20 @@ mod tests {
         assert_eq!(five, one, "more projects ask for no more work");
         let tracked: Vec<&ProjectProfile> = projects.iter().filter(|p| p.is_tracked()).collect();
         assert_eq!(tracked.len(), 5);
-        assert!(tracked.iter().all(|p| p.week_seconds > 0.0));
+        let attribution = Attribution::with_curation(&bursts, &library.project_curation().unwrap());
+        let activity = library
+            .activity_blocks(start - chrono::Duration::days(2), start)
+            .unwrap();
+        for project in tracked {
+            let expected: f64 = activity
+                .iter()
+                .flat_map(|block| attribution.shares(block))
+                .filter(|share| share.project == project.name)
+                .map(|share| share.seconds)
+                .sum();
+            assert!(expected > 0.0);
+            assert!((project.week_seconds - expected).abs() < 0.001);
+        }
     }
 
     #[test]
