@@ -32,21 +32,18 @@ if ! command -v cargo >/dev/null || ! command -v rustup >/dev/null; then
   exit 1
 fi
 
-sha256() {
-  if command -v sha256sum >/dev/null; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi
-}
+SHA256=(shasum -a 256)
+if command -v sha256sum >/dev/null; then SHA256=(sha256sum); fi
 
 inputs_hash() {
   (
     cd "$ROOT"
     {
-      find "$CRATE/src" -type f -not -path "$CRATE/src/tests/*"
-      printf '%s\n' "$CRATE/Cargo.toml" "$CRATE/uniffi.toml" LinuxWindows/Cargo.toml \
+      find "$CRATE/src" -type f -not -path "$CRATE/src/tests/*" -print0 || return 1
+      printf '%s\0' "$CRATE/Cargo.toml" "$CRATE/uniffi.toml" LinuxWindows/Cargo.toml \
         LinuxWindows/Cargo.lock LinuxWindows/rust-toolchain.toml Scripts/build/build-sync-android.sh
-    } | LC_ALL=C sort | while IFS= read -r file; do
-      printf '%s %s\n' "$(sha256 < "$file")" "$file"
-    done
-  ) | sha256
+    } | LC_ALL=C sort -z | xargs -0 "${SHA256[@]}"
+  ) | "${SHA256[@]}" | cut -d' ' -f1
 }
 
 outputs_present() {
