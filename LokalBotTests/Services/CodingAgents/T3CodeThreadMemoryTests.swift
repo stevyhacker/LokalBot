@@ -38,7 +38,6 @@ final class T3CodeThreadMemoryTests: XCTestCase {
 
     func testUnchangedThreadsAreReusedWhileT3CodeIsClosed() throws {
         try closeWriter()
-        XCTAssertFalse(FileManager.default.fileExists(atPath: database.path + "-wal"))
         XCTAssertEqual(try prompts(of: "t-old"), ["Request for t-old"])
         try openWriter(at: database)
         try run("""
@@ -285,8 +284,12 @@ final class T3CodeThreadMemoryTests: XCTestCase {
     }
 
     private func closeWriter() throws {
+        try run("PRAGMA wal_checkpoint(TRUNCATE)")
         XCTAssertEqual(sqlite3_close(writer), SQLITE_OK)
         writer = nil
+        for suffix in ["-wal", "-shm"] {
+            try? FileManager.default.removeItem(atPath: database.path + suffix)
+        }
     }
 
     private func openWriter(at url: URL) throws {
