@@ -467,7 +467,7 @@ fn apply_random_edit(fixture: &mut Fixture, step: u64, random: &mut Seeded) -> &
             "new thread"
         }
         10 | 11 => {
-            let column = if step % 2 == 0 {
+            let column = if step.is_multiple_of(2) {
                 "deleted_at"
             } else {
                 "archived_at"
@@ -506,10 +506,10 @@ fn apply_random_edit(fixture: &mut Fixture, step: u64, random: &mut Seeded) -> &
         }
         16 => {
             fixture.run(&format!(
-                "UPDATE {ITEMS} SET payload_json = json_set(payload_json, '$.toolName', '{tool}') \
+                "UPDATE {ITEMS} SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search') \
                  WHERE thread_id = '{thread}' AND type = 'dynamic_tool'"
             ));
-            "tool renamed in place, nothing marked"
+            "LokalBot read written in place, nothing marked"
         }
         _ => "nothing",
     }
@@ -517,12 +517,12 @@ fn apply_random_edit(fixture: &mut Fixture, step: u64, random: &mut Seeded) -> &
 
 #[test]
 fn random_edits_always_match_a_full_read() {
-    for seed in [1, 7, 42, 2026] {
+    for seed in 1..=8 {
         let mut random = Seeded(seed);
         let mut fixture = Fixture::new(STATUS);
         replace_database(&mut fixture);
         let mut flagged = std::collections::HashSet::new();
-        for step in 0..150 {
+        for step in 0..75 {
             let edit = apply_random_edit(&mut fixture, step, &mut random);
             let mut remembered = fixture.read(0);
             let mut full = fixture.full_read();

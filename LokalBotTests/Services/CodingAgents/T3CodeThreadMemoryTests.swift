@@ -131,13 +131,13 @@ final class T3CodeThreadMemoryTests: XCTestCase {
     }
 
     func testRandomEditsAlwaysMatchAFullRead() throws {
-        for seed in [UInt64(1), 7, 42, 2_026] {
+        for seed in UInt64(1)...8 {
             var random = SeededGenerator(state: seed)
             var flagged: Set<String> = []
             var reused = 0
             cache = CodingAgentParseCache()
             try replaceDatabase()
-            for step in 0..<150 {
+            for step in 0..<75 {
                 let edit = try applyRandomEdit(step: step, using: &random)
                 let before: T3ThreadMemory? = cache.value(for: database.path)
                 var remembered = try read().transcripts
@@ -154,8 +154,8 @@ final class T3CodeThreadMemoryTests: XCTestCase {
                 for index in full.indices { full[index].consultedLokalBot = false }
                 XCTAssertEqual(remembered, full, "seed \(seed) step \(step) \(edit)")
             }
-            XCTAssertGreaterThan(reused, 300, "seed \(seed) must exercise remembered threads")
-            XCTAssertFalse(flagged.isEmpty)
+            XCTAssertGreaterThan(reused, 150, "seed \(seed) must exercise remembered threads")
+            XCTAssertFalse(flagged.isEmpty, "seed \(seed) must include LokalBot reads")
         }
     }
 
@@ -385,10 +385,10 @@ final class T3CodeThreadMemoryTests: XCTestCase {
             return "replaced file"
         case 16:
             try run("""
-                UPDATE \(items) SET payload_json = json_set(payload_json, '$.toolName', '\(tool)')
+                UPDATE \(items) SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search')
                 WHERE thread_id = '\(thread)' AND type = 'dynamic_tool'
                 """)
-            return "tool renamed in place in \(thread), nothing marked"
+            return "LokalBot read written in place in \(thread), nothing marked"
         default:
             return "nothing"
         }

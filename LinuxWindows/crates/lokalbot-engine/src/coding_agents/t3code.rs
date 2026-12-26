@@ -669,7 +669,6 @@ fn read_v2(
                 }
             }
         }
-
     }
 
     if table_exists(db, "orchestration_v2_projection_turn_items")? {
