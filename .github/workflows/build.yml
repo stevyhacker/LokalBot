@@ -166,7 +166,17 @@ jobs:
       # llama.cpp source for the app's deployment target into Vendor/. GGUF
       # models are user-selected downloads, not bundled in CI artifacts.
       - name: Cache native vendors
+        id: runtimes
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            Vendor/llama-cpp
+            Vendor/sherpa-onnx
+          key: runtimes-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
+
+      - name: Seed native runtimes from the previous cache
+        if: steps.runtimes.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: Vendor
           key: vendor-${{ runner.os }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
@@ -175,9 +185,13 @@ jobs:
       # package; before generation, which needs the package to exist.
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
+        with:
+          cache-package: "true"
 
       - name: Build lokalbot-infer
         uses: ./.github/actions/lokalbot-infer
+        with:
+          cache-package: "true"
 
       - name: Generate project
         run: xcodegen generate

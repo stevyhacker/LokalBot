@@ -259,6 +259,14 @@ Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
 Where: `Scripts/ci/compiler-cache.py` (`prepare`, `clean_products`).
 
+### Validation jobs cache each native Swift dependency separately
+
+The Rust sync and inference packages share a Cargo target directory. Restoring it once per package copied many of the same files twice and still required Cargo work. Build, UI Tests and Companion iOS can instead restore the generated package for the selected Xcode build, architecture, toolchain, workspace, crate and build script. They remove the copy from the broader vendor cache before lookup so a hit cannot mix two packages. On a miss they restore Cargo's build cache. In either case the package builder checks its source stamp and required files before XcodeGen runs.
+
+Build, UI Tests, Mac Release and the landing demo host share only `Vendor/llama-cpp` and `Vendor/sherpa-onnx`. Saving the whole directory after a validation job would copy the generated packages into a cache that release builds can read without checking which Xcode built them. On a runtime cache miss, only Build and UI Tests may read the previous whole-directory cache to avoid rebuilding llama.cpp. Both discard any generated packages before their separate lookups. No job writes the previous cache.
+
+Mac Release, the demo host and App Store leave package reuse disabled. App builds, test bundles and results stay outside these caches.
+
 ### A website push never cancels a release candidate's gate runs
 
 A new run cancels the same group's running one, so a website push must either start no run or land in a group of its own.
