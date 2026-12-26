@@ -56,10 +56,6 @@ final class OCRLookupTests: XCTestCase {
         let store = ActivityStore(databaseURL: url)
         _ = makeIndex(url: url, root: root) { texts in texts.map { _ in [1, 0] } }
         let database = try XCTUnwrap(SQLiteDatabase(url: url))
-        try database.execute("""
-            CREATE TABLE screen_image_embeddings (
-                snapshot_id INTEGER PRIMARY KEY, vec BLOB NOT NULL, model_id TEXT NOT NULL DEFAULT '');
-            """)
         return Library(root: root, url: url, store: store, database: database)
     }
 
@@ -125,17 +121,6 @@ final class OCRLookupTests: XCTestCase {
                 sqlite3_column_text(statement, column).map { String(cString: $0) } ?? "NULL"
             }.joined(separator: "|")
         }
-    }
-
-    private func contents(of database: SQLiteDatabase) throws -> [[String]] {
-        try [
-            "SELECT rowid, text, snapshot_id FROM ocr_fts ORDER BY rowid",
-            "SELECT rowid, snapshot_id, ts FROM ocr_metadata ORDER BY rowid",
-            "SELECT snapshot_id, model_id FROM screen_embeddings ORDER BY 1",
-            "SELECT snapshot_id FROM screen_image_embeddings ORDER BY 1",
-            "SELECT snapshot_id FROM screen_bookmarks ORDER BY 1",
-            "SELECT id FROM screenshots ORDER BY 1",
-        ].map { try rows($0, in: database) }
     }
 
     func testIndexedLookupsReturnTheScannedRowsInTheSameOrder() throws {
@@ -236,55 +221,6 @@ final class OCRLookupTests: XCTestCase {
         await index?.reindexScreenText()
         XCTAssertFalse(library.database.hasRow("SELECT 1 FROM screen_embeddings"))
         index = nil
-    }
-
-    func testRangeDeletionLeavesWhatDeletingWithASweepPerCaptureLeft() throws {
-        for seed in 1...25 {
-            let library = try makeLibrary()
-            try fillRandomly(library, seed: UInt64(seed))
-            try library.database.execute("""
-                INSERT INTO screen_image_embeddings (snapshot_id, vec, model_id) SELECT id, x'00', 'm' FROM screenshots;
-                DELETE FROM ocr_metadata WHERE rowid % 11 = 0;
-                INSERT INTO ocr_metadata (rowid, snapshot_id, ts) VALUES (900, 4, 1), (901, 5000, 1);
-                """)
-            let copy = library.root.appendingPathComponent("copy.sqlite")
-            try library.database.backup(to: copy)
-            let expected = try XCTUnwrap(SQLiteDatabase(url: copy))
-            let ids = (1...30).map(Int64.init)
-            for id in ids {
-                try expected.withTransaction {
-                    try expected.runChecked("""
-                        DELETE FROM ocr_fts WHERE rowid IN (SELECT rowid FROM ocr_metadata WHERE snapshot_id = ?1)
-                        """, bind: [id])
-                    for table in ["screen_bookmarks", "screen_embeddings", "screen_image_embeddings"] {
-                        try expected.runChecked("DELETE FROM \(table) WHERE snapshot_id = ?1", bind: [id])
-                    }
-                    try expected.runChecked("DELETE FROM screenshots WHERE id = ?1", bind: [id])
-                    try OCRMetadataIndex.removeDeletedRows(expected)
-                }
-            }
-            for id in ids { try library.store.deleteScreenshots(ids: [id], sweepsOrphanedMetadata: false) }
-            XCTAssertFalse(library.database.hasRow("SELECT 1 FROM ocr_metadata WHERE snapshot_id BETWEEN 1 AND 30"))
-            XCTAssertTrue(library.database.hasRow("SELECT 1 FROM ocr_metadata WHERE rowid = 901"))
-            try library.store.removeOrphanedOCRMetadata()
-            XCTAssertEqual(try contents(of: library.database), try contents(of: expected), "seed \(seed)")
-        }
-    }
-
-    func testRangeReviewSweepsOrphanedMetadataOnce() throws {
-        let library = try makeLibrary()
-        let sampler = ActivitySampler(store: library.store, notificationCenter: NotificationCenter())
-        let service = ScreenshotService(store: library.store, storage: StorageManager(rootURL: library.root),
-                                        sampler: sampler, settings: { AppSettings() })
-        let now = Date()
-        for number in 0..<5 {
-            _ = try library.store.insertScreenshot(ts: now, path: "", app: "Notes", ocr: "text \(number)")
-        }
-        try library.database.execute("INSERT INTO ocr_metadata (rowid, snapshot_id, ts) VALUES (901, 5000, 1)")
-        let review = try library.store.captureDeletionReview(
-            in: DateInterval(start: now.addingTimeInterval(-1), duration: 2), includesSaved: false)
-        XCTAssertEqual(try service.applyCaptureDeletionReview(review), [])
-        XCTAssertEqual(try contents(of: library.database), Array(repeating: [], count: 6))
     }
 
     func testSavedMomentTextReadsTheSameWithAndWithoutTheIndex() throws {

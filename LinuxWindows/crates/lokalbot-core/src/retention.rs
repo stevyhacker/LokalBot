@@ -689,17 +689,12 @@ impl Library {
                     if !review.includes_saved && self.is_moment_saved(capture.id)? {
                         return Ok(());
                     }
-                    self.remove_screen_moments(&[capture.id], false).map(|_| ())
+                    self.remove_screen_moments(&[capture.id]).map(|_| ())
                 })();
                 if let Err(err) = result {
                     let at = capture.ts.with_timezone(&Local).format("%H:%M:%S");
                     failures.push(format!("{} · {at}: {err:#}", capture.app));
                 }
-            }
-            if !current.captures.is_empty()
-                && let Err(err) = self.remove_orphaned_ocr_metadata()
-            {
-                log::warn!("screen text index sweep failed: {err:#}");
             }
             Ok(failures)
         })
@@ -1065,60 +1060,6 @@ mod tests {
         assert_eq!(with_saved.saved_included(), 1);
         library.apply_capture_deletion_review(&with_saved).unwrap();
         assert!(library.screen_moment(saved).unwrap().is_none());
-    }
-
-    #[test]
-    fn range_deletion_removes_every_trace_and_sweeps_orphaned_metadata() {
-        let dir = tempfile::tempdir().unwrap();
-        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
-        let now = Utc::now();
-        let start = now - chrono::Duration::hours(2);
-        for number in 0..5 {
-            sealed_moment(
-                &library,
-                dir.path(),
-                start + chrono::Duration::seconds(number),
-                &format!("{number}.heic.enc"),
-            );
-        }
-        let kept = sealed_moment(&library, dir.path(), now, "kept.heic.enc");
-        library
-            .with_db(|db| {
-                Ok(db.execute_batch(
-                    "INSERT INTO ocr_metadata (rowid, snapshot_id, ts) VALUES (900, 5000, 1);
-                     INSERT INTO ocr_metadata (rowid, snapshot_id, ts) VALUES (901, 1, 1);
-                     INSERT INTO screen_embeddings (snapshot_id, ts, app, text, vec) SELECT id, ts, app, '', x'00' FROM screenshots;
-                     INSERT INTO screen_image_embeddings (snapshot_id, vec) SELECT id, x'00' FROM screenshots;",
-                )?)
-            })
-            .unwrap();
-        let review = library
-            .capture_deletion_review(start, start + chrono::Duration::minutes(1), false)
-            .unwrap();
-        assert_eq!(review.captures.len(), 5);
-        assert!(
-            library
-                .apply_capture_deletion_review(&review)
-                .unwrap()
-                .is_empty()
-        );
-        for (table, column) in [
-            ("ocr_fts", "snapshot_id"),
-            ("ocr_metadata", "snapshot_id"),
-            ("screen_embeddings", "snapshot_id"),
-            ("screen_image_embeddings", "snapshot_id"),
-            ("screenshots", "id"),
-        ] {
-            let left: Vec<i64> = library
-                .with_db(|db| {
-                    Ok(db
-                        .prepare(&format!("SELECT {column} FROM {table}"))?
-                        .query_map([], |row| row.get(0))?
-                        .collect::<rusqlite::Result<_>>()?)
-                })
-                .unwrap();
-            assert_eq!(left, [kept], "{table}");
-        }
     }
 
     #[test]

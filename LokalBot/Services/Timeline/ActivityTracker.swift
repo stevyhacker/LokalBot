@@ -815,11 +815,7 @@ final class ActivityStore {
         try deleteScreenshots(ids: [id])
     }
 
-    func removeOrphanedOCRMetadata() throws {
-        try OCRMetadataIndex.removeDeletedRows(requiredDatabase())
-    }
-
-    func deleteScreenshots(ids: [Int64], sweepsOrphanedMetadata: Bool = true) throws {
+    func deleteScreenshots(ids: [Int64]) throws {
         let snapshotIDs = Array(Set(ids.filter { $0 > 0 })).sorted()
         guard !snapshotIDs.isEmpty else { return }
         let database = try requiredDatabase()
@@ -841,9 +837,6 @@ final class ActivityStore {
                     WHERE rowid IN (SELECT rowid FROM ocr_metadata WHERE snapshot_id IN (\(placeholders)))
                     """, bind: bindings)
                 try database.runChecked("""
-                    DELETE FROM ocr_metadata WHERE snapshot_id IN (\(placeholders))
-                    """, bind: bindings)
-                try database.runChecked("""
                     DELETE FROM screen_bookmarks
                     WHERE snapshot_id IN (\(placeholders))
                     """, bind: bindings)
@@ -863,7 +856,7 @@ final class ActivityStore {
                     DELETE FROM screenshots WHERE id IN (\(placeholders))
                     """, bind: bindings)
             }
-            if sweepsOrphanedMetadata { try OCRMetadataIndex.removeDeletedRows(database) }
+            try OCRMetadataIndex.removeDeletedRows(database)
         }
         NotificationCenter.default.post(name: .retainedScreenTextChanged, object: nil)
     }
