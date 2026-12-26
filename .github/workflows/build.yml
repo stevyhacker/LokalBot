@@ -317,8 +317,10 @@ jobs:
         run: |
           runs=(.build/dd/Build/Products/*.xctestrun)
           test "${#runs[@]}" -eq 1
+          test -f "${runs[0]}"
           xcodebuild test-without-building -xctestrun "${runs[0]}" \
             -destination 'platform=macOS' -derivedDataPath .build/dd \
+            -parallel-testing-enabled YES -parallel-testing-worker-count 2 \
             -only-testing:LokalBotTests -resultBundlePath .build/unit.xcresult
       # A skipped test reports nothing. Only the opt-in tests named in
       # Scripts/ci/unit-skips.json may skip, and here each of them must.

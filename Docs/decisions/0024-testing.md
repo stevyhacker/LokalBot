@@ -33,6 +33,10 @@ The llama smoke test runs in the shared test process, and freeing the global bac
 
 Where: `LokalBotTests/Engines/LlamaCoreSmokeTests.swift` (`testBackendInitAndDefaultParamsLink`).
 
+### Two XCTest processes share one CI Mac
+
+Build asks Xcode to distribute unit test classes across two workers in a single test invocation. This leaves capacity for the synthetic workday, recovery probe and script tests that already run on the same machine. A single result bundle keeps the full list of opt-in skips enforceable. Local schemes and UI test scheduling are independent of this setting.
+
 ### Unit tests build outside the checkout, one folder per checkout
 
 A test host inside `~/Documents` makes macOS ask for access to Documents after every build.
