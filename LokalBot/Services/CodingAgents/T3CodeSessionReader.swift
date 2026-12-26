@@ -340,7 +340,9 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                     eventsByThread[threadID, default: []].append(CodingAgentEvent(at: at, kind: .activity))
                 }
             }
+        }
 
+        if try db.tableExists("orchestration_v2_projection_turn_items") {
             let checkSQL = """
                 SELECT DISTINCT thread_id, type,
                        CASE type
@@ -349,11 +351,13 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                            ELSE NULL
                        END
                 FROM orchestration_v2_projection_turn_items
-                WHERE type IN ('command_execution', 'dynamic_tool')
+                WHERE rowid IN (
+                    SELECT rowid FROM orchestration_v2_projection_turn_items
+                    WHERE type IN ('command_execution', 'dynamic_tool')
+                      AND thread_id IN (SELECT value FROM json_each(?1)))
                   AND payload_json LIKE '%lokalbot%'
-                  AND thread_id IN (SELECT value FROM json_each(?1))
                 """
-            let unflagged = try Self.jsonArray(changed.filter { !consultedByThread.contains($0) })
+            let unflagged = try Self.jsonArray(threads.keys.filter { !consultedByThread.contains($0) })
             try db.forEachRow(checkSQL, bind: [unflagged]) { stmt in
                 guard let threadID = Self.columnText(stmt, 0),
                       threads[threadID] != nil,
@@ -383,10 +387,10 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                         title: header.title,
                         workingDirectory: header.workingDirectory,
                         branch: header.branch,
-                        consultedLokalBot: consultedByThread.contains(threadID),
                         events: CodingAgentBurstBuilder.compactingActivity(rawEvents))
                     : nil
             }
+            if consultedByThread.contains(threadID) { transcript?.consultedLokalBot = true }
             if let stamp = stamps[threadID] {
                 next.remember(.init(stamp: stamp, transcript: transcript), for: threadID, limit: memoryLimit)
             }

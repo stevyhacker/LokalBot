@@ -162,7 +162,9 @@ fn unchanged_threads_are_reused_until_the_periodic_full_read() {
            UPDATE orchestration_v2_projection_turn_items
            SET payload_json = '{"input":"lokalbot-cli brief"}' WHERE turn_item_id = 't-old-i1'"#,
     );
-    assert_eq!(prompt(&fixture.read(0), "t-old"), "Request for t-old");
+    let next = fixture.read(0);
+    assert_eq!(prompt(&next, "t-old"), "Request for t-old");
+    assert!(consulted(&next, "t-old"));
     let later = fixture.read(7);
     assert_eq!(prompt(&later, "t-old"), "Edited in place");
     assert!(consulted(&later, "t-old"));
@@ -367,5 +369,181 @@ fn a_small_memory_limit_changes_nothing_but_what_is_kept() {
     }
     for _ in 0..2 {
         assert_eq!(fixture.read_in(23, 7, 0, 8_000), fixture.full_read());
+    }
+}
+
+struct Seeded(u64);
+
+impl Seeded {
+    fn below(&mut self, limit: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut value = self.0;
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (value ^ (value >> 31)) % limit
+    }
+}
+
+fn replace_database(fixture: &mut Fixture) {
+    fixture.writer = Connection::open_in_memory().unwrap();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(fixture.root.join(format!("statev2.sqlite{suffix}")));
+    }
+    fixture.writer = open_writer(&fixture.root.join("statev2.sqlite"), STATUS);
+    for index in 0..6 {
+        fixture.add_thread(&format!("t-{index}"), "First request", 29);
+    }
+}
+
+fn apply_random_edit(fixture: &mut Fixture, step: u64, random: &mut Seeded) -> &'static str {
+    const ITEMS: &str = "orchestration_v2_projection_turn_items";
+    const MESSAGES: &str = "orchestration_v2_projection_messages";
+    const THREADS: &str = "orchestration_v2_projection_threads";
+    let thread = format!("t-{}", random.below(8));
+    let at = format!("2026-09-29T{}:{:02}:00.000Z", 10 + step / 60, step % 60);
+    let tool = if random.below(8) == 0 {
+        "mcp__lokalbot__search"
+    } else {
+        "read_file"
+    };
+    let latest = format!(
+        "(SELECT turn_item_id FROM {ITEMS} WHERE thread_id = '{thread}' ORDER BY ordinal DESC LIMIT 1)"
+    );
+    match random.below(17) {
+        0 | 1 => {
+            fixture.add_tool(&format!("i{step}"), &thread, &at, tool);
+            fixture.mark_updated(&thread, &at);
+            "new item"
+        }
+        2 => {
+            fixture.add_tool(&format!("i{step}"), &thread, LATE, tool);
+            "late item, thread not marked"
+        }
+        3 => {
+            fixture.run(&format!(
+                r#"UPDATE {ITEMS} SET type = 'command_execution', updated_at = '{at}', payload_json =
+                       '{{"startedAt":"{at}","input":"git commit -m \"step {step}\""}}' WHERE turn_item_id = {latest}"#
+            ));
+            fixture.mark_updated(&thread, &at);
+            "changed item"
+        }
+        4 => {
+            fixture.run(&format!(
+                r#"UPDATE {ITEMS} SET status = CASE status WHEN 'completed' THEN 'running' ELSE 'completed' END,
+                       type = 'dynamic_tool', payload_json = '{{"startedAt":"{at}","toolName":"{tool}"}}'
+                   WHERE turn_item_id = {latest}"#
+            ));
+            "status and content of an item, thread not marked"
+        }
+        5 => {
+            fixture.run(&format!(
+                "DELETE FROM {ITEMS} WHERE turn_item_id = {latest}"
+            ));
+            "deleted item"
+        }
+        6 => {
+            fixture.run(&format!(
+                r#"INSERT INTO {MESSAGES} VALUES ('m{step}', '{thread}', 'assistant', '{at}', '{at}',
+                       '{{"text":"Reply {step}"}}')"#
+            ));
+            "new message"
+        }
+        7 => {
+            fixture.run(&format!(
+                r#"UPDATE {MESSAGES} SET payload_json = '{{"text":"Edited {step}"}}', updated_at = '{at}'
+                   WHERE thread_id = '{thread}'"#
+            ));
+            fixture.mark_updated(&thread, &at);
+            "edited messages"
+        }
+        8 => {
+            fixture.run(&format!(
+                "DELETE FROM {MESSAGES} WHERE thread_id = '{thread}' AND role = 'assistant'"
+            ));
+            "deleted messages"
+        }
+        9 => {
+            fixture.add_thread(&format!("n-{step}"), "New thread", 29);
+            "new thread"
+        }
+        10 | 11 => {
+            let column = if step % 2 == 0 {
+                "deleted_at"
+            } else {
+                "archived_at"
+            };
+            fixture.run(&format!(
+                "UPDATE {THREADS} SET {column} = CASE WHEN {column} IS NULL THEN '{at}' END \
+                 WHERE thread_id = '{thread}'"
+            ));
+            "deleted, archived or brought back"
+        }
+        12 => {
+            fixture.run(&format!(
+                "UPDATE {THREADS} SET title = 'Title {step}' WHERE thread_id = '{thread}'"
+            ));
+            "renamed"
+        }
+        13 => {
+            for table in [THREADS, MESSAGES, ITEMS] {
+                fixture.run(&format!("DELETE FROM {table} WHERE thread_id = '{thread}'"));
+            }
+            "removed thread"
+        }
+        14 if random.below(3) == 0 => {
+            fixture.run(&format!(
+                r#"ALTER TABLE {ITEMS} ADD COLUMN extra{step} TEXT;
+                   UPDATE {MESSAGES} SET payload_json = '{{"text":"Migrated {step}"}}'"#
+            ));
+            "schema change that rewrites messages"
+        }
+        15 if random.below(4) == 0 => {
+            replace_database(fixture);
+            fixture.run(&format!(
+                r#"UPDATE {MESSAGES} SET payload_json = '{{"text":"Replaced {step}"}}'"#
+            ));
+            "replaced file"
+        }
+        16 => {
+            fixture.run(&format!(
+                "UPDATE {ITEMS} SET payload_json = json_set(payload_json, '$.toolName', '{tool}') \
+                 WHERE thread_id = '{thread}' AND type = 'dynamic_tool'"
+            ));
+            "tool renamed in place, nothing marked"
+        }
+        _ => "nothing",
+    }
+}
+
+#[test]
+fn random_edits_always_match_a_full_read() {
+    for seed in [1, 7, 42, 2026] {
+        let mut random = Seeded(seed);
+        let mut fixture = Fixture::new(STATUS);
+        replace_database(&mut fixture);
+        let mut flagged = std::collections::HashSet::new();
+        for step in 0..150 {
+            let edit = apply_random_edit(&mut fixture, step, &mut random);
+            let mut remembered = fixture.read(0);
+            let mut full = fixture.full_read();
+            flagged.extend(
+                full.iter()
+                    .filter(|transcript| transcript.consulted_lokalbot)
+                    .map(|transcript| transcript.session_id.clone()),
+            );
+            for transcript in &mut remembered {
+                assert_eq!(
+                    transcript.consulted_lokalbot,
+                    flagged.contains(&transcript.session_id),
+                    "seed {seed} step {step} {edit}"
+                );
+                transcript.consulted_lokalbot = false;
+            }
+            for transcript in &mut full {
+                transcript.consulted_lokalbot = false;
+            }
+            assert_eq!(remembered, full, "seed {seed} step {step} {edit}");
+        }
+        assert!(!flagged.is_empty(), "seed {seed}");
     }
 }

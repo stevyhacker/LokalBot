@@ -670,6 +670,9 @@ fn read_v2(
             }
         }
 
+    }
+
+    if table_exists(db, "orchestration_v2_projection_turn_items")? {
         let mut check = db.prepare(
             "SELECT DISTINCT thread_id, type, \
                     CASE type \
@@ -678,13 +681,15 @@ fn read_v2(
                         ELSE NULL \
                     END \
              FROM orchestration_v2_projection_turn_items \
-             WHERE type IN ('command_execution', 'dynamic_tool') \
-               AND payload_json LIKE '%lokalbot%' \
-               AND thread_id IN (SELECT value FROM json_each(?1))",
+             WHERE rowid IN ( \
+                 SELECT rowid FROM orchestration_v2_projection_turn_items \
+                 WHERE type IN ('command_execution', 'dynamic_tool') \
+                   AND thread_id IN (SELECT value FROM json_each(?1))) \
+               AND payload_json LIKE '%lokalbot%'",
         )?;
         let unflagged = json_array(
-            changed
-                .iter()
+            threads
+                .keys()
                 .filter(|id| !consulted_by_thread.contains(*id)),
         );
         let rows = check.query_map(params![&unflagged], |row| {
@@ -719,7 +724,7 @@ fn read_v2(
     let mut ordered: Vec<(String, ThreadHeader)> = threads.into_iter().collect();
     ordered.sort_by(|a, b| a.0.cmp(&b.0));
     for (thread_id, header) in ordered {
-        let transcript = if changed.contains(&thread_id) {
+        let mut transcript = if changed.contains(&thread_id) {
             events_by_thread
                 .remove(&thread_id)
                 .filter(|events| events.iter().any(|e| !e.is_annotation()))
@@ -729,7 +734,7 @@ fn read_v2(
                     title: header.title,
                     working_directory: header.working_directory,
                     branch: header.branch,
-                    consulted_lokalbot: consulted_by_thread.contains(&thread_id),
+                    consulted_lokalbot: false,
                     events: compacting_activity(&events),
                 })
         } else {
@@ -737,6 +742,9 @@ fn read_v2(
                 .remove(&thread_id)
                 .and_then(|entry| entry.transcript)
         };
+        if let Some(transcript) = &mut transcript {
+            transcript.consulted_lokalbot |= consulted_by_thread.contains(&thread_id);
+        }
         transcripts.extend(transcript.clone());
         if let Some(stamp) = stamps.remove(&thread_id) {
             let entry = Entry { stamp, transcript };

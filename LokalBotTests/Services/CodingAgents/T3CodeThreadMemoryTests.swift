@@ -50,14 +50,15 @@ final class T3CodeThreadMemoryTests: XCTestCase {
         XCTAssertEqual(try prompts(of: "t-old", hoursLater: 7), ["Edited in place"])
     }
 
-    func testInPlaceLokalBotReadIsFoundByThePeriodicFullRead() throws {
+    func testLokalBotReadWrittenInPlaceIsFoundOnTheNextScan() throws {
         XCTAssertFalse(try consulted("t-old"))
         try run("""
             UPDATE orchestration_v2_projection_turn_items
             SET payload_json = '{"input":"lokalbot-cli brief"}' WHERE turn_item_id = 't-old-i1'
             """)
 
-        XCTAssertTrue(try consulted("t-old", hoursLater: 7))
+        XCTAssertTrue(try consulted("t-old"))
+        XCTAssertFalse(try consulted("t-new"))
     }
 
     func testLokalBotReadIsFoundWithoutTheThreadBeingMarkedUpdated() throws {
@@ -126,6 +127,35 @@ final class T3CodeThreadMemoryTests: XCTestCase {
             let cached = try read().transcripts
             XCTAssertEqual(cached, try fullRead().transcripts, name)
             XCTAssertFalse(cached.isEmpty, name)
+        }
+    }
+
+    func testRandomEditsAlwaysMatchAFullRead() throws {
+        for seed in [UInt64(1), 7, 42, 2_026] {
+            var random = SeededGenerator(state: seed)
+            var flagged: Set<String> = []
+            var reused = 0
+            cache = CodingAgentParseCache()
+            try replaceDatabase()
+            for step in 0..<150 {
+                let edit = try applyRandomEdit(step: step, using: &random)
+                let before: T3ThreadMemory? = cache.value(for: database.path)
+                var remembered = try read().transcripts
+                var full = try fullRead().transcripts
+                let after: T3ThreadMemory? = cache.value(for: database.path)
+                reused += (after?.entries ?? [:]).filter { before?.entries[$0.key]?.stamp == $0.value.stamp }.count
+                flagged.formUnion(full.filter(\.consultedLokalBot).map(\.sessionID))
+                for transcript in remembered {
+                    XCTAssertEqual(
+                        transcript.consultedLokalBot, flagged.contains(transcript.sessionID),
+                        "seed \(seed) step \(step) \(edit)")
+                }
+                for index in remembered.indices { remembered[index].consultedLokalBot = false }
+                for index in full.indices { full[index].consultedLokalBot = false }
+                XCTAssertEqual(remembered, full, "seed \(seed) step \(step) \(edit)")
+            }
+            XCTAssertGreaterThan(reused, 300, "seed \(seed) must exercise remembered threads")
+            XCTAssertFalse(flagged.isEmpty)
         }
     }
 
@@ -271,6 +301,99 @@ final class T3CodeThreadMemoryTests: XCTestCase {
             """)
     }
 
+    private func replaceDatabase() throws {
+        try closeWriter()
+        try? FileManager.default.removeItem(at: database)
+        try openWriter(at: database)
+        try run(Self.schema(status: "status TEXT NOT NULL DEFAULT 'completed',"))
+        for index in 0..<6 { try addThread("t-\(index)") }
+    }
+
+    private func applyRandomEdit(step: Int, using random: inout SeededGenerator) throws -> String {
+        let thread = "t-\(Int.random(in: 0..<8, using: &random))"
+        let minute = String(format: "%02d", step % 60)
+        let at = "2026-09-29T\(10 + step / 60):\(minute):00.000Z"
+        let late = "2026-08-01T09:\(minute):00.000Z"
+        let tool = Int.random(in: 0..<8, using: &random) == 0 ? "mcp__lokalbot__search" : "read_file"
+        let items = "orchestration_v2_projection_turn_items"
+        let messages = "orchestration_v2_projection_messages"
+        let threads = "orchestration_v2_projection_threads"
+        let pick = "(SELECT turn_item_id FROM \(items) WHERE thread_id = '\(thread)' ORDER BY ordinal DESC LIMIT 1)"
+        switch Int.random(in: 0..<17, using: &random) {
+        case 0, 1:
+            try addItem("i\(step)", thread: thread, at: at, tool: tool)
+            try markUpdated(thread, at: at)
+            return "new item in \(thread)"
+        case 2:
+            try addItem("i\(step)", thread: thread, at: late, tool: tool)
+            return "late item in \(thread), thread not marked"
+        case 3:
+            try run("""
+                UPDATE \(items) SET type = 'command_execution', updated_at = '\(at)', payload_json =
+                    '{"startedAt":"\(at)","input":"git commit -m \\"step \(step)\\""}' WHERE turn_item_id = \(pick)
+                """)
+            try markUpdated(thread, at: at)
+            return "changed item in \(thread)"
+        case 4:
+            try run("""
+                UPDATE \(items) SET status = CASE status WHEN 'completed' THEN 'running' ELSE 'completed' END,
+                    type = 'dynamic_tool', payload_json = '{"startedAt":"\(at)","toolName":"\(tool)"}'
+                WHERE turn_item_id = \(pick)
+                """)
+            return "status and content of an item in \(thread), thread not marked"
+        case 5:
+            try run("DELETE FROM \(items) WHERE turn_item_id = \(pick)")
+            return "deleted item in \(thread)"
+        case 6:
+            try run("""
+                INSERT INTO \(messages) VALUES ('m\(step)', '\(thread)', 'assistant', '\(at)', '\(at)',
+                    '{"text":"Reply \(step)"}')
+                """)
+            return "new message in \(thread)"
+        case 7:
+            try run("""
+                UPDATE \(messages) SET payload_json = '{"text":"Edited \(step)"}', updated_at = '\(at)'
+                WHERE thread_id = '\(thread)'
+                """)
+            try markUpdated(thread, at: at)
+            return "edited messages in \(thread)"
+        case 8:
+            try run("DELETE FROM \(messages) WHERE thread_id = '\(thread)' AND role = 'assistant'")
+            return "deleted messages in \(thread)"
+        case 9:
+            try addThread("n-\(step)")
+            return "new thread"
+        case 10:
+            try run("UPDATE \(threads) SET deleted_at = CASE WHEN deleted_at IS NULL THEN '\(at)' END WHERE thread_id = '\(thread)'")
+            return "deleted or restored \(thread)"
+        case 11:
+            try run("UPDATE \(threads) SET archived_at = CASE WHEN archived_at IS NULL THEN '\(at)' END WHERE thread_id = '\(thread)'")
+            return "archived or unarchived \(thread)"
+        case 12:
+            try run("UPDATE \(threads) SET title = 'Title \(step)' WHERE thread_id = '\(thread)'")
+            return "renamed \(thread)"
+        case 13:
+            for table in [threads, messages, items] { try run("DELETE FROM \(table) WHERE thread_id = '\(thread)'") }
+            return "removed \(thread)"
+        case 14 where Int.random(in: 0..<3, using: &random) == 0:
+            try run("ALTER TABLE \(items) ADD COLUMN extra\(step) TEXT")
+            try run("UPDATE \(messages) SET payload_json = '{\"text\":\"Migrated \(step)\"}'")
+            return "schema change that rewrites messages"
+        case 15 where Int.random(in: 0..<4, using: &random) == 0:
+            try replaceDatabase()
+            try run("UPDATE \(messages) SET payload_json = '{\"text\":\"Replaced \(step)\"}'")
+            return "replaced file"
+        case 16:
+            try run("""
+                UPDATE \(items) SET payload_json = json_set(payload_json, '$.toolName', '\(tool)')
+                WHERE thread_id = '\(thread)' AND type = 'dynamic_tool'
+                """)
+            return "tool renamed in place in \(thread), nothing marked"
+        default:
+            return "nothing"
+        }
+    }
+
     private func addItem(_ id: String, thread: String, at: String, tool: String) throws {
         try run("""
             INSERT INTO orchestration_v2_projection_turn_items
@@ -324,6 +447,18 @@ final class T3CodeThreadMemoryTests: XCTestCase {
             updated_at TEXT NOT NULL, payload_json TEXT NOT NULL);
         CREATE INDEX items_thread_type_idx ON orchestration_v2_projection_turn_items(thread_id, type);
         """
+    }
+}
+
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var value = state
+        value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+        return value ^ (value >> 31)
     }
 }
 
