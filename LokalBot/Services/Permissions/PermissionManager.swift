@@ -211,12 +211,22 @@ final class PermissionManager: ObservableObject {
         pollTimer = nil
     }
 
+    static func scheduleTermination(
+        after delay: TimeInterval,
+        perform: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }
+    ) {
+        let timer = Timer(timeInterval: delay, repeats: false) { _ in
+            MainActor.assumeIsolated { perform() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     static func relaunch() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         task.arguments = ["-n", Bundle.main.bundlePath]
         task.environment = ProcessInfo.processInfo.environment
         try? task.run()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+        scheduleTermination(after: 0.3)
     }
 }
