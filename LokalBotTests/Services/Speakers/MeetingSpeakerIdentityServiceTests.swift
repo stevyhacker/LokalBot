@@ -455,6 +455,93 @@ import XCTest
         XCTAssertEqual(profiles.map(\.name), ["Hernan"])
     }
 
+    private func finishedCall(startedMinutesAgo minutes: Double) async throws -> (Meeting, Transcript, [SpeakerVoiceSample]) {
+        var (meeting, audio, transcript, turns, samples) = try callFixture()
+        meeting.startedAt = Date().addingTimeInterval(-minutes * 60)
+        meeting.endedAt = meeting.startedAt.addingTimeInterval(60)
+        try storage.saveMeta(meeting)
+        let unnamed = await service.process(transcript: transcript, meeting: meeting, turns: turns, samples: [], audioURL: audio)
+        var saved = try await service.store().state(meeting: meeting)
+        saved.callVoicesAnalyzed = nil
+        _ = try await service.store().commit(saved, meeting: meeting, expectedRevision: saved.revision)
+        return (meeting, unnamed, samples)
+    }
+
+    private final class CheckedFolders: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [(name: String, onMain: Bool)] = []
+        var all: [(name: String, onMain: Bool)] { lock.withLock { entries } }
+        func add(_ folder: URL) {
+            let onMain = Thread.isMainThread
+            lock.withLock { entries.append((folder.lastPathComponent, onMain)) }
+        }
+    }
+
+    func testCallTracksAreOpenedOffTheMainThreadAndKeepLibraryOrder() async throws {
+        var calls: [(Meeting, Transcript, [SpeakerVoiceSample])] = []
+        for minutes in [10.0, 20, 30, 40] { calls.append(try await finishedCall(startedMinutesAgo: minutes)) }
+        try FileManager.default.removeItem(at: calls[1].0.folderURL(in: storage).appendingPathComponent("system.m4a"))
+        try Data("not audio".utf8).write(to: calls[2].0.folderURL(in: storage).appendingPathComponent("system.m4a"))
+        var sample = calls[0].0
+        sample.sampleID = "sample"
+        let live = try callFixture().0
+        let library = SavedLibrary(transcripts: Dictionary(uniqueKeysWithValues: calls.map { ($0.0.id, $0.1) }),
+                                   samples: Dictionary(uniqueKeysWithValues: calls.map { ($0.0.id, $0.2) }))
+        let checked = CheckedFolders()
+        var access = library.access
+        access.hasCallTrack = {
+            checked.add($0)
+            return MeetingAudioFiles.transcribableURL(for: .system, in: $0) != nil
+        }
+
+        await service.learnFromSavedMeetings([sample], recentSince: .distantPast, using: access)
+        XCTAssertTrue(checked.all.isEmpty)
+        await service.learnFromSavedMeetings([live] + calls.map(\.0), recentSince: .distantPast, using: access)
+
+        XCTAssertEqual(library.analyzed, [calls[0].0.id, calls[3].0.id])
+        XCTAssertEqual(checked.all.filter { !$0.onMain }.map(\.name),
+                       calls.map { $0.0.folderURL(in: storage).lastPathComponent })
+        XCTAssertEqual(checked.all.filter(\.onMain).map(\.name), [live.folderURL(in: storage).lastPathComponent],
+                       "A meeting still being recorded is checked where its recorder stops, so the two never overlap")
+    }
+
+    func testAMeetingDeletedDuringTheCallTrackCheckIsSkipped() async throws {
+        let first = try await finishedCall(startedMinutesAgo: 10), second = try await finishedCall(startedMinutesAgo: 20)
+        let library = SavedLibrary(transcripts: [first.0.id: first.1, second.0.id: second.1],
+                                   samples: [first.0.id: first.2, second.0.id: second.2])
+        var access = library.access
+        let folder = first.0.folderURL(in: storage)
+        access.hasCallTrack = {
+            let found = MeetingAudioFiles.transcribableURL(for: .system, in: $0) != nil
+            if $0 == folder { try? FileManager.default.removeItem(at: folder) }
+            return found
+        }
+        await service.learnFromSavedMeetings([first.0, second.0], recentSince: .distantPast, using: access)
+        XCTAssertEqual(library.analyzed, [second.0.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testQuittingDuringTheCallTrackCheckStopsOpeningAudio() async throws {
+        let calls = [try await finishedCall(startedMinutesAgo: 10), try await finishedCall(startedMinutesAgo: 20)]
+        let library = SavedLibrary(transcripts: Dictionary(uniqueKeysWithValues: calls.map { ($0.0.id, $0.1) }), samples: [:])
+        let checked = CheckedFolders(), started = expectation(description: "first check"), resume = DispatchSemaphore(value: 0)
+        var access = library.access
+        access.hasCallTrack = {
+            checked.add($0)
+            started.fulfill()
+            resume.wait()
+            return true
+        }
+        let service = try XCTUnwrap(service), learning = access
+        let pass = Task { await service.learnFromSavedMeetings(calls.map(\.0), recentSince: .distantPast, using: learning) }
+        await fulfillment(of: [started], timeout: 10)
+        pass.cancel()
+        resume.signal()
+        await pass.value
+        XCTAssertEqual(checked.all.count, 1)
+        XCTAssertTrue(library.analyzed.isEmpty)
+    }
+
     @MainActor private final class SavedLibrary {
         struct Unavailable: Error {}
         let transcripts: [UUID: Transcript]
