@@ -73,24 +73,37 @@ jobs:
           swift --version
 
       - name: Install XcodeGen
+        id: xcodegen
+        background: true
         run: |
           if ! command -v xcodegen >/dev/null; then
             brew install xcodegen
           fi
           xcodegen --version
 
+      - name: Kit unit tests
+        id: kit
+        background: true
+        run: swift test --package-path Companion/ios/LokalBotCompanionKit
+
       # Rust toolchain, Apple targets and Vendor/lokalbot-sync. The project
       # references that local package, so it must exist before generation.
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
 
-      - name: Kit unit tests
-        run: swift test --package-path Companion/ios/LokalBotCompanionKit
+      - name: Wait for XcodeGen and the kit tests
+        wait: [xcodegen, kit]
 
       # LokalBotCompanion.xcodeproj is generated from Companion/ios/project.yml.
       - name: Generate project
         working-directory: Companion/ios
         run: xcodegen generate
+
+      - name: Build the stand-in computer
+        id: host
+        background: true
+        working-directory: LinuxWindows
+        run: cargo build -p lokalbot-sync --example companion_host
 
       - name: Build for the iOS Simulator
         run: |
@@ -101,9 +114,16 @@ jobs:
       - name: Translations are complete and up to date
         run: python3 Companion/localization/generate.py --check --swift "$RUNNER_TEMP/companion-ios"
 
-      - name: Build the stand-in computer
-        working-directory: LinuxWindows
-        run: cargo build -p lokalbot-sync --example companion_host
+      - name: Wait for the stand-in computer
+        wait: host
+
+      - name: Build for devices
+        id: device
+        background: true
+        run: |
+          xcodebuild -project Companion/ios/LokalBotCompanion.xcodeproj -scheme LokalBotCompanion \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/companion-device" \
+            build CODE_SIGNING_ALLOWED=NO
 
       - name: End-to-end test in the iOS Simulator
         run: |
@@ -113,11 +133,8 @@ jobs:
             --clip LinuxWindows/crates/lokalbot-audio/tests/data/tone-440-adts.aac \
             --out "$RUNNER_TEMP/ios-e2e"
 
-      - name: Build for devices
-        run: |
-          xcodebuild -project Companion/ios/LokalBotCompanion.xcodeproj -scheme LokalBotCompanion \
-            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/companion-ios" \
-            build CODE_SIGNING_ALLOWED=NO
+      - name: Wait for the device build
+        wait: device
 
       - name: Upload what the end-to-end test saw
         if: failure()
