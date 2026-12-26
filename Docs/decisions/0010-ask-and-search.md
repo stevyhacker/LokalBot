@@ -181,6 +181,12 @@ The Meetings list filter shows every meeting with a row matching the query. Rank
 
 Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDs`).
 
+### The Meetings filter takes meeting IDs from FTS5's stored rows
+
+Reading one column of `docs` makes FTS5 load the whole row, text included, for every match, and the Mac runs this query on the main thread. The filter joins the matched rowids to `docs_content`, the table where FTS5 keeps the same rows, and reads only the meeting ID column (`c1`); the scan for Chinese, Japanese and Korean rows reads that table too. `search_document_rows` holds the same IDs and is slightly faster, but it is a copy: a library opened by a version older than 0.2.0 after an upgrade gets rows with no mapping or another meeting's, and the filter would then miss meetings. `CROSS JOIN` fixes the order, matches first and then one row by its rowid, so the plan does not depend on `sqlite_stat` tables. The column order in `CREATE VIRTUAL TABLE docs` is part of this query.
+
+Where: `LokalBot/Services/Search/SearchIndex.swift` (`SearchIndex.matchingMeetingIDsSQL`, `SearchIndex.substringMeetingIDsSQL`), `LinuxWindows/crates/lokalbot-core/src/search.rs` (`MATCHING_MEETING_IDS_SQL`), `LokalBotTests/Services/Search/MeetingContentLookupTests.swift`.
+
 ### Index writes recheck deletion and freshness inside their write transaction
 
 Deletion and indexing use independent SQLite connections, and embedding can suspend for minutes. The indexer checks the durable deletion tombstone inside its write transaction, so either indexing commits first and deletion removes it, or deletion commits first and the late worker is a no-op; the embedding index rechecks freshness under `BEGIN IMMEDIATE` so an older request cannot replace a newer snapshot after it finally receives vectors. A deletion that committed first wins, and an older snapshot never overwrites a newer one.
