@@ -137,6 +137,10 @@ Robolectric for Android 16 reaches into the JDK's file descriptor internals, so 
 
 Where: `Companion/android/app/build.gradle.kts` (`testOptions`).
 
+### Android debug checks overlap the emulator only on the self-hosted runner
+
+The emulator installs a separately signed copy of the release APK from runner temporary storage. The debug build, unit tests, screenshot checks and lint can therefore use Gradle while the emulator exercises that copy. The two Gradle invocations stay sequential. GitHub-hosted jobs, including all releases, finish the debug checks before measuring free space for the system image. Both routes build the Rust stand-in computer alongside Gradle and require it before starting the emulator.
+
 ### The end-to-end tests pick emulator console ports from the even ports up to 5682
 
 The emulator takes even console ports up to 5682 and uses the next one for adb.
