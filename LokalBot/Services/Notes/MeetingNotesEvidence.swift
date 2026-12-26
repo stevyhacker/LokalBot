@@ -181,7 +181,7 @@ struct MeetingNotesEvidence {
                 reject(item, "empty_outcome"); continue
             }
             let speaker = Transcript.canonicalSpeakerKey(segment.speaker)
-            guard let person = transcript.speakerRoster[speaker] else { reject(item, "unknown_speaker"); continue }
+            guard let person = roster[speaker] else { reject(item, "unknown_speaker"); continue }
             let quote = String(visible.prefix(600))
             let claim = SummaryClaimEvidence.Claim(section: section, text: text, speakerID: speaker, segmentID: id, quote: quote)
             result.records.append(.init(kind: "notes", source: item["source"] as? String ?? "", text: text))

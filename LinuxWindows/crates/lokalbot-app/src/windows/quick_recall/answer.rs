@@ -421,13 +421,14 @@ impl QuickRecallAnswer {
                                     .ok()
                                     .flatten()
                                     .map(|transcript| {
+                                        let roster = transcript.speaker_roster();
                                         let names = transcript
                                             .segments
                                             .iter()
                                             .map(|s| {
                                                 (
                                                     s.speaker.clone(),
-                                                    transcript.speaker_name(&s.speaker),
+                                                    transcript.speaker_name_in(&roster, &s.speaker),
                                                 )
                                             })
                                             .collect();

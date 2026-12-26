@@ -357,10 +357,7 @@ impl Library {
                     text: segment.text.clone(),
                     kind: DocKind::Segment,
                     start: segment.start,
-                    speaker: roster
-                        .get(&Transcript::canonical_speaker_key(&segment.speaker))
-                        .cloned()
-                        .unwrap_or_else(|| Transcript::default_speaker_name(&segment.speaker)),
+                    speaker: transcript.speaker_name_in(&roster, &segment.speaker),
                 });
             }
         }

@@ -346,8 +346,9 @@ final class EmbeddingIndex {
             current = ""
         }
 
+        let roster = transcript.speakerRoster
         for segment in transcript.segments {
-            let line = "\(transcript.displaySpeaker(for: segment.speaker)): \(segment.text)\n"
+            let line = "\(transcript.displaySpeaker(for: segment.speaker, roster: roster)): \(segment.text)\n"
             if line.count > transcriptChunkHardLimitCharacters {
                 flushCurrent()
                 chunks.append(contentsOf: splitEmbeddingText(

@@ -98,12 +98,13 @@ final class SearchIndex {
 
         if let data = try? Data(contentsOf: folder.appendingPathComponent("transcript.json")),
            let transcript = try? JSONDecoder().decode(Transcript.self, from: data) {
+            let roster = transcript.speakerRoster
             for segment in transcript.segments {
                 documents.append(Document(
                     text: segment.text,
                     kind: .segment,
                     start: segment.start,
-                    speaker: transcript.displaySpeaker(for: segment.speaker)))
+                    speaker: transcript.displaySpeaker(for: segment.speaker, roster: roster)))
             }
         }
         if let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"),

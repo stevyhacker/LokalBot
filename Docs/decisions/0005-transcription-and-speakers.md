@@ -209,6 +209,12 @@ The track is cut at every turn boundary before ASR, so text is never divided pro
 
 Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`AttributedTrackTranscriber`), `LinuxWindows/crates/lokalbot-speech/src/attribution.rs`.
 
+### Loops over a transcript read speaker names from one roster
+
+An unnamed speaker's label depends on the attribution of every segment it has, so looking up one name scans the whole transcript, and doing that per segment is quadratic. A loop takes the roster once and passes it to the lookup. The roster is a local value that is never stored, so a rename cannot leave it stale.
+
+Where: `LokalBot/Models/Transcription/Transcript.swift` (`Transcript.displaySpeaker(for:roster:)`), `LinuxWindows/crates/lokalbot-core/src/model/transcript.rs` (`Transcript::speaker_name_in`).
+
 ### Diarization allows one speaker at a time
 
 Each transcript word must have one owner, and FluidAudio 0.18.2 changed the community default to keep overlaps.

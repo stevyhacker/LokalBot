@@ -357,6 +357,7 @@ fn merged_transcript(
             })?;
         if let Some(transcript) = transcript {
             let before = merged.segments.len();
+            let roster = transcript.speaker_roster();
             for segment in &transcript.segments {
                 if segment.start < source.start
                     || segment.end > source.end
@@ -384,7 +385,7 @@ fn merged_transcript(
                     key.clone(),
                     format!(
                         "{} · source {}",
-                        transcript.speaker_name(&original),
+                        transcript.speaker_name_in(&roster, &original),
                         index + 1
                     ),
                 );
@@ -619,6 +620,51 @@ mod tests {
 
     fn no_audio(slices: &[Slice], _: &Path) -> std::io::Result<Vec<bool>> {
         Ok(vec![false; slices.len()])
+    }
+
+    #[test]
+    fn merge_names_speakers_like_the_source_without_rescanning_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(LibraryPaths::new(dir.path())).unwrap();
+        let labels = ["", "me", "Them 1", "them 2 ", "local unclear", "говорник 3"];
+        let segments: Vec<Segment> = (0..3_000)
+            .map(|i| {
+                let start = f64::from(i) * 0.5;
+                let speaker = labels[i as usize % labels.len()];
+                segment(start, start + 0.4, speaker, "Update on the plan.")
+            })
+            .collect();
+        let meetings = [120, 60].map(|ago| {
+            let meeting = finished(&library, "Review", ago, 1_800.0);
+            with_transcript(&library, &meeting, segments.clone());
+            meeting
+        });
+        let source = library.transcript(&meetings[0]).unwrap().unwrap();
+
+        let started = std::time::Instant::now();
+        let expected: BTreeSet<String> = source
+            .segments
+            .iter()
+            .map(|s| format!("{} · source 1", source.speaker_name(&s.speaker)))
+            .collect();
+        let one_source_rescanned = started.elapsed();
+
+        let started = std::time::Instant::now();
+        let result = merge_meetings(&library, &meetings, "", &no_audio).unwrap();
+        let both_sources_merged = started.elapsed();
+
+        let merged = library.transcript(&result.meeting).unwrap().unwrap();
+        let names: BTreeSet<String> = merged
+            .speaker_aliases
+            .iter()
+            .filter(|(key, _)| key.starts_with("source1:"))
+            .map(|(_, name)| name.clone())
+            .collect();
+        assert_eq!(names, expected);
+        assert!(
+            both_sources_merged < one_source_rescanned,
+            "merging took {both_sources_merged:?}, one rescan {one_source_rescanned:?}"
+        );
     }
 
     #[test]
