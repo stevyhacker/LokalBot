@@ -247,9 +247,9 @@ UI products are built with the release toolchain on macOS 26 and run on the olde
 
 Where: `Scripts/ci/test-products.py` (`CROSS_TOOLCHAIN_KEYS`).
 
-### The UI suite runs as two shards, with Reduce Motion last
+### Reduce Motion runs last on the critical runner
 
-The complete suite runs on two macOS runners after the build, about 30 and 35 minutes each (2026-11-18 timings): every runner is another job GitHub can fail to place when hosted macOS capacity is short, and a failed-jobs-only rerun repeats one group, not the suite. Each phase still writes its own report for `verify()` to check. Reduce Motion runs last so its preference can't reach another phase even if restoring it fails.
+The [four-runner plan](0024-testing.md#balance-whole-ui-jobs-by-measured-test-duration) keeps a separate report per phase and a separate artifact per runner. Failed jobs can reuse passing results from the same run. Reduce Motion runs last on its runner so a failed preference reset cannot affect another phase.
 
 Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
