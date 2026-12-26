@@ -50,12 +50,29 @@ enum MeetingAudioFiles {
         Track.allCases.compactMap { duration(for: $0, in: folder) }.max()
     }
 
-    static func removeRedundantRecoveryFiles(in folder: URL) {
-        for track in Track.allCases {
+    struct SettledAudio: Sendable, Equatable {
+        var micDuration: TimeInterval?
+        var systemDuration: TimeInterval?
+        var hasSystemTrack = false
+
+        var recordedDuration: TimeInterval? { [micDuration, systemDuration].compactMap { $0 }.max() }
+    }
+
+    static func settleStoppedRecording(in folder: URL, fileManager: FileManager = .default) -> SettledAudio {
+        removeRedundantRecoveryFiles(in: folder, fileManager: fileManager)
+        return SettledAudio(
+            micDuration: duration(for: .mic, in: folder),
+            systemDuration: duration(for: .system, in: folder),
+            hasSystemTrack: transcribableURL(for: .system, in: folder) != nil)
+    }
+
+    static func removeRedundantRecoveryFiles(in folder: URL, fileManager: FileManager = .default) {
+        for track in Track.allCases where hasRecoveryFiles(for: track, in: folder) {
             let primary = primaryURL(for: track, in: folder)
             let preview = recoveryURL(for: track, in: folder)
             let journalDir = AudioRecoveryJournal.directory(for: preview)
             let existingRecovered = AudioRecoveryJournal.recoveredURL(for: preview)
+            try? fileManager.removeItem(at: retiredJournalURL(for: preview))
             let hasJournal = FileManager.default.fileExists(atPath: journalDir.path)
             if let complete = AudioFileInspector.fullyDecodedDuration(at: primary), complete > 0 {
                 let previewDuration = AudioFileInspector.duration(at: preview)
@@ -63,18 +80,13 @@ enum MeetingAudioFiles {
                 if !hasJournal {
                     let durations = [previewDuration, existingRecoveredDuration].compactMap { $0 }
                     guard durations.allSatisfy({ $0 <= complete + completenessTolerance }) else { continue }
-                    try? FileManager.default.removeItem(at: preview)
-                    try? FileManager.default.removeItem(at: existingRecovered)
-                    try? FileManager.default.removeItem(at: AudioRecoveryJournal.receiptURL(for: preview))
+                    removeRecoveryFiles(for: preview, fileManager: fileManager)
                     continue
                 }
                 if let committed = AudioRecoveryJournal.committedDuration(previewURL: preview) {
                     let durations = [previewDuration, existingRecoveredDuration, committed].compactMap { $0 }
                     guard durations.allSatisfy({ $0 <= complete + completenessTolerance }) else { continue }
-                    try? FileManager.default.removeItem(at: preview)
-                    try? FileManager.default.removeItem(at: existingRecovered)
-                    try? FileManager.default.removeItem(at: journalDir)
-                    try? FileManager.default.removeItem(at: AudioRecoveryJournal.receiptURL(for: preview))
+                    removeRecoveryFiles(for: preview, fileManager: fileManager)
                     continue
                 }
             }
@@ -87,11 +99,35 @@ enum MeetingAudioFiles {
                   sources.compactMap({ AudioFileInspector.duration(at: $0) }).allSatisfy({ $0 <= complete + completenessTolerance }) else {
                 continue
             }
-            for source in sources { try? FileManager.default.removeItem(at: source) }
             if rebuilt != nil, AudioRecoveryJournal.receipt(previewURL: preview)?.complete == true {
-                try? FileManager.default.removeItem(at: journalDir)
-                try? FileManager.default.removeItem(at: AudioRecoveryJournal.receiptURL(for: preview))
+                removeRecoveryFiles(for: preview, fileManager: fileManager)
+            } else {
+                for source in sources { try? fileManager.removeItem(at: source) }
             }
+        }
+    }
+
+    private static func removeRecoveryFiles(for preview: URL, fileManager: FileManager) {
+        let journal = AudioRecoveryJournal.directory(for: preview)
+        let retired = retiredJournalURL(for: preview)
+        if fileManager.fileExists(atPath: journal.path) {
+            guard (try? fileManager.moveItem(at: journal, to: retired)) != nil else { return }
+        }
+        for url in [preview, AudioRecoveryJournal.recoveredURL(for: preview),
+                    AudioRecoveryJournal.receiptURL(for: preview), retired] {
+            try? fileManager.removeItem(at: url)
+        }
+    }
+
+    private static func retiredJournalURL(for preview: URL) -> URL {
+        AudioRecoveryJournal.directory(for: preview).appendingPathExtension("retired")
+    }
+
+    private static func hasRecoveryFiles(for track: Track, in folder: URL) -> Bool {
+        let preview = recoveryURL(for: track, in: folder)
+        return [preview, AudioRecoveryJournal.directory(for: preview), AudioRecoveryJournal.recoveredURL(for: preview),
+                AudioRecoveryJournal.receiptURL(for: preview), retiredJournalURL(for: preview)].contains {
+            (try? FileManager.default.attributesOfItem(atPath: $0.path)) != nil
         }
     }
 

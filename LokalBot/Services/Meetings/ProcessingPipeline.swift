@@ -623,7 +623,9 @@ final class ProcessingPipeline: ObservableObject {
                    !jobStore.markTranscriptionCompleted(meetingID: meeting.id) {
                     throw PipelineError.transcriptionPhasePersistence
                 }
-                MeetingAudioFiles.removeRedundantRecoveryFiles(in: folder)
+                await Task.detached(priority: .utility) {
+                    MeetingAudioFiles.removeRedundantRecoveryFiles(in: folder)
+                }.value
                 clearCheckpoints(in: folder)
                 transcriptWrittenThisJob = true
             }

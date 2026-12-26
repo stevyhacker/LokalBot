@@ -303,6 +303,24 @@ Reading a container header cannot establish that the payload is complete, so rec
 
 Where: `LokalBot/Services/Audio/AudioFileInspector.swift` (`AudioFileInspector.fullyDecodedDuration`), `LokalBot/Services/Meetings/MeetingAudioFiles.swift` (`MeetingAudioFiles.removeRedundantRecoveryFiles`), `LokalBot/Services/Recording/RecordingController.swift` (`RecordingController.stop`), `LokalBotTests/Services/Meetings/MeetingAudioAssetTests.swift` (`testUnreadablePrimaryFallsBackToCrashSafeCAFWithoutDeletingIt`).
 
+### A stopped Mac recording is published only once its audio is settled
+
+The full decode costs about a second per hour of audio, so it runs on a serial background queue instead of the main actor, which it used to freeze at stop. Stopping frees the recorder at once, so another recording can start, but the meeting stays out of the library, keeps its lease and has no `endedAt` on disk until the decode is done. Nothing can then play, transcribe, merge or delete audio whose recovery copy is still being checked, and a crash in between looks like a crash while recording: the next launch recovers the meeting and queues it, and the cleanup after transcription removes the copies. Quitting waits for the queue, so a stopped recording is always saved before the app goes. The meeting's row stays in the list meanwhile and can be deleted without waiting for the decode; quitting waits for a delete that has been confirmed. A track with no recovery files is not decoded, because there is nothing to delete.
+
+Where: `LokalBot/Services/Recording/RecordingController.swift` (`settle`, `completeSettlement`, `finishSettlementsForTermination`), `LokalBot/Services/Meetings/MeetingAudioFiles.swift` (`settleStoppedRecording`), `LokalBot/Services/Meetings/ProcessingPipeline.swift`, `LokalBot/AppState.swift` (`deleteMeetings`), `LokalBotTests/Services/Recording/RecordingControllerTests.swift`.
+
+### Proven recovery files and deleted meetings are renamed before they are removed
+
+Removing a folder is not atomic. A journal that a crash left half removed looks like damaged audio, and a rebuild running at the same time could write a new copy after the cleanup. A deleted meeting half removed could come back at the next launch. So the journal is first renamed to `.recovery.retired`, which no reader opens and the next cleanup removes, and a rebuild still running on it can no longer publish its result. A deleted meeting first moves to `.deleted-meetings` in the library folder, which the next launch empties.
+
+Where: `LokalBot/Services/Meetings/MeetingAudioFiles.swift` (`removeRecoveryFiles`), `LokalBot/Services/Storage/StorageManager.swift` (`deleteMeeting`), `LokalBotTests/Services/Recording/RecordingSaveFaultTests.swift`.
+
+### A meeting folder path is used once per launch
+
+The background settling job, late note saves and other work find a meeting's files by path. If a folder is deleted while such work runs, a new recording with the same title on the same day would get the same path, and the old job would then remove the new recording's recovery copies. So `reserveMeetingFolder`, the only place that hands out meeting folders, never hands out a path twice in one launch, however the folder went away. The new recording gets the next number instead. The jobs run inside the app, so none outlives it: quitting waits for them and a crash ends them.
+
+Where: `LokalBot/Services/Storage/StorageManager.swift` (`reserveMeetingFolder`, `claimFolder`), `LokalBotTests/Services/Recording/RecordingSaveFaultTests.swift` (`testAFolderFreedWhileItsCleanupRunsIsNeverGivenToANewRecording`).
+
 ### A crash-left CAF is read as the closed file it would have been
 
 A CAF whose writer never closed it, as a Mac's crash audio (`mic.live.caf`) is, has a data chunk size of -1 for "to the end of the file" and may stop inside a sample. Symphonia's reader takes that -1 and reads the audio as if it were more chunks, so the reader presents the file as closed.

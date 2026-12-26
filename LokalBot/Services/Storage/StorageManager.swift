@@ -78,7 +78,7 @@ final class StorageManager {
         var slug = "\(d)-\(base)"
         var relative = "meetings/\(y)/\(m)/\(slug)"
         var counter = 2
-        while FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(relative).path) {
+        while !claimFolder(relative) {
             slug = "\(d)-\(base)-\(counter)"
             relative = "meetings/\(y)/\(m)/\(slug)"
             counter += 1
@@ -87,6 +87,16 @@ final class StorageManager {
         let folder = rootURL.appendingPathComponent(relative, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return relative
+    }
+
+    private static let claimedFoldersLock = NSLock()
+    private static var claimedFolders: Set<String> = []
+
+    private func claimFolder(_ relative: String) -> Bool {
+        let path = rootURL.resolvingSymlinksInPath().appendingPathComponent(relative).path
+        return Self.claimedFoldersLock.withLock {
+            !FileManager.default.fileExists(atPath: path) && Self.claimedFolders.insert(path).inserted
+        }
     }
 
     func savedMeeting(for meeting: Meeting) throws -> Meeting {
@@ -167,6 +177,7 @@ final class StorageManager {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let meetingsRoot = rootURL.appendingPathComponent("meetings")
+        try? FileManager.default.removeItem(at: deletedMeetingsURL)
         guard let enumerator = FileManager.default.enumerator(at: meetingsRoot,
                                                               includingPropertiesForKeys: nil) else { return [] }
         var result: [Meeting] = []
@@ -268,9 +279,16 @@ final class StorageManager {
         return ordered
     }
 
+    private var deletedMeetingsURL: URL { rootURL.appendingPathComponent(".deleted-meetings", isDirectory: true) }
+
     func deleteMeeting(_ meeting: Meeting) throws {
+        let deleted = deletedMeetingsURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try DreamStore(root: rootURL).withMeetingEvidenceMutation(for: [meeting]) {
-            try FileManager.default.removeItem(at: meeting.folderURL(in: self))
+            try FileManager.default.createDirectory(at: deletedMeetingsURL, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: meeting.folderURL(in: self), to: deleted)
+        }
+        do { try FileManager.default.removeItem(at: deleted) } catch {
+            AppLog.line("Deleted meeting files will be removed at the next launch: \(error.localizedDescription)")
         }
     }
 
