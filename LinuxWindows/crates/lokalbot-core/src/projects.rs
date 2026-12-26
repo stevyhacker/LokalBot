@@ -755,25 +755,12 @@ fn attributed_blocks(
         .collect()
 }
 
-type AttributedActivity<'a> =
-    std::cell::LazyCell<Vec<AttributedBlock>, Box<dyn FnOnce() -> Vec<AttributedBlock> + 'a>>;
-
-fn attributed_activity<'a>(
-    activity: &'a [ActivityBlock],
-    attribution: &'a Attribution,
-    window_start: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> AttributedActivity<'a> {
-    AttributedActivity::new(Box::new(move || {
-        attributed_blocks(activity, attribution, window_start, now)
-    }))
-}
-
 struct Context<'a> {
     texts: Vec<MeetingText<'a>>,
     threads: Vec<ActionThread>,
     projections: &'a [OutcomeProjection],
-    activity: AttributedActivity<'a>,
+    activity: &'a [ActivityBlock],
+    attributed: std::cell::OnceCell<Vec<AttributedBlock>>,
     curation: &'a ProjectCuration,
     attribution: &'a Attribution,
     day_sessions: Vec<DaySessionEntry>,
@@ -785,6 +772,14 @@ struct Context<'a> {
     recent_work_start: DateTime<Utc>,
     now: DateTime<Utc>,
     today: NaiveDate,
+}
+
+impl Context<'_> {
+    fn attributed_activity(&self) -> &[AttributedBlock] {
+        self.attributed.get_or_init(|| {
+            attributed_blocks(self.activity, self.attribution, self.window_start, self.now)
+        })
+    }
 }
 
 fn summary_mentions(
@@ -918,7 +913,7 @@ fn profile(
     let project_key = normalized(&name);
     let mut per_day: BTreeMap<String, f64> = BTreeMap::new();
     let mut per_window: HashMap<(String, String), f64> = HashMap::new();
-    for AttributedBlock { block, shares } in context.activity.iter() {
+    for AttributedBlock { block, shares } in context.attributed_activity() {
         let (start, end) = (block.start, block.end);
         let seconds = if !context.attribution.is_empty() {
             let matched = shares
@@ -1829,7 +1824,8 @@ pub fn build_people_and_projects_with_options(
         texts,
         threads,
         projections: &projections,
-        activity: attributed_activity(&activity, &attribution, window_start, now),
+        activity: &activity,
+        attributed: Default::default(),
         curation: &project_curation,
         attribution: &attribution,
         day_sessions,
@@ -2476,12 +2472,8 @@ mod tests {
             texts: Vec::new(),
             threads: Vec::new(),
             projections: &[],
-            activity: attributed_activity(
-                &activity,
-                &attribution,
-                now - chrono::Duration::days(REVIEW_DAYS),
-                now,
-            ),
+            activity: &activity,
+            attributed: Default::default(),
             curation: &curation,
             attribution: &attribution,
             day_sessions: Vec::new(),

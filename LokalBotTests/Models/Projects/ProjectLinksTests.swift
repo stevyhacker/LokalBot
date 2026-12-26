@@ -402,20 +402,21 @@ final class ProjectLinksTests: XCTestCase {
 
     func testOneBuildSharesActivityAndBurstNamesBetweenProjects() {
         let names = ["atlas", "borealis", "cobalt", "dynamo", "ember"]
-        let bursts = (0..<40).map { index in
-            CodingAgentBurst(
+        let bursts = (0..<40).map { (index: Int) -> CodingAgentBurst in
+            let start = now.addingTimeInterval(-3_600 * Double(index + 1))
+            return CodingAgentBurst(
                 agent: .claudeCode, sessionID: "session-\(index)", title: "Synthetic task \(index)",
                 project: names[index % names.count], branch: "main",
-                start: now.addingTimeInterval(Double(-index - 1) * 3_600),
-                end: now.addingTimeInterval(Double(-index - 1) * 3_600 + 1_800), activeDuration: 1_800,
+                start: start, end: start.addingTimeInterval(1_800), activeDuration: 1_800,
                 prompts: ["Synthetic request"], promptCount: 1, finalReply: nil, changedFiles: [],
                 changedFileCount: 0, actions: [], pullRequests: [], toolCallCount: 1)
         }
-        let blocks = (0..<60).map { index in
-            ActivityBlock(id: Int64(index), app: index % 3 == 0 ? "Safari" : "Claude",
-                          title: index % 3 == 0 ? "Cobalt plan \(index)" : "",
-                          start: now.addingTimeInterval(Double(-index - 1) * 2_400),
-                          end: now.addingTimeInterval(Double(-index - 1) * 2_400 + 1_200))
+        let blocks = (0..<60).map { (index: Int) -> ActivityBlock in
+            let named = index % 3 == 0
+            let start = now.addingTimeInterval(-2_400 * Double(index + 1))
+            return ActivityBlock(id: Int64(index), app: named ? "Safari" : "Claude",
+                                 title: named ? "Cobalt plan \(index)" : "",
+                                 start: start, end: start.addingTimeInterval(1_200))
         }
 
         func build(_ tracked: [String]) -> (profiles: [ProjectProfile], counts: ProjectLinkingWork.Counts) {
@@ -437,11 +438,12 @@ final class ProjectLinksTests: XCTestCase {
         let attribution = TimelineProjectAttribution(
             bursts: bursts, curation: tracking(["Atlas", "Borealis", "Cobalt", "Dynamo", "Ember"]))
         for profile in five.profiles where profile.isTracked {
-            let expected = blocks.reduce(0) { total, block in
-                total + (attribution.shares(for: block).first { $0.project == profile.name }?.seconds ?? 0)
+            var expected: TimeInterval = 0
+            for block in blocks {
+                expected += attribution.shares(for: block).first { $0.project == profile.name }?.seconds ?? 0
             }
             XCTAssertGreaterThan(expected, 0)
-            XCTAssertEqual(profile.days.reduce(0) { $0 + $1.seconds }, expected, accuracy: 0.001)
+            XCTAssertEqual(profile.trackedSeconds, expected, accuracy: 0.001)
         }
     }
 
