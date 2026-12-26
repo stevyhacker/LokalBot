@@ -24,6 +24,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ElementTree
+from itertools import groupby
 from pathlib import Path
 
 from harness import (
@@ -220,18 +221,20 @@ def pair_and_sync(host):
     tap("Pair")
     wait_until("the computer to approve the device", lambda: 'approved automatically' in host.text(), 45)
     tap("Meetings")
-    titles = {
-        record["body"]["title"]
-        for record in sample_library()
-        if record["kind"] == "meeting"
-    }
-    title = wait_until(
-        "a meeting from the computer",
-        lambda: next((label for label, _ in screen() if label in titles), None),
-        60,
+    meetings = sorted(
+        (record["body"] for record in sample_library() if record["kind"] == "meeting"),
+        key=lambda meeting: meeting["startedAt"],
+        reverse=True,
     )
-    check(True, f'the synced library shows "{title}"')
-    return title
+    titles = [meeting["title"] for meeting in meetings]
+    wait_until("the newest meetings at the top", lambda: newest_on_top(screen(), titles), 60)
+    check(True, f'the synced library starts with "{titles[0]}"')
+    return meetings[0]
+
+
+def newest_on_top(found, titles):
+    shown = [label for label, bounds in sorted(found, key=lambda node: node[1][1]) if label in titles]
+    return [title for title, _ in groupby(shown)][:2] == titles[:2]
 
 
 def go_to(section):
@@ -240,15 +243,20 @@ def go_to(section):
     tap(section)
 
 
-def open_every_screen(meeting_title):
+def open_every_screen(meeting):
     step("Open every screen, because code shrinking can break any of them")
-    tap(meeting_title, then="Transcript")
+    opening = next(
+        record["body"]["segments"][0]["text"]
+        for record in sample_library()
+        if record["kind"] == "transcript" and record["key"] == meeting["id"]
+    )
+    tap(meeting["title"], then="Transcript")
     tap("Share meeting", then="Copy")
     tap("Recap", then="HTML")
     tap("HTML", then="Include the transcript")
     wait_for("Export")
     tap("Done", then="Transcript")
-    tap("Transcript", then="Quick round", then_contains=True)
+    tap("Transcript", then=opening, then_contains=True)
     shell("input keyevent 4")
     for section in ("Today", "Actions", "Timeline", "People", "Projects", "Settings"):
         go_to(section)
@@ -363,8 +371,7 @@ def main():
         host.start()
         ready_the_app(apk)
         open_the_scanner()
-        meeting_title = pair_and_sync(host)
-        open_every_screen(meeting_title)
+        open_every_screen(pair_and_sync(host))
         ask_a_question()
         record_and_send(host)
         recover_after_force_stop(host)

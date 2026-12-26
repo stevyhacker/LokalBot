@@ -264,5 +264,22 @@ class NotRespondingTests(unittest.TestCase):
         self.assertEqual(self.answer(WELCOME), (False, []))
 
 
+class NewestOnTopTests(unittest.TestCase):
+    TITLES = ["Product standup", "Call with Northwind", "1:1 with Maya", "Product standup"]
+
+    def newest(self, *labels):
+        return android_trip.newest_on_top([(label, at(line)) for line, label in enumerate(labels)], self.TITLES)
+
+    def test_the_newest_two_meetings_in_order_are_on_top(self):
+        self.assertTrue(self.newest("Meetings", "Friday", "Product standup", "Thursday", "Call with Northwind", "1:1 with Maya"))
+
+    def test_an_older_meeting_with_the_same_title_is_not_the_newest(self):
+        self.assertFalse(self.newest("Meetings", "Product standup"))
+        self.assertFalse(self.newest("Meetings", "1:1 with Maya", "Product standup"))
+
+    def test_a_list_that_has_not_loaded_is_not_ready(self):
+        self.assertFalse(self.newest("Meetings"))
+
+
 if __name__ == "__main__":
     unittest.main()
