@@ -185,6 +185,10 @@ impl Rig {
     }
 
     fn cut_sync(&self, bytes: usize) -> bool {
+        self.cut_sync_during(bytes, |_| {})
+    }
+
+    fn cut_sync_during(&self, bytes: usize, changes: impl FnOnce(&Host) + Send) -> bool {
         self.link.cut_after(bytes);
         let marker = self.marker().filter(|_| self.old_phone);
         let (host, phone) = (host_db(&self.dir), self.phone_path());
@@ -194,7 +198,11 @@ impl Rig {
         if self.old_phone {
             run(&phone, "DELETE FROM meta WHERE key = 'resume'");
         }
-        let finished = self.phone.client.sync(vec![]).is_ok();
+        let finished = std::thread::scope(|scope| {
+            let host = self.host();
+            scope.spawn(move || changes(host));
+            self.phone.client.sync(vec![]).is_ok()
+        });
         if self.old_host {
             run(&host, "DELETE FROM sync_snapshots WHERE seq > 0");
             run(&host, "UPDATE sync_snapshots SET seq = -seq");
@@ -436,15 +444,11 @@ fn random_cuts_changes_and_restarts_match_an_uncut_sync() {
             }
             let budget = 2_000 + rng.below(150_000);
             let mut racing = Rng(rng.0 ^ 0xFF);
-            std::thread::scope(|scope| {
-                let host = rig.host();
-                scope.spawn(move || {
-                    for _ in 0..racing.below(25) {
-                        std::thread::sleep(Duration::from_micros(racing.below(1500) as u64));
-                        change_something(host, &mut racing);
-                    }
-                });
-                rig.cut_sync(budget);
+            rig.cut_sync_during(budget, move |host| {
+                for _ in 0..racing.below(25) {
+                    std::thread::sleep(Duration::from_micros(racing.below(1500) as u64));
+                    change_something(host, &mut racing);
+                }
             });
         }
         rig.full_sync();
