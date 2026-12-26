@@ -39,6 +39,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            *.swift
+            .swiftlint.yml
 
       - name: Run SwiftLint
         # Strict: any violation fails the check. The ruleset (.swiftlint.yml,
@@ -61,6 +65,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Website/
+            /Distribution/huggingface/
+            /Benchmarks/**/*.md
+            /wrangler.jsonc
       - name: Check Website/public/ matches Website/generator/render_web.py output
         run: |
           python3 Website/generator/render_web.py --check
