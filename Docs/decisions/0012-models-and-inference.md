@@ -547,6 +547,8 @@ A range's connection counts as dead after 20 s without a byte. That replaces the
 
 A continued range must come from the same file: its strong `ETag`, or else `Last-Modified`, has to equal the one its first bytes came with. We compare it ourselves rather than send `If-Range`, whose answer to a changed file is a 200 that looks like a server ignoring ranges. A changed file restarts that range, and the third change ends the download. A server that sends neither header gets no continued ranges. The SHA-256 check remains the only thing that vouches for the contents.
 
+On Windows and Linux the workers share the first fatal error. Each worker checks for that error and user cancellation before each attempt, between reads and during retry delays. Otherwise one busy connection could keep a failed download alive indefinitely by sending a few bytes before each idle timeout. A blocking read already in progress still waits for data or the idle timeout. Stopping the remaining workers preserves the original error.
+
 A range's partial bytes are kept only while the download runs. The manifest still lists finished ranges alone, in the same format as 0.17.0, so either version can pick up the other's stash; quitting costs the unfinished ranges, as before.
 
 Where: `LokalBot/Engines/ParallelRangeDownloader.swift` (`RetryPolicy`, `downloadPart`), `LokalBot/Engines/ModelDownloadManager.swift` (`DownloadURLSession.failingFast`), `LinuxWindows/crates/lokalbot-ai/src/download.rs` (`RetryPolicy`, `fetch_part_retrying`), `LokalBotTests/Engines/ParallelRangeDownloaderTests.swift`.

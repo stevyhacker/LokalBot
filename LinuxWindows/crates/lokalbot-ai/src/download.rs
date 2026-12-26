@@ -742,28 +742,31 @@ fn download_ranged(
             let tx = tx.clone();
             let (remaining, next, stop, done) = (&remaining, &next, &stop, &done);
             scope.spawn(move || {
+                let check_stopped = || {
+                    crate::error::check_cancelled(stop)?;
+                    crate::error::check_cancelled(cancel)
+                };
                 loop {
-                    if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
-                        return;
-                    }
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(range) = remaining.get(i).copied() else {
                         return;
                     };
-                    let stopped = || stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed);
-                    let outcome = fetch_part_retrying(
-                        agent, &spec.url, range, total, part, done, options, cancel, &stopped,
-                    );
-                    match outcome {
-                        Ok(()) => {
-                            let _ = tx.send(PartEvent::Done(range.index));
-                        }
-                        Err(err) => {
-                            stop.store(true, Ordering::Relaxed);
+                    if let Err(err) = fetch_part_retrying(
+                        agent,
+                        &spec.url,
+                        range,
+                        total,
+                        part,
+                        done,
+                        options,
+                        &check_stopped,
+                    ) {
+                        if !stop.swap(true, Ordering::Relaxed) {
                             let _ = tx.send(PartEvent::Failed(err));
-                            return;
                         }
+                        return;
                     }
+                    let _ = tx.send(PartEvent::Done(range.index));
                 }
             });
         }
@@ -776,11 +779,7 @@ fn download_ranged(
                     completed.insert(index);
                     save(&completed);
                 }
-                Ok(PartEvent::Failed(err)) => {
-                    if first_error.is_none() {
-                        first_error = Some(err);
-                    }
-                }
+                Ok(PartEvent::Failed(err)) => first_error = Some(err),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
@@ -851,16 +850,24 @@ fn fetch_part_retrying(
     part: &Path,
     done: &AtomicU64,
     options: &Options,
-    cancel: &AtomicBool,
-    stopped: &dyn Fn() -> bool,
+    check_stopped: &dyn Fn() -> Result<()>,
 ) -> Result<()> {
     let mut kept = Kept::default();
     let mut fruitless = 0;
     let mut restarts = 0;
     loop {
+        check_stopped()?;
         let before = kept.bytes;
         let (err, asked) = match fetch_part(
-            agent, url, range, &mut kept, total, part, done, options, cancel,
+            agent,
+            url,
+            range,
+            &mut kept,
+            total,
+            part,
+            done,
+            options,
+            check_stopped,
         ) {
             Ok(()) => return Ok(()),
             Err(FetchError::Fatal(err)) => return Err(err),
@@ -891,12 +898,9 @@ fn fetch_part_retrying(
             return Err(err);
         }
         let until = std::time::Instant::now() + options.retry.delay(fruitless, asked);
-        while std::time::Instant::now() < until && !stopped() {
+        while std::time::Instant::now() < until {
+            check_stopped()?;
             std::thread::sleep(Duration::from_millis(50));
-        }
-        crate::error::check_cancelled(cancel)?;
-        if stopped() {
-            return Err(err);
         }
     }
 }
@@ -911,7 +915,7 @@ fn fetch_part(
     part: &Path,
     done: &AtomicU64,
     options: &Options,
-    cancel: &AtomicBool,
+    check_stopped: &dyn Fn() -> Result<()>,
 ) -> std::result::Result<(), FetchError> {
     let start = range.start + kept.bytes;
     let mut response =
@@ -964,7 +968,7 @@ fn fetch_part(
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; CHUNK];
     loop {
-        crate::error::check_cancelled(cancel)?;
+        check_stopped()?;
         let n = match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
@@ -1660,6 +1664,7 @@ mod tests {
         extra: &'static str,
         cut_after: usize,
         silent: bool,
+        slow: bool,
         ignores_range: bool,
         bytes: std::sync::Arc<Vec<u8>>,
     }
@@ -1672,6 +1677,7 @@ mod tests {
                 extra: "",
                 cut_after: usize::MAX,
                 silent: false,
+                slow: false,
                 ignores_range: false,
                 bytes: std::sync::Arc::new(bytes.to_vec()),
             }
@@ -1750,7 +1756,17 @@ mod tests {
                             range.1,
                             answer.extra
                         );
-                        let _ = stream.write_all(&body[..body.len().min(answer.cut_after)]);
+                        let body = &body[..body.len().min(answer.cut_after)];
+                        if answer.slow {
+                            for chunk in body.chunks(256) {
+                                if stream.write_all(chunk).is_err() {
+                                    return;
+                                }
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                        } else {
+                            let _ = stream.write_all(body);
+                        }
                         let _ = stream.flush();
                         if answer.silent {
                             std::thread::sleep(Duration::from_secs(5));
@@ -1964,6 +1980,74 @@ mod tests {
     }
 
     #[test]
+    fn a_fatal_range_error_stops_a_streaming_peer_without_retrying() {
+        let bytes = payload(16_384);
+        let served = Answer {
+            slow: true,
+            ..Answer::whole(&bytes)
+        };
+        let (started, wait) = mpsc::channel();
+        let wait = Mutex::new(wait);
+        let server = FaultyServer::start(bytes.len(), move |_, start| {
+            if start == 0 {
+                wait.lock().recv_timeout(Duration::from_secs(3)).unwrap();
+                Answer::status(403, "")
+            } else {
+                served.clone()
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let mut received = 0;
+        let err = download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |done, _| {
+                if received == 0 && done > 0 {
+                    started.send(()).unwrap();
+                }
+                received = done;
+            },
+            &Options {
+                part_bytes: 8192,
+                ..options()
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("HTTP 403"), "{err}");
+        assert!((1..8192).contains(&received), "{received} bytes received");
+        let mut requested = server.ranges();
+        requested.sort_unstable();
+        assert_eq!(requested, [(0, 8191), (8192, 16383)]);
+        assert!(!with_suffix(&spec.dest, ".part.json").exists());
+        assert!(!spec.dest.exists());
+    }
+
+    #[test]
+    fn cancellation_during_a_version_change_prevents_another_request() {
+        let bytes = payload(2_000);
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            if number == 0 {
+                return served.clone().cut(400);
+            }
+            stop.store(true, Ordering::Relaxed);
+            Answer {
+                tag: "\"v2\"",
+                ..served.clone()
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let err = download_with(&spec, &cancel, &mut |_, _| {}, &one_at_a_time()).unwrap_err();
+        assert!(crate::error::is_cancelled(&err), "{err}");
+        assert_eq!(server.ranges(), [(0, 999), (400, 999)]);
+        assert!(!spec.dest.exists());
+    }
+
+    #[test]
     fn a_resumed_range_never_accepts_the_whole_file() {
         let bytes = payload(2_000);
         let served = Answer::whole(&bytes);
@@ -1974,14 +2058,16 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let spec = server.spec(&bytes, dir.path());
+        let mut received = 0;
         let err = download_with(
             &spec,
             &AtomicBool::new(false),
-            &mut |_, _| {},
+            &mut |done, _| received = done,
             &one_at_a_time(),
         )
         .unwrap_err();
         assert!(err.to_string().contains("HTTP 200"), "{err}");
+        assert_eq!(received, 400);
         assert_eq!(server.ranges().len(), 2);
         assert_eq!(
             fs::read(with_suffix(&spec.dest, ".part")).unwrap()[400..],
@@ -2030,8 +2116,7 @@ mod tests {
             Path::new("/dev/full"),
             &done,
             &options,
-            &AtomicBool::new(false),
-            &|| false,
+            &|| Ok(()),
         )
         .unwrap_err();
         let io = err.downcast_ref::<io::Error>().unwrap();
