@@ -141,6 +141,46 @@ fn days_newest_first() {
     assert!(phone.client.day("2026-01-01".into()).unwrap().is_none());
 }
 
+fn alter_records(phone: &Phone, statement: &str, key: &str) {
+    let conn = rusqlite::Connection::open(phone.dir.path().join("companion.sqlite")).unwrap();
+    assert_eq!(conn.execute(statement, [key]).unwrap(), 1);
+}
+
+#[test]
+fn days_leave_out_deleted_records_before_the_limit() {
+    let phone = Phone::sample();
+    let days = fixture_days();
+    alter_records(
+        &phone,
+        "UPDATE records SET deleted = 1 WHERE kind = 'day' AND key = ?1",
+        &days[1],
+    );
+    let left = [days[0].clone(), days[2].clone(), days[3].clone()];
+    assert_eq!(phone.client.days(0).unwrap(), left);
+    assert_eq!(phone.client.days(2).unwrap(), left[..2]);
+    assert_eq!(phone.client.days(3650).unwrap(), left);
+}
+
+#[test]
+fn days_are_listed_without_reading_their_bodies() {
+    let phone = Phone::sample();
+    let days = fixture_days();
+    alter_records(
+        &phone,
+        "UPDATE records SET body = '{' WHERE kind = 'day' AND key = ?1",
+        &days[1],
+    );
+    assert_eq!(phone.client.days(0).unwrap(), days);
+    assert!(phone.client.day(days[1].clone()).unwrap().is_none());
+    alter_records(
+        &phone,
+        "UPDATE records SET body = x'ff' WHERE kind = 'day' AND key = ?1",
+        &days[2],
+    );
+    assert_eq!(phone.client.days(0).unwrap(), days);
+    assert_eq!(phone.client.days(2).unwrap(), days[..2]);
+}
+
 #[test]
 fn actions_sort_overdue_first_then_by_due_date() {
     let phone = Phone::sample();
