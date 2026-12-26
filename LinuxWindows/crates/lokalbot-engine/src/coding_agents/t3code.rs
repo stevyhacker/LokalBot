@@ -4,6 +4,7 @@ use std::time::{Duration as StdDuration, SystemTime};
 
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use lokalbot_core::coding_agents::CodingAgentKind;
+use lokalbot_core::files::crawler::file_info;
 use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 
@@ -42,6 +43,7 @@ impl T3CodeReader {
             && DateTime::<Utc>::from(modified) >= start
         {
             let mut memory: Option<ThreadMemory> = cache.and_then(|cache| cache.take(&v2_path));
+            let identity = database_identity(&v2_path);
             let read = open_read_only(&v2_path).and_then(|(db, is_live)| {
                 result.files_read += 1;
                 result.bytes_read += size;
@@ -51,7 +53,7 @@ impl T3CodeReader {
                 }
                 let scan = ThreadScan {
                     source: Source {
-                        database: database_identity(&v2_path),
+                        database: identity.filter(|_| identity == database_identity(&v2_path)),
                         schema_version: db
                             .query_row("PRAGMA schema_version", [], |row| row.get(0))?,
                         start,
@@ -131,9 +133,11 @@ impl T3CodeReader {
 pub(super) const MEMORY_BYTE_LIMIT: usize = 32 * 1024 * 1024;
 const FULL_READ_HOURS: i64 = 6;
 
+type DatabaseIdentity = (u64, u64, SystemTime);
+
 #[derive(Clone, PartialEq)]
 struct Source {
-    database: Option<(u64, SystemTime)>,
+    database: Option<DatabaseIdentity>,
     schema_version: i64,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
@@ -414,7 +418,7 @@ fn read_v2(
     }
 
     let mut stamps: HashMap<String, Stamp> = HashMap::new();
-    if scan.is_live {
+    if scan.is_live && scan.source.database.is_some() {
         match thread_activity(db, &threads) {
             Ok(activity) => {
                 for (id, activity) in activity {
@@ -963,13 +967,10 @@ fn database_metadata(path: &Path) -> Option<(SystemTime, u64)> {
     Some((modified, size))
 }
 
-fn database_identity(path: &Path) -> Option<(u64, SystemTime)> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    #[cfg(unix)]
-    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
-    #[cfg(not(unix))]
-    let inode = 0;
-    Some((inode, meta.created().unwrap_or(SystemTime::UNIX_EPOCH)))
+fn database_identity(path: &Path) -> Option<DatabaseIdentity> {
+    let created = std::fs::symlink_metadata(path).ok()?.created().ok()?;
+    let info = file_info(path).filter(|info| info.inode != 0)?;
+    Some((info.device, info.inode, created))
 }
 
 fn open_read_only(path: &Path) -> rusqlite::Result<(Connection, bool)> {

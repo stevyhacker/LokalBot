@@ -35,7 +35,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                 if try db.tableExists("orchestration_v2_projection_threads") {
                     var memory: T3ThreadMemory? = cache?.value(for: v2URL.path)
                     let loaded = try Self.readV2(
-                        db: db, identity: meta.identity, in: interval, at: now(),
+                        db: db, in: interval, at: now(),
                         memoryLimit: memoryLimit, memory: &memory)
                     if let memory { cache?.store(memory, for: v2URL.path) }
                     result.claimedSessions.formUnion(loaded.claimed)
@@ -81,7 +81,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
     }
 
     private static func readV2(
-        db: T3ReadOnlyDatabase, identity: String, in interval: DateInterval, at now: Date,
+        db: T3ReadOnlyDatabase, in interval: DateInterval, at now: Date,
         memoryLimit: Int, memory: inout T3ThreadMemory?
     ) throws -> (transcripts: [CodingAgentTranscript], claimed: Set<CodingAgentSessionKey>) {
         let wideStart = isoUTC(interval.start.addingTimeInterval(-14 * 3_600))
@@ -186,8 +186,8 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
         }
 
         let source = T3ThreadMemory.Source(
-            database: identity, schemaVersion: try db.schemaVersion(), interval: interval, timeZone: .current)
-        let activity = db.isStable ? Self.threadActivity(db: db, threadIDs: threads.keys.sorted()) : [:]
+            database: db.identity ?? "", schemaVersion: try db.schemaVersion(), interval: interval, timeZone: .current)
+        let activity = db.identity != nil ? Self.threadActivity(db: db, threadIDs: threads.keys.sorted()) : [:]
         let stamps = activity.reduce(into: [String: T3ThreadMemory.Stamp]()) { stamps, entry in
             guard let header = threads[entry.key] else { return }
             stamps[entry.key] = T3ThreadMemory.Stamp(
@@ -542,12 +542,10 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
         return (transcripts, claimed)
     }
 
-    private static func databaseMetadata(at url: URL) -> (modified: Date, size: Int, identity: String)? {
+    private static func databaseMetadata(at url: URL) -> (modified: Date, size: Int)? {
         guard let values = try? url.resourceValues(forKeys: [
-            .isRegularFileKey, .contentModificationDateKey, .fileSizeKey, .creationDateKey,
+            .isRegularFileKey, .contentModificationDateKey, .fileSizeKey,
         ]), values.isRegularFile == true, let modified = values.contentModificationDate else { return nil }
-        let inode = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
-        let identity = "\(inode ?? 0) \(values.creationDate?.timeIntervalSince1970 ?? 0)"
         var latest = modified
         var totalSize = values.fileSize ?? 0
         let wal = URL(fileURLWithPath: url.path + "-wal")
@@ -557,7 +555,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
             }
             totalSize += walValues.fileSize ?? 0
         }
-        return (latest, totalSize, identity)
+        return (latest, totalSize)
     }
 
     private static func isSubagentThread(id: String, parentThreadID: String?, relationship: String?) -> Bool {
@@ -709,7 +707,7 @@ private final class T3ReadOnlyDatabase {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private let handle: OpaquePointer
     private let snapshotDirectory: URL?
-    let isStable: Bool
+    let identity: String?
 
     init(url: URL) throws {
         if let staged = Self.stageSnapshot(of: url) {
@@ -717,14 +715,14 @@ private final class T3ReadOnlyDatabase {
             if let opened = live ?? Self.open(url: staged.databaseURL, immutable: true) {
                 handle = opened
                 snapshotDirectory = staged.directory
-                isStable = staged.isStable && (live != nil || !staged.hasLog)
+                identity = live != nil || !staged.hasLog ? staged.identity : nil
                 return
             }
         }
         if let opened = Self.open(url: url, immutable: true) {
             handle = opened
             snapshotDirectory = nil
-            isStable = false
+            identity = nil
             return
         }
         throw ReadError.open(SQLITE_CANTOPEN)
@@ -737,7 +735,7 @@ private final class T3ReadOnlyDatabase {
         }
     }
 
-    private static func stageSnapshot(of url: URL) -> (directory: URL, databaseURL: URL, isStable: Bool, hasLog: Bool)? {
+    private static func stageSnapshot(of url: URL) -> (directory: URL, databaseURL: URL, identity: String?, hasLog: Bool)? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return nil }
         let dir = fm.temporaryDirectory.appendingPathComponent("lokalbot-t3-\(UUID().uuidString)", isDirectory: true)
@@ -754,20 +752,29 @@ private final class T3ReadOnlyDatabase {
             }
             let log = fileVersion(of: URL(fileURLWithPath: copied.path + "-wal"))
             let missedLog = log == nil && fm.fileExists(atPath: url.path + "-wal")
-            let isStable = before != nil && before?.identity == fileVersion(of: url)?.identity
-            return (dir, copied, isStable && !missedLog, (log?.size ?? 0) > 0)
+            let isStable = before == fileVersion(of: url) && !missedLog
+            return (dir, copied, isStable ? before?.identity : nil, log.map { $0.size > 0 } ?? false)
         } catch {
             try? fm.removeItem(at: dir)
             return nil
         }
     }
 
-    private static func fileVersion(of url: URL) -> (identity: [AnyHashable], size: Int)? {
+    private struct FileVersion: Equatable {
+        var identity: String
+        var modified: Date
+        var size: Int
+    }
+
+    private static func fileVersion(of url: URL) -> FileVersion? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let device = attributes[.systemNumber] as? Int,
+              let inode = attributes[.systemFileNumber] as? Int, inode != 0,
+              let created = attributes[.creationDate] as? Date,
               let modified = attributes[.modificationDate] as? Date,
-              let size = attributes[.size] as? Int,
-              let inode = attributes[.systemFileNumber] as? Int else { return nil }
-        return ([modified, size, inode], size)
+              let size = attributes[.size] as? Int else { return nil }
+        return FileVersion(
+            identity: "\(device) \(inode) \(created.timeIntervalSince1970)", modified: modified, size: size)
     }
 
     func schemaVersion() throws -> String {
