@@ -130,6 +130,54 @@ final class DictationMediaResumeTests: XCTestCase {
         world.releaseResumes()
     }
 
+    func testANewShortcutWithoutAFieldInTheResumingBrowserCannotPasteIntoAnotherField() async throws {
+        let world = ScriptedWorld()
+        try await dictateAgainWithoutAFieldDuringResume(world)
+        XCTAssertEqual(world.pasted, [ScriptedWorld.spoken])
+        XCTAssertEqual(world.copied, [ScriptedWorld.spoken])
+    }
+
+    func testANewShortcutCanStillBindToAnAppWhileAnotherPlayerResumes() async throws {
+        let world = ScriptedWorld()
+        world.playingBundleID = "com.example.player"
+        try await dictateAgainWithoutAFieldDuringResume(world)
+        XCTAssertEqual(world.pasted, [ScriptedWorld.spoken, ScriptedWorld.spoken])
+        XCTAssertEqual(world.copied, [])
+    }
+
+    func testALateAppOnlyAnswerFromTheResumingBrowserStillChecksForPasswordFields() throws {
+        let focus = ScriptedFocus()
+        focus.answer = .appWithoutField
+        let snapshot = try XCTUnwrap(focus.resolve())
+        let binding = DictationCoordinator.lateDeliveryBinding(
+            capture: .init(snapshot: snapshot, timedOut: false),
+            pressedProcessID: snapshot.processID,
+            resumingAtPress: [ScriptedFocus.bundleID])
+        let target = try XCTUnwrap(binding.target)
+        focus.answer = .otherField
+        XCTAssertEqual(target.check(try XCTUnwrap(focus.resolve())), .fieldUnreadable)
+        focus.answer = .secureField
+        XCTAssertEqual(target.check(try XCTUnwrap(focus.resolve())), .secureField)
+    }
+
+    private func dictateAgainWithoutAFieldDuringResume(_ world: ScriptedWorld) async throws {
+        defer { world.releaseResumes() }
+        let dictation = try await dictate(into: world, focusDuringResume: .field)
+        try await waitUntil("the first dictation finishes during the resume") {
+            dictation.state == .idle && world.resumesStarted == 1 && world.pasted.count == 1
+        }
+        world.focus.answer = .appWithoutField
+        dictation.start(source: "shortcut")
+        try await waitUntil("the shortcut reads the busy browser") { world.focus.deliveryChecks == 2 }
+        XCTAssertTrue(dictation.isStarting)
+        world.focus.answer = .otherField
+        world.releaseResumes()
+        try await waitUntil("the second dictation records") { dictation.state.isRecording && !dictation.isStarting }
+        XCTAssertEqual(world.focus.deliveryChecks, 2)
+        dictation.finishRecordingAndTranscribe()
+        try await waitUntil("the second dictation finishes") { dictation.state == .idle }
+    }
+
     func testAFieldCheckThatTimesOutDuringAResumeIsRepeatedAfterIt() async throws {
         try await assertDeliveredAfterTheResume(focusDuringResume: .stalled)
     }

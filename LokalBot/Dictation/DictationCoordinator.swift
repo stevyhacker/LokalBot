@@ -389,6 +389,7 @@ final class DictationCoordinator: ObservableObject {
         if source == "rehearsal" { initialConfig.dictationOutputMode = .showInLokalBot }
         activeConfig = initialConfig
         let outputMode = initialConfig.dictationOutputMode
+        let resumingAtPress = resumingBundleIDs
         let screenTarget = DictationScreenTarget.frontmost()
         let fullFocusCapture = Task { [focusSnapshotExecutor] in
             await focusSnapshotExecutor.capture(
@@ -483,7 +484,8 @@ final class DictationCoordinator: ObservableObject {
                 let focusCapture = await focusCaptureTask.value
                 try Task.checkCancellation()
                 guard self.generation == session else { throw CancellationError() }
-                self.deliveryTarget = Self.deliveryTarget(for: outputMode, capture: focusCapture)
+                self.deliveryTarget = Self.deliveryTarget(
+                    for: outputMode, capture: focusCapture, resumingAtPress: resumingAtPress)
                 self.deliveryTargetIssue = Self.initialDeliveryTargetIssue(
                     for: focusCapture, outputMode: outputMode)
                 if let screenTarget,
@@ -508,6 +510,7 @@ final class DictationCoordinator: ObservableObject {
                         fullFocusCapture,
                         outputMode: outputMode,
                         pressedProcessID: screenTarget?.processID,
+                        resumingAtPress: resumingAtPress,
                         generation: session)
                 }
                 lokalbotLog("dictation recording started source=\(source)")
@@ -1215,11 +1218,13 @@ final class DictationCoordinator: ObservableObject {
 
     nonisolated private static func deliveryTarget(
         for mode: DictationOutputMode,
-        capture: DictationFocusCaptureResult
+        capture: DictationFocusCaptureResult,
+        resumingAtPress: Set<String>
     ) -> DictationDeliveryTarget? {
         guard mode == .pasteIntoFocusedApp else { return nil }
         guard !capture.timedOut, let snapshot = capture.snapshot else { return nil }
-        return DictationDeliveryTarget.captured(from: snapshot)
+        return DictationDeliveryTarget.captured(
+            from: snapshot, requiresFieldIdentity: snapshot.bundleID.map(resumingAtPress.contains) ?? false)
     }
 
     nonisolated static func deliveryTargetIssue(
@@ -1270,6 +1275,7 @@ final class DictationCoordinator: ObservableObject {
         _ fullCapture: Task<DictationFocusCaptureResult, Never>,
         outputMode: DictationOutputMode,
         pressedProcessID: pid_t?,
+        resumingAtPress: Set<String>,
         generation session: Int
     ) {
         deliveryTargetRetryTask?.cancel()
@@ -1277,7 +1283,8 @@ final class DictationCoordinator: ObservableObject {
             let capture = await fullCapture.value
             guard let self, !Task.isCancelled, self.generation == session,
                   self.state.isRecording, self.deliveryTarget == nil else { return }
-            let binding = Self.lateDeliveryBinding(capture: capture, pressedProcessID: pressedProcessID)
+            let binding = Self.lateDeliveryBinding(
+                capture: capture, pressedProcessID: pressedProcessID, resumingAtPress: resumingAtPress)
             if outputMode == .pasteIntoFocusedApp {
                 self.deliveryTarget = binding.target
                 self.deliveryTargetIssue = binding.issue
@@ -1293,14 +1300,15 @@ final class DictationCoordinator: ObservableObject {
 
     nonisolated static func lateDeliveryBinding(
         capture: DictationFocusCaptureResult,
-        pressedProcessID: pid_t?
+        pressedProcessID: pid_t?,
+        resumingAtPress: Set<String> = []
     ) -> (target: DictationDeliveryTarget?, issue: DictationDeliveryCheck?) {
         if let snapshot = capture.snapshot, !capture.timedOut,
            let pressedProcessID, snapshot.processID != pressedProcessID {
             return (nil, .focusMoved)
         }
         if pressedProcessID == nil { return (nil, .fieldUnreadable) }
-        let target = deliveryTarget(for: .pasteIntoFocusedApp, capture: capture)
+        let target = deliveryTarget(for: .pasteIntoFocusedApp, capture: capture, resumingAtPress: resumingAtPress)
         return (target, target == nil ? deliveryTargetIssue(for: capture) ?? .fieldUnreadable : nil)
     }
 

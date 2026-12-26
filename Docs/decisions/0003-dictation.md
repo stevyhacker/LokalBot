@@ -249,6 +249,8 @@ Where: `LinuxWindows/crates/lokalbot-platform/src/media.rs` (`resume`), `LokalBo
 
 An earlier dictation, finished or cancelled, may still be restoring the players it paused; a new dictation waits for it, or its late resume could interrupt this capture. Then it pauses what is playing now and gives the sound a moment to stop.
 
+On macOS, remember which apps were resuming when the shortcut was pressed. A busy browser can report its app identity without identifying the field. In that case even a late answer from the original read allows only a clipboard copy. Looking up a field after the wait could bind a different field in the same browser. Delivery still checks for password fields to keep their text out of history. Other apps keep the usual app-only fallback.
+
 Transcription never waits for the resume. Stopping the recorder has already written and closed the audio file, so nothing the resume does can change what is transcribed, and a browser resume that visits every tab may run until its time limit.
 
 Delivery does not wait either, with one exception. A browser answering the resume script can be too busy to say which field has focus: the check passes its deadline, or its short accessibility reads give up and it names the app without a field, which would otherwise count as moved focus and send the text to the clipboard. When that happens during a resume, delivery waits for the resume and checks once more under the same rules, so a cancel, moved focus or a password field still wins. An answer without a field counts only for the app being resumed; in any other app the resume is not the cause.
