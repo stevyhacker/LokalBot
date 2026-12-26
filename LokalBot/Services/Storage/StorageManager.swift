@@ -167,6 +167,7 @@ final class StorageManager {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let meetingsRoot = rootURL.appendingPathComponent("meetings")
+        try? FileManager.default.removeItem(at: deletedMeetingsURL)
         guard let enumerator = FileManager.default.enumerator(at: meetingsRoot,
                                                               includingPropertiesForKeys: nil) else { return [] }
         var result: [Meeting] = []
@@ -268,9 +269,16 @@ final class StorageManager {
         return ordered
     }
 
+    private var deletedMeetingsURL: URL { rootURL.appendingPathComponent(".deleted-meetings", isDirectory: true) }
+
     func deleteMeeting(_ meeting: Meeting) throws {
+        let deleted = deletedMeetingsURL.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try DreamStore(root: rootURL).withMeetingEvidenceMutation(for: [meeting]) {
-            try FileManager.default.removeItem(at: meeting.folderURL(in: self))
+            try FileManager.default.createDirectory(at: deletedMeetingsURL, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: meeting.folderURL(in: self), to: deleted)
+        }
+        do { try FileManager.default.removeItem(at: deleted) } catch {
+            AppLog.line("Deleted meeting files will be removed at the next launch: \(error.localizedDescription)")
         }
     }
 

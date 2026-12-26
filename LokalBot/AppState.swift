@@ -2080,6 +2080,7 @@ final class AppState: ObservableObject {
         }
         let task = Task { @MainActor in
             guard prepareRecordingForTermination() else { return false }
+            await meetingDeletion?.value
             interactive = false
             settingsStore.flush()
             cachedSettingsControl?.stop()
@@ -3567,13 +3568,15 @@ final class AppState: ObservableObject {
         openMeeting(meeting.id, seek: citation.seconds)
     }
 
+    private var meetingDeletion: Task<Void, Never>?
+
     @discardableResult
     func deleteMeetings(_ ids: Set<Meeting.ID>) -> Task<Void, Never> {
-        let includesSettling = settlingMeetings.contains { ids.contains($0.id) }
-        let saved = meetings.filter { ids.contains($0.id) }
-        return Task {
-            if includesSettling { await recording.waitForSettlements() }
-            let candidates = includesSettling ? meetings.filter { ids.contains($0.id) } : saved
+        let candidates = (settlingMeetings + meetings).filter { ids.contains($0.id) }
+        recording.holdSettlements(forDeleting: ids)
+        let previous = meetingDeletion
+        let deletion = Task {
+            await previous?.value
             var deletedIDs: Set<Meeting.ID> = []
             var deletedMeetings: [Meeting] = []
             for meeting in candidates {
@@ -3587,6 +3590,7 @@ final class AppState: ObservableObject {
                         try withPrimaryEvidenceChange(for: [item], .removal) {
                             try storage.deleteMeeting(item)
                         }
+                        recording.forgetFinalization(meetingIDs: [item.id])
                         embeddingIndexTasks.removeValue(forKey: item.id)?.task.cancel()
                         excludedMeetingIDs.insert(item.id)
                         cachedSearchIndex?.noteDeletion(item.id)
@@ -3602,10 +3606,12 @@ final class AppState: ObservableObject {
                 }
             }
             meetings.removeAll { deletedIDs.contains($0.id) }
-            recording.forgetFinalization(meetingIDs: deletedIDs)
+            recording.resumeSettlements(afterFailedDeletionOf: ids.subtracting(deletedIDs))
             selectedMeetingIDs.subtract(deletedIDs)
             outcomeIndex.refresh(meetings: meetings)
             primaryEvidenceDidChange(for: deletedMeetings)
         }
+        meetingDeletion = deletion
+        return deletion
     }
 }

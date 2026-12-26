@@ -236,6 +236,7 @@ final class RecordingController: ObservableObject {
         let audio: OSAllocatedUnfairLock<MeetingAudioFiles.SettledAudio?>
     }
     private var settlements: [Settlement] = []
+    private var deletingMeetingIDs: Set<UUID> = []
     var settlingMeetings: [Meeting] { settlements.map(\.meeting) }
     private let settlementQueue = DispatchQueue(label: "me.dotenv.LokalBot.recording-settlement", qos: .userInitiated)
     private var pendingFinalizations: [UUID: PendingFinalization] = [:]
@@ -385,10 +386,21 @@ final class RecordingController: ObservableObject {
     }
 
     func forgetFinalization(meetingIDs: Set<UUID>) {
+        deletingMeetingIDs.subtract(meetingIDs)
+        settlements.removeAll { meetingIDs.contains($0.meeting.id) }
         for id in meetingIDs {
             pendingFinalizations.removeValue(forKey: id)
             activeMeetingLeases.removeValue(forKey: id)?.release()
         }
+    }
+
+    func holdSettlements(forDeleting meetingIDs: Set<UUID>) {
+        deletingMeetingIDs.formUnion(meetingIDs)
+    }
+
+    func resumeSettlements(afterFailedDeletionOf meetingIDs: Set<UUID>) {
+        deletingMeetingIDs.subtract(meetingIDs)
+        for id in meetingIDs { completeSettlement(of: id, deferProcessing: isTerminating) }
     }
 
     static func shouldSuppressCalendarRepeat(
@@ -680,7 +692,7 @@ final class RecordingController: ObservableObject {
     }
 
     private func completeSettlement(of id: Meeting.ID, deferProcessing: Bool = false) {
-        guard let index = settlements.firstIndex(where: { $0.meeting.id == id }),
+        guard !deletingMeetingIDs.contains(id), let index = settlements.firstIndex(where: { $0.meeting.id == id }),
               let audio = settlements[index].audio.withLock({ $0 }) else { return }
         let settlement = settlements.remove(at: index)
         var meeting = settlement.meeting
