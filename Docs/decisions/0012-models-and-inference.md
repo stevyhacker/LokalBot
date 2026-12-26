@@ -535,9 +535,21 @@ Where: `LokalBot/Engines/ParallelRangeDownloader.swift` (`ParallelRangeDownloade
 
 ### Interrupted downloads resume only from a matching stash
 
-The partial file and a manifest of finished ranges (`<dest>.part.json` on the port) live at a stable per-URL path, so a failed, cancelled or app-quit download resumes instead of re-fetching 17 GB from byte zero; the Mac takes a `stashDirectory` to keep that state somewhere durable, since macOS can reap the temp default between runs. A stash is reused only for the same URL, size, part size and (on the port) server validator, so a changed upstream file is never stitched together from two versions. When checking free space, only a `.part` file's allocated blocks count, because `set_len` gives it its full length before any byte arrives and most Unix filesystems store that as a hole.
+The partial file and a manifest of finished ranges (`<dest>.part.json` on the port) live at a stable per-URL path, so a failed, cancelled or app-quit download resumes instead of re-fetching 17 GB from byte zero; the Mac takes a `stashDirectory` to keep that state somewhere durable, since macOS can reap the temp default between runs. A stash is reused only for the same URL, size, part size and server validator, so a changed upstream file is never stitched together from two versions. When checking free space, only a `.part` file's allocated blocks count, because `set_len` gives it its full length before any byte arrives and most Unix filesystems store that as a hole.
 
 Where: `LokalBot/Engines/ParallelRangeDownloader.swift` (`ParallelRangeDownloader`, `ParallelRangeDownloader.ResumeState`), `LinuxWindows/crates/lokalbot-ai/src/download.rs` (`download_ranged`, `stashed_bytes`).
+
+### A dropped or silent connection costs seconds, not the download
+
+One lost connection used to fail a whole Mac download, and unfinished 64 MiB ranges restarted from their first byte on both apps, so a link that dropped before about 384 MB (six ranges) had arrived never finished. Now each range keeps the bytes it has written and asks only for the rest, from the original URL rather than the signed address it was redirected to, since that one can expire. The wait before asking again doubles from 0.5 to 16 s with jitter. A range gives up after eight tries in a row that added nothing, so a dead server ends in an error, while a link that keeps moving never does. HTTP 408, 429, 502, 503 and 504 are asked again after `Retry-After`, capped at 60 s; every other refusal, a wrong `Content-Range`, a 200 and a failed write (a full disk) end the download at once.
+
+A range's connection counts as dead after 20 s without a byte. That replaces the port's fixed 20 minutes per range, which no range could meet below about 0.32 MB/s on six connections. On the Mac, `waitsForConnectivity` stops the idle timeout from firing at all, so a range that went silent hung for good. The ranges therefore use a copy of the caller's session with the flag off (`DownloadURLSession.failingFast`). The first request and downloads that arrive in one request keep the shared session and their old behaviour, including waiting when the Mac starts offline.
+
+A continued range must come from the same file: its strong `ETag`, or else `Last-Modified`, has to equal the one its first bytes came with. We compare it ourselves rather than send `If-Range`, whose answer to a changed file is a 200 that looks like a server ignoring ranges. A changed file restarts that range, and the third change ends the download. A server that sends neither header gets no continued ranges. The SHA-256 check remains the only thing that vouches for the contents.
+
+A range's partial bytes are kept only while the download runs. The manifest still lists finished ranges alone, in the same format as 0.17.0, so either version can pick up the other's stash; quitting costs the unfinished ranges, as before.
+
+Where: `LokalBot/Engines/ParallelRangeDownloader.swift` (`RetryPolicy`, `downloadPart`), `LokalBot/Engines/ModelDownloadManager.swift` (`DownloadURLSession.failingFast`), `LinuxWindows/crates/lokalbot-ai/src/download.rs` (`RetryPolicy`, `fetch_part_retrying`), `LokalBotTests/Engines/ParallelRangeDownloaderTests.swift`.
 
 ### A range answered with 200 is never written as a range
 

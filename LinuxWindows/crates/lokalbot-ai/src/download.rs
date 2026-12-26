@@ -26,6 +26,7 @@ const PART_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CONCURRENT_PARTS: usize = 6;
 const CHUNK: usize = 256 * 1024;
 const MAX_REDIRECTS: usize = 10;
+const MAX_RESTARTS: u32 = 3;
 
 pub const UNPINNED_HUGGING_FACE_MESSAGE: &str = "For safety, Hugging Face models must use an immutable revision and an advertised SHA-256 digest. Remove this model, then add it again from Browse Hugging Face.";
 
@@ -36,6 +37,46 @@ pub(crate) struct Options {
     pub max_concurrent_parts: usize,
     pub allow_loopback_http: bool,
     pub source: Option<lokalbot_core::settings::ModelDownloadSource>,
+    pub retry: RetryPolicy,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RetryPolicy {
+    pub idle_timeout: Duration,
+    pub tries_without_progress: u32,
+    pub first_delay: Duration,
+    pub longest_delay: Duration,
+    pub longest_server_delay: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            idle_timeout: Duration::from_secs(20),
+            tries_without_progress: 8,
+            first_delay: Duration::from_millis(500),
+            longest_delay: Duration::from_secs(16),
+            longest_server_delay: Duration::from_secs(60),
+        }
+    }
+}
+
+impl RetryPolicy {
+    fn delay(&self, fruitless: u32, retry_after: Option<Duration>) -> Duration {
+        use std::hash::{BuildHasher as _, Hasher as _};
+        let noise = std::hash::RandomState::new().build_hasher().finish() % 401;
+        let doubling = 2u32.saturating_pow(fruitless.saturating_sub(1).min(16));
+        let backoff = self
+            .first_delay
+            .saturating_mul(doubling)
+            .min(self.longest_delay)
+            .mul_f64(0.8 + noise as f64 / 1000.0);
+        backoff.max(
+            retry_after
+                .unwrap_or_default()
+                .min(self.longest_server_delay),
+        )
+    }
 }
 
 impl Default for Options {
@@ -46,6 +87,7 @@ impl Default for Options {
             max_concurrent_parts: MAX_CONCURRENT_PARTS,
             allow_loopback_http: false,
             source: None,
+            retry: RetryPolicy::default(),
         }
     }
 }
@@ -708,30 +750,10 @@ fn download_ranged(
                     let Some(range) = remaining.get(i).copied() else {
                         return;
                     };
-                    let mut attempt = 0;
-                    let outcome = loop {
-                        match fetch_part(
-                            agent,
-                            &spec.url,
-                            range,
-                            total,
-                            part,
-                            done,
-                            options.allow_loopback_http,
-                            cancel,
-                        ) {
-                            Ok(()) => break Ok(()),
-                            Err(err)
-                                if attempt == 0
-                                    && part_error_is_transient(&err)
-                                    && !cancel.load(Ordering::Relaxed) =>
-                            {
-                                attempt += 1;
-                                std::thread::sleep(Duration::from_millis(500));
-                            }
-                            Err(err) => break Err(err),
-                        }
-                    };
+                    let stopped = || stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed);
+                    let outcome = fetch_part_retrying(
+                        agent, &spec.url, range, total, part, done, options, cancel, &stopped,
+                    );
                     match outcome {
                         Ok(()) => {
                             let _ = tx.send(PartEvent::Done(range.index));
@@ -746,7 +768,8 @@ fn download_ranged(
             });
         }
         drop(tx);
-        progress(done.load(Ordering::Relaxed), total);
+        let mut reported = done.load(Ordering::Relaxed);
+        progress(reported, total);
         loop {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(PartEvent::Done(index)) => {
@@ -761,7 +784,8 @@ fn download_ranged(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            progress(done.load(Ordering::Relaxed).min(total), total);
+            reported = reported.max(done.load(Ordering::Relaxed).min(total));
+            progress(reported, total);
         }
     });
 
@@ -782,11 +806,99 @@ fn download_ranged(
     Ok(())
 }
 
-fn part_error_is_transient(err: &anyhow::Error) -> bool {
-    matches!(
-        err.downcast_ref::<AiError>(),
-        Some(AiError::ServerUnreachable(_))
-    ) || err.downcast_ref::<io::Error>().is_some()
+fn is_network_error(err: &anyhow::Error) -> bool {
+    match err.downcast_ref::<io::Error>() {
+        Some(io) => io.kind() != io::ErrorKind::InvalidData,
+        None => matches!(
+            err.downcast_ref::<AiError>(),
+            Some(AiError::ServerUnreachable(_))
+        ),
+    }
+}
+
+fn file_version(response: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok());
+    header("etag")
+        .filter(|tag| !tag.is_empty() && !tag.starts_with("W/"))
+        .or_else(|| header("last-modified"))
+        .map(str::to_string)
+}
+
+#[derive(Default)]
+struct Kept {
+    bytes: u64,
+    version: Option<String>,
+}
+
+enum FetchError {
+    Transient(anyhow::Error, Option<Duration>),
+    VersionChanged,
+    Fatal(anyhow::Error),
+}
+
+impl From<anyhow::Error> for FetchError {
+    fn from(err: anyhow::Error) -> Self {
+        Self::Fatal(err)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fetch_part_retrying(
+    agent: &ureq::Agent,
+    url: &str,
+    range: ByteRange,
+    total: u64,
+    part: &Path,
+    done: &AtomicU64,
+    options: &Options,
+    cancel: &AtomicBool,
+    stopped: &dyn Fn() -> bool,
+) -> Result<()> {
+    let mut kept = Kept::default();
+    let mut fruitless = 0;
+    let mut restarts = 0;
+    loop {
+        let before = kept.bytes;
+        let (err, asked) = match fetch_part(
+            agent, url, range, &mut kept, total, part, done, options, cancel,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(FetchError::Fatal(err)) => return Err(err),
+            Err(FetchError::VersionChanged) => {
+                done.fetch_sub(kept.bytes, Ordering::Relaxed);
+                kept = Kept::default();
+                restarts += 1;
+                if restarts >= MAX_RESTARTS {
+                    bail!("Download failed: invalid server response.");
+                }
+                continue;
+            }
+            Err(FetchError::Transient(err, asked)) => (err, asked),
+        };
+        if kept.version.is_none() {
+            done.fetch_sub(kept.bytes, Ordering::Relaxed);
+            kept.bytes = 0;
+        }
+        if kept.bytes == range.len() {
+            return Ok(());
+        }
+        fruitless = if kept.bytes > before {
+            0
+        } else {
+            fruitless + 1
+        };
+        if fruitless >= options.retry.tries_without_progress {
+            return Err(err);
+        }
+        let until = std::time::Instant::now() + options.retry.delay(fruitless, asked);
+        while std::time::Instant::now() < until && !stopped() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        crate::error::check_cancelled(cancel)?;
+        if stopped() {
+            return Err(err);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -794,72 +906,92 @@ fn fetch_part(
     agent: &ureq::Agent,
     url: &str,
     range: ByteRange,
+    kept: &mut Kept,
     total: u64,
     part: &Path,
     done: &AtomicU64,
-    allow_loopback_http: bool,
+    options: &Options,
     cancel: &AtomicBool,
-) -> Result<()> {
+) -> std::result::Result<(), FetchError> {
+    let start = range.start + kept.bytes;
     let mut response =
-        send_following_safe_redirects(url, allow_loopback_http, MAX_REDIRECTS, |u| {
+        send_following_safe_redirects(url, options.allow_loopback_http, MAX_REDIRECTS, |u| {
             agent
                 .get(u)
-                .header("Range", format!("bytes={}-{}", range.start, range.end))
+                .header("Range", format!("bytes={}-{}", start, range.end))
                 .config()
-                .timeout_recv_body(Some(Duration::from_secs(20 * 60)))
+                .timeout_per_read(Some(options.retry.idle_timeout))
                 .build()
                 .call()
+        })
+        .map_err(|err| {
+            if is_network_error(&err) {
+                FetchError::Transient(err, None)
+            } else {
+                FetchError::Fatal(err)
+            }
         })?;
     let status = response.status().as_u16();
     if status != 206 {
-        bail!("Download failed: server did not honor byte ranges (HTTP {status}).");
+        let err = anyhow!("Download failed: server did not honor byte ranges (HTTP {status}).");
+        if matches!(status, 408 | 429 | 502 | 503 | 504) {
+            let asked = response.headers().get("retry-after");
+            let asked = asked.and_then(|v| crate::http::retry_after(v.to_str().ok()?));
+            return Err(FetchError::Transient(err, asked));
+        }
+        return Err(err.into());
     }
-    let expected = format!("bytes {}-{}/{}", range.start, range.end, total);
+    let expected = format!("bytes {}-{}/{}", start, range.end, total);
     let content_range = response
         .headers()
         .get("content-range")
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
     if !content_range.eq_ignore_ascii_case(&expected) {
-        bail!("Download failed: invalid server response.");
+        return Err(anyhow!("Download failed: invalid server response.").into());
     }
-    let mut file = OpenOptions::new().write(true).open(part)?;
-    file.seek(SeekFrom::Start(range.start))?;
+    let version = file_version(&response);
+    if kept.bytes > 0 && version != kept.version {
+        return Err(FetchError::VersionChanged);
+    }
+    kept.version = version;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(part)
+        .map_err(anyhow::Error::from)?;
+    file.seek(SeekFrom::Start(start))
+        .map_err(anyhow::Error::from)?;
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; CHUNK];
-    let mut received = 0u64;
-    let result = (|| -> Result<()> {
-        loop {
-            crate::error::check_cancelled(cancel)?;
-            let n = match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) => return Err(err.into()),
-            };
-            if received + n as u64 > range.len() {
-                bail!(
-                    "Download failed: received {} bytes for a {}-byte chunk.",
-                    received + n as u64,
-                    range.len()
-                );
-            }
-            file.write_all(&buffer[..n])?;
-            received += n as u64;
-            done.fetch_add(n as u64, Ordering::Relaxed);
-        }
-        if received != range.len() {
-            bail!(
+    loop {
+        crate::error::check_cancelled(cancel)?;
+        let n = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(FetchError::Transient(err.into(), None)),
+        };
+        let received = kept.bytes + n as u64;
+        if received > range.len() {
+            return Err(anyhow!(
                 "Download failed: received {received} bytes for a {}-byte chunk.",
                 range.len()
-            );
+            )
+            .into());
         }
-        Ok(())
-    })();
-    if result.is_err() {
-        done.fetch_sub(received, Ordering::Relaxed);
+        file.write_all(&buffer[..n]).map_err(anyhow::Error::from)?;
+        kept.bytes = received;
+        done.fetch_add(n as u64, Ordering::Relaxed);
     }
-    result
+    if kept.bytes != range.len() {
+        let err = anyhow!(
+            "Download failed: received {} bytes for a {}-byte chunk.",
+            kept.bytes,
+            range.len()
+        );
+        return Err(FetchError::Transient(err, None));
+    }
+    Ok(())
 }
 
 fn download_single(
@@ -1259,6 +1391,7 @@ fn extract_zip(file: File, dest: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::http::testing::{StubResponse, StubServer};
+    use parking_lot::Mutex;
 
     fn options() -> Options {
         Options {
@@ -1267,6 +1400,13 @@ mod tests {
             max_concurrent_parts: 3,
             allow_loopback_http: true,
             source: None,
+            retry: RetryPolicy {
+                idle_timeout: Duration::from_millis(300),
+                tries_without_progress: 4,
+                first_delay: Duration::from_millis(5),
+                longest_delay: Duration::from_millis(20),
+                ..RetryPolicy::default()
+            },
         }
     }
 
@@ -1511,6 +1651,395 @@ mod tests {
             Some(AiError::Cancelled)
         ));
         assert!(!spec.dest.exists());
+    }
+
+    #[derive(Clone)]
+    struct Answer {
+        status: u16,
+        tag: &'static str,
+        extra: &'static str,
+        cut_after: usize,
+        silent: bool,
+        ignores_range: bool,
+        bytes: std::sync::Arc<Vec<u8>>,
+    }
+
+    impl Answer {
+        fn whole(bytes: &[u8]) -> Self {
+            Self {
+                status: 206,
+                tag: "\"v1\"",
+                extra: "",
+                cut_after: usize::MAX,
+                silent: false,
+                ignores_range: false,
+                bytes: std::sync::Arc::new(bytes.to_vec()),
+            }
+        }
+
+        fn status(status: u16, extra: &'static str) -> Self {
+            Self {
+                status,
+                extra,
+                ..Self::whole(b"GGUF")
+            }
+        }
+
+        fn cut(self, cut_after: usize) -> Self {
+            Self { cut_after, ..self }
+        }
+    }
+
+    struct FaultyServer {
+        port: u16,
+        ranges: std::sync::Arc<Mutex<Vec<(u64, u64)>>>,
+    }
+
+    impl FaultyServer {
+        fn start(
+            total: usize,
+            answer: impl Fn(usize, u64) -> Answer + Send + Sync + 'static,
+        ) -> Self {
+            use std::io::{BufRead as _, BufReader};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let ranges = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let log = ranges.clone();
+            let answer = std::sync::Arc::new(answer);
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let (log, answer) = (log.clone(), answer.clone());
+                    std::thread::spawn(move || {
+                        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                        let head = lines.next().unwrap_or_else(|| Ok(String::new())).unwrap();
+                        let mut range = (0, total as u64 - 1);
+                        for line in lines.map_while(|line| line.ok().filter(|l| !l.is_empty())) {
+                            if let Some(spec) =
+                                line.to_ascii_lowercase().strip_prefix("range: bytes=")
+                            {
+                                let (a, b) = spec.split_once('-').unwrap();
+                                range = (a.parse().unwrap(), b.parse().unwrap_or(range.1));
+                            }
+                        }
+                        if head.starts_with("HEAD") {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+                            );
+                            return;
+                        }
+                        let number = {
+                            let mut log = log.lock();
+                            log.push(range);
+                            log.len() - 1
+                        };
+                        let answer = answer(number, range.0);
+                        let (status, body) = if answer.ignores_range {
+                            (200, &answer.bytes[..])
+                        } else if answer.status == 206 {
+                            (206, &answer.bytes[range.0 as usize..=range.1 as usize])
+                        } else {
+                            (answer.status, &[][..])
+                        };
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nETag: {}\r\nContent-Range: bytes {}-{}/{total}\r\n{}Connection: close\r\n\r\n",
+                            body.len(),
+                            answer.tag,
+                            range.0,
+                            range.1,
+                            answer.extra
+                        );
+                        let _ = stream.write_all(&body[..body.len().min(answer.cut_after)]);
+                        let _ = stream.flush();
+                        if answer.silent {
+                            std::thread::sleep(Duration::from_secs(5));
+                        }
+                    });
+                }
+            });
+            Self { port, ranges }
+        }
+
+        fn spec(&self, bytes: &[u8], dir: &Path) -> DownloadSpec {
+            DownloadSpec {
+                url: format!("http://127.0.0.1:{}/m.gguf", self.port),
+                sha256: hex::encode(Sha256::digest(bytes)),
+                size: bytes.len() as u64,
+                dest: dir.join("m.gguf"),
+            }
+        }
+
+        fn ranges(&self) -> Vec<(u64, u64)> {
+            self.ranges.lock().clone()
+        }
+    }
+
+    fn one_at_a_time() -> Options {
+        Options {
+            part_bytes: 1000,
+            max_concurrent_parts: 1,
+            ..options()
+        }
+    }
+
+    #[test]
+    fn dropped_parts_continue_from_the_bytes_they_already_have() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            served
+                .clone()
+                .cut(if number < 6 { 150 } else { usize::MAX })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let mut seen = Vec::new();
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |done, _| seen.push(done),
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
+        let starts: Vec<u64> = server.ranges().iter().map(|r| r.0).collect();
+        assert_eq!(starts, [0, 150, 300, 450, 600, 750, 900, 1000]);
+        assert!(seen.is_sorted(), "{seen:?}");
+        assert_eq!(seen.last(), Some(&2_000));
+    }
+
+    #[test]
+    fn a_silent_connection_is_replaced() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| Answer {
+            cut_after: if number == 0 { 400 } else { usize::MAX },
+            silent: number == 0,
+            ..served.clone()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let started = std::time::Instant::now();
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(server.ranges(), [(0, 999), (400, 999), (1000, 1999)]);
+    }
+
+    #[test]
+    fn a_part_restarts_when_the_file_changed_on_the_server() {
+        let bytes = payload(2_000);
+        let old = Answer::whole(&vec![b'x'; 2_000]).cut(400);
+        let new = Answer {
+            tag: "\"v2\"",
+            ..Answer::whole(&bytes)
+        };
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            if number == 0 {
+                old.clone()
+            } else {
+                new.clone()
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
+        assert_eq!(
+            server.ranges(),
+            [(0, 999), (400, 999), (0, 999), (1000, 1999)]
+        );
+    }
+
+    #[test]
+    fn giving_up_is_bounded_and_the_next_run_starts_clean() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let healed = std::sync::Arc::new(AtomicBool::new(false));
+        let working = healed.clone();
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            let working = number == 0 || working.load(Ordering::Relaxed);
+            served.clone().cut(match (number, working) {
+                (0, _) => 700,
+                (_, true) => usize::MAX,
+                _ => 0,
+            })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap_err();
+        assert_eq!(server.ranges().len(), 5);
+        healed.store(true, Ordering::Relaxed);
+        let mut first = None;
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |done, _| {
+                first.get_or_insert(done);
+            },
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert_eq!(first, Some(0));
+        assert_eq!(server.ranges()[5..], [(0, 999), (1000, 1999)]);
+        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_server_without_a_file_version_restarts_the_part_and_still_gives_up() {
+        let bytes = payload(2_000);
+        let served = Answer {
+            tag: "W/\"weak\"",
+            ..Answer::whole(&bytes).cut(400)
+        };
+        let server = FaultyServer::start(bytes.len(), move |_, _| served.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap_err();
+        assert_eq!(server.ranges(), [(0, 999); 4]);
+    }
+
+    #[test]
+    fn refusals_fail_at_once_and_a_busy_server_is_asked_again() {
+        let bytes = payload(2_000);
+        let dir = tempfile::tempdir().unwrap();
+        for status in [401, 403, 404, 416] {
+            let server = FaultyServer::start(bytes.len(), move |_, _| Answer::status(status, ""));
+            let spec = server.spec(&bytes, dir.path());
+            let err = download_with(
+                &spec,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+                &one_at_a_time(),
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains(&status.to_string()), "{err}");
+            assert_eq!(server.ranges().len(), 1);
+        }
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| match number {
+            0 => Answer::status(503, "Retry-After: 0.4\r\n"),
+            1 => Answer::status(429, ""),
+            _ => served.clone(),
+        });
+        let spec = server.spec(&bytes, dir.path());
+        let started = std::time::Instant::now();
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(400));
+        assert_eq!(server.ranges().len(), 4);
+    }
+
+    #[test]
+    fn a_resumed_range_never_accepts_the_whole_file() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| Answer {
+            cut_after: if number == 0 { 400 } else { usize::MAX },
+            ignores_range: number > 0,
+            ..served.clone()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let err = download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("HTTP 200"), "{err}");
+        assert_eq!(server.ranges().len(), 2);
+        assert_eq!(
+            fs::read(with_suffix(&spec.dest, ".part")).unwrap()[400..],
+            [0; 1600]
+        );
+    }
+
+    #[test]
+    fn cancelling_during_a_long_wait_returns_promptly() {
+        let bytes = payload(2_000);
+        let server = FaultyServer::start(bytes.len(), |_, _| {
+            Answer::status(503, "Retry-After: 30\r\n")
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let started = std::time::Instant::now();
+            let err = download_with(&spec, &cancel, &mut |_, _| {}, &options()).unwrap_err();
+            assert!(crate::error::is_cancelled(&err), "{err}");
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "{:?}",
+                started.elapsed()
+            );
+        });
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_full_disk_stops_at_once_and_counts_nothing() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |_, _| served.clone());
+        let options = one_at_a_time();
+        let done = AtomicU64::new(0);
+        let err = fetch_part_retrying(
+            &download_agent(&options),
+            &server.spec(&bytes, Path::new("/")).url,
+            ranges(2_000, 1_000)[0],
+            2_000,
+            Path::new("/dev/full"),
+            &done,
+            &options,
+            &AtomicBool::new(false),
+            &|| false,
+        )
+        .unwrap_err();
+        let io = err.downcast_ref::<io::Error>().unwrap();
+        assert_eq!(io.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(
+            (server.ranges().len(), done.load(Ordering::Relaxed)),
+            (1, 0)
+        );
     }
 
     fn tar_gz(entries: &[(&str, &[u8])], links: &[(&str, &str)]) -> Vec<u8> {
