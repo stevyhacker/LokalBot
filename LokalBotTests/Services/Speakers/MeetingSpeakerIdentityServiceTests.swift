@@ -529,9 +529,9 @@ import XCTest
         access.hasCallTrack = {
             checked.add($0)
             started.fulfill()
-            resume.wait()
-            return true
+            return resume.wait(timeout: .now() + 5) == .success
         }
+        started.assertForOverFulfill = false
         let service = try XCTUnwrap(service), learning = access
         let pass = Task { await service.learnFromSavedMeetings(calls.map(\.0), recentSince: .distantPast, using: learning) }
         await fulfillment(of: [started], timeout: 10)
