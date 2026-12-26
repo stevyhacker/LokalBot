@@ -131,6 +131,11 @@ struct DictationDeliveryTarget: Equatable, Sendable {
         check(snapshot) == .deliverable
     }
 
+    func isAppWithoutField(_ snapshot: DictationFocusSnapshot?) -> Bool {
+        guard let snapshot, !snapshot.isSecureOrBlocked else { return false }
+        return snapshot.processID == processID && snapshot.focusIdentityKey?.isEmpty != false
+    }
+
     static func captured(from snapshot: DictationFocusSnapshot) -> Self? {
         guard !snapshot.isSecureOrBlocked else { return nil }
         return Self(
