@@ -134,6 +134,14 @@ jobs:
           xcodebuild -version
           swift --version
 
+      - name: Cache Swift packages
+        id: swift-packages
+        background: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .build/SourcePackages
+          key: packages-${{ runner.os }}-${{ runner.arch }}-xcode26.4.1-${{ hashFiles('**/Package.resolved') }}
+
       # LokalBot.xcodeproj is gitignored (generated from project.yml), so it
       # must be regenerated before xcodebuild can see it.
       - name: Install build tools
@@ -180,11 +188,8 @@ jobs:
       - name: Fetch llama.cpp vendor
         run: bash Scripts/build/fetch-llama.sh
 
-      - name: Cache Swift packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .build/SourcePackages
-          key: packages-${{ runner.os }}-${{ runner.arch }}-xcode26.4.1-${{ hashFiles('**/Package.resolved') }}
+      - name: Wait for Swift packages
+        wait: swift-packages
 
       # Only the content-addressed compiler store is restored. Build products,
       # build databases and provenance always belong to this workflow attempt.
@@ -272,19 +277,23 @@ jobs:
     outputs:
       workday: ${{ steps.workday.outcome }}
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unit-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: "26.4.1"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: unit-products
-          path: .build/transfer
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled tests
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack unit
+        run: python3 Scripts/ci/test-products.py unpack unit "$RUNNER_TEMP/test-products"
       - name: Fetch pinned Bun for the model stub
         run: echo "TEST_RUNNER_LOKALBOT_TEST_BUN=$(bash Scripts/ci/fetch-bun.sh | tail -1)" >> "$GITHUB_ENV"
       # The workday and the crash probe run beside the unit tests instead of

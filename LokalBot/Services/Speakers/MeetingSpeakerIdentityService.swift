@@ -405,13 +405,31 @@ final class MeetingSpeakerIdentityService: ObservableObject {
         var transcript: @MainActor (Meeting) -> Transcript?
         var callSamples: @MainActor (Meeting, Transcript) async throws -> [SpeakerVoiceSample]
         var isBusy: @MainActor (Meeting) -> Bool
+        var hasCallTrack: @Sendable (URL) -> Bool = { MeetingAudioFiles.transcribableURL(for: .system, in: $0) != nil }
+    }
+
+    private func meetingsWithCallTrack(_ meetings: [Meeting], using access: SavedMeetings) async -> [Meeting] {
+        let listed = meetings.filter { !$0.isSample }
+        let hasCallTrack = access.hasCallTrack
+        let unfinished = listed.filter { $0.endedAt == nil && hasCallTrack($0.folderURL(in: storage)) }
+        let finished = listed.filter { $0.endedAt != nil }.map { (id: $0.id, folder: $0.folderURL(in: storage)) }
+        let worker = Task.detached(priority: .utility) {
+            var found = Set<UUID>()
+            for meeting in finished {
+                guard !Task.isCancelled else { break }
+                if hasCallTrack(meeting.folder) { found.insert(meeting.id) }
+            }
+            return found
+        }
+        let found = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        let withTrack = found.union(unfinished.map(\.id))
+        return listed.filter { withTrack.contains($0.id) }
     }
 
     func learnFromSavedMeetings(_ meetings: [Meeting], recentSince: Date, using access: SavedMeetings) async {
         guard settings().rememberSpeakerVoices else { return }
-        let candidates = meetings.filter {
-            !$0.isSample && MeetingAudioFiles.transcribableURL(for: .system, in: $0.folderURL(in: storage)) != nil
-        }
+        let candidates = await meetingsWithCallTrack(meetings, using: access)
+        guard !Task.isCancelled, settings().rememberSpeakerVoices else { return }
         var analyzed = 0, named = 0, renamed = 0
         var canAnalyze = true
         for meeting in candidates where canAnalyze {

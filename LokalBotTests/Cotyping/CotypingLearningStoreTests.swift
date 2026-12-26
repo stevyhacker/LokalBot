@@ -3,6 +3,7 @@ import CryptoKit
 import XCTest
 @testable import LokalBot
 
+@MainActor
 final class CotypingLearningRankerTests: XCTestCase {
     private func field(
         preceding: String,
@@ -399,5 +400,188 @@ private actor BlockingCotypingLearningPersistence: CotypingLearningPersisting {
     func forget() throws {
         if failDeletion { throw NSError(domain: "test", code: 1) }
         events.append("delete")
+    }
+}
+
+extension CotypingLearningRanker {
+    @MainActor
+    static func rankedExamples(
+        _ examples: [CotypingLearningExample],
+        for field: CotypingField,
+        limit: Int,
+        now: Date = Date()
+    ) -> [String] {
+        rankedExamples(examples.map(CotypingLearnedExample.init), for: field, limit: limit, now: now)
+    }
+}
+
+@MainActor
+final class CotypingLearnedTermsTests: XCTestCase {
+    private var clock = Date(timeIntervalSince1970: 2_000_000)
+
+    private func field(_ prefix: String = "renewal contract review", scope: String = "document-a",
+                       window: String? = nil) -> CotypingField {
+        CotypingField(appName: "TextEdit", bundleID: "com.apple.TextEdit", processID: 1, role: "AXTextArea",
+                      precedingText: prefix, trailingText: "", selectionLength: 0, caretRect: .zero,
+                      isSecure: false, caretIsExact: true, windowTitle: window, learningScopeKey: scope)
+    }
+
+    private func example(_ accepted: String, age: TimeInterval = 0) -> CotypingLearningExample {
+        CotypingLearningExample(id: UUID(), createdAt: clock.addingTimeInterval(-age), appName: "TextEdit",
+                                bundleID: "com.apple.TextEdit", surfaceClass: "other", contextHint: "Notes planning",
+                                prefixTail: "renewal contract review", acceptedText: accepted, scopeKey: "document-a")
+    }
+
+    private func store(
+        _ examples: [CotypingLearningExample],
+        maxExamples: Int = 500,
+        persistence: any CotypingLearningPersisting = RecordingCotypingLearningPersistence()
+    ) -> CotypingLearningStore {
+        CotypingLearningStore(storageRoot: FileManager.default.temporaryDirectory, maxExamples: maxExamples,
+                              persistence: persistence, initialSnapshot: .init(examples: examples),
+                              now: { [unowned self] in clock })
+    }
+
+    func testSavedTextIsReadOnceAndKeptWhenAnotherExampleIsLearned() {
+        let store = store([example("the first numbers"), example("the second numbers")])
+        XCTAssertEqual(store.learned.map(\.hasReadText), [false, false], "nothing is read at launch")
+        XCTAssertEqual(store.examples(for: field(scope: "document-b"), limit: 5), [])
+        XCTAssertEqual(store.learned.map(\.hasReadText), [false, false], "other documents' text is not read")
+        XCTAssertEqual(store.examples(for: field(), limit: 5).count, 2)
+        XCTAssertEqual(store.learned.map(\.hasReadText), [true, true])
+        clock.addTimeInterval(1)
+        store.recordCompletedSuggestion(field: field(), acceptedText: "the third numbers")
+        XCTAssertEqual(store.learned.map(\.hasReadText), [true, true, false])
+        XCTAssertEqual(store.examples(for: field(), limit: 5).first, "the third numbers")
+    }
+
+    func testForgettingDropsTheTerms() async throws {
+        let store = store([example("the first numbers")])
+        XCTAssertEqual(store.examples(for: field(), limit: 5).count, 1)
+        weak var learned = store.learned.first
+        XCTAssertNotNil(learned)
+        try await store.forgetAll()
+        XCTAssertNil(learned)
+        XCTAssertEqual(store.examples(for: field(), limit: 5), [])
+    }
+
+    func testAnExampleRemovedByExpiryTakesOnlyItsOwnTerms() {
+        let store = store([example("the older numbers", age: 29 * 86_400), example("the newer numbers")])
+        XCTAssertEqual(store.examples(for: field(), limit: 5).count, 2)
+        weak var older = store.learned.first
+        weak var newer = store.learned.last
+        clock.addTimeInterval(2 * 86_400)
+        XCTAssertEqual(store.examples(for: field(), limit: 5), ["the newer numbers"])
+        XCTAssertNil(older)
+        XCTAssertEqual(newer?.hasReadText, true)
+    }
+
+    func testAnExampleOverTheCapTakesItsTermsWithIt() {
+        let store = store([example("the older numbers", age: 60), example("the newer numbers", age: 30)], maxExamples: 2)
+        XCTAssertEqual(store.examples(for: field(), limit: 5).count, 2)
+        weak var older = store.learned.first
+        store.recordCompletedSuggestion(field: field(), acceptedText: "the latest numbers")
+        XCTAssertNil(older)
+        XCTAssertEqual(store.examples(for: field(), limit: 5), ["the latest numbers", "the newer numbers"])
+    }
+
+    func testRankingSavesNothingAndSavedExamplesCarryNoTerms() async throws {
+        let persistence = RecordingCotypingLearningPersistence()
+        let store = store([example("the first numbers")], persistence: persistence)
+        _ = store.examples(for: field(), limit: 5)
+        await store.flushPersistence()
+        let afterRanking = await persistence.recordedSnapshots()
+        XCTAssertEqual(afterRanking.count, 0)
+        store.recordCompletedSuggestion(field: field(), acceptedText: "the second numbers")
+        await store.flushPersistence()
+        let snapshots = await persistence.recordedSnapshots()
+        let saved = try XCTUnwrap(snapshots.last)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["examples", "personalization"])
+        let examples = try XCTUnwrap(json["examples"] as? [[String: Any]])
+        XCTAssertEqual(examples.count, 2)
+        XCTAssertEqual(Set(examples[0].keys), ["id", "createdAt", "appName", "bundleID", "surfaceClass",
+                                              "contextHint", "prefixTail", "acceptedText", "scopeKey"])
+        XCTAssertFalse(String(describing: store.learned).contains("numbers"))
+    }
+
+    func testRankingMatchesReadingEveryExampleAgain() {
+        var random = SeededGenerator(state: 42)
+        let words = ["renewal", "Contract", "the", "and", "ok", "договор", "Обнова", "čćžšđ", "CAFÉ", "cafe\u{301}",
+                     "straße", "İstanbul", "会议记录", "明日の予定", "회의록", "👩‍👩‍👧‍👦", "🇲🇪🇲🇪🇲🇪", "a1b2", "٣٤٥", "\u{0}tab\t",
+                     "\u{2028}line", "e\u{301}\u{301}x", "don't", "on-call", "On the clipboard:"]
+        func text(_ longest: Int) -> String {
+            (0..<Int.random(in: 0...longest, using: &random)).map { _ in words.randomElement(using: &random)! }
+                .joined(separator: [" ", ", ", "\n", ""].randomElement(using: &random)!)
+        }
+        var matches = 0
+        for _ in 0..<60 {
+            let examples = (0..<40).map { index in
+                CotypingLearningExample(
+                    id: UUID(), createdAt: clock.addingTimeInterval([60, -60, -40 * 86_400].randomElement(using: &random)! * -1
+                        - Double(index)),
+                    appName: ["TextEdit", " textedit ", "Pages"].randomElement(using: &random)!,
+                    bundleID: ["com.apple.TextEdit", "COM.APPLE.TEXTEDIT", nil, ""].randomElement(using: &random)!,
+                    surfaceClass: ["other", "browser"].randomElement(using: &random)!,
+                    contextHint: Bool.random(using: &random) ? text(8) : nil, prefixTail: text(20),
+                    acceptedText: text(6), scopeKey: ["document-a", "document-a", "document-b", "", nil].randomElement(using: &random)!)
+            }
+            let learned = examples.map(CotypingLearnedExample.init)
+            for _ in 0..<5 {
+                let field = field(text(30), window: Bool.random(using: &random) ? text(5) : nil)
+                let expected = RereadingRanker.rankedExamples(examples, for: field, limit: 5, now: clock)
+                XCTAssertEqual(CotypingLearningRanker.rankedExamples(learned, for: field, limit: 5, now: clock), expected)
+                matches += expected.count
+            }
+        }
+        XCTAssertGreaterThan(matches, 200)
+    }
+}
+
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
+    }
+}
+
+private enum RereadingRanker {
+    static func rankedExamples(
+        _ examples: [CotypingLearningExample], for field: CotypingField, limit: Int, now: Date
+    ) -> [String] {
+        let surfaceKey = CotypingLearningRanker.surfaceKey(for: field.bundleID)
+        let prefixTerms = terms(in: field.precedingText)
+        let contextTerms = CotypingLearningRanker.contextHint(for: field).map { terms(in: $0) } ?? []
+        let ranked = examples.compactMap { example -> (score: Int, date: Date, text: String)? in
+            guard example.scopeKey == field.learningScopeKey,
+                  let bundle = example.bundleID?.lowercased(), bundle == field.bundleID?.lowercased(),
+                  CotypingLearningRanker.isRetained(example, now: now),
+                  let text = CotypingLearningRanker.acceptedText(example.acceptedText) else { return nil }
+            let overlap = prefixTerms.intersection(terms(in: example.prefixTail)).count
+            guard overlap >= 2 else { return nil }
+            var score = 8 + min(overlap, 5)
+            if example.surfaceClass == surfaceKey { score += 3 }
+            if let hint = example.contextHint {
+                score += min(contextTerms.intersection(terms(in: hint)).count, 4)
+            }
+            if example.appName.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(field.appName) == .orderedSame { score += 2 }
+            return (score, example.createdAt, text)
+        }
+        .sorted { $0.score != $1.score ? $0.score > $1.score : $0.date > $1.date }
+        var seen = Set<String>()
+        return Array(ranked.map(\.text).filter { seen.insert($0.lowercased()).inserted }.prefix(limit))
+    }
+
+    private static func terms(in text: String) -> Set<String> {
+        Set(text.lowercased()
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+            .filter { $0.count >= 3 && !["the", "and", "for", "that", "this", "with", "you", "your"].contains($0) })
     }
 }
