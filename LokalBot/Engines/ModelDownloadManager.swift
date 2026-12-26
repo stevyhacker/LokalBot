@@ -29,6 +29,12 @@ enum DownloadURLSession {
         return make(configuration: configuration)
     }
 
+    static func failingFast(like session: URLSession) -> URLSession {
+        let configuration = session.configuration
+        configuration.waitsForConnectivity = false
+        return make(configuration: configuration)
+    }
+
     static func allowsRedirect(to url: URL?) -> Bool {
         guard let destination = url,
               destination.scheme?.lowercased() == "https",

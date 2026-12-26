@@ -3,11 +3,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -26,6 +27,10 @@ const PART_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CONCURRENT_PARTS: usize = 6;
 const CHUNK: usize = 256 * 1024;
 const MAX_REDIRECTS: usize = 10;
+const FILE_KEEPS_CHANGING_MESSAGE: &str =
+    "Download failed: the file kept changing on the server. Try again later.";
+const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+const CANCEL_CHECK: Duration = Duration::from_millis(50);
 
 pub const UNPINNED_HUGGING_FACE_MESSAGE: &str = "For safety, Hugging Face models must use an immutable revision and an advertised SHA-256 digest. Remove this model, then add it again from Browse Hugging Face.";
 
@@ -36,6 +41,112 @@ pub(crate) struct Options {
     pub max_concurrent_parts: usize,
     pub allow_loopback_http: bool,
     pub source: Option<lokalbot_core::settings::ModelDownloadSource>,
+    pub retry: RetryPolicy,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct RetryPolicy {
+    pub idle_timeout: Duration,
+    pub tries_without_progress: u32,
+    pub probe_tries: u32,
+    pub version_changes: u32,
+    pub first_delay: Duration,
+    pub longest_delay: Duration,
+    pub longest_server_delay: Duration,
+}
+
+impl Default for RetryPolicy {
+    fn default() -> Self {
+        Self {
+            idle_timeout: Duration::from_secs(20),
+            tries_without_progress: 8,
+            probe_tries: 3,
+            version_changes: 3,
+            first_delay: Duration::from_millis(500),
+            longest_delay: Duration::from_secs(16),
+            longest_server_delay: Duration::from_secs(60),
+        }
+    }
+}
+
+impl RetryPolicy {
+    fn delay(&self, fruitless: u32, retry_after: Option<Duration>) -> Duration {
+        let doubling = 2u32.saturating_pow(fruitless.saturating_sub(1).min(16));
+        let backoff = self
+            .first_delay
+            .saturating_mul(doubling)
+            .min(self.longest_delay)
+            .mul_f64(jitter());
+        let asked = retry_after
+            .unwrap_or_default()
+            .min(self.longest_server_delay);
+        backoff.max(asked)
+    }
+}
+
+fn jitter() -> f64 {
+    use std::hash::{BuildHasher as _, Hasher as _};
+    let noise = std::hash::RandomState::new().build_hasher().finish() % 401;
+    0.8 + noise as f64 / 1000.0
+}
+
+fn wait(pause: Duration, stopped: impl Fn() -> bool) {
+    let until = std::time::Instant::now() + pause;
+    while !stopped() {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        std::thread::sleep(left.min(CANCEL_CHECK));
+    }
+}
+
+#[derive(Debug)]
+enum FetchError {
+    Transient(anyhow::Error, Option<Duration>),
+    VersionChanged,
+    Stopped,
+    Fatal(anyhow::Error),
+}
+
+impl FetchError {
+    fn from_transport(error: anyhow::Error) -> Self {
+        let network = match error.downcast_ref::<io::Error>() {
+            Some(io) => io.kind() != io::ErrorKind::InvalidData,
+            None => matches!(
+                error.downcast_ref::<AiError>(),
+                Some(AiError::ServerUnreachable(_))
+            ),
+        };
+        if network {
+            Self::Transient(error, None)
+        } else {
+            Self::Fatal(error)
+        }
+    }
+
+    fn from_status(response: &ureq::http::Response<ureq::Body>, error: anyhow::Error) -> Self {
+        if matches!(response.status().as_u16(), 408 | 429 | 502 | 503 | 504) {
+            let asked = header(response, "retry-after").and_then(|v| crate::http::retry_after(&v));
+            Self::Transient(error, asked)
+        } else {
+            Self::Fatal(error)
+        }
+    }
+}
+
+fn header(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<String> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string)
+}
+
+fn file_version(response: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    header(response, "etag")
+        .filter(|tag| !tag.is_empty() && !tag.starts_with("W/"))
+        .or_else(|| header(response, "last-modified"))
 }
 
 impl Default for Options {
@@ -46,6 +157,7 @@ impl Default for Options {
             max_concurrent_parts: MAX_CONCURRENT_PARTS,
             allow_loopback_http: false,
             source: None,
+            retry: RetryPolicy::default(),
         }
     }
 }
@@ -174,7 +286,7 @@ fn download_from(
     }
 
     let agent = download_agent(options);
-    let probe = probe(&agent, &spec.url, options.allow_loopback_http)?;
+    let probe = probe_retrying(&agent, &spec.url, options, cancel)?;
     if let Some(total) = probe.total_bytes
         && total != spec.size
     {
@@ -204,7 +316,7 @@ fn download_from(
             spec,
             &part,
             probe.supports_ranges,
-            options.allow_loopback_http,
+            options,
             cancel,
             progress,
         )?;
@@ -526,6 +638,7 @@ fn download_agent(options: &Options) -> ureq::Agent {
         .user_agent(concat!("LokalBot/", env!("CARGO_PKG_VERSION")))
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(options.retry.idle_timeout))
         .build();
     ureq::Agent::new_with_config(config)
 }
@@ -536,10 +649,43 @@ struct Probe {
     validator: Option<String>,
 }
 
-fn probe(agent: &ureq::Agent, url: &str, allow_loopback_http: bool) -> Result<Probe> {
+fn probe_retrying(
+    agent: &ureq::Agent,
+    url: &str,
+    options: &Options,
+    cancel: &AtomicBool,
+) -> Result<Probe> {
+    let mut failures = 0;
+    loop {
+        crate::error::check_cancelled(cancel)?;
+        match probe(agent, url, options.allow_loopback_http) {
+            Ok(probe) => return Ok(probe),
+            Err(FetchError::Transient(err, asked)) => {
+                failures += 1;
+                if failures >= options.retry.probe_tries {
+                    return Err(err);
+                }
+                wait(options.retry.delay(failures, asked), || {
+                    cancel.load(Ordering::Relaxed)
+                });
+            }
+            Err(FetchError::Fatal(err)) => return Err(err),
+            Err(FetchError::VersionChanged | FetchError::Stopped) => {
+                return Err(AiError::Cancelled.into());
+            }
+        }
+    }
+}
+
+fn probe(
+    agent: &ureq::Agent,
+    url: &str,
+    allow_loopback_http: bool,
+) -> std::result::Result<Probe, FetchError> {
     let response = send_following_safe_redirects(url, allow_loopback_http, MAX_REDIRECTS, |u| {
         agent.head(u).call()
-    })?;
+    })
+    .map_err(FetchError::from_transport)?;
     let status = response.status().as_u16();
     if status == 405 || status == 501 {
         return Ok(Probe {
@@ -549,15 +695,12 @@ fn probe(agent: &ureq::Agent, url: &str, allow_loopback_http: bool) -> Result<Pr
         });
     }
     if !(200..300).contains(&status) {
-        bail!("Download failed (HTTP {status}).");
+        return Err(FetchError::from_status(
+            &response,
+            anyhow!("Download failed (HTTP {status})."),
+        ));
     }
-    let header = |name: &str| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string)
-    };
+    let header = |name: &str| header(&response, name);
     let total_bytes = header("content-length")
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|n| *n > 0)
@@ -614,6 +757,89 @@ struct ResumeState {
     part_size: u64,
     validator: Option<String>,
     completed_parts: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    partial_parts: Vec<PartialPart>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+struct PartialPart {
+    index: usize,
+    bytes: u64,
+    version: String,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Kept {
+    bytes: u64,
+    version: Option<String>,
+}
+
+struct Ledger {
+    parts: Vec<Mutex<Kept>>,
+}
+
+impl Ledger {
+    fn new(ranges: &[ByteRange], completed: &BTreeSet<usize>, partial: &[PartialPart]) -> Self {
+        let mut parts = vec![Kept::default(); ranges.len()];
+        for range in ranges.iter().filter(|r| completed.contains(&r.index)) {
+            parts[range.index].bytes = range.len();
+        }
+        for part in partial {
+            let Some(range) = ranges.get(part.index) else {
+                continue;
+            };
+            if !completed.contains(&part.index) && part.bytes <= range.len() {
+                parts[part.index] = Kept {
+                    bytes: part.bytes,
+                    version: Some(part.version.clone()),
+                };
+            }
+        }
+        Self {
+            parts: parts.into_iter().map(Mutex::new).collect(),
+        }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.parts.iter().map(|part| part.lock().bytes).sum()
+    }
+
+    fn resume_point(&self, index: usize) -> Kept {
+        let mut part = self.parts[index].lock();
+        if part.version.is_none() {
+            *part = Kept::default();
+        }
+        part.clone()
+    }
+
+    fn accept(&self, index: usize, version: Option<String>) {
+        self.parts[index].lock().version = version;
+    }
+
+    fn wrote(&self, index: usize, bytes: u64) {
+        self.parts[index].lock().bytes += bytes;
+    }
+
+    fn restart(&self, index: usize) {
+        *self.parts[index].lock() = Kept::default();
+    }
+
+    fn partial(&self, completed: &BTreeSet<usize>) -> Vec<PartialPart> {
+        self.parts
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !completed.contains(index))
+            .filter_map(|(index, part)| {
+                let part = part.lock();
+                let version = part.version.clone().filter(|_| part.bytes > 0)?;
+                Some(PartialPart {
+                    index,
+                    bytes: part.bytes,
+                    version,
+                })
+            })
+            .collect()
+    }
 }
 
 enum PartEvent {
@@ -634,7 +860,7 @@ fn download_ranged(
 ) -> Result<()> {
     let total = spec.size;
     let byte_ranges = ranges(total, options.part_bytes);
-    let mut completed: BTreeSet<usize> = fs::read(manifest)
+    let saved = fs::read(manifest)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<ResumeState>(&bytes).ok())
         .filter(|state| {
@@ -643,17 +869,20 @@ fn download_ranged(
                 && state.part_size == options.part_bytes
                 && validator.is_some()
                 && state.validator.as_deref() == validator
-                && part.is_file()
-        })
+                && fs::metadata(part).is_ok_and(|m| m.is_file() && m.len() == total)
+        });
+    let (mut completed, partial): (BTreeSet<usize>, _) = saved
         .map(|state| {
-            state
+            let completed = state
                 .completed_parts
                 .into_iter()
                 .filter(|i| *i < byte_ranges.len())
-                .collect()
+                .collect();
+            (completed, state.partial_parts)
         })
         .unwrap_or_default();
-    if completed.is_empty() {
+    let ledger = Ledger::new(&byte_ranges, &completed, &partial);
+    if ledger.bytes() == 0 {
         let _ = fs::remove_file(part);
         let _ = fs::remove_file(manifest);
     }
@@ -670,13 +899,6 @@ fn download_ranged(
         .copied()
         .filter(|r| !completed.contains(&r.index))
         .collect();
-    let done = AtomicU64::new(
-        byte_ranges
-            .iter()
-            .filter(|r| completed.contains(&r.index))
-            .map(ByteRange::len)
-            .sum(),
-    );
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
     let mut first_error: Option<anyhow::Error> = None;
@@ -687,7 +909,11 @@ fn download_ranged(
             part_size: options.part_bytes,
             validator: validator.map(str::to_string),
             completed_parts: completed.iter().copied().collect(),
+            partial_parts: ledger.partial(completed),
         };
+        if !part.is_file() {
+            return;
+        }
         if let Ok(bytes) = serde_json::to_vec(&state) {
             let _ = lokalbot_core::library::write_atomic(manifest, &bytes);
         }
@@ -698,7 +924,7 @@ fn download_ranged(
         let workers = options.max_concurrent_parts.max(1).min(remaining.len());
         for _ in 0..workers {
             let tx = tx.clone();
-            let (remaining, next, stop, done) = (&remaining, &next, &stop, &done);
+            let (remaining, next, stop, ledger) = (&remaining, &next, &stop, &ledger);
             scope.spawn(move || {
                 loop {
                     if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
@@ -708,34 +934,15 @@ fn download_ranged(
                     let Some(range) = remaining.get(i).copied() else {
                         return;
                     };
-                    let mut attempt = 0;
-                    let outcome = loop {
-                        match fetch_part(
-                            agent,
-                            &spec.url,
-                            range,
-                            total,
-                            part,
-                            done,
-                            options.allow_loopback_http,
-                            cancel,
-                        ) {
-                            Ok(()) => break Ok(()),
-                            Err(err)
-                                if attempt == 0
-                                    && part_error_is_transient(&err)
-                                    && !cancel.load(Ordering::Relaxed) =>
-                            {
-                                attempt += 1;
-                                std::thread::sleep(Duration::from_millis(500));
-                            }
-                            Err(err) => break Err(err),
-                        }
-                    };
+                    let stopped = || stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed);
+                    let outcome = fetch_part_retrying(
+                        agent, &spec.url, range, total, part, ledger, options, &stopped,
+                    );
                     match outcome {
-                        Ok(()) => {
+                        Ok(true) => {
                             let _ = tx.send(PartEvent::Done(range.index));
                         }
+                        Ok(false) => return,
                         Err(err) => {
                             stop.store(true, Ordering::Relaxed);
                             let _ = tx.send(PartEvent::Failed(err));
@@ -746,12 +953,15 @@ fn download_ranged(
             });
         }
         drop(tx);
-        progress(done.load(Ordering::Relaxed), total);
+        let mut reported = ledger.bytes().min(total);
+        let mut last_save = std::time::Instant::now();
+        progress(reported, total);
         loop {
             match rx.recv_timeout(Duration::from_millis(100)) {
                 Ok(PartEvent::Done(index)) => {
                     completed.insert(index);
                     save(&completed);
+                    last_save = std::time::Instant::now();
                 }
                 Ok(PartEvent::Failed(err)) => {
                     if first_error.is_none() {
@@ -761,10 +971,18 @@ fn download_ranged(
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             }
-            progress(done.load(Ordering::Relaxed).min(total), total);
+            if last_save.elapsed() >= SAVE_INTERVAL {
+                save(&completed);
+                last_save = std::time::Instant::now();
+            }
+            reported = reported.max(ledger.bytes().min(total));
+            progress(reported, total);
         }
     });
 
+    if completed.len() != byte_ranges.len() {
+        save(&completed);
+    }
     if let Some(err) = first_error {
         if crate::error::is_cancelled(&err) {
             return Err(AiError::Cancelled.into());
@@ -775,18 +993,62 @@ fn download_ranged(
     if completed.len() != byte_ranges.len() {
         bail!(
             "Download failed: assembled {} bytes for a {total}-byte file.",
-            done.load(Ordering::Relaxed)
+            ledger.bytes()
         );
     }
     let _ = fs::remove_file(manifest);
     Ok(())
 }
 
-fn part_error_is_transient(err: &anyhow::Error) -> bool {
-    matches!(
-        err.downcast_ref::<AiError>(),
-        Some(AiError::ServerUnreachable(_))
-    ) || err.downcast_ref::<io::Error>().is_some()
+#[allow(clippy::too_many_arguments)]
+fn fetch_part_retrying(
+    agent: &ureq::Agent,
+    url: &str,
+    range: ByteRange,
+    total: u64,
+    part: &Path,
+    ledger: &Ledger,
+    options: &Options,
+    stopped: &dyn Fn() -> bool,
+) -> Result<bool> {
+    let retry = &options.retry;
+    let mut fruitless = 0;
+    let mut version_changes = 0;
+    loop {
+        if stopped() {
+            return Ok(false);
+        }
+        let before = ledger.resume_point(range.index);
+        if before.bytes >= range.len() {
+            return Ok(true);
+        }
+        let loopback = options.allow_loopback_http;
+        match fetch_part(
+            agent, url, range, &before, total, part, ledger, loopback, stopped,
+        ) {
+            Ok(()) => return Ok(true),
+            Err(FetchError::Stopped) => return Ok(false),
+            Err(FetchError::Fatal(err)) => return Err(err),
+            Err(FetchError::VersionChanged) => {
+                ledger.restart(range.index);
+                version_changes += 1;
+                if version_changes >= retry.version_changes {
+                    bail!(FILE_KEEPS_CHANGING_MESSAGE);
+                }
+            }
+            Err(FetchError::Transient(err, asked)) => {
+                fruitless = if ledger.resume_point(range.index).bytes > before.bytes {
+                    0
+                } else {
+                    fruitless + 1
+                };
+                if fruitless >= retry.tries_without_progress {
+                    return Err(err);
+                }
+                wait(retry.delay(fruitless, asked), stopped);
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -794,72 +1056,75 @@ fn fetch_part(
     agent: &ureq::Agent,
     url: &str,
     range: ByteRange,
+    kept: &Kept,
     total: u64,
     part: &Path,
-    done: &AtomicU64,
+    ledger: &Ledger,
     allow_loopback_http: bool,
-    cancel: &AtomicBool,
-) -> Result<()> {
+    stopped: &dyn Fn() -> bool,
+) -> std::result::Result<(), FetchError> {
+    let start = range.start + kept.bytes;
     let mut response =
         send_following_safe_redirects(url, allow_loopback_http, MAX_REDIRECTS, |u| {
             agent
                 .get(u)
-                .header("Range", format!("bytes={}-{}", range.start, range.end))
-                .config()
-                .timeout_recv_body(Some(Duration::from_secs(20 * 60)))
-                .build()
+                .header("Range", format!("bytes={start}-{}", range.end))
                 .call()
-        })?;
+        })
+        .map_err(FetchError::from_transport)?;
     let status = response.status().as_u16();
     if status != 206 {
-        bail!("Download failed: server did not honor byte ranges (HTTP {status}).");
+        return Err(FetchError::from_status(
+            &response,
+            anyhow!("Download failed: server did not honor byte ranges (HTTP {status})."),
+        ));
     }
-    let expected = format!("bytes {}-{}/{}", range.start, range.end, total);
-    let content_range = response
-        .headers()
-        .get("content-range")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
+    let expected = format!("bytes {start}-{}/{total}", range.end);
+    let content_range = header(&response, "content-range").unwrap_or_default();
     if !content_range.eq_ignore_ascii_case(&expected) {
-        bail!("Download failed: invalid server response.");
+        return Err(FetchError::Fatal(anyhow!(
+            "Download failed: invalid server response."
+        )));
     }
-    let mut file = OpenOptions::new().write(true).open(part)?;
-    file.seek(SeekFrom::Start(range.start))?;
+    let version = file_version(&response);
+    if kept.bytes > 0 && version != kept.version {
+        return Err(FetchError::VersionChanged);
+    }
+    ledger.accept(range.index, version);
+    let fatal = |err: io::Error| FetchError::Fatal(err.into());
+    let mut file = OpenOptions::new().write(true).open(part).map_err(fatal)?;
+    file.seek(SeekFrom::Start(start)).map_err(fatal)?;
+    let wanted = range.end + 1 - start;
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; CHUNK];
     let mut received = 0u64;
-    let result = (|| -> Result<()> {
-        loop {
-            crate::error::check_cancelled(cancel)?;
-            let n = match reader.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) => return Err(err.into()),
-            };
-            if received + n as u64 > range.len() {
-                bail!(
-                    "Download failed: received {} bytes for a {}-byte chunk.",
-                    received + n as u64,
-                    range.len()
-                );
-            }
-            file.write_all(&buffer[..n])?;
-            received += n as u64;
-            done.fetch_add(n as u64, Ordering::Relaxed);
+    loop {
+        if stopped() {
+            return Err(FetchError::Stopped);
         }
-        if received != range.len() {
-            bail!(
-                "Download failed: received {received} bytes for a {}-byte chunk.",
-                range.len()
-            );
+        let n = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(FetchError::from_transport(err.into())),
+        };
+        if received + n as u64 > wanted {
+            return Err(FetchError::Fatal(anyhow!(
+                "Download failed: received {} bytes for a {wanted}-byte chunk.",
+                received + n as u64
+            )));
         }
-        Ok(())
-    })();
-    if result.is_err() {
-        done.fetch_sub(received, Ordering::Relaxed);
+        file.write_all(&buffer[..n]).map_err(fatal)?;
+        received += n as u64;
+        ledger.wrote(range.index, n as u64);
     }
-    result
+    if received != wanted {
+        return Err(FetchError::Transient(
+            anyhow!("Download failed: received {received} bytes for a {wanted}-byte chunk."),
+            None,
+        ));
+    }
+    Ok(())
 }
 
 fn download_single(
@@ -867,74 +1132,144 @@ fn download_single(
     spec: &DownloadSpec,
     part: &Path,
     supports_ranges: bool,
-    allow_loopback_http: bool,
+    options: &Options,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<()> {
-    let existing = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
-    let mut offset = if supports_ranges && existing > 0 && existing < spec.size {
-        existing
-    } else {
-        0
-    };
+    let retry = &options.retry;
+    let mut version = None;
+    let mut reported = 0;
+    let mut fruitless = 0;
+    let mut version_changes = 0;
+    loop {
+        crate::error::check_cancelled(cancel)?;
+        let existing = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+        let offset = if supports_ranges && existing > 0 && existing < spec.size {
+            existing
+        } else {
+            0
+        };
+        let result = stream_file(
+            agent,
+            spec,
+            part,
+            offset,
+            &mut version,
+            options.allow_loopback_http,
+            cancel,
+            &mut |written| {
+                reported = written.max(reported);
+                progress(reported, spec.size);
+            },
+        );
+        match result {
+            Ok(()) => return Ok(()),
+            Err(FetchError::Stopped) => return Err(AiError::Cancelled.into()),
+            Err(FetchError::Fatal(err)) => return Err(err),
+            Err(FetchError::VersionChanged) => {
+                version = None;
+                File::create(part)?;
+                version_changes += 1;
+                if version_changes >= retry.version_changes {
+                    bail!(FILE_KEEPS_CHANGING_MESSAGE);
+                }
+            }
+            Err(FetchError::Transient(err, asked)) => {
+                let written = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+                fruitless = if supports_ranges && written > offset {
+                    0
+                } else {
+                    fruitless + 1
+                };
+                if fruitless >= retry.tries_without_progress {
+                    return Err(err);
+                }
+                wait(retry.delay(fruitless, asked), || {
+                    cancel.load(Ordering::Relaxed)
+                });
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stream_file(
+    agent: &ureq::Agent,
+    spec: &DownloadSpec,
+    part: &Path,
+    offset: u64,
+    version: &mut Option<String>,
+    allow_loopback_http: bool,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64),
+) -> std::result::Result<(), FetchError> {
     let mut response =
         send_following_safe_redirects(&spec.url, allow_loopback_http, MAX_REDIRECTS, |u| {
             let mut request = agent.get(u);
             if offset > 0 {
                 request = request.header("Range", format!("bytes={offset}-"));
             }
-            request
-                .config()
-                .timeout_recv_body(Some(Duration::from_secs(60 * 60)))
-                .build()
-                .call()
-        })?;
+            request.call()
+        })
+        .map_err(FetchError::from_transport)?;
     let status = response.status().as_u16();
-    match status {
-        206 if offset > 0 => {
-            let content_range = response
-                .headers()
-                .get("content-range")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default();
-            if !content_range
-                .to_ascii_lowercase()
-                .starts_with(&format!("bytes {offset}-"))
-            {
-                bail!("Download failed: invalid server response.");
-            }
+    let current = file_version(&response);
+    let resumed = status == 206 && offset > 0;
+    if resumed {
+        let expected = format!("bytes {offset}-{}/{}", spec.size - 1, spec.size);
+        if !header(&response, "content-range")
+            .unwrap_or_default()
+            .eq_ignore_ascii_case(&expected)
+        {
+            return Err(FetchError::Fatal(anyhow!(
+                "Download failed: invalid server response."
+            )));
         }
-        200..=299 => offset = 0,
-        _ => bail!("Download failed (HTTP {status})."),
+        if version.is_some() && *version != current {
+            return Err(FetchError::VersionChanged);
+        }
+    } else if !(200..300).contains(&status) {
+        return Err(FetchError::from_status(
+            &response,
+            anyhow!("Download failed (HTTP {status})."),
+        ));
     }
-    let mut file = if offset > 0 {
-        OpenOptions::new().append(true).open(part)?
+    *version = current;
+    let fatal = |err: io::Error| FetchError::Fatal(err.into());
+    let mut file = if resumed {
+        OpenOptions::new().append(true).open(part)
     } else {
-        File::create(part)?
-    };
-    let mut written = offset;
-    progress(written, spec.size);
+        File::create(part)
+    }
+    .map_err(fatal)?;
+    let mut written = if resumed { offset } else { 0 };
+    progress(written);
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; CHUNK];
     loop {
-        crate::error::check_cancelled(cancel)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(FetchError::Stopped);
+        }
         let n = match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(anyhow::Error::new(err).context("Download failed")),
+            Err(err) => {
+                let err = anyhow::Error::new(err).context("Download failed");
+                return Err(FetchError::from_transport(err));
+            }
         };
         if written + n as u64 > spec.size {
-            bail!(
+            return Err(FetchError::Fatal(anyhow!(
                 "Download failed: the server sent more than the expected {} bytes.",
                 spec.size
-            );
+            )));
         }
-        file.write_all(&buffer[..n])?;
+        file.write_all(&buffer[..n]).map_err(fatal)?;
         written += n as u64;
-        progress(written, spec.size);
+        progress(written);
     }
-    file.sync_all()?;
+    file.sync_all().map_err(fatal)?;
     Ok(())
 }
 
@@ -1267,6 +1602,13 @@ mod tests {
             max_concurrent_parts: 3,
             allow_loopback_http: true,
             source: None,
+            retry: RetryPolicy {
+                idle_timeout: Duration::from_millis(300),
+                tries_without_progress: 4,
+                first_delay: Duration::from_millis(5),
+                longest_delay: Duration::from_millis(20),
+                ..RetryPolicy::default()
+            },
         }
     }
 
@@ -1511,6 +1853,408 @@ mod tests {
             Some(AiError::Cancelled)
         ));
         assert!(!spec.dest.exists());
+    }
+
+    #[derive(Clone)]
+    struct Answer {
+        status: u16,
+        tag: &'static str,
+        extra: &'static str,
+        cut_after: usize,
+        silent: bool,
+        ignores_range: bool,
+        bytes: std::sync::Arc<Vec<u8>>,
+    }
+
+    impl Answer {
+        fn whole(bytes: &[u8]) -> Self {
+            Self {
+                status: 206,
+                tag: "\"v1\"",
+                extra: "",
+                cut_after: usize::MAX,
+                silent: false,
+                ignores_range: false,
+                bytes: std::sync::Arc::new(bytes.to_vec()),
+            }
+        }
+
+        fn status(status: u16, extra: &'static str) -> Self {
+            Self {
+                status,
+                extra,
+                ..Self::whole(b"GGUF")
+            }
+        }
+
+        fn cut(self, cut_after: usize) -> Self {
+            Self { cut_after, ..self }
+        }
+    }
+
+    struct FaultyServer {
+        port: u16,
+        ranges: std::sync::Arc<Mutex<Vec<(u64, u64)>>>,
+    }
+
+    impl FaultyServer {
+        fn start(
+            total: usize,
+            answer: impl Fn(usize, u64) -> Answer + Send + Sync + 'static,
+        ) -> Self {
+            use std::io::{BufRead as _, BufReader};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let ranges = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let log = ranges.clone();
+            let answer = std::sync::Arc::new(answer);
+            std::thread::spawn(move || {
+                for mut stream in listener.incoming().flatten() {
+                    let (log, answer) = (log.clone(), answer.clone());
+                    std::thread::spawn(move || {
+                        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                        let head = lines.next().unwrap_or_else(|| Ok(String::new())).unwrap();
+                        let mut range = (0, total as u64 - 1);
+                        for line in lines.map_while(|line| line.ok().filter(|l| !l.is_empty())) {
+                            if let Some(spec) =
+                                line.to_ascii_lowercase().strip_prefix("range: bytes=")
+                            {
+                                let (a, b) = spec.split_once('-').unwrap();
+                                range = (a.parse().unwrap(), b.parse().unwrap_or(range.1));
+                            }
+                        }
+                        if head.starts_with("HEAD") {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 200 OK\r\nContent-Length: {total}\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n"
+                            );
+                            return;
+                        }
+                        let number = {
+                            let mut log = log.lock();
+                            log.push(range);
+                            log.len() - 1
+                        };
+                        let answer = answer(number, range.0);
+                        let (status, body) = if answer.ignores_range {
+                            (200, &answer.bytes[..])
+                        } else if answer.status == 206 {
+                            (206, &answer.bytes[range.0 as usize..=range.1 as usize])
+                        } else {
+                            (answer.status, &[][..])
+                        };
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nETag: {}\r\nContent-Range: bytes {}-{}/{total}\r\n{}Connection: close\r\n\r\n",
+                            body.len(),
+                            answer.tag,
+                            range.0,
+                            range.1,
+                            answer.extra
+                        );
+                        let _ = stream.write_all(&body[..body.len().min(answer.cut_after)]);
+                        let _ = stream.flush();
+                        if answer.silent {
+                            std::thread::sleep(Duration::from_secs(5));
+                        }
+                    });
+                }
+            });
+            Self { port, ranges }
+        }
+
+        fn spec(&self, bytes: &[u8], dir: &Path) -> DownloadSpec {
+            DownloadSpec {
+                url: format!("http://127.0.0.1:{}/m.gguf", self.port),
+                sha256: hex::encode(Sha256::digest(bytes)),
+                size: bytes.len() as u64,
+                dest: dir.join("m.gguf"),
+            }
+        }
+
+        fn ranges(&self) -> Vec<(u64, u64)> {
+            self.ranges.lock().clone()
+        }
+    }
+
+    fn one_at_a_time() -> Options {
+        Options {
+            part_bytes: 1000,
+            max_concurrent_parts: 1,
+            ..options()
+        }
+    }
+
+    #[test]
+    fn dropped_parts_continue_from_the_bytes_they_already_have() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            served
+                .clone()
+                .cut(if number < 6 { 150 } else { usize::MAX })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let mut seen = Vec::new();
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |done, _| seen.push(done),
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
+        let starts: Vec<u64> = server.ranges().iter().map(|r| r.0).collect();
+        assert_eq!(starts, [0, 150, 300, 450, 600, 750, 900, 1000]);
+        assert!(seen.is_sorted(), "{seen:?}");
+        assert_eq!(seen.last(), Some(&2_000));
+    }
+
+    #[test]
+    fn small_files_continue_after_a_drop() {
+        let bytes = payload(900);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            served
+                .clone()
+                .cut(if number == 0 { 400 } else { usize::MAX })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        download_with(&spec, &AtomicBool::new(false), &mut |_, _| {}, &options()).unwrap();
+        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
+        assert_eq!(server.ranges(), [(0, 899), (400, 899)]);
+    }
+
+    #[test]
+    fn a_silent_connection_is_replaced() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| Answer {
+            cut_after: if number == 0 { 400 } else { usize::MAX },
+            silent: number == 0,
+            ..served.clone()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let started = std::time::Instant::now();
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(server.ranges(), [(0, 999), (400, 999), (1000, 1999)]);
+    }
+
+    #[test]
+    fn a_part_restarts_when_the_file_changed_on_the_server() {
+        let bytes = payload(2_000);
+        let old = Answer::whole(&vec![b'x'; 2_000]).cut(400);
+        let new = Answer {
+            tag: "\"v2\"",
+            ..Answer::whole(&bytes)
+        };
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            if number == 0 {
+                old.clone()
+            } else {
+                new.clone()
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
+        assert_eq!(
+            server.ranges(),
+            [(0, 999), (400, 999), (0, 999), (1000, 1999)]
+        );
+    }
+
+    #[test]
+    fn giving_up_is_bounded_and_the_next_run_keeps_the_partial_part() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let healed = std::sync::Arc::new(AtomicBool::new(false));
+        let working = healed.clone();
+        let server = FaultyServer::start(bytes.len(), move |number, _| {
+            let working = number == 0 || working.load(Ordering::Relaxed);
+            served.clone().cut(match (number, working) {
+                (0, _) => 700,
+                (_, true) => usize::MAX,
+                _ => 0,
+            })
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap_err();
+        assert_eq!(server.ranges().len(), 5);
+        healed.store(true, Ordering::Relaxed);
+        let mut first = None;
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |done, _| {
+                first.get_or_insert(done);
+            },
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert_eq!(first, Some(700));
+        assert_eq!(server.ranges()[5..], [(700, 999), (1000, 1999)]);
+        assert_eq!(fs::read(&spec.dest).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_server_without_a_file_version_restarts_the_part_and_still_gives_up() {
+        let bytes = payload(2_000);
+        let served = Answer {
+            tag: "W/\"weak\"",
+            ..Answer::whole(&bytes).cut(400)
+        };
+        let server = FaultyServer::start(bytes.len(), move |_, _| served.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap_err();
+        assert_eq!(server.ranges(), [(0, 999); 4]);
+    }
+
+    #[test]
+    fn refusals_fail_at_once_and_a_busy_server_is_asked_again() {
+        let bytes = payload(2_000);
+        let dir = tempfile::tempdir().unwrap();
+        for status in [401, 403, 404, 416] {
+            let server = FaultyServer::start(bytes.len(), move |_, _| Answer::status(status, ""));
+            let spec = server.spec(&bytes, dir.path());
+            let err = download_with(
+                &spec,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+                &one_at_a_time(),
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains(&status.to_string()), "{err}");
+            assert_eq!(server.ranges().len(), 1);
+        }
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| match number {
+            0 => Answer::status(503, "Retry-After: 0.4\r\n"),
+            1 => Answer::status(429, ""),
+            _ => served.clone(),
+        });
+        let spec = server.spec(&bytes, dir.path());
+        let started = std::time::Instant::now();
+        download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(400));
+        assert_eq!(server.ranges().len(), 4);
+    }
+
+    #[test]
+    fn a_resumed_range_never_accepts_the_whole_file() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |number, _| Answer {
+            cut_after: if number == 0 { 400 } else { usize::MAX },
+            ignores_range: number > 0,
+            ..served.clone()
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let err = download_with(
+            &spec,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+            &one_at_a_time(),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("HTTP 200"), "{err}");
+        assert_eq!(server.ranges().len(), 2);
+        assert_eq!(
+            fs::read(with_suffix(&spec.dest, ".part")).unwrap()[400..],
+            [0; 1600]
+        );
+    }
+
+    #[test]
+    fn cancelling_during_a_long_wait_returns_promptly() {
+        let bytes = payload(2_000);
+        let server = FaultyServer::start(bytes.len(), |_, _| {
+            Answer::status(503, "Retry-After: 30\r\n")
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let spec = server.spec(&bytes, dir.path());
+        let cancel = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let started = std::time::Instant::now();
+            let err = download_with(&spec, &cancel, &mut |_, _| {}, &options()).unwrap_err();
+            assert!(crate::error::is_cancelled(&err), "{err}");
+            assert!(
+                started.elapsed() < Duration::from_secs(2),
+                "{:?}",
+                started.elapsed()
+            );
+        });
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_full_disk_stops_at_once_and_counts_nothing() {
+        let bytes = payload(2_000);
+        let served = Answer::whole(&bytes);
+        let server = FaultyServer::start(bytes.len(), move |_, _| served.clone());
+        let options = one_at_a_time();
+        let parts = ranges(2_000, 1_000);
+        let ledger = Ledger::new(&parts, &BTreeSet::new(), &[]);
+        let err = fetch_part_retrying(
+            &download_agent(&options),
+            &server.spec(&bytes, Path::new("/")).url,
+            parts[0],
+            2_000,
+            Path::new("/dev/full"),
+            &ledger,
+            &options,
+            &|| false,
+        )
+        .unwrap_err();
+        let io = err.downcast_ref::<io::Error>().unwrap();
+        assert_eq!(io.kind(), io::ErrorKind::StorageFull);
+        assert_eq!((server.ranges().len(), ledger.bytes()), (1, 0));
     }
 
     fn tar_gz(entries: &[(&str, &[u8])], links: &[(&str, &str)]) -> Vec<u8> {
