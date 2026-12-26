@@ -399,7 +399,18 @@ fn apply_random_edit(fixture: &mut Fixture, step: u64, random: &mut Seeded) -> &
     const ITEMS: &str = "orchestration_v2_projection_turn_items";
     const MESSAGES: &str = "orchestration_v2_projection_messages";
     const THREADS: &str = "orchestration_v2_projection_threads";
-    let thread = format!("t-{}", random.below(8));
+    let existing: Vec<String> = fixture
+        .writer
+        .prepare(&format!(
+            "SELECT thread_id FROM {THREADS} ORDER BY thread_id"
+        ))
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let picked = random.below(existing.len().max(1) as u64) as usize;
+    let thread = existing.get(picked).cloned().unwrap_or_default();
     let at = format!("2026-09-29T{}:{:02}:00.000Z", 10 + step / 60, step % 60);
     let tool = if random.below(8) == 0 {
         "mcp__lokalbot__search"
@@ -506,8 +517,8 @@ fn apply_random_edit(fixture: &mut Fixture, step: u64, random: &mut Seeded) -> &
         }
         16 => {
             fixture.run(&format!(
-                "UPDATE {ITEMS} SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search') \
-                 WHERE thread_id = '{thread}' AND type = 'dynamic_tool'"
+                "UPDATE {ITEMS} SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search', \
+                 '$.input', 'lokalbot-cli brief') WHERE thread_id = '{thread}'"
             ));
             "LokalBot read written in place, nothing marked"
         }

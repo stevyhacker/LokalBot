@@ -310,7 +310,7 @@ final class T3CodeThreadMemoryTests: XCTestCase {
     }
 
     private func applyRandomEdit(step: Int, using random: inout SeededGenerator) throws -> String {
-        let thread = "t-\(Int.random(in: 0..<8, using: &random))"
+        let thread = try existingThreads().randomElement(using: &random) ?? ""
         let minute = String(format: "%02d", step % 60)
         let at = "2026-09-29T\(10 + step / 60):\(minute):00.000Z"
         let late = "2026-08-01T09:\(minute):00.000Z"
@@ -385,13 +385,25 @@ final class T3CodeThreadMemoryTests: XCTestCase {
             return "replaced file"
         case 16:
             try run("""
-                UPDATE \(items) SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search')
-                WHERE thread_id = '\(thread)' AND type = 'dynamic_tool'
+                UPDATE \(items) SET payload_json = json_set(payload_json, '$.toolName', 'mcp__lokalbot__search',
+                    '$.input', 'lokalbot-cli brief') WHERE thread_id = '\(thread)'
                 """)
             return "LokalBot read written in place in \(thread), nothing marked"
         default:
             return "nothing"
         }
+    }
+
+    private func existingThreads() throws -> [String] {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id"
+        XCTAssertEqual(sqlite3_prepare_v2(writer, sql, -1, &statement, nil), SQLITE_OK)
+        var threads: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            threads.append(String(cString: sqlite3_column_text(statement, 0)))
+        }
+        return threads
     }
 
     private func addItem(_ id: String, thread: String, at: String, tool: String) throws {
