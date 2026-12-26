@@ -689,8 +689,7 @@ impl Library {
                     if !review.includes_saved && self.is_moment_saved(capture.id)? {
                         return Ok(());
                     }
-                    self.remove_screen_moments(&[capture.id], false)
-                        .map(|_| ())
+                    self.remove_screen_moments(&[capture.id], false).map(|_| ())
                 })();
                 if let Err(err) = result {
                     let at = capture.ts.with_timezone(&Local).format("%H:%M:%S");

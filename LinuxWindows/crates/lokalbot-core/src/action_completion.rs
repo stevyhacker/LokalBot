@@ -348,7 +348,9 @@ impl Library {
     pub fn screen_text(&self, snapshot_id: i64, max_chars: usize) -> Option<String> {
         self.with_db(|db| {
             let read = |sql| db.query_row(sql, [snapshot_id], |row| row.get::<_, String>(0));
-            let text = read(INDEXED_TEXT_SQL).or_else(|_| read(SCANNED_TEXT_SQL)).ok();
+            let text = read(INDEXED_TEXT_SQL)
+                .or_else(|_| read(SCANNED_TEXT_SQL))
+                .ok();
             Ok(text.map(|text| text.chars().take(max_chars).collect()))
         })
         .ok()
