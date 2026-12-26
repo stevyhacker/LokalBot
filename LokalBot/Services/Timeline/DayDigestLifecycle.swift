@@ -294,12 +294,18 @@ final class DayDigestLifecycle: ObservableObject {
     }
 
     private func evidenceInput(for day: Date) throws -> DailyEvidenceSnapshot {
+        try evidenceInput(for: day, meetings: meetings(for: day, includeInProgress: false), meetingsOnly: false)
+    }
+
+    private func evidenceInput(
+        for day: Date, meetings: [Meeting], meetingsOnly: Bool
+    ) throws -> DailyEvidenceSnapshot {
         try FileDailyEvidenceSource(root: storageRoot, calendar: calendar).snapshot(
             for: day,
-            meetings: meetings(for: day, includeInProgress: false),
-            activityBlocks: blocks(day),
-            screenContexts: screenContexts(day),
-            codingAgentBursts: codingAgentBursts(day),
+            meetings: meetings,
+            activityBlocks: meetingsOnly ? [] : blocks(day),
+            screenContexts: meetingsOnly ? [] : screenContexts(day),
+            codingAgentBursts: meetingsOnly ? [] : codingAgentBursts(day),
             includeScreenSummary: false)
     }
 
@@ -341,16 +347,19 @@ final class DayDigestLifecycle: ObservableObject {
             }
         }
         guard let completedAt = DayDigestGenerationMetadataStore.completedAt(for: url) else { return nil }
+        let finishedMeetings = meetings(for: day, includeInProgress: false)
         if let metadata = DayDigestGenerationMetadataStore.load(for: url), metadata.journalDigest != nil {
-            if let evidence = try? evidenceInput(for: day).digestEvidence(calendar: calendar) {
+            let isInvalidated = invalidatedDays.contains(DreamDay.key(for: day, calendar: calendar))
+            if let evidence = try? evidenceInput(
+                for: day, meetings: finishedMeetings, meetingsOnly: !isInvalidated)
+                .digestEvidence(calendar: calendar) {
                 if let saved = metadata.meetingEvidenceSignature, saved != evidence.meetingSignature {
                     return nil
                 }
-                if invalidatedDays.contains(DreamDay.key(for: day, calendar: calendar)),
-                   metadata.evidenceSignature != evidence.contentSignature { return nil }
+                if isInvalidated, metadata.evidenceSignature != evidence.contentSignature { return nil }
             }
         }
-        let latestArtifactWrite = meetings(for: day, includeInProgress: false)
+        let latestArtifactWrite = finishedMeetings
             .compactMap(latestArtifactWriteAt(for:))
             .max()
         guard let latestArtifactWrite, latestArtifactWrite > completedAt else {
