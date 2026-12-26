@@ -14,18 +14,24 @@ struct AgentStepsLine: View {
     private var language: AppLanguage { app.settings.appLanguage }
     private var localized: (String) -> String { language.catalog }
 
-    private func label(_ item: AgentTranscriptItem) -> AgentStepLabel? {
-        AgentStepWording.label(for: item, context: context, localize: localized)
+    private struct Row: Identifiable {
+        let entry: AgentTranscriptItem
+        var label: AgentStepLabel?
+        var text: String?
+        var id: String { entry.id }
     }
 
-    private func text(_ item: AgentTranscriptItem) -> String? {
-        guard case .tool(_, _, _, _, let status) = item, let label = label(item) else { return nil }
-        return label.text(status, taskIsWorking: taskIsWorking, localize: localized)
+    private func makeRow(_ entry: AgentTranscriptItem) -> Row {
+        guard case .tool(_, _, _, _, let status) = entry,
+              let label = AgentStepWording.label(for: entry, context: context, localize: localized)
+        else { return Row(entry: entry) }
+        return Row(entry: entry, label: label,
+                   text: label.text(status, taskIsWorking: taskIsWorking, localize: localized))
     }
 
-    private var summary: String {
-        let labels = group.steps.compactMap { item -> (text: String, beginsWithName: Bool)? in
-            guard let label = label(item), let text = text(item) else { return nil }
+    private func summary(of rows: [Row]) -> String {
+        let labels = rows.compactMap { row -> (text: String, beginsWithName: Bool)? in
+            guard let label = row.label, let text = row.text else { return nil }
             return (text, label.beginsWithName)
         }
         return AgentStepWording.summary(
@@ -38,6 +44,8 @@ struct AgentStepsLine: View {
     }
 
     var body: some View {
+        let rows = group.entries.map(makeRow)
+        let summary = self.summary(of: rows)
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 withAnimation(WorkspaceMotion.animation(.disclosure, reduceMotion: reduceMotion)) { expanded.toggle() }
@@ -67,7 +75,7 @@ struct AgentStepsLine: View {
 
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(group.entries) { entry in row(entry) }
+                    ForEach(rows) { row in rowView(row) }
                 }
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
@@ -79,20 +87,20 @@ struct AgentStepsLine: View {
         }
     }
 
-    @ViewBuilder private func row(_ entry: AgentTranscriptItem) -> some View {
-        switch entry {
+    @ViewBuilder private func rowView(_ row: Row) -> some View {
+        switch row.entry {
         case .tool(_, let name, _, _, let status):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 statusIcon(status)
-                Text(verbatim: text(entry) ?? name).foregroundStyle(.primary)
+                Text(verbatim: row.text ?? name).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let detail = label(entry)?.detail {
+                if let detail = row.label?.detail {
                     Text(verbatim: detail).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength: 8)
-                Button("Open") { if let result = AgentResultPreview.tool(entry) { showPreview(result) } }
+                Button("Open") { if let result = AgentResultPreview.tool(row.entry) { showPreview(result) } }
                     .buttonStyle(.workspaceLink)
-                    .accessibilityLabel(Text(verbatim: "\(localized("Open")): \(text(entry) ?? name)"))
+                    .accessibilityLabel(Text(verbatim: "\(localized("Open")): \(row.text ?? name)"))
             }
             .font(.scaled(.callout))
         case .assistant(_, let said, _):

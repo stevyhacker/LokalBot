@@ -296,6 +296,84 @@ final class AgentSessionControllerTests: XCTestCase {
         XCTAssertEqual(controller.status(), .saved, "a closed agent's task is no longer shown as just done")
     }
 
+    private func writeFile(_ id: String, _ path: String, tool: String = "write") {
+        transport.inject(#"{"type":"tool_execution_start","toolCallId":"\#(id)","toolName":"\#(tool)","args":{"path":"\#(path)","content":"x"}}"#)
+        transport.inject(#"{"type":"tool_execution_end","toolCallId":"\#(id)","result":{"content":[]},"isError":false}"#)
+    }
+
+    private func beginTurn(_ controller: AgentSessionController, _ prompt: String) async throws {
+        let sent = transport.sentLines.count
+        let send = Task { await controller.send(prompt: prompt) }
+        try await pump()
+        let line = try XCTUnwrap(transport.sentLines.dropFirst(sent).first { $0.contains(#""type":"prompt""#) })
+        let request = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        let id = try XCTUnwrap(request["id"] as? String)
+        transport.inject(#"{"type":"response","id":"\#(id)","command":"prompt","success":true}"#)
+        _ = await send.value
+        transport.inject(#"{"type":"agent_start"}"#)
+    }
+
+    private func finishTurn() async throws {
+        transport.inject(#"{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}"#)
+        transport.inject(#"{"type":"agent_settled"}"#)
+        try await pump()
+    }
+
+    func testChangedFilesAreCountedOncePerFinishedTurn() async throws {
+        let controller = makeController()
+        await controller.start()
+        try await beginTurn(controller, "Write two notes")
+        writeFile("w1", "one.md")
+        writeFile("w2", "two.md")
+        try await finishTurn()
+        let before = controller.changedFileCountPasses
+        for _ in 0..<50 {
+            controller.draft += "x"
+            XCTAssertFalse(controller.isUntouched(hasSavedConversation: false))
+        }
+        XCTAssertEqual(controller.changedFileCountPasses, before, "hiding empty tasks never counts files")
+        for _ in 0..<50 {
+            controller.draft += "x"
+            XCTAssertEqual(controller.status(), .done(changedFiles: 2))
+        }
+        XCTAssertLessThanOrEqual(controller.changedFileCountPasses - before, 1)
+        await controller.shutdown()
+    }
+
+    func testChangedFileCountFollowsTheTurnAndTheWorkingFolder() async throws {
+        let controller = makeController()
+        await controller.start()
+        try await beginTurn(controller, "Write a note")
+        writeFile("w1", "one.md")
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 1))
+
+        writeFile("w2", "two.md")
+        writeFile("w3", "one.md", tool: "edit")
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 2), "a file added late in the same turn counts once")
+
+        writeFile("w4", controller.workspace.appendingPathComponent("two.md").path)
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 2))
+        controller.workspace = fixtureRoot.appendingPathComponent("elsewhere")
+        XCTAssertEqual(controller.status(), .done(changedFiles: 3), "relative paths now name files in the new folder")
+
+        try await beginTurn(controller, "Only answer")
+        try await pump()
+        XCTAssertEqual(controller.status(), .working)
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 0))
+
+        try await beginTurn(controller, "Remove a note")
+        transport.inject(#"{"type":"tool_execution_start","toolCallId":"b1","toolName":"bash","args":{"command":"rm one.md"}}"#)
+        transport.inject(#"{"type":"tool_execution_end","toolCallId":"b1","result":{"content":[]},"isError":false}"#)
+        writeFile("w5", "three.md")
+        try await finishTurn()
+        XCTAssertEqual(controller.status(), .done(changedFiles: 1))
+        await controller.shutdown()
+    }
+
     func testApprovalCardKnowsWhetherItsFileExistsAndWhereItIs() async throws {
         let controller = makeController()
         await controller.start()

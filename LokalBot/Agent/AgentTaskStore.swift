@@ -138,6 +138,11 @@ struct AgentResultPreview: Identifiable, Equatable {
                      text: name == "write" ? (content ?? output) : output,
                      original: oldText, proposed: newText, filePath: path)
     }
+
+    static func shown(_ selection: Self?, in steps: [AgentTranscriptItem]) -> Self? {
+        guard let selection else { return steps.last.flatMap(tool) }
+        return steps.first { $0.id == selection.id }.flatMap(tool) ?? selection
+    }
 }
 
 extension AgentTranscriptItem {
