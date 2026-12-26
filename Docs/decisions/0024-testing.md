@@ -125,6 +125,10 @@ The Linux build and release jobs stay on Ubuntu 24.04 so shipped binaries keep t
 
 Where: `.github/workflows/linux-windows.yml` (`linux-wayland`), `LinuxWindows/scripts/ci/wayland-live-tests.sh` (file), `LinuxWindows/crates/lokalbot-platform/scripts/live-sway.sh` (file).
 
+### Windows builds the app separately from the desktop probes
+
+The autocomplete example pulls in GPUI's `test-support` through the app's development dependencies. Selecting the app binary in that same Cargo invocation linked it against that feature set. Packaging then rebuilt it without test support, discarding the first binary. The CLI and inference daemon have identical dependencies in both invocations and can still link alongside the probes. The app builds with the same package selection as `LinuxWindows/scripts/package.sh`.
+
 ### The autocomplete probe never touches a Notepad the user has open
 
 Where: `LinuxWindows/crates/lokalbot-app/examples/autocomplete_probe.rs` (`win::open`).
