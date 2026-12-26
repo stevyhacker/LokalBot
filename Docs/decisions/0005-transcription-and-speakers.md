@@ -85,6 +85,12 @@ Where: `LokalBotTests/Engines/FunASRNanoRuntimeTests.swift` (`testRepeatedRunsAl
 
 Where: `LokalBot/Engines/SpanAudioReader.swift` (`SpanAudioReader`).
 
+### Speaker regions share one open track
+
+Opening an AAC track costs time in proportion to its length, and a diarized track is cut into hundreds of regions, so opening it once per region grew quadratically. `RegionAudioExtractor` is an actor that owns one `SpanAudioReader` for the whole job, because the reader is not `Sendable`. It opens the track at the first region that has speech. Each region is still cut in a detached utility task that calls the actor: calling it straight from the main actor raised the work's priority and changed about 0.05% of the 16-bit samples by one step, for a reason not found. A track replaced or removed while the job runs is read to the end as it was when opened: the speaker turns were computed from that recording, and deleting a meeting cancels its job before the files go.
+
+Where: `LokalBot/Services/Transcription/AttributedTrackTranscriber.swift` (`RegionAudioExtractor`).
+
 ### A converted window keeps exactly the source duration
 
 Draining `AVAudioConverter` can emit filter-tail samples beyond the source window (480,011 samples for a 30 s, 48 kHz window). Draining continues, but only the source duration is kept, so the tail cannot lengthen a speaker region or become a tiny extra ASR span.
