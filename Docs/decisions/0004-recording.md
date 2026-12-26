@@ -315,6 +315,12 @@ Removing a folder is not atomic. A journal that a crash left half removed looks 
 
 Where: `LokalBot/Services/Meetings/MeetingAudioFiles.swift` (`removeRecoveryFiles`), `LokalBot/Services/Storage/StorageManager.swift` (`deleteMeeting`), `LokalBotTests/Services/Recording/RecordingSaveFaultTests.swift`.
 
+### A meeting folder path is used once per launch
+
+The background settling job, late note saves and other work find a meeting's files by path. If a folder is deleted while such work runs, a new recording with the same title on the same day would get the same path, and the old job would then remove the new recording's recovery copies. So `reserveMeetingFolder`, the only place that hands out meeting folders, never hands out a path twice in one launch, however the folder went away. The new recording gets the next number instead. The jobs run inside the app, so none outlives it: quitting waits for them and a crash ends them.
+
+Where: `LokalBot/Services/Storage/StorageManager.swift` (`reserveMeetingFolder`, `claimFolder`), `LokalBotTests/Services/Recording/RecordingSaveFaultTests.swift` (`testAFolderFreedWhileItsCleanupRunsIsNeverGivenToANewRecording`).
+
 ### A crash-left CAF is read as the closed file it would have been
 
 A CAF whose writer never closed it, as a Mac's crash audio (`mic.live.caf`) is, has a data chunk size of -1 for "to the end of the file" and may stop inside a sample. Symphonia's reader takes that -1 and reads the audio as if it were more chunks, so the reader presents the file as closed.

@@ -78,7 +78,7 @@ final class StorageManager {
         var slug = "\(d)-\(base)"
         var relative = "meetings/\(y)/\(m)/\(slug)"
         var counter = 2
-        while FileManager.default.fileExists(atPath: rootURL.appendingPathComponent(relative).path) {
+        while !claimFolder(relative) {
             slug = "\(d)-\(base)-\(counter)"
             relative = "meetings/\(y)/\(m)/\(slug)"
             counter += 1
@@ -87,6 +87,16 @@ final class StorageManager {
         let folder = rootURL.appendingPathComponent(relative, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return relative
+    }
+
+    private static let claimedFoldersLock = NSLock()
+    private static var claimedFolders: Set<String> = []
+
+    private func claimFolder(_ relative: String) -> Bool {
+        let path = rootURL.resolvingSymlinksInPath().appendingPathComponent(relative).path
+        return Self.claimedFoldersLock.withLock {
+            !FileManager.default.fileExists(atPath: path) && Self.claimedFolders.insert(path).inserted
+        }
     }
 
     func savedMeeting(for meeting: Meeting) throws -> Meeting {

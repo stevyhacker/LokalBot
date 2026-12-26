@@ -104,6 +104,41 @@ final class RecordingSaveFaultTests: XCTestCase {
         }
     }
 
+    func testAFolderFreedWhileItsCleanupRunsIsNeverGivenToANewRecording() throws {
+        for removedOutsideTheApp in [false, true] {
+            let library = try makeLibrary(shortPrimary: false)
+            let storage = StorageManager(rootURL: library.storage.rootURL)
+            let files = InterruptingFileManager()
+            var replacement: URL?
+            files.willChange = { url in
+                guard replacement == nil, url.lastPathComponent == "mic.live.recovery" else { return }
+                do {
+                    if removedOutsideTheApp {
+                        try FileManager.default.removeItem(at: library.folder)
+                    } else {
+                        try storage.deleteMeeting(library.meeting)
+                    }
+                    let relative = try storage.reserveMeetingFolder(
+                        title: library.meeting.title, startedAt: library.meeting.startedAt)
+                    let folder = storage.rootURL.appendingPathComponent(relative, isDirectory: true)
+                    replacement = folder
+                    try self.writeTrack(.mic, in: folder, primarySeconds: 1, recoverySeconds: 3)
+                } catch { XCTFail("\(error)") }
+            }
+
+            _ = MeetingAudioFiles.settleStoppedRecording(in: library.folder, fileManager: files)
+
+            let folder = try XCTUnwrap(replacement)
+            XCTAssertNotEqual(folder.lastPathComponent, library.folder.lastPathComponent)
+            let preview = MeetingAudioFiles.recoveryURL(for: .mic, in: folder)
+            XCTAssertEqual(AudioRecoveryJournal.committedDuration(previewURL: preview) ?? 0, 3, accuracy: 0.01)
+            let saved = MeetingAudioFiles.settleStoppedRecording(in: folder)
+            XCTAssertEqual(saved.micDuration ?? 0, 3, accuracy: 0.01)
+            let source = try XCTUnwrap(MeetingAudioFiles.transcribableURL(for: .mic, in: folder))
+            XCTAssertEqual(AudioFileInspector.fullyDecodedDuration(at: source) ?? 0, 3, accuracy: 0.01)
+        }
+    }
+
     func testKilledWhileDeletingNeverBringsTheMeetingBack() throws {
         let library = try makeLibrary(shortPrimary: false)
         let root = library.storage.rootURL
@@ -241,14 +276,15 @@ final class RecordingSaveFaultTests: XCTestCase {
         try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".live.") }.sorted()
     }
 
-    private func writeTrack(_ track: MeetingAudioFiles.Track, in folder: URL, primarySeconds: Int) throws {
+    private func writeTrack(_ track: MeetingAudioFiles.Track, in folder: URL, primarySeconds: Int,
+                            recoverySeconds: Int = 6) throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
         let second = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
         second.frameLength = 16_000
         second.floatChannelData?[0].update(repeating: 0.2, count: 16_000)
         let tee = try XCTUnwrap(AudioPreviewTee(
             url: MeetingAudioFiles.recoveryURL(for: track, in: folder), sourceFormat: format))
-        for _ in 0..<6 { XCTAssertTrue(tee.write(second)) }
+        for _ in 0..<recoverySeconds { XCTAssertTrue(tee.write(second)) }
         tee.close()
         let primary = try AVAudioFile(forWriting: MeetingAudioFiles.primaryURL(for: track, in: folder), settings: [
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
