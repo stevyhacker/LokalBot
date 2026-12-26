@@ -235,6 +235,14 @@ Lines like "**[00:13:21] Them 3:** text" from `transcript.md` are parsed by hand
 
 Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`ProjectLinks.transcriptLines(fromMarkdown:)`).
 
+### Project profiles share one week of attributed activity
+
+The first profile in a build clips the week's activity blocks and computes their project shares. All profiles use those shares, including their original order for projects with overlapping names. Work sessions still attribute their own day boundaries. An app name and window title form a pair because either field can contain a separator.
+
+Work sessions, agent work and suggestions reuse the same resolution of each distinct agent project name. Swift keys the names by UTF-8 bytes because an unmatched name must retain its original spelling even when two strings compare equal. Both tables live only for the build. The next build sees changed names, rules and assignments, and no transcript text is kept between phone publishes.
+
+Where: `LokalBot/Models/Projects/ProjectLinks.swift` (`AttributedActivity`), `LokalBot/Models/Timeline/TimelineProjectAttribution.swift` (`canonicalProject`), `LinuxWindows/crates/lokalbot-core/src/projects.rs` (`attributed_activity`), `LinuxWindows/crates/lokalbot-core/src/coding_agents/attribution.rs` (`canonical_project`).
+
 ## Memory routines
 
 ### Routines are fixed-scope and write one private file inside the chosen folder
