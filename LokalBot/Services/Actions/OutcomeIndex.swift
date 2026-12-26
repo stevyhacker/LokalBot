@@ -13,8 +13,11 @@ final class OutcomeIndex: ObservableObject {
     @Published private(set) var projections: [Meeting.ID: MeetingOutcomeProjection] = [:]
     @Published private(set) var userActionThreads: [ActionThread] = []
     private(set) var allActionThreads: [ActionThread] = []
+    private var sourceStamps: [UUID: OutcomeSourceStamp] = [:]
+    private var threadMemo = ActionThreadMemo()
 
     private let storage: StorageManager
+    private let load: @Sendable (Meeting, URL) -> LoadedOutcomes?
     private let mutateEvidence: ([Meeting], () throws -> Void) throws -> Void
     private let onEvidenceChanged: ([Meeting]) -> Void
     private let onWorkflowStateChanged: ([Meeting]) -> Void
@@ -22,11 +25,13 @@ final class OutcomeIndex: ObservableObject {
 
     init(
         storage: StorageManager,
+        load: @escaping @Sendable (Meeting, URL) -> LoadedOutcomes? = { LoadedOutcomes.load(for: $0, root: $1) },
         mutateEvidence: @escaping ([Meeting], () throws -> Void) throws -> Void = { _, mutation in try mutation() },
         onEvidenceChanged: @escaping ([Meeting]) -> Void = { _ in },
         onWorkflowStateChanged: @escaping ([Meeting]) -> Void = { _ in }
     ) {
         self.storage = storage
+        self.load = load
         self.mutateEvidence = mutateEvidence
         self.onEvidenceChanged = onEvidenceChanged
         self.onWorkflowStateChanged = onWorkflowStateChanged
@@ -56,32 +61,45 @@ final class OutcomeIndex: ObservableObject {
 
     func refresh(meetings: [Meeting]) {
         loadGeneration &+= 1
+        let rootPath = storage.rootURL.path
         var next: [Meeting.ID: MeetingOutcomeProjection] = [:]
+        var stamps: [UUID: OutcomeSourceStamp] = [:]
         for meeting in meetings {
-            if let projection = loadProjection(for: meeting) {
-                next[meeting.id] = projection
+            if let stamp = sourceStamps[meeting.id], let loaded = projections[meeting.id],
+               loaded.meeting == meeting,
+               stamp == OutcomeSourceStamp(folder: rootPath + "/" + meeting.relativePath) {
+                next[meeting.id] = loaded
+                stamps[meeting.id] = stamp
+            } else if let loaded = load(meeting, storage.rootURL) {
+                next[meeting.id] = loaded.projection
+                stamps[meeting.id] = loaded.stamp
             }
         }
+        sourceStamps = stamps
         projections = next
         rebuildActionThreads()
     }
 
     func refresh(meeting: Meeting) {
-        replaceProjection(loadProjection(for: meeting), for: meeting.id)
+        replaceProjection(load(meeting, storage.rootURL), for: meeting.id)
     }
 
     func refreshInBackground(meetings: [Meeting]) async {
         loadGeneration &+= 1
         let generation = loadGeneration, revisions = projectionRevisions, root = storage.rootURL
-        let loaded = await Task.detached(priority: .utility) {
-            meetings.compactMap { MeetingOutcomeProjection.load(for: $0, root: root) }
+        let loaded = await Task.detached(priority: .utility) { [load] in
+            meetings.compactMap { load($0, root) }
         }.value
         guard !Task.isCancelled, generation == loadGeneration else { return }
-        var next = Dictionary(uniqueKeysWithValues: loaded.map { ($0.id, $0) })
+        var next = Dictionary(uniqueKeysWithValues: loaded.map { ($0.projection.id, $0.projection) })
+        var stamps = Dictionary(uniqueKeysWithValues: loaded.map { ($0.projection.id, $0.stamp) })
+            .compactMapValues { $0 }
         for id in Set(projectionRevisions.keys).union(revisions.keys)
             where projectionRevisions[id] != revisions[id] {
             next[id] = projections[id]
+            stamps[id] = sourceStamps[id]
         }
+        sourceStamps = stamps
         guard next != projections else { return }
         projections = next
         rebuildActionThreads()
@@ -90,18 +108,19 @@ final class OutcomeIndex: ObservableObject {
     func refreshInBackground(meeting: Meeting) async {
         projectionRevisions[meeting.id, default: 0] &+= 1
         let generation = loadGeneration, revision = projectionRevisions[meeting.id], root = storage.rootURL
-        let loaded = await Task.detached(priority: .userInitiated) {
-            MeetingOutcomeProjection.load(for: meeting, root: root)
+        let loaded = await Task.detached(priority: .userInitiated) { [load] in
+            load(meeting, root)
         }.value
         guard !Task.isCancelled, generation == loadGeneration,
               revision == projectionRevisions[meeting.id] else { return }
         replaceProjection(loaded, for: meeting.id)
     }
 
-    private func replaceProjection(_ projection: MeetingOutcomeProjection?, for id: UUID) {
+    private func replaceProjection(_ loaded: LoadedOutcomes?, for id: UUID) {
         projectionRevisions[id, default: 0] &+= 1
-        guard projections[id] != projection else { return }
-        projections[id] = projection
+        sourceStamps[id] = loaded?.stamp
+        guard projections[id] != loaded?.projection else { return }
+        projections[id] = loaded?.projection
         rebuildActionThreads()
     }
 
@@ -129,13 +148,30 @@ final class OutcomeIndex: ObservableObject {
 
     @discardableResult
     func setStatus(_ status: OutcomeStatus, thread: ActionThread) -> Bool {
-        guard let current = allActionThreads.first(where: { $0.id == thread.id }),
-              current == thread else {
-            lastError = "The action thread changed. Review its sources and try again."
-            return false
-        }
+        setStatus(status, threads: [thread]).isEmpty
+    }
+
+    func setStatus(_ status: OutcomeStatus, threads: [ActionThread]) -> [ActionThread.ID: String] {
+        let current = Dictionary(allActionThreads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var failures: [ActionThread.ID: String] = [:]
         var changedMeetings: [Meeting] = []
-        for reference in thread.references where reference.status != status {
+        for thread in threads {
+            if current[thread.id] != thread {
+                lastError = "The action thread changed. Review its sources and try again."
+            } else if setStatus(status, references: thread.references, changedMeetings: &changedMeetings) {
+                lastError = nil
+                continue
+            }
+            failures[thread.id] = lastError ?? "The action is no longer available."
+        }
+        if !changedMeetings.isEmpty { rebuildActionThreads() }
+        notifyWorkflowStateChanged(changedMeetings)
+        return failures
+    }
+
+    private func setStatus(_ status: OutcomeStatus, references: [OutcomeActionReference],
+                           changedMeetings: inout [Meeting]) -> Bool {
+        for reference in references where reference.status != status {
             guard mutateAction(
                 actionID: reference.action.id,
                 meetingID: reference.meetingID,
@@ -145,18 +181,11 @@ final class OutcomeIndex: ObservableObject {
                     state.status = status
                     state.userEdited = true
                 })
-            else {
-                rebuildActionThreads()
-                notifyWorkflowStateChanged(changedMeetings)
-                return false
-            }
+            else { return false }
             if let meeting = projections[reference.meetingID]?.meeting {
                 changedMeetings.append(meeting)
             }
         }
-        rebuildActionThreads()
-        notifyWorkflowStateChanged(changedMeetings)
-        lastError = nil
         return true
     }
 
@@ -203,6 +232,7 @@ final class OutcomeIndex: ObservableObject {
         next.updatedAt = Date().outcomePersistedTimestamp
         next.seeded = false
         next.sourceMeetingID = meetingID
+        sourceStamps[meetingID] = nil
         do {
             try MeetingOutcomeStore.writeFollowUp(
                 next, to: projection.meeting.folderURL(in: storage))
@@ -258,6 +288,7 @@ final class OutcomeIndex: ObservableObject {
                 try MeetingAttributionArtifacts.invalidate(in: folder, preservingOutcomes: true)
             }
         }
+        sourceStamps[meetingID] = nil
         do {
             if evidenceChanged && !projection.isArchived {
                 try mutateEvidence([projection.meeting], write)
@@ -282,10 +313,6 @@ final class OutcomeIndex: ObservableObject {
         }
     }
 
-    private func loadProjection(for meeting: Meeting) -> MeetingOutcomeProjection? {
-        MeetingOutcomeProjection.load(for: meeting, storage: storage)
-    }
-
     func projectionForReview(of meeting: Meeting) -> MeetingOutcomeProjection? {
         projections[meeting.id] ?? MeetingOutcomeProjection.load(
             for: meeting, root: storage.rootURL, includingPrevious: true)
@@ -299,7 +326,7 @@ final class OutcomeIndex: ObservableObject {
 
     private func rebuildActionThreads() {
         allActionThreads = ActionThreadClusterer.cluster(
-            all.filter(\.meeting.isOwnWork).flatMap(\.actionReferences))
+            all.filter(\.meeting.isOwnWork).flatMap(\.actionReferences), memo: &threadMemo)
         userActionThreads = allActionThreads.filter(\.isForUser)
     }
 
