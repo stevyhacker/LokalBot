@@ -349,6 +349,11 @@ struct Transcript: Codable {
             of: segments.filter { Self.canonicalSpeakerKey($0.speaker) == key }))
     }
 
+    func displaySpeaker(for speaker: String, roster: [String: SpeakerDescriptor]) -> String {
+        let key = Self.canonicalSpeakerKey(speaker)
+        return roster[key]?.name ?? speakerName(for: key, identity: .unresolved)
+    }
+
     private func speakerName(for key: String, identity: SpeakerAttribution.Identity) -> String {
         if let alias = speakerAliases[key] { return alias }
         if identity == .user { return "Me" }

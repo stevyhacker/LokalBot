@@ -293,9 +293,10 @@ pub fn stored_speaker_names(
     let Some(transcript) = transcript else {
         return HashMap::new();
     };
+    let roster = transcript.speaker_roster();
     speakers
         .iter()
-        .map(|s| (s.key.clone(), transcript.speaker_name(&s.key)))
+        .map(|s| (s.key.clone(), transcript.speaker_name_in(&roster, &s.key)))
         .collect()
 }
 

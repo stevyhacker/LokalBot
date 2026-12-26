@@ -267,6 +267,18 @@ impl Transcript {
             .collect()
     }
 
+    pub fn speaker_name_in(
+        &self,
+        roster: &std::collections::HashMap<String, String>,
+        speaker: &str,
+    ) -> String {
+        let key = Self::canonical_speaker_key(speaker);
+        roster
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| self.name_for_key(&key, SpeakerIdentity::Unresolved))
+    }
+
     pub fn can_confirm_speaker(&self, speaker: &str) -> bool {
         let key = Self::canonical_speaker_key(speaker);
         let mut turns = self
@@ -538,6 +550,97 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect()
+    }
+
+    #[test]
+    fn roster_names_match_the_per_speaker_lookup_through_renames() {
+        use AttributionMethod::*;
+        let labels = [
+            "",
+            " ",
+            "me",
+            " Me ",
+            "them",
+            "THEM 1",
+            "them 1",
+            "local",
+            "local unclear",
+            "unknown",
+            "source1:them 2",
+            "говорник 3",
+            "话者 2",
+            "المتحدث ١",
+            "İpek",
+            "straße",
+        ];
+        let sources = [
+            AttributionSource::Microphone,
+            AttributionSource::System,
+            AttributionSource::Unknown,
+        ];
+        let identities = [
+            SpeakerIdentity::User,
+            SpeakerIdentity::Other,
+            SpeakerIdentity::Unresolved,
+        ];
+        let methods = [
+            Track,
+            Diarization,
+            OverlappingSpeech,
+            SuspectedEcho,
+            Confirmation,
+            Profile,
+            Legacy,
+        ];
+        let aliases = [
+            "Ana Marić",
+            "Марко",
+            "花子",
+            "ليلى",
+            "Me",
+            "Them 1",
+            " ",
+            "",
+        ];
+        let mut state = 0x5EED_u64;
+        let mut pick = |count: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % count as u64) as usize
+        };
+        let check = |transcript: &Transcript| {
+            let roster = transcript.speaker_roster();
+            for label in labels {
+                assert_eq!(
+                    transcript.speaker_name_in(&roster, label),
+                    transcript.speaker_name(label),
+                    "{label:?}"
+                );
+            }
+        };
+        for _ in 0..200 {
+            let mut transcript = Transcript::default();
+            for index in 0..pick(40) {
+                let at = index as f64;
+                let label = labels[pick(labels.len())];
+                let mut segment = segment(at, at + 1.0, label, sources[pick(3)]);
+                segment.attribution = (pick(4) > 0).then(|| SpeakerAttribution {
+                    source: sources[pick(3)],
+                    identity: identities[pick(3)],
+                    method: methods[pick(methods.len())],
+                });
+                transcript.segments.push(segment);
+            }
+            check(&transcript);
+            for _ in 0..4 {
+                let label = labels[pick(labels.len())];
+                transcript.set_speaker_alias(Some(aliases[pick(aliases.len())]), label, None);
+                check(&transcript);
+                transcript.confirm_speaker(label, [Some(true), Some(false), None][pick(3)]);
+                check(&transcript);
+            }
+        }
     }
 
     #[test]
