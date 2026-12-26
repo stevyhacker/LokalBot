@@ -699,12 +699,17 @@ impl SyncClient {
         purpose: &str,
         cancel: Option<&CancelToken>,
     ) -> Result<String> {
+        let deflate = purpose == "sync" && cursor == 0;
+        if deflate {
+            inbox.accept_deflate();
+        }
         channel.send(&Message::Hello {
             protocol_version: PROTOCOL_VERSION,
             schema_version: crate::wire::SCHEMA_VERSION,
             device_id: self.device_id.clone(),
             cursor,
             purpose: purpose.into(),
+            deflate,
         })?;
         let deadline = Instant::now() + tuning.handshake_timeout;
         loop {
@@ -825,6 +830,7 @@ fn run_ask(
         device_id: device_id.to_owned(),
         cursor: 0,
         purpose: "ask".into(),
+        deflate: false,
     })?;
     let mut asked = false;
     let mut deadline = Instant::now() + tuning.handshake_timeout;

@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS received_uploads (
     meeting_id TEXT,
     received_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS first_syncs (
+    device_id TEXT PRIMARY KEY,
+    snapshot INTEGER NOT NULL
+);
 ";
 
 #[derive(Clone, Debug)]
@@ -311,6 +315,7 @@ impl HostStore {
             "DELETE FROM devices WHERE device_id = ?1 OR public_key = ?2",
             params![device_id, public_key],
         )?;
+        tx.execute("DELETE FROM first_syncs WHERE device_id = ?1", [device_id])?;
         tx.execute(
             "INSERT INTO devices (device_id, name, platform, public_key, paired_at) VALUES (?1, ?2, ?3, ?4, ?5)",
             params![device_id, name, platform, public_key, now],
@@ -337,12 +342,27 @@ impl HostStore {
         };
         let tx = self.db.unchecked_transaction()?;
         tx.execute("DELETE FROM devices WHERE device_id = ?1", [device_id])?;
+        tx.execute("DELETE FROM first_syncs WHERE device_id = ?1", [device_id])?;
         tx.execute(
             "INSERT OR REPLACE INTO revoked_keys (public_key, device_id, revoked_at) VALUES (?1, ?2, ?3)",
             params![key, device_id, now],
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    pub fn first_sync_snapshot(&self, device_id: &str, cursor: u64) -> Result<u64> {
+        let snapshot = if cursor == 0 { self.current_seq()? } else { 0 };
+        self.db.execute(
+            "INSERT OR IGNORE INTO first_syncs (device_id, snapshot) VALUES (?1, ?2)",
+            params![device_id, snapshot as i64],
+        )?;
+        let snapshot: i64 = self.db.query_row(
+            "SELECT snapshot FROM first_syncs WHERE device_id = ?1",
+            [device_id],
+            |row| row.get(0),
+        )?;
+        Ok(snapshot as u64)
     }
 
     pub fn received_upload(&self, upload_id: &str) -> Result<Option<Option<String>>> {

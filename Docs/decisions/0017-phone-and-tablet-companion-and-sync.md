@@ -249,6 +249,24 @@ Every thread that writes to an encrypted connection shares its sending half, and
 
 Where: `LinuxWindows/crates/lokalbot-sync/src/wire.rs` (`Channel`).
 
+### Only a device's first sync is compressed, and never a record that changed since
+
+Records travelled as plain JSON inside the encrypted channel, about three times the bytes they need, and a first sync over a slow connection waited for them. A phone with cursor 0 offers `deflate` in its `sync` hello, and the host sends `records` messages of 16 KiB or more as separate zlib streams, compressed before encryption. An older host ignores the offer and an older phone never makes it, so either one gets plain records.
+
+Compressing before encrypting makes the encrypted length depend on the content as well as its size. The known attack on this (CRIME) needs text the attacker chose compressed next to a secret, and many observations while that text changes. The first part is possible here: an invitation's title, a page title when window titles are shared, or words said in a call can share a batch with private records. Limiting compression to first syncs isn't enough to rule out the second part, because someone on the network can cut a first sync again and again and change the text in between.
+
+So the host decides from its own state. It stores its seq at a device's first sync (`first_syncs`) and compresses a batch only if every record in it has a seq no higher than that. Any change gives a record a higher seq, so text that reacts to an observed length is never compressed, however often the sync is cut or the phone claims cursor 0. A device that had already synced when its host learned this gets 0, which means plain. Pairing again, which the person approves on the computer, starts over.
+
+What remains: someone who watches the traffic during a first sync learns roughly how repetitive each batch of the library is, on top of the exact plain lengths they could already see, and text they planted before that sync can influence those sizes.
+
+The cost is that a large catch-up after the first sync, such as after weeks away, travels plain, and so do records the computer publishes only after the first sync has begun. Batches are not padded, because the sizes left to observe come from fixed content.
+
+The level is 2. In a measurement on synthetic records it used about a third of level 6's CPU time for about 6% more bytes, so compressing doesn't hold up a sync on home Wi-Fi.
+
+A phone refuses, rather than shortens, a message that expands past the 64 MiB limit for plain messages, because a shortened batch could look complete. It also refuses a compressed message it didn't offer to read; the host never offers, so it never expands anything a device sends.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::first_sync_snapshot`), `LinuxWindows/crates/lokalbot-sync/src/server/session.rs` (`Worker::send_records`, `Worker::send_batch`), `LinuxWindows/crates/lokalbot-sync/src/wire.rs` (`Channel::send_bulk_json`, `inflate`, `FrameAssembler`), `LinuxWindows/crates/lokalbot-sync/src/client/mod.rs` (`SyncClient::hello`).
+
 ### Opening the sync stores clears removed Review Desk state
 
 v0.15.0 briefly shipped an experimental Review Desk that published `reviewDocument` and `reviewFollowUp` records and queued `review:*` ops with a `review_op_failures` table on the phone. Opening `HostStore` tombstones any still-live legacy `reviewDocument` or `reviewFollowUp` rows so paired older apps withdraw them on the next sync, and opening `ClientStore` drops `review_op_failures` and deletes any leftover `reviewDocument`/`reviewFollowUp` rows and `review:*` queued ops so upgraded devices never keep retrying ops the host no longer accepts.

@@ -10,8 +10,8 @@ use super::fast_tuning;
 use crate::keys::key_array;
 use crate::messages::Message;
 use crate::wire::{
-    FrameAssembler, MAX_FRAME_PAYLOAD, PacketReader, RawConn, encode_packet, pairing_handshake,
-    parse_message, session_handshake, split_frames,
+    FrameAssembler, MAX_FRAME_PAYLOAD, MAX_MESSAGE, PacketReader, RawConn, deflate, encode_packet,
+    inflate, pairing_handshake, parse_message, session_handshake, split_frames,
 };
 use crate::{SyncError, generate_static_key};
 
@@ -178,8 +178,16 @@ fn unknown_message_types_and_fields_are_ignored() {
             device_id: "d".into(),
             cursor: 7,
             purpose: "ask".into(),
+            deflate: false,
         }
     );
+    let plain = serde_json::to_string(&hello).unwrap();
+    assert!(!plain.contains("deflate"), "{plain}");
+    let offer = parse_message(
+        br#"{"type":"hello","protocolVersion":1,"schemaVersion":1,"deviceId":"d","deflate":true}"#,
+    )
+    .unwrap();
+    assert!(matches!(offer, Message::Hello { deflate: true, .. }));
     let json = serde_json::to_value(Message::OpResult {
         op_id: "o".into(),
         status: "applied".into(),
@@ -315,4 +323,83 @@ fn a_pairing_handshake_with_the_wrong_psk_fails_on_the_mac() {
     assert_eq!(initiator.get_remote_static().unwrap(), &mac.public_key[..]);
     let n = initiator.write_message(&[], &mut buffer).unwrap();
     assert!(responder.read_message(&buffer[..n], &mut scratch).is_err());
+}
+
+fn is_protocol_error<T>(result: crate::error::Result<T>) -> bool {
+    matches!(result, Err(SyncError::Protocol(_)))
+}
+
+#[test]
+fn a_compressed_message_expands_to_the_limit_and_no_further() {
+    let message = vec![b'a'; 100_000];
+    let packed = deflate(&message).unwrap();
+    assert!(packed.len() < 1_000);
+    assert_eq!(inflate(&packed, 100_000).unwrap(), message);
+    assert!(is_protocol_error(inflate(&packed, 99_999)));
+    assert_eq!(inflate(&deflate(b"").unwrap(), 0).unwrap(), b"");
+}
+
+#[test]
+fn a_decompression_bomb_is_rejected_not_truncated() {
+    let push_all = |message: &[u8]| {
+        let mut assembler = FrameAssembler::default();
+        assembler.accept_deflate();
+        let mut last = Ok(None);
+        for mut frame in split_frames(&deflate(message).unwrap()) {
+            frame[0] |= 2;
+            last = assembler.push(&frame);
+        }
+        last
+    };
+    let largest = vec![b' '; MAX_MESSAGE];
+    assert_eq!(push_all(&largest).unwrap().unwrap().len(), MAX_MESSAGE);
+    let bomb = vec![b' '; MAX_MESSAGE + 1];
+    assert!(is_protocol_error(push_all(&bomb)));
+}
+
+#[test]
+fn damaged_compressed_messages_are_protocol_errors() {
+    let message: Vec<u8> = (0..20_000u32)
+        .flat_map(|i| {
+            (i.wrapping_mul(2_654_435_761) >> 12)
+                .to_string()
+                .into_bytes()
+        })
+        .collect();
+    let packed = deflate(&message).unwrap();
+    for cut in [
+        0,
+        1,
+        2,
+        packed.len() / 2,
+        packed.len() - 4,
+        packed.len() - 1,
+    ] {
+        assert!(
+            is_protocol_error(inflate(&packed[..cut], MAX_MESSAGE)),
+            "{cut}"
+        );
+    }
+    for at in [0, 1, packed.len() / 2, packed.len() - 1] {
+        let mut corrupt = packed.clone();
+        corrupt[at] ^= 0x55;
+        assert!(is_protocol_error(inflate(&corrupt, MAX_MESSAGE)), "{at}");
+    }
+    let mut trailing = packed.clone();
+    trailing.push(0);
+    assert!(is_protocol_error(inflate(&trailing, MAX_MESSAGE)));
+    assert!(is_protocol_error(inflate(&message, MAX_MESSAGE)));
+}
+
+#[test]
+fn a_compressed_message_is_refused_unless_it_was_offered() {
+    let mut frame = vec![2];
+    frame.extend(deflate(b"{\"type\":\"ping\"}").unwrap());
+    assert!(is_protocol_error(FrameAssembler::default().push(&frame)));
+    let mut assembler = FrameAssembler::default();
+    assembler.accept_deflate();
+    assert_eq!(
+        assembler.push(&frame).unwrap().unwrap(),
+        b"{\"type\":\"ping\"}"
+    );
 }
