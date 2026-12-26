@@ -3,6 +3,9 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use flate2::Compression;
+use flate2::bufread::ZlibDecoder;
+use flate2::write::ZlibEncoder;
 use parking_lot::Mutex;
 use snow::{Builder, HandshakeState, TransportState};
 
@@ -26,6 +29,9 @@ pub(crate) const MAX_PACKET: usize = u16::MAX as usize;
 pub(crate) const MAX_FRAME_PAYLOAD: usize = 60_000;
 pub(crate) const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 const FLAG_MORE: u8 = 0x01;
+const FLAG_DEFLATE: u8 = 0x02;
+const DEFLATE_MIN: usize = 16 * 1024;
+const DEFLATE_LEVEL: u32 = 2;
 const TAG_LEN: usize = 16;
 
 #[derive(Clone, Debug)]
@@ -152,12 +158,40 @@ pub(crate) fn split_frames(message: &[u8]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+pub(crate) fn deflate(message: &[u8]) -> io::Result<Vec<u8>> {
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::new(DEFLATE_LEVEL));
+    encoder.write_all(message)?;
+    encoder.finish()
+}
+
+pub(crate) fn inflate(packed: &[u8], limit: usize) -> Result<Vec<u8>> {
+    let mut decoder = ZlibDecoder::new(packed).take(limit as u64 + 1);
+    let mut message = Vec::new();
+    decoder
+        .read_to_end(&mut message)
+        .map_err(|e| SyncError::protocol(format!("Unreadable compressed message: {e}")))?;
+    if message.len() > limit {
+        return Err(SyncError::protocol("A message was larger than the limit."));
+    }
+    if !decoder.into_inner().into_inner().is_empty() {
+        return Err(SyncError::protocol(
+            "A compressed message had bytes after its end.",
+        ));
+    }
+    Ok(message)
+}
+
 #[derive(Default)]
 pub(crate) struct FrameAssembler {
     pending: Vec<u8>,
+    accepts_deflate: bool,
 }
 
 impl FrameAssembler {
+    pub fn accept_deflate(&mut self) {
+        self.accepts_deflate = true;
+    }
+
     pub fn push(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>> {
         let Some((&flag, payload)) = frame.split_first() else {
             return Err(SyncError::protocol("An empty frame arrived."));
@@ -165,14 +199,24 @@ impl FrameAssembler {
         if payload.len() > MAX_FRAME_PAYLOAD {
             return Err(SyncError::protocol("A frame was larger than 60000 bytes."));
         }
+        let deflated = flag & FLAG_DEFLATE != 0;
+        if deflated && !self.accepts_deflate {
+            return Err(SyncError::protocol(
+                "A compressed message arrived that this side did not offer to read.",
+            ));
+        }
         if self.pending.len() + payload.len() > MAX_MESSAGE {
             return Err(SyncError::protocol("A message was larger than the limit."));
         }
         self.pending.extend_from_slice(payload);
         if flag & FLAG_MORE != 0 {
-            Ok(None)
+            return Ok(None);
+        }
+        let message = std::mem::take(&mut self.pending);
+        if deflated {
+            inflate(&message, MAX_MESSAGE).map(Some)
         } else {
-            Ok(Some(std::mem::take(&mut self.pending)))
+            Ok(Some(message))
         }
     }
 }
@@ -335,12 +379,24 @@ impl Channel {
     }
 
     pub fn send_json(&self, json: &[u8]) -> Result<()> {
+        self.send_message(json, 0)
+    }
+
+    pub fn send_bulk_json(&self, json: &[u8]) -> Result<()> {
+        if json.len() < DEFLATE_MIN {
+            return self.send_json(json);
+        }
+        self.send_message(&deflate(json)?, FLAG_DEFLATE)
+    }
+
+    fn send_message(&self, message: &[u8], flags: u8) -> Result<()> {
         if self.is_closed() {
             return Err(SyncError::io("The connection is closed."));
         }
         let mut writer = self.writer.lock();
         let mut ciphertext = vec![0u8; MAX_FRAME_PAYLOAD + 1 + TAG_LEN];
-        for frame in split_frames(json) {
+        for mut frame in split_frames(message) {
+            frame[0] |= flags;
             let len = self
                 .transport
                 .lock()
@@ -387,6 +443,10 @@ pub(crate) struct Inbox {
 }
 
 impl Inbox {
+    pub fn accept_deflate(&mut self) {
+        self.frames.accept_deflate();
+    }
+
     pub fn poll(&mut self, channel: &Channel) -> Result<Option<Message>> {
         loop {
             let Some(packet) = self.packets.read(&mut self.stream)? else {

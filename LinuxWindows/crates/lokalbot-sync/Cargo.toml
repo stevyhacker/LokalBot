@@ -38,6 +38,7 @@ uniffi.workspace = true
 if-addrs.workspace = true
 getrandom.workspace = true
 base64.workspace = true
+flate2 = "1"
 
 [dev-dependencies]
 tempfile.workspace = true

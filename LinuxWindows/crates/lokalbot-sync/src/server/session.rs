@@ -221,6 +221,7 @@ fn run_session(
         tuning: tuning.clone(),
         sent_seq: 0,
         syncing: false,
+        deflate: false,
         asked: false,
         uploading: false,
         incoming: None,
@@ -284,6 +285,7 @@ struct Worker<'a> {
     tuning: Tuning,
     sent_seq: u64,
     syncing: bool,
+    deflate: bool,
     asked: bool,
     uploading: bool,
     incoming: Option<Incoming>,
@@ -292,13 +294,14 @@ struct Worker<'a> {
 impl Worker<'_> {
     fn run(&mut self) -> Result<()> {
         let deadline = Instant::now() + self.tuning.handshake_timeout;
-        let (cursor, purpose) = loop {
+        let (cursor, purpose, deflate) = loop {
             match self.next(Some(deadline)) {
                 Some(Event::Message(Message::Hello {
                     protocol_version,
                     schema_version,
                     cursor,
                     purpose,
+                    deflate,
                     ..
                 })) => {
                     if protocol_version > PROTOCOL_VERSION || schema_version > SCHEMA_VERSION {
@@ -308,7 +311,7 @@ impl Worker<'_> {
                         );
                         return Ok(());
                     }
-                    break (cursor, purpose);
+                    break (cursor, purpose, deflate);
                 }
                 Some(
                     Event::Message(Message::Ping | Message::Unknown)
@@ -342,6 +345,7 @@ impl Worker<'_> {
         match purpose.as_str() {
             "sync" => {
                 self.syncing = true;
+                self.deflate = deflate;
                 self.catch_up(cursor)?;
             }
             "ask" => {}
@@ -488,7 +492,11 @@ impl Worker<'_> {
             r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}}}"#,
             items.join(",")
         );
-        self.channel.send_json(json.as_bytes())
+        if self.deflate {
+            self.channel.send_bulk_json(json.as_bytes())
+        } else {
+            self.channel.send_json(json.as_bytes())
+        }
     }
 
     fn apply(&mut self, op: Value) -> Result<()> {

@@ -39,6 +39,8 @@ pub(crate) enum Message {
         cursor: u64,
         #[serde(default = "sync_purpose")]
         purpose: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        deflate: bool,
     },
     Op {
         op: Value,

@@ -53,7 +53,8 @@ length followed by that many bytes (max 65535).
    **frame**: 1 flag byte + payload. Flag bit 0 = "more frames follow for
    this message". A message is the concatenation of its frames' payloads:
    UTF-8 JSON, one object, with a `type` field. Senders split messages into
-   frames of at most 60000 payload bytes.
+   frames of at most 60000 payload bytes. Flag bit 1 = "this message is
+   compressed" (see Compression) and is set on every frame of it.
 
 Idle connections send `{"type":"ping"}` every 20 s; either side closes after
 60 s without a packet.
@@ -114,7 +115,7 @@ Client → host:
 
 | type | fields | meaning |
 | --- | --- | --- |
-| `hello` | `protocolVersion` (1), `schemaVersion` (1), `deviceId`, `cursor` (u64), `purpose` (`"sync"`, `"ask"` or `"upload"`) | First message of every session |
+| `hello` | `protocolVersion` (1), `schemaVersion` (1), `deviceId`, `cursor` (u64), `purpose` (`"sync"`, `"ask"` or `"upload"`), `deflate`? (bool) | First message of every session |
 | `op` | `op` (see records.md, Ops) | A change made on the phone |
 | `ask` | `request` (see records.md, Ask) | A question for the Mac |
 | `uploadBegin` | `uploadId` (UUID), `byteCount`, `sha256` (hex), `recording` | A recording this device wants to send |
@@ -157,6 +158,22 @@ Flow for `purpose: "sync"`:
 4. The connection stays open; the host pushes new `records` batches
    (`done: true`) as it publishes them, until either side sends `bye` or
    closes.
+
+### Compression
+
+A client that can read compressed messages says `"deflate": true` in a `sync`
+`hello`. The host may then send any `records` message of at least 16 KiB of
+JSON as one complete zlib stream (RFC 1950), made before the message is split
+into frames and encrypted. Each message is compressed on its own; nothing
+carries over from one to the next. Every other message, in either direction and
+for every other purpose, stays plain.
+
+The receiver closes the connection when a compressed message arrives that it
+didn't offer to read, expands past 64 MiB (the limit for a plain message), is
+damaged or cut short, or has bytes after the end of its stream.
+
+An older host ignores the field and sends plain records. An older client never
+offers, so it gets plain records.
 
 Flow for `purpose: "ask"`: `hello` → `welcome` → `ask` → `askDelta`* →
 `askDone` or `askFailed` → close. No records are sent.

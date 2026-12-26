@@ -1255,6 +1255,7 @@ fn a_newer_protocol_version_is_refused() {
             device_id: phone.device_id.clone(),
             cursor: 0,
             purpose: "sync".into(),
+            deflate: false,
         })
         .unwrap();
     let seen = recv_until(&channel, &mut inbox, |m| matches!(m, Message::Error { .. }));
@@ -1298,4 +1299,79 @@ fn stopping_the_server_closes_sessions_and_it_can_start_again() {
     assert!(host.server.is_running());
     let address = format!("127.0.0.1:{}", host.server.bound_port());
     assert_eq!(phone.client.sync(vec![address]).unwrap().received, 0);
+}
+
+fn publish_long_transcript(host: &Host) -> usize {
+    let segments: Vec<Value> = (0..4_000)
+        .map(
+            |i| json!({ "start": i, "end": i + 1, "speaker": "Maya", "text": format!("line {i}") }),
+        )
+        .collect();
+    let body = json!({ "meetingId": DESIGN_REVIEW, "segments": segments }).to_string();
+    host.server
+        .publish("transcript".into(), DESIGN_REVIEW.into(), body.clone())
+        .unwrap();
+    body.len()
+}
+
+fn counting_proxy(host_port: u16) -> (String, Arc<AtomicUsize>) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let from_host = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&from_host);
+    std::thread::spawn(move || {
+        let (mut phone, _) = listener.accept().unwrap();
+        let mut host = TcpStream::connect(("127.0.0.1", host_port)).unwrap();
+        let (mut phone_in, mut host_out) = (phone.try_clone().unwrap(), host.try_clone().unwrap());
+        std::thread::spawn(move || std::io::copy(&mut phone_in, &mut host_out));
+        let mut buffer = [0u8; 16 * 1024];
+        while let Ok(read) = host.read(&mut buffer) {
+            if read == 0 || phone.write_all(&buffer[..read]).is_err() {
+                break;
+            }
+            count.fetch_add(read, Ordering::SeqCst);
+        }
+    });
+    (address, from_host)
+}
+
+#[test]
+fn a_sync_sends_large_batches_compressed() {
+    let host = Host::new();
+    let transcript = publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (address, from_host) = counting_proxy(host.server.bound_port());
+    let report = phone.client.sync(vec![address.clone()]).unwrap();
+    assert_eq!(report.address, address);
+    let sent = from_host.load(Ordering::SeqCst);
+    assert!(sent > 0 && sent < transcript / 2, "{sent} of {transcript}");
+    let received = phone.client.transcript(DESIGN_REVIEW.into()).unwrap();
+    assert!(received.unwrap().contains("line 3999"));
+}
+
+#[test]
+fn a_phone_that_does_not_offer_compression_gets_plain_records() {
+    let host = Host::new();
+    publish_long_transcript(&host);
+    let phone = Phone::paired(&host);
+    let (channel, mut inbox) = phone.client.connect_raw().unwrap();
+    channel
+        .send(&Message::Hello {
+            protocol_version: 1,
+            schema_version: 1,
+            device_id: phone.device_id.clone(),
+            cursor: 0,
+            purpose: "sync".into(),
+            deflate: false,
+        })
+        .unwrap();
+    let seen = recv_until(&channel, &mut inbox, |m| {
+        matches!(m, Message::Records { done: true, .. })
+    });
+    let items = seen.iter().map(|m| match m {
+        Message::Records { items, .. } => items.len(),
+        _ => 0,
+    });
+    assert_eq!(items.sum::<usize>(), 19);
 }
