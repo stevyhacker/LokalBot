@@ -164,7 +164,17 @@ jobs:
         run: mkdir -p Vendor/llama-cpp Vendor/sherpa-onnx
 
       - name: Cache native vendors
+        id: runtimes
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            Vendor/llama-cpp
+            Vendor/sherpa-onnx
+          key: runtimes-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
+
+      - name: Seed native runtimes from the previous cache
+        if: steps.runtimes.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: Vendor
           key: vendor-${{ runner.os }}-${{ hashFiles('Scripts/build/fetch-llama.sh', 'Scripts/build/fetch-sherpa.sh') }}
