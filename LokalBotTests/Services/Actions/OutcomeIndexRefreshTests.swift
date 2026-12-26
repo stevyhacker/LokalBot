@@ -44,7 +44,7 @@ final class OutcomeIndexRefreshTests: XCTestCase {
                               endedAt: start.addingTimeInterval(1_800), relativePath: "meetings/\(name)")
         let folder = folder(meeting)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let transcript = Transcript(segments: [.init(start: 0, end: 4, speaker: "me", text: "Synthetic \(name)")])
+        let transcript = Transcript(segments: [.init(start: 0, end: 4, speaker: "me", text: "Synthetic \(name)")], engine: "synthetic")
         try JSONEncoder().encode(transcript).write(to: folder.appendingPathComponent("transcript.json"))
         var outcomes = MeetingOutcomes(actionItems: [
             .init(text: action ?? "Send the synthetic \(name) report", owner: "Me", due: "by Friday"),
@@ -141,7 +141,7 @@ final class OutcomeIndexRefreshTests: XCTestCase {
         index.refresh(meetings: [meeting])
         XCTAssertEqual(index.allActionThreads.first?.latestReference.meetingTitle, meeting.displayTitle)
 
-        let transcript = Transcript(segments: [.init(start: 0, end: 4, speaker: "me", text: "Replaced")])
+        let transcript = Transcript(segments: [.init(start: 0, end: 4, speaker: "me", text: "Replaced")], engine: "synthetic")
         try JSONEncoder().encode(transcript)
             .write(to: folder(meeting).appendingPathComponent("transcript.json"), options: .atomic)
         index.refresh(meetings: [meeting])
