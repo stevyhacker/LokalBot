@@ -265,6 +265,10 @@ A new run cancels the same group's running one, so a website push must either st
 
 Where: `Scripts/tests/test_ci_pipeline.py` (`test_a_website_push_starts_nothing_that_cancels_a_candidates_gates`).
 
+### Mac validation downloads products outside the checkout
+
+Unit, UI and nightly jobs can download the current run's products while Git checks out the source. They use the runner's temporary directory so checkout cleanup cannot remove a partial download. Each job waits for both operations and selects Xcode before validating the manifest and unpacking. The build jobs restore Swift packages to their own directory during native setup, using the checked-in dependency pins. Compiler cache and evidence uploads can finish alongside product packaging because they read different directories.
+
 ### Workflows learn whether a secret is set through env, not from an `if:`
 
 A secret is not readable in an `if:`, so its presence travels through env; a drift run without the key is then a notice on pull requests and a failure elsewhere.
