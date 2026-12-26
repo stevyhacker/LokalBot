@@ -161,12 +161,20 @@ Flow for `purpose: "sync"`:
 
 ### Compression
 
-A client that can read compressed messages says `"deflate": true` in a `sync`
-`hello`. The host may then send any `records` message of at least 16 KiB of
-JSON as one complete zlib stream (RFC 1950), made before the message is split
-into frames and encrypted. Each message is compressed on its own; nothing
-carries over from one to the next. Every other message, in either direction and
-for every other purpose, stays plain.
+A client whose cursor is 0 and that can read compressed messages says
+`"deflate": true` in its `sync` `hello`. A client with any other cursor doesn't
+offer. The host stores, for each paired device, its seq at that device's first
+sync `hello` with cursor 0, or 0 if the first one it sees has another cursor.
+The value never changes until the device is removed or pairs again. The host may
+compress a `records` message only if it is at least 16 KiB of JSON and every
+record in it has a `seq` no higher than that value. A record that changed since
+then travels plain, and so does everything else in its message, even when a cut
+first sync starts over or a client claims cursor 0 again. Every other message,
+in either direction and for every other purpose, stays plain.
+
+A compressed message is one complete zlib stream (RFC 1950), made before the
+message is split into frames and encrypted. Each message is compressed on its
+own; nothing carries over from one to the next.
 
 The receiver closes the connection when a compressed message arrives that it
 didn't offer to read, expands past 64 MiB (the limit for a plain message), is
