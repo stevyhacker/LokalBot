@@ -2080,9 +2080,14 @@ final class AppState: ObservableObject {
         }
         let task = Task { @MainActor in
             guard prepareRecordingForTermination() else { return false }
-            await meetingDeletion?.value
             interactive = false
             settingsStore.flush()
+            meetingRadarFinishTask?.cancel()
+            meetingRadarFinishTask = nil
+            cachedMeetingRadar?.stop()
+            cachedChat?.stop()
+            await flushCotypingPersistence()
+            await meetingDeletion?.value
             cachedSettingsControl?.stop()
             companionHost?.stop()
             agentInstaller.cancel()
@@ -2095,8 +2100,6 @@ final class AppState: ObservableObject {
             libraryLoadTask = nil
             outcomeRefreshTask?.cancel()
             outcomeRefreshTask = nil
-            meetingRadarFinishTask?.cancel()
-            meetingRadarFinishTask = nil
             modelChecksRefreshTask?.cancel()
             modelChecksRefreshTask = nil
 #if DEBUG
@@ -2145,15 +2148,10 @@ final class AppState: ObservableObject {
             cachedCodingAgentEvidence?.stop()
             cachedDayDigest?.stopAutomaticGeneration()
             cachedHealthScheduler?.stop()
-            cachedMeetingRadar?.stop()
             cachedScreenImages?.stop()
-            cachedChat?.stop()
             cachedDictation?.stop()
             cachedCotyping?.stop()
-            await cachedCotypingLearning?.flushPersistence()
-            if cachedCotyping != nil {
-                await CotypingStatsStore.shared.flushPersistence()
-            }
+            await flushCotypingPersistence()
             await cachedAgentSessions?.shutdownAll()
             await cachedCotypingEngine?.unload()
             await LlamaServer.shared.stop()
@@ -2169,6 +2167,11 @@ final class AppState: ObservableObject {
         let completed = await task.value
         if !completed { terminationCleanupTask = nil }
         return completed
+    }
+
+    private func flushCotypingPersistence() async {
+        await cachedCotypingLearning?.flushPersistence()
+        if cachedCotyping != nil { await CotypingStatsStore.shared.flushPersistence() }
     }
 
     func recordingContext(for detectedApp: MeetingDetector.DetectedApp?) -> MeetingDetectionContext? {
