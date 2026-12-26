@@ -295,6 +295,8 @@ jobs:
       # Installs the archive with install.sh into a scratch home, then has it
       # update itself from a signed feed on 127.0.0.1 and relaunch.
       - name: Check updating from a local feed
+        id: update
+        background: true
         run: |
           cargo build --release --locked -p lokalbot-update --bin lokalbot-update-feed
           archive=$(ls dist/LokalBot-*-linux-x86_64.tar.gz)
@@ -306,13 +308,10 @@ jobs:
           if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
             sudo apt-get install -y --no-install-recommends hsetroot xfce4-panel x11-utils dbus-daemon
           fi
-          bin="${CARGO_TARGET_DIR:-target}/release/lokalbot"
-          root="$RUNNER_TEMP/library"
-          LOKALBOT_STORAGE_ROOT="$root" "$bin" --seed-demo
-          pages="today actions meetings timeline people projects ask agent quick-recall settings settings-models settings-files settings-devices settings-personal-context"
-          CAPTURE_WAIT=10 scripts/ci/capture-linux.sh "$bin" "$root" "$RUNNER_TEMP/screenshots" $pages
-          python3 -c "import json,sys; p=sys.argv[1]; s=json.load(open(p)) if __import__('os').path.exists(p) else {}; s['appTheme']='dark'; json.dump(s, open(p,'w'))" "$root/settings.json"
-          CAPTURE_WAIT=10 CAPTURE_SUFFIX=-dark scripts/ci/capture-linux.sh "$bin" "$root" "$RUNNER_TEMP/screenshots" today meetings ask
+          scripts/ci/capture-linux-pages.sh "${CARGO_TARGET_DIR:-target}/release/lokalbot" "$RUNNER_TEMP/screenshots"
+
+      - name: Wait for the update check
+        wait: update
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
