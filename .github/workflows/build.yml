@@ -268,6 +268,11 @@ jobs:
       workday: ${{ steps.workday.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Prepare the pinned Silero model for offline tests
+        id: silero
+        background: true
+        timeout-minutes: 3
+        run: python3 Scripts/test/prepare-unit-vad.py "$HOME/Library/Application Support/FluidAudio/Models/silero-vad"
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
@@ -282,6 +287,8 @@ jobs:
         run: python3 Scripts/ci/test-products.py unpack unit
       - name: Fetch pinned Bun for the model stub
         run: echo "TEST_RUNNER_LOKALBOT_TEST_BUN=$(bash Scripts/ci/fetch-bun.sh | tail -1)" >> "$GITHUB_ENV"
+      - name: Require the verified Silero model before starting test processes
+        wait: silero
       # The workday and the crash probe run beside the unit tests instead of
       # waiting for another macOS runner. Each keeps its own library, defaults
       # suite, temp folder and stub port. The workday reports through the

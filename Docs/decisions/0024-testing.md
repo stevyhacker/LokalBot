@@ -37,6 +37,8 @@ Where: `LokalBotTests/Engines/LlamaCoreSmokeTests.swift` (`testBackendInitAndDef
 
 Build asks Xcode to distribute unit test classes across two workers in a single test invocation. This leaves capacity for the synthetic workday, recovery probe and script tests that already run on the same machine. A single result bundle keeps the full list of opt-in skips enforceable. Local schemes and UI test scheduling are independent of this setting.
 
+The installed Silero speech test can run before anything else has populated FluidAudio's model directory. On the fresh hosted Mac, Build prepares the model alongside test product retrieval and verifies every file against the app's pinned speech catalog before starting the workday or XCTest. The test stays offline and must run regardless of class order.
+
 ### Unit tests build outside the checkout, one folder per checkout
 
 A test host inside `~/Documents` makes macOS ask for access to Documents after every build.
