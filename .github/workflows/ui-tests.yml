@@ -100,6 +100,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Scripts/ci/build-relevance.py
+            /Scripts/ci/ui-relevance.py
+            /Scripts/build/build-infer-xcframework.sh
       - name: Decide whether the UI suite must run
         id: decide
         env:
@@ -357,6 +362,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.changes.outputs.relevant == 'true'
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Scripts/ci/ui-shards.py
+            /Scripts/ci/ui-durations.json
+            /LokalBotUITests/
       - name: Require the relevance decision
         if: needs.changes.result != 'success'
         run: |
