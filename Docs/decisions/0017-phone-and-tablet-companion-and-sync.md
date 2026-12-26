@@ -225,6 +225,21 @@ When a device's op is applied, the records it changed are sent before the op's r
 
 Where: `LinuxWindows/crates/lokalbot-engine/src/companion/host.rs` (`Delegate::apply_op`).
 
+### An interrupted catch-up continues from a mark the host still holds
+
+A first sync used to keep its position only at the end, so on a connection that dropped every few seconds it sent the same newest records each time and never finished. The host now sends a `resume` value with each batch, and the phone stores it in the same transaction as the records. Sending too much is harmless and skipping a record is not, so everything about it fails towards sending again:
+
+- A position is a place in the newest-first list, taken from the list and not from the record as sent. A record edited while the list is being sent may already have moved, and its new place would skip the ones in between.
+- A position covers only records whose `seq` is at or below its snapshot. Edits, moves and deletions raise `seq`, so they are always sent. New meetings also come first after a cut, instead of waiting behind the backlog; that is why a position can hold several steps, at most 8.
+- Each snapshot has a random mark in the host's `sync_snapshots` table (the newest 64 are kept). A database ID would survive restoring an older copy, whose counter can later pass the snapshot with different records. A mark written at the snapshot cannot, because any copy that holds it also holds everything up to that snapshot. The phone's older `cursor` has no such mark, so a recreated or rolled-back library whose counter passes it can still skip records there. Marking it would mean a host write on every sync and overriding the phone's record versions; pairing again fixes it.
+- The table also stores the order of record kinds, so a version that changes `KINDS` ignores older positions. A change to the comparison itself (`Position::cmp`) must do the same.
+
+Marks show which snapshot a position belongs to, not that the position is right or that the phone holds the records before it. A damaged `sortKey` that still parsed once skipped 55 of 100 records and still moved the cursor. A checksum would catch damage but not an intact position beside the wrong records. So when the host skips anything, its last batch carries a digest of every record the phone should now hold after its cursor, and the phone compares it with its own table in the transaction that would move the cursor. A mismatch drops the position and sends everything after the cursor again, once, in the same sync. The digest covers `kind`, `key` and `seq`, not the body, because the phone edits bodies for pending renames.
+
+At the end the cursor becomes the host's `lastSeq`. It used to take the highest `seq` seen, which could pass an edit made during the sync to a record that had already been sent.
+
+Where: `LinuxWindows/crates/lokalbot-sync/src/server/resume.rs`, `LinuxWindows/crates/lokalbot-sync/src/server/store.rs` (`HostStore::catch_up`, `HostStore::mark_snapshot`), `LinuxWindows/crates/lokalbot-sync/src/client/store.rs` (`ClientStore::apply`).
+
 ### A phone's action op is matched by its text snapshot, never guessed
 
 Action ids are content hashes, so reprocessing a meeting can change them while the phone still holds the old one. The op's text snapshot then finds the action when exactly one matches; anything else is reported back as unmatched.

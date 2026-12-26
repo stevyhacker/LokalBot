@@ -178,6 +178,7 @@ fn unknown_message_types_and_fields_are_ignored() {
             device_id: "d".into(),
             cursor: 7,
             purpose: "ask".into(),
+            resume: None,
         }
     );
     let json = serde_json::to_value(Message::OpResult {

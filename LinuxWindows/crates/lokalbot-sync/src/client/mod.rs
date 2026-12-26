@@ -30,7 +30,7 @@ pub use self::recordings::{RecordingInfo, UploadListener, UploadReport};
 pub use self::search::SearchHit;
 #[cfg(test)]
 pub(crate) use self::search::cjk as search_cjk;
-use self::store::{ClientStore, Pairing};
+use self::store::{ClientStore, Pairing, Progress};
 
 const EXPIRY_GRACE_SECS: i64 = 120;
 
@@ -374,13 +374,26 @@ impl SyncClient {
                 "This device is paired with a computer; unpair it first.",
             ));
         }
-        let applied = store.apply(&envelopes)?;
+        let applied = store.apply(&envelopes, Progress::Unchanged)?;
         store.set_sample()?;
         Ok(applied.received + applied.deleted)
     }
 
     pub fn is_sample(&self) -> Result<bool> {
         self.store.lock().is_sample()
+    }
+}
+
+impl SyncReport {
+    fn to(address: &str) -> Self {
+        Self {
+            received: 0,
+            deleted: 0,
+            ops_applied: 0,
+            cursor: 0,
+            address: address.to_owned(),
+            finished_at: String::new(),
+        }
     }
 }
 
@@ -412,8 +425,9 @@ impl SyncClient {
             .pairing()?
             .ok_or_else(SyncError::not_paired)?;
         let (channel, mut inbox, address) = self.connect(&pairing, &[], &tuning, None)?;
-        let report = self.run_sync(&channel, &mut inbox, &tuning, &address, None);
-        self.finish(report)?;
+        let mut report = SyncReport::to(&address);
+        let result = self.run_sync(&channel, &mut inbox, &tuning, None, &mut report);
+        self.finish(result)?;
         Ok((channel, inbox))
     }
 
@@ -435,12 +449,11 @@ impl SyncClient {
     }
 
     pub(crate) fn apply_batch(&self, items: &[Envelope], done_last_seq: Option<u64>) -> Result<()> {
-        let mut store = self.store.lock();
-        store.apply(items)?;
-        if let Some(last_seq) = done_last_seq {
-            let cursor = store.cursor()?.max(last_seq);
-            store.set_cursor(cursor)?;
-        }
+        let progress = done_last_seq.map_or(Progress::Unchanged, |last_seq| Progress::CaughtUp {
+            last_seq,
+            expected: None,
+        });
+        self.store.lock().apply(items, progress)?;
         Ok(())
     }
 }
@@ -586,15 +599,25 @@ impl SyncClient {
             .lock()
             .pairing()?
             .ok_or_else(SyncError::not_paired)?;
-        let (channel, mut inbox, address) =
-            self.connect(&pairing, extra_addresses, &tuning, cancel)?;
-        let _guard = cancel::guard_channel(cancel, &channel)?;
-        let result = self.run_sync(&channel, &mut inbox, &tuning, &address, cancel);
-        if result.is_ok() {
-            let _ = channel.send(&Message::Bye);
+        let mut report = SyncReport::to("");
+        for _ in 0..2 {
+            let (channel, mut inbox, address) =
+                self.connect(&pairing, extra_addresses, &tuning, cancel)?;
+            let _guard = cancel::guard_channel(cancel, &channel)?;
+            report.address = address;
+            let result = self.run_sync(&channel, &mut inbox, &tuning, cancel, &mut report);
+            if result.is_ok() {
+                let _ = channel.send(&Message::Bye);
+            }
+            channel.close();
+            if cancel::settle(cancel, self.finish(result))? {
+                return Ok(report);
+            }
+            log::warn!("companion sync: the resumed library was incomplete; sending it again");
         }
-        channel.close();
-        cancel::settle(cancel, self.finish(result))
+        Err(SyncError::io(
+            "The library on this device didn't match your computer's. Sync again.",
+        ))
     }
 
     fn ask_with(
@@ -699,12 +722,17 @@ impl SyncClient {
         purpose: &str,
         cancel: Option<&CancelToken>,
     ) -> Result<String> {
+        let resume = match purpose {
+            "sync" => Some(self.store.lock().resume()?.unwrap_or_default()),
+            _ => None,
+        };
         channel.send(&Message::Hello {
             protocol_version: PROTOCOL_VERSION,
             schema_version: crate::wire::SCHEMA_VERSION,
             device_id: self.device_id.clone(),
             cursor,
             purpose: purpose.into(),
+            resume,
         })?;
         let deadline = Instant::now() + tuning.handshake_timeout;
         loop {
@@ -724,9 +752,9 @@ impl SyncClient {
         channel: &Channel,
         inbox: &mut Inbox,
         tuning: &Tuning,
-        address: &str,
         cancel: Option<&CancelToken>,
-    ) -> Result<SyncReport> {
+        report: &mut SyncReport,
+    ) -> Result<bool> {
         let cursor = self.store.lock().cursor()?;
         let mac_name = self.hello(channel, inbox, tuning, cursor, "sync", cancel)?;
         self.update_mac_name(&mac_name)?;
@@ -736,35 +764,29 @@ impl SyncClient {
             channel.send(&Message::Op { op: op.body })?;
             waiting.insert(op.op_id);
         }
-        let mut report = SyncReport {
-            received: 0,
-            deleted: 0,
-            ops_applied: 0,
-            cursor,
-            address: address.to_owned(),
-            finished_at: String::new(),
-        };
         let mut caught_up = false;
-        let mut highest_seen = cursor;
         while !caught_up || !waiting.is_empty() {
             match inbox.recv_cancellable(channel, tuning, None, cancel)? {
                 Message::Records {
                     items,
                     last_seq,
                     done,
+                    resume,
                 } => {
-                    highest_seen = items
-                        .iter()
-                        .map(|item| item.seq)
-                        .fold(highest_seen, u64::max);
+                    let progress = match resume {
+                        expected if done => Progress::CaughtUp { last_seq, expected },
+                        Some(token) => Progress::Resumable(token),
+                        None => Progress::Unchanged,
+                    };
                     let mut store = self.store.lock();
-                    let applied = store.apply(&items)?;
+                    let applied = store.apply(&items, progress)?;
                     report.received += applied.received;
                     report.deleted += applied.deleted;
+                    if applied.incomplete {
+                        return Ok(false);
+                    }
                     if done {
-                        let cursor = store.cursor()?.max(last_seq).max(highest_seen);
-                        store.set_cursor(cursor)?;
-                        report.cursor = cursor;
+                        report.cursor = store.cursor()?;
                         caught_up = true;
                     }
                 }
@@ -791,8 +813,8 @@ impl SyncClient {
         report.finished_at = now_iso();
         self.store
             .lock()
-            .record_sync(&report.finished_at, address)?;
-        Ok(report)
+            .record_sync(&report.finished_at, &report.address)?;
+        Ok(true)
     }
 
     fn update_mac_name(&self, mac_name: &str) -> Result<()> {
@@ -825,6 +847,7 @@ fn run_ask(
         device_id: device_id.to_owned(),
         cursor: 0,
         purpose: "ask".into(),
+        resume: None,
     })?;
     let mut asked = false;
     let mut deadline = Instant::now() + tuning.handshake_timeout;

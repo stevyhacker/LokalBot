@@ -12,6 +12,14 @@ pub(crate) const MANIFEST_KEY: &str = "library";
 
 pub(crate) const KINDS: [&str; 6] = [MANIFEST, MEETING, TRANSCRIPT, DAY, PERSON, PROJECT];
 
+pub(crate) const REMOVED_KINDS: [&str; 2] = ["reviewDocument", "reviewFollowUp"];
+
+pub(crate) fn holdings_digest(mut held: Vec<(String, String, u64)>) -> String {
+    held.retain(|(kind, ..)| !REMOVED_KINDS.contains(&kind.as_str()));
+    held.sort_unstable();
+    content_hash(&serde_json::to_string(&held).expect("strings and numbers serialise"))
+}
+
 pub(crate) fn kind_rank(kind: &str) -> i64 {
     KINDS
         .iter()
