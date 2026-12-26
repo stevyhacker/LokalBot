@@ -333,6 +333,20 @@ A Timeline list row shows "9:10" on a 12-hour clock, without AM or PM (the list 
 
 Where: `LokalBot/Models/Timeline/TimelineDayList.swift` (`TimelineListClock`).
 
+### On Windows and Linux, a page rebuilds the library only while it shows
+
+Every new activity block and stored capture advances `AppData.revision`. People, Projects and Timeline used to reload on each one even when another page was showing, and People and Projects each re-read every transcript, summary and outcome file, which cost seconds of processor time per window switch in a large library. They now reload only when they show and are out of date, as Actions does. On the Mac, views exist only while they show, so there is nothing to gate.
+
+People and Projects share one build (`LibraryProfiles`). One build runs at a time; changes that arrive meanwhile cause a single later build. It is preloaded once, three seconds after the library first loads, so opening either page shows its last contents at once and replaces them when the new build arrives.
+
+An explicit deletion drops the old contents of all three pages at once, whether they are showing or hidden, and a build that started before the deletion is thrown away. The next time one of them opens it says it is loading. `evidence::removals` counts deletions per library: meetings, screen moments, time ranges, retention, coding-agent sessions, saved moments and cleared work memory. It is separate from `AppData.revision`, which also advances for every new activity block.
+
+Because a page can now open with older contents, an edit to people or projects must not write back the copy on screen: that would overwrite a project assignment made from Timeline. Each edit is saved as a change applied to the file as it is on disk at that moment, under the library lock, never as a copy of the whole file from the page. So nothing the page has not seen yet can be lost, whether it came from Timeline, an earlier edit or a save of the other file. Saves run in the order the edits were made. A project's generated note is removed only after the edit that merged or untracked it has been saved.
+
+A minimized window keeps its page, so People or Projects still rebuild there if one of them was showing.
+
+Where: `LinuxWindows/crates/lokalbot-app/src/pages/library_profiles.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/timeline/mod.rs` (`TimelinePage.on_data_changed`), `LinuxWindows/crates/lokalbot-core/src/evidence.rs` (`removals`).
+
 ## Consequences
 
 - A menu-bar-only launch must show no window and closing the window must not quit; changes to the launch path have to keep window restoration off before SwiftUI starts and the eviction backstop in place.

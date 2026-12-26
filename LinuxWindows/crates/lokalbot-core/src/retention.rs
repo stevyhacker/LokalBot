@@ -400,7 +400,9 @@ impl Library {
         let mut report = if review.is_empty() && orphaned.is_empty() {
             RetentionReport::default()
         } else {
-            self.execute_retention(&review, &orphaned)?
+            let result = self.execute_retention(&review, &orphaned);
+            evidence::record_removal(self.paths().root());
+            result?
         };
         report.days = review.distinct_evidence_days(&orphaned.timestamps());
         if !self.is_read_only() {
@@ -777,7 +779,9 @@ mod tests {
             )
             .unwrap();
 
+        let removals = evidence::removals(library.paths().root());
         let report = library.apply_retention(&Settings::default(), now).unwrap();
+        assert!(evidence::removals(library.paths().root()) > removals);
         assert_eq!(report.texts_removed, 1);
         assert_eq!(report.activity_titles_cleared, 1);
         let expired = library.screen_moment(expired).unwrap().unwrap();
@@ -1058,7 +1062,9 @@ mod tests {
 
         let with_saved = library.capture_deletion_review(start, end, true).unwrap();
         assert_eq!(with_saved.saved_included(), 1);
+        let removals = evidence::removals(library.paths().root());
         library.apply_capture_deletion_review(&with_saved).unwrap();
+        assert!(evidence::removals(library.paths().root()) > removals);
         assert!(library.screen_moment(saved).unwrap().is_none());
     }
 

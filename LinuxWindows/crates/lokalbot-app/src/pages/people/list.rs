@@ -47,9 +47,9 @@ impl PeoplePage {
                 ));
             }
         }
-        let overlay: Option<SharedString> = if !self.loaded {
+        let overlay: Option<SharedString> = if !self.profiles.read(cx).is_loaded() {
             Some(lokalbot_i18n::tr("Loading…").into())
-        } else if self.people.is_empty() {
+        } else if self.snapshot.people.is_empty() {
             Some(
                 lokalbot_i18n::tr(
                     "People appear after meetings with calendar attendees, named speakers, or named action owners.",
@@ -152,7 +152,12 @@ impl PeoplePage {
         let id = row.id.clone();
         let tint = profile::name_tint(&row.name, cx);
         let page = cx.entity();
-        let person = self.people.iter().find(|p| p.id == row.id).cloned();
+        let person = self
+            .snapshot
+            .people
+            .iter()
+            .find(|p| p.id == row.id)
+            .cloned();
         let merges = person
             .as_ref()
             .map(|p| self.curation.merges_into(p))

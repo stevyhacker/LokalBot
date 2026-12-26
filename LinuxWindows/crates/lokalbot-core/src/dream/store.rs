@@ -390,6 +390,12 @@ impl DreamStore {
     }
 
     pub fn clear_all(&self) -> StoreResult<()> {
+        let result = self.clear_files();
+        crate::evidence::record_removal(&self.root);
+        result
+    }
+
+    fn clear_files(&self) -> StoreResult<()> {
         let _lock = StoreLock::acquire(&self.root)?;
         let mut state = self.state()?;
         state.revision += 1;
