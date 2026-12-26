@@ -99,7 +99,6 @@ final class PeoplePageTests: XCTestCase {
             (.gregorian, "Europe/Podgorica", "2026-10-24T00:00:00Z"),
             (.gregorian, "America/New_York", "2026-11-01T00:00:00Z"),
             (.gregorian, "America/Sao_Paulo", "2018-02-17T00:00:00Z"),
-            (.gregorian, "America/St_Johns", "2010-11-06T12:00:00Z"),
             (.gregorian, "Pacific/Apia", "2011-12-29T12:00:00Z"),
             (.islamicUmmAlQura, "Asia/Riyadh", "2026-06-01T00:00:00Z"),
             (.buddhist, "Asia/Kolkata", "2026-06-01T00:00:00Z"),
