@@ -30,7 +30,7 @@ pub use self::recordings::{RecordingInfo, UploadListener, UploadReport};
 pub use self::search::SearchHit;
 #[cfg(test)]
 pub(crate) use self::search::cjk as search_cjk;
-use self::store::{ClientStore, Pairing};
+use self::store::{ClientStore, Pairing, Progress};
 
 const EXPIRY_GRACE_SECS: i64 = 120;
 
@@ -374,7 +374,7 @@ impl SyncClient {
                 "This device is paired with a computer; unpair it first.",
             ));
         }
-        let applied = store.apply(&envelopes)?;
+        let applied = store.apply(&envelopes, Progress::Unchanged)?;
         store.set_sample()?;
         Ok(applied.received + applied.deleted)
     }
@@ -435,12 +435,8 @@ impl SyncClient {
     }
 
     pub(crate) fn apply_batch(&self, items: &[Envelope], done_last_seq: Option<u64>) -> Result<()> {
-        let mut store = self.store.lock();
-        store.apply(items)?;
-        if let Some(last_seq) = done_last_seq {
-            let cursor = store.cursor()?.max(last_seq);
-            store.set_cursor(cursor)?;
-        }
+        let progress = done_last_seq.map_or(Progress::Unchanged, Progress::CaughtUp);
+        self.store.lock().apply(items, progress)?;
         Ok(())
     }
 }
@@ -699,12 +695,17 @@ impl SyncClient {
         purpose: &str,
         cancel: Option<&CancelToken>,
     ) -> Result<String> {
+        let resume = match purpose {
+            "sync" => Some(self.store.lock().resume()?.unwrap_or_default()),
+            _ => None,
+        };
         channel.send(&Message::Hello {
             protocol_version: PROTOCOL_VERSION,
             schema_version: crate::wire::SCHEMA_VERSION,
             device_id: self.device_id.clone(),
             cursor,
             purpose: purpose.into(),
+            resume,
         })?;
         let deadline = Instant::now() + tuning.handshake_timeout;
         loop {
@@ -745,26 +746,25 @@ impl SyncClient {
             finished_at: String::new(),
         };
         let mut caught_up = false;
-        let mut highest_seen = cursor;
         while !caught_up || !waiting.is_empty() {
             match inbox.recv_cancellable(channel, tuning, None, cancel)? {
                 Message::Records {
                     items,
                     last_seq,
                     done,
+                    resume,
                 } => {
-                    highest_seen = items
-                        .iter()
-                        .map(|item| item.seq)
-                        .fold(highest_seen, u64::max);
+                    let progress = match resume {
+                        _ if done => Progress::CaughtUp(last_seq),
+                        Some(token) => Progress::Resumable(token),
+                        None => Progress::Unchanged,
+                    };
                     let mut store = self.store.lock();
-                    let applied = store.apply(&items)?;
+                    let applied = store.apply(&items, progress)?;
                     report.received += applied.received;
                     report.deleted += applied.deleted;
                     if done {
-                        let cursor = store.cursor()?.max(last_seq).max(highest_seen);
-                        store.set_cursor(cursor)?;
-                        report.cursor = cursor;
+                        report.cursor = store.cursor()?;
                         caught_up = true;
                     }
                 }
@@ -825,6 +825,7 @@ fn run_ask(
         device_id: device_id.to_owned(),
         cursor: 0,
         purpose: "ask".into(),
+        resume: None,
     })?;
     let mut asked = false;
     let mut deadline = Instant::now() + tuning.handshake_timeout;

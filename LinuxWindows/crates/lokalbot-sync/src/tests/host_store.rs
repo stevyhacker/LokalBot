@@ -172,14 +172,20 @@ fn catch_up_order_is_newest_first_with_meetings_before_transcripts() {
     assert_eq!(keys.len(), 19);
     let sort_keys: Vec<String> = keys
         .iter()
-        .map(|(kind, key)| store.envelope(kind, key).unwrap().unwrap().sort_key)
+        .map(|changed| {
+            let envelope = store.envelope(&changed.kind, &changed.key).unwrap();
+            envelope.unwrap().sort_key
+        })
         .collect();
     assert!(
         sort_keys.windows(2).all(|pair| pair[0] >= pair[1]),
         "{sort_keys:?}"
     );
-    let position =
-        |kind: &str, key: &str| keys.iter().position(|k| k.0 == kind && k.1 == key).unwrap();
+    let position = |kind: &str, key: &str| {
+        keys.iter()
+            .position(|k| k.kind == kind && k.key == key)
+            .unwrap()
+    };
     assert!(position("meeting", DESIGN_REVIEW) < position("transcript", DESIGN_REVIEW));
     let oldest_day = fixture_days().pop().unwrap();
     assert!(position("meeting", super::STANDUP) < position("day", &oldest_day));

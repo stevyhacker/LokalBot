@@ -87,6 +87,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(text, tokenize = 'unicode61 r
 ";
 
 const CURSOR: &str = "cursor";
+const RESUME: &str = "resume";
 const SAMPLE: &str = "sample";
 const PAIRING: &str = "pairing";
 const LAST_SYNC_AT: &str = "last_sync_at";
@@ -161,6 +162,12 @@ pub(crate) struct Applied {
     pub deleted: u32,
 }
 
+pub(crate) enum Progress {
+    Unchanged,
+    Resumable(String),
+    CaughtUp(u64),
+}
+
 pub(crate) struct ClientStore {
     pub(super) db: Connection,
 }
@@ -193,11 +200,7 @@ impl ClientStore {
     }
 
     fn set_meta(&self, key: &str, value: &str) -> Result<()> {
-        self.db.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![key, value],
-        )?;
-        Ok(())
+        put_meta(&self.db, key, value)
     }
 
     pub fn pairing(&self) -> Result<Option<Pairing>> {
@@ -217,8 +220,8 @@ impl ClientStore {
         Ok(self.meta(CURSOR)?.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
 
-    pub fn set_cursor(&self, cursor: u64) -> Result<()> {
-        self.set_meta(CURSOR, &cursor.to_string())
+    pub fn resume(&self) -> Result<Option<String>> {
+        self.meta(RESUME)
     }
 
     pub fn is_sample(&self) -> Result<bool> {
@@ -373,7 +376,8 @@ impl ClientStore {
         Ok(())
     }
 
-    pub fn apply(&mut self, items: &[Envelope]) -> Result<Applied> {
+    pub fn apply(&mut self, items: &[Envelope], progress: Progress) -> Result<Applied> {
+        let cursor = self.cursor()?;
         let tx = self.db.transaction()?;
         let mut applied = Applied::default();
         for envelope in items {
@@ -383,6 +387,14 @@ impl ClientStore {
                 } else {
                     applied.received += 1;
                 }
+            }
+        }
+        match progress {
+            Progress::Unchanged => {}
+            Progress::Resumable(token) => put_meta(&tx, RESUME, &token)?,
+            Progress::CaughtUp(last_seq) => {
+                put_meta(&tx, CURSOR, &cursor.max(last_seq).to_string())?;
+                tx.execute("DELETE FROM meta WHERE key = ?1", [RESUME])?;
             }
         }
         tx.commit()?;
@@ -713,6 +725,14 @@ impl ClientStore {
             })
             .collect())
     }
+}
+
+fn put_meta(db: &Connection, key: &str, value: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
 }
 
 fn pending_title(tx: &Transaction<'_>, id: &str) -> Result<Option<String>> {

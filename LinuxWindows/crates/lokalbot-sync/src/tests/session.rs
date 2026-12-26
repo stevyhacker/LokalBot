@@ -1089,6 +1089,7 @@ fn records_published_while_connected_are_pushed() {
         items,
         last_seq,
         done,
+        ..
     }) = seen.last()
     else {
         panic!("expected records")
@@ -1255,6 +1256,7 @@ fn a_newer_protocol_version_is_refused() {
             device_id: phone.device_id.clone(),
             cursor: 0,
             purpose: "sync".into(),
+            resume: None,
         })
         .unwrap();
     let seen = recv_until(&channel, &mut inbox, |m| matches!(m, Message::Error { .. }));
