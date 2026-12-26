@@ -117,6 +117,10 @@ Moving the pointer away later leaves GPUI with a stale hover under the old point
 
 Where: `LinuxWindows/scripts/ci/capture-linux.sh` (file).
 
+### Linux CI captures independent groups of pages at the same time
+
+Each group gets a copy of the same freshly seeded library, its own runtime directory, a private D-Bus session and a display number allocated by Xvfb. This keeps the app's single-instance lock, window lookup, tray and theme local to the group. The updater runs alongside them in its own scratch home with the installed archive. CI waits for every group and the updater, keeping partial screenshots on failure.
+
 ### The KWin live test types through KWin's EIS endpoint
 
 KWin offers no virtual keyboard protocol. Keys go in through its EIS endpoint, as a remote desktop session's do, so they take the same path through KWin as a real keyboard's.
