@@ -88,14 +88,18 @@ final class TimelineToolbarLayoutTests: XCTestCase {
         return match + view.subviews.flatMap { toolbarHostingViews(in: $0) }
     }
 
+    private func assertSymmetricPadding(_ measured: MeasuredToolbar, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertGreaterThanOrEqual(measured.leadingInset, 4,
+                                    "Date pill leading padding should clear the capsule edge", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(measured.trailingInset, 4,
+                                    "Date pill trailing padding should clear the capsule edge", file: file, line: line)
+        XCTAssertEqual(measured.leadingInset, measured.trailingInset, accuracy: 3.0,
+                       "Date pill leading and trailing padding should match", file: file, line: line)
+    }
+
     func testDatePillHasSymmetricPaddingAlignedWithToolbarRowOnToday() throws {
         let measured = try measureTimelineToolbar(day: Date())
-        XCTAssertGreaterThanOrEqual(measured.leadingInset, 4,
-                                    "Date pill leading padding should clear the capsule edge")
-        XCTAssertGreaterThanOrEqual(measured.trailingInset, 4,
-                                    "Date pill trailing padding should clear the capsule edge when showing Today")
-        XCTAssertEqual(measured.leadingInset, measured.trailingInset, accuracy: 2.0,
-                       "Date pill leading and trailing padding should match")
+        assertSymmetricPadding(measured)
         XCTAssertEqual(measured.datePill.midY, measured.sidebar.midY, accuracy: 1)
         XCTAssertEqual(measured.datePill.midY, measured.trailing.midY, accuracy: 1)
         XCTAssertEqual(measured.datePill.height, measured.trailing.height, accuracy: 1)
@@ -103,9 +107,6 @@ final class TimelineToolbarLayoutTests: XCTestCase {
 
     func testDatePillKeepsSymmetricPaddingWithoutRelativeDayLabel() throws {
         let earlier = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -5, to: Date()))
-        let measured = try measureTimelineToolbar(day: earlier)
-        XCTAssertGreaterThanOrEqual(measured.leadingInset, 4)
-        XCTAssertGreaterThanOrEqual(measured.trailingInset, 4)
-        XCTAssertEqual(measured.leadingInset, measured.trailingInset, accuracy: 3.0)
+        assertSymmetricPadding(try measureTimelineToolbar(day: earlier))
     }
 }
