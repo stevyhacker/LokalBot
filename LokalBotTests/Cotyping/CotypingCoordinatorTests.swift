@@ -7,8 +7,13 @@ private final class ScriptedCotypingEngine: CotypingCompleting {
     var result: Result<String, Error> = .success("")
     var suppression: CotypingSuppressionReason?
     private(set) var requests: [CotypingRequest] = []
+    private(set) var prewarmRequests: [CotypingRequest] = []
     private(set) var warmRequests = 0
     var beforeReturning: (() -> Void)?
+
+    func prewarm(for request: CotypingRequest) async throws {
+        prewarmRequests.append(request)
+    }
 
     func warmAfterPause() async {
         warmRequests += 1
@@ -32,6 +37,7 @@ private actor DiscardingCotypingStatsPersistence: CotypingStatsPersisting {
 
 private final class CotypingSettingsBox {
     var value: AppSettings
+    var focusReads = 0
 
     init(_ value: AppSettings) {
         self.value = value
@@ -159,6 +165,81 @@ final class CotypingCoordinatorTests: XCTestCase {
             XCTAssertEqual(store.learned.map(\.hasReadText), [false])
             XCTAssertEqual(store.exampleCount, 1)
         }
+    }
+
+    private func learnedField() -> CotypingField {
+        CotypingField(appName: "TextEdit", bundleID: "com.apple.TextEdit", processID: 42, role: "AXTextArea",
+                      precedingText: "renewal contract review ", trailingText: "", selectionLength: 0,
+                      caretRect: .zero, isSecure: false, caretIsExact: true, learningScopeKey: "document-a")
+    }
+
+    private func coordinatorThatStopsLearning(
+        duringFocusRead read: Int, _ box: CotypingSettingsBox
+    ) -> CotypingCoordinator {
+        let store = CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init())
+        store.recordCompletedSuggestion(field: learnedField(), acceptedText: "the usual next step")
+        XCTAssertEqual(store.examples(for: learnedField(), limit: 1), ["the usual next step"])
+        let focus = CotypingFocus(appName: "TextEdit", bundleID: "com.apple.TextEdit",
+                                  capability: .supported, field: learnedField())
+        let turnOff: @MainActor @Sendable () -> Void = {
+            box.focusReads += 1
+            guard box.focusReads == read else { return }
+            box.value.cotypingUseLocalLearning = false
+            store.dropRankingTerms()
+        }
+        let executor = CotypingAXSnapshotExecutor(deadlineMilliseconds: 30_000) { _ in
+            DispatchQueue.main.sync { MainActor.assumeIsolated(turnOff) }
+            return focus
+        }
+        let coordinator = CotypingCoordinator(
+            engine: engine, settingsProvider: { box.value }, learningStore: store,
+            isLowPowerModeProvider: { false }, selfBundleID: "me.dotenv.LokalBot.tests",
+            focusTracker: CotypingFocusTracker(snapshotExecutor: executor), stats: stats)
+        coordinator.isRunning = true
+        coordinator.state = .idle
+        return coordinator
+    }
+
+    private func learningSettings() -> CotypingSettingsBox {
+        settings.cotypingEnabled = true
+        settings.cotypingUseLocalLearning = true
+        settings.cotypingUseClipboard = false
+        settings.cotypingAutocorrect = false
+        return CotypingSettingsBox(settings)
+    }
+
+    func testGenerationThatOutlivesLearningDoesNotReadExamplesAgain() async throws {
+        let box = learningSettings()
+        let coordinator = coordinatorThatStopsLearning(duringFocusRead: 2, box)
+        engine.beforeReturning = { coordinator.isRunning = false }
+        coordinator.forceActivate()
+        await coordinator.generationTask?.value
+        XCTAssertEqual(box.focusReads, 2, "the second read is the one generation waits for")
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(coordinator.learningStore.learned.map(\.hasReadText), [false])
+    }
+
+    func testFocusPrewarmThatOutlivesLearningDoesNotReadExamplesAgain() async throws {
+        let coordinator = coordinatorThatStopsLearning(duringFocusRead: 1, learningSettings())
+        coordinator.scheduleFocusPrewarm(for: CotypingFocus(
+            appName: "TextEdit", bundleID: "com.apple.TextEdit", capability: .supported, field: learnedField()))
+        await coordinator.focusPrewarmTask?.value
+        XCTAssertEqual(engine.prewarmRequests.count, 1)
+        XCTAssertEqual(coordinator.learningStore.learned.map(\.hasReadText), [false])
+    }
+
+    func testTopUpThatOutlivesLearningOrAutocompleteDoesNotReadExamplesAgain() async {
+        for turnOff in [\AppSettings.cotypingUseLocalLearning, \AppSettings.cotypingEnabled] {
+            let box = learningSettings()
+            let captured = box.value
+            let coordinator = makeCoordinator(settingsBox: box)
+            coordinator.learningStore.recordCompletedSuggestion(field: learnedField(), acceptedText: "the usual next step")
+            box.value[keyPath: turnOff] = false
+            _ = await coordinator.suggestionExtension(
+                for: CotypingSession(field: learnedField(), fullText: "of the numbers"), settings: captured)
+            XCTAssertEqual(coordinator.learningStore.learned.map(\.hasReadText), [false])
+        }
+        XCTAssertEqual(engine.requests.count, 2)
     }
 
     func testStopWithoutReasonReturnsToIdle() {

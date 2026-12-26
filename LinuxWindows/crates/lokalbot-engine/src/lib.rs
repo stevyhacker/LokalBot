@@ -687,7 +687,7 @@ fn dispatch(shared: Arc<Shared>, commands: Sender<Command>, receiver: Receiver<C
                     shared.calendar.refresh();
                 }
                 models.publish_status();
-                autocomplete.settings_changed();
+                autocomplete.settings_changed(&shared.settings());
                 shared.companion.settings_changed(&shared.settings());
                 shared.exports.settings_changed();
                 shared.routines.reconsider_evidence();

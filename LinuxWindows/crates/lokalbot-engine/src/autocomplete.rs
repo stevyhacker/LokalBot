@@ -650,7 +650,9 @@ pub(crate) enum Outcome {
 
 enum Message {
     Command(AutocompleteCommand),
-    SettingsChanged,
+    SettingsChanged {
+        learning_off: bool,
+    },
     Finished {
         job: u64,
         kind: JobKind,
@@ -711,8 +713,10 @@ impl Autocomplete {
         let _ = self.sender.send(Message::Command(command));
     }
 
-    pub fn settings_changed(&self) {
-        let _ = self.sender.send(Message::SettingsChanged);
+    pub fn settings_changed(&self, settings: &Settings) {
+        let _ = self.sender.send(Message::SettingsChanged {
+            learning_off: !settings.cotyping_enabled || !settings.cotyping_use_local_learning,
+        });
     }
 
     pub fn stop(&mut self) {
@@ -916,7 +920,9 @@ impl Worker {
             for message in others.into_iter().chain(finished) {
                 match message {
                     Message::Command(command) => self.on_command(command),
-                    Message::SettingsChanged => self.on_settings_changed(),
+                    Message::SettingsChanged { learning_off } => {
+                        self.on_settings_changed(learning_off)
+                    }
                     Message::Finished {
                         job,
                         kind,
@@ -1352,7 +1358,10 @@ impl Worker {
         }
     }
 
-    fn on_settings_changed(&mut self) {
+    fn on_settings_changed(&mut self, learning_off: bool) {
+        if learning_off {
+            self.learning.drop_ranking_terms();
+        }
         let settings = self.host.settings();
         let was_enabled = std::mem::replace(&mut self.enabled, settings.cotyping_enabled);
         let privacy = PrivacySettings::of(&settings);
@@ -1390,9 +1399,6 @@ impl Worker {
                 self.host.stop_server();
             }
             return;
-        }
-        if !settings.cotyping_use_local_learning {
-            self.learning.drop_ranking_terms();
         }
         if !settings.cotyping_use_clipboard {
             self.clipboard.clear();
@@ -2850,6 +2856,11 @@ mod tests {
     }
 
     impl Harness {
+        fn settings_changed(&self) {
+            self.autocomplete
+                .settings_changed(&self.host.settings.lock().clone());
+        }
+
         fn send(&self, context: FieldContext) {
             self.autocomplete
                 .handle(AutocompleteCommand::Context(context));
@@ -3114,7 +3125,7 @@ mod tests {
         h.type_text(1, "I wanted to follow");
         assert_eq!(h.suggestion(), " up");
         h.host.settings.lock().cotyping_enabled = false;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         assert_eq!(h.next(), Some(AutocompleteUpdate::Clear));
         std::thread::sleep(Duration::from_millis(20));
         assert!(h.host.stopped.load(Ordering::Relaxed));
@@ -3293,7 +3304,7 @@ mod tests {
         h.send(window_field(1, "I will read"));
         std::thread::sleep(Duration::from_millis(60));
         h.host.settings.lock().cotyping_use_window_text = false;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         std::thread::sleep(Duration::from_millis(20));
         h.send(window_field(1, "I will read it"));
         let _ = h.suggestion();
@@ -3311,7 +3322,7 @@ mod tests {
     fn a_fresh_related_copy_joins_the_prompt_only_with_its_grant() {
         let h = harness(&[" soon", " later", " again"], 0);
         h.host.settings.lock().cotyping_use_clipboard = true;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         std::thread::sleep(Duration::from_millis(20));
         let copied = |count: u64| clipboard::Snapshot {
             count,
@@ -3342,7 +3353,7 @@ mod tests {
             h.host.prompts.lock().last()
         );
         h.host.settings.lock().cotyping_use_clipboard = false;
-        h.autocomplete.settings_changed();
+        h.settings_changed();
         std::thread::sleep(Duration::from_millis(20));
         h.type_text(1, "About the cutover tt");
         let _ = h.suggestion();
@@ -3584,21 +3595,45 @@ mod tests {
     }
 
     #[test]
-    fn turning_learning_off_drops_the_ranking_terms_and_keeps_the_examples() {
-        let h = harness(&[], 0);
-        let mut worker = Worker::new(h.host.clone(), unbounded().0);
-        let settings = h.host.settings.lock().clone();
-        let field = google_doc("renewal contract review");
-        let place = place(&field, &field.before, &settings);
-        let now = chrono::Utc::now();
-        worker.learning.record(&place, "the usual next step", now);
-        assert_eq!(worker.learning.examples(&place, 1, now).len(), 1);
-        worker.on_settings_changed();
-        assert!(worker.learning.holds_ranking_terms());
-        h.host.settings.lock().cotyping_use_local_learning = false;
-        worker.on_settings_changed();
-        assert!(!worker.learning.holds_ranking_terms());
-        assert_eq!(worker.learning.len(), 1);
+    fn turning_learning_or_autocomplete_off_and_on_again_drops_only_the_ranking_terms() {
+        let off: [fn(&mut Settings); 2] = [
+            |settings| settings.cotyping_use_local_learning = false,
+            |settings| settings.cotyping_enabled = false,
+        ];
+        for turn_off in off {
+            let h = harness(&[], 0);
+            let (sender, receiver) = unbounded();
+            let autocomplete = Autocomplete {
+                sender: sender.clone(),
+                thread: None,
+            };
+            let mut worker = Worker::new(h.host.clone(), sender);
+            let on = h.host.settings.lock().clone();
+            let field = google_doc("renewal contract review");
+            let place = place(&field, &field.before, &on);
+            let now = chrono::Utc::now();
+            worker.learning.record(&place, "the usual next step", now);
+            assert_eq!(worker.learning.examples(&place, 1, now).len(), 1);
+            let handle_queued = |worker: &mut Worker| {
+                for message in receiver.try_iter() {
+                    if let Message::SettingsChanged { learning_off } = message {
+                        worker.on_settings_changed(learning_off);
+                    }
+                }
+            };
+
+            autocomplete.settings_changed(&on);
+            handle_queued(&mut worker);
+            assert!(worker.learning.holds_ranking_terms());
+
+            let mut changed = on.clone();
+            turn_off(&mut changed);
+            autocomplete.settings_changed(&changed);
+            autocomplete.settings_changed(&on);
+            handle_queued(&mut worker);
+            assert!(!worker.learning.holds_ranking_terms());
+            assert_eq!(worker.learning.len(), 1);
+        }
     }
 
     #[test]

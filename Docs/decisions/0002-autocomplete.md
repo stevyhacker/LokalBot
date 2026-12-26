@@ -291,9 +291,9 @@ Where: `LinuxWindows/crates/lokalbot-ai/src/autocomplete/learning.rs`, `LokalBot
 
 ### Each learned example is read once and its words live only beside it
 
-Ranking compares the words of every example saved for the open document, on every request, so an example is cleaned and split into words the first time its document asks and not again. Those words are what someone typed: they are held in the same in-memory object as their example, outside the type that is encoded, so they are never saved or logged and go when the example does (forgetting, 30-day expiry, the 500-example cap). Turning learning or autocomplete off drops them too, even where the examples themselves stay. Nothing is read at launch, so the first request in a document still pays the full cost.
+Ranking compares the words of every example saved for the open document, on every request, so an example is cleaned and split into words the first time its document asks and not again. Those words are what someone typed: they are held in the same in-memory object as their example, outside the type that is encoded, so they are never saved or logged and go when the example does (forgetting, 30-day expiry, the 500-example cap). Turning learning or autocomplete off drops them too, even where the examples themselves stay, and work that began while learning was on must not bring them back: the Mac checks the current settings again when it builds a request, and on Windows and Linux the settings message itself says that learning went off, so turning it off and quickly on again still drops them. Nothing is read at launch, so the first request in a document still pays the full cost.
 
-Where: `LokalBot/Cotyping/CotypingLearningStore.swift` (`CotypingLearnedExample`), `LinuxWindows/crates/lokalbot-ai/src/autocomplete/learning.rs` (`LearnedExample`), `LinuxWindows/crates/lokalbot-engine/src/autocomplete.rs` (`Worker.on_settings_changed`).
+Where: `LokalBot/Cotyping/CotypingLearningStore.swift` (`CotypingLearnedExample`), `LokalBot/Cotyping/CotypingCoordinator+Prediction.swift` (`CotypingCoordinator.buildRequest`), `LinuxWindows/crates/lokalbot-ai/src/autocomplete/learning.rs` (`LearnedExample`), `LinuxWindows/crates/lokalbot-engine/src/autocomplete.rs` (`Worker.on_settings_changed`).
 
 ### Forgotten learned text cannot come back
 
