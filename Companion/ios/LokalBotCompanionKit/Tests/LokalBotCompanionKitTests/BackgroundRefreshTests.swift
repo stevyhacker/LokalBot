@@ -32,8 +32,21 @@ private func isOnMainThread() -> Bool {
     Thread.isMainThread
 }
 
-private actor RefreshStubStore: CompanionStore {
-    let paired: Bool
+struct StubLibrary: Sendable {
+    var manifest: Manifest?
+    var meetings: [Meeting] = []
+    var recordings: [RecordingItem] = []
+    var macName = "Test Mac"
+    var lastSyncAt: Date?
+    var cursor: UInt64 = 0
+    var pendingOps = 0
+    var sample = false
+}
+
+actor RefreshStubStore: CompanionStore {
+    var paired: Bool
+    var library = StubLibrary()
+    var scriptedSync: (@Sendable (RefreshStubStore) async throws -> SyncReport)?
     let statusError: CompanionStoreError?
     let syncHandler: @Sendable ([String]) async throws -> SyncReport
     private(set) var syncCalls = 0
@@ -50,9 +63,13 @@ private actor RefreshStubStore: CompanionStore {
         self.syncHandler = syncHandler
     }
 
-    func manifest() async throws -> Manifest? { nil }
-    func meetings(fromDay: String?, toDay: String?, limit: Int) async throws -> [Meeting] { [] }
-    func newestMeetings(limit: Int) async throws -> MeetingsPage { MeetingsPage(meetings: [], hasMore: false) }
+    func edit(_ change: @Sendable (inout StubLibrary) -> Void) { change(&library) }
+    func setPaired(_ paired: Bool) { self.paired = paired }
+    func onSync(_ sync: @escaping @Sendable (RefreshStubStore) async throws -> SyncReport) { scriptedSync = sync }
+
+    func manifest() async throws -> Manifest? { library.manifest }
+    func meetings(fromDay: String?, toDay: String?, limit: Int) async throws -> [Meeting] { library.meetings }
+    func newestMeetings(limit: Int) async throws -> MeetingsPage { MeetingsPage(meetings: library.meetings, hasMore: false) }
     func meeting(id: String) async throws -> Meeting? { nil }
     func transcript(meetingID: String) async throws -> Transcript? { nil }
     func days(limit: Int) async throws -> [String] { [] }
@@ -64,7 +81,7 @@ private actor RefreshStubStore: CompanionStore {
     func project(id: String) async throws -> Project? { nil }
     func search(_ query: String, limit: Int) async throws -> [SearchHit] { [] }
     func renameMeeting(meetingID: String, title: String) async throws {}
-    func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws {}
+    func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws { library.pendingOps += 1 }
     func ask(_ request: AskRequest, extraAddresses: [String], onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult {
         throw CompanionStoreError.notPaired
     }
@@ -77,27 +94,29 @@ private actor RefreshStubStore: CompanionStore {
     func discardRecording(id: String) async throws {}
     func setRecordingTitle(id: String, title: String) async throws {}
     func retryRecording(id: String) async throws {}
-    func recordings() async throws -> [RecordingItem] { [] }
+    func recordings() async throws -> [RecordingItem] { library.recordings }
     func uploadRecordings(extraAddresses: [String], onProgress: @escaping @Sendable (String, Int64, Int64) -> Void) async throws -> UploadReport {
         UploadReport(uploaded: 0, waiting: 0, failed: 0)
     }
     func pair(payload: String) async throws -> PairedMac { throw CompanionStoreError.pairingUnavailable }
     func pairedMac() async throws -> PairedMac? {
         guard paired else { return nil }
-        return PairedMac(macName: "Test Mac", macKeyB64: Data(repeating: 1, count: 32).base64EncodedString(),
-                         addresses: ["192.168.1.20"], port: 17890, pairedAt: Date())
+        return PairedMac(macName: library.macName, macKeyB64: Data(repeating: 1, count: 32).base64EncodedString(),
+                         addresses: ["192.168.1.20"], port: 17890, pairedAt: SampleLibrary.referenceDate)
     }
     func sync(extraAddresses: [String]) async throws -> SyncReport {
         syncCalls += 1
+        if let scriptedSync { return try await scriptedSync(self) }
         return try await syncHandler(extraAddresses)
     }
     func unpair() async throws {}
     func status() async throws -> SyncStatus {
         if let statusError { throw statusError }
-        return SyncStatus(paired: paired, lastSyncAt: nil, lastAddress: nil, cursor: 0, pendingOps: 0, macName: paired ? "Test Mac" : nil)
+        return SyncStatus(paired: paired, lastSyncAt: library.lastSyncAt, lastAddress: nil, cursor: library.cursor,
+                          pendingOps: library.pendingOps, macName: paired ? library.macName : nil)
     }
     func loadSampleLibrary() async throws {}
-    func isSample() async -> Bool { false }
+    func isSample() async -> Bool { library.sample }
 }
 
 @Suite("Background refresh")

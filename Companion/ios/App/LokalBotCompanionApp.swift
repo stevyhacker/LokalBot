@@ -143,6 +143,9 @@ final class AppEnvironment {
             onSynced: {
                 await session.refresh()
             },
+            onInterrupted: {
+                await session.reloadAfterNextSync()
+            },
             onRevoked: {
                 await MainActor.run {
                     session.notice = CompanionStoreError.revoked.errorDescription
