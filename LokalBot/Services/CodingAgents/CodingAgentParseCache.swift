@@ -34,6 +34,14 @@ final class CodingAgentParseCache: @unchecked Sendable {
         lock.withLock { states[path] = state }
     }
 
+    func value<Value: Sendable>(for path: String) -> Value? {
+        lock.withLock { states[path] as? Value }
+    }
+
+    func store<Value: Sendable>(_ value: Value, for path: String) {
+        lock.withLock { states[path] = value }
+    }
+
     func prune(keeping paths: Set<String>, under root: URL) {
         let prefix = root.path + "/"
         lock.withLock {

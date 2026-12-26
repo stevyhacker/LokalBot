@@ -132,7 +132,7 @@ struct FileState<S> {
 
 const BOUNDARY_BYTES: u64 = 64;
 
-fn current_utc_offset() -> i32 {
+pub fn current_utc_offset() -> i32 {
     Local::now().offset().local_minus_utc()
 }
 
@@ -151,6 +151,22 @@ impl ParseCache {
     }
 
     fn store<S: FileSummary>(&self, path: &Path, state: FileState<S>) {
+        self.states
+            .lock()
+            .insert(path.to_path_buf(), Box::new(state));
+    }
+
+    pub fn take<T: 'static>(&self, path: &Path) -> Option<T> {
+        let mut states = self.states.lock();
+        states.get(path)?.downcast_ref::<T>()?;
+        states
+            .remove(path)?
+            .downcast::<T>()
+            .ok()
+            .map(|state| *state)
+    }
+
+    pub fn put<T: Send + 'static>(&self, path: &Path, state: T) {
         self.states
             .lock()
             .insert(path.to_path_buf(), Box::new(state));

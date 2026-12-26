@@ -8,6 +8,7 @@ use rusqlite::{Connection, OpenFlags, params};
 use serde_json::Value;
 
 use super::builder::{Event, EventKind, TimedEvent as _, Transcript, compacting_activity};
+use super::cache::{ParseCache, current_utc_offset};
 use super::scanner::{ReadResult, SessionKey};
 use super::text;
 
@@ -16,7 +17,23 @@ pub struct T3CodeReader {
 }
 
 impl T3CodeReader {
-    pub fn transcripts(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> ReadResult {
+    pub fn transcripts(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        cache: Option<&ParseCache>,
+    ) -> ReadResult {
+        self.transcripts_at(start, end, cache, Utc::now(), MEMORY_BYTE_LIMIT)
+    }
+
+    pub(super) fn transcripts_at(
+        &self,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        cache: Option<&ParseCache>,
+        now: DateTime<Utc>,
+        memory_limit: usize,
+    ) -> ReadResult {
         let mut result = ReadResult::default();
         let mut seen_threads: HashSet<String> = HashSet::new();
 
@@ -24,34 +41,44 @@ impl T3CodeReader {
         if let Some((modified, size)) = database_metadata(&v2_path)
             && DateTime::<Utc>::from(modified) >= start
         {
-            match open_read_only(&v2_path) {
-                Ok(db) => {
-                    result.files_read += 1;
-                    result.bytes_read += size;
-                    match table_exists(&db, "orchestration_v2_projection_threads") {
-                        Ok(true) => match read_v2(&db, start, end) {
-                            Ok((transcripts, claimed)) => {
-                                result.claimed_sessions.extend(claimed);
-                                for transcript in transcripts {
-                                    if seen_threads.insert(transcript.session_id.clone()) {
-                                        result.transcripts.push(transcript);
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                log::debug!("unreadable t3 code v2 database: {err}");
-                                result.unreadable_files.push(v2_path.display().to_string());
-                            }
-                        },
-                        Ok(false) => {}
-                        Err(err) => {
-                            log::debug!("unreadable t3 code v2 schema: {err}");
-                            result.unreadable_files.push(v2_path.display().to_string());
+            let mut memory: Option<ThreadMemory> = cache.and_then(|cache| cache.take(&v2_path));
+            let read = open_read_only(&v2_path).and_then(|(db, is_live)| {
+                result.files_read += 1;
+                result.bytes_read += size;
+                let db = db.unchecked_transaction()?;
+                if !table_exists(&db, "orchestration_v2_projection_threads")? {
+                    return Ok(None);
+                }
+                let scan = ThreadScan {
+                    source: Source {
+                        database: database_identity(&v2_path),
+                        schema_version: db
+                            .query_row("PRAGMA schema_version", [], |row| row.get(0))?,
+                        start,
+                        end,
+                        utc_offset: current_utc_offset(),
+                    },
+                    is_live,
+                    now,
+                    memory_limit,
+                };
+                read_v2(&db, scan, &mut memory).map(Some)
+            });
+            if let (Some(cache), Some(memory)) = (cache, memory) {
+                cache.put(&v2_path, memory);
+            }
+            match read {
+                Ok(Some((transcripts, claimed))) => {
+                    result.claimed_sessions.extend(claimed);
+                    for transcript in transcripts {
+                        if seen_threads.insert(transcript.session_id.clone()) {
+                            result.transcripts.push(transcript);
                         }
                     }
                 }
+                Ok(None) => {}
                 Err(err) => {
-                    log::debug!("could not open t3 code v2 database: {err}");
+                    log::debug!("unreadable t3 code v2 database: {err}");
                     result.unreadable_files.push(v2_path.display().to_string());
                 }
             }
@@ -62,7 +89,7 @@ impl T3CodeReader {
             && DateTime::<Utc>::from(modified) >= start
         {
             match open_read_only(&v1_path) {
-                Ok(db) => {
+                Ok((db, _)) => {
                     result.files_read += 1;
                     result.bytes_read += size;
                     match table_exists(&db, "projection_threads") {
@@ -101,19 +128,132 @@ impl T3CodeReader {
     }
 }
 
+pub(super) const MEMORY_BYTE_LIMIT: usize = 32 * 1024 * 1024;
+const FULL_READ_HOURS: i64 = 6;
+
+#[derive(Clone, PartialEq)]
+struct Source {
+    database: Option<(u64, SystemTime)>,
+    schema_version: i64,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    utc_offset: i32,
+}
+
+struct ThreadScan {
+    source: Source,
+    is_live: bool,
+    now: DateTime<Utc>,
+    memory_limit: usize,
+}
+
+#[derive(PartialEq)]
+struct Stamp {
+    header: ThreadHeader,
+    pull_requests: Vec<Event>,
+    activity: String,
+}
+
+struct Entry {
+    stamp: Stamp,
+    transcript: Option<Transcript>,
+}
+
+impl Entry {
+    fn approximate_bytes(&self) -> usize {
+        let events = self.transcript.iter().flat_map(|t| &t.events);
+        let base = 512
+            + self.stamp.activity.len()
+            + self
+                .stamp
+                .header
+                .pull_requests_json
+                .as_ref()
+                .map_or(0, String::len);
+        events
+            .chain(&self.stamp.pull_requests)
+            .fold(base, |total, event| {
+                let text = match &event.kind {
+                    EventKind::Prompt(text)
+                    | EventKind::Reply(text)
+                    | EventKind::FileChange(text)
+                    | EventKind::PullRequest(text) => text.len(),
+                    EventKind::Action(action) => action.summary().len(),
+                    EventKind::ToolCall | EventKind::Activity => 0,
+                };
+                total + size_of::<Event>() + text
+            })
+    }
+}
+
+struct ThreadMemory {
+    source: Source,
+    full_read_at: DateTime<Utc>,
+    consulted_threads: HashSet<String>,
+    entries: HashMap<String, Entry>,
+}
+
+impl ThreadMemory {
+    fn is_current(&self, source: &Source, now: DateTime<Utc>) -> bool {
+        self.source == *source
+            && now >= self.full_read_at
+            && now - self.full_read_at < Duration::hours(FULL_READ_HOURS)
+    }
+}
+
+#[derive(Clone, PartialEq)]
 struct ThreadHeader {
     title: Option<String>,
     working_directory: Option<String>,
     branch: Option<String>,
     created_at: Option<DateTime<Utc>>,
+    updated_at: Option<String>,
     pull_requests_json: Option<String>,
+}
+
+fn thread_activity(
+    db: &Connection,
+    threads: &HashMap<String, ThreadHeader>,
+) -> rusqlite::Result<HashMap<String, String>> {
+    let ids = json_array(threads.keys());
+    let mut activity: HashMap<String, String> = threads
+        .keys()
+        .map(|id| (id.clone(), String::new()))
+        .collect();
+    for sql in [
+        "SELECT thread_id, type || ' ' || status || ' ' || COUNT(*) || ' ' || SUM(rowid) \
+         FROM orchestration_v2_projection_turn_items \
+         WHERE thread_id IN (SELECT value FROM json_each(?1)) \
+         GROUP BY thread_id, type, status",
+        "SELECT thread_id, COUNT(*) || ' ' || SUM(rowid) || ' ' || MAX(created_at) \
+         FROM orchestration_v2_projection_messages \
+         WHERE thread_id IN (SELECT value FROM json_each(?1)) \
+         GROUP BY thread_id",
+    ] {
+        let mut stmt = db.prepare(sql)?;
+        let rows = stmt.query_map(params![&ids], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (id, summary) = row?;
+            let list = activity.entry(id).or_default();
+            list.push_str(&summary);
+            list.push('\n');
+        }
+    }
+    Ok(activity)
+}
+
+fn json_array<'a>(ids: impl Iterator<Item = &'a String>) -> String {
+    Value::from(ids.cloned().collect::<Vec<String>>()).to_string()
 }
 
 fn read_v2(
     db: &Connection,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    scan: ThreadScan,
+    memory: &mut Option<ThreadMemory>,
 ) -> rusqlite::Result<(Vec<Transcript>, HashSet<SessionKey>)> {
+    let (start, end) = (scan.source.start, scan.source.end);
     let wide_start = iso_utc(start - Duration::hours(14));
     let wide_end = iso_utc(end + Duration::hours(14));
 
@@ -152,7 +292,7 @@ fn read_v2(
                 json_extract(t.payload_json, '$.lineage.parentThreadId'), \
                 json_extract(t.payload_json, '$.lineage.relationshipToParent'), \
                 json_extract(t.payload_json, '$.pullRequests'), \
-                p.workspace_root \
+                p.workspace_root, t.updated_at \
          FROM orchestration_v2_projection_threads t \
          LEFT JOIN projection_projects p ON t.project_id = p.project_id \
          WHERE t.deleted_at IS NULL \
@@ -165,7 +305,7 @@ fn read_v2(
                 json_extract(t.payload_json, '$.lineage.parentThreadId'), \
                 json_extract(t.payload_json, '$.lineage.relationshipToParent'), \
                 json_extract(t.payload_json, '$.pullRequests'), \
-                NULL \
+                NULL, t.updated_at \
          FROM orchestration_v2_projection_threads t \
          WHERE t.deleted_at IS NULL \
            AND t.updated_at >= ?1 \
@@ -186,6 +326,7 @@ fn read_v2(
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<String>>(7)?,
                 row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
             ))
         })?;
         for row in rows {
@@ -199,6 +340,7 @@ fn read_v2(
                 relationship,
                 pull_requests_json,
                 workspace_root,
+                updated_at,
             ) = row?;
             if id.is_empty()
                 || is_subagent_thread(&id, parent_id.as_deref(), relationship.as_deref())
@@ -214,6 +356,7 @@ fn read_v2(
                     working_directory,
                     branch,
                     created_at: created_at.as_deref().and_then(text::timestamp),
+                    updated_at,
                     pull_requests_json,
                 },
             );
@@ -270,7 +413,41 @@ fn read_v2(
         }
     }
 
-    if table_exists(db, "orchestration_v2_projection_messages")? {
+    let mut stamps: HashMap<String, Stamp> = HashMap::new();
+    if scan.is_live {
+        match thread_activity(db, &threads) {
+            Ok(activity) => {
+                for (id, activity) in activity {
+                    if let Some(header) = threads.get(&id) {
+                        let stamp = Stamp {
+                            header: header.clone(),
+                            pull_requests: events_by_thread.get(&id).cloned().unwrap_or_default(),
+                            activity,
+                        };
+                        stamps.insert(id, stamp);
+                    }
+                }
+            }
+            Err(err) => log::debug!("t3 code threads can't be compared, reading all: {err}"),
+        }
+    }
+    let current = memory
+        .as_ref()
+        .filter(|memory| memory.is_current(&scan.source, scan.now));
+    let changed: HashSet<String> = threads
+        .keys()
+        .filter(|id| {
+            let known = current.and_then(|memory| memory.entries.get(*id));
+            !stamps.contains_key(*id) || known.map(|entry| &entry.stamp) != stamps.get(*id)
+        })
+        .cloned()
+        .collect();
+    let changed_ids = json_array(changed.iter());
+    if let Some(previous) = memory.as_ref() {
+        consulted_by_thread.extend(previous.consulted_threads.iter().cloned());
+    }
+
+    if !changed.is_empty() && table_exists(db, "orchestration_v2_projection_messages")? {
         let mut stmt = db.prepare(
             "SELECT thread_id, role, created_at, updated_at, \
                     json_extract(payload_json, '$.text'), \
@@ -278,9 +455,10 @@ fn read_v2(
                     json_extract(payload_json, '$.creationSource') \
              FROM orchestration_v2_projection_messages \
              WHERE created_at >= ?1 AND created_at < ?2 \
-             ORDER BY created_at, message_id",
+               AND thread_id IN (SELECT value FROM json_each(?3)) \
+             ORDER BY thread_id, created_at, message_id",
         )?;
-        let rows = stmt.query_map(params![&wide_start, &wide_end], |row| {
+        let rows = stmt.query_map(params![&wide_start, &wide_end, &changed_ids], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -345,7 +523,7 @@ fn read_v2(
         }
     }
 
-    if table_exists(db, "orchestration_v2_projection_turn_items")? {
+    if !changed.is_empty() && table_exists(db, "orchestration_v2_projection_turn_items")? {
         let mut stmt = db.prepare(
             "SELECT thread_id, type, updated_at, \
                     json_extract(payload_json, '$.startedAt'), \
@@ -374,9 +552,10 @@ fn read_v2(
              WHERE updated_at >= ?1 \
                AND COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) < ?2 \
                AND type NOT IN ('user_message', 'assistant_message') \
-             ORDER BY ordinal, turn_item_id",
+               AND thread_id IN (SELECT value FROM json_each(?3)) \
+             ORDER BY thread_id, ordinal, turn_item_id",
         )?;
-        let rows = stmt.query_map(params![&wide_start, &wide_end], |row| {
+        let rows = stmt.query_map(params![&wide_start, &wide_end, &changed_ids], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -496,9 +675,15 @@ fn read_v2(
                     END \
              FROM orchestration_v2_projection_turn_items \
              WHERE type IN ('command_execution', 'dynamic_tool') \
-               AND payload_json LIKE '%lokalbot%'",
+               AND payload_json LIKE '%lokalbot%' \
+               AND thread_id IN (SELECT value FROM json_each(?1))",
         )?;
-        let rows = check.query_map([], |row| {
+        let unflagged = json_array(
+            changed
+                .iter()
+                .filter(|id| !consulted_by_thread.contains(*id)),
+        );
+        let rows = check.query_map(params![&unflagged], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -519,24 +704,51 @@ fn read_v2(
         }
     }
 
+    let full_read_at = current.map_or(scan.now, |memory| memory.full_read_at);
+    let mut remembered = memory
+        .take()
+        .map(|memory| memory.entries)
+        .unwrap_or_default();
+    let mut entries = HashMap::new();
+    let mut remaining = scan.memory_limit;
     let mut transcripts = Vec::new();
-    for (thread_id, header) in threads {
-        let Some(raw_events) = events_by_thread.remove(&thread_id) else {
-            continue;
+    let mut ordered: Vec<(String, ThreadHeader)> = threads.into_iter().collect();
+    ordered.sort_by(|a, b| a.0.cmp(&b.0));
+    for (thread_id, header) in ordered {
+        let transcript = if changed.contains(&thread_id) {
+            events_by_thread
+                .remove(&thread_id)
+                .filter(|events| events.iter().any(|e| !e.is_annotation()))
+                .map(|events| Transcript {
+                    agent: CodingAgentKind::T3Code,
+                    session_id: thread_id.clone(),
+                    title: header.title,
+                    working_directory: header.working_directory,
+                    branch: header.branch,
+                    consulted_lokalbot: consulted_by_thread.contains(&thread_id),
+                    events: compacting_activity(&events),
+                })
+        } else {
+            remembered
+                .remove(&thread_id)
+                .and_then(|entry| entry.transcript)
         };
-        if !raw_events.iter().any(|e| !e.is_annotation()) {
-            continue;
+        transcripts.extend(transcript.clone());
+        if let Some(stamp) = stamps.remove(&thread_id) {
+            let entry = Entry { stamp, transcript };
+            let bytes = entry.approximate_bytes();
+            if bytes <= remaining {
+                remaining -= bytes;
+                entries.insert(thread_id, entry);
+            }
         }
-        transcripts.push(Transcript {
-            agent: CodingAgentKind::T3Code,
-            session_id: thread_id.clone(),
-            title: header.title,
-            working_directory: header.working_directory,
-            branch: header.branch,
-            consulted_lokalbot: consulted_by_thread.contains(&thread_id),
-            events: compacting_activity(&raw_events),
-        });
     }
+    *memory = Some(ThreadMemory {
+        source: scan.source,
+        full_read_at,
+        consulted_threads: consulted_by_thread,
+        entries,
+    });
     Ok((transcripts, claimed))
 }
 
@@ -616,6 +828,7 @@ fn read_v1(
                         .or_else(|| non_empty(worktree_path)),
                     branch: non_empty(branch).filter(|b| b != "HEAD"),
                     created_at: None,
+                    updated_at: None,
                     pull_requests_json: None,
                 },
             );
@@ -750,7 +963,16 @@ fn database_metadata(path: &Path) -> Option<(SystemTime, u64)> {
     Some((modified, size))
 }
 
-fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
+fn database_identity(path: &Path) -> Option<(u64, SystemTime)> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some((inode, meta.created().unwrap_or(SystemTime::UNIX_EPOCH)))
+}
+
+fn open_read_only(path: &Path) -> rusqlite::Result<(Connection, bool)> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     if let Ok(conn) = Connection::open_with_flags(path, flags) {
         let _ = conn.busy_timeout(StdDuration::from_secs(2));
@@ -762,7 +984,7 @@ fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
                 Err(rusqlite::Error::QueryReturnedNoRows)
             )
         {
-            return Ok(conn);
+            return Ok((conn, true));
         }
     }
     let raw = path.to_string_lossy();
@@ -785,7 +1007,7 @@ fn open_read_only(path: &Path) -> rusqlite::Result<Connection> {
     )?;
     let _ = conn.busy_timeout(StdDuration::from_secs(2));
     match conn.query_row("SELECT 1 FROM sqlite_master LIMIT 1", [], |_| Ok(())) {
-        Ok(()) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok(conn),
+        Ok(()) | Err(rusqlite::Error::QueryReturnedNoRows) => Ok((conn, false)),
         Err(err) => Err(err),
     }
 }

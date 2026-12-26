@@ -6,6 +6,8 @@ mod codex;
 mod scanner;
 mod t3code;
 #[cfg(test)]
+mod t3code_memory_tests;
+#[cfg(test)]
 mod tests;
 pub mod text;
 

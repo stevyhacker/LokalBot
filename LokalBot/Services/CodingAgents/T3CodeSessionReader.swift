@@ -4,10 +4,18 @@ import SQLite3
 struct T3CodeSessionReader: CodingAgentSessionReader {
     var agent: CodingAgentKind { .t3Code }
     var root: URL
+    var now: @Sendable () -> Date
+    var memoryLimit: Int
 
-    init(root: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".t3/userdata", isDirectory: true)) {
+    init(
+        root: URL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".t3/userdata", isDirectory: true),
+        now: @escaping @Sendable () -> Date = { Date() },
+        memoryLimit: Int = T3ThreadMemory.byteLimit
+    ) {
         self.root = root
+        self.now = now
+        self.memoryLimit = memoryLimit
     }
 
     func transcripts(in interval: DateInterval) -> CodingAgentReadResult {
@@ -25,7 +33,11 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                 result.filesRead += 1
                 result.bytesRead += meta.size
                 if try db.tableExists("orchestration_v2_projection_threads") {
-                    let loaded = try Self.readV2(db: db, in: interval)
+                    var memory: T3ThreadMemory? = cache?.value(for: v2URL.path)
+                    let loaded = try Self.readV2(
+                        db: db, identity: meta.identity, in: interval, at: now(),
+                        memoryLimit: memoryLimit, memory: &memory)
+                    if let memory { cache?.store(memory, for: v2URL.path) }
                     result.claimedSessions.formUnion(loaded.claimed)
                     for transcript in loaded.transcripts where seenThreadIDs.insert(transcript.sessionID).inserted {
                         result.transcripts.append(transcript)
@@ -58,17 +70,19 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
         return result
     }
 
-    private struct ThreadHeader {
+    fileprivate struct ThreadHeader: Equatable, Sendable {
         var id: String
         var title: String?
         var workingDirectory: String?
         var branch: String?
         var createdAt: Date?
+        var updatedAt: String?
         var pullRequestsJSON: String?
     }
 
     private static func readV2(
-        db: T3ReadOnlyDatabase, in interval: DateInterval
+        db: T3ReadOnlyDatabase, identity: String, in interval: DateInterval, at now: Date,
+        memoryLimit: Int, memory: inout T3ThreadMemory?
     ) throws -> (transcripts: [CodingAgentTranscript], claimed: Set<CodingAgentSessionKey>) {
         let wideStart = isoUTC(interval.start.addingTimeInterval(-14 * 3_600))
         let wideEnd = isoUTC(interval.end.addingTimeInterval(14 * 3_600))
@@ -101,7 +115,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                        json_extract(t.payload_json, '$.lineage.parentThreadId'),
                        json_extract(t.payload_json, '$.lineage.relationshipToParent'),
                        json_extract(t.payload_json, '$.pullRequests'),
-                       p.workspace_root
+                       p.workspace_root, t.updated_at
                 FROM orchestration_v2_projection_threads t
                 LEFT JOIN projection_projects p ON t.project_id = p.project_id
                 WHERE t.deleted_at IS NULL
@@ -115,7 +129,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                        json_extract(t.payload_json, '$.lineage.parentThreadId'),
                        json_extract(t.payload_json, '$.lineage.relationshipToParent'),
                        json_extract(t.payload_json, '$.pullRequests'),
-                       NULL
+                       NULL, t.updated_at
                 FROM orchestration_v2_projection_threads t
                 WHERE t.deleted_at IS NULL
                   AND t.updated_at >= ?1
@@ -140,6 +154,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                 workingDirectory: workspaceRoot ?? worktreePath,
                 branch: branch,
                 createdAt: CodingAgentTimestamp.date(Self.columnText(stmt, 2)),
+                updatedAt: Self.columnText(stmt, 9),
                 pullRequestsJSON: Self.columnText(stmt, 7))
         }
         guard !threads.isEmpty else { return ([], claimed) }
@@ -170,7 +185,23 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
             }
         }
 
-        if try db.tableExists("orchestration_v2_projection_messages") {
+        let source = T3ThreadMemory.Source(
+            database: identity, schemaVersion: try db.schemaVersion(), interval: interval, timeZone: .current)
+        let activity = db.isStable ? Self.threadActivity(db: db, threadIDs: threads.keys.sorted()) : [:]
+        let stamps = activity.reduce(into: [String: T3ThreadMemory.Stamp]()) { stamps, entry in
+            guard let header = threads[entry.key] else { return }
+            stamps[entry.key] = T3ThreadMemory.Stamp(
+                header: header, pullRequests: eventsByThread[entry.key] ?? [], activity: entry.value)
+        }
+        let remembered = memory?.entries(from: source, at: now) ?? [:]
+        let changed = threads.keys.sorted().filter { id in
+            guard let stamp = stamps[id] else { return true }
+            return remembered[id]?.stamp != stamp
+        }
+        let changedIDs = try Self.jsonArray(changed)
+        consultedByThread.formUnion(memory?.consultedThreadIDs ?? [])
+
+        if !changed.isEmpty, try db.tableExists("orchestration_v2_projection_messages") {
             let msgSQL = """
                 SELECT thread_id, role, created_at, updated_at,
                        json_extract(payload_json, '$.text'),
@@ -178,9 +209,10 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                        json_extract(payload_json, '$.creationSource')
                 FROM orchestration_v2_projection_messages
                 WHERE created_at >= ?1 AND created_at < ?2
-                ORDER BY created_at, message_id
+                  AND thread_id IN (SELECT value FROM json_each(?3))
+                ORDER BY thread_id, created_at, message_id
                 """
-            try db.forEachRow(msgSQL, bind: [wideStart, wideEnd]) { stmt in
+            try db.forEachRow(msgSQL, bind: [wideStart, wideEnd, changedIDs]) { stmt in
                 guard let threadID = Self.columnText(stmt, 0), threads[threadID] != nil,
                       let role = Self.columnText(stmt, 1),
                       let createdAt = CodingAgentTimestamp.date(Self.columnText(stmt, 2)) else { return }
@@ -220,7 +252,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
             }
         }
 
-        if try db.tableExists("orchestration_v2_projection_turn_items") {
+        if !changed.isEmpty, try db.tableExists("orchestration_v2_projection_turn_items") {
             let itemSQL = """
                 SELECT thread_id, type, updated_at,
                        json_extract(payload_json, '$.startedAt'),
@@ -249,9 +281,10 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                 WHERE updated_at >= ?1
                   AND COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) < ?2
                   AND type NOT IN ('user_message', 'assistant_message')
-                ORDER BY ordinal, turn_item_id
+                  AND thread_id IN (SELECT value FROM json_each(?3))
+                ORDER BY thread_id, ordinal, turn_item_id
                 """
-            try db.forEachRow(itemSQL, bind: [wideStart, wideEnd]) { stmt in
+            try db.forEachRow(itemSQL, bind: [wideStart, wideEnd, changedIDs]) { stmt in
                 guard let threadID = Self.columnText(stmt, 0),
                       let header = threads[threadID],
                       let type = Self.columnText(stmt, 1) else { return }
@@ -318,8 +351,10 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                 FROM orchestration_v2_projection_turn_items
                 WHERE type IN ('command_execution', 'dynamic_tool')
                   AND payload_json LIKE '%lokalbot%'
+                  AND thread_id IN (SELECT value FROM json_each(?1))
                 """
-            try db.forEachRow(checkSQL) { stmt in
+            let unflagged = try Self.jsonArray(changed.filter { !consultedByThread.contains($0) })
+            try db.forEachRow(checkSQL, bind: [unflagged]) { stmt in
                 guard let threadID = Self.columnText(stmt, 0),
                       threads[threadID] != nil,
                       !consultedByThread.contains(threadID),
@@ -332,21 +367,61 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
             }
         }
 
+        var next = T3ThreadMemory(
+            source: source, fullReadAt: remembered.isEmpty ? now : memory?.fullReadAt ?? now,
+            consultedThreadIDs: consultedByThread)
+        let changedThreads = Set(changed)
         var transcripts: [CodingAgentTranscript] = []
-        for (threadID, header) in threads {
-            let rawEvents = eventsByThread[threadID] ?? []
-            guard rawEvents.contains(where: { !$0.isAnnotation }) else { continue }
-            let compacted = CodingAgentBurstBuilder.compactingActivity(rawEvents)
-            transcripts.append(CodingAgentTranscript(
-                agent: .t3Code,
-                sessionID: threadID,
-                title: header.title,
-                workingDirectory: header.workingDirectory,
-                branch: header.branch,
-                consultedLokalBot: consultedByThread.contains(threadID),
-                events: compacted))
+        for (threadID, header) in threads.sorted(by: { $0.key < $1.key }) {
+            var transcript = remembered[threadID]?.transcript
+            if changedThreads.contains(threadID) {
+                let rawEvents = eventsByThread[threadID] ?? []
+                transcript = rawEvents.contains(where: { !$0.isAnnotation })
+                    ? CodingAgentTranscript(
+                        agent: .t3Code,
+                        sessionID: threadID,
+                        title: header.title,
+                        workingDirectory: header.workingDirectory,
+                        branch: header.branch,
+                        consultedLokalBot: consultedByThread.contains(threadID),
+                        events: CodingAgentBurstBuilder.compactingActivity(rawEvents))
+                    : nil
+            }
+            if let stamp = stamps[threadID] {
+                next.remember(.init(stamp: stamp, transcript: transcript), for: threadID, limit: memoryLimit)
+            }
+            if let transcript { transcripts.append(transcript) }
         }
+        memory = next
         return (transcripts, claimed)
+    }
+
+    private static func threadActivity(db: T3ReadOnlyDatabase, threadIDs: [String]) -> [String: String] {
+        let itemsSQL = """
+            SELECT thread_id, type || ' ' || status || ' ' || COUNT(*) || ' ' || SUM(rowid)
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id IN (SELECT value FROM json_each(?1))
+            GROUP BY thread_id, type, status
+            """
+        let messagesSQL = """
+            SELECT thread_id, COUNT(*) || ' ' || SUM(rowid) || ' ' || MAX(created_at)
+            FROM orchestration_v2_projection_messages
+            WHERE thread_id IN (SELECT value FROM json_each(?1))
+            GROUP BY thread_id
+            """
+        var activity = Dictionary(uniqueKeysWithValues: threadIDs.map { ($0, "") })
+        do {
+            let ids = try jsonArray(threadIDs)
+            for sql in [itemsSQL, messagesSQL] {
+                try db.forEachRow(sql, bind: [ids]) { stmt in
+                    guard let id = columnText(stmt, 0), let summary = columnText(stmt, 1) else { return }
+                    activity[id, default: ""] += summary + "\n"
+                }
+            }
+            return activity
+        } catch {
+            return [:]
+        }
     }
 
     private static func readV1(
@@ -467,10 +542,12 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
         return (transcripts, claimed)
     }
 
-    private static func databaseMetadata(at url: URL) -> (modified: Date, size: Int)? {
+    private static func databaseMetadata(at url: URL) -> (modified: Date, size: Int, identity: String)? {
         guard let values = try? url.resourceValues(forKeys: [
-            .isRegularFileKey, .contentModificationDateKey, .fileSizeKey,
+            .isRegularFileKey, .contentModificationDateKey, .fileSizeKey, .creationDateKey,
         ]), values.isRegularFile == true, let modified = values.contentModificationDate else { return nil }
+        let inode = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
+        let identity = "\(inode ?? 0) \(values.creationDate?.timeIntervalSince1970 ?? 0)"
         var latest = modified
         var totalSize = values.fileSize ?? 0
         let wal = URL(fileURLWithPath: url.path + "-wal")
@@ -480,7 +557,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
             }
             totalSize += walValues.fileSize ?? 0
         }
-        return (latest, totalSize)
+        return (latest, totalSize, identity)
     }
 
     private static func isSubagentThread(id: String, parentThreadID: String?, relationship: String?) -> Bool {
@@ -529,6 +606,10 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
         return paths
     }
 
+    private static func jsonArray(_ values: [String]) throws -> String {
+        String(decoding: try JSONEncoder().encode(values), as: UTF8.self)
+    }
+
     private static func jsonObject(_ raw: String?) -> [String: Any]? {
         guard let raw, raw.hasPrefix("{"), let data = raw.data(using: .utf8) else { return nil }
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -555,6 +636,70 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
     }
 }
 
+struct T3ThreadMemory: Sendable {
+    struct Source: Equatable, Sendable {
+        var database: String
+        var schemaVersion: String
+        var interval: DateInterval
+        var timeZone: TimeZone
+    }
+
+    struct Stamp: Equatable, Sendable {
+        fileprivate var header: T3CodeSessionReader.ThreadHeader
+        fileprivate var pullRequests: [CodingAgentEvent]
+        fileprivate var activity: String
+    }
+
+    struct Entry: Sendable {
+        var stamp: Stamp
+        var transcript: CodingAgentTranscript?
+
+        var approximateBytes: Int {
+            let events = (transcript?.events ?? []) + stamp.pullRequests
+            return events.reduce(stamp.activity.utf8.count + (stamp.header.pullRequestsJSON?.utf8.count ?? 0) + 512) {
+                $0 + MemoryLayout<CodingAgentEvent>.stride + $1.kind.textBytes
+            }
+        }
+    }
+
+    static let byteLimit = 32 * 1_024 * 1_024
+    static let fullReadInterval: TimeInterval = 6 * 3_600
+
+    let source: Source
+    let fullReadAt: Date
+    let consultedThreadIDs: Set<String>
+    private(set) var entries: [String: Entry] = [:]
+    private(set) var approximateBytes = 0
+
+    init(source: Source, fullReadAt: Date, consultedThreadIDs: Set<String>) {
+        self.source = source
+        self.fullReadAt = fullReadAt
+        self.consultedThreadIDs = consultedThreadIDs
+    }
+
+    func entries(from source: Source, at now: Date) -> [String: Entry] {
+        let age = now.timeIntervalSince(fullReadAt)
+        return self.source == source && age >= 0 && age < Self.fullReadInterval ? entries : [:]
+    }
+
+    mutating func remember(_ entry: Entry, for threadID: String, limit: Int) {
+        let bytes = entry.approximateBytes
+        guard approximateBytes + bytes <= limit else { return }
+        approximateBytes += bytes
+        entries[threadID] = entry
+    }
+}
+
+private extension CodingAgentEvent.Kind {
+    var textBytes: Int {
+        switch self {
+        case .prompt(let text), .reply(let text), .fileChange(let text), .pullRequest(let text): text.utf8.count
+        case .action(let action): action.summary.utf8.count
+        case .toolCall, .activity: 0
+        }
+    }
+}
+
 private final class T3ReadOnlyDatabase {
     enum ReadError: Error {
         case open(Int32)
@@ -564,17 +709,22 @@ private final class T3ReadOnlyDatabase {
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     private let handle: OpaquePointer
     private let snapshotDirectory: URL?
+    let isStable: Bool
 
     init(url: URL) throws {
-        if let staged = Self.stageSnapshot(of: url),
-           let opened = Self.open(url: staged.databaseURL, immutable: false) ?? Self.open(url: staged.databaseURL, immutable: true) {
-            handle = opened
-            snapshotDirectory = staged.directory
-            return
+        if let staged = Self.stageSnapshot(of: url) {
+            let live = Self.open(url: staged.databaseURL, immutable: false)
+            if let opened = live ?? Self.open(url: staged.databaseURL, immutable: true) {
+                handle = opened
+                snapshotDirectory = staged.directory
+                isStable = staged.isStable && live != nil
+                return
+            }
         }
         if let opened = Self.open(url: url, immutable: true) {
             handle = opened
             snapshotDirectory = nil
+            isStable = false
             return
         }
         throw ReadError.open(SQLITE_CANTOPEN)
@@ -587,13 +737,14 @@ private final class T3ReadOnlyDatabase {
         }
     }
 
-    private static func stageSnapshot(of url: URL) -> (directory: URL, databaseURL: URL)? {
+    private static func stageSnapshot(of url: URL) -> (directory: URL, databaseURL: URL, isStable: Bool)? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return nil }
         let dir = fm.temporaryDirectory.appendingPathComponent("lokalbot-t3-\(UUID().uuidString)", isDirectory: true)
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let copied = dir.appendingPathComponent(url.lastPathComponent)
+            let before = fileVersion(of: url)
             try fm.copyItem(at: url, to: copied)
             for suffix in ["-wal", "-shm"] {
                 let sidecar = URL(fileURLWithPath: url.path + suffix)
@@ -601,11 +752,25 @@ private final class T3ReadOnlyDatabase {
                     try? fm.copyItem(at: sidecar, to: URL(fileURLWithPath: copied.path + suffix))
                 }
             }
-            return (dir, copied)
+            return (dir, copied, before != nil && before == fileVersion(of: url))
         } catch {
             try? fm.removeItem(at: dir)
             return nil
         }
+    }
+
+    private static func fileVersion(of url: URL) -> [AnyHashable]? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modified = attributes[.modificationDate] as? Date,
+              let size = attributes[.size] as? Int,
+              let inode = attributes[.systemFileNumber] as? Int else { return nil }
+        return [modified, size, inode]
+    }
+
+    func schemaVersion() throws -> String {
+        var version = ""
+        try forEachRow("PRAGMA schema_version") { version = String(sqlite3_column_int64($0, 0)) }
+        return version
     }
 
     func tableExists(_ name: String) throws -> Bool {
