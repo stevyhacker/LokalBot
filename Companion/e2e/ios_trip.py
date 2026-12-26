@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Runs the iOS app against a stand-in computer in the iOS Simulator: pairs,
 changes an action item, and sends recordings, including one queued while the
-computer is away.
+computer is away. Last, it syncs a large library over a connection that keeps
+dropping.
 
 The recordings are a fixture queued with the Debug app's -demoQueueRecording,
 because the Simulator's microphone is the host Mac's. The recorder itself isn't
@@ -31,7 +32,16 @@ import sys
 import time
 from pathlib import Path
 
-from harness import Failure, StandInHost, check, read_adts, sample_library, step, wait_until
+from harness import (
+    Failure,
+    StandInHost,
+    check,
+    finish_over_a_connection_that_keeps_dropping,
+    read_adts,
+    sample_library,
+    step,
+    wait_until,
+)
 
 PORT = 17892
 DEVICE_NAME = "E2E iPhone"
@@ -187,6 +197,17 @@ def send_while_the_computer_is_there(simulator, host, clip):
     simulator.terminate()
 
 
+def sync_over_a_connection_that_keeps_dropping(simulator, host):
+    def open_app():
+        simulator.terminate()
+        simulator.launch()
+
+    finish_over_a_connection_that_keeps_dropping(host, open_app)
+    held = {key for kind, key in simulator.synced_records() if kind == "meeting"}
+    check(sum(key.startswith("00000000-") for key in held) == host.long_meetings, "the phone holds every long meeting")
+    simulator.terminate()
+
+
 def assert_no_crashes(executable, since):
     reports = Path.home() / "Library/Logs/DiagnosticReports"
     crashes = [
@@ -227,6 +248,7 @@ def main():
         pair_and_change_an_action(simulator, host)
         keep_while_the_computer_is_away(simulator, host, clip)
         send_while_the_computer_is_there(simulator, host, clip)
+        sync_over_a_connection_that_keeps_dropping(simulator, host)
         assert_no_crashes(simulator.executable, started)
     except (Failure, ValueError, subprocess.SubprocessError) as error:
         print(f"FAILED: {error}", file=sys.stderr, flush=True)

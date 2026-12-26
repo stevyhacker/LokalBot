@@ -1,10 +1,12 @@
 """What both phone end-to-end tests share: the stand-in computer, a reader for
 ADTS recordings, and the checks that narrate a run in the CI log."""
 
+import contextlib
 import json
 import re
 import socket
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -128,6 +130,7 @@ class StandInHost:
         self.port = port
         self.name = name
         self.asks = asks
+        self.long_meetings = 0
         self.log = self.folder / "host.log"
         self.process = None
 
@@ -142,6 +145,7 @@ class StandInHost:
                     *([] if self.asks else ["--auto-approve"]),
                     "--loopback",
                     "--port", str(self.port),
+                    "--long-meetings", str(self.long_meetings),
                     "--dir", str(self.folder / "data"),
                 ],
                 stdin=subprocess.PIPE,
@@ -199,3 +203,71 @@ class StandInHost:
     def wait_for_recordings(self, count, timeout=120):
         wait_until(f"recording {count} to reach the computer", lambda: len(self.received()) >= count, timeout)
         return self.received()[count - 1]
+
+
+class CuttingLink:
+    """Forwards a port to the stand-in computer and drops every connection that
+    has carried `limit` bytes to the phone."""
+
+    def __init__(self, port, target, limit):
+        self.target = target
+        self.limit = limit
+        self.cuts = 0
+        self.finished = False
+        self.listener = socket.create_server(("127.0.0.1", port))
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            try:
+                phone, _ = self.listener.accept()
+                host = socket.create_connection(("127.0.0.1", self.target))
+            except OSError:
+                return
+            threading.Thread(target=self.forward, args=(phone, host, None), daemon=True).start()
+            threading.Thread(target=self.forward, args=(host, phone, self.limit), daemon=True).start()
+
+    def forward(self, source, sink, limit):
+        carried = 0
+        try:
+            while limit is None or carried < limit:
+                data = source.recv(65536 if limit is None else min(65536, limit - carried))
+                if not data:
+                    break
+                sink.sendall(data)
+                carried += len(data)
+        except OSError:
+            pass
+        for end in (source, sink):
+            with contextlib.suppress(OSError):
+                end.shutdown(socket.SHUT_RDWR)
+        if limit and carried >= limit:
+            self.cuts += 1
+        elif limit and self.cuts and carried > 100_000:
+            self.finished = True
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            self.listener.shutdown(socket.SHUT_RDWR)
+        self.listener.close()
+
+
+def finish_over_a_connection_that_keeps_dropping(host, open_app):
+    """Four 512 KB batches or more, over connections that carry about two."""
+    step("Sync a large library over a connection that keeps dropping")
+    port = host.port
+    host.stop()
+    host.port = free_port()
+    host.long_meetings = 40
+    host.start()
+    link = CuttingLink(port, host.port, 1_300_000)
+    try:
+        for _ in range(6):
+            cuts = link.cuts
+            open_app()
+            wait_until("the sync to stop", lambda: link.finished or link.cuts > cuts, 60)
+            if link.finished:
+                break
+        check(link.finished and link.cuts, f"the sync finished after {link.cuts} dropped connections")
+    finally:
+        link.close()

@@ -14,6 +14,7 @@ use crate::messages::Message;
 use crate::server::resume::{Position, Resume, Step};
 use crate::server::store::{HostStore, KEPT_SNAPSHOTS};
 use crate::wire::{PREFACE_SESSION, RawConn, session_handshake};
+use crate::{ClientConfig, SyncClient};
 
 const NEVER: usize = usize::MAX;
 
@@ -115,6 +116,9 @@ struct Rig {
     host: Option<Host>,
     link: Link,
     phone: Phone,
+    phone_key: Vec<u8>,
+    old_host: bool,
+    old_phone: bool,
 }
 
 impl Rig {
@@ -124,7 +128,8 @@ impl Rig {
         small_batches(&host);
         fill(&host);
         let link = Link::new(host.server.bound_port());
-        let phone = Phone::new();
+        let phone_key = crate::generate_static_key().private_key;
+        let phone = Phone::with_key(phone_key.clone());
         phone.client.pair(host.offer()).unwrap();
         let public_key = host.server.public_key();
         phone.client.pair_with_key(&public_key, link.port).unwrap();
@@ -135,7 +140,26 @@ impl Rig {
             host: Some(host),
             link,
             phone,
+            phone_key,
+            old_host: false,
+            old_phone: false,
         }
+    }
+
+    fn restart_phone(&mut self) {
+        self.phone.client = SyncClient::new(ClientConfig {
+            db_path: self.phone_path().to_string_lossy().into_owned(),
+            device_id: self.phone.device_id.clone(),
+            device_name: "Test iPad".into(),
+            platform: "ipados".into(),
+            static_private_key: self.phone_key.clone(),
+        })
+        .unwrap();
+        self.phone.client.set_tuning(fast_tuning());
+    }
+
+    fn phone_path(&self) -> PathBuf {
+        self.phone.dir.path().join("companion.sqlite")
     }
 
     fn host(&self) -> &Host {
@@ -162,21 +186,45 @@ impl Rig {
 
     fn cut_sync(&self, bytes: usize) -> bool {
         self.link.cut_after(bytes);
-        self.phone.client.sync(vec![]).is_ok()
+        let marker = self.marker().filter(|_| self.old_phone);
+        let (host, phone) = (host_db(&self.dir), self.phone_path());
+        if self.old_host {
+            run(&host, "UPDATE sync_snapshots SET seq = -seq");
+        }
+        if self.old_phone {
+            run(&phone, "DELETE FROM meta WHERE key = 'resume'");
+        }
+        let finished = self.phone.client.sync(vec![]).is_ok();
+        if self.old_host {
+            run(&host, "DELETE FROM sync_snapshots WHERE seq > 0");
+            run(&host, "UPDATE sync_snapshots SET seq = -seq");
+        }
+        if self.old_phone {
+            run(&phone, "DELETE FROM meta WHERE key = 'resume'");
+        }
+        if let Some(marker) = marker {
+            Connection::open(&phone)
+                .unwrap()
+                .execute("INSERT INTO meta VALUES ('resume', ?1)", [marker])
+                .unwrap();
+        }
+        finished
     }
 
     fn full_sync(&self) -> usize {
-        self.link.cut_after(NEVER);
-        self.phone.client.sync(vec![]).unwrap();
+        assert!(self.cut_sync(NEVER));
         self.link.delivered()
     }
 
     fn assert_same_library(&self, context: &str) {
-        let host = rows(&host_db(&self.dir));
-        let phone = rows(&self.phone.dir.path().join("companion.sqlite"));
-        assert_eq!(host.len(), phone.len(), "{context}: record counts");
-        for (host, phone) in host.iter().zip(&phone) {
-            assert_eq!(host, phone, "{context}");
+        let uncut = Phone::paired(self.host());
+        uncut.client.sync(vec![]).unwrap();
+        let expected = rows(&uncut.dir.path().join("companion.sqlite"));
+        assert_eq!(rows(&host_db(&self.dir)), expected, "{context}: the host");
+        let phone = rows(&self.phone_path());
+        assert_eq!(expected.len(), phone.len(), "{context}: record counts");
+        for (expected, phone) in expected.iter().zip(&phone) {
+            assert_eq!(expected, phone, "{context}");
         }
     }
 
@@ -202,6 +250,10 @@ fn small_batches(host: &Host) {
     let mut tuning = fast_tuning();
     tuning.batch_bytes = 16 * 1024;
     host.server.set_tuning(tuning);
+}
+
+fn run(path: &Path, sql: &str) {
+    Connection::open(path).unwrap().execute(sql, []).unwrap();
 }
 
 fn phone_db(phone: &Phone) -> Connection {
@@ -342,9 +394,20 @@ fn host_removes(rig: &Rig, id: &str) {
     assert!(host.server.remove("meeting".into(), id.into()).unwrap());
 }
 
+fn change_sharing(host: &Host, rng: &mut Rng) {
+    let kind = ["meeting", "transcript", "person"][rng.below(3)];
+    let shared = host.server.record_keys(kind.into()).unwrap();
+    let keep = rng.below(3);
+    for (i, key) in shared.into_iter().enumerate() {
+        if keep == 0 || i % (keep + 1) != 0 {
+            host.server.remove(kind.into(), key).unwrap();
+        }
+    }
+}
+
 #[test]
-fn random_cuts_edits_deletions_and_restarts_end_with_the_same_library() {
-    for seed in 1..=8u64 {
+fn random_cuts_changes_and_restarts_match_an_uncut_sync() {
+    for seed in 1..=12u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut rig = Rig::new(|host| {
             for i in 0..60 {
@@ -352,13 +415,24 @@ fn random_cuts_edits_deletions_and_restarts_end_with_the_same_library() {
                 put_meeting(host, &format!("m{i:03}"), rng.below(330), &rng.text(bytes));
             }
         });
+        let versions_change = seed > 4;
+        rig.old_host = seed % 4 == 1 || seed % 4 == 3;
+        rig.old_phone = seed % 4 == 2 || seed % 4 == 3;
         for _ in 0..12 {
             for _ in 0..rng.below(6) {
                 change_something(rig.host(), &mut rng);
             }
+            if rng.below(6) == 0 {
+                change_sharing(rig.host(), &mut rng);
+            }
             if rng.below(4) == 0 {
                 let dir = rig.stop();
                 rig.start(dir);
+                rig.old_host ^= versions_change && rng.below(2) == 0;
+            }
+            if rng.below(4) == 0 {
+                rig.restart_phone();
+                rig.old_phone ^= versions_change && rng.below(2) == 0;
             }
             let budget = 2_000 + rng.below(150_000);
             let mut racing = Rng(rng.0 ^ 0xFF);
@@ -375,38 +449,44 @@ fn random_cuts_edits_deletions_and_restarts_end_with_the_same_library() {
         }
         rig.full_sync();
         rig.assert_same_library(&format!("seed {seed}"));
-        assert_eq!(rig.marker(), None);
     }
 }
 
 #[test]
 fn a_restored_host_library_does_not_skip_what_changed_since() {
-    let mut rig = Rig::new(|host| meetings(host, 100, 4000));
-    let dir = rig.stop();
-    let backup = dir.path().join("backup.sqlite");
-    Connection::open(host_db(dir.path()))
-        .unwrap()
-        .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
-        .unwrap();
-    rig.start(dir);
-    for i in 0..5 {
-        put_meeting(rig.host(), &format!("m{i:03}"), i, "edited before the cut");
-    }
-    assert!(!rig.cut_sync(200_000));
-    assert!(rig.marker().is_some());
+    for backup_holds_the_mark in [false, true] {
+        let mut rig = Rig::new(|host| meetings(host, 100, 4000));
+        if backup_holds_the_mark {
+            assert!(!rig.cut_sync(200_000));
+        }
+        let dir = rig.stop();
+        let live = host_db(dir.path());
+        let backup = dir.path().join("backup.sqlite");
+        Connection::open(&live)
+            .unwrap()
+            .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+            .unwrap();
+        rig.start(dir);
+        for i in 0..5 {
+            put_meeting(rig.host(), &format!("m{i:03}"), i, "edited before the cut");
+        }
+        if !backup_holds_the_mark {
+            assert!(!rig.cut_sync(200_000));
+        }
+        assert!(rig.marker().is_some());
 
-    let dir = rig.stop();
-    let live = host_db(dir.path());
-    for suffix in ["-wal", "-shm"] {
-        let _ = std::fs::remove_file(live.with_file_name(format!("companion.sqlite{suffix}")));
+        let dir = rig.stop();
+        for suffix in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(live.with_file_name(format!("companion.sqlite{suffix}")));
+        }
+        std::fs::copy(&backup, &live).unwrap();
+        rig.start(dir);
+        for i in 80..100 {
+            put_meeting(rig.host(), &format!("m{i:03}"), i, "edited after restoring");
+        }
+        rig.full_sync();
+        rig.assert_same_library("after restoring the host");
     }
-    std::fs::copy(&backup, &live).unwrap();
-    rig.start(dir);
-    for i in 80..100 {
-        put_meeting(rig.host(), &format!("m{i:03}"), i, "edited after restoring");
-    }
-    rig.full_sync();
-    rig.assert_same_library("after restoring the host");
 }
 
 #[test]
