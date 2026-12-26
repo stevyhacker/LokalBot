@@ -86,6 +86,9 @@ pub struct TimelinePage {
     day: NaiveDate,
     model: Option<Rc<DayModel>>,
     load_generation: u64,
+    load_removals: u64,
+    model_removals: u64,
+    was_showing: bool,
     loaded_key: Option<(u64, NaiveDate)>,
     selection: Option<Selection>,
     selection_trail: Vec<Selection>,
@@ -168,6 +171,9 @@ impl TimelinePage {
             day: today,
             model: None,
             load_generation: 0,
+            load_removals: 0,
+            model_removals: 0,
+            was_showing: false,
             loaded_key: None,
             selection: None,
             selection_trail: Vec::new(),
@@ -211,6 +217,7 @@ impl TimelinePage {
                 self.select(Some(Selection::Moment(moment)), cx);
             }
         }
+        self.drop_removed(cx);
         let data = self.data.read(cx);
         if !data.meetings_loaded || data.section != Section::Timeline {
             return;
@@ -219,6 +226,29 @@ impl TimelinePage {
         if self.loaded_key != Some(key) {
             self.loaded_key = Some(key);
             self.reload(cx);
+        }
+    }
+
+    fn drop_removed(&mut self, cx: &mut Context<Self>) {
+        let data = self.data.read(cx);
+        let removals = lokalbot_core::evidence::removals(data.library.paths().root());
+        let showing = data.section == Section::Timeline;
+        let kept_showing = showing && self.was_showing;
+        self.was_showing = showing;
+        if self.load_removals != removals {
+            self.load_removals = removals;
+            self.load_generation += 1;
+            self.loaded_key = None;
+        }
+        if self.model_removals != removals && !kept_showing {
+            self.model_removals = removals;
+            self.model = None;
+            self.meeting_preview = None;
+            self.release_thumbnails();
+            self.release_moment_image();
+            for image in std::mem::take(&mut self.released_images) {
+                cx.drop_image(image, None);
+            }
         }
     }
 
@@ -248,6 +278,8 @@ impl TimelinePage {
         let day = self.day;
         self.load_generation += 1;
         let generation = self.load_generation;
+        let removals = lokalbot_core::evidence::removals(library.paths().root());
+        self.load_removals = removals;
         cx.spawn(async move |this, cx| {
             let model = cx
                 .background_spawn(async move {
@@ -301,6 +333,7 @@ impl TimelinePage {
             let _ = this.update(cx, |this, cx| {
                 if this.load_generation == generation {
                     this.model = Some(Rc::new(model));
+                    this.model_removals = removals;
                     this.refresh_meeting_preview(cx);
                     cx.notify();
                 }
@@ -1138,5 +1171,28 @@ mod tests {
             assert_eq!(page.day, day);
             assert_eq!(blocks(page), Some(0));
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_moment_deleted_while_hidden_is_gone_from_the_first_frame(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let moment = test.add_screen_moment();
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.show(Section::Timeline, cx);
+        let moments = |page: &TimelinePage| page.model.as_ref().map(|m| m.moments.len());
+        page.read_with(cx, |page, _| assert_eq!(moments(page), Some(1)));
+
+        test.show(Section::Today, cx);
+        test.data
+            .update(cx, |data, cx| data.delete_screen_moment(moment, cx));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| assert!(page.model.is_none()));
+
+        test.data
+            .update(cx, |data, cx| data.navigate(Section::Timeline, cx));
+        page.read_with(cx, |page, _| assert!(page.model.is_none()));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| assert_eq!(moments(page), Some(0)));
     }
 }

@@ -174,6 +174,13 @@ impl PeoplePage {
         if !Arc::ptr_eq(&snapshot, &self.snapshot) {
             self.curation = snapshot.people_curation.clone();
             self.snapshot = snapshot;
+            if !self.profiles.read(cx).is_loaded() {
+                self.details = None;
+                self.details_revision = None;
+                self.hints.clear();
+                self.follow_ups.clear();
+                self.list_cache.take();
+            }
             self.people_generation += 1;
             self.generation += 1;
             self.refresh_upcoming(true, cx);

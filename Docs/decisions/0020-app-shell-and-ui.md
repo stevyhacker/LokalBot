@@ -337,13 +337,15 @@ Where: `LokalBot/Models/Timeline/TimelineDayList.swift` (`TimelineListClock`).
 
 Every new activity block and stored capture advances `AppData.revision`. People, Projects and Timeline used to reload on each one even when another page was showing, and People and Projects each re-read every transcript, summary and outcome file, which cost seconds of processor time per window switch in a large library. They now reload only when they show and are out of date, as Actions does. On the Mac, views exist only while they show, so there is nothing to gate.
 
-People and Projects share one build (`LibraryProfiles`). One build runs at a time; changes that arrive meanwhile cause a single later build. It is preloaded once, three seconds after the library first loads, so opening either page shows its last contents at once and replaces them when the new build arrives. If a meeting has been deleted since, the old contents are dropped and the page says it is loading.
+People and Projects share one build (`LibraryProfiles`). One build runs at a time; changes that arrive meanwhile cause a single later build. It is preloaded once, three seconds after the library first loads, so opening either page shows its last contents at once and replaces them when the new build arrives.
+
+An explicit deletion drops the old contents of all three pages at once, even while they are hidden, and a build that started before the deletion is thrown away. The next time one of them opens it says it is loading. `evidence::removals` counts deletions per library: meetings, screen moments, time ranges, retention, coding-agent sessions, saved moments and cleared work memory. It is separate from `AppData.revision`, which also advances for every new activity block.
 
 Because a page can now open with older contents, an edit to people or projects made before the new build arrives starts from the saved choices on disk, not from the copy on screen. Otherwise it would overwrite a project assignment made from Timeline.
 
 A minimized window keeps its page, so People or Projects still rebuild there if one of them was showing.
 
-Where: `LinuxWindows/crates/lokalbot-app/src/pages/library_profiles.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/timeline/mod.rs` (`TimelinePage.on_data_changed`).
+Where: `LinuxWindows/crates/lokalbot-app/src/pages/library_profiles.rs`, `LinuxWindows/crates/lokalbot-app/src/pages/timeline/mod.rs` (`TimelinePage.on_data_changed`), `LinuxWindows/crates/lokalbot-core/src/evidence.rs` (`removals`).
 
 ## Consequences
 

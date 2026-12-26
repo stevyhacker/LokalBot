@@ -149,7 +149,7 @@ pub fn apply_scan(
         .collect();
     if !revoked.is_empty() {
         let removed_ids: Vec<String> = removed.iter().map(|burst| burst.id()).collect();
-        evidence::with_screen_mutation(
+        let result = evidence::with_screen_mutation(
             library.paths().root(),
             &revoked,
             EvidenceChange::Revision,
@@ -157,7 +157,11 @@ pub fn apply_scan(
                 library.delete_coding_agent_bursts(&removed_ids)?;
                 library.upsert_coding_agent_bursts(&corrected)
             },
-        )?;
+        );
+        if !removed_ids.is_empty() {
+            evidence::record_removal(library.paths().root());
+        }
+        result?;
     }
     library.upsert_coding_agent_bursts(&added)?;
     let days: BTreeSet<NaiveDate> = added

@@ -132,6 +132,11 @@ impl ProjectsPage {
         if !Arc::ptr_eq(&snapshot, &self.snapshot) {
             self.curation = snapshot.project_curation.clone();
             self.snapshot = snapshot;
+            if !self.profiles.read(cx).is_loaded() {
+                self.details = None;
+                self.details_revision = None;
+                self.hints.clear();
+            }
             cx.notify();
         }
         self.reveal_project(cx);

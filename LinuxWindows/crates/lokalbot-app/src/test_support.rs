@@ -75,6 +75,19 @@ impl TestLibrary {
         })
     }
 
+    pub fn add_screen_moment(&self) -> i64 {
+        self.library
+            .with_db(|db| {
+                db.execute(
+                    "INSERT INTO screenshots (ts, path, app, window_title) \
+                     VALUES (?1, '', 'Firefox', 'Atlas board')",
+                    [Utc::now().timestamp() as f64],
+                )?;
+                Ok(db.last_insert_rowid())
+            })
+            .unwrap()
+    }
+
     pub fn reload(&self, cx: &mut gpui_kit::TestAppContext) {
         self.data.update(cx, |data, cx| data.reload(cx));
         cx.run_until_parked();

@@ -1,10 +1,10 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui_kit::{AppContext as _, Context, Entity, Subscription, Task};
-use lokalbot_core::{Library, PeopleCuration, PersonProfile, ProjectCuration, ProjectProfile};
-use uuid::Uuid;
+use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
+use lokalbot_core::{
+    Library, PeopleCuration, PersonProfile, ProjectCuration, ProjectProfile, evidence,
+};
 
 use crate::state::{AppData, Section};
 
@@ -37,7 +37,7 @@ impl Snapshot {
 pub struct LibraryProfiles {
     data: Entity<AppData>,
     snapshot: Arc<Snapshot>,
-    meetings: HashSet<Uuid>,
+    removals: u64,
     loaded: bool,
     loaded_revision: Option<u64>,
     load: Option<Task<()>>,
@@ -49,11 +49,12 @@ pub struct LibraryProfiles {
 impl LibraryProfiles {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let data = AppData::global(cx);
+        let removals = evidence::removals(data.read(cx).library.paths().root());
         let subscription = cx.observe(&data, |this, _, cx| this.refresh(cx));
         let mut this = Self {
             data,
             snapshot: Arc::default(),
-            meetings: HashSet::new(),
+            removals,
             loaded: false,
             loaded_revision: None,
             load: None,
@@ -81,12 +82,36 @@ impl LibraryProfiles {
         !self.loaded || self.load.is_some() || self.saves > 0
     }
 
+    fn removals_now(&self, cx: &App) -> u64 {
+        evidence::removals(self.data.read(cx).library.paths().root())
+    }
+
+    fn is_showing(&self, cx: &App) -> bool {
+        matches!(
+            self.data.read(cx).section,
+            Section::People | Section::Projects
+        )
+    }
+
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        self.snapshot = Arc::default();
+        self.loaded = false;
+        self.loaded_revision = None;
+        self.load = None;
+        cx.notify();
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        let removals = self.removals_now(cx);
+        if self.removals != removals {
+            self.removals = removals;
+            self.discard(cx);
+        }
         let data = self.data.read(cx);
         if !data.meetings_loaded || self.load.is_some() || self.saves > 0 {
             return;
         }
-        if matches!(data.section, Section::People | Section::Projects) {
+        if self.is_showing(cx) {
             if self.loaded_revision != Some(data.revision) {
                 self.start(cx);
             }
@@ -106,29 +131,26 @@ impl LibraryProfiles {
         let data = self.data.read(cx);
         let library = data.library.clone();
         let revision = data.revision;
-        let meetings: HashSet<Uuid> = data.meetings.iter().map(|m| m.id).collect();
-        if !self.meetings.is_subset(&meetings) {
-            self.snapshot = Arc::default();
-            self.loaded = false;
-            cx.notify();
-        }
-        self.meetings = meetings;
         self.loaded_revision = Some(revision);
         self.load = Some(cx.spawn(async move |this, cx| {
             let built = cx
                 .background_spawn(async move { Snapshot::build(&library, revision) })
                 .await;
-            let _ = this.update(cx, |this, cx| {
-                match built {
-                    Ok(snapshot) => this.snapshot = Arc::new(snapshot),
-                    Err(err) => log::warn!("loading people and projects failed: {err:#}"),
-                }
-                this.loaded = true;
-                this.load = None;
-                this.refresh(cx);
-                cx.notify();
-            });
+            let _ = this.update(cx, |this, cx| this.finish(built, cx));
         }));
+    }
+
+    fn finish(&mut self, built: anyhow::Result<Snapshot>, cx: &mut Context<Self>) {
+        self.load = None;
+        if self.removals == self.removals_now(cx) {
+            match built {
+                Ok(snapshot) => self.snapshot = Arc::new(snapshot),
+                Err(err) => log::warn!("loading people and projects failed: {err:#}"),
+            }
+            self.loaded = true;
+        }
+        self.refresh(cx);
+        cx.notify();
     }
 
     pub fn save(
@@ -144,7 +166,12 @@ impl LibraryProfiles {
         let library = data.read(cx).library.clone();
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move { write(&library) }).await;
-            let _ = this.update(cx, |this, _| this.saves -= 1);
+            let _ = this.update(cx, |this, cx| {
+                this.saves -= 1;
+                if !this.is_showing(cx) {
+                    this.discard(cx);
+                }
+            });
             data.update(cx, |data, cx| {
                 if let Err(err) = result {
                     data.show_error(failure(format!("{err:#}")), cx);
@@ -247,7 +274,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_deleted_meeting_is_not_shown_while_the_page_reloads(cx: &mut TestAppContext) {
+    fn a_deleted_meeting_leaves_the_hidden_page_at_once(cx: &mut TestAppContext) {
         let test = TestLibrary::with_a_meeting(cx);
         let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
         test.reload(cx);
@@ -258,13 +285,85 @@ mod tests {
         let meeting = test.library.list_meetings().unwrap().remove(0);
         test.library.delete_meeting(&meeting).unwrap();
         test.reload(cx);
-        test.data
-            .update(cx, |data, cx| data.navigate(Section::People, cx));
         profiles.read_with(cx, |profiles, _| {
             assert!(!profiles.is_loaded());
             assert!(profiles.snapshot().people.is_empty());
         });
+        test.show(Section::People, cx);
         cx.run_until_parked();
         profiles.read_with(cx, |profiles, _| assert!(profiles.is_loaded()));
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_screen_moment_drops_the_hidden_snapshot(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let moment = test.add_screen_moment();
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        test.reload(cx);
+        test.show(Section::Projects, cx);
+        test.show(Section::Today, cx);
+        let old = Arc::downgrade(&snapshot(&profiles, cx));
+        assert!(old.upgrade().is_some());
+
+        test.data
+            .update(cx, |data, cx| data.delete_screen_moment(moment, cx));
+        cx.run_until_parked();
+        assert!(old.upgrade().is_none());
+        profiles.read_with(cx, |profiles, _| assert!(!profiles.is_loaded()));
+
+        test.show(Section::Projects, cx);
+        profiles.read_with(cx, |profiles, _| assert!(profiles.is_loaded()));
+    }
+
+    #[gpui_kit::test]
+    fn a_build_from_before_a_deletion_is_not_used(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        test.reload(cx);
+        test.show(Section::People, cx);
+        test.show(Section::Today, cx);
+        let library = test.library.clone();
+        profiles.update(cx, |profiles, cx| {
+            profiles.start(cx);
+            let built = Snapshot::build(&library, 1).unwrap();
+            assert!(!built.people.is_empty());
+            evidence::record_removal(library.paths().root());
+            profiles.finish(Ok(built), cx);
+            assert!(profiles.snapshot().people.is_empty());
+            assert!(!profiles.is_loaded());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_build_after_a_deletion_leaves_the_page_empty(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let shown = profiles.clone();
+        let page = test.open(cx, |window, cx| {
+            crate::pages::people::PeoplePage::new(shown, window, cx)
+        });
+        test.reload(cx);
+        test.show(Section::People, cx);
+        assert_ne!(title(&page, cx), "People");
+
+        let root = test.library.paths().root().to_path_buf();
+        profiles.update(cx, |profiles, cx| {
+            evidence::record_removal(&root);
+            profiles.refresh(cx);
+            profiles.finish(Err(anyhow::anyhow!("unreadable")), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(title(&page, cx), "People");
+        profiles.read_with(cx, |profiles, _| {
+            assert!(profiles.is_loaded());
+            assert!(!profiles.is_refreshing());
+            assert!(profiles.snapshot().people.is_empty());
+            assert!(profiles.snapshot().projects.is_empty());
+        });
+    }
+
+    fn title(page: &Entity<crate::pages::people::PeoplePage>, cx: &mut TestAppContext) -> String {
+        use crate::pages::Page as _;
+        page.read_with(cx, |page, cx| page.title(cx).to_string())
     }
 }
