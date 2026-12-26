@@ -1146,13 +1146,13 @@ final class ScreenshotService: ObservableObject {
         }.value
     }
 
-    func deleteCapture(id: Int64) throws {
+    func deleteCapture(id: Int64, sweepsOrphanedMetadata: Bool = true) throws {
         guard let screenshot = try store.screenshotChecked(id: id) else { return }
         if !screenshot.path.isEmpty,
            FileManager.default.fileExists(atPath: screenshot.path) {
             try FileManager.default.removeItem(atPath: screenshot.path)
         }
-        try store.deleteScreenshot(id: id)
+        try store.deleteScreenshots(ids: [id], sweepsOrphanedMetadata: sweepsOrphanedMetadata)
     }
 
     func applyCaptureDeletionReview(_ review: CaptureDeletionReview) throws -> [String] {
@@ -1162,9 +1162,16 @@ final class ScreenshotService: ObservableObject {
         for capture in current.captures {
             do {
                 if !review.includesSaved, try store.isBookmarked(snapshotID: capture.id) { continue }
-                try deleteCapture(id: capture.id)
+                try deleteCapture(id: capture.id, sweepsOrphanedMetadata: false)
             } catch {
                 failures.append("\(capture.app) · \(capture.ts.formatted(date: .omitted, time: .standard)): \(error.localizedDescription)")
+            }
+        }
+        if !current.captures.isEmpty {
+            do {
+                try store.removeOrphanedOCRMetadata()
+            } catch {
+                lokalbotLog("screen text index sweep failed: \(error.localizedDescription)")
             }
         }
         return failures

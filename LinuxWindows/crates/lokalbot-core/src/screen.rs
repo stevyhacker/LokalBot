@@ -255,11 +255,24 @@ impl Library {
             self.paths().root(),
             &dates,
             crate::evidence::EvidenceChange::Removal,
-            || self.remove_screen_moments(ids),
+            || self.remove_screen_moments(ids, true),
         )
     }
 
-    pub(crate) fn remove_screen_moments(&self, ids: &[i64]) -> Result<usize> {
+    pub(crate) fn remove_orphaned_ocr_metadata(&self) -> Result<()> {
+        self.with_db(|db| {
+            if table_exists(db, "ocr_metadata")? {
+                db.execute(SWEEP_ORPHANED_METADATA_SQL, [])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn remove_screen_moments(
+        &self,
+        ids: &[i64],
+        sweeps_orphaned_metadata: bool,
+    ) -> Result<usize> {
         let root = self.paths().root().to_path_buf();
         let mut removable = Vec::new();
         for &id in ids.iter().filter(|id| **id > 0) {
@@ -301,6 +314,7 @@ impl Library {
                         "DELETE FROM ocr_fts WHERE rowid IN (SELECT rowid FROM ocr_metadata WHERE snapshot_id = ?1)",
                         [id],
                     )?;
+                    tx.execute("DELETE FROM ocr_metadata WHERE snapshot_id = ?1", [id])?;
                 } else {
                     tx.execute(
                         "DELETE FROM ocr_fts WHERE CAST(snapshot_id AS INTEGER) = ?1",
@@ -319,11 +333,8 @@ impl Library {
                 }
                 tx.execute("DELETE FROM screenshots WHERE id = ?1", [id])?;
             }
-            if has_metadata {
-                tx.execute(
-                    "DELETE FROM ocr_metadata WHERE rowid NOT IN (SELECT rowid FROM ocr_fts)",
-                    [],
-                )?;
+            if has_metadata && sweeps_orphaned_metadata {
+                tx.execute(SWEEP_ORPHANED_METADATA_SQL, [])?;
             }
             tx.commit()?;
             Ok(removable.len())
@@ -334,6 +345,9 @@ impl Library {
         resolve_capture_path(self.paths().root(), stored_path)
     }
 }
+
+const SWEEP_ORPHANED_METADATA_SQL: &str =
+    "DELETE FROM ocr_metadata WHERE rowid NOT IN (SELECT rowid FROM ocr_fts)";
 
 pub(crate) fn migrate(db: &rusqlite::Connection) -> Result<()> {
     if table_exists(db, "screenshots")? {

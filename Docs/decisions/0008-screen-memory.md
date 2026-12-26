@@ -299,6 +299,8 @@ Where: `LokalBot/Views/ScreenMemory/ScreenImageViewer.swift` (`ScreenImageViewer
 
 A capture's encrypted file is removed first, then its row and every derived and search row in one transaction; a file that cannot be removed keeps its row, so the deletion can be retried. When retention expires pixels, only the row whose file was removed is cleared, so a failed cleanup (permissions, a transient volume error) never loses the sole reference to an encrypted file. Retention does this once per expired capture on the main actor, and a partial path index keeps each call from scanning every capture row.
 
+Deleting a time range removes captures one at a time, so one failure doesn't undo the others. Each transaction removes its own capture's metadata by `snapshot_id`. The sweep for metadata whose text is gone reads the whole index, so it runs once after the range instead of once per capture.
+
 Where: `LokalBot/Services/Timeline/ActivityTracker.swift` (`ActivityStore.deleteScreenshot`, `ActivityStore.clearScreenshotPath`), `LinuxWindows/crates/lokalbot-core/src/screen.rs` (`Library.remove_screen_moments`), `LinuxWindows/crates/lokalbot-core/src/retention.rs` (`clear_pixels`).
 
 ### Remove the picture vector before the pixels' path

@@ -729,7 +729,7 @@ impl Library {
                 "WITH candidates AS (
                     SELECT CAST(ocr_fts.snapshot_id AS INTEGER) AS snapshot_id,
                            CAST(ocr_fts.ts AS REAL) AS captured_at,
-                           snippet(ocr_fts, 0, '«', '»', '…', 14) AS snippet_text,
+                           ocr_fts.rowid AS text_row,
                            ocr_fts.rank AS match_rank,
                            CASE WHEN shot.similarity_group > 0
                                 THEN 'group:' || CAST(shot.similarity_group AS TEXT)
@@ -745,12 +745,12 @@ impl Library {
                               COUNT(*) OVER (PARTITION BY deduplication_key) AS capture_count
                     FROM candidates
                 )
-                SELECT snapshot_id, snippet_text, match_rank, capture_count FROM grouped
+                SELECT snapshot_id, text_row, match_rank, capture_count FROM grouped
                 WHERE evidence_rank = 1 ORDER BY match_rank, captured_at DESC, snapshot_id LIMIT {limit}",
                 conditions.join(" AND ")
             );
             let mut statement = db.prepare(&sql)?;
-            let rows: Vec<(i64, String, f64, i64)> = statement
+            let rows: Vec<(i64, i64, f64, i64)> = statement
                 .query_map(params_from_iter(values.iter()), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             let columns = crate::timeline::screen_columns(db)?;
@@ -758,8 +758,15 @@ impl Library {
                 "SELECT {columns} FROM screenshots AS shot \
                  LEFT JOIN screen_bookmarks AS bookmark ON bookmark.snapshot_id = shot.id WHERE shot.id = ?1"
             ))?;
+            let mut snippet_statement = db.prepare(
+                "SELECT snippet(ocr_fts, 0, '«', '»', '…', 14) FROM ocr_fts WHERE ocr_fts MATCH ?1 AND rowid = ?2",
+            )?;
             let mut hits = Vec::new();
-            for (id, snippet, rank, count) in rows {
+            for (id, text_row, rank, count) in rows {
+                let snippet: Option<String> = snippet_statement
+                    .query_row(rusqlite::params![values[0], text_row], |row| row.get(0))
+                    .optional()?;
+                let Some(snippet) = snippet else { continue };
                 if let Some(moment) = moment_statement.query_row([id], crate::timeline::screen_moment_from_row).optional()? {
                     hits.push(ScreenHit { moment, snippet, rank, capture_count: count.max(1) as usize });
                 }

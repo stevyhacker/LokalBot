@@ -725,6 +725,33 @@ final class EmbeddingIndex {
         }
     }
 
+    static let screenTextWithoutVectorsSQL = """
+        SELECT meta.snapshot_id, meta.ts, ocr.app, ocr.text
+        FROM ocr_metadata AS meta
+        CROSS JOIN screenshots AS shot ON shot.id = meta.snapshot_id
+        CROSS JOIN ocr_fts AS ocr ON ocr.rowid = meta.rowid
+        WHERE meta.snapshot_id > 0
+          AND CAST(ocr.snapshot_id AS INTEGER) = meta.snapshot_id
+          AND NOT EXISTS (
+              SELECT 1 FROM screen_embeddings AS embedded
+              WHERE embedded.snapshot_id = meta.snapshot_id
+                AND embedded.model_id = ?1
+          )
+        ORDER BY meta.ts, meta.snapshot_id, meta.rowid
+        LIMIT 32
+        """
+
+    static let liveScreenTextSQL = """
+        SELECT ocr.text
+        FROM ocr_metadata AS meta
+        CROSS JOIN screenshots AS shot ON shot.id = meta.snapshot_id
+        CROSS JOIN ocr_fts AS ocr ON ocr.rowid = meta.rowid
+        WHERE meta.snapshot_id = ?1
+          AND CAST(ocr.snapshot_id AS INTEGER) = meta.snapshot_id
+        ORDER BY meta.rowid
+        LIMIT 1
+        """
+
     private func performScreenTextReindex() async -> ScreenReindexOutcome {
         guard let database,
               database.hasRow("""
@@ -738,21 +765,8 @@ final class EmbeddingIndex {
 
         while !Task.isCancelled {
             if shouldDeferBackgroundWork() { return .deferred }
-            let batch: [ScreenDocument] = database.query("""
-                SELECT CAST(ocr.snapshot_id AS INTEGER), CAST(ocr.ts AS REAL),
-                       ocr.app, ocr.text
-                FROM ocr_fts AS ocr
-                JOIN screenshots AS shot
-                  ON shot.id = CAST(ocr.snapshot_id AS INTEGER)
-                WHERE CAST(ocr.snapshot_id AS INTEGER) > 0
-                  AND NOT EXISTS (
-                      SELECT 1 FROM screen_embeddings AS embedded
-                      WHERE embedded.snapshot_id = CAST(ocr.snapshot_id AS INTEGER)
-                        AND embedded.model_id = ?1
-                  )
-                ORDER BY CAST(ocr.ts AS REAL), CAST(ocr.snapshot_id AS INTEGER)
-                LIMIT 32
-                """, bind: [Self.indexVersion]) { statement in
+            let batch: [ScreenDocument] = database.query(
+                Self.screenTextWithoutVectorsSQL, bind: [Self.indexVersion]) { statement in
                 guard let app = sqlite3_column_text(statement, 2),
                       let text = sqlite3_column_text(statement, 3) else { return nil }
                 let snapshotID = sqlite3_column_int64(statement, 0)
@@ -772,13 +786,8 @@ final class EmbeddingIndex {
                 try database.withTransaction {
                     for (document, vector) in zip(batch, vectors) {
                         let vectorData = Self.vectorData(vector)
-                        let liveTexts: [String] = try database.queryChecked("""
-                            SELECT ocr.text FROM ocr_fts AS ocr
-                            JOIN screenshots AS shot
-                              ON shot.id = CAST(ocr.snapshot_id AS INTEGER)
-                            WHERE CAST(ocr.snapshot_id AS INTEGER) = ?1
-                            LIMIT 1
-                            """, bind: [document.snapshotID]) { statement in
+                        let liveTexts: [String] = try database.queryChecked(
+                            Self.liveScreenTextSQL, bind: [document.snapshotID]) { statement in
                             guard let value = sqlite3_column_text(statement, 0) else {
                                 return nil
                             }
