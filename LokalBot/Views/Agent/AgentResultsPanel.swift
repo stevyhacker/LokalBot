@@ -15,14 +15,11 @@ struct AgentResultsPanel: View {
     private var steps: [AgentTranscriptItem] {
         controller.items.filter { if case .tool = $0 { true } else { false } }
     }
-    private var results: [AgentResultPreview] { steps.compactMap(AgentResultPreview.tool) }
-    private var changedFiles: [AgentChangedFile] { controller.changedFiles(in: steps) }
-    private var selected: AgentResultPreview? {
-        guard let selection else { return results.last }
-        return results.first(where: { $0.id == selection.id }) ?? selection
-    }
 
     var body: some View {
+        let steps = self.steps
+        let changedFiles = controller.changedFiles(in: steps)
+        let selected = AgentResultPreview.shown(selection, in: steps)
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("Results").font(.scaled(.headline)).accessibilityAddTraits(.isHeader)
@@ -37,11 +34,11 @@ struct AgentResultsPanel: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if !changedFiles.isEmpty {
                             heading("Changed files")
-                            ForEach(changedFiles) { file in fileRow(file) }
+                            ForEach(changedFiles) { file in fileRow(file, steps: steps, selectedID: selected?.id) }
                         }
                         if !steps.isEmpty {
                             heading("Steps").padding(.top, changedFiles.isEmpty ? 0 : 8)
-                            ForEach(steps) { step in stepRow(step) }
+                            ForEach(steps) { step in stepRow(step, selectedID: selected?.id) }
                         }
                         if !controller.sourceAttachments.isEmpty {
                             heading("Sources used").padding(.top, steps.isEmpty ? 0 : 8)
@@ -60,7 +57,7 @@ struct AgentResultsPanel: View {
                 Text(previewError).font(.scaled(.callout)).foregroundStyle(LBTokens.Palette.attentionText).padding(16)
             }
             if let selected {
-                selectedPreview(selected)
+                selectedPreview(selected, steps: steps, changedFiles: changedFiles)
             } else {
                 ContentUnavailableView("Your results will appear here", systemImage: "doc.text.magnifyingglass",
                                        description: Text("Open a response, activity, or attached source to inspect it beside your task."))
@@ -79,11 +76,11 @@ struct AgentResultsPanel: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func rowBackground(_ id: String) -> some ShapeStyle {
-        selected?.id == id ? LBTokens.Palette.selection : Color.clear
+    private func rowBackground(isSelected: Bool) -> some ShapeStyle {
+        isSelected ? LBTokens.Palette.selection : Color.clear
     }
 
-    private func fileRow(_ file: AgentChangedFile) -> some View {
+    private func fileRow(_ file: AgentChangedFile, steps: [AgentTranscriptItem], selectedID: String?) -> some View {
         Button {
             if let step = steps.first(where: { $0.id == file.stepID }) { selection = AgentResultPreview.tool(step) }
             previewError = nil
@@ -98,12 +95,12 @@ struct AgentResultsPanel: View {
             }
             .font(.scaled(.callout))
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(rowBackground(file.stepID), in: RoundedRectangle(cornerRadius: 6))
+            .background(rowBackground(isSelected: selectedID == file.stepID), in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 
-    private func stepRow(_ step: AgentTranscriptItem) -> some View {
+    private func stepRow(_ step: AgentTranscriptItem, selectedID: String?) -> some View {
         let label = AgentStepWording.label(for: step, context: context, localize: localized)
         var status = AgentToolStatus.succeeded
         if case .tool(_, _, _, _, let state) = step { status = state }
@@ -121,12 +118,13 @@ struct AgentResultsPanel: View {
             }
             .font(.scaled(.callout))
             .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(rowBackground(step.id), in: RoundedRectangle(cornerRadius: 6))
+            .background(rowBackground(isSelected: selectedID == step.id), in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 
-    private func selectedPreview(_ selected: AgentResultPreview) -> some View {
+    private func selectedPreview(_ selected: AgentResultPreview, steps: [AgentTranscriptItem],
+                                 changedFiles: [AgentChangedFile]) -> some View {
         let step = steps.first { $0.id == selected.id }
         let file = changedFiles.first { $0.stepID == selected.id }
         let label = step.flatMap { AgentStepWording.label(for: $0, context: context, localize: localized) }

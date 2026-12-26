@@ -339,6 +339,12 @@ The results panel beside the conversation shows the files the task changed, its 
 
 Where: `LokalBot/Views/Agent/AgentResultsPanel.swift`, `LinuxWindows/crates/lokalbot-app/src/pages/agent/results.rs`.
 
+### The Mac counts a turn's changed files once
+
+Counting the files a turn changed parses every write's arguments and resolves every path on disk, and the task list asks for each task's status on every keystroke and streamed word. The count is therefore kept until the conversation's items or the working folder change. A path that starts or stops being a symlink after the turn ended doesn't change the count until then. Hiding untouched tasks from the list never counts files, because a task with any item isn't untouched. The Windows and Linux app builds its list once per render, so it keeps no count.
+
+Where: `LokalBot/Agent/AgentSessionController.swift` (`changedFileCount`, `isUntouched`), `LokalBotTests/Agent/AgentSessionControllerTests.swift` (`testChangedFilesAreCountedOncePerFinishedTurn`).
+
 ## Handing work to installed coding agents
 
 ### Handoff fills the agent's input and never sends the prompt

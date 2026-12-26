@@ -49,7 +49,9 @@ final class AgentSessionController: ObservableObject {
     }
 
     @Published private(set) var state: SessionState = .idle
-    @Published private(set) var items: [AgentTranscriptItem] = []
+    @Published private(set) var items: [AgentTranscriptItem] = [] {
+        didSet { lastTurnChangedFileCount = nil }
+    }
     @Published private(set) var recoveryAction: RecoveryAction?
     @Published private(set) var sessionTitle: String?
     @Published private(set) var activeSessionFile: URL?
@@ -57,7 +59,9 @@ final class AgentSessionController: ObservableObject {
         didSet { policy.modelRunsOnThisMac = modelContext?.destination == .onDevice }
     }
     @Published private(set) var reasoningSupport: ReasoningSupport?
-    @Published var workspace: URL
+    @Published var workspace: URL {
+        didSet { lastTurnChangedFileCount = nil }
+    }
     @Published var draft = ""
     @Published var attachments: [AgentAttachment] = []
     @Published private(set) var sourceAttachments: [AgentAttachment] = []
@@ -81,12 +85,26 @@ final class AgentSessionController: ObservableObject {
     var hasLiveRuntime: Bool { state == .starting || state == .ready || state == .running }
     @Published private(set) var wasStopped = false
     private var writeTargetExisted: [String: Bool] = [:]
+    private var lastTurnChangedFileCount: Int?
+    private(set) var changedFileCountPasses = 0
 
     func status(hasSavedConversation: Bool = false) -> AgentTaskStatus {
-        let changed = state == .ready && pendingApprovals.isEmpty ? changedFiles(in: lastTurnItems).count : 0
+        let changed = state == .ready && pendingApprovals.isEmpty ? changedFileCount() : 0
         return .resolve(state: state, pendingApprovals: pendingApprovals.count, hasTurnError: turnError != nil,
                         wasStopped: wasStopped, items: items, hasSavedConversation: hasSavedConversation,
                         changedFiles: changed)
+    }
+
+    func isUntouched(hasSavedConversation: Bool) -> Bool {
+        items.isEmpty && status(hasSavedConversation: hasSavedConversation) == .notStarted
+    }
+
+    private func changedFileCount() -> Int {
+        if let lastTurnChangedFileCount { return lastTurnChangedFileCount }
+        changedFileCountPasses += 1
+        let count = changedFiles(in: lastTurnItems).count
+        lastTurnChangedFileCount = count
+        return count
     }
 
     var taskStatus: String { status().title { $0 } ?? "Saved" }
