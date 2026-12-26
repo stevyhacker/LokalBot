@@ -4938,6 +4938,7 @@ dependencies = [
  "lokalbot-sync",
  "lopdf",
  "mdns-sd",
+ "memchr",
  "notify",
  "parking_lot",
  "pdf-extract",

@@ -801,6 +801,64 @@ fn lines_are_classified_without_decoding_them() {
 }
 
 #[test]
+fn marker_search_matches_a_window_by_window_search() {
+    fn reference(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        if needle.is_empty() || haystack.len() < needle.len() {
+            return None;
+        }
+        haystack.windows(needle.len()).position(|w| w == needle)
+    }
+    fn reference_value(line: &[u8], key: &str) -> Option<String> {
+        let marker = format!("\"{key}\":\"");
+        let start = reference(line, marker.as_bytes())? + marker.len();
+        let length = line[start..].iter().position(|byte| *byte == b'"')?;
+        String::from_utf8(line[start..start + length].to_vec()).ok()
+    }
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state % bound as u64) as usize
+    };
+    let pieces: [&[u8]; 10] = [
+        b"\"k\":\"",
+        b"\"k\":",
+        b"\"",
+        b"k",
+        b"\0",
+        b"\r",
+        b"\n",
+        b"\xff",
+        "\u{e9}".as_bytes(),
+        b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ];
+    let mut found = 0;
+    for _ in 0..20_000 {
+        let mut bytes = Vec::new();
+        for _ in 0..next(24) {
+            bytes.extend_from_slice(pieces[next(pieces.len())]);
+        }
+        let line = text::Line(&bytes);
+        assert_eq!(line.string_value("k"), reference_value(&bytes, "k"));
+        found += usize::from(line.string_value("k").is_some());
+        for needle in ["", "k", "\"k\":\"", "aaaa\"", "\0"] {
+            let limit = next(bytes.len() + 8);
+            assert_eq!(
+                line.prefix_contains(limit, needle),
+                reference(&bytes[..limit.min(bytes.len())], needle.as_bytes()).is_some()
+            );
+        }
+    }
+    assert!(found > 1_000);
+
+    let mut long = vec![b'"'; 4 * 1024 * 1024];
+    assert_eq!(text::Line(&long).string_value("k"), None);
+    long.extend_from_slice(b"\"k\":\"end\"");
+    assert_eq!(text::Line(&long).string_value("k").as_deref(), Some("end"));
+}
+
+#[test]
 fn a_windows_folder_rule_under_home_matches_its_sessions() {
     let home = Some(r"C:\Users\Ana");
     let folder = text::standardized_path(r"~\Code\client", home);

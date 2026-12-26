@@ -366,11 +366,20 @@ struct CodingAgentJSONLines {
     func forEach(_ body: (Line) -> Void) {
         var start = data.startIndex
         while start < data.endIndex {
-            let end = data[start...].firstIndex(of: 0x0A) ?? data.endIndex
+            let end = newline(from: start) ?? data.endIndex
             if end > start {
                 autoreleasepool { body(Line(bytes: data[start..<end])) }
             }
             start = data.index(after: end)
+        }
+    }
+
+    private func newline(from start: Data.Index) -> Data.Index? {
+        let offset = data.distance(from: data.startIndex, to: start)
+        return data.withUnsafeBytes { bytes in
+            guard let base = bytes.baseAddress, offset < bytes.count,
+                  let found = memchr(base + offset, 0x0A, bytes.count - offset) else { return nil }
+            return data.index(data.startIndex, offsetBy: UnsafeRawPointer(found) - base)
         }
     }
 
