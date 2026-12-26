@@ -717,7 +717,7 @@ private final class T3ReadOnlyDatabase {
             if let opened = live ?? Self.open(url: staged.databaseURL, immutable: true) {
                 handle = opened
                 snapshotDirectory = staged.directory
-                isStable = staged.isStable && live != nil
+                isStable = staged.isStable && (live != nil || !staged.hasLog)
                 return
             }
         }
@@ -737,7 +737,7 @@ private final class T3ReadOnlyDatabase {
         }
     }
 
-    private static func stageSnapshot(of url: URL) -> (directory: URL, databaseURL: URL, isStable: Bool)? {
+    private static func stageSnapshot(of url: URL) -> (directory: URL, databaseURL: URL, isStable: Bool, hasLog: Bool)? {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else { return nil }
         let dir = fm.temporaryDirectory.appendingPathComponent("lokalbot-t3-\(UUID().uuidString)", isDirectory: true)
@@ -752,19 +752,22 @@ private final class T3ReadOnlyDatabase {
                     try? fm.copyItem(at: sidecar, to: URL(fileURLWithPath: copied.path + suffix))
                 }
             }
-            return (dir, copied, before != nil && before == fileVersion(of: url))
+            let log = fileVersion(of: URL(fileURLWithPath: copied.path + "-wal"))
+            let missedLog = log == nil && fm.fileExists(atPath: url.path + "-wal")
+            let isStable = before != nil && before?.identity == fileVersion(of: url)?.identity
+            return (dir, copied, isStable && !missedLog, (log?.size ?? 0) > 0)
         } catch {
             try? fm.removeItem(at: dir)
             return nil
         }
     }
 
-    private static func fileVersion(of url: URL) -> [AnyHashable]? {
+    private static func fileVersion(of url: URL) -> (identity: [AnyHashable], size: Int)? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let modified = attributes[.modificationDate] as? Date,
               let size = attributes[.size] as? Int,
               let inode = attributes[.systemFileNumber] as? Int else { return nil }
-        return [modified, size, inode]
+        return ([modified, size, inode], size)
     }
 
     func schemaVersion() throws -> String {

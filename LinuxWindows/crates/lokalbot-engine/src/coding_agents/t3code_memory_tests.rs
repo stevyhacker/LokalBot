@@ -200,8 +200,7 @@ fn the_lokalbot_flag_survives_a_rewind_eviction_and_restart() {
     assert!(consulted(&fixture.read_in(23, 7, 0, 0), "t-old"));
     fixture.cache = ParseCache::default();
     assert!(consulted(&fixture.read(0), "t-old"));
-    fixture
-        .run("DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'read'");
+    fixture.run("DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'read'");
     fixture.mark_updated("t-old", "2026-09-29T11:00:00.000Z");
     assert!(consulted(&fixture.read(0), "t-old"));
     assert!(consulted(&fixture.read(7), "t-old"));
@@ -320,8 +319,7 @@ fn a_failed_read_keeps_the_lokalbot_flag() {
     }
     .transcripts(utc(23, 0), utc(30, 0), Some(&fixture.cache));
     assert_eq!(broken.unreadable_files.len(), 1);
-    fixture
-        .run("ALTER TABLE orchestration_v2_projection_messages RENAME COLUMN author TO role");
+    fixture.run("ALTER TABLE orchestration_v2_projection_messages RENAME COLUMN author TO role");
     assert!(consulted(&fixture.read(0), "t-old"));
 }
 

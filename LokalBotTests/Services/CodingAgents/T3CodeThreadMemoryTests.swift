@@ -36,6 +36,21 @@ final class T3CodeThreadMemoryTests: XCTestCase {
         XCTAssertEqual(try prompts(of: "t-old", hoursLater: 7), ["Edited in place"])
     }
 
+    func testUnchangedThreadsAreReusedWhileT3CodeIsClosed() throws {
+        try closeWriter()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: database.path + "-wal"))
+        XCTAssertEqual(try prompts(of: "t-old"), ["Request for t-old"])
+        try openWriter(at: database)
+        try run("""
+            UPDATE orchestration_v2_projection_messages
+            SET payload_json = '{"text":"Edited in place","createdBy":"user"}' WHERE message_id = 't-old-m1'
+            """)
+        try closeWriter()
+
+        XCTAssertEqual(try prompts(of: "t-old"), ["Request for t-old"])
+        XCTAssertEqual(try prompts(of: "t-old", hoursLater: 7), ["Edited in place"])
+    }
+
     func testInPlaceLokalBotReadIsFoundByThePeriodicFullRead() throws {
         XCTAssertFalse(try consulted("t-old"))
         try run("""
@@ -267,6 +282,11 @@ final class T3CodeThreadMemoryTests: XCTestCase {
 
     private func markUpdated(_ thread: String, at: String) throws {
         try run("UPDATE orchestration_v2_projection_threads SET updated_at = '\(at)' WHERE thread_id = '\(thread)'")
+    }
+
+    private func closeWriter() throws {
+        XCTAssertEqual(sqlite3_close(writer), SQLITE_OK)
+        writer = nil
     }
 
     private func openWriter(at url: URL) throws {
