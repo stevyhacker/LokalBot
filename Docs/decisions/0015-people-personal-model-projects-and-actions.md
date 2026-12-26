@@ -163,6 +163,16 @@ Each of the user's actions is shown once however many meetings it came up in. St
 
 Where: `LokalBot/Views/Actions/ActionsWorkspaceView.swift` (`ActionsWorkspaceView`), `LinuxWindows/crates/lokalbot-app/src/pages/actions/details.rs` (`ActionsPage.render_passages`).
 
+### The action index re-reads a meeting only when its files changed
+
+Deleting, merging, unmerging or clipping a meeting refreshes the whole index on the main thread, and checking generated outcomes means decoding, re-encoding and hashing the full transcript. A refresh therefore keeps a loaded meeting while its metadata and the device, inode, size, modification time and change time of `outcomes.json`, `transcript.json`, `outcome-state.json` and `follow-up-draft.json` are the same. The change time is what catches an edit of the same size whose modification time was put back, as a restore can do. Three cases always read the files again: a file that changed within about two seconds of being loaded, because a coarse file system clock could hide a second write; a meeting the app itself just edited; and a meeting that had no readable outcomes. The stamps live only in memory, so every launch verifies every transcript.
+
+Grouping remembers each action's canonical source text and each due date between rebuilds. A due date depends on the phrase, the date it was spoken or corrected, and the calendar with its time zone and first weekday, never on today, so those are its whole key and a changed calendar drops every remembered date. Entries the latest rebuild did not use are dropped, so text from a deleted meeting does not stay in memory. Marking several actions at once writes each one and regroups once.
+
+Windows and Linux compile the due-date patterns once and reload actions on a background thread, so they need neither.
+
+Where: `LokalBot/Services/Actions/OutcomeSourceStamp.swift` (`OutcomeSourceStamp`), `LokalBot/Services/Actions/OutcomeIndex.swift` (`OutcomeIndex.refresh`), `LokalBot/Models/Actions/ActionThreads.swift` (`ActionThreadMemo`).
+
 ### "Looks done?" hints are suggestions from consented text, read only when asked
 
 Completion hints are suggestions only. They read only text kept with consent, and only when asked to (`refreshActionCompletionHints`).
