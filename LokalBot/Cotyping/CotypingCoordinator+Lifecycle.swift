@@ -5,6 +5,9 @@ import Foundation
 extension CotypingCoordinator {
     func applySettings() {
         let settings = settingsProvider()
+        if !settings.cotypingEnabled || !settings.cotypingUseLocalLearning {
+            learningStore.dropRankingTerms()
+        }
         let privacySettings = CotypingPrivacySettings(
             settings: settings,
             selfBundleID: selfBundleID)

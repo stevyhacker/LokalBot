@@ -111,6 +111,7 @@ final class CotypingCoordinator: ObservableObject {
         isMeetingRecordingActive: @escaping () -> Bool = { false },
         isLowPowerModeProvider: @escaping () -> Bool = { ProcessInfo.processInfo.isLowPowerModeEnabled },
         selfBundleID: String? = Bundle.main.bundleIdentifier,
+        focusTracker: CotypingFocusTracker? = nil,
         stats: CotypingStatsStore? = nil
     ) {
         self.engine = engine
@@ -121,7 +122,7 @@ final class CotypingCoordinator: ObservableObject {
         self.isMeetingRecordingActive = isMeetingRecordingActive
         self.isLowPowerModeProvider = isLowPowerModeProvider
         self.selfBundleID = selfBundleID
-        self.focusTracker = CotypingFocusTracker()
+        self.focusTracker = focusTracker ?? CotypingFocusTracker()
         let suppressionController = CotypingInputSuppressionController()
         self.inputMonitor = CotypingInputMonitor(suppressionController: suppressionController)
         self.inputSourceMonitor = CotypingKeyboardInputSourceMonitor()

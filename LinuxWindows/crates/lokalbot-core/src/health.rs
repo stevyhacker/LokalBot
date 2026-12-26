@@ -488,20 +488,32 @@ fn digest_coverage(input: &HealthInput) -> HealthFinding {
 }
 
 pub fn missing_transcript(library: &Library, meeting: &Meeting) -> Option<MissingTranscript> {
-    if meeting.merged_into_meeting_id.is_some() || meeting.ended_at.is_none() {
-        return None;
-    }
-    let audio = library.audio(meeting);
-    if meeting.duration_seconds() < MINIMUM_RECORDING_SECONDS
-        || (audio.mic.is_none() && audio.system.is_none())
+    missing_transcript_reading(library, meeting, || {
+        let audio = library.audio(meeting);
+        audio.mic.is_some() || audio.system.is_some()
+    })
+}
+
+fn missing_transcript_reading(
+    library: &Library,
+    meeting: &Meeting,
+    has_audio: impl FnOnce() -> bool,
+) -> Option<MissingTranscript> {
+    if meeting.merged_into_meeting_id.is_some()
+        || meeting.ended_at.is_none()
+        || meeting.duration_seconds() < MINIMUM_RECORDING_SECONDS
     {
         return None;
     }
     let folder = library.meeting_dir(meeting);
-    if !folder.join("transcript.json").exists() {
-        return Some(MissingTranscript::NeverTranscribed);
-    }
-    has_merged_source_gap(library, meeting, &folder).then_some(MissingTranscript::MergedGap)
+    let reason = if !folder.join("transcript.json").exists() {
+        MissingTranscript::NeverTranscribed
+    } else if has_merged_source_gap(library, meeting, &folder) {
+        MissingTranscript::MergedGap
+    } else {
+        return None;
+    };
+    has_audio().then_some(reason)
 }
 
 pub fn mark_gap_repair_requested(folder: &Path, at: DateTime<Utc>) -> anyhow::Result<()> {
@@ -1082,5 +1094,57 @@ mod tests {
         library.enqueue_job(meeting.id, true, true, true).unwrap();
         let seen = library.health_input(day, now, &settings, true).unwrap();
         assert!(seen.recordings[0].has_queued_job);
+    }
+
+    #[test]
+    fn a_transcribed_meeting_is_checked_without_opening_its_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(crate::LibraryPaths::new(dir.path())).unwrap();
+        let now = Utc::now();
+        let mut meeting = library
+            .create_meeting("Standup", "Zoom", now - Duration::hours(1))
+            .unwrap();
+        meeting.ended_at = Some(now - Duration::minutes(30));
+        library.save_meeting(&meeting).unwrap();
+        let folder = library.meeting_dir(&meeting);
+        let unopened = || -> bool { panic!("the audio was opened") };
+        for transcript in ["", "{", r#"{"segments":[],"engine":"test"}"#] {
+            std::fs::write(folder.join("transcript.json"), transcript).unwrap();
+            assert_eq!(
+                missing_transcript_reading(&library, &meeting, unopened),
+                None
+            );
+        }
+
+        std::fs::write(
+            folder.join("merge-manifest.json"),
+            r#"{"sources":[{"duration":60.0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(missing_transcript(&library, &meeting), None);
+        std::fs::write(folder.join("mic.wav"), b"audio").unwrap();
+        assert_eq!(
+            missing_transcript(&library, &meeting),
+            Some(MissingTranscript::MergedGap)
+        );
+        mark_gap_repair_requested(&folder, now).unwrap();
+        assert_eq!(
+            missing_transcript_reading(&library, &meeting, unopened),
+            None
+        );
+
+        let mut live = meeting.clone();
+        live.ended_at = None;
+        let mut short = meeting.clone();
+        short.ended_at = Some(short.started_at + Duration::seconds(3));
+        let mut source = meeting.clone();
+        source.merged_into_meeting_id = Some(uuid::Uuid::new_v4());
+        std::fs::remove_file(folder.join("transcript.json")).unwrap();
+        for skipped in [live, short, source] {
+            assert_eq!(
+                missing_transcript_reading(&library, &skipped, unopened),
+                None
+            );
+        }
     }
 }

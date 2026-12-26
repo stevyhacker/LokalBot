@@ -315,6 +315,14 @@ Recovery decodes the contiguous prefix of chunks, including an unmanifested last
 
 Where: `LokalBot/Services/Audio/AudioRecoveryJournal.swift` (`AudioRecoveryJournal.recover`, `AudioRecoveryJournal.reconstruct`).
 
+### A launch opens a meeting's audio only when its transcript is missing or has a gap
+
+Opening an hour of AAC takes about 12 ms, and proving a whole track beside a leftover preview decodes takes about 600 ms, so checking every meeting's audio for a missing transcript froze the Mac app for about 6 s at 1,000 meetings. The transcript file and the merge manifest are read first, and audio is opened only when one of them says there is something to transcribe. On the Mac that audio check was also what rebuilt a microphone journal left beside a finished transcript (the library scan rebuilds the system track's), and until it is rebuilt the meeting warns that its recording needs attention, so the journal is still rebuilt without opening the primary track. Nothing is deleted here.
+
+The pass that learns voices from saved meetings needs each system track, so it checks finished meetings off the main actor, in library order. It does not trust `hasSystemTrack`, which can be stale for a meeting that was recording during the scan. A meeting still being recorded is checked on the main actor, where the recorder stops and retires its recovery copies, so a rebuild cannot run beside that cleanup.
+
+Where: `LokalBot/Services/Meetings/MissingTranscription.swift` (`MissingTranscription.reason`), `LokalBot/Services/Speakers/MeetingSpeakerIdentityService.swift` (`meetingsWithCallTrack`), `LinuxWindows/crates/lokalbot-core/src/health.rs` (`missing_transcript`).
+
 ### Journal chunks are looked up by name
 
 A sixteen-hour recording has about 29,000 checkpoints per track; the recording of 2026-11-17 left 28,712 on one track and 18,016 on the other. Searching the whole manifest for each checkpoint made every launch spend itself on that meeting, and the library never finished loading (2026-11-18), so chunks and segments are indexed by name once.

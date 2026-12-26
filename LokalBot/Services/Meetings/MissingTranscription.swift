@@ -10,16 +10,24 @@ enum MissingTranscription {
     static let minimumRecordingSeconds: TimeInterval = 5
     static let minimumGapSeconds: TimeInterval = 30
 
-    static func reason(for meeting: Meeting, folder: URL) -> Reason? {
+    static func reason(
+        for meeting: Meeting, folder: URL,
+        isReadable: (MeetingAudioFiles.Track, URL) -> Bool = { MeetingAudioFiles.readableURL(for: $0, in: $1) != nil }
+    ) -> Reason? {
         guard meeting.mergedIntoMeetingID == nil, meeting.endedAt != nil else { return nil }
         let duration = meeting.recordedDuration ?? meeting.duration ?? 0
-        guard duration >= minimumRecordingSeconds,
-              MeetingAudioFiles.Track.allCases.contains(where: {
-                  MeetingAudioFiles.readableURL(for: $0, in: folder) != nil
-              }) else { return nil }
+        guard duration >= minimumRecordingSeconds else { return nil }
         let transcriptURL = folder.appendingPathComponent("transcript.json")
-        guard FileManager.default.fileExists(atPath: transcriptURL.path) else { return .neverTranscribed }
-        return hasMergedSourceGap(in: folder) ? .mergedGap : nil
+        let reason: Reason
+        if !FileManager.default.fileExists(atPath: transcriptURL.path) {
+            reason = .neverTranscribed
+        } else if hasMergedSourceGap(in: folder) {
+            reason = .mergedGap
+        } else {
+            _ = try? AudioRecoveryJournal.recover(previewURL: MeetingAudioFiles.recoveryURL(for: .mic, in: folder))
+            return nil
+        }
+        return MeetingAudioFiles.Track.allCases.contains { isReadable($0, folder) } ? reason : nil
     }
 
     static func hasMergedSourceGap(in folder: URL) -> Bool {

@@ -117,6 +117,10 @@ Moving the pointer away later leaves GPUI with a stale hover under the old point
 
 Where: `LinuxWindows/scripts/ci/capture-linux.sh` (file).
 
+### Linux CI captures independent groups of pages at the same time
+
+Each group gets a copy of the same freshly seeded library, its own runtime directory, a private D-Bus session and a display number allocated by Xvfb. This keeps the app's single-instance lock, window lookup, tray and theme local to the group. The updater runs alongside them in its own scratch home with the installed archive. CI waits for every group and the updater, keeping partial screenshots on failure.
+
 ### The KWin live test types through KWin's EIS endpoint
 
 KWin offers no virtual keyboard protocol. Keys go in through its EIS endpoint, as a remote desktop session's do, so they take the same path through KWin as a real keyboard's.
@@ -129,6 +133,10 @@ The Linux build and release jobs stay on Ubuntu 24.04 so shipped binaries keep t
 
 Where: `.github/workflows/linux-windows.yml` (`linux-wayland`), `LinuxWindows/scripts/ci/wayland-live-tests.sh` (file), `LinuxWindows/crates/lokalbot-platform/scripts/live-sway.sh` (file).
 
+### Windows builds the app separately from the desktop probes
+
+The autocomplete example pulls in GPUI's `test-support` through the app's development dependencies. Selecting the app binary in that same Cargo invocation linked it against that feature set. Packaging then rebuilt it without test support, discarding the first binary. The CLI and inference daemon have identical dependencies in both invocations and can still link alongside the probes. The app builds with the same package selection as `LinuxWindows/scripts/package.sh`.
+
 ### The autocomplete probe never touches a Notepad the user has open
 
 Where: `LinuxWindows/crates/lokalbot-app/examples/autocomplete_probe.rs` (`win::open`).
@@ -140,6 +148,10 @@ Where: `LinuxWindows/crates/lokalbot-app/examples/autocomplete_probe.rs` (`win::
 Robolectric for Android 16 reaches into the JDK's file descriptor internals, so the test JVM gets the `jvmArgs` that open them.
 
 Where: `Companion/android/app/build.gradle.kts` (`testOptions`).
+
+### Android debug checks overlap the emulator only on the self-hosted runner
+
+The emulator installs a separately signed copy of the release APK from runner temporary storage. The debug build, unit tests, screenshot checks and lint can therefore use Gradle while the emulator exercises that copy. The two Gradle invocations stay sequential. GitHub-hosted jobs, including all releases, finish the debug checks before measuring free space for the system image. Both routes build the Rust stand-in computer alongside Gradle and require it before starting the emulator.
 
 ### The end-to-end tests pick emulator console ports from the even ports up to 5682
 
