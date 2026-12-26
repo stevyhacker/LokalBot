@@ -1504,6 +1504,7 @@ final class AppState: ObservableObject {
 
     var isRecording: Bool { cachedRecording?.isRecording ?? false }
     var currentMeeting: Meeting? { cachedRecording?.currentMeeting }
+    var settlingMeetings: [Meeting] { cachedRecording?.settlingMeetings ?? [] }
 
     func startRecording(
         context: MeetingDetectionContext? = nil,
@@ -1548,6 +1549,7 @@ final class AppState: ObservableObject {
             meetingRadarFinishTask = Task { @MainActor [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 await self.cachedMeetingRadar?.finish()
+                await self.recording.waitForSettlements()
                 guard !Task.isCancelled else { return }
                 if let finished = self.meetings.first(where: { $0.id == radarMeetingID }) {
                     self.searchIndex.reindex(finished, storage: self.storage)

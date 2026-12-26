@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import LokalBot
 
@@ -140,6 +141,198 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertTrue(controller.isTerminating)
         XCTAssertEqual(controller.status, .idle)
         XCTAssertTrue(controller.prepareForTermination())
+    }
+
+    func testStoppedRecordingIsPublishedOnlyAfterItsAudioIsSettled() async throws {
+        let (storage, meeting) = try makeFinalizationFixture()
+        let folder = meeting.folderURL(in: storage)
+        try writeRecording(to: folder, tracks: [.mic, .system], primarySeconds: 6, recoverySeconds: 6)
+        let jobs = PipelineJobStore(databaseURL: storage.rootURL.appendingPathComponent("jobs.sqlite"))
+        let pipeline = ProcessingPipeline(storage: storage, jobStore: jobs, settings: { AppSettings() })
+        pipeline.setCaptureActive(true)
+        var finished: [Meeting] = []
+        let controller = makeSettlingController(storage: storage, pipeline: pipeline) { finished.append($0) }
+
+        controller.settle(meeting, contentEndedAt: meeting.startedAt.addingTimeInterval(4), process: true)
+
+        XCTAssertEqual(controller.status, .idle, "another recording can start at once")
+        XCTAssertEqual(controller.settlingMeetings.map(\.id), [meeting.id])
+        XCTAssertTrue(finished.isEmpty, "the caller must not wait for the audio to be decoded")
+        XCTAssertNil(try storage.savedMeeting(for: meeting).endedAt, "an unsettled recording is still recoverable")
+        XCTAssertNil(jobs.job(meetingID: meeting.id), "nothing may process audio that is not settled")
+
+        await controller.waitForSettlements()
+
+        XCTAssertTrue(controller.settlingMeetings.isEmpty)
+        XCTAssertEqual(finished.map(\.id), [meeting.id])
+        let saved = try storage.savedMeeting(for: meeting)
+        XCTAssertNotNil(saved.endedAt)
+        XCTAssertTrue(saved.hasSystemTrack)
+        XCTAssertEqual(saved.recordedDuration ?? 0, 6, accuracy: 0.2)
+        XCTAssertEqual(saved.contentRange, .init(start: 0, end: 4))
+        XCTAssertNotNil(jobs.job(meetingID: meeting.id))
+        XCTAssertEqual(try recoveryFiles(in: folder), [])
+    }
+
+    func testQuittingRightAfterStopSavesTheRecordingOnceBeforeReturning() async throws {
+        let (storage, meeting) = try makeFinalizationFixture()
+        let folder = meeting.folderURL(in: storage)
+        try writeRecording(to: folder, tracks: [.mic], primarySeconds: 6, recoverySeconds: 6)
+        let jobs = PipelineJobStore(databaseURL: storage.rootURL.appendingPathComponent("jobs.sqlite"))
+        let pipeline = ProcessingPipeline(storage: storage, jobStore: jobs, settings: { AppSettings() })
+        var finished: [Meeting] = []
+        let controller = makeSettlingController(storage: storage, pipeline: pipeline) { finished.append($0) }
+
+        controller.settle(meeting, process: true)
+        XCTAssertTrue(controller.prepareForTermination())
+
+        XCTAssertEqual(finished.map(\.id), [meeting.id])
+        let saved = try storage.savedMeeting(for: meeting)
+        XCTAssertEqual(saved.recordedDuration ?? 0, 6, accuracy: 0.2)
+        XCTAssertFalse(saved.hasSystemTrack)
+        XCTAssertNotNil(jobs.job(meetingID: meeting.id))
+        XCTAssertFalse(pipeline.hasActiveWork, "processing is left for the next launch")
+        XCTAssertEqual(try recoveryFiles(in: folder), [])
+        await controller.waitForSettlements()
+        XCTAssertEqual(finished.count, 1)
+    }
+
+    func testQuittingDoesNotQueueARecordingStoppedWithoutProcessing() throws {
+        let (storage, meeting) = try makeFinalizationFixture()
+        try writeRecording(to: meeting.folderURL(in: storage), tracks: [.mic], primarySeconds: 1, recoverySeconds: 1)
+        let jobs = PipelineJobStore(databaseURL: storage.rootURL.appendingPathComponent("jobs.sqlite"))
+        let pipeline = ProcessingPipeline(storage: storage, jobStore: jobs, settings: { AppSettings() })
+        let controller = makeSettlingController(storage: storage, pipeline: pipeline) { _ in }
+
+        controller.settle(meeting, process: false)
+
+        XCTAssertTrue(controller.prepareForTermination())
+        XCTAssertNil(jobs.job(meetingID: meeting.id))
+    }
+
+    func testIncompletePrimaryKeepsItsRecoveryCopyWhenSettled() async throws {
+        for truncated in [false, true] {
+            let (storage, meeting) = try makeFinalizationFixture()
+            let folder = meeting.folderURL(in: storage)
+            try writeRecording(to: folder, tracks: [.mic, .system], primarySeconds: truncated ? 6 : 1, recoverySeconds: 6)
+            if truncated {
+                let primary = MeetingAudioFiles.primaryURL(for: .mic, in: folder)
+                let whole = try Data(contentsOf: primary)
+                try whole.prefix(whole.count / 2).write(to: primary)
+            }
+            let controller = makeSettlingController(
+                storage: storage, pipeline: ProcessingPipeline(storage: storage, settings: { AppSettings() })) { _ in }
+
+            controller.settle(meeting, process: false)
+            await controller.waitForSettlements()
+
+            XCTAssertEqual(try storage.savedMeeting(for: meeting).recordedDuration ?? 0, 6, accuracy: 0.2)
+            XCTAssertTrue(try recoveryFiles(in: folder).contains("mic.live.recovery"))
+            let source = try XCTUnwrap(MeetingAudioFiles.transcribableURL(for: .mic, in: folder))
+            XCTAssertNotEqual(source, MeetingAudioFiles.primaryURL(for: .mic, in: folder))
+            XCTAssertEqual(AudioFileInspector.fullyDecodedDuration(at: source) ?? 0, 6, accuracy: 0.2)
+        }
+    }
+
+    func testKilledBeforeSettlementIsRecoveredAtLaunchAndCleanedUpLater() throws {
+        let (storage, meeting) = try makeFinalizationFixture()
+        let folder = meeting.folderURL(in: storage)
+        try writeRecording(to: folder, tracks: [.mic, .system], primarySeconds: 6, recoverySeconds: 6)
+        XCTAssertFalse(try recoveryFiles(in: folder).isEmpty)
+
+        let recovered = try XCTUnwrap(StorageManager(rootURL: storage.rootURL).loadMeetings().first)
+
+        XCTAssertEqual(recovered.id, meeting.id)
+        XCTAssertNotNil(recovered.endedAt)
+        XCTAssertTrue(recovered.hasSystemTrack)
+        XCTAssertEqual(recovered.recordedDuration ?? 0, 6, accuracy: 0.2)
+        XCTAssertEqual(MissingTranscription.reason(for: recovered, folder: folder), .neverTranscribed,
+                       "launch queues it, and transcription ends with the same cleanup")
+        MeetingAudioFiles.removeRedundantRecoveryFiles(in: folder)
+        XCTAssertEqual(try recoveryFiles(in: folder), [])
+    }
+
+    func testBackToBackStopsSettleInOrderAndASaveFailureCanBeRetried() async throws {
+        let (storage, first) = try makeFinalizationFixture()
+        var second = try storage.createMeetingFolder(title: "Second synthetic recording", appName: "Fixture")
+        second.endedAt = second.startedAt.addingTimeInterval(60)
+        let folder = first.folderURL(in: storage)
+        try writeRecording(to: folder, tracks: [.mic], primarySeconds: 2, recoverySeconds: 2)
+        try writeRecording(to: second.folderURL(in: storage), tracks: [.system], primarySeconds: 2, recoverySeconds: 2)
+        let metadata = folder.appendingPathComponent("meta.json")
+        try FileManager.default.removeItem(at: metadata)
+        try FileManager.default.createDirectory(at: metadata, withIntermediateDirectories: false)
+        var finished: [Meeting] = []
+        var errors: [String] = []
+        let controller = makeSettlingController(
+            storage: storage, pipeline: ProcessingPipeline(storage: storage, settings: { AppSettings() }),
+            onError: { errors.append($0) }) { finished.append($0) }
+
+        controller.settle(first, process: false)
+        controller.settle(second, process: false)
+        await controller.waitForSettlements()
+
+        XCTAssertEqual(finished.map(\.id), [first.id, second.id])
+        XCTAssertEqual(errors.count, 1)
+        XCTAssertTrue(try storage.savedMeeting(for: second).hasSystemTrack)
+        XCTAssertFalse(controller.prepareForTermination())
+        try FileManager.default.removeItem(at: metadata)
+        XCTAssertTrue(controller.prepareForTermination())
+        XCTAssertEqual(try storage.savedMeeting(for: first).recordedDuration ?? 0, 2, accuracy: 0.2)
+    }
+
+    func testFolderRemovedWhileSettlingIsReportedAndForgotten() async throws {
+        let (storage, meeting) = try makeFinalizationFixture()
+        let folder = meeting.folderURL(in: storage)
+        try writeRecording(to: folder, tracks: [.mic], primarySeconds: 6, recoverySeconds: 6)
+        var errors: [String] = []
+        let controller = makeSettlingController(
+            storage: storage, pipeline: ProcessingPipeline(storage: storage, settings: { AppSettings() }),
+            onError: { errors.append($0) }) { _ in }
+
+        controller.settle(meeting, process: false)
+        for _ in 0..<50 where FileManager.default.fileExists(atPath: folder.path) {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        await controller.waitForSettlements()
+
+        XCTAssertTrue(errors.contains { $0.contains("details could not be saved") })
+        controller.forgetFinalization(meetingIDs: [meeting.id])
+        XCTAssertTrue(controller.prepareForTermination())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    private func makeSettlingController(storage: StorageManager, pipeline: ProcessingPipeline,
+                                        onError: @escaping (String) -> Void = { _ in },
+                                        onMeetingFinished: @escaping (Meeting) -> Void) -> RecordingController {
+        RecordingController(storage: storage,
+            settingsStore: SettingsStore(initialSettings: automaticProcessingSettings()),
+            audioMonitor: AudioSourceMonitor(), pipeline: pipeline, isInteractive: { false },
+            onError: { if let error = $0 { onError(error) } }, onMeetingFinished: onMeetingFinished)
+    }
+
+    private func recoveryFiles(in folder: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains(".live.") }.sorted()
+    }
+
+    private func writeRecording(to folder: URL, tracks: [MeetingAudioFiles.Track],
+                                primarySeconds: Int, recoverySeconds: Int) throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let second = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+        second.frameLength = 16_000
+        second.floatChannelData?[0].update(repeating: 0.2, count: 16_000)
+        for track in tracks {
+            let tee = try XCTUnwrap(AudioPreviewTee(
+                url: MeetingAudioFiles.recoveryURL(for: track, in: folder), sourceFormat: format))
+            for _ in 0..<recoverySeconds { XCTAssertTrue(tee.write(second)) }
+            tee.close()
+            let primary = try AVAudioFile(forWriting: MeetingAudioFiles.primaryURL(for: track, in: folder), settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 32_000,
+            ], commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+            for _ in 0..<primarySeconds { try primary.write(from: second) }
+            primary.close()
+        }
     }
 
     private func makeFinalizationFixture() throws -> (StorageManager, Meeting) {

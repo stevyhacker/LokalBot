@@ -186,7 +186,7 @@ struct MeetingListView: View {
     }
 
     private var libraryIsEmpty: Bool {
-        app.currentMeeting == nil && app.meetings.isEmpty
+        app.currentMeeting == nil && app.settlingMeetings.isEmpty && app.meetings.isEmpty
     }
 
     private var selectedMeetings: [Meeting] {
@@ -204,7 +204,7 @@ struct MeetingListView: View {
 
     private var groupedMeetings: [(label: String, items: [Meeting])] {
         let calendar = Calendar.current
-        let all = app.meetings
+        let all = (app.settlingMeetings + app.meetings)
             .filter { !$0.isMergedSource }
             .filter { matchesQuery($0) || $0.id == app.evidenceMeetingID }
         let groups = Dictionary(grouping: all) { calendar.startOfDay(for: $0.startedAt) }

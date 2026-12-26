@@ -50,8 +50,24 @@ enum MeetingAudioFiles {
         Track.allCases.compactMap { duration(for: $0, in: folder) }.max()
     }
 
+    struct SettledAudio: Sendable, Equatable {
+        var micDuration: TimeInterval?
+        var systemDuration: TimeInterval?
+        var hasSystemTrack = false
+
+        var recordedDuration: TimeInterval? { [micDuration, systemDuration].compactMap { $0 }.max() }
+    }
+
+    static func settleStoppedRecording(in folder: URL) -> SettledAudio {
+        removeRedundantRecoveryFiles(in: folder)
+        return SettledAudio(
+            micDuration: duration(for: .mic, in: folder),
+            systemDuration: duration(for: .system, in: folder),
+            hasSystemTrack: transcribableURL(for: .system, in: folder) != nil)
+    }
+
     static func removeRedundantRecoveryFiles(in folder: URL) {
-        for track in Track.allCases {
+        for track in Track.allCases where hasRecoveryFiles(for: track, in: folder) {
             let primary = primaryURL(for: track, in: folder)
             let preview = recoveryURL(for: track, in: folder)
             let journalDir = AudioRecoveryJournal.directory(for: preview)
@@ -92,6 +108,14 @@ enum MeetingAudioFiles {
                 try? FileManager.default.removeItem(at: journalDir)
                 try? FileManager.default.removeItem(at: AudioRecoveryJournal.receiptURL(for: preview))
             }
+        }
+    }
+
+    private static func hasRecoveryFiles(for track: Track, in folder: URL) -> Bool {
+        let preview = recoveryURL(for: track, in: folder)
+        return [preview, AudioRecoveryJournal.directory(for: preview), AudioRecoveryJournal.recoveredURL(for: preview),
+                AudioRecoveryJournal.receiptURL(for: preview)].contains {
+            (try? FileManager.default.attributesOfItem(atPath: $0.path)) != nil
         }
     }
 

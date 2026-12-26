@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import os
 
 struct SystemAudioSamePIDRetryBudget: Equatable {
     static let maximumAttempts = 2
@@ -226,6 +227,17 @@ final class RecordingController: ObservableObject {
         var metadataSaved = false
         var stopNotice: String?
     }
+    private struct Settlement {
+        var meeting: Meeting
+        var contentEndedAt: Date?
+        var process: Bool
+        var deferProcessing: Bool
+        var stopNotice: String?
+        let audio: OSAllocatedUnfairLock<MeetingAudioFiles.SettledAudio?>
+    }
+    private var settlements: [Settlement] = []
+    var settlingMeetings: [Meeting] { settlements.map(\.meeting) }
+    private let settlementQueue = DispatchQueue(label: "me.dotenv.LokalBot.recording-settlement", qos: .userInitiated)
     private var pendingFinalizations: [UUID: PendingFinalization] = [:]
     private var activeMeetingLeases: [UUID: StorageManager.ActiveMeetingLease] = [:]
     private(set) var isTerminating = false
@@ -366,6 +378,7 @@ final class RecordingController: ObservableObject {
         let retryable = Array(pendingFinalizations.values)
         systemAudioRecovery.cancel()
         if isRecording || isStarting { stop(process: false, deferProcessing: true) }
+        finishSettlementsForTermination()
         for pending in retryable { _ = persistFinalization(pending, deferProcessing: true) }
         isTerminating = pendingFinalizations.isEmpty
         return isTerminating
@@ -631,31 +644,66 @@ final class RecordingController: ObservableObject {
                 .appendingPathComponent(RecordingHealthReport.fileName), options: .atomic)
         } catch { onError("Audio retained, but the final capture-health report could not be saved.") }
         meeting.endedAt = endedAt
+        settle(meeting, contentEndedAt: contentEndedAt, process: process,
+               deferProcessing: deferProcessing, stopNotice: stopNotice)
+        captureWarnings = []
+        callObservationUnavailable = false
+        if allowsAutomaticRestart { lastCalendarEventEndedAt = nil }
+    }
+
+    func settle(_ meeting: Meeting, contentEndedAt: Date? = nil, process: Bool,
+                deferProcessing: Bool = false, stopNotice: String? = nil) {
+        let settled = OSAllocatedUnfairLock<MeetingAudioFiles.SettledAudio?>(initialState: nil)
+        settlements.append(Settlement(meeting: meeting, contentEndedAt: contentEndedAt, process: process,
+                                      deferProcessing: deferProcessing, stopNotice: stopNotice, audio: settled))
+        endCapture(of: meeting)
         let folder = meeting.folderURL(in: storage)
-        MeetingAudioFiles.removeRedundantRecoveryFiles(in: folder)
-        let micDuration = MeetingAudioFiles.duration(for: .mic, in: folder)
-        let systemDuration = MeetingAudioFiles.duration(for: .system, in: folder)
-        meeting.hasSystemTrack = MeetingAudioFiles.transcribableURL(for: .system, in: folder) != nil
-        meeting.recordedDuration = [micDuration, systemDuration].compactMap { $0 }.max()
-        if let contentEndedAt, let duration = meeting.recordedDuration {
+        settlementQueue.async {
+            let audio = MeetingAudioFiles.settleStoppedRecording(in: folder)
+            settled.withLock { $0 = audio }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.completeSettlement(of: meeting.id) } }
+        }
+    }
+
+    func waitForSettlements() async {
+        await withCheckedContinuation { continuation in
+            settlementQueue.async { DispatchQueue.main.async { continuation.resume() } }
+        }
+    }
+
+    private func finishSettlementsForTermination() {
+        guard !settlements.isEmpty else { return }
+        settlementQueue.sync {}
+        for settlement in settlements {
+            completeSettlement(of: settlement.meeting.id, deferProcessing: true)
+        }
+    }
+
+    private func completeSettlement(of id: Meeting.ID, deferProcessing: Bool = false) {
+        guard let index = settlements.firstIndex(where: { $0.meeting.id == id }),
+              let audio = settlements[index].audio.withLock({ $0 }) else { return }
+        let settlement = settlements.remove(at: index)
+        var meeting = settlement.meeting
+        meeting.hasSystemTrack = audio.hasSystemTrack
+        meeting.recordedDuration = audio.recordedDuration
+        if let contentEndedAt = settlement.contentEndedAt, let duration = meeting.recordedDuration {
             let end = min(duration, max(0, contentEndedAt.timeIntervalSince(meeting.startedAt)))
             if end > 0, meeting.contentRange == nil {
                 meeting.contentRange = .init(start: 0, end: end)
                 meeting.contentRangeSource = .confirmedCallEnd
             }
         }
-        let wallDuration = endedAt.timeIntervalSince(meeting.startedAt)
+        let wallDuration = (meeting.endedAt ?? Date()).timeIntervalSince(meeting.startedAt)
         lokalbotLog(
-            "recording stopped wall=\(String(format: "%.2fs", wallDuration)) recorded=\(String(format: "%.2fs", meeting.recordedDuration ?? 0)) mic=\(Self.formatAudioDuration(micDuration)) system=\(Self.formatAudioDuration(systemDuration)) hasSystem=\(meeting.hasSystemTrack)")
+            "recording stopped wall=\(String(format: "%.2fs", wallDuration)) recorded=\(String(format: "%.2fs", meeting.recordedDuration ?? 0)) mic=\(Self.formatAudioDuration(audio.micDuration)) system=\(Self.formatAudioDuration(audio.systemDuration)) hasSystem=\(meeting.hasSystemTrack)")
         if let recordedDuration = meeting.recordedDuration,
            wallDuration - recordedDuration > 60,
            recordedDuration < wallDuration * 0.8 {
             onError("Recording saved, but only \(meeting.durationLabel) of audio was captured from a \(Self.formatMinutes(wallDuration)) session.")
         }
-        finalize(meeting, process: process, deferProcessing: deferProcessing, stopNotice: stopNotice)
-        captureWarnings = []
-        callObservationUnavailable = false
-        if allowsAutomaticRestart { lastCalendarEventEndedAt = nil }
+        completeFinalization(
+            meeting, transcribe: settlement.process || settlement.deferProcessing,
+            deferProcessing: settlement.deferProcessing || deferProcessing, stopNotice: settlement.stopNotice)
     }
 
     @discardableResult
@@ -696,16 +744,26 @@ final class RecordingController: ObservableObject {
     @discardableResult
     func finalize(_ meeting: Meeting, process: Bool, deferProcessing: Bool = false,
                   stopNotice: String? = nil) -> Bool {
-        let endedAt = meeting.endedAt ?? Date()
-        let pending = PendingFinalization(meeting: meeting,
-            transcribe: (process || deferProcessing) && settings.autoTranscribe,
-            summarize: settings.autoSummarize, stopNotice: stopNotice)
-        pendingFinalizations[meeting.id] = pending
+        endCapture(of: meeting)
+        return completeFinalization(meeting, transcribe: process || deferProcessing,
+                                    deferProcessing: deferProcessing, stopNotice: stopNotice)
+    }
+
+    private func endCapture(of meeting: Meeting) {
         lastCalendarEventID = meeting.calendarEventID
-        lastCalendarEventEndedAt = endedAt
+        lastCalendarEventEndedAt = meeting.endedAt ?? Date()
         currentMeeting = nil
         status = .idle
         detectorSessionID = nil
+    }
+
+    @discardableResult
+    private func completeFinalization(_ meeting: Meeting, transcribe: Bool, deferProcessing: Bool,
+                                      stopNotice: String?) -> Bool {
+        let pending = PendingFinalization(meeting: meeting,
+            transcribe: transcribe && settings.autoTranscribe,
+            summarize: settings.autoSummarize, stopNotice: stopNotice)
+        pendingFinalizations[meeting.id] = pending
         let saved = persistFinalization(pending, deferProcessing: deferProcessing)
         onMeetingFinished(meeting)
         return saved

@@ -303,6 +303,12 @@ Reading a container header cannot establish that the payload is complete, so rec
 
 Where: `LokalBot/Services/Audio/AudioFileInspector.swift` (`AudioFileInspector.fullyDecodedDuration`), `LokalBot/Services/Meetings/MeetingAudioFiles.swift` (`MeetingAudioFiles.removeRedundantRecoveryFiles`), `LokalBot/Services/Recording/RecordingController.swift` (`RecordingController.stop`), `LokalBotTests/Services/Meetings/MeetingAudioAssetTests.swift` (`testUnreadablePrimaryFallsBackToCrashSafeCAFWithoutDeletingIt`).
 
+### A stopped Mac recording is published only once its audio is settled
+
+The full decode costs about a second per hour of audio, so it runs on a serial background queue instead of the main actor, which it used to freeze at stop. Stopping frees the recorder at once, so another recording can start, but the meeting stays out of the library, keeps its lease and has no `endedAt` on disk until the decode is done. Nothing can then play, transcribe, merge or delete audio whose recovery copy is still being checked, and a crash in between looks like a crash while recording: the next launch recovers the meeting and queues it, and the cleanup after transcription removes the copies. Quitting waits for the queue, so a stopped recording is always saved before the app goes. A track with no recovery files is not decoded, because there is nothing to delete.
+
+Where: `LokalBot/Services/Recording/RecordingController.swift` (`settle`, `completeSettlement`, `finishSettlementsForTermination`), `LokalBot/Services/Meetings/MeetingAudioFiles.swift` (`settleStoppedRecording`), `LokalBot/Services/Meetings/ProcessingPipeline.swift`, `LokalBotTests/Services/Recording/RecordingControllerTests.swift`.
+
 ### A crash-left CAF is read as the closed file it would have been
 
 A CAF whose writer never closed it, as a Mac's crash audio (`mic.live.caf`) is, has a data chunk size of -1 for "to the end of the file" and may stop inside a sample. Symphonia's reader takes that -1 and reads the audio as if it were more chunks, so the reader presents the file as closed.
