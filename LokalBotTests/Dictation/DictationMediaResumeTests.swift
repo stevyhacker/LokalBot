@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import XCTest
 @testable import LokalBot
 
@@ -119,11 +120,140 @@ final class DictationMediaResumeTests: XCTestCase {
         try await waitUntil("the second pause is undone") { world.resumesFinished == 2 }
     }
 
-    private func makeDictation(_ world: ScriptedWorld) -> DictationCoordinator {
+    func testAReadableFieldGetsTheTextWhileMediaIsStillResuming() async throws {
+        let world = ScriptedWorld()
+        let dictation = try await dictate(into: world, focusDuringResume: .field)
+        try await waitUntil("the text is pasted") { world.pasted == [ScriptedWorld.spoken] }
+        XCTAssertEqual(world.resumesFinished, 0)
+        XCTAssertEqual(world.copied, [])
+        try await waitUntil("the dictation ends") { dictation.state == .idle }
+        world.releaseResumes()
+    }
+
+    func testAFieldCheckThatTimesOutDuringAResumeIsRepeatedAfterIt() async throws {
+        try await assertDeliveredAfterTheResume(focusDuringResume: .stalled)
+    }
+
+    func testABusyBrowserThatNamesNoFieldIsCheckedAgainAfterItsResume() async throws {
+        try await assertDeliveredAfterTheResume(focusDuringResume: .appWithoutField)
+    }
+
+    func testCancellingWhileDeliveryWaitsForTheResumeDeliversNothing() async throws {
+        let world = ScriptedWorld()
+        let dictation = try await dictate(into: world, focusDuringResume: .stalled)
+        try await assertDeliveryIsWaiting(world, dictation)
+
+        dictation.cancel()
+        world.focus.answer = .field
+        world.releaseResumes()
+        try await waitUntil("media resumes") { world.resumesFinished == 1 }
+        try await settle()
+
+        XCTAssertEqual(world.pasted, [])
+        XCTAssertEqual(world.copied, [])
+        XCTAssertTrue(dictation.history.entries.isEmpty)
+    }
+
+    func testANewerDictationReplacesOneWaitingForTheResume() async throws {
+        let world = ScriptedWorld()
+        let dictation = try await dictate(into: world, focusDuringResume: .stalled)
+        try await assertDeliveryIsWaiting(world, dictation)
+
+        dictation.cancel()
+        world.focus.answer = .field
+        dictation.start()
+        world.releaseResumes()
+        try await waitUntil("the newer dictation records") { dictation.state.isRecording }
+        try await settle()
+
+        XCTAssertTrue(dictation.state.isRecording)
+        XCTAssertEqual(world.pasted, [])
+        XCTAssertEqual(world.copied, [])
+        dictation.cancel()
+        try await waitUntil("the second pause is undone") { world.resumesFinished == 2 }
+    }
+
+    func testLeavingTheFieldWhileDeliveryWaitsCopiesInsteadOfPasting() async throws {
+        for answer in [ScriptedFocus.Answer.otherField, .otherApp, .secureField] {
+            let world = ScriptedWorld()
+            let dictation = try await dictate(into: world, focusDuringResume: .stalled)
+            try await assertDeliveryIsWaiting(world, dictation)
+
+            world.focus.answer = answer
+            world.releaseResumes()
+            try await waitUntil("the text is copied after \(answer)") { world.copied == [ScriptedWorld.spoken] }
+
+            XCTAssertEqual(world.pasted, [])
+            XCTAssertEqual(dictation.history.entries.isEmpty, answer == .secureField)
+            try await waitUntil("the dictation ends") { dictation.state == .idle }
+        }
+    }
+
+    func testAnUnreadableFieldIsCopiedAtOnceWhenNoResumeIsPending() async throws {
+        for answer in [ScriptedFocus.Answer.stalled, .appWithoutField] {
+            let world = ScriptedWorld()
+            world.somethingIsPlaying = false
+            let dictation = try await dictate(into: world, focusDuringResume: answer)
+            try await waitUntil("the text is copied after \(answer)") { world.copied == [ScriptedWorld.spoken] }
+            XCTAssertEqual(world.focus.deliveryChecks, 1)
+            XCTAssertEqual(world.pasted, [])
+            try await waitUntil("the dictation ends") { dictation.state == .idle }
+            world.focus.answer = .field
+        }
+    }
+
+    func testAnotherAppsResumeDoesNotDelayAFieldlessAnswer() async throws {
+        let world = ScriptedWorld()
+        world.playingBundleID = "com.example.player"
+        let dictation = try await dictate(into: world, focusDuringResume: .appWithoutField)
+        try await waitUntil("the text is copied") { world.copied == [ScriptedWorld.spoken] }
+        XCTAssertEqual(world.resumesFinished, 0)
+        XCTAssertEqual(world.pasted, [])
+        try await waitUntil("the dictation ends") { dictation.state == .idle }
+        world.releaseResumes()
+    }
+
+    private func assertDeliveredAfterTheResume(focusDuringResume answer: ScriptedFocus.Answer) async throws {
+        let world = ScriptedWorld()
+        let dictation = try await dictate(into: world, focusDuringResume: answer)
+        try await assertDeliveryIsWaiting(world, dictation)
+
+        world.focus.answer = .field
+        world.releaseResumes()
+
+        try await waitUntil("the text is pasted") { world.pasted == [ScriptedWorld.spoken] }
+        XCTAssertEqual(world.copied, [])
+        try await waitUntil("the dictation ends") { dictation.state == .idle }
+    }
+
+    private func assertDeliveryIsWaiting(_ world: ScriptedWorld, _ dictation: DictationCoordinator) async throws {
+        try await waitUntil("delivery checks the field") { world.focus.deliveryChecks == 1 }
+        try await Task.sleep(for: .milliseconds(DictationCoordinator.deliveryCheckDeadlineMilliseconds + 200))
+        XCTAssertTrue(dictation.state.isWorking)
+        XCTAssertEqual(world.pasted, [])
+        XCTAssertEqual(world.copied, [])
+    }
+
+    private func dictate(
+        into world: ScriptedWorld, focusDuringResume answer: ScriptedFocus.Answer
+    ) async throws -> DictationCoordinator {
+        world.transcribes = true
+        let dictation = makeDictation(world, outputMode: .pasteIntoFocusedApp)
+        try await record(dictation, world)
+        world.focus.beginDelivery(answering: answer)
+        dictation.finishRecordingAndTranscribe()
+        return dictation
+    }
+
+    private func makeDictation(
+        _ world: ScriptedWorld, outputMode: DictationOutputMode = .showInLokalBot
+    ) -> DictationCoordinator {
         var initial = AppSettings()
         initial.dictationShowOverlay = false
-        initial.dictationOutputMode = .showInLokalBot
+        initial.dictationIntent = .transcribe
+        initial.dictationOutputMode = outputMode
         let settings = SettingsStore(initialSettings: initial)
+        let key = SymmetricKey(size: .bits256)
         return DictationCoordinator(
             storageRoot: root,
             settingsStore: settings,
@@ -132,7 +262,8 @@ final class DictationMediaResumeTests: XCTestCase {
             canStart: { true },
             onBusy: {},
             onError: { _ in },
-            focusSnapshotExecutor: DictationFocusSnapshotExecutor(resolver: { nil }),
+            focusSnapshotExecutor: DictationFocusSnapshotExecutor(resolver: { [focus = world.focus] in focus.resolve() }),
+            historyStore: DictationHistoryStore(root: root, encryptionKey: { key }),
             services: world.services)
     }
 
@@ -171,7 +302,14 @@ private final class ScriptedWorld {
     private(set) var events: [String] = []
     private(set) var enginePreparations = 0
     private(set) var resumeWasCancelled = false
+    static let spoken = "Send the budget summary"
+    let focus = ScriptedFocus()
     var holdsEngine = false
+    var transcribes = false
+    var somethingIsPlaying = true
+    var playingBundleID = ScriptedFocus.bundleID
+    fileprivate(set) var pasted: [String] = []
+    private(set) var copied: [String] = []
     private var holdsResumes = true
     private var heldResumes: [CheckedContinuation<Void, Never>] = []
 
@@ -184,7 +322,18 @@ private final class ScriptedWorld {
             requestMicrophone: { true },
             pauseMedia: { _ in await self.pause() },
             resumeMedia: { _, _ in await self.resume() },
-            transcriptionEngine: { _ in ScriptedEngine(world: self) })
+            transcriptionEngine: { _ in ScriptedEngine(world: self) },
+            transcribe: { _, _, _ in
+                .init(
+                    transcript: Transcript(
+                        segments: [.init(start: 0, end: 1, speaker: "", text: Self.spoken)], engine: "Scripted"),
+                    usedVocabularyPrompt: false)
+            },
+            makeInserter: { ScriptedInserter(world: self) },
+            copyText: {
+                self.copied.append($0)
+                return true
+            })
     }
 
     func releaseResumes() {
@@ -195,8 +344,9 @@ private final class ScriptedWorld {
 
     private func pause() -> MediaPlaybackController.PauseSession {
         events.append("pause")
+        guard somethingIsPlaying else { return .empty }
         return .init(targets: [
-            .init(controlBundleID: "com.example.player", processNames: ["Player"], resumeToken: "token"),
+            .init(controlBundleID: playingBundleID, processNames: ["Player"], resumeToken: "token"),
         ])
     }
 
@@ -212,7 +362,80 @@ private final class ScriptedWorld {
     fileprivate func prepareEngine() async throws {
         enginePreparations += 1
         if holdsEngine { try await Task.sleep(for: .seconds(60)) }
+        if transcribes { return }
         throw CancellationError()
+    }
+}
+
+@MainActor
+private final class ScriptedInserter: DictationTextInserting {
+    private let world: ScriptedWorld
+
+    init(world: ScriptedWorld) {
+        self.world = world
+    }
+
+    func insertViaPaste(
+        _ text: String,
+        fitToField: (@MainActor (String) async -> String)?,
+        validateSource: @escaping @MainActor () async -> Bool,
+        canPublish: @escaping @MainActor () -> Bool,
+        revalidateAfterWaiting: @escaping @MainActor () async -> Bool
+    ) async -> CotypingInserter.PasteOutcome {
+        guard await validateSource(), !Task.isCancelled, canPublish() else { return .skipped }
+        world.pasted.append(text)
+        return .pasted
+    }
+
+    func typeInChunks(_ text: String) -> Bool { false }
+}
+
+private final class ScriptedFocus: @unchecked Sendable {
+    enum Answer {
+        case field, otherField, otherApp, secureField, appWithoutField, stalled
+    }
+
+    static let bundleID = "com.example.browser"
+    private let condition = NSCondition()
+    private var current = Answer.field
+    private var delivering = false
+    private var checks = 0
+
+    var answer: Answer {
+        get { condition.withLock { current } }
+        set {
+            condition.withLock {
+                current = newValue
+                condition.broadcast()
+            }
+        }
+    }
+
+    var deliveryChecks: Int { condition.withLock { checks } }
+
+    func beginDelivery(answering answer: Answer) {
+        condition.withLock {
+            delivering = true
+            current = answer
+        }
+    }
+
+    func resolve() -> DictationFocusSnapshot? {
+        condition.withLock {
+            if delivering { checks += 1 }
+            while current == .stalled { condition.wait() }
+            let isOtherApp = current == .otherApp
+            let key: String? = switch current {
+            case .field: "field"
+            case .otherField, .otherApp: "other"
+            case .secureField, .appWithoutField, .stalled: nil
+            }
+            return DictationFocusSnapshot(
+                processID: isOtherApp ? 999_998 : 999_999,
+                bundleID: isOtherApp ? "com.example.other" : Self.bundleID,
+                focusIdentityKey: key,
+                isSecureOrBlocked: current == .secureField)
+        }
     }
 }
 

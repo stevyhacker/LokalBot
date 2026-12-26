@@ -81,7 +81,7 @@ final class DictationCoordinator: ObservableObject {
     private let inputMonitor = DictationInputMonitor()
     private let overlay: DictationOverlayController
     private let settingsStore: SettingsStore
-    private lazy var inserter = CotypingInserter()
+    private lazy var inserter = services.makeInserter()
     private var tick: AnyCancellable?
     private var prewarmTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
@@ -93,6 +93,7 @@ final class DictationCoordinator: ObservableObject {
     private var screenContextTask: Task<DictationScreenContext?, Never>?
     private var mediaCleanupTask: Task<Void, Never>?
     private var mediaCleanupGeneration = 0
+    private var resumingBundleIDs: Set<String> = []
     private struct PendingTranscriptionRetry {
         var audioURL: URL
         var startedAt: Date
@@ -836,8 +837,7 @@ final class DictationCoordinator: ObservableObject {
                 onError("LokalBot could not confirm that the app accepted the paste, so the text was left on the clipboard.")
             case .failed:
                 guard !Task.isCancelled else { return }
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                _ = services.copyText(text)
                 recordDeliveredText(text, delivery: delivery, targetIssue: deliveryTargetIssue)
                 onError("Dictation finished, but LokalBot could not insert the text. It was copied to the clipboard.")
             case .cancelled:
@@ -967,8 +967,7 @@ final class DictationCoordinator: ObservableObject {
             guard contextIsCurrent() else { return .cancelled }
             guard check == .deliverable else {
                 guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
-                NSPasteboard.general.clearContents()
-                return NSPasteboard.general.setString(text, forType: .string)
+                return services.copyText(text)
                     ? .notDelivered(check) : .failed
             }
             guard !Task.isCancelled, generation == session else { return .cancelled }
@@ -991,8 +990,7 @@ final class DictationCoordinator: ObservableObject {
             let authorized = sessionIsCurrent && contextIsCurrent()
             if sessionIsCurrent, queuedCheck == .secureField { deliveryTargetIssue = .secureField }
             if outcome == .skipped, authorized, let queuedCheck, queuedCheck != .deliverable {
-                NSPasteboard.general.clearContents()
-                return NSPasteboard.general.setString(text, forType: .string)
+                return services.copyText(text)
                     ? .notDelivered(queuedCheck) : .failed
             }
             return Self.pasteDeliveryResult(
@@ -1002,8 +1000,7 @@ final class DictationCoordinator: ObservableObject {
                 typeFallback: { inserter.typeInChunks(pastedText) })
         case .copyToClipboard:
             guard await validateSource(), !Task.isCancelled, contextIsCurrent() else { return .cancelled }
-            NSPasteboard.general.clearContents()
-            return NSPasteboard.general.setString(text, forType: .string) ? .copied : .failed
+            return services.copyText(text) ? .copied : .failed
         }
     }
 
@@ -1247,10 +1244,26 @@ final class DictationCoordinator: ObservableObject {
 
     private func deliveryTargetCheck() async -> DictationDeliveryCheck {
         guard let deliveryTarget else { return deliveryTargetIssue ?? .fieldUnreadable }
+        let session = generation
+        let pendingMediaCleanup = mediaCleanupTask
+        let resumingTheTargetApp = deliveryTarget.bundleID.map(resumingBundleIDs.contains) ?? false
         let capture = await focusSnapshotExecutor.capture(
             deadlineMilliseconds: Self.deliveryCheckDeadlineMilliseconds)
+        guard let pendingMediaCleanup,
+              capture.timedOut || (resumingTheTargetApp && deliveryTarget.isAppWithoutField(capture.snapshot))
+        else { return Self.deliveryVerdict(for: capture, target: deliveryTarget) }
+        await pendingMediaCleanup.value
+        guard !Task.isCancelled, generation == session else { return .fieldUnreadable }
+        let recheck = await focusSnapshotExecutor.capture(
+            deadlineMilliseconds: Self.deliveryCheckDeadlineMilliseconds)
+        return Self.deliveryVerdict(for: recheck, target: deliveryTarget)
+    }
+
+    nonisolated private static func deliveryVerdict(
+        for capture: DictationFocusCaptureResult, target: DictationDeliveryTarget
+    ) -> DictationDeliveryCheck {
         guard !capture.timedOut, let snapshot = capture.snapshot else { return .fieldUnreadable }
-        return deliveryTarget.check(snapshot)
+        return target.check(snapshot)
     }
 
     private func bindLateDeliveryTarget(
@@ -1334,14 +1347,17 @@ final class DictationCoordinator: ObservableObject {
         _ session: MediaPlaybackController.PauseSession,
         reason: String
     ) {
+        guard !session.isEmpty else { return }
         mediaCleanupGeneration += 1
         let cleanupGeneration = mediaCleanupGeneration
         let precedingCleanup = mediaCleanupTask
+        resumingBundleIDs.formUnion(session.targets.map(\.controlBundleID))
         let task = Task { [weak self, services] in
             if let precedingCleanup { await precedingCleanup.value }
             await services.resumeMedia(session, reason)
             guard let self, self.mediaCleanupGeneration == cleanupGeneration else { return }
             self.mediaCleanupTask = nil
+            self.resumingBundleIDs = []
         }
         mediaCleanupTask = task
     }
@@ -1507,12 +1523,12 @@ final class DictationCoordinator: ObservableObject {
     ) async throws -> TranscriptionOutcome {
         let precedingTask = asrHandoffTask
         let result = DictationASRResultBox()
-        let task = Task {
+        let task = Task { [services] in
             if let precedingTask { await precedingTask.value }
             do {
                 try Task.checkCancellation()
-                result.store(.success(try await Self.transcribeOutcome(
-                    audioURL, config: config, retriesWithoutVocabulary: retriesWithoutVocabulary)))
+                result.store(.success(try await services.transcribe(
+                    audioURL, config, retriesWithoutVocabulary)))
             } catch {
                 result.store(.failure(error))
             }
