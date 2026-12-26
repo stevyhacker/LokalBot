@@ -384,6 +384,19 @@ impl SyncClient {
     }
 }
 
+impl SyncReport {
+    fn to(address: &str) -> Self {
+        Self {
+            received: 0,
+            deleted: 0,
+            ops_applied: 0,
+            cursor: 0,
+            address: address.to_owned(),
+            finished_at: String::new(),
+        }
+    }
+}
+
 #[cfg(test)]
 impl SyncClient {
     pub(crate) fn set_tuning(&self, tuning: Tuning) {
@@ -412,8 +425,9 @@ impl SyncClient {
             .pairing()?
             .ok_or_else(SyncError::not_paired)?;
         let (channel, mut inbox, address) = self.connect(&pairing, &[], &tuning, None)?;
-        let report = self.run_sync(&channel, &mut inbox, &tuning, &address, None);
-        self.finish(report)?;
+        let mut report = SyncReport::to(&address);
+        let result = self.run_sync(&channel, &mut inbox, &tuning, None, &mut report);
+        self.finish(result)?;
         Ok((channel, inbox))
     }
 
@@ -435,7 +449,10 @@ impl SyncClient {
     }
 
     pub(crate) fn apply_batch(&self, items: &[Envelope], done_last_seq: Option<u64>) -> Result<()> {
-        let progress = done_last_seq.map_or(Progress::Unchanged, Progress::CaughtUp);
+        let progress = done_last_seq.map_or(Progress::Unchanged, |last_seq| Progress::CaughtUp {
+            last_seq,
+            expected: None,
+        });
         self.store.lock().apply(items, progress)?;
         Ok(())
     }
@@ -582,15 +599,25 @@ impl SyncClient {
             .lock()
             .pairing()?
             .ok_or_else(SyncError::not_paired)?;
-        let (channel, mut inbox, address) =
-            self.connect(&pairing, extra_addresses, &tuning, cancel)?;
-        let _guard = cancel::guard_channel(cancel, &channel)?;
-        let result = self.run_sync(&channel, &mut inbox, &tuning, &address, cancel);
-        if result.is_ok() {
-            let _ = channel.send(&Message::Bye);
+        let mut report = SyncReport::to("");
+        for _ in 0..2 {
+            let (channel, mut inbox, address) =
+                self.connect(&pairing, extra_addresses, &tuning, cancel)?;
+            let _guard = cancel::guard_channel(cancel, &channel)?;
+            report.address = address;
+            let result = self.run_sync(&channel, &mut inbox, &tuning, cancel, &mut report);
+            if result.is_ok() {
+                let _ = channel.send(&Message::Bye);
+            }
+            channel.close();
+            if cancel::settle(cancel, self.finish(result))? {
+                return Ok(report);
+            }
+            log::warn!("companion sync: the resumed library was incomplete; sending it again");
         }
-        channel.close();
-        cancel::settle(cancel, self.finish(result))
+        Err(SyncError::io(
+            "The library on this device didn't match your computer's. Sync again.",
+        ))
     }
 
     fn ask_with(
@@ -725,9 +752,9 @@ impl SyncClient {
         channel: &Channel,
         inbox: &mut Inbox,
         tuning: &Tuning,
-        address: &str,
         cancel: Option<&CancelToken>,
-    ) -> Result<SyncReport> {
+        report: &mut SyncReport,
+    ) -> Result<bool> {
         let cursor = self.store.lock().cursor()?;
         let mac_name = self.hello(channel, inbox, tuning, cursor, "sync", cancel)?;
         self.update_mac_name(&mac_name)?;
@@ -737,14 +764,6 @@ impl SyncClient {
             channel.send(&Message::Op { op: op.body })?;
             waiting.insert(op.op_id);
         }
-        let mut report = SyncReport {
-            received: 0,
-            deleted: 0,
-            ops_applied: 0,
-            cursor,
-            address: address.to_owned(),
-            finished_at: String::new(),
-        };
         let mut caught_up = false;
         while !caught_up || !waiting.is_empty() {
             match inbox.recv_cancellable(channel, tuning, None, cancel)? {
@@ -755,7 +774,7 @@ impl SyncClient {
                     resume,
                 } => {
                     let progress = match resume {
-                        _ if done => Progress::CaughtUp(last_seq),
+                        expected if done => Progress::CaughtUp { last_seq, expected },
                         Some(token) => Progress::Resumable(token),
                         None => Progress::Unchanged,
                     };
@@ -763,6 +782,9 @@ impl SyncClient {
                     let applied = store.apply(&items, progress)?;
                     report.received += applied.received;
                     report.deleted += applied.deleted;
+                    if applied.incomplete {
+                        return Ok(false);
+                    }
                     if done {
                         report.cursor = store.cursor()?;
                         caught_up = true;
@@ -791,8 +813,8 @@ impl SyncClient {
         report.finished_at = now_iso();
         self.store
             .lock()
-            .record_sync(&report.finished_at, address)?;
-        Ok(report)
+            .record_sync(&report.finished_at, &report.address)?;
+        Ok(true)
     }
 
     fn update_mac_name(&self, mac_name: &str) -> Result<()> {

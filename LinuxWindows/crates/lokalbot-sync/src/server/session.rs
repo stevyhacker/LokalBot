@@ -13,7 +13,7 @@ use crate::error::{Result, SyncError};
 use crate::keys::KEY_LEN;
 use crate::messages::Message;
 use crate::net::unmap;
-use crate::records::now_iso;
+use crate::records::{holdings_digest, now_iso};
 use crate::wire::{
     Channel, Inbox, PAIRING_ID_LEN, PREFACE_PAIRING, PREFACE_SESSION, PROTOCOL_VERSION, RawConn,
     SCHEMA_VERSION, Tuning, pairing_handshake, remote_static, session_handshake,
@@ -434,7 +434,9 @@ impl Worker<'_> {
 
     fn catch_up(&mut self, cursor: u64, token: Option<&str>) -> Result<()> {
         let catch_up = self.inner.store.lock().catch_up(cursor, token)?;
-        let resume = token.is_some().then_some(&catch_up.resume);
+        let resume = token
+            .is_some()
+            .then_some((&catch_up.resume, catch_up.skipped.as_slice()));
         self.send_records(&catch_up.keys, catch_up.snapshot, resume)?;
         self.sent_seq = catch_up.snapshot;
         Ok(())
@@ -472,8 +474,21 @@ impl Worker<'_> {
         &self,
         keys: &[ChangedKey],
         last_seq: u64,
-        resume: Option<&Resume>,
+        resume: Option<(&Resume, &[ChangedKey])>,
     ) -> Result<()> {
+        let mut held: Vec<(String, String, u64)> = resume
+            .iter()
+            .flat_map(|(_, skipped)| skipped.iter())
+            .map(|skipped| {
+                let ChangedKey {
+                    kind,
+                    key,
+                    position,
+                } = skipped;
+                (kind.clone(), key.clone(), position.seq)
+            })
+            .collect();
+        let confirm = !held.is_empty();
         let mut batch: Vec<String> = Vec::new();
         let mut batched_upto: Option<&Position> = None;
         let mut size = 0;
@@ -485,17 +500,21 @@ impl Worker<'_> {
                 if !batch.is_empty() && size + json.len() > self.tuning.batch_bytes {
                     let token = resume
                         .zip(batched_upto)
-                        .and_then(|(resume, upto)| self.resume_token(resume, last_seq, upto));
+                        .and_then(|((resume, _), upto)| self.resume_token(resume, last_seq, upto));
                     self.send_batch(&batch, last_seq, false, token.as_deref())?;
                     batch.clear();
                     size = 0;
+                }
+                if confirm {
+                    held.push((envelope.kind, envelope.key, envelope.seq));
                 }
                 size += json.len() + 1;
                 batch.push(json);
                 batched_upto = Some(position);
             }
         }
-        self.send_batch(&batch, last_seq, true, None)
+        let digest = confirm.then(|| holdings_digest(held));
+        self.send_batch(&batch, last_seq, true, digest.as_deref())
     }
 
     fn send_batch(

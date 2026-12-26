@@ -48,9 +48,8 @@ impl Step {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Resume {
-    pub after: u64,
     pub steps: Vec<Step>,
 }
 
@@ -73,10 +72,7 @@ impl Resume {
         deeper.sort_by(|a, b| b.upto.cmp(&a.upto));
         deeper.truncate(MAX_STEPS - 1);
         deeper.push(newest);
-        Self {
-            after: self.after,
-            steps: deeper,
-        }
+        Self { steps: deeper }
     }
 
     pub fn token(&self) -> Option<String> {
@@ -88,4 +84,5 @@ pub(crate) struct CatchUp {
     pub snapshot: u64,
     pub resume: Resume,
     pub keys: Vec<ChangedKey>,
+    pub skipped: Vec<ChangedKey>,
 }

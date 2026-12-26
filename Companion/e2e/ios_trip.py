@@ -198,11 +198,11 @@ def send_while_the_computer_is_there(simulator, host, clip):
 
 
 def sync_over_a_connection_that_keeps_dropping(simulator, host):
-    def open_app():
+    def sync():
         simulator.terminate()
         simulator.launch()
 
-    finish_over_a_connection_that_keeps_dropping(host, open_app)
+    finish_over_a_connection_that_keeps_dropping(host, sync)
     held = {key for kind, key in simulator.synced_records() if kind == "meeting"}
     check(sum(key.startswith("00000000-") for key in held) == host.long_meetings, "the phone holds every long meeting")
     simulator.terminate()

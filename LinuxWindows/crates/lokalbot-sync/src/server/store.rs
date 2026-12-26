@@ -81,7 +81,7 @@ impl HostStore {
         )?;
         db.execute_batch(SCHEMA)?;
         let mut store = Self { db };
-        for kind in ["reviewDocument", "reviewFollowUp"] {
+        for kind in records::REMOVED_KINDS {
             for key in store.record_keys(kind)? {
                 store.remove(kind, &key)?;
             }
@@ -241,24 +241,24 @@ impl HostStore {
 
     pub fn catch_up(&self, cursor: u64, token: Option<&str>) -> Result<CatchUp> {
         let snapshot = self.current_seq()?;
-        let mut resume = Resume {
-            after: if cursor > snapshot { 0 } else { cursor },
-            steps: Vec::new(),
-        };
+        let cursor = if cursor > snapshot { 0 } else { cursor };
+        let mut resume = Resume::default();
         if let Some(offered) = token.and_then(Resume::parse) {
             for step in offered.steps {
                 if self.snapshot_mark(step.snapshot)?.as_ref() == Some(&step.mark) {
-                    resume.after = offered.after;
                     resume.steps.push(step);
                 }
             }
         }
-        let mut keys = self.changed_keys(resume.after, snapshot)?;
-        keys.retain(|changed| !resume.covers(&changed.position));
+        let (skipped, keys) = self
+            .changed_keys(cursor, snapshot)?
+            .into_iter()
+            .partition(|changed| resume.covers(&changed.position));
         Ok(CatchUp {
             snapshot,
             resume,
             keys,
+            skipped,
         })
     }
 

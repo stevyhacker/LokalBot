@@ -333,6 +333,14 @@ def keep_while_the_computer_is_away(host):
     take.assert_audio(host.wait_for_recordings(3))
 
 
+def sync_after_reopening():
+    """Opening the app isn't enough: it skips its first sync when its library
+    isn't open yet."""
+    relaunch()
+    go_to("Settings")
+    tap("Sync now")
+
+
 def assert_no_crashes():
     crashes = adb("logcat", "-d", "-b", "crash", check_result=False)
     check(f"Process: {PACKAGE}" not in crashes, "the app didn't crash")
@@ -371,7 +379,7 @@ def main():
         record_and_send(host)
         recover_after_force_stop(host)
         keep_while_the_computer_is_away(host)
-        finish_over_a_connection_that_keeps_dropping(host, relaunch)
+        finish_over_a_connection_that_keeps_dropping(host, sync_after_reopening)
         assert_no_crashes()
     except (Failure, ValueError, subprocess.SubprocessError) as error:
         print(f"FAILED: {error}", file=sys.stderr, flush=True)

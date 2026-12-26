@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::error::Result;
 use crate::keys::KEY_LEN;
 use crate::messages::Envelope;
-use crate::records::{DAY, MEETING, TRANSCRIPT, now_iso, str_field};
+use crate::records::{DAY, MEETING, TRANSCRIPT, holdings_digest, now_iso, str_field};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS records (
@@ -160,12 +160,16 @@ pub(crate) struct ActionState {
 pub(crate) struct Applied {
     pub received: u32,
     pub deleted: u32,
+    pub incomplete: bool,
 }
 
 pub(crate) enum Progress {
     Unchanged,
     Resumable(String),
-    CaughtUp(u64),
+    CaughtUp {
+        last_seq: u64,
+        expected: Option<String>,
+    },
 }
 
 pub(crate) struct ClientStore {
@@ -392,8 +396,14 @@ impl ClientStore {
         match progress {
             Progress::Unchanged => {}
             Progress::Resumable(token) => put_meta(&tx, RESUME, &token)?,
-            Progress::CaughtUp(last_seq) => {
-                put_meta(&tx, CURSOR, &cursor.max(last_seq).to_string())?;
+            Progress::CaughtUp { last_seq, expected } => {
+                applied.incomplete = match expected {
+                    Some(expected) => expected != holdings(&tx, cursor)?,
+                    None => false,
+                };
+                if !applied.incomplete {
+                    put_meta(&tx, CURSOR, &cursor.max(last_seq).to_string())?;
+                }
                 tx.execute("DELETE FROM meta WHERE key = ?1", [RESUME])?;
             }
         }
@@ -725,6 +735,16 @@ impl ClientStore {
             })
             .collect())
     }
+}
+
+fn holdings(db: &Connection, cursor: u64) -> Result<String> {
+    let mut statement = db.prepare("SELECT kind, key, seq FROM records WHERE seq > ?1")?;
+    let held = statement
+        .query_map([cursor as i64], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)? as u64))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(holdings_digest(held))
 }
 
 fn put_meta(db: &Connection, key: &str, value: &str) -> Result<()> {

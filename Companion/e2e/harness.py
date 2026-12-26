@@ -212,8 +212,7 @@ class CuttingLink:
     def __init__(self, port, target, limit):
         self.target = target
         self.limit = limit
-        self.cuts = 0
-        self.finished = False
+        self.syncs = []
         self.listener = socket.create_server(("127.0.0.1", port))
         threading.Thread(target=self.accept, daemon=True).start()
 
@@ -241,10 +240,8 @@ class CuttingLink:
         for end in (source, sink):
             with contextlib.suppress(OSError):
                 end.shutdown(socket.SHUT_RDWR)
-        if limit and carried >= limit:
-            self.cuts += 1
-        elif limit and self.cuts and carried > 100_000:
-            self.finished = True
+        if limit is not None:
+            self.syncs.append(carried)
 
     def close(self):
         with contextlib.suppress(OSError):
@@ -252,22 +249,27 @@ class CuttingLink:
         self.listener.close()
 
 
-def finish_over_a_connection_that_keeps_dropping(host, open_app):
-    """Four 512 KB batches or more, over connections that carry about two."""
+def finish_over_a_connection_that_keeps_dropping(host, sync):
+    """Five batches of up to 512 KB, over connections that carry about two.
+    `sync` starts one. It's done once a connection has nothing left to carry."""
     step("Sync a large library over a connection that keeps dropping")
     port = host.port
     host.stop()
     host.port = free_port()
     host.long_meetings = 40
     host.start()
-    link = CuttingLink(port, host.port, 1_300_000)
+    limit, library, nothing_new = 1_300_000, 2_400_000, 100_000
+    link = CuttingLink(port, host.port, limit)
     try:
-        for _ in range(6):
-            cuts = link.cuts
-            open_app()
-            wait_until("the sync to stop", lambda: link.finished or link.cuts > cuts, 60)
-            if link.finished:
+        for _ in range(8):
+            before = len(link.syncs)
+            sync()
+            wait_until("a sync to reach the computer and end", lambda: len(link.syncs) > before, 60)
+            if link.syncs[-1] < nothing_new and sum(link.syncs) >= library:
                 break
-        check(link.finished and link.cuts, f"the sync finished after {link.cuts} dropped connections")
+        else:
+            raise Failure(f"The sync never finished. Bytes on each connection: {link.syncs}.")
+        cuts = sum(carried >= limit for carried in link.syncs)
+        check(cuts, f"the link dropped {cuts} connections before the sync finished")
     finally:
         link.close()

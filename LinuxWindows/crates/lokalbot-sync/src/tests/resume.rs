@@ -40,6 +40,7 @@ struct Link {
     target: Arc<AtomicU16>,
     budget: Arc<AtomicUsize>,
     delivered: Arc<AtomicUsize>,
+    connections: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
 }
 
@@ -51,10 +52,12 @@ impl Link {
             target: Arc::new(AtomicU16::new(target)),
             budget: Arc::new(AtomicUsize::new(NEVER)),
             delivered: Arc::default(),
+            connections: Arc::default(),
             closed: Arc::default(),
         };
         let (target, budget) = (Arc::clone(&link.target), Arc::clone(&link.budget));
         let (delivered, closed) = (Arc::clone(&link.delivered), Arc::clone(&link.closed));
+        let connections = Arc::clone(&link.connections);
         std::thread::spawn(move || {
             while let Ok((phone, _)) = listener.accept() {
                 if closed.load(Ordering::SeqCst) {
@@ -65,6 +68,7 @@ impl Link {
                     continue;
                 };
                 delivered.store(0, Ordering::SeqCst);
+                connections.fetch_add(1, Ordering::SeqCst);
                 let (from_phone, to_host) = (phone.try_clone().unwrap(), host.try_clone().unwrap());
                 std::thread::spawn(move || {
                     forward(from_phone, to_host, NEVER, &AtomicUsize::new(0));
@@ -220,8 +224,13 @@ impl Rig {
     }
 
     fn full_sync(&self) -> usize {
+        self.link.connections.store(0, Ordering::SeqCst);
         assert!(self.cut_sync(NEVER));
         self.link.delivered()
+    }
+
+    fn assert_not_replayed(&self, context: &str) {
+        assert_eq!(self.link.connections.load(Ordering::SeqCst), 1, "{context}");
     }
 
     fn assert_same_library(&self, context: &str) {
@@ -394,6 +403,7 @@ fn a_new_meeting_does_not_wait_for_the_rest_of_an_interrupted_sync() {
     assert!(!rig.holds("m099"));
     assert!(!rig.cut_sync(60_000));
     rig.full_sync();
+    rig.assert_not_replayed("an intact position");
     rig.assert_same_library("after the backlog");
 }
 
@@ -452,6 +462,7 @@ fn random_cuts_changes_and_restarts_match_an_uncut_sync() {
             });
         }
         rig.full_sync();
+        rig.assert_not_replayed(&format!("seed {seed}"));
         rig.assert_same_library(&format!("seed {seed}"));
     }
 }
@@ -529,6 +540,130 @@ fn a_recreated_host_library_is_sent_from_the_start() {
     for i in 0..150 {
         assert!(rig.holds(&format!("n{i:03}")), "n{i:03}");
     }
+}
+
+fn set_marker(rig: &Rig, marker: &str) {
+    let changed = phone_db(&rig.phone)
+        .execute("UPDATE meta SET value = ?1 WHERE key = 'resume'", [marker])
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+fn edited(marker: &str, path: &str, value: Value) -> String {
+    let mut marker: Value = serde_json::from_str(marker).unwrap();
+    *marker.pointer_mut(path).unwrap() = value;
+    marker.to_string()
+}
+
+#[test]
+fn a_damaged_position_that_still_parses_loses_nothing() {
+    for (path, value) in [
+        ("/steps/0/upto/sortKey", json!("2025-01-01T09:00:00.000Z")),
+        ("/steps/0/upto/sortKey", json!("")),
+        ("/steps/0/upto/seq", json!(0)),
+        ("/steps/0/snapshot", json!(8)),
+        ("/steps/0/snapshot", json!(5000)),
+        ("/steps/0/mark", json!("other")),
+    ] {
+        let mut rig = Rig::new(|host| meetings(host, 100, 4000));
+        assert!(!rig.cut_sync(200_000));
+        assert_eq!(rig.phone.client.status().unwrap().cursor, 0);
+        set_marker(&rig, &edited(&rig.marker().unwrap(), path, value));
+        rig.restart_phone();
+        for sync in ["first", "second"] {
+            rig.full_sync();
+            rig.assert_same_library(&format!("{path}, {sync} sync"));
+        }
+        assert_eq!(rig.marker(), None);
+    }
+}
+
+#[test]
+fn a_damaged_position_that_is_cut_again_loses_nothing() {
+    let rig = Rig::new(|host| meetings(host, 100, 4000));
+    assert!(!rig.cut_sync(200_000));
+    let damaged = json!("2026-02-01T09:00:00.000Z");
+    let marker = edited(&rig.marker().unwrap(), "/steps/0/upto/sortKey", damaged);
+    set_marker(&rig, &marker);
+    put_meeting(rig.host(), "newest", 330, &Rng(3).text(12_000));
+    put_meeting(rig.host(), "second", 329, &Rng(4).text(12_000));
+    assert!(!rig.cut_sync(20_000));
+    assert_ne!(rig.marker().unwrap(), marker);
+    rig.full_sync();
+    rig.assert_same_library("after a second cut");
+}
+
+#[test]
+fn a_position_that_does_not_match_the_phones_records_loses_nothing() {
+    let rig = Rig::new(|host| meetings(host, 100, 4000));
+    assert!(!rig.cut_sync(200_000));
+    run(
+        &rig.phone_path(),
+        "DELETE FROM records WHERE key IN ('m099', 'm095')",
+    );
+    rig.full_sync();
+    rig.assert_same_library("records missing from the phone");
+    rig.full_sync();
+    rig.assert_not_replayed("the second sync");
+}
+
+#[test]
+fn a_restored_phone_library_continues_from_its_own_position() {
+    let mut rig = Rig::new(|host| meetings(host, 100, 4000));
+    assert!(!rig.cut_sync(100_000));
+    let backup = rig.phone.dir.path().join("backup.sqlite");
+    phone_db(&rig.phone)
+        .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+        .unwrap();
+    assert!(!rig.cut_sync(150_000));
+    host_removes(&rig, "m099");
+    put_meeting(rig.host(), "m098", 98, "edited after the backup");
+    let newer = rig.marker().unwrap();
+    for newer_marker in [false, true] {
+        phone_db(&rig.phone)
+            .execute_batch(&format!(
+                "ATTACH '{}' AS backup;
+                 DELETE FROM main.records; INSERT INTO main.records SELECT * FROM backup.records;
+                 DELETE FROM main.meta; INSERT INTO main.meta SELECT * FROM backup.meta;",
+                backup.display()
+            ))
+            .unwrap();
+        if newer_marker {
+            set_marker(&rig, &newer);
+        }
+        rig.restart_phone();
+        for sync in ["first", "second"] {
+            rig.full_sync();
+            rig.assert_same_library(&format!("newer marker {newer_marker}, {sync} sync"));
+        }
+    }
+}
+
+#[test]
+fn a_position_from_another_host_is_ignored() {
+    let other = Rig::new(|host| meetings(host, 100, 4000));
+    assert!(!other.cut_sync(200_000));
+    let rig = Rig::new(|host| meetings(host, 100, 4000));
+    assert!(!rig.cut_sync(60_000));
+    set_marker(&rig, &other.marker().unwrap());
+    rig.full_sync();
+    rig.assert_not_replayed("another host's position");
+    rig.assert_same_library("another host's position");
+}
+
+#[test]
+fn records_a_restarted_phone_erases_do_not_count_as_missing() {
+    let mut rig = Rig::new(|host| {
+        host.server
+            .store()
+            .publish("reviewDocument", "r", &json!({}), "2027-01-01")
+            .unwrap();
+        meetings(host, 100, 4000);
+    });
+    assert!(!rig.cut_sync(200_000));
+    rig.restart_phone();
+    rig.full_sync();
+    rig.assert_not_replayed("a removed kind");
 }
 
 #[test]
@@ -648,11 +783,7 @@ fn a_position_covers_only_unchanged_records_up_to_it() {
         mark: "m".into(),
         upto,
     };
-    let first = Resume {
-        after: 0,
-        steps: vec![],
-    }
-    .advanced(step(100, position("2026-05", 50)));
+    let first = Resume::default().advanced(step(100, position("2026-05", 50)));
     assert!(first.covers(&position("2026-05", 50)));
     assert!(first.covers(&position("2026-06", 1)));
     assert!(!first.covers(&position("2026-06", 101)));
@@ -714,22 +845,11 @@ fn only_marks_this_host_library_still_keeps_are_accepted() {
             mark: mark.into(),
             upto,
         };
-        Resume {
-            after: 0,
-            steps: vec![step],
-        }
-        .token()
-        .unwrap()
+        Resume { steps: vec![step] }.token().unwrap()
     };
     let sent = |token: &str| store.catch_up(0, Some(token)).unwrap().keys.len();
     assert_eq!(sent(&token(&mark)), 9);
-    for bad in [
-        &token("other"),
-        "",
-        "{}",
-        "[1]",
-        "{\"after\":5,\"steps\":[]}",
-    ] {
+    for bad in [&token("other"), "", "{}", "[1]", "{\"steps\":[]}"] {
         assert_eq!(sent(bad), 19, "{bad}");
     }
     for later in 1..=KEPT_SNAPSHOTS as u64 {

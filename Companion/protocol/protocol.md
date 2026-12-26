@@ -160,21 +160,31 @@ Flow for `purpose: "sync"`:
 
 **Resuming a catch-up.** A client that can continue an interrupted catch-up
 sends `resume` in a sync `hello`: the last value it stored, or `""`. The host
-then adds a `resume` string to every `records` batch of the catch-up except the
+then adds a `resume` string to every `records` batch of the catch-up before the
 last. The client stores it in the same database transaction as the batch's
 records, and erases it in the transaction that stores the cursor at
 `done: true`. Pairing, unpairing and `revoked` erase it with the rest of the
 library. `cursor` is unchanged until `done: true`, and becomes that message's
 `lastSeq`, never the `seq` of a record in it.
 
-`resume` is opaque to clients. The host reads it as JSON: `after` (the cursor
-the catch-up started from) and `steps`, each a `snapshot` (the host's seq when
-that connection's list was made), a `mark` and `upto` (the place in the list of
-the last record sent: `sortKey`, kind rank, `seq`). On the next `hello` the host
-lists every record changed after `after` again, newest first, and leaves out
-those that some step covers: the record's `seq` is not above the step's
-`snapshot`, and its place is not after `upto`. A record that changed, moved or
-was deleted since has a higher `seq`, so it is always sent.
+`resume` is opaque to clients. The host reads it as JSON: `steps`, each a
+`snapshot` (the host's seq when that connection's list was made), a `mark` and
+`upto` (the place in the list of the last record sent: `sortKey`, kind rank,
+`seq`). On the next `hello` the host lists every record changed after `cursor`
+again, newest first, and leaves out those that some step covers: the record's
+`seq` is not above the step's `snapshot`, and its place is not after `upto`. A
+record that changed, moved or was deleted since has a higher `seq`, so it is
+always sent.
+
+**Confirming a resumed catch-up.** If the host left anything out, the `resume`
+of its `done: true` batch is a digest instead: SHA-256, in hex, of the JSON
+array of `[kind, key, seq]` for everything the client should now hold with `seq`
+above `cursor`, sorted, without the removed kinds `reviewDocument` and
+`reviewFollowUp`. In the transaction that applies that batch, the client
+computes the same from its own records. If they differ, it erases `resume`,
+leaves `cursor` where it was, closes the connection and syncs again at once,
+which sends everything after `cursor`. A `done: true` batch without `resume`
+means nothing was left out.
 
 `mark` is a random value the host stored beside that snapshot in its own
 database. A step whose mark the host doesn't hold is ignored, so a recreated
