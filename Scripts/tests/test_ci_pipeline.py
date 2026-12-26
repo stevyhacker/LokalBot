@@ -937,7 +937,15 @@ class TestArtifactTests(unittest.TestCase):
                 self.assertTrue(os.access(restored / binary.relative_to(source), os.X_OK))
                 self.assertEqual(plistlib.loads((restored / 'Fixture.xctestrun').read_bytes())['path'],
                                  '__TESTROOT__/Debug/Runner.app/Contents/MacOS/Runner')
-                (consumer / '.build/transfer/unit.tar').write_bytes(b'tampered')
+                download = root / 'runner temp/test-products'
+                shutil.move(consumer / '.build/transfer', download)
+                with patch.object(products, 'identity', return_value=identity):
+                    products.transfer('unpack', 'unit', str(download))
+                    self.assertTrue(os.access(restored / binary.relative_to(source), os.X_OK))
+                    (download / 'unit.tar').write_bytes(b'tampered')
+                    with self.assertRaises(ValueError):
+                        products.transfer('unpack', 'unit', str(download))
+                shutil.move(download, consumer / '.build/transfer')
                 with patch.object(products, 'identity', return_value=identity):
                     with self.assertRaises(ValueError):
                         products.transfer('unpack', 'unit')

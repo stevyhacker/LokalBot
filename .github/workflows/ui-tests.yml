@@ -150,6 +150,14 @@ jobs:
         with:
           xcode-version: ${{ inputs.build_xcode || '26.4.1' }}
 
+      - name: Cache Swift packages
+        id: swift-packages
+        background: true
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .build/SourcePackages
+          key: packages-${{ runner.os }}-${{ runner.arch }}-xcode${{ inputs.build_xcode || '26.4.1' }}-${{ hashFiles('**/Package.resolved') }}
+
       - name: Install build tools
         run: |
           if ! command -v xcodegen >/dev/null; then
@@ -188,11 +196,8 @@ jobs:
       - name: Fetch llama.cpp vendor
         run: bash Scripts/build/fetch-llama.sh
 
-      - name: Cache Swift packages
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .build/SourcePackages
-          key: packages-${{ runner.os }}-${{ runner.arch }}-xcode${{ inputs.build_xcode || '26.4.1' }}-${{ hashFiles('**/Package.resolved') }}
+      - name: Wait for Swift packages
+        wait: swift-packages
 
       # Only the content-addressed compiler store is restored. Build products,
       # build databases and provenance always belong to this workflow attempt.
@@ -228,6 +233,7 @@ jobs:
         if: steps.compile.outputs.cache_save == 'true' && steps.compiler-restore.outputs.cache-hit != 'true'
         run: python3 Scripts/ci/compiler-cache.py seal
       - name: Save compiler cache
+        background: true
         timeout-minutes: 3
         continue-on-error: true
         if: steps.compiler-seal.outputs.save == 'true'
@@ -236,6 +242,7 @@ jobs:
           path: .build/compilation-cache
           key: ${{ steps.compiler-key.outputs.key }}
       - name: Save compiler evidence
+        background: true
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -267,6 +274,8 @@ jobs:
           name: ui-results-build
           path: .build/ui-results
           retention-days: 14
+      - name: Wait for the compiler cache and evidence
+        wait-all:
 
   build-smoke:
     # Preserve this check's name and build dependency for existing branch rules.
@@ -277,19 +286,23 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ui-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: ${{ inputs.xcode || '26.4.1' }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ui-products
-          path: .build/transfer
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled UI tests
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack ui
+        run: python3 Scripts/ci/test-products.py unpack ui "$RUNNER_TEMP/test-products"
       - name: Enable standard UI motion
         run: defaults write com.apple.universalaccess reduceMotion -bool false
       - name: Verify critical interactions, functional-1 and Reduce Motion
@@ -323,19 +336,23 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
+      - id: products
+        background: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ui-products
+          path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
           xcode-version: ${{ inputs.xcode || '26.4.1' }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ui-products
-          path: .build/transfer
+      - name: Wait for test products
+        wait: products
       - name: Verify and restore compiled UI tests
         env:
           CODE_SIGNING_ALLOWED: "NO"
-        run: python3 Scripts/ci/test-products.py unpack ui
+        run: python3 Scripts/ci/test-products.py unpack ui "$RUNNER_TEMP/test-products"
       - name: Enable standard UI motion
         run: defaults write com.apple.universalaccess reduceMotion -bool false
       - name: Fetch pinned Bun for the background shard's model stub
