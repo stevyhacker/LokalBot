@@ -284,6 +284,11 @@ jobs:
           name: unit-products
           path: ${{ runner.temp }}/test-products
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Prepare the pinned Silero model for offline tests
+        id: silero
+        background: true
+        timeout-minutes: 3
+        run: python3 Scripts/test/prepare-unit-vad.py "$HOME/Library/Application Support/FluidAudio/Models/silero-vad"
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90
         with:
@@ -291,24 +296,17 @@ jobs:
       - name: Wait for test products
         wait: products
       - name: Verify and restore compiled tests
+        id: restore
         env:
           CODE_SIGNING_ALLOWED: "NO"
         run: python3 Scripts/ci/test-products.py unpack unit "$RUNNER_TEMP/test-products"
       - name: Fetch pinned Bun for the model stub
-        run: echo "TEST_RUNNER_LOKALBOT_TEST_BUN=$(bash Scripts/ci/fetch-bun.sh | tail -1)" >> "$GITHUB_ENV"
-      # The workday and the crash probe run beside the unit tests instead of
-      # waiting for another macOS runner. Each keeps its own library, defaults
-      # suite, temp folder and stub port. The workday reports through the
-      # day-in-the-life job, so its failure does not fail the unit tests.
-      - name: Run one synthetic workday through the real pipelines
-        id: workday
+        id: bun
         background: true
-        continue-on-error: true
-        timeout-minutes: 15
         run: |
-          export LOKALBOT_TEST_BUN="$TEST_RUNNER_LOKALBOT_TEST_BUN"
-          export LOKALBOT_APP="$PWD/.build/dd/Build/Products/Debug/LokalBot.app"
-          bash Scripts/test/day-in-the-life.sh 2>&1 | tee .build/day-in-the-life.log
+          bun=$(bash Scripts/ci/fetch-bun.sh --allow-path-fallback)
+          test -x "$bun"
+          echo "TEST_RUNNER_LOKALBOT_TEST_BUN=$bun" >> "$GITHUB_ENV"
       - name: Verify audio recovery after SIGKILL
         id: audio-recovery
         background: true
@@ -320,23 +318,43 @@ jobs:
         background: true
         timeout-minutes: 10
         run: python3 -m unittest discover -s Scripts/tests -v -k SeedProfileTests -k CotypingProbeContractTests
+      - name: Wait for the model stub runtime
+        wait: bun
       - name: Verify Agent Mode extension boundaries (standalone)
         id: pi-runtime
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         background: true
         timeout-minutes: 5
         run: LOKALBOT_TEST_BUN="$TEST_RUNNER_LOKALBOT_TEST_BUN" bash Scripts/tests/run-pi-runtime-tests.sh --standalone
+      - name: Finish Silero preparation before accessing the shared model directory
+        wait: silero
+      - name: Run one synthetic workday through the real pipelines
+        id: workday
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
+        background: true
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          export LOKALBOT_TEST_BUN="$TEST_RUNNER_LOKALBOT_TEST_BUN"
+          export LOKALBOT_APP="$PWD/.build/dd/Build/Products/Debug/LokalBot.app"
+          bash Scripts/test/day-in-the-life.sh 2>&1 | tee .build/day-in-the-life.log
       - name: Run unit tests without rebuilding
+        id: xctest
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' && steps.silero.outcome == 'success' }}
         env:
           TEST_RUNNER_CI: "true"
         run: |
           runs=(.build/dd/Build/Products/*.xctestrun)
           test "${#runs[@]}" -eq 1
+          test -f "${runs[0]}"
           xcodebuild test-without-building -xctestrun "${runs[0]}" \
             -destination 'platform=macOS' -derivedDataPath .build/dd \
+            -parallel-testing-enabled YES -parallel-testing-worker-count 2 \
             -only-testing:LokalBotTests -resultBundlePath .build/unit.xcresult
       # A skipped test reports nothing. Only the opt-in tests named in
       # Scripts/ci/unit-skips.json may skip, and here each of them must.
       - name: Require every skipped test to be a listed opt-in test
+        if: ${{ !cancelled() && steps.xctest.outcome == 'success' }}
         run: python3 Scripts/ci/unit-skips.py check .build/unit.xcresult --strict
       - name: Wait for the workday, the crash probe, helper tests and extension tests
         wait: [workday, audio-recovery, macos-helpers, pi-runtime]
