@@ -65,6 +65,86 @@ final class PeoplePageTests: XCTestCase {
         XCTAssertEqual(person?.occasions.map(\.recordings.count).sorted(), [1, 1, 2])
     }
 
+    private func reference(_ title: String, _ start: Date, minutes: Double?,
+                           eventID: String? = nil) -> PersonProfile.MeetingRef {
+        .init(id: UUID(), title: title, startedAt: start,
+              endedAt: minutes.map { start.addingTimeInterval($0 * 60) }, calendarEventID: eventID)
+    }
+
+    private func occasionsComparingEveryPair(_ meetings: [PersonProfile.MeetingRef],
+                                             calendar: Calendar) -> [[UUID]] {
+        var groups: [[PersonProfile.MeetingRef]] = []
+        for meeting in meetings.sorted(by: { $0.startedAt > $1.startedAt }) {
+            if let index = groups.firstIndex(where: { group in
+                group.contains { PeopleDirectory.sameOccasion($0, meeting, calendar: calendar) }
+            }) {
+                groups[index].append(meeting)
+            } else {
+                groups.append([meeting])
+            }
+        }
+        return groups.map { $0.map(\.id) }
+    }
+
+    func testOccasionsMatchComparingEveryPairAcrossCalendarsAndClockChanges() throws {
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        func random(_ bound: Int) -> Int {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return Int(state % UInt64(bound))
+        }
+        let cases: [(Calendar.Identifier, String, String)] = [
+            (.gregorian, "Europe/Podgorica", "2026-03-28T00:00:00Z"),
+            (.gregorian, "Europe/Podgorica", "2026-10-24T00:00:00Z"),
+            (.gregorian, "America/New_York", "2026-11-01T00:00:00Z"),
+            (.gregorian, "America/Sao_Paulo", "2018-02-17T00:00:00Z"),
+            (.gregorian, "America/St_Johns", "2010-11-06T12:00:00Z"),
+            (.gregorian, "Pacific/Apia", "2011-12-29T12:00:00Z"),
+            (.islamicUmmAlQura, "Asia/Riyadh", "2026-06-01T00:00:00Z"),
+            (.buddhist, "Asia/Kolkata", "2026-06-01T00:00:00Z"),
+        ]
+        for (identifier, zone, origin) in cases {
+            var calendar = Calendar(identifier: identifier)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            let start = try XCTUnwrap(ISO8601DateFormatter().date(from: origin))
+            for round in 0..<40 {
+                let meetings = (0..<60).map { _ in
+                    reference(["Sync", "sync", "Review"][random(3)],
+                              start.addingTimeInterval(Double(random(3 * 288) * 300 + random(2))),
+                              minutes: random(4) == 0 ? nil : Double(random(90)),
+                              eventID: [nil, nil, "one", "two"][random(4)])
+                }
+                let grouped = PeopleDirectory.occasions(meetings, calendar: calendar)
+                XCTAssertEqual(grouped.map { $0.recordings.map(\.id) },
+                               occasionsComparingEveryPair(meetings, calendar: calendar),
+                               "\(identifier) \(zone) round \(round)")
+            }
+        }
+    }
+
+    func testRecordingsOnEitherSideOfMidnightStayApart() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        let midnight = calendar.startOfDay(for: base)
+        let before = reference("Late call", midnight.addingTimeInterval(-60), minutes: 5, eventID: "late")
+        let after = reference("Late call", midnight, minutes: 5, eventID: "late")
+        XCTAssertEqual(PeopleDirectory.occasions([before, after], calendar: calendar).map(\.id), [after.id, before.id])
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Podgorica"))
+        XCTAssertEqual(PeopleDirectory.occasions([before, after], calendar: calendar).map(\.recordings.count), [2])
+    }
+
+    func testThousandsOfSharedMeetingsGroupWithoutComparingEveryDay() {
+        let meetings = (0..<4_000).map {
+            reference("Weekly sync", base.addingTimeInterval(Double(-$0) * 86_400), minutes: 30, eventID: "event-\($0)")
+        }
+        let clock = ContinuousClock()
+        var count = 0
+        let elapsed = clock.measure { count = PeopleDirectory.occasions(meetings).count }
+        XCTAssertEqual(count, 4_000)
+        XCTAssertLessThan(elapsed, .seconds(1))
+    }
+
     func testSeriesGroupMeetingsByTitleNewestSeriesFirst() throws {
         let meetings = [
             meeting("Product Standup", day: -1, attendees: [ana]),

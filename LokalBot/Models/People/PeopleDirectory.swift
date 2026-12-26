@@ -241,12 +241,15 @@ enum PeopleDirectory {
     static func occasions(_ meetings: [PersonProfile.MeetingRef],
                           calendar: Calendar = .current) -> [PersonProfile.Occasion] {
         var groups: [[PersonProfile.MeetingRef]] = []
+        var indexesByDay: [Date: [Int]] = [:]
         for meeting in meetings.sorted(by: { $0.startedAt > $1.startedAt }) {
-            if let index = groups.firstIndex(where: { group in
-                group.contains { sameOccasion($0, meeting, calendar: calendar) }
+            let day = calendar.startOfDay(for: meeting.startedAt)
+            if let index = indexesByDay[day]?.first(where: { index in
+                groups[index].contains { sameOccasion($0, meeting, calendar: calendar) }
             }) {
                 groups[index].append(meeting)
             } else {
+                indexesByDay[day, default: []].append(groups.count)
                 groups.append([meeting])
             }
         }
