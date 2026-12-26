@@ -320,12 +320,15 @@ extension CotypingCoordinator {
             enabled: settings.cotypingUseClipboard)
         var rankingField = field
         rankingField.precedingText = CotypingMemoryLookup.finishedWords(of: field.precedingText)
-        let learnedExamples = settings.cotypingUseLocalLearning
+        let current = settingsProvider()
+        let learns = settings.cotypingUseLocalLearning
+            && current.cotypingEnabled && current.cotypingUseLocalLearning
+        let learnedExamples = learns
             ? learningStore.examples(
                 for: rankingField,
                 limit: settings.cotypingLearningExamplesInPrompt)
             : []
-        let logitBoosts = settings.cotypingUseLocalLearning
+        let logitBoosts = learns
             ? learningStore.logitBoosts(for: field.precedingText, memoryText: memoryContext)
             : (memoryContext != nil
                ? CotypingPersonalizationBooster().logitBoosts(
