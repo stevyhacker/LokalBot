@@ -282,6 +282,7 @@ jobs:
           name: unit-products
           path: .build/transfer
       - name: Verify and restore compiled tests
+        id: restore
         env:
           CODE_SIGNING_ALLOWED: "NO"
         run: python3 Scripts/ci/test-products.py unpack unit
@@ -307,6 +308,7 @@ jobs:
         wait: bun
       - name: Verify Agent Mode extension boundaries (standalone)
         id: pi-runtime
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         background: true
         timeout-minutes: 5
         run: LOKALBOT_TEST_BUN="$TEST_RUNNER_LOKALBOT_TEST_BUN" bash Scripts/tests/run-pi-runtime-tests.sh --standalone
@@ -314,7 +316,7 @@ jobs:
         wait: silero
       - name: Run one synthetic workday through the real pipelines
         id: workday
-        if: ${{ !cancelled() && steps.bun.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' }}
         background: true
         continue-on-error: true
         timeout-minutes: 15
@@ -323,6 +325,8 @@ jobs:
           export LOKALBOT_APP="$PWD/.build/dd/Build/Products/Debug/LokalBot.app"
           bash Scripts/test/day-in-the-life.sh 2>&1 | tee .build/day-in-the-life.log
       - name: Run unit tests without rebuilding
+        id: xctest
+        if: ${{ !cancelled() && steps.restore.outcome == 'success' && steps.silero.outcome == 'success' }}
         env:
           TEST_RUNNER_CI: "true"
         run: |
@@ -336,6 +340,7 @@ jobs:
       # A skipped test reports nothing. Only the opt-in tests named in
       # Scripts/ci/unit-skips.json may skip, and here each of them must.
       - name: Require every skipped test to be a listed opt-in test
+        if: ${{ !cancelled() && steps.xctest.outcome == 'success' }}
         run: python3 Scripts/ci/unit-skips.py check .build/unit.xcresult --strict
       - name: Wait for the workday, the crash probe, helper tests and extension tests
         wait: [workday, audio-recovery, macos-helpers, pi-runtime]
