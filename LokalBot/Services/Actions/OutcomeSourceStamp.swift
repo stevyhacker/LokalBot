@@ -37,7 +37,16 @@ struct OutcomeSourceStamp: Equatable, Sendable {
     func isSettled(at date: Date) -> Bool {
         let limit = date.timeIntervalSince1970 - Self.settlingInterval
         return files.allSatisfy { file in
-            file.map { TimeInterval($0.changedSeconds) + 1 < limit } ?? true
+            file.map { $0.changedSeconds > 0 && TimeInterval($0.changedSeconds) + 1 < limit } ?? true
+        }
+    }
+
+    static func keepsChangeTimes(folder: String) -> Bool {
+        fileNames.allSatisfy { name in
+            var volume = statfs()
+            guard statfs(folder + "/" + name, &volume) == 0 else { return errno == ENOENT }
+            let kind = withUnsafeBytes(of: volume.f_fstypename) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            return volume.f_flags & UInt32(MNT_LOCAL) != 0 && ["apfs", "hfs"].contains(kind)
         }
     }
 }
@@ -46,10 +55,12 @@ struct LoadedOutcomes: Sendable {
     let projection: MeetingOutcomeProjection
     let stamp: OutcomeSourceStamp?
 
-    static func load(for meeting: Meeting, root: URL, now: Date = Date()) -> Self? {
-        let stamp = OutcomeSourceStamp(folder: root.path + "/" + meeting.relativePath)
-        let isSettled = stamp.isSettled(at: now)
+    static func load(for meeting: Meeting, root: URL, now: Date = Date(),
+                     keepsChangeTimes: (String) -> Bool = OutcomeSourceStamp.keepsChangeTimes) -> Self? {
+        let folder = root.path + "/" + meeting.relativePath
+        let stamp = OutcomeSourceStamp(folder: folder)
+        let isTrusted = stamp.isSettled(at: now) && keepsChangeTimes(folder)
         guard let projection = MeetingOutcomeProjection.load(for: meeting, root: root) else { return nil }
-        return Self(projection: projection, stamp: isSettled ? stamp : nil)
+        return Self(projection: projection, stamp: isTrusted ? stamp : nil)
     }
 }

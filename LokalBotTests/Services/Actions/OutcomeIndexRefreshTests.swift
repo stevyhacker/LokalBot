@@ -179,6 +179,130 @@ final class OutcomeIndexRefreshTests: XCTestCase {
         XCTAssertEqual(loads.take(), [meeting.id, meeting.id])
     }
 
+    func testDrivesWithoutDependableChangeTimesAreReadAgain() throws {
+        let meeting = try makeMeeting("external")
+        let index = OutcomeIndex(storage: storage, load: { [loads] meeting, root in
+            loads.add(meeting.id)
+            return LoadedOutcomes.load(for: meeting, root: root, now: Date().addingTimeInterval(60),
+                                       keepsChangeTimes: { _ in false })
+        })
+        index.refresh(meetings: [meeting])
+        index.refresh(meetings: [meeting])
+        XCTAssertEqual(loads.take(), [meeting.id, meeting.id])
+        XCTAssertFalse(OutcomeSourceStamp.keepsChangeTimes(folder: "/dev/null"))
+        XCTAssertTrue(OutcomeSourceStamp.keepsChangeTimes(folder: folder(meeting).path))
+    }
+
+    func testRandomEditsDeletesMergesAndUndoMatchAFullReload() throws {
+        for seed in UInt64(1)...6 {
+            var random = SeededGenerator(state: seed)
+            var hidden: [(merged: Meeting, sources: [Meeting])] = []
+            var meetings = try (0..<6).map { try makeMeeting("s\(seed)-\($0)", daysAgo: $0, action: "Send the weekly report") }
+            let index = makeIndex()
+            index.refresh(meetings: meetings)
+            var fullReloads = 0
+            for step in 0..<60 {
+                let name = "s\(seed)-new\(step)"
+                let target = meetings.randomElement(using: &random)
+                switch Int.random(in: 0..<10, using: &random) {
+                case 0:
+                    if let thread = index.allActionThreads.randomElement(using: &random) {
+                        XCTAssertTrue(index.setStatus(
+                            try XCTUnwrap(OutcomeStatus.allCases.randomElement(using: &random)), thread: thread))
+                    }
+                case 1:
+                    if let target { try editState(of: target, due: "in \(step % 9 + 1) days") }
+                case 2:
+                    if let target, let projection = index.projection(for: target.id) {
+                        XCTAssertTrue(index.saveFollowUp(
+                            .init(subject: "Draft \(step)", updatedAt: target.startedAt), meetingID: projection.id))
+                    }
+                case 3:
+                    if let target { try editInAnotherProcess(target, step: step) }
+                case 4:
+                    if let target {
+                        try Data("{ broken".utf8).write(to: folder(target).appendingPathComponent(MeetingOutcomes.fileName))
+                    }
+                case 5:
+                    if let target, meetings.count > 2 {
+                        try storage.deleteMeeting(target)
+                        meetings.removeAll { $0.id == target.id }
+                    }
+                case 6:
+                    if meetings.count > 2 {
+                        let sources = Array(meetings.shuffled(using: &random).prefix(2))
+                        let merged = try makeMeeting(name, daysAgo: step % 9, action: "Review the merged report")
+                        meetings.removeAll { meeting in sources.contains { $0.id == meeting.id } }
+                        meetings.append(merged)
+                        hidden.append((merged, sources))
+                    }
+                case 7:
+                    if let undo = hidden.popLast(), meetings.contains(where: { $0.id == undo.merged.id }) {
+                        try storage.deleteMeeting(undo.merged)
+                        meetings.removeAll { $0.id == undo.merged.id }
+                        meetings += undo.sources
+                    }
+                case 8:
+                    meetings.append(try makeMeeting(name, daysAgo: step % 9, action: "Send the weekly report"))
+                default:
+                    if let position = meetings.indices.randomElement(using: &random) {
+                        meetings[position].title = "Renamed \(step)"
+                    }
+                }
+                index.refresh(meetings: meetings)
+                fullReloads += meetings.count
+                assertMatchesFreshIndex(index, meetings)
+                XCTAssertEqual(savedDrafts(index), savedDrafts(freshIndex(meetings)))
+            }
+            XCTAssertLessThan(loads.take().count, fullReloads)
+        }
+    }
+
+    private struct SeededGenerator: RandomNumberGenerator {
+        var state: UInt64
+
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var value = state
+            value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            value = (value ^ (value >> 27)) &* 0x94D0_49BB_1331_11EB
+            return value ^ (value >> 31)
+        }
+    }
+
+    private func freshIndex(_ meetings: [Meeting]) -> OutcomeIndex {
+        let index = OutcomeIndex(storage: storage)
+        index.refresh(meetings: meetings)
+        return index
+    }
+
+    private func savedDrafts(_ index: OutcomeIndex) -> [UUID: FollowUpDraft] {
+        index.projections.mapValues { projection in
+            var draft = projection.followUp
+            if draft.seeded { draft.updatedAt = .distantPast }
+            return draft
+        }
+    }
+
+    private func editState(of meeting: Meeting, due: String) throws {
+        guard let action = MeetingOutcomes.load(from: folder(meeting))?.actionItems.first else { return }
+        var state = MeetingOutcomeStore.loadState(from: folder(meeting))
+        state.actions[action.id] = .init(dueOverride: due, updatedAt: meeting.startedAt, userEdited: true)
+        try MeetingOutcomeStore.writeState(state, to: folder(meeting))
+    }
+
+    private func editInAnotherProcess(_ meeting: Meeting, step: Int) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", """
+            touch -r "$1" "$1.time" && sed "s/report/r\(1000 + step)t/" "$1" > "$1.next" \
+            && cat "$1.next" > "$1" && touch -r "$1.time" "$1" && rm "$1.time" "$1.next"
+            """, "sh", folder(meeting).appendingPathComponent(MeetingOutcomes.fileName).path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+    }
+
     func testRapidRepeatedClicksKeepDiskAndThreadsInStep() throws {
         let meetings = try (0..<6).map { try makeMeeting("sync\($0)", daysAgo: $0, action: "Send the weekly synthetic report") }
         let index = makeIndex()
