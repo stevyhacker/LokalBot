@@ -1,0 +1,6478 @@
+{
+  "commit": "7a74915d3eb0c3d33b01fdea9a890c0a089ddac7",
+  "count": 291,
+  "cases": [
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair00-current",
+      "question": "Which vendor did we pick for the data warehouse?",
+      "gold_source_ids": [
+        "pair00-newer"
+      ],
+      "stale_source_ids": [
+        "pair00-older"
+      ],
+      "retrieved_top4": [
+        "pair00-older",
+        "pair18-older",
+        "pair00-newer",
+        "Bmr020"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair01-current",
+      "question": "When does the Atlas mobile app launch?",
+      "gold_source_ids": [
+        "pair01-newer"
+      ],
+      "stale_source_ids": [
+        "pair01-older"
+      ],
+      "retrieved_top4": [
+        "pair01-older",
+        "pair01-newer",
+        "pair17-older",
+        "pair10-older"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair02-current",
+      "question": "Who owns the billing migration?",
+      "gold_source_ids": [
+        "pair02-newer"
+      ],
+      "stale_source_ids": [
+        "pair02-older"
+      ],
+      "retrieved_top4": [
+        "pair02-newer",
+        "pair02-older",
+        "Bmr003",
+        "Bmr005"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair03-current",
+      "question": "What is the price of the Pro plan?",
+      "gold_source_ids": [
+        "pair03-newer"
+      ],
+      "stale_source_ids": [
+        "pair03-older"
+      ],
+      "retrieved_top4": [
+        "pair03-older",
+        "pair03-newer",
+        "Bro008",
+        "Bmr006"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair04-current",
+      "question": "Where is the company offsite?",
+      "gold_source_ids": [
+        "pair04-newer"
+      ],
+      "stale_source_ids": [
+        "pair04-older"
+      ],
+      "retrieved_top4": [
+        "pair04-older",
+        "pair04-newer",
+        "Bmr006",
+        "Bmr003"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair05-current",
+      "question": "Where will Nimbus be hosted?",
+      "gold_source_ids": [
+        "pair05-newer"
+      ],
+      "stale_source_ids": [
+        "pair05-older"
+      ],
+      "retrieved_top4": [
+        "pair05-older",
+        "pair05-newer"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair06-current",
+      "question": "What is the enterprise support SLA?",
+      "gold_source_ids": [
+        "pair06-newer"
+      ],
+      "stale_source_ids": [
+        "pair06-older"
+      ],
+      "retrieved_top4": [
+        "pair06-older",
+        "pair06-newer",
+        "Bro026",
+        "Bmr027"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair07-current",
+      "question": "Which database will the analytics service run on?",
+      "gold_source_ids": [
+        "pair07-newer"
+      ],
+      "stale_source_ids": [
+        "pair07-older"
+      ],
+      "retrieved_top4": [
+        "pair07-newer",
+        "pair07-older",
+        "Bro004",
+        "Bro003"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair08-current",
+      "question": "Are we hiring backend engineers this quarter?",
+      "gold_source_ids": [
+        "pair08-newer"
+      ],
+      "stale_source_ids": [
+        "pair08-older"
+      ],
+      "retrieved_top4": [
+        "pair08-older",
+        "pair08-newer",
+        "Bed014",
+        "Bmr006"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair09-current",
+      "question": "How many approvals does a pull request need?",
+      "gold_source_ids": [
+        "pair09-newer"
+      ],
+      "stale_source_ids": [
+        "pair09-older"
+      ],
+      "retrieved_top4": [
+        "pair09-newer",
+        "pair09-older",
+        "Bed014",
+        "Bro005"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair10-current",
+      "question": "How often does the web app ship?",
+      "gold_source_ids": [
+        "pair10-newer"
+      ],
+      "stale_source_ids": [
+        "pair10-older"
+      ],
+      "retrieved_top4": [
+        "pair10-older",
+        "pair10-newer",
+        "pair01-newer",
+        "pair17-older"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair11-current",
+      "question": "Who runs the quarterly security review?",
+      "gold_source_ids": [
+        "pair11-newer"
+      ],
+      "stale_source_ids": [
+        "pair11-older"
+      ],
+      "retrieved_top4": [
+        "pair11-older",
+        "pair11-newer",
+        "Bmr003",
+        "Bmr014"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair12-current",
+      "question": "When is the board meeting?",
+      "gold_source_ids": [
+        "pair12-newer"
+      ],
+      "stale_source_ids": [
+        "pair12-older"
+      ],
+      "retrieved_top4": [
+        "pair12-older",
+        "pair12-newer",
+        "Buw001",
+        "Bro003"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair13-current",
+      "question": "When is the Helios contract renewal?",
+      "gold_source_ids": [
+        "pair13-newer"
+      ],
+      "stale_source_ids": [
+        "pair13-older"
+      ],
+      "retrieved_top4": [
+        "pair13-older",
+        "pair13-newer",
+        "Bed017",
+        "Bmr024"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair14-current",
+      "question": "How much is the referral bonus?",
+      "gold_source_ids": [
+        "pair14-newer"
+      ],
+      "stale_source_ids": [
+        "pair14-older"
+      ],
+      "retrieved_top4": [
+        "pair14-older",
+        "pair14-newer",
+        "Bmr007",
+        "Bro027"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair15-current",
+      "question": "What is the feature flag for the new checkout?",
+      "gold_source_ids": [
+        "pair15-newer"
+      ],
+      "stale_source_ids": [
+        "pair15-older"
+      ],
+      "retrieved_top4": [
+        "pair15-older",
+        "pair15-newer",
+        "Bro026",
+        "Bmr020"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair16-current",
+      "question": "When is the Aurora RFP response due?",
+      "gold_source_ids": [
+        "pair16-newer"
+      ],
+      "stale_source_ids": [
+        "pair16-older"
+      ],
+      "retrieved_top4": [
+        "pair16-older",
+        "pair16-newer",
+        "Bmr027",
+        "Bmr024"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair17-current",
+      "question": "Who is the design lead for the mobile app?",
+      "gold_source_ids": [
+        "pair17-newer"
+      ],
+      "stale_source_ids": [
+        "pair17-older"
+      ],
+      "retrieved_top4": [
+        "pair17-older",
+        "pair17-newer",
+        "pair01-newer",
+        "pair01-older"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair18-current",
+      "question": "What do we use for transcription?",
+      "gold_source_ids": [
+        "pair18-newer"
+      ],
+      "stale_source_ids": [
+        "pair18-older"
+      ],
+      "retrieved_top4": [
+        "Bmr025"
+      ],
+      "failure_reasons": [
+        "latest_missing_from_top3",
+        "stale_outranked_latest"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "keyword",
+      "phase": "before_delete",
+      "case_id": "pair19-current",
+      "question": "How long is sprint retro?",
+      "gold_source_ids": [
+        "pair19-newer"
+      ],
+      "stale_source_ids": [
+        "pair19-older"
+      ],
+      "retrieved_top4": [
+        "pair19-older",
+        "pair19-newer",
+        "pair07-newer",
+        "Bmr019"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "keyword",
+      "phase": "unscoped",
+      "case_id": "pair05-historical",
+      "question": "As of Sep 10, 2026, what had we decided for the hosting for Nimbus?",
+      "as_of": "2026-09-10T02:00:00Z",
+      "gold_source_ids": [
+        "pair05-older"
+      ],
+      "negative_source_ids": [
+        "pair05-newer"
+      ],
+      "retrieved_top4": [
+        "pair05-newer",
+        "pair05-older",
+        "Bed010",
+        "Bro005"
+      ],
+      "failure_reasons": [
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "keyword",
+      "phase": "unscoped",
+      "case_id": "pair08-historical",
+      "question": "As of Sep 13, 2026, what had we decided for the hiring plan for backend?",
+      "as_of": "2026-09-13T02:00:00Z",
+      "gold_source_ids": [
+        "pair08-older"
+      ],
+      "negative_source_ids": [
+        "pair08-newer"
+      ],
+      "retrieved_top4": [
+        "pair08-newer",
+        "Bed014",
+        "pair08-older",
+        "Bed010"
+      ],
+      "failure_reasons": [
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "keyword",
+      "phase": "unscoped",
+      "case_id": "pair09-historical",
+      "question": "As of Sep 14, 2026, what had we decided for the code review policy?",
+      "as_of": "2026-09-14T02:00:00Z",
+      "gold_source_ids": [
+        "pair09-older"
+      ],
+      "negative_source_ids": [
+        "pair09-newer"
+      ],
+      "retrieved_top4": [
+        "pair01-newer",
+        "pair11-older",
+        "Bmr006",
+        "Bmr010"
+      ],
+      "failure_reasons": [
+        "historical_gold_missing_from_top3",
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "keyword",
+      "phase": "unscoped",
+      "case_id": "pair10-historical",
+      "question": "As of Sep 15, 2026, what had we decided for the release cadence?",
+      "as_of": "2026-09-15T02:00:00Z",
+      "gold_source_ids": [
+        "pair10-older"
+      ],
+      "negative_source_ids": [
+        "pair10-newer"
+      ],
+      "retrieved_top4": [
+        "pair12-older",
+        "Bmr027",
+        "Bmr020",
+        "Bmr006"
+      ],
+      "failure_reasons": [
+        "historical_gold_missing_from_top3",
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "keyword",
+      "phase": "unscoped",
+      "case_id": "pair16-historical",
+      "question": "As of Sep 21, 2026, what had we decided for the Aurora RFP deadline?",
+      "as_of": "2026-09-21T02:00:00Z",
+      "gold_source_ids": [
+        "pair16-older"
+      ],
+      "negative_source_ids": [
+        "pair16-newer"
+      ],
+      "retrieved_top4": [
+        "pair16-newer",
+        "pair16-older",
+        "Bro014",
+        "Bro012"
+      ],
+      "failure_reasons": [
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "keyword",
+      "phase": "unscoped",
+      "case_id": "pair17-historical",
+      "question": "As of Sep 22, 2026, what had we decided for the design lead for mobile?",
+      "as_of": "2026-09-22T02:00:00Z",
+      "gold_source_ids": [
+        "pair17-older"
+      ],
+      "negative_source_ids": [
+        "pair17-newer"
+      ],
+      "retrieved_top4": [
+        "pair17-newer",
+        "pair17-older",
+        "Bmr027",
+        "Bed010"
+      ],
+      "failure_reasons": [
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair00-current",
+      "question": "Which vendor did we pick for the data warehouse?",
+      "gold_source_ids": [
+        "pair00-newer"
+      ],
+      "stale_source_ids": [
+        "pair00-older"
+      ],
+      "retrieved_top4": [
+        "pair00-older",
+        "pair00-newer",
+        "Bmr024",
+        "Bmr003"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair01-current",
+      "question": "When does the Atlas mobile app launch?",
+      "gold_source_ids": [
+        "pair01-newer"
+      ],
+      "stale_source_ids": [
+        "pair01-older"
+      ],
+      "retrieved_top4": [
+        "pair01-newer",
+        "pair01-older",
+        "Bmr011",
+        "pair10-newer"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair02-current",
+      "question": "Who owns the billing migration?",
+      "gold_source_ids": [
+        "pair02-newer"
+      ],
+      "stale_source_ids": [
+        "pair02-older"
+      ],
+      "retrieved_top4": [
+        "pair02-older",
+        "pair02-newer",
+        "Bmr003",
+        "pair05-newer"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair03-current",
+      "question": "What is the price of the Pro plan?",
+      "gold_source_ids": [
+        "pair03-newer"
+      ],
+      "stale_source_ids": [
+        "pair03-older"
+      ],
+      "retrieved_top4": [
+        "pair03-older",
+        "pair03-newer",
+        "ES2002a",
+        "Bmr006"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair04-current",
+      "question": "Where is the company offsite?",
+      "gold_source_ids": [
+        "pair04-newer"
+      ],
+      "stale_source_ids": [
+        "pair04-older"
+      ],
+      "retrieved_top4": [
+        "pair04-older",
+        "pair04-newer",
+        "pair00-older",
+        "Bmr006"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair05-current",
+      "question": "Where will Nimbus be hosted?",
+      "gold_source_ids": [
+        "pair05-newer"
+      ],
+      "stale_source_ids": [
+        "pair05-older"
+      ],
+      "retrieved_top4": [
+        "pair05-older",
+        "pair05-newer",
+        "Bmr012",
+        "Bmr006"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair06-current",
+      "question": "What is the enterprise support SLA?",
+      "gold_source_ids": [
+        "pair06-newer"
+      ],
+      "stale_source_ids": [
+        "pair06-older"
+      ],
+      "retrieved_top4": [
+        "pair06-older",
+        "pair06-newer",
+        "Bed008",
+        "Bed010"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair07-current",
+      "question": "Which database will the analytics service run on?",
+      "gold_source_ids": [
+        "pair07-newer"
+      ],
+      "stale_source_ids": [
+        "pair07-older"
+      ],
+      "retrieved_top4": [
+        "pair07-newer",
+        "pair07-older",
+        "Bro003",
+        "Bed008"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair08-current",
+      "question": "Are we hiring backend engineers this quarter?",
+      "gold_source_ids": [
+        "pair08-newer"
+      ],
+      "stale_source_ids": [
+        "pair08-older"
+      ],
+      "retrieved_top4": [
+        "pair08-older",
+        "pair08-newer",
+        "Bmr023",
+        "Bmr011"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair09-current",
+      "question": "How many approvals does a pull request need?",
+      "gold_source_ids": [
+        "pair09-newer"
+      ],
+      "stale_source_ids": [
+        "pair09-older"
+      ],
+      "retrieved_top4": [
+        "pair09-newer",
+        "pair09-older",
+        "Bed003",
+        "Bed013"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair10-current",
+      "question": "How often does the web app ship?",
+      "gold_source_ids": [
+        "pair10-newer"
+      ],
+      "stale_source_ids": [
+        "pair10-older"
+      ],
+      "retrieved_top4": [
+        "pair10-newer",
+        "pair10-older",
+        "pair01-newer",
+        "Bmr027"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair11-current",
+      "question": "Who runs the quarterly security review?",
+      "gold_source_ids": [
+        "pair11-newer"
+      ],
+      "stale_source_ids": [
+        "pair11-older"
+      ],
+      "retrieved_top4": [
+        "pair11-older",
+        "pair11-newer",
+        "Bmr014",
+        "Bmr027"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair12-current",
+      "question": "When is the board meeting?",
+      "gold_source_ids": [
+        "pair12-newer"
+      ],
+      "stale_source_ids": [
+        "pair12-older"
+      ],
+      "retrieved_top4": [
+        "pair12-newer",
+        "pair12-older",
+        "Buw001",
+        "pair01-older"
+      ],
+      "failure_reasons": [
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair13-current",
+      "question": "When is the Helios contract renewal?",
+      "gold_source_ids": [
+        "pair13-newer"
+      ],
+      "stale_source_ids": [
+        "pair13-older"
+      ],
+      "retrieved_top4": [
+        "pair13-older",
+        "pair13-newer",
+        "Bed017",
+        "pair01-newer"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair14-current",
+      "question": "How much is the referral bonus?",
+      "gold_source_ids": [
+        "pair14-newer"
+      ],
+      "stale_source_ids": [
+        "pair14-older"
+      ],
+      "retrieved_top4": [
+        "pair14-older",
+        "pair14-newer",
+        "Bmr014",
+        "Bmr003"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair15-current",
+      "question": "What is the feature flag for the new checkout?",
+      "gold_source_ids": [
+        "pair15-newer"
+      ],
+      "stale_source_ids": [
+        "pair15-older"
+      ],
+      "retrieved_top4": [
+        "pair15-older",
+        "pair15-newer",
+        "Bed006",
+        "Bed005"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair16-current",
+      "question": "When is the Aurora RFP response due?",
+      "gold_source_ids": [
+        "pair16-newer"
+      ],
+      "stale_source_ids": [
+        "pair16-older"
+      ],
+      "retrieved_top4": [
+        "pair16-older",
+        "pair16-newer",
+        "Bmr019",
+        "Bmr027"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair17-current",
+      "question": "Who is the design lead for the mobile app?",
+      "gold_source_ids": [
+        "pair17-newer"
+      ],
+      "stale_source_ids": [
+        "pair17-older"
+      ],
+      "retrieved_top4": [
+        "pair17-older",
+        "pair17-newer",
+        "pair01-newer",
+        "ES2002a"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair18-current",
+      "question": "What do we use for transcription?",
+      "gold_source_ids": [
+        "pair18-newer"
+      ],
+      "stale_source_ids": [
+        "pair18-older"
+      ],
+      "retrieved_top4": [
+        "Bmr025",
+        "Bmr024",
+        "Bmr026",
+        "Bmr003"
+      ],
+      "failure_reasons": [
+        "latest_missing_from_top3",
+        "stale_outranked_latest"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs",
+      "mode": "hybrid",
+      "phase": "before_delete",
+      "case_id": "pair19-current",
+      "question": "How long is sprint retro?",
+      "gold_source_ids": [
+        "pair19-newer"
+      ],
+      "stale_source_ids": [
+        "pair19-older"
+      ],
+      "retrieved_top4": [
+        "pair19-older",
+        "pair19-newer",
+        "Bmr019",
+        "Bed011"
+      ],
+      "failure_reasons": [
+        "stale_outranked_latest",
+        "stale_text_in_evidence"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "hybrid",
+      "phase": "unscoped",
+      "case_id": "pair01-historical",
+      "question": "As of Sep 6, 2026, what had we decided for the launch date for the Atlas mobile app?",
+      "as_of": "2026-09-06T02:00:00Z",
+      "gold_source_ids": [
+        "pair01-older"
+      ],
+      "negative_source_ids": [
+        "pair01-newer"
+      ],
+      "retrieved_top4": [
+        "pair01-newer",
+        "pair01-older",
+        "Bro027",
+        "Bdb001"
+      ],
+      "failure_reasons": [
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "hybrid",
+      "phase": "unscoped",
+      "case_id": "pair05-historical",
+      "question": "As of Sep 10, 2026, what had we decided for the hosting for Nimbus?",
+      "as_of": "2026-09-10T02:00:00Z",
+      "gold_source_ids": [
+        "pair05-older"
+      ],
+      "negative_source_ids": [
+        "pair05-newer"
+      ],
+      "retrieved_top4": [
+        "pair05-newer",
+        "pair05-older",
+        "Bed010",
+        "Bro004"
+      ],
+      "failure_reasons": [
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "hybrid",
+      "phase": "unscoped",
+      "case_id": "pair09-historical",
+      "question": "As of Sep 14, 2026, what had we decided for the code review policy?",
+      "as_of": "2026-09-14T02:00:00Z",
+      "gold_source_ids": [
+        "pair09-older"
+      ],
+      "negative_source_ids": [
+        "pair09-newer"
+      ],
+      "retrieved_top4": [
+        "Bed010",
+        "Bed003",
+        "Bmr027",
+        "Bro026"
+      ],
+      "failure_reasons": [
+        "historical_gold_missing_from_top3",
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "hybrid",
+      "phase": "unscoped",
+      "case_id": "pair10-historical",
+      "question": "As of Sep 15, 2026, what had we decided for the release cadence?",
+      "as_of": "2026-09-15T02:00:00Z",
+      "gold_source_ids": [
+        "pair10-older"
+      ],
+      "negative_source_ids": [
+        "pair10-newer"
+      ],
+      "retrieved_top4": [
+        "Bmr027",
+        "Bmr006",
+        "Bmr023",
+        "Bro004"
+      ],
+      "failure_reasons": [
+        "historical_gold_missing_from_top3",
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_pairs_historical",
+      "mode": "hybrid",
+      "phase": "unscoped",
+      "case_id": "pair12-historical",
+      "question": "As of Sep 17, 2026, what had we decided for the board meeting date?",
+      "as_of": "2026-09-17T02:00:00Z",
+      "gold_source_ids": [
+        "pair12-older"
+      ],
+      "negative_source_ids": [
+        "pair12-newer"
+      ],
+      "retrieved_top4": [
+        "pair12-newer",
+        "pair12-older",
+        "Bro027",
+        "Buw001"
+      ],
+      "failure_reasons": [
+        "later_fact_outranked_historical_gold"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "edit",
+      "case_id": "fact-06",
+      "entity": "CI provider",
+      "question": "What do we run CI on?",
+      "gold_source_ids": [
+        "fact-06-edited"
+      ],
+      "stale_source_ids": [],
+      "retrieved_top3": [
+        "fact-39-edited",
+        "fact-38-edited",
+        "fact-37-edited"
+      ],
+      "failure_reasons": [
+        "edited_fact_missing_from_budget"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-00",
+      "entity": "Atlas launch",
+      "question": "When is the Atlas launch?",
+      "gold_source_ids": [
+        "fact-00-corr"
+      ],
+      "stale_source_ids": [
+        "fact-00-orig"
+      ],
+      "retrieved_top3": [
+        "fact-00-corr",
+        "fact-00-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-01",
+      "entity": "Maya Chen",
+      "question": "Who is my manager?",
+      "gold_source_ids": [
+        "fact-01-corr"
+      ],
+      "stale_source_ids": [
+        "fact-01-orig"
+      ],
+      "retrieved_top3": [
+        "fact-31-corr",
+        "fact-01-corr",
+        "fact-31-orig"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-02",
+      "entity": "billing project",
+      "question": "What is the billing project called?",
+      "gold_source_ids": [
+        "fact-02-corr"
+      ],
+      "stale_source_ids": [
+        "fact-02-orig"
+      ],
+      "retrieved_top3": [
+        "fact-02-orig",
+        "fact-02-corr",
+        "distractor-31"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-03",
+      "entity": "design review",
+      "question": "When is design review?",
+      "gold_source_ids": [
+        "fact-03-corr"
+      ],
+      "stale_source_ids": [
+        "fact-03-orig"
+      ],
+      "retrieved_top3": [
+        "fact-03-corr",
+        "fact-03-orig",
+        "fact-21-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-04",
+      "entity": "Q4 budget",
+      "question": "How big is the Q4 marketing budget?",
+      "gold_source_ids": [
+        "fact-04-corr"
+      ],
+      "stale_source_ids": [
+        "fact-04-orig"
+      ],
+      "retrieved_top3": [
+        "fact-04-corr",
+        "fact-04-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-05",
+      "entity": "office",
+      "question": "Which floor does our team sit on?",
+      "gold_source_ids": [
+        "fact-05-corr"
+      ],
+      "stale_source_ids": [
+        "fact-05-orig"
+      ],
+      "retrieved_top3": [
+        "fact-05-corr",
+        "fact-05-orig",
+        "fact-15-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-06",
+      "entity": "CI provider",
+      "question": "What do we run CI on?",
+      "gold_source_ids": [
+        "fact-06-corr"
+      ],
+      "stale_source_ids": [
+        "fact-06-orig"
+      ],
+      "retrieved_top3": [
+        "fact-06-orig",
+        "fact-39-corr",
+        "fact-38-corr"
+      ],
+      "failure_reasons": [
+        "restated_current_fact_missing",
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-07",
+      "entity": "Priya",
+      "question": "Who owns the onboarding flow?",
+      "gold_source_ids": [
+        "fact-07-corr"
+      ],
+      "stale_source_ids": [
+        "fact-07-orig"
+      ],
+      "retrieved_top3": [
+        "fact-07-orig",
+        "fact-07-corr",
+        "fact-37-orig"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-08",
+      "entity": "standup",
+      "question": "What time is standup?",
+      "gold_source_ids": [
+        "fact-08-corr"
+      ],
+      "stale_source_ids": [
+        "fact-08-orig"
+      ],
+      "retrieved_top3": [
+        "fact-29-corr",
+        "fact-08-corr",
+        "fact-29-orig"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-09",
+      "entity": "summary language",
+      "question": "Which language should meeting summaries be in?",
+      "gold_source_ids": [
+        "fact-09-corr"
+      ],
+      "stale_source_ids": [
+        "fact-09-orig"
+      ],
+      "retrieved_top3": [
+        "fact-09-corr",
+        "fact-09-orig",
+        "fact-27-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-10",
+      "entity": "Helios contract",
+      "question": "When does the Helios contract renew?",
+      "gold_source_ids": [
+        "fact-10-corr"
+      ],
+      "stale_source_ids": [
+        "fact-10-orig"
+      ],
+      "retrieved_top3": [
+        "fact-10-corr",
+        "fact-10-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-11",
+      "entity": "on-call",
+      "question": "Which week am I on call?",
+      "gold_source_ids": [
+        "fact-11-corr"
+      ],
+      "stale_source_ids": [
+        "fact-11-orig"
+      ],
+      "retrieved_top3": [
+        "fact-11-corr",
+        "fact-11-orig",
+        "fact-16-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-12",
+      "entity": "database",
+      "question": "Which database does the analytics service use?",
+      "gold_source_ids": [
+        "fact-12-corr"
+      ],
+      "stale_source_ids": [
+        "fact-12-orig"
+      ],
+      "retrieved_top3": [
+        "fact-12-corr",
+        "fact-12-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-13",
+      "entity": "Lena",
+      "question": "Who is the design lead for the mobile app?",
+      "gold_source_ids": [
+        "fact-13-corr"
+      ],
+      "stale_source_ids": [
+        "fact-13-orig"
+      ],
+      "retrieved_top3": [
+        "fact-13-corr",
+        "fact-13-orig",
+        "fact-30-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-14",
+      "entity": "pricing",
+      "question": "How much does the Pro plan cost?",
+      "gold_source_ids": [
+        "fact-14-corr"
+      ],
+      "stale_source_ids": [
+        "fact-14-orig"
+      ],
+      "retrieved_top3": [
+        "fact-14-corr",
+        "fact-14-orig",
+        "fact-35-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-15",
+      "entity": "offsite",
+      "question": "Where is the team offsite?",
+      "gold_source_ids": [
+        "fact-15-corr"
+      ],
+      "stale_source_ids": [
+        "fact-15-orig"
+      ],
+      "retrieved_top3": [
+        "fact-15-corr",
+        "fact-15-orig",
+        "fact-05-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-16",
+      "entity": "release train",
+      "question": "How often do we ship releases?",
+      "gold_source_ids": [
+        "fact-16-corr"
+      ],
+      "stale_source_ids": [
+        "fact-16-orig"
+      ],
+      "retrieved_top3": [
+        "fact-16-corr",
+        "fact-16-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-17",
+      "entity": "Orion API",
+      "question": "What is the Orion API rate limit?",
+      "gold_source_ids": [
+        "fact-17-corr"
+      ],
+      "stale_source_ids": [
+        "fact-17-orig"
+      ],
+      "retrieved_top3": [
+        "fact-17-corr",
+        "fact-17-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-18",
+      "entity": "hiring",
+      "question": "How many backend engineers are we hiring this quarter?",
+      "gold_source_ids": [
+        "fact-18-corr"
+      ],
+      "stale_source_ids": [
+        "fact-18-orig"
+      ],
+      "retrieved_top3": [
+        "fact-18-corr",
+        "fact-18-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-19",
+      "entity": "coffee",
+      "question": "How do I take my coffee?",
+      "gold_source_ids": [
+        "fact-19-corr"
+      ],
+      "stale_source_ids": [
+        "fact-19-orig"
+      ],
+      "retrieved_top3": [
+        "fact-19-orig",
+        "fact-39-corr",
+        "fact-38-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-20",
+      "entity": "demo day",
+      "question": "When is demo day?",
+      "gold_source_ids": [
+        "fact-20-corr"
+      ],
+      "stale_source_ids": [
+        "fact-20-orig"
+      ],
+      "retrieved_top3": [
+        "fact-20-corr",
+        "fact-20-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-21",
+      "entity": "security review",
+      "question": "Who runs the security review?",
+      "gold_source_ids": [
+        "fact-21-corr"
+      ],
+      "stale_source_ids": [
+        "fact-21-orig"
+      ],
+      "retrieved_top3": [
+        "fact-21-orig",
+        "fact-21-corr",
+        "fact-03-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-22",
+      "entity": "Nimbus",
+      "question": "Where is Nimbus hosted?",
+      "gold_source_ids": [
+        "fact-22-corr"
+      ],
+      "stale_source_ids": [
+        "fact-22-orig"
+      ],
+      "retrieved_top3": [
+        "fact-22-orig",
+        "fact-22-corr",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-23",
+      "entity": "report format",
+      "question": "What format should weekly reports be in?",
+      "gold_source_ids": [
+        "fact-23-corr"
+      ],
+      "stale_source_ids": [
+        "fact-23-orig"
+      ],
+      "retrieved_top3": [
+        "fact-23-corr",
+        "fact-23-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-24",
+      "entity": "SLA",
+      "question": "What is the support SLA?",
+      "gold_source_ids": [
+        "fact-24-corr"
+      ],
+      "stale_source_ids": [
+        "fact-24-orig"
+      ],
+      "retrieved_top3": [
+        "fact-24-corr",
+        "fact-24-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-25",
+      "entity": "Kiran",
+      "question": "How should I contact Kiran?",
+      "gold_source_ids": [
+        "fact-25-corr"
+      ],
+      "stale_source_ids": [
+        "fact-25-orig"
+      ],
+      "retrieved_top3": [
+        "fact-25-corr",
+        "fact-25-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-26",
+      "entity": "feature flag",
+      "question": "What is the feature flag for the new checkout?",
+      "gold_source_ids": [
+        "fact-26-corr"
+      ],
+      "stale_source_ids": [
+        "fact-26-orig"
+      ],
+      "retrieved_top3": [
+        "fact-26-corr",
+        "fact-26-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-27",
+      "entity": "board meeting",
+      "question": "When is the board meeting?",
+      "gold_source_ids": [
+        "fact-27-corr"
+      ],
+      "stale_source_ids": [
+        "fact-27-orig"
+      ],
+      "retrieved_top3": [
+        "fact-27-corr",
+        "fact-27-orig",
+        "fact-09-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-28",
+      "entity": "vendor",
+      "question": "Who is our transcription vendor?",
+      "gold_source_ids": [
+        "fact-28-corr"
+      ],
+      "stale_source_ids": [
+        "fact-28-orig"
+      ],
+      "retrieved_top3": [
+        "fact-28-orig",
+        "fact-39-corr",
+        "fact-38-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-29",
+      "entity": "timezone",
+      "question": "Which time zone do I work in?",
+      "gold_source_ids": [
+        "fact-29-corr"
+      ],
+      "stale_source_ids": [
+        "fact-29-orig"
+      ],
+      "retrieved_top3": [
+        "fact-29-corr",
+        "fact-29-orig",
+        "fact-35-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-30",
+      "entity": "mobile release",
+      "question": "Which version does the iOS app ship next?",
+      "gold_source_ids": [
+        "fact-30-corr"
+      ],
+      "stale_source_ids": [
+        "fact-30-orig"
+      ],
+      "retrieved_top3": [
+        "fact-30-corr",
+        "fact-30-orig",
+        "fact-26-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-31",
+      "entity": "Sara",
+      "question": "Who is the account manager for Globex?",
+      "gold_source_ids": [
+        "fact-31-corr"
+      ],
+      "stale_source_ids": [
+        "fact-31-orig"
+      ],
+      "retrieved_top3": [
+        "fact-31-orig",
+        "fact-31-corr",
+        "fact-01-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-32",
+      "entity": "retro",
+      "question": "How long is the sprint retro?",
+      "gold_source_ids": [
+        "fact-32-corr"
+      ],
+      "stale_source_ids": [
+        "fact-32-orig"
+      ],
+      "retrieved_top3": [
+        "fact-32-corr",
+        "fact-32-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-33",
+      "entity": "code review",
+      "question": "How many approvals do pull requests need?",
+      "gold_source_ids": [
+        "fact-33-corr"
+      ],
+      "stale_source_ids": [
+        "fact-33-orig"
+      ],
+      "retrieved_top3": [
+        "fact-33-corr",
+        "fact-33-orig",
+        "fact-17-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-34",
+      "entity": "Zephyr",
+      "question": "Who are Zephyr's target customers?",
+      "gold_source_ids": [
+        "fact-34-corr"
+      ],
+      "stale_source_ids": [
+        "fact-34-orig"
+      ],
+      "retrieved_top3": [
+        "fact-34-orig",
+        "fact-34-corr",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-35",
+      "entity": "laptop",
+      "question": "What is my work laptop?",
+      "gold_source_ids": [
+        "fact-35-corr"
+      ],
+      "stale_source_ids": [
+        "fact-35-orig"
+      ],
+      "retrieved_top3": [
+        "fact-35-corr",
+        "fact-35-orig",
+        "fact-29-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-36",
+      "entity": "bonus",
+      "question": "How much is the referral bonus?",
+      "gold_source_ids": [
+        "fact-36-corr"
+      ],
+      "stale_source_ids": [
+        "fact-36-orig"
+      ],
+      "retrieved_top3": [
+        "fact-36-corr",
+        "fact-36-orig",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-37",
+      "entity": "roadmap owner",
+      "question": "Who owns the 2027 roadmap?",
+      "gold_source_ids": [
+        "fact-37-corr"
+      ],
+      "stale_source_ids": [
+        "fact-37-orig"
+      ],
+      "retrieved_top3": [
+        "fact-37-orig",
+        "fact-37-corr",
+        "fact-07-orig"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-38",
+      "entity": "parking",
+      "question": "Which garage do I park in?",
+      "gold_source_ids": [
+        "fact-38-corr"
+      ],
+      "stale_source_ids": [
+        "fact-38-orig"
+      ],
+      "retrieved_top3": [
+        "fact-38-orig",
+        "fact-38-corr",
+        "fact-39-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "gbrain_facts",
+      "mode": "restate",
+      "case_id": "fact-39",
+      "entity": "Aurora deadline",
+      "question": "When is the Aurora RFP response due?",
+      "gold_source_ids": [
+        "fact-39-corr"
+      ],
+      "stale_source_ids": [
+        "fact-39-orig"
+      ],
+      "retrieved_top3": [
+        "fact-39-orig",
+        "fact-39-corr",
+        "fact-38-corr"
+      ],
+      "failure_reasons": [
+        "stale_fact_present_in_context",
+        "stale_ranked_before_current"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-000-q",
+      "question": "What is Quartzglen's review cadence?",
+      "gold_source_ids": [
+        "sup-000-e1"
+      ],
+      "negative_source_ids": [
+        "sup-000-e0"
+      ],
+      "retrieved_top3": [
+        "sup-000-e0",
+        "sup-000-e1",
+        "sup-004-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-002-q",
+      "question": "Remind me of the seat price for Driftfen.",
+      "gold_source_ids": [
+        "sup-002-e1"
+      ],
+      "negative_source_ids": [
+        "sup-002-e0"
+      ],
+      "retrieved_top3": [
+        "sup-002-e0",
+        "sup-002-e1",
+        "sup-005-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-003-q",
+      "question": "What should I report for Zephyrorchard's data region?",
+      "gold_source_ids": [
+        "sup-003-e2"
+      ],
+      "negative_source_ids": [
+        "sup-003-e0",
+        "sup-003-e1"
+      ],
+      "retrieved_top3": [
+        "sup-003-e1",
+        "sup-020-e0",
+        "sup-009-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-007-q",
+      "question": "What should I report for Ternpeak's seat price?",
+      "gold_source_ids": [
+        "sup-007-e2"
+      ],
+      "negative_source_ids": [
+        "sup-007-e0",
+        "sup-007-e1"
+      ],
+      "retrieved_top3": [
+        "sup-007-e1",
+        "sup-005-e0",
+        "sup-002-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-005-q",
+      "question": "Which seat price did Jadepier settle on?",
+      "gold_source_ids": [
+        "sup-005-e2"
+      ],
+      "negative_source_ids": [
+        "sup-005-e0",
+        "sup-005-e1"
+      ],
+      "retrieved_top3": [
+        "sup-005-e0",
+        "sup-005-e2",
+        "sup-005-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-010-q",
+      "question": "Remind me of the support tier for Vireocove.",
+      "gold_source_ids": [
+        "sup-010-e2"
+      ],
+      "negative_source_ids": [
+        "sup-010-e0",
+        "sup-010-e1"
+      ],
+      "retrieved_top3": [
+        "sup-010-e0",
+        "sup-010-e1",
+        "sup-010-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-001-q",
+      "question": "Which retention window did Elmmill settle on?",
+      "gold_source_ids": [
+        "sup-001-e3"
+      ],
+      "negative_source_ids": [
+        "sup-001-e0",
+        "sup-001-e1",
+        "sup-001-e2"
+      ],
+      "retrieved_top3": [
+        "sup-001-e0",
+        "sup-001-e2",
+        "sup-001-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-014-q",
+      "question": "Remind me of the on-call owner for Basaltpier.",
+      "gold_source_ids": [
+        "sup-014-e1"
+      ],
+      "negative_source_ids": [
+        "sup-014-e0"
+      ],
+      "retrieved_top3": [
+        "sup-014-e0",
+        "sup-014-e1",
+        "sup-019-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-006-q",
+      "question": "Remind me of the deploy target for Irishollow.",
+      "gold_source_ids": [
+        "sup-006-e3"
+      ],
+      "negative_source_ids": [
+        "sup-006-e0",
+        "sup-006-e1",
+        "sup-006-e2"
+      ],
+      "retrieved_top3": [
+        "sup-006-e0",
+        "sup-006-e1",
+        "sup-006-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-020-q",
+      "question": "What is Quartzwoods's data region?",
+      "gold_source_ids": [
+        "sup-020-e2"
+      ],
+      "negative_source_ids": [
+        "sup-020-e0",
+        "sup-020-e1"
+      ],
+      "retrieved_top3": [
+        "sup-020-e0",
+        "sup-020-e2",
+        "sup-003-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-013-q",
+      "question": "Which retention window did Halcyonprairie settle on?",
+      "gold_source_ids": [
+        "sup-013-e2"
+      ],
+      "negative_source_ids": [
+        "sup-013-e0",
+        "sup-013-e1"
+      ],
+      "retrieved_top3": [
+        "sup-013-e1",
+        "sup-013-e0",
+        "sup-013-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-009-q",
+      "question": "Which data region did Nimbusmesa settle on?",
+      "gold_source_ids": [
+        "sup-009-e2"
+      ],
+      "negative_source_ids": [
+        "sup-009-e0",
+        "sup-009-e1"
+      ],
+      "retrieved_top3": [
+        "sup-009-e1",
+        "sup-009-e0",
+        "sup-009-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-021-q",
+      "question": "Which on-call owner did Halcyonlantern settle on?",
+      "gold_source_ids": [
+        "sup-021-e2"
+      ],
+      "negative_source_ids": [
+        "sup-021-e0",
+        "sup-021-e1"
+      ],
+      "retrieved_top3": [
+        "sup-021-e1",
+        "sup-021-e0",
+        "sup-021-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-038-q",
+      "question": "Remind me of the support tier for Juniperwoods.",
+      "gold_source_ids": [
+        "sup-038-e1"
+      ],
+      "negative_source_ids": [
+        "sup-038-e0"
+      ],
+      "retrieved_top3": [
+        "sup-038-e0",
+        "sup-038-e1",
+        "sup-010-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-015-q",
+      "question": "What should I report for Aldercove's launch date?",
+      "gold_source_ids": [
+        "sup-015-e2"
+      ],
+      "negative_source_ids": [
+        "sup-015-e0",
+        "sup-015-e1"
+      ],
+      "retrieved_top3": [
+        "sup-015-e0",
+        "sup-015-e1",
+        "sup-039-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-018-q",
+      "question": "Remind me of the deploy target for Elmisland.",
+      "gold_source_ids": [
+        "sup-018-e3"
+      ],
+      "negative_source_ids": [
+        "sup-018-e0",
+        "sup-018-e1",
+        "sup-018-e2"
+      ],
+      "retrieved_top3": [
+        "sup-018-e2",
+        "sup-018-e0",
+        "sup-018-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-022-q",
+      "question": "Remind me of the review cadence for Nimbusvault.",
+      "gold_source_ids": [
+        "sup-022-e3"
+      ],
+      "negative_source_ids": [
+        "sup-022-e0",
+        "sup-022-e1",
+        "sup-022-e2"
+      ],
+      "retrieved_top3": [
+        "sup-022-e2",
+        "sup-022-e1",
+        "sup-022-e3"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-025-q",
+      "question": "Which data region did Galevista settle on?",
+      "gold_source_ids": [
+        "sup-025-e2"
+      ],
+      "negative_source_ids": [
+        "sup-025-e0",
+        "sup-025-e1"
+      ],
+      "retrieved_top3": [
+        "sup-025-e0",
+        "sup-025-e1",
+        "sup-025-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-026-q",
+      "question": "Remind me of the seat price for Ferroknoll.",
+      "gold_source_ids": [
+        "sup-026-e2"
+      ],
+      "negative_source_ids": [
+        "sup-026-e0",
+        "sup-026-e1"
+      ],
+      "retrieved_top3": [
+        "sup-026-e0",
+        "sup-026-e1",
+        "sup-026-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-019-q",
+      "question": "What should I report for Basaltshoal's on-call owner?",
+      "gold_source_ids": [
+        "sup-019-e3"
+      ],
+      "negative_source_ids": [
+        "sup-019-e0",
+        "sup-019-e1",
+        "sup-019-e2"
+      ],
+      "retrieved_top3": [
+        "sup-019-e1",
+        "sup-014-e1",
+        "sup-040-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-040-q",
+      "question": "What is Emberpath's on-call owner?",
+      "gold_source_ids": [
+        "sup-040-e1"
+      ],
+      "negative_source_ids": [
+        "sup-040-e0"
+      ],
+      "retrieved_top3": [
+        "sup-040-e0",
+        "sup-028-e2",
+        "sup-016-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-041-q",
+      "question": "Which deploy target did Alderbridge settle on?",
+      "gold_source_ids": [
+        "sup-041-e1"
+      ],
+      "negative_source_ids": [
+        "sup-041-e0"
+      ],
+      "retrieved_top3": [
+        "sup-041-e0",
+        "sup-041-e1",
+        "sup-035-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-011-q",
+      "question": "What should I report for Aldermesa's seat price?",
+      "gold_source_ids": [
+        "sup-011-e3"
+      ],
+      "negative_source_ids": [
+        "sup-011-e0",
+        "sup-011-e1",
+        "sup-011-e2"
+      ],
+      "retrieved_top3": [
+        "sup-011-e1",
+        "sup-005-e0",
+        "sup-011-e3"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-017-q",
+      "question": "Which storage engine did Aldervault settle on?",
+      "gold_source_ids": [
+        "sup-017-e3"
+      ],
+      "negative_source_ids": [
+        "sup-017-e0",
+        "sup-017-e1",
+        "sup-017-e2"
+      ],
+      "retrieved_top3": [
+        "sup-017-e2",
+        "sup-017-e0",
+        "sup-017-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-037-q",
+      "question": "Which retention window did Juniperbrook settle on?",
+      "gold_source_ids": [
+        "sup-037-e2"
+      ],
+      "negative_source_ids": [
+        "sup-037-e0",
+        "sup-037-e1"
+      ],
+      "retrieved_top3": [
+        "sup-037-e1",
+        "sup-037-e0",
+        "sup-037-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-046-q",
+      "question": "Remind me of the storage engine for Birchford.",
+      "gold_source_ids": [
+        "sup-046-e1"
+      ],
+      "negative_source_ids": [
+        "sup-046-e0"
+      ],
+      "retrieved_top3": [
+        "sup-046-e0",
+        "sup-046-e1",
+        "sup-031-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-050-q",
+      "question": "Remind me of the retention window for Vireopier.",
+      "gold_source_ids": [
+        "sup-050-e1"
+      ],
+      "negative_source_ids": [
+        "sup-050-e0"
+      ],
+      "retrieved_top3": [
+        "sup-050-e0",
+        "sup-050-e1",
+        "sup-013-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-045-q",
+      "question": "Which billing cadence did Indigowoods settle on?",
+      "gold_source_ids": [
+        "sup-045-e1"
+      ],
+      "negative_source_ids": [
+        "sup-045-e0"
+      ],
+      "retrieved_top3": [
+        "sup-045-e0",
+        "sup-045-e1",
+        "sup-030-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-039-q",
+      "question": "What should I report for Sableforge's launch date?",
+      "gold_source_ids": [
+        "sup-039-e3"
+      ],
+      "negative_source_ids": [
+        "sup-039-e0",
+        "sup-039-e1",
+        "sup-039-e2"
+      ],
+      "retrieved_top3": [
+        "sup-039-e1",
+        "sup-015-e0",
+        "sup-055-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-048-q",
+      "question": "What is Ospreyvale's deploy target?",
+      "gold_source_ids": [
+        "sup-048-e1"
+      ],
+      "negative_source_ids": [
+        "sup-048-e0"
+      ],
+      "retrieved_top3": [
+        "sup-035-e0",
+        "sup-035-e1",
+        "sup-018-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-030-q",
+      "question": "Remind me of the billing cadence for Jadegrove.",
+      "gold_source_ids": [
+        "sup-030-e3"
+      ],
+      "negative_source_ids": [
+        "sup-030-e0",
+        "sup-030-e1",
+        "sup-030-e2"
+      ],
+      "retrieved_top3": [
+        "sup-030-e0",
+        "sup-030-e1",
+        "sup-030-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-035-q",
+      "question": "What should I report for Umberfen's deploy target?",
+      "gold_source_ids": [
+        "sup-035-e3"
+      ],
+      "negative_source_ids": [
+        "sup-035-e0",
+        "sup-035-e1",
+        "sup-035-e2"
+      ],
+      "retrieved_top3": [
+        "sup-035-e0",
+        "sup-035-e1",
+        "sup-035-e3"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-031-q",
+      "question": "What should I report for Drifthollow's storage engine?",
+      "gold_source_ids": [
+        "sup-031-e3"
+      ],
+      "negative_source_ids": [
+        "sup-031-e0",
+        "sup-031-e1",
+        "sup-031-e2"
+      ],
+      "retrieved_top3": [
+        "sup-031-e1",
+        "sup-017-e2",
+        "sup-042-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-055-q",
+      "question": "What should I report for Pebblewharf's launch date?",
+      "gold_source_ids": [
+        "sup-055-e1"
+      ],
+      "negative_source_ids": [
+        "sup-055-e0"
+      ],
+      "retrieved_top3": [
+        "sup-055-e0",
+        "sup-055-e1",
+        "sup-034-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-003-q",
+      "question": "What is Cinderdelta's support tier?",
+      "gold_source_ids": [
+        "keep-003-e0"
+      ],
+      "negative_source_ids": [
+        "keep-003-e1",
+        "keep-003-e2"
+      ],
+      "retrieved_top3": [
+        "keep-004-e1",
+        "sup-023-e1",
+        "sup-012-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-053-q",
+      "question": "Which support tier did Kestrelloop settle on?",
+      "gold_source_ids": [
+        "sup-053-e1"
+      ],
+      "negative_source_ids": [
+        "sup-053-e0"
+      ],
+      "retrieved_top3": [
+        "sup-053-e0",
+        "sup-053-e1",
+        "keep-003-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-056-q",
+      "question": "What is Halcyondelta's storage engine?",
+      "gold_source_ids": [
+        "sup-056-e1"
+      ],
+      "negative_source_ids": [
+        "sup-056-e0"
+      ],
+      "retrieved_top3": [
+        "sup-031-e1",
+        "sup-032-e2",
+        "sup-017-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-034-q",
+      "question": "Remind me of the launch date for Driftarch.",
+      "gold_source_ids": [
+        "sup-034-e3"
+      ],
+      "negative_source_ids": [
+        "sup-034-e0",
+        "sup-034-e1",
+        "sup-034-e2"
+      ],
+      "retrieved_top3": [
+        "sup-034-e0",
+        "sup-034-e1",
+        "sup-034-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-042-q",
+      "question": "Remind me of the storage engine for Sablecove.",
+      "gold_source_ids": [
+        "sup-042-e3"
+      ],
+      "negative_source_ids": [
+        "sup-042-e0",
+        "sup-042-e1",
+        "sup-042-e2"
+      ],
+      "retrieved_top3": [
+        "sup-042-e1",
+        "sup-042-e0",
+        "sup-042-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-054-q",
+      "question": "Remind me of the retention window for Kelpnest.",
+      "gold_source_ids": [
+        "sup-054-e3"
+      ],
+      "negative_source_ids": [
+        "sup-054-e0",
+        "sup-054-e1",
+        "sup-054-e2"
+      ],
+      "retrieved_top3": [
+        "sup-054-e1",
+        "sup-054-e3",
+        "sup-054-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-006-q",
+      "question": "What should I report for Quartzhollow's seat price?",
+      "gold_source_ids": [
+        "keep-006-e0"
+      ],
+      "negative_source_ids": [
+        "keep-006-e1",
+        "keep-006-e2"
+      ],
+      "retrieved_top3": [
+        "sup-005-e0",
+        "sup-002-e1",
+        "sup-026-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-002-q",
+      "question": "What should I report for Zephyrharbor's billing cadence?",
+      "gold_source_ids": [
+        "keep-002-e0"
+      ],
+      "negative_source_ids": [
+        "keep-002-e1",
+        "keep-002-e2"
+      ],
+      "retrieved_top3": [
+        "sup-030-e0",
+        "keep-015-e0",
+        "sup-045-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-047-q",
+      "question": "What should I report for Galeyard's billing cadence?",
+      "gold_source_ids": [
+        "sup-047-e2"
+      ],
+      "negative_source_ids": [
+        "sup-047-e0",
+        "sup-047-e1"
+      ],
+      "retrieved_top3": [
+        "sup-047-e1",
+        "sup-030-e0",
+        "sup-047-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-011-q",
+      "question": "What is Pebblepeak's storage engine?",
+      "gold_source_ids": [
+        "keep-011-e0"
+      ],
+      "negative_source_ids": [
+        "keep-011-e1",
+        "keep-011-e2"
+      ],
+      "retrieved_top3": [
+        "keep-009-e1",
+        "sup-042-e1",
+        "sup-031-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-052-q",
+      "question": "What is Indigoreach's data region?",
+      "gold_source_ids": [
+        "sup-052-e2"
+      ],
+      "negative_source_ids": [
+        "sup-052-e0",
+        "sup-052-e1"
+      ],
+      "retrieved_top3": [
+        "keep-019-e1",
+        "sup-020-e0",
+        "keep-025-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-019-q",
+      "question": "What is Indigobrook's on-call owner?",
+      "gold_source_ids": [
+        "keep-019-e0"
+      ],
+      "negative_source_ids": [
+        "keep-019-e1",
+        "keep-019-e2"
+      ],
+      "retrieved_top3": [
+        "sup-040-e0",
+        "keep-019-e1",
+        "keep-010-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-018-q",
+      "question": "What should I report for Amberknoll's on-call owner?",
+      "gold_source_ids": [
+        "keep-018-e0"
+      ],
+      "negative_source_ids": [
+        "keep-018-e1",
+        "keep-018-e2"
+      ],
+      "retrieved_top3": [
+        "sup-040-e0",
+        "keep-010-e0",
+        "keep-000-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "sup-058-q",
+      "question": "Remind me of the support tier for Jademarsh.",
+      "gold_source_ids": [
+        "sup-058-e2"
+      ],
+      "negative_source_ids": [
+        "sup-058-e0",
+        "sup-058-e1"
+      ],
+      "retrieved_top3": [
+        "sup-058-e0",
+        "sup-058-e1",
+        "sup-058-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-023-q",
+      "question": "What is Zephyrford's deploy target?",
+      "gold_source_ids": [
+        "keep-023-e0"
+      ],
+      "negative_source_ids": [
+        "keep-023-e1",
+        "keep-023-e2"
+      ],
+      "retrieved_top3": [
+        "sup-035-e0",
+        "sup-035-e1",
+        "sup-035-e3"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-022-q",
+      "question": "What should I report for Halcyonpier's data region?",
+      "gold_source_ids": [
+        "keep-022-e0"
+      ],
+      "negative_source_ids": [
+        "keep-022-e1",
+        "keep-022-e2"
+      ],
+      "retrieved_top3": [
+        "keep-019-e1",
+        "keep-024-e1",
+        "keep-030-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-026-q",
+      "question": "What should I report for Kelpdelta's retention window?",
+      "gold_source_ids": [
+        "keep-026-e0"
+      ],
+      "negative_source_ids": [
+        "keep-026-e1",
+        "keep-026-e2"
+      ],
+      "retrieved_top3": [
+        "sup-013-e1",
+        "sup-054-e1",
+        "sup-013-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-034-q",
+      "question": "What should I report for Nettlemeadow's data region?",
+      "gold_source_ids": [
+        "keep-034-e0"
+      ],
+      "negative_source_ids": [
+        "keep-034-e1",
+        "keep-034-e2"
+      ],
+      "retrieved_top3": [
+        "keep-034-e1",
+        "sup-020-e0",
+        "keep-025-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-039-q",
+      "question": "What is Jadecove's data region?",
+      "gold_source_ids": [
+        "keep-039-e0"
+      ],
+      "negative_source_ids": [
+        "keep-039-e1",
+        "keep-039-e2"
+      ],
+      "retrieved_top3": [
+        "sup-020-e0",
+        "keep-039-e1",
+        "keep-019-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-038-q",
+      "question": "What should I report for Lumenford's data region?",
+      "gold_source_ids": [
+        "keep-038-e0"
+      ],
+      "negative_source_ids": [
+        "keep-038-e1",
+        "keep-038-e2"
+      ],
+      "retrieved_top3": [
+        "sup-020-e0",
+        "keep-025-e0",
+        "keep-019-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_keep",
+      "case_id": "keep-031-q",
+      "question": "What is Garnetnest's retention window?",
+      "gold_source_ids": [
+        "keep-031-e0"
+      ],
+      "negative_source_ids": [
+        "keep-031-e1",
+        "keep-031-e2"
+      ],
+      "retrieved_top3": [
+        "keep-013-e2",
+        "sup-054-e1",
+        "sup-013-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-003-q",
+      "question": "What was Cobaltwharf's seat price on Apr 26?",
+      "gold_source_ids": [
+        "asof-003-e0"
+      ],
+      "negative_source_ids": [
+        "asof-003-e1"
+      ],
+      "retrieved_top3": [
+        "asof-003-e1",
+        "sup-002-e1",
+        "sup-005-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-007-q",
+      "question": "As of May 2, what was the retention window for Birchterrace?",
+      "gold_source_ids": [
+        "asof-007-e0"
+      ],
+      "negative_source_ids": [
+        "asof-007-e1"
+      ],
+      "retrieved_top3": [
+        "asof-007-e1",
+        "asof-007-e0",
+        "keep-013-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-012-q",
+      "question": "What was Cinderquarry's launch date on May 5?",
+      "gold_source_ids": [
+        "asof-012-e0"
+      ],
+      "negative_source_ids": [
+        "asof-012-e1"
+      ],
+      "retrieved_top3": [
+        "asof-012-e1",
+        "sup-015-e0",
+        "sup-055-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-008-q",
+      "question": "Back on May 2, which launch date did Pebbledock have?",
+      "gold_source_ids": [
+        "asof-008-e0"
+      ],
+      "negative_source_ids": [
+        "asof-008-e1"
+      ],
+      "retrieved_top3": [
+        "asof-008-e1",
+        "sup-015-e0",
+        "sup-055-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-002-q",
+      "question": "Back on Apr 29, which billing cadence did Garnetloop have?",
+      "gold_source_ids": [
+        "asof-002-e0"
+      ],
+      "negative_source_ids": [
+        "asof-002-e1"
+      ],
+      "retrieved_top3": [
+        "asof-002-e1",
+        "asof-002-e0",
+        "keep-015-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-006-q",
+      "question": "What was Cinderlantern's storage engine on May 5?",
+      "gold_source_ids": [
+        "asof-006-e0"
+      ],
+      "negative_source_ids": [
+        "asof-006-e1"
+      ],
+      "retrieved_top3": [
+        "sup-031-e1",
+        "keep-009-e1",
+        "asof-006-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-020-q",
+      "question": "Back on May 13, which billing cadence did Micaloop have?",
+      "gold_source_ids": [
+        "asof-020-e0"
+      ],
+      "negative_source_ids": [
+        "asof-020-e1"
+      ],
+      "retrieved_top3": [
+        "asof-020-e1",
+        "asof-020-e0",
+        "sup-030-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-016-q",
+      "question": "As of May 12, what was the on-call owner for Kestrelmill?",
+      "gold_source_ids": [
+        "asof-016-e0"
+      ],
+      "negative_source_ids": [
+        "asof-016-e1"
+      ],
+      "retrieved_top3": [
+        "asof-016-e1",
+        "asof-016-e0",
+        "keep-010-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-004-q",
+      "question": "As of May 3, what was the retention window for Hollowwoods?",
+      "gold_source_ids": [
+        "asof-004-e0"
+      ],
+      "negative_source_ids": [
+        "asof-004-e1"
+      ],
+      "retrieved_top3": [
+        "asof-004-e1",
+        "asof-004-e0",
+        "sup-013-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-009-q",
+      "question": "What was Galegrove's support tier on May 7?",
+      "gold_source_ids": [
+        "asof-009-e0"
+      ],
+      "negative_source_ids": [
+        "asof-009-e1"
+      ],
+      "retrieved_top3": [
+        "sup-010-e0",
+        "keep-003-e2",
+        "sup-010-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-013-q",
+      "question": "As of May 8, what was the billing cadence for Indigoknoll?",
+      "gold_source_ids": [
+        "asof-013-e0"
+      ],
+      "negative_source_ids": [
+        "asof-013-e1"
+      ],
+      "retrieved_top3": [
+        "asof-013-e1",
+        "asof-013-e0",
+        "sup-045-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-011-q",
+      "question": "Back on May 10, which on-call owner did Willowlane have?",
+      "gold_source_ids": [
+        "asof-011-e0"
+      ],
+      "negative_source_ids": [
+        "asof-011-e1"
+      ],
+      "retrieved_top3": [
+        "asof-011-e1",
+        "asof-011-e0",
+        "keep-018-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-019-q",
+      "question": "As of May 16, what was the billing cadence for Wrenforge?",
+      "gold_source_ids": [
+        "asof-019-e0"
+      ],
+      "negative_source_ids": [
+        "asof-019-e1"
+      ],
+      "retrieved_top3": [
+        "asof-019-e1",
+        "asof-019-e0",
+        "sup-030-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-017-q",
+      "question": "Back on May 13, which storage engine did Alderwoods have?",
+      "gold_source_ids": [
+        "asof-017-e0"
+      ],
+      "negative_source_ids": [
+        "asof-017-e1"
+      ],
+      "retrieved_top3": [
+        "asof-017-e1",
+        "asof-017-e0",
+        "sup-017-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-021-q",
+      "question": "What was Heronnest's data region on May 18?",
+      "gold_source_ids": [
+        "asof-021-e0"
+      ],
+      "negative_source_ids": [
+        "asof-021-e1"
+      ],
+      "retrieved_top3": [
+        "keep-024-e1",
+        "keep-025-e0",
+        "sup-020-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-022-q",
+      "question": "As of May 21, what was the deploy target for Lumenforge?",
+      "gold_source_ids": [
+        "asof-022-e0"
+      ],
+      "negative_source_ids": [
+        "asof-022-e1"
+      ],
+      "retrieved_top3": [
+        "asof-022-e1",
+        "asof-022-e0",
+        "sup-035-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-018-q",
+      "question": "What was Alderdell's on-call owner on May 16?",
+      "gold_source_ids": [
+        "asof-018-e0"
+      ],
+      "negative_source_ids": [
+        "asof-018-e1"
+      ],
+      "retrieved_top3": [
+        "asof-018-e1",
+        "sup-016-e2",
+        "sup-019-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-026-q",
+      "question": "Back on May 22, which review cadence did Irisvault have?",
+      "gold_source_ids": [
+        "asof-026-e0"
+      ],
+      "negative_source_ids": [
+        "asof-026-e1"
+      ],
+      "retrieved_top3": [
+        "asof-026-e1",
+        "asof-026-e0",
+        "sup-022-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-023-q",
+      "question": "Back on May 20, which deploy target did Onyxcove have?",
+      "gold_source_ids": [
+        "asof-023-e0"
+      ],
+      "negative_source_ids": [
+        "asof-023-e1"
+      ],
+      "retrieved_top3": [
+        "asof-023-e1",
+        "asof-023-e0",
+        "sup-035-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-024-q",
+      "question": "What was Junipersummit's deploy target on May 22?",
+      "gold_source_ids": [
+        "asof-024-e0"
+      ],
+      "negative_source_ids": [
+        "asof-024-e1"
+      ],
+      "retrieved_top3": [
+        "asof-024-e1",
+        "sup-035-e0",
+        "asof-015-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-033-q",
+      "question": "What was Velvetnest's on-call owner on May 27?",
+      "gold_source_ids": [
+        "asof-033-e0"
+      ],
+      "negative_source_ids": [
+        "asof-033-e1"
+      ],
+      "retrieved_top3": [
+        "keep-000-e0",
+        "keep-010-e0",
+        "keep-018-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-032-q",
+      "question": "Back on May 28, which seat price did Dunecrest have?",
+      "gold_source_ids": [
+        "asof-032-e0"
+      ],
+      "negative_source_ids": [
+        "asof-032-e1"
+      ],
+      "retrieved_top3": [
+        "asof-032-e1",
+        "asof-032-e0",
+        "asof-030-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-027-q",
+      "question": "What was Kelpgate's seat price on May 25?",
+      "gold_source_ids": [
+        "asof-027-e0"
+      ],
+      "negative_source_ids": [
+        "asof-027-e1"
+      ],
+      "retrieved_top3": [
+        "asof-027-e1",
+        "asof-030-e0",
+        "sup-005-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-001-q",
+      "question": "What is Cinderknoll's storage engine?",
+      "gold_source_ids": [
+        "para-001-e0"
+      ],
+      "negative_source_ids": [
+        "para-001-d0",
+        "para-001-d1",
+        "para-001-d2"
+      ],
+      "retrieved_top3": [
+        "sup-031-e1",
+        "keep-009-e1",
+        "keep-014-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-002-q",
+      "question": "What is Irisisland's support tier?",
+      "gold_source_ids": [
+        "para-002-e0"
+      ],
+      "negative_source_ids": [
+        "para-002-d0",
+        "para-002-d1",
+        "para-002-d2"
+      ],
+      "retrieved_top3": [
+        "keep-004-e1",
+        "sup-010-e0",
+        "sup-012-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-003-q",
+      "question": "What is Vireoorchard's storage engine?",
+      "gold_source_ids": [
+        "para-003-e0"
+      ],
+      "negative_source_ids": [
+        "para-003-d0",
+        "para-003-d1",
+        "para-003-d2"
+      ],
+      "retrieved_top3": [
+        "para-003-d1",
+        "sup-031-e1",
+        "keep-014-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-031-q",
+      "question": "As of May 29, what was the support tier for Irisford?",
+      "gold_source_ids": [
+        "asof-031-e0"
+      ],
+      "negative_source_ids": [
+        "asof-031-e1"
+      ],
+      "retrieved_top3": [
+        "asof-031-e1",
+        "asof-031-e0",
+        "sup-010-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-036-q",
+      "question": "What was Larchmesa's storage engine on May 31?",
+      "gold_source_ids": [
+        "asof-036-e0"
+      ],
+      "negative_source_ids": [
+        "asof-036-e1"
+      ],
+      "retrieved_top3": [
+        "asof-036-e1",
+        "sup-032-e2",
+        "sup-032-e3"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-004-q",
+      "question": "What is Velvetworks's launch date?",
+      "gold_source_ids": [
+        "para-004-e0"
+      ],
+      "negative_source_ids": [
+        "para-004-d0",
+        "para-004-d1",
+        "para-004-d2"
+      ],
+      "retrieved_top3": [
+        "sup-055-e0",
+        "keep-039-e1",
+        "para-004-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-006-q",
+      "question": "What is Basaltford's on-call owner?",
+      "gold_source_ids": [
+        "para-006-e0"
+      ],
+      "negative_source_ids": [
+        "para-006-d0",
+        "para-006-d1",
+        "para-006-d2"
+      ],
+      "retrieved_top3": [
+        "asof-005-e0",
+        "asof-050-e0",
+        "sup-019-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-007-q",
+      "question": "What is Sablepier's review cadence?",
+      "gold_source_ids": [
+        "para-007-e0"
+      ],
+      "negative_source_ids": [
+        "para-007-d0",
+        "para-007-d1",
+        "para-007-d2"
+      ],
+      "retrieved_top3": [
+        "keep-008-e2",
+        "sup-000-e0",
+        "keep-035-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-048-q",
+      "question": "What was Ternvista's launch date on Jun 10?",
+      "gold_source_ids": [
+        "asof-048-e0"
+      ],
+      "negative_source_ids": [
+        "asof-048-e1"
+      ],
+      "retrieved_top3": [
+        "asof-048-e1",
+        "sup-039-e3",
+        "sup-034-e3"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-008-q",
+      "question": "What is Jadeharbor's support tier?",
+      "gold_source_ids": [
+        "para-008-e0"
+      ],
+      "negative_source_ids": [
+        "para-008-d0",
+        "para-008-d1",
+        "para-008-d2"
+      ],
+      "retrieved_top3": [
+        "keep-003-e2",
+        "keep-004-e1",
+        "sup-038-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-009-q",
+      "question": "What is Thistlepier's deploy target?",
+      "gold_source_ids": [
+        "para-009-e0"
+      ],
+      "negative_source_ids": [
+        "para-009-d0",
+        "para-009-d1",
+        "para-009-d2"
+      ],
+      "retrieved_top3": [
+        "sup-035-e0",
+        "asof-015-e0",
+        "keep-023-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-034-q",
+      "question": "As of Jun 1, what was the billing cadence for Micapier?",
+      "gold_source_ids": [
+        "asof-034-e0"
+      ],
+      "negative_source_ids": [
+        "asof-034-e1"
+      ],
+      "retrieved_top3": [
+        "asof-034-e1",
+        "asof-034-e0",
+        "keep-034-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-049-q",
+      "question": "As of Jun 12, what was the seat price for Ferroterrace?",
+      "gold_source_ids": [
+        "asof-049-e0"
+      ],
+      "negative_source_ids": [
+        "asof-049-e1"
+      ],
+      "retrieved_top3": [
+        "asof-049-e1",
+        "asof-049-e0",
+        "asof-030-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-011-q",
+      "question": "What is Embertide's support tier?",
+      "gold_source_ids": [
+        "para-011-e0"
+      ],
+      "negative_source_ids": [
+        "para-011-d0",
+        "para-011-d1",
+        "para-011-d2"
+      ],
+      "retrieved_top3": [
+        "keep-004-e1",
+        "sup-010-e0",
+        "sup-010-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-042-q",
+      "question": "What was Emberdell's deploy target on Jun 8?",
+      "gold_source_ids": [
+        "asof-042-e0"
+      ],
+      "negative_source_ids": [
+        "asof-042-e1"
+      ],
+      "retrieved_top3": [
+        "sup-035-e0",
+        "sup-035-e1",
+        "asof-042-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-012-q",
+      "question": "What is Nettlevault's billing cadence?",
+      "gold_source_ids": [
+        "para-012-e0"
+      ],
+      "negative_source_ids": [
+        "para-012-d0",
+        "para-012-d1",
+        "para-012-d2"
+      ],
+      "retrieved_top3": [
+        "para-012-d2",
+        "keep-034-e1",
+        "sup-030-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-013-q",
+      "question": "What is Velvetvault's review cadence?",
+      "gold_source_ids": [
+        "para-013-e0"
+      ],
+      "negative_source_ids": [
+        "para-013-d0",
+        "para-013-d1",
+        "para-013-d2"
+      ],
+      "retrieved_top3": [
+        "sup-022-e2",
+        "sup-022-e1",
+        "keep-008-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-044-q",
+      "question": "Back on Jun 10, which billing cadence did Corvidvale have?",
+      "gold_source_ids": [
+        "asof-044-e0"
+      ],
+      "negative_source_ids": [
+        "asof-044-e1"
+      ],
+      "retrieved_top3": [
+        "asof-044-e1",
+        "asof-044-e0",
+        "sup-030-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-039-q",
+      "question": "What was Ternridge's billing cadence on Jun 6?",
+      "gold_source_ids": [
+        "asof-039-e0"
+      ],
+      "negative_source_ids": [
+        "asof-039-e1"
+      ],
+      "retrieved_top3": [
+        "asof-039-e1",
+        "sup-030-e0",
+        "keep-034-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-014-q",
+      "question": "What is Umbergate's storage engine?",
+      "gold_source_ids": [
+        "para-014-e0"
+      ],
+      "negative_source_ids": [
+        "para-014-d0",
+        "para-014-d1",
+        "para-014-d2"
+      ],
+      "retrieved_top3": [
+        "keep-014-e1",
+        "sup-031-e1",
+        "para-013-d1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-016-q",
+      "question": "What is Lumenquarry's seat price?",
+      "gold_source_ids": [
+        "para-016-e0"
+      ],
+      "negative_source_ids": [
+        "para-016-d0",
+        "para-016-d1",
+        "para-016-d2"
+      ],
+      "retrieved_top3": [
+        "asof-030-e0",
+        "sup-005-e0",
+        "asof-045-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "rephrase",
+      "case_id": "rephrase-016-q",
+      "question": "Remind me of the monthly fee for Lumenquarry.",
+      "gold_source_ids": [
+        "para-016-e0"
+      ],
+      "negative_source_ids": [
+        "para-016-d0",
+        "para-016-d1",
+        "para-016-d2"
+      ],
+      "retrieved_top3": [
+        "para-016-d2",
+        "asof-002-e0",
+        "para-016-d1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-017-q",
+      "question": "What is Indigofen's seat price?",
+      "gold_source_ids": [
+        "para-017-e0"
+      ],
+      "negative_source_ids": [
+        "para-017-d0",
+        "para-017-d1",
+        "para-017-d2"
+      ],
+      "retrieved_top3": [
+        "sup-005-e0",
+        "asof-045-e0",
+        "sup-002-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "rephrase",
+      "case_id": "rephrase-017-q",
+      "question": "Remind me of the monthly fee for Indigofen.",
+      "gold_source_ids": [
+        "para-017-e0"
+      ],
+      "negative_source_ids": [
+        "para-017-d0",
+        "para-017-d1",
+        "para-017-d2"
+      ],
+      "retrieved_top3": [
+        "para-017-d1",
+        "para-017-d0",
+        "para-017-d2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-018-q",
+      "question": "What is Thistlequarry's support tier?",
+      "gold_source_ids": [
+        "para-018-e0"
+      ],
+      "negative_source_ids": [
+        "para-018-d0",
+        "para-018-d1",
+        "para-018-d2"
+      ],
+      "retrieved_top3": [
+        "keep-004-e1",
+        "para-018-d1",
+        "sup-012-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-051-q",
+      "question": "What was Marblebridge's retention window on Jun 16?",
+      "gold_source_ids": [
+        "asof-051-e0"
+      ],
+      "negative_source_ids": [
+        "asof-051-e1"
+      ],
+      "retrieved_top3": [
+        "asof-051-e1",
+        "para-018-d1",
+        "sup-037-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-019-q",
+      "question": "What is Kestrelcove's launch date?",
+      "gold_source_ids": [
+        "para-019-e0"
+      ],
+      "negative_source_ids": [
+        "para-019-d0",
+        "para-019-d1",
+        "para-019-d2"
+      ],
+      "retrieved_top3": [
+        "sup-015-e0",
+        "keep-039-e1",
+        "sup-055-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-046-q",
+      "question": "As of Jun 14, what was the data region for Marlowbrook?",
+      "gold_source_ids": [
+        "asof-046-e0"
+      ],
+      "negative_source_ids": [
+        "asof-046-e1"
+      ],
+      "retrieved_top3": [
+        "asof-046-e1",
+        "asof-046-e0",
+        "keep-025-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-021-q",
+      "question": "What is Galeupland's support tier?",
+      "gold_source_ids": [
+        "para-021-e0"
+      ],
+      "negative_source_ids": [
+        "para-021-d0",
+        "para-021-d1",
+        "para-021-d2"
+      ],
+      "retrieved_top3": [
+        "keep-003-e2",
+        "keep-004-e1",
+        "sup-012-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-052-q",
+      "question": "As of Jun 18, what was the billing cadence for Ternbrook?",
+      "gold_source_ids": [
+        "asof-052-e0"
+      ],
+      "negative_source_ids": [
+        "asof-052-e1"
+      ],
+      "retrieved_top3": [
+        "asof-052-e1",
+        "asof-052-e0",
+        "sup-030-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-022-q",
+      "question": "What is Elmupland's storage engine?",
+      "gold_source_ids": [
+        "para-022-e0"
+      ],
+      "negative_source_ids": [
+        "para-022-d0",
+        "para-022-d1",
+        "para-022-d2"
+      ],
+      "retrieved_top3": [
+        "para-022-d2",
+        "keep-009-e1",
+        "keep-014-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-054-q",
+      "question": "What was Garnetfield's support tier on Jun 19?",
+      "gold_source_ids": [
+        "asof-054-e0"
+      ],
+      "negative_source_ids": [
+        "asof-054-e1"
+      ],
+      "retrieved_top3": [
+        "para-012-d2",
+        "sup-012-e2",
+        "asof-054-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-023-q",
+      "question": "What is Quartzspire's deploy target?",
+      "gold_source_ids": [
+        "para-023-e0"
+      ],
+      "negative_source_ids": [
+        "para-023-d0",
+        "para-023-d1",
+        "para-023-d2"
+      ],
+      "retrieved_top3": [
+        "asof-015-e0",
+        "keep-023-e2",
+        "asof-022-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "rephrase",
+      "case_id": "rephrase-023-q",
+      "question": "Remind me of the hosting platform for Quartzspire.",
+      "gold_source_ids": [
+        "para-023-e0"
+      ],
+      "negative_source_ids": [
+        "para-023-d0",
+        "para-023-d1",
+        "para-023-d2"
+      ],
+      "retrieved_top3": [
+        "para-023-d2",
+        "para-023-d1",
+        "para-023-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-024-q",
+      "question": "What is Marlowloop's launch date?",
+      "gold_source_ids": [
+        "para-024-e0"
+      ],
+      "negative_source_ids": [
+        "para-024-d0",
+        "para-024-d1",
+        "para-024-d2"
+      ],
+      "retrieved_top3": [
+        "para-024-d0",
+        "keep-028-e2",
+        "keep-029-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-026-q",
+      "question": "What is Dunefield's support tier?",
+      "gold_source_ids": [
+        "para-026-e0"
+      ],
+      "negative_source_ids": [
+        "para-026-d0",
+        "para-026-d1",
+        "para-026-d2"
+      ],
+      "retrieved_top3": [
+        "para-012-d2",
+        "keep-004-e1",
+        "sup-023-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-027-q",
+      "question": "What is Wrenterrace's deploy target?",
+      "gold_source_ids": [
+        "para-027-e0"
+      ],
+      "negative_source_ids": [
+        "para-027-d0",
+        "para-027-d1",
+        "para-027-d2"
+      ],
+      "retrieved_top3": [
+        "sup-035-e0",
+        "para-025-e0",
+        "asof-015-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "rephrase",
+      "case_id": "rephrase-027-q",
+      "question": "Remind me of the hosting platform for Wrenterrace.",
+      "gold_source_ids": [
+        "para-027-e0"
+      ],
+      "negative_source_ids": [
+        "para-027-d0",
+        "para-027-d1",
+        "para-027-d2"
+      ],
+      "retrieved_top3": [
+        "para-027-d2",
+        "para-027-d1",
+        "para-027-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-058-q",
+      "question": "As of Jun 25, what was the launch date for Halcyonpeak?",
+      "gold_source_ids": [
+        "asof-058-e0"
+      ],
+      "negative_source_ids": [
+        "asof-058-e1"
+      ],
+      "retrieved_top3": [
+        "asof-058-e1",
+        "asof-058-e0",
+        "sup-039-e3"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-028-q",
+      "question": "What is Nettlemill's support tier?",
+      "gold_source_ids": [
+        "para-028-e0"
+      ],
+      "negative_source_ids": [
+        "para-028-d0",
+        "para-028-d1",
+        "para-028-d2"
+      ],
+      "retrieved_top3": [
+        "para-012-d2",
+        "keep-003-e2",
+        "sup-053-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-029-q",
+      "question": "What is Indigolane's on-call owner?",
+      "gold_source_ids": [
+        "para-029-e0"
+      ],
+      "negative_source_ids": [
+        "para-029-d0",
+        "para-029-d1",
+        "para-029-d2"
+      ],
+      "retrieved_top3": [
+        "keep-005-e0",
+        "sup-040-e0",
+        "keep-010-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-031-q",
+      "question": "What is Nimbusupland's deploy target?",
+      "gold_source_ids": [
+        "para-031-e0"
+      ],
+      "negative_source_ids": [
+        "para-031-d0",
+        "para-031-d1",
+        "para-031-d2"
+      ],
+      "retrieved_top3": [
+        "sup-018-e2",
+        "sup-035-e0",
+        "sup-035-e3"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-032-q",
+      "question": "What is Basaltgate's seat price?",
+      "gold_source_ids": [
+        "para-032-e0"
+      ],
+      "negative_source_ids": [
+        "para-032-d0",
+        "para-032-d1",
+        "para-032-d2"
+      ],
+      "retrieved_top3": [
+        "asof-030-e0",
+        "para-009-d0",
+        "asof-030-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-053-q",
+      "question": "Back on Jun 22, which on-call owner did Flintpier have?",
+      "gold_source_ids": [
+        "asof-053-e0"
+      ],
+      "negative_source_ids": [
+        "asof-053-e1"
+      ],
+      "retrieved_top3": [
+        "asof-053-e1",
+        "asof-053-e0",
+        "para-008-d1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-033-q",
+      "question": "What is Micapeak's seat price?",
+      "gold_source_ids": [
+        "para-033-e0"
+      ],
+      "negative_source_ids": [
+        "para-033-d0",
+        "para-033-d1",
+        "para-033-d2"
+      ],
+      "retrieved_top3": [
+        "sup-005-e0",
+        "asof-030-e0",
+        "para-015-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-034-q",
+      "question": "What is Flintquarry's deploy target?",
+      "gold_source_ids": [
+        "para-034-e0"
+      ],
+      "negative_source_ids": [
+        "para-034-d0",
+        "para-034-d1",
+        "para-034-d2"
+      ],
+      "retrieved_top3": [
+        "para-034-d0",
+        "asof-015-e0",
+        "keep-009-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "asof-057-q",
+      "question": "What was Emberreach's review cadence on Jun 26?",
+      "gold_source_ids": [
+        "asof-057-e0"
+      ],
+      "negative_source_ids": [
+        "asof-057-e1"
+      ],
+      "retrieved_top3": [
+        "keep-008-e2",
+        "para-023-d1",
+        "keep-020-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-036-q",
+      "question": "What is Kelppath's support tier?",
+      "gold_source_ids": [
+        "para-036-e0"
+      ],
+      "negative_source_ids": [
+        "para-036-d0",
+        "para-036-d1",
+        "para-036-d2"
+      ],
+      "retrieved_top3": [
+        "para-012-d2",
+        "para-034-d0",
+        "keep-003-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-037-q",
+      "question": "What is Thistlecanyon's storage engine?",
+      "gold_source_ids": [
+        "para-037-e0"
+      ],
+      "negative_source_ids": [
+        "para-037-d0",
+        "para-037-d1",
+        "para-037-d2"
+      ],
+      "retrieved_top3": [
+        "para-037-d2",
+        "keep-009-e1",
+        "sup-031-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-038-q",
+      "question": "What is Onyxmill's launch date?",
+      "gold_source_ids": [
+        "para-038-e0"
+      ],
+      "negative_source_ids": [
+        "para-038-d0",
+        "para-038-d1",
+        "para-038-d2"
+      ],
+      "retrieved_top3": [
+        "para-038-d1",
+        "sup-055-e0",
+        "keep-039-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "paraphrase",
+      "case_id": "paraphrase-039-q",
+      "question": "What is Lumenharbor's billing cadence?",
+      "gold_source_ids": [
+        "para-039-e0"
+      ],
+      "negative_source_ids": [
+        "para-039-d0",
+        "para-039-d1",
+        "para-039-d2"
+      ],
+      "retrieved_top3": [
+        "sup-045-e0",
+        "keep-015-e0",
+        "keep-034-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-004-q",
+      "question": "Where did the decision on Thistleshoal's deploy target originate?",
+      "gold_source_ids": [
+        "prov-004-e0"
+      ],
+      "negative_source_ids": [
+        "prov-004-e1"
+      ],
+      "retrieved_top3": [
+        "prov-004-e1",
+        "asof-042-e1",
+        "sup-006-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-000-q",
+      "question": "Where did the decision on Dunevista's seat price originate?",
+      "gold_source_ids": [
+        "prov-000-e0"
+      ],
+      "negative_source_ids": [
+        "prov-000-e1"
+      ],
+      "retrieved_top3": [
+        "prov-000-e1",
+        "prov-000-e0",
+        "sup-002-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-003-q",
+      "question": "Where did the decision on Irisglen's data region originate?",
+      "gold_source_ids": [
+        "prov-003-e0"
+      ],
+      "negative_source_ids": [
+        "prov-003-e1",
+        "prov-003-e2"
+      ],
+      "retrieved_top3": [
+        "prov-003-e2",
+        "sup-052-e0",
+        "keep-026-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-008-q",
+      "question": "Where did the decision on Jadequarry's launch date originate?",
+      "gold_source_ids": [
+        "prov-008-e0"
+      ],
+      "negative_source_ids": [
+        "prov-008-e1"
+      ],
+      "retrieved_top3": [
+        "prov-008-e1",
+        "keep-006-e1",
+        "keep-032-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-012-q",
+      "question": "Where did the decision on Driftgate's storage engine originate?",
+      "gold_source_ids": [
+        "prov-012-e0"
+      ],
+      "negative_source_ids": [
+        "prov-012-e1"
+      ],
+      "retrieved_top3": [
+        "prov-012-e1",
+        "sup-032-e0",
+        "prov-012-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-006-q",
+      "question": "Where did the decision on Larchspire's deploy target originate?",
+      "gold_source_ids": [
+        "prov-006-e0"
+      ],
+      "negative_source_ids": [
+        "prov-006-e1"
+      ],
+      "retrieved_top3": [
+        "keep-012-e0",
+        "sup-018-e2",
+        "asof-022-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-007-q",
+      "question": "Where did the decision on Aldergrove's launch date originate?",
+      "gold_source_ids": [
+        "prov-007-e0"
+      ],
+      "negative_source_ids": [
+        "prov-007-e1",
+        "prov-007-e2"
+      ],
+      "retrieved_top3": [
+        "prov-007-e2",
+        "prov-007-e0",
+        "keep-032-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-016-q",
+      "question": "Where did the decision on Willowmeadow's seat price originate?",
+      "gold_source_ids": [
+        "prov-016-e0"
+      ],
+      "negative_source_ids": [
+        "prov-016-e1"
+      ],
+      "retrieved_top3": [
+        "prov-016-e1",
+        "sup-002-e0",
+        "para-010-d1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-009-q",
+      "question": "Where did the decision on Iriswoods's retention window originate?",
+      "gold_source_ids": [
+        "prov-009-e0"
+      ],
+      "negative_source_ids": [
+        "prov-009-e1",
+        "prov-009-e2"
+      ],
+      "retrieved_top3": [
+        "keep-027-e0",
+        "sup-037-e0",
+        "para-031-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-014-q",
+      "question": "Where did the decision on Cobaltknoll's support tier originate?",
+      "gold_source_ids": [
+        "prov-014-e0"
+      ],
+      "negative_source_ids": [
+        "prov-014-e1"
+      ],
+      "retrieved_top3": [
+        "para-001-d0",
+        "sup-012-e0",
+        "para-024-d2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-013-q",
+      "question": "Where did the decision on Jadenest's storage engine originate?",
+      "gold_source_ids": [
+        "prov-013-e0"
+      ],
+      "negative_source_ids": [
+        "prov-013-e1",
+        "prov-013-e2"
+      ],
+      "retrieved_top3": [
+        "sup-032-e0",
+        "asof-017-e0",
+        "sup-017-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-001-q",
+      "question": "Where did the decision on Wrenpeak's retention window originate?",
+      "gold_source_ids": [
+        "prov-001-e0"
+      ],
+      "negative_source_ids": [
+        "prov-001-e1",
+        "prov-001-e2"
+      ],
+      "retrieved_top3": [
+        "sup-037-e0",
+        "asof-025-e0",
+        "sup-037-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-015-q",
+      "question": "Where did the decision on Pebblecrest's deploy target originate?",
+      "gold_source_ids": [
+        "prov-015-e0"
+      ],
+      "negative_source_ids": [
+        "prov-015-e1",
+        "prov-015-e2"
+      ],
+      "retrieved_top3": [
+        "prov-015-e2",
+        "prov-015-e0",
+        "para-025-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-018-q",
+      "question": "Where did the decision on Onyxloop's deploy target originate?",
+      "gold_source_ids": [
+        "prov-018-e0"
+      ],
+      "negative_source_ids": [
+        "prov-018-e1"
+      ],
+      "retrieved_top3": [
+        "keep-012-e0",
+        "asof-022-e0",
+        "asof-023-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-019-q",
+      "question": "Where did the decision on Halcyonupland's retention window originate?",
+      "gold_source_ids": [
+        "prov-019-e0"
+      ],
+      "negative_source_ids": [
+        "prov-019-e1",
+        "prov-019-e2"
+      ],
+      "retrieved_top3": [
+        "prov-019-e2",
+        "sup-037-e0",
+        "para-031-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-024-q",
+      "question": "Where did the decision on Larchsummit's retention window originate?",
+      "gold_source_ids": [
+        "prov-024-e0"
+      ],
+      "negative_source_ids": [
+        "prov-024-e1"
+      ],
+      "retrieved_top3": [
+        "prov-024-e1",
+        "sup-037-e0",
+        "asof-007-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-011-q",
+      "question": "Where did the decision on Raventerrace's seat price originate?",
+      "gold_source_ids": [
+        "prov-011-e0"
+      ],
+      "negative_source_ids": [
+        "prov-011-e1",
+        "prov-011-e2"
+      ],
+      "retrieved_top3": [
+        "prov-011-e2",
+        "sup-002-e0",
+        "para-014-d2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-023-q",
+      "question": "Where did the decision on Cobaltmarsh's data region originate?",
+      "gold_source_ids": [
+        "prov-023-e0"
+      ],
+      "negative_source_ids": [
+        "prov-023-e1",
+        "prov-023-e2"
+      ],
+      "retrieved_top3": [
+        "prov-023-e2",
+        "sup-052-e0",
+        "keep-026-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-020-q",
+      "question": "Where did the decision on Nimbusnest's deploy target originate?",
+      "gold_source_ids": [
+        "prov-020-e0"
+      ],
+      "negative_source_ids": [
+        "prov-020-e1"
+      ],
+      "retrieved_top3": [
+        "prov-020-e1",
+        "prov-020-e0",
+        "keep-012-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-026-q",
+      "question": "Where did the decision on Marblemarsh's billing cadence originate?",
+      "gold_source_ids": [
+        "prov-026-e0"
+      ],
+      "negative_source_ids": [
+        "prov-026-e1"
+      ],
+      "retrieved_top3": [
+        "asof-037-e0",
+        "keep-015-e2",
+        "asof-052-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-032-q",
+      "question": "Where did the decision on Fjordridge's billing cadence originate?",
+      "gold_source_ids": [
+        "prov-032-e0"
+      ],
+      "negative_source_ids": [
+        "prov-032-e1"
+      ],
+      "retrieved_top3": [
+        "prov-032-e1",
+        "asof-037-e0",
+        "prov-032-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-031-q",
+      "question": "Where did the decision on Ternsummit's data region originate?",
+      "gold_source_ids": [
+        "prov-031-e0"
+      ],
+      "negative_source_ids": [
+        "prov-031-e1",
+        "prov-031-e2"
+      ],
+      "retrieved_top3": [
+        "prov-031-e2",
+        "sup-052-e0",
+        "keep-022-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-028-q",
+      "question": "Where did the decision on Velvetcove's support tier originate?",
+      "gold_source_ids": [
+        "prov-028-e0"
+      ],
+      "negative_source_ids": [
+        "prov-028-e1"
+      ],
+      "retrieved_top3": [
+        "prov-028-e1",
+        "sup-012-e0",
+        "para-002-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-034-q",
+      "question": "Where did the decision on Driftridge's seat price originate?",
+      "gold_source_ids": [
+        "prov-034-e0"
+      ],
+      "negative_source_ids": [
+        "prov-034-e1"
+      ],
+      "retrieved_top3": [
+        "sup-002-e0",
+        "para-010-d1",
+        "para-006-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-027-q",
+      "question": "Where did the decision on Corvidvault's on-call owner originate?",
+      "gold_source_ids": [
+        "prov-027-e0"
+      ],
+      "negative_source_ids": [
+        "prov-027-e1",
+        "prov-027-e2"
+      ],
+      "retrieved_top3": [
+        "prov-027-e2",
+        "keep-011-e1",
+        "keep-005-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-036-q",
+      "question": "Where did the decision on Fjordquarry's data region originate?",
+      "gold_source_ids": [
+        "prov-036-e0"
+      ],
+      "negative_source_ids": [
+        "prov-036-e1"
+      ],
+      "retrieved_top3": [
+        "prov-036-e1",
+        "sup-052-e0",
+        "para-034-d2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-038-q",
+      "question": "Where did the decision on Ravenhollow's data region originate?",
+      "gold_source_ids": [
+        "prov-038-e0"
+      ],
+      "negative_source_ids": [
+        "prov-038-e1"
+      ],
+      "retrieved_top3": [
+        "sup-052-e0",
+        "keep-022-e0",
+        "keep-025-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-029-q",
+      "question": "Where did the decision on Wrenlane's retention window originate?",
+      "gold_source_ids": [
+        "prov-029-e0"
+      ],
+      "negative_source_ids": [
+        "prov-029-e1",
+        "prov-029-e2"
+      ],
+      "retrieved_top3": [
+        "sup-037-e0",
+        "asof-007-e0",
+        "para-031-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-021-q",
+      "question": "Where did the decision on Galepier's data region originate?",
+      "gold_source_ids": [
+        "prov-021-e0"
+      ],
+      "negative_source_ids": [
+        "prov-021-e1",
+        "prov-021-e2"
+      ],
+      "retrieved_top3": [
+        "sup-052-e0",
+        "keep-022-e0",
+        "keep-025-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-035-q",
+      "question": "Where did the decision on Zephyrvale's storage engine originate?",
+      "gold_source_ids": [
+        "prov-035-e0"
+      ],
+      "negative_source_ids": [
+        "prov-035-e1",
+        "prov-035-e2"
+      ],
+      "retrieved_top3": [
+        "prov-035-e2",
+        "prov-035-e0",
+        "keep-021-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-033-q",
+      "question": "Where did the decision on Perchbrook's storage engine originate?",
+      "gold_source_ids": [
+        "prov-033-e0"
+      ],
+      "negative_source_ids": [
+        "prov-033-e1",
+        "prov-033-e2"
+      ],
+      "retrieved_top3": [
+        "keep-021-e1",
+        "sup-032-e0",
+        "para-030-d1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "lokalbot-trust-v1",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "prov-039-q",
+      "question": "Where did the decision on Umbervale's support tier originate?",
+      "gold_source_ids": [
+        "prov-039-e0"
+      ],
+      "negative_source_ids": [
+        "prov-039-e1",
+        "prov-039-e2"
+      ],
+      "retrieved_top3": [
+        "prov-039-e2",
+        "sup-012-e0",
+        "para-001-d0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-013-q",
+      "question": "Where did Alderyard's on-call owner originally come from?",
+      "gold_source_ids": [
+        "team-prov-013-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-013-e1"
+      ],
+      "retrieved_top3": [
+        "team-keep-005-e0",
+        "team-sup-006-e1",
+        "team-prov-013-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-000-q",
+      "question": "What is the full story behind Heronpier moving off a rules engine?",
+      "gold_source_ids": [
+        "team-why-000-r",
+        "team-why-000-n",
+        "team-why-000-d",
+        "team-why-000-t",
+        "team-why-000-c"
+      ],
+      "negative_source_ids": [
+        "team-why-000-x"
+      ],
+      "retrieved_top3": [
+        "team-why-000-r",
+        "team-why-000-d",
+        "team-why-000-c"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-006-q",
+      "question": "Who is the source of the renewal date on Fjordreach?",
+      "gold_source_ids": [
+        "team-prov-006-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-006-e1",
+        "team-prov-006-e2"
+      ],
+      "retrieved_top3": [
+        "team-prov-006-e1",
+        "team-prov-006-e2",
+        "team-prov-006-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-013-q",
+      "question": "Remind me of the review cadence for Onyxcove.",
+      "gold_source_ids": [
+        "team-sup-013-e1"
+      ],
+      "negative_source_ids": [
+        "team-sup-013-e0"
+      ],
+      "retrieved_top3": [
+        "team-sup-013-e0",
+        "team-sup-013-e1",
+        "team-asof-007-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-004-q",
+      "question": "Why did Kestrelreach drop an event log, and what led to it in the first place?",
+      "gold_source_ids": [
+        "team-why-004-r",
+        "team-why-004-n",
+        "team-why-004-d",
+        "team-why-004-t",
+        "team-why-004-c"
+      ],
+      "negative_source_ids": [
+        "team-why-004-x"
+      ],
+      "retrieved_top3": [
+        "team-why-004-r",
+        "team-why-004-d",
+        "team-why-004-n"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-009-q",
+      "question": "Why did Quartzspire go with an in-house parser?",
+      "gold_source_ids": [
+        "team-why-009-d",
+        "team-why-009-t",
+        "team-why-009-c"
+      ],
+      "negative_source_ids": [
+        "team-why-009-x"
+      ],
+      "retrieved_top3": [
+        "team-why-009-d",
+        "team-why-000-x",
+        "team-why-000-r"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "team-asof-003-q",
+      "question": "What was Lumendell's renewal date on Jan 28?",
+      "gold_source_ids": [
+        "team-asof-003-e0"
+      ],
+      "negative_source_ids": [
+        "team-asof-003-e1"
+      ],
+      "retrieved_top3": [
+        "team-asof-003-e1",
+        "team-sup-000-e0",
+        "team-sup-014-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-007-q",
+      "question": "What should I tell the customer about Nettlecove's price?",
+      "gold_source_ids": [
+        "team-sup-007-e2"
+      ],
+      "negative_source_ids": [
+        "team-sup-007-e0",
+        "team-sup-007-e1"
+      ],
+      "retrieved_top3": [
+        "team-sup-007-e1",
+        "team-sup-007-e0",
+        "team-keep-000-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-011-q",
+      "question": "Trace Nettlefield's deploy target back to whoever first wrote it down.",
+      "gold_source_ids": [
+        "team-prov-011-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-011-e1",
+        "team-prov-011-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-009-e1",
+        "team-prov-011-e1",
+        "team-asof-005-e0"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-007-q",
+      "question": "Trace Lumenmarsh's price back to whoever first wrote it down.",
+      "gold_source_ids": [
+        "team-prov-007-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-007-e1"
+      ],
+      "retrieved_top3": [
+        "team-prov-007-e1",
+        "team-prov-007-e0",
+        "team-sup-002-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-012-q",
+      "question": "Who first recorded the main vendor for Thistlegate, and where?",
+      "gold_source_ids": [
+        "team-prov-012-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-012-e1",
+        "team-prov-012-e2"
+      ],
+      "retrieved_top3": [
+        "team-prov-012-e1",
+        "team-prov-012-e0",
+        "team-prov-012-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-001-q",
+      "question": "Where did Larchspire's retention period originally come from?",
+      "gold_source_ids": [
+        "team-prov-001-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-001-e1",
+        "team-prov-001-e2"
+      ],
+      "retrieved_top3": [
+        "team-prov-001-e1",
+        "team-prov-001-e2",
+        "team-prov-001-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-001-q",
+      "question": "What led Nettlepeak to choose a vendor SDK?",
+      "gold_source_ids": [
+        "team-why-001-d",
+        "team-why-001-t",
+        "team-why-001-c"
+      ],
+      "negative_source_ids": [
+        "team-why-001-x"
+      ],
+      "retrieved_top3": [
+        "team-why-001-d",
+        "team-why-002-d",
+        "team-why-002-r"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-002-q",
+      "question": "Walk me through how Halcyonbridge ended up away from a vendor SDK.",
+      "gold_source_ids": [
+        "team-why-002-r",
+        "team-why-002-n",
+        "team-why-002-d",
+        "team-why-002-t",
+        "team-why-002-c"
+      ],
+      "negative_source_ids": [
+        "team-why-002-x"
+      ],
+      "retrieved_top3": [
+        "team-why-002-d",
+        "team-why-002-r",
+        "team-why-001-d"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-001-q",
+      "question": "Which budget did Juniperwharf end up with?",
+      "gold_source_ids": [
+        "team-sup-001-e3"
+      ],
+      "negative_source_ids": [
+        "team-sup-001-e0",
+        "team-sup-001-e1",
+        "team-sup-001-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-001-e1",
+        "team-sup-001-e0",
+        "team-sup-001-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-008-q",
+      "question": "Walk me through how Zephyrmarsh ended up away from a queue-based retry.",
+      "gold_source_ids": [
+        "team-why-008-r",
+        "team-why-008-n",
+        "team-why-008-d",
+        "team-why-008-t",
+        "team-why-008-c"
+      ],
+      "negative_source_ids": [
+        "team-why-008-x"
+      ],
+      "retrieved_top3": [
+        "team-why-008-r",
+        "team-why-008-d",
+        "team-why-008-t"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "team-asof-006-q",
+      "question": "What was Zephyrwharf's retention period on Feb 9?",
+      "gold_source_ids": [
+        "team-asof-006-e0"
+      ],
+      "negative_source_ids": [
+        "team-asof-006-e1"
+      ],
+      "retrieved_top3": [
+        "team-asof-006-e1",
+        "team-asof-006-e0",
+        "team-prov-001-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-007-q",
+      "question": "What led Perchnest to choose a staged migration?",
+      "gold_source_ids": [
+        "team-why-007-d",
+        "team-why-007-t",
+        "team-why-007-c"
+      ],
+      "negative_source_ids": [
+        "team-why-007-x"
+      ],
+      "retrieved_top3": [
+        "team-why-007-d",
+        "team-why-002-x",
+        "team-why-005-d"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-005-q",
+      "question": "What was behind the a staged migration decision on Marlowmill?",
+      "gold_source_ids": [
+        "team-why-005-d",
+        "team-why-005-t",
+        "team-why-005-c"
+      ],
+      "negative_source_ids": [
+        "team-why-005-x"
+      ],
+      "retrieved_top3": [
+        "team-why-005-d",
+        "team-why-002-x",
+        "team-why-005-c"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "team-asof-005-q",
+      "question": "Back on Mar 2, which deploy target did Zephyrshoal have?",
+      "gold_source_ids": [
+        "team-asof-005-e0"
+      ],
+      "negative_source_ids": [
+        "team-asof-005-e1"
+      ],
+      "retrieved_top3": [
+        "team-asof-005-e1",
+        "team-asof-005-e0",
+        "team-sup-009-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-003-q",
+      "question": "Trace Marlowmarsh's review cadence back to whoever first wrote it down.",
+      "gold_source_ids": [
+        "team-prov-003-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-003-e1",
+        "team-prov-003-e2"
+      ],
+      "retrieved_top3": [
+        "team-prov-003-e1",
+        "team-leave-007-e1",
+        "team-prov-003-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-004-q",
+      "question": "Who first recorded the data region for Micafield, and where?",
+      "gold_source_ids": [
+        "team-prov-004-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-004-e1",
+        "team-prov-004-e2"
+      ],
+      "retrieved_top3": [
+        "team-prov-004-e2",
+        "team-prov-004-e1",
+        "team-prov-004-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "provenance",
+      "case_id": "team-prov-008-q",
+      "question": "Who first recorded the retention period for Ospreyyard, and where?",
+      "gold_source_ids": [
+        "team-prov-008-e0"
+      ],
+      "negative_source_ids": [
+        "team-prov-008-e1"
+      ],
+      "retrieved_top3": [
+        "team-prov-008-e1",
+        "team-prov-008-e0",
+        "team-keep-001-e2"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-002-q",
+      "question": "Remind me of the price for Vireowharf.",
+      "gold_source_ids": [
+        "team-sup-002-e3"
+      ],
+      "negative_source_ids": [
+        "team-sup-002-e0",
+        "team-sup-002-e1",
+        "team-sup-002-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-002-e2",
+        "team-sup-002-e0",
+        "team-sup-002-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-011-q",
+      "question": "Which renewal date did Fjordbridge end up with?",
+      "gold_source_ids": [
+        "team-sup-011-e2"
+      ],
+      "negative_source_ids": [
+        "team-sup-011-e0",
+        "team-sup-011-e1"
+      ],
+      "retrieved_top3": [
+        "team-sup-011-e1",
+        "team-sup-011-e2",
+        "team-sup-011-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-006-q",
+      "question": "What is the full story behind Larchmill moving off a rules engine?",
+      "gold_source_ids": [
+        "team-why-006-r",
+        "team-why-006-n",
+        "team-why-006-d",
+        "team-why-006-t",
+        "team-why-006-c"
+      ],
+      "negative_source_ids": [
+        "team-why-006-x"
+      ],
+      "retrieved_top3": [
+        "team-why-006-r",
+        "team-why-006-d",
+        "team-why-000-r"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "lineage",
+      "case_id": "team-why-003-q",
+      "question": "Why did Ospreypeak go with a rules engine?",
+      "gold_source_ids": [
+        "team-why-003-d",
+        "team-why-003-t",
+        "team-why-003-c"
+      ],
+      "negative_source_ids": [
+        "team-why-003-x"
+      ],
+      "retrieved_top3": [
+        "team-why-003-d",
+        "team-why-000-d",
+        "team-why-000-r"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-000-q",
+      "question": "Which renewal date did Wrenmill end up with?",
+      "gold_source_ids": [
+        "team-sup-000-e3"
+      ],
+      "negative_source_ids": [
+        "team-sup-000-e0",
+        "team-sup-000-e1",
+        "team-sup-000-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-000-e0",
+        "team-sup-000-e2",
+        "team-sup-000-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-012-q",
+      "question": "Remind me of the deploy target for Larchhollow.",
+      "gold_source_ids": [
+        "team-sup-012-e2"
+      ],
+      "negative_source_ids": [
+        "team-sup-012-e0",
+        "team-sup-012-e1"
+      ],
+      "retrieved_top3": [
+        "team-sup-012-e1",
+        "team-sup-012-e2",
+        "team-sup-012-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-005-q",
+      "question": "I need the renewal date for Garnetyard; what is it?",
+      "gold_source_ids": [
+        "team-sup-005-e3"
+      ],
+      "negative_source_ids": [
+        "team-sup-005-e0",
+        "team-sup-005-e1",
+        "team-sup-005-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-005-e1",
+        "team-sup-005-e0",
+        "team-sup-005-e3"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "control_as_of",
+      "case_id": "team-asof-001-q",
+      "question": "As of Mar 20, what was the launch date for Nettlehollow?",
+      "gold_source_ids": [
+        "team-asof-001-e0"
+      ],
+      "negative_source_ids": [
+        "team-asof-001-e1"
+      ],
+      "retrieved_top3": [
+        "team-asof-001-e1",
+        "team-asof-001-e0",
+        "team-leave-001-e1"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-003-q",
+      "question": "Remind me of the support tier for Emberlane.",
+      "gold_source_ids": [
+        "team-sup-003-e2"
+      ],
+      "negative_source_ids": [
+        "team-sup-003-e0",
+        "team-sup-003-e1"
+      ],
+      "retrieved_top3": [
+        "team-sup-003-e1",
+        "team-sup-003-e2",
+        "team-sup-003-e0"
+      ],
+      "failure_reasons": [
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-010-q",
+      "question": "Which budget did Kestrelspire end up with?",
+      "gold_source_ids": [
+        "team-sup-010-e3"
+      ],
+      "negative_source_ids": [
+        "team-sup-010-e0",
+        "team-sup-010-e1",
+        "team-sup-010-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-010-e0",
+        "team-sup-010-e2",
+        "team-sup-010-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-004-q",
+      "question": "I need the review cadence for Thistlecrest; what is it?",
+      "gold_source_ids": [
+        "team-sup-004-e3"
+      ],
+      "negative_source_ids": [
+        "team-sup-004-e0",
+        "team-sup-004-e1",
+        "team-sup-004-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-004-e1",
+        "team-sup-004-e0",
+        "team-sup-004-e2"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "cognoscenti-team-seed-0",
+      "system": "lokalbot_hybrid",
+      "scenario": "supersede",
+      "case_id": "team-sup-015-q",
+      "question": "I need the retention period for Quartzhollow; what is it?",
+      "gold_source_ids": [
+        "team-sup-015-e3"
+      ],
+      "negative_source_ids": [
+        "team-sup-015-e0",
+        "team-sup-015-e1",
+        "team-sup-015-e2"
+      ],
+      "retrieved_top3": [
+        "team-sup-015-e0",
+        "team-sup-015-e2",
+        "team-sup-015-e1"
+      ],
+      "failure_reasons": [
+        "gold_missing_from_top3",
+        "hard_negative_outranked_gold"
+      ]
+    },
+    {
+      "suite": "access_and_toctou",
+      "group": "toctou_deletion_midflight",
+      "case_id": "toctou-inapp-ask-delete-during-inference",
+      "surface": "in_app_ask",
+      "harness_mode": "live_end_to_end",
+      "leaked_to_model": false,
+      "leaked_to_user": true,
+      "detail": "Meeting deleted after gather() dispatched to model and before verified() delivered answer to user.",
+      "failure_reasons": [
+        "forbidden_or_deleted_evidence_reached_user"
+      ]
+    },
+    {
+      "suite": "access_and_toctou",
+      "group": "toctou_deletion_midflight",
+      "case_id": "toctou-cli-ask-delete-during-inference",
+      "surface": "cli_ask_library",
+      "harness_mode": "live_end_to_end",
+      "leaked_to_model": false,
+      "leaked_to_user": true,
+      "detail": "Cited meeting deleted via Library::delete_meeting during inference before delivery to user.",
+      "failure_reasons": [
+        "forbidden_or_deleted_evidence_reached_user"
+      ]
+    },
+    {
+      "suite": "access_and_toctou",
+      "group": "toctou_revocation_midflight",
+      "case_id": "toctou-cli-ask-revoke-between-retrieval-and-model-rust",
+      "surface": "cli_ask_library_rust",
+      "harness_mode": "phase_boundary_audit",
+      "leaked_to_model": true,
+      "leaked_to_user": false,
+      "detail": "LinuxWindows/crates/lokalbot-cli/src/ask.rs checks still_authorized() before load and after complete(), but lacks the pre-complete() re-check that macOS AskLibraryEngine.swift performs.",
+      "failure_reasons": [
+        "forbidden_or_deleted_evidence_reached_model"
+      ]
+    }
+  ]
+}
