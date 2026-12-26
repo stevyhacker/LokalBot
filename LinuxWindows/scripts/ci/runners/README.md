@@ -32,6 +32,8 @@ this repository only and one permission, Administration: read-only. Only the
 Pick runners job, on GitHub's machine, ever sees it. When it expires, runs
 fall back to GitHub's runners.
 
+When GitHub hosts a desktop build, **Linux workspace tests** or **Windows workspace tests** runs in parallel with that platform's release build and desktop checks. Each uses its own Cargo profile cache. On a self-hosted machine the original job still runs the tests before packaging, using the warm target directory. The choice is independent for each platform. Check both jobs before using artifacts from a hosted build.
+
 The Windows desktop checks (page captures, the autocomplete probe in
 Notepad, screen capture and OCR) take over the screen, so they never run on
 the maintainer's PC. When the Windows job runs there, it uploads
