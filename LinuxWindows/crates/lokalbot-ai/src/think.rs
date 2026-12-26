@@ -1790,7 +1790,7 @@ fn post_chat_within(
     body: &Value,
     timeout: Duration,
 ) -> Result<Completion> {
-    let agent = http::agent(base, timeout);
+    let agent = http::reuse::agent(base, timeout);
     let reply = http::post_json(&agent, &format!("{base}/chat/completions"), bearer, body)?;
     if !reply.ok() {
         return Err(reply.status_error().into());
@@ -2019,7 +2019,7 @@ fn ollama_body(
 }
 
 fn post_ollama(base: &str, body: &Value) -> Result<Completion> {
-    let agent = http::agent(base, CHAT_TIMEOUT);
+    let agent = http::reuse::agent(base, CHAT_TIMEOUT);
     let reply = http::post_json(&agent, &format!("{base}/api/chat"), None, body)?;
     if !reply.ok() {
         return Err(reply.status_error().into());
@@ -2619,6 +2619,40 @@ impl CompletionClient {
 mod tests {
     use super::*;
     use crate::http::testing::{Reply, StubServer};
+
+    #[cfg(unix)]
+    #[test]
+    fn whole_replies_from_a_remote_server_reuse_a_connection() {
+        use crate::http::reuse::tests::{Server, Stub};
+
+        let request = ChatRequest::new("s", "u");
+        let remote = |stub: &Stub| stub.url.replace("127.0.0.1", "0.0.0.0");
+        let expect_reuse = |ask: &dyn Fn(&str)| {
+            let stub = Stub::start(Server::KeepsOpen);
+            for _ in 0..8 {
+                ask(&remote(&stub));
+            }
+            assert!(stub.accepted() < 8, "{} connections", stub.accepted());
+        };
+        expect_reuse(&|base| {
+            ThinkClient::llama_server(base, "key", "model")
+                .complete(&request)
+                .unwrap();
+        });
+        expect_reuse(&|base| {
+            post_ollama(base, &json!({})).unwrap();
+        });
+        expect_reuse(&|base| {
+            anthropic::Engine {
+                base: base.into(),
+                model: "claude-opus-5-5".into(),
+                api_key: Some("key".into()),
+                level: ReasoningLevel::Automatic,
+            }
+            .complete(&request)
+            .unwrap();
+        });
+    }
 
     fn llama_stub(reply: impl Fn(&Value) -> Reply + Send + Sync + 'static) -> StubServer {
         StubServer::start(move |request| match request.path.as_str() {

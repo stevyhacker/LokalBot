@@ -44,7 +44,7 @@ Core recording and local inference require no server. Outbound connections occur
 - **Optional Gmail:** Connects only when you sign in under Settings (Email) using Google's read-only `gmail.readonly` scope. See [Email from Gmail](#email-from-gmail).
 - **Optional Agent Mode:** Enabling Agent Mode downloads its pinned Bun (GitHub, SHA-256 verified) and `pi` (npm lockfile) runtime. Approved commands run with your user account permissions. Under **Ask first** (default), ordinary reads inside the task workspace and read-only `lokalbot-cli` lookups against a local model run without prompting; file edits, shell commands, reads outside the workspace, reads of private keys/keystores/credential files (`id_rsa`, `.pem`, `.key`, `credentials.json`, `.netrc`, etc.), and any read/write targeting protected library or runtime paths always ask first. Under **Read and edit**, automatic edits remain scoped to the task workspace. **Read** and **Read and edit** persist across launches; **Full access** is session-only and resets to **Ask first** on the next launch. The per-task CLI capability token expires after one hour and is injected only into plain `lokalbot-cli` commands. **Hand off my actions to Agent Mode** and **Start handoffs automatically** are both off by default.
 
-Any remote service receives standard network metadata (IP address, request headers). LokalBot adds no tracking or advertising identifiers.
+Any remote service receives standard network metadata (IP address, request headers). LokalBot adds no tracking or advertising identifiers. On Windows and Linux, back-to-back Think requests to the same server can share one connection, which closes after one idle second, so that server can tell they came from the same running app.
 
 ## Phones and tablets
 

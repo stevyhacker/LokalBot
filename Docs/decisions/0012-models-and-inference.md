@@ -465,6 +465,16 @@ Loopback servers bypass any proxy from the environment, while remote ones honour
 
 Where: `LinuxWindows/crates/lokalbot-ai/src/http.rs` (`agent`, `post_json_with`).
 
+### The port reuses a remote Think connection for at most one idle second
+
+Meeting notes, digests and Dream send whole-reply requests one after another, and opening TCP and TLS again costs two extra round trips each time. A connection is reused only for the same origin and timeout, only when nothing else is using it, and only if the last reply said `Connection: keep-alive`. At most four stay open while idle, and each is closed after one second, even when no request follows. API keys are added to each request and are never part of what is kept; a changed environment proxy opens a new connection.
+
+ureq 3.6 checks that a pooled connection is still open but never resends a failed request, and reuse adds no resend of its own: the server may already have processed and billed it. The request gate's ordinary retry policy still applies, so the limits exist to keep reuse from causing such failures. One second is well below the idle limits common servers use (2 to 5 seconds and up), and a server that closes without saying so never promised to stay open. The age is also checked against the wall clock, because Linux's monotonic clock stops during sleep.
+
+Loopback servers are left out because connecting to them is already fast and an idle connection can hold one of `llama-server`'s worker threads. Streamed replies are left out because reading stops at the finish reason, before the body ends, so their connection can't be reused.
+
+Where: `LinuxWindows/crates/lokalbot-ai/src/http/reuse.rs`.
+
 ### Approvals are per origin and per purpose
 
 An approval belongs to one origin, so a newly entered server shows its own saved choice. Saving a transcription server's key and audio approval replaces the approval list as a whole, so unchecking revokes the origin, and revoking a server's audio approval leaves a Think approval for the same server in place.
