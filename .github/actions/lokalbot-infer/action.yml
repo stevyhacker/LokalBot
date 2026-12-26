@@ -1,5 +1,9 @@
 name: Build lokalbot-infer
 description: Install the pinned Rust toolchain and build Vendor/lokalbot-infer.
+inputs:
+  cache-package:
+    description: Reuse the generated Swift package in validation jobs.
+    default: "false"
 runs:
   using: composite
   steps:
@@ -32,7 +36,25 @@ runs:
           echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
         fi
 
+    - name: Prepare the package cache
+      if: inputs.cache-package == 'true'
+      id: toolchain
+      shell: bash
+      run: |
+        xcode=$(xcodebuild -version | shasum -a 256 | cut -d' ' -f1)
+        echo "xcode=$xcode" >> "$GITHUB_OUTPUT"
+        rm -rf Vendor/lokalbot-infer
+
+    - name: Cache the generated Swift package
+      if: inputs.cache-package == 'true'
+      id: package
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: Vendor/lokalbot-infer
+        key: swift-infer-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('LinuxWindows/rust-toolchain.toml', 'LinuxWindows/Cargo.toml', 'LinuxWindows/Cargo.lock', 'LinuxWindows/.cargo/**', 'LinuxWindows/crates/lokalbot-infer-*/**', 'LinuxWindows/crates/lokalbot-inferd/**', 'Scripts/build/build-infer-xcframework.sh') }}
+
     - name: Cache Rust build
+      if: steps.package.outputs.cache-hit != 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       with:
         path: |

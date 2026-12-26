@@ -162,9 +162,13 @@ jobs:
       # package; before generation, which needs the package to exist.
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
+        with:
+          cache-package: "true"
 
       - name: Build lokalbot-infer
         uses: ./.github/actions/lokalbot-infer
+        with:
+          cache-package: "true"
 
       - name: Generate project
         run: xcodegen generate

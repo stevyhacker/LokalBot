@@ -83,6 +83,8 @@ jobs:
       # references that local package, so it must exist before generation.
       - name: Build lokalbot-sync
         uses: ./.github/actions/lokalbot-sync
+        with:
+          cache-package: "true"
 
       - name: Kit unit tests
         run: swift test --package-path Companion/ios/LokalBotCompanionKit

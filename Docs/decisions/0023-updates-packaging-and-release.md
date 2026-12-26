@@ -259,6 +259,12 @@ Where: `Scripts/ci/ui-shards.py` (`GROUPS`).
 
 Where: `Scripts/ci/compiler-cache.py` (`prepare`, `clean_products`).
 
+### Validation jobs cache each native Swift dependency separately
+
+The Rust sync and inference packages share a Cargo target directory. Restoring it once per package copied many of the same files twice and still required Cargo work. Build, UI Tests and Companion iOS can instead restore the generated package for the selected Xcode build, architecture, toolchain, workspace, crate and build script. They remove the copy from the broader vendor cache before lookup so a hit cannot mix two packages. On a miss they restore Cargo's build cache. In either case the package builder checks its source stamp and required files before XcodeGen runs.
+
+The package cache is opt-in. The release and App Store workflows keep their existing dependency preparation. App builds, test bundles and results stay outside this cache.
+
 ### A website push never cancels a release candidate's gate runs
 
 A new run cancels the same group's running one, so a website push must either start no run or land in a group of its own.
