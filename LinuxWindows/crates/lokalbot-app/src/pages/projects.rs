@@ -18,7 +18,7 @@ use gpui_kit::{
     div, px,
 };
 use lokalbot_core::action_completion::CompletionHint;
-use lokalbot_core::{ProjectCuration, ProjectProfile, TrackedProject, clean_other_names};
+use lokalbot_core::{Library, ProjectCuration, ProjectProfile, TrackedProject, clean_other_names};
 use uuid::Uuid;
 
 use self::model::{ListContent, selection_id};
@@ -38,6 +38,7 @@ pub struct ProjectsPage {
     details: Option<Task<()>>,
     details_revision: Option<u64>,
     selected: Option<String>,
+    newly_tracked: Option<(Uuid, String)>,
     reveal: Option<String>,
     search: Entity<InputState>,
     query: String,
@@ -53,6 +54,17 @@ pub struct ProjectsPage {
     page_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     detail_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
+}
+
+fn still_tracked(changed: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(changed, "the project is no longer tracked");
+    Ok(())
+}
+
+fn remove_note(library: &Library, id: Uuid) {
+    if let Err(err) = library.remove_project_summary(&selection_id(id)) {
+        log::warn!("project note not removed: {err:#}");
+    }
 }
 
 impl ProjectsPage {
@@ -105,6 +117,7 @@ impl ProjectsPage {
             details: None,
             details_revision: None,
             selected: None,
+            newly_tracked: None,
             reveal: None,
             search,
             query: String::new(),
@@ -140,12 +153,29 @@ impl ProjectsPage {
             }
             cx.notify();
         }
+        self.select_saved_project(cx);
         self.reveal_project(cx);
         if self.profiles.read(cx).is_loaded()
             && self.is_showing(cx)
             && self.details_revision != Some(self.snapshot.revision)
         {
             self.load_details(cx);
+        }
+    }
+
+    fn select_saved_project(&mut self, cx: &App) {
+        if self.profiles.read(cx).is_refreshing()
+            || self.snapshot.revision != self.data.read(cx).revision
+        {
+            return;
+        }
+        let Some((id, name)) = self.newly_tracked.take() else {
+            return;
+        };
+        let saved = &self.snapshot.project_curation;
+        if self.selected == Some(selection_id(id)) && saved.tracked_by_id(id).is_none() {
+            let existing = saved.tracked_named(&name).map(|p| selection_id(p.id));
+            self.select(existing);
         }
     }
 
@@ -184,13 +214,26 @@ impl ProjectsPage {
         change: impl Fn(&mut ProjectCuration) -> bool + Send + 'static,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.edit_curation_then(change, |_, _| Ok(()), cx)
+    }
+
+    fn edit_curation_then(
+        &mut self,
+        change: impl Fn(&mut ProjectCuration) -> bool + Send + 'static,
+        after: impl FnOnce(&Library, bool) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.refresh_curation(cx);
         if !change(&mut self.curation) {
             return false;
         }
         self.profiles.update(cx, |profiles, cx| {
             profiles.save(
-                move |library| library.update_project_curation(change),
+                move |library| {
+                    let changed = library.update_project_curation(change)?;
+                    after(library, changed)?;
+                    Ok(changed)
+                },
                 |err| {
                     lokalbot_i18n::format("Could not save project changes: {err}", &[("err", err)])
                 },
@@ -214,6 +257,7 @@ impl ProjectsPage {
         }
         let key = lokalbot_core::people::normalized(&cleaned);
         let id = Uuid::new_v4();
+        self.newly_tracked = Some((id, cleaned.clone()));
         let project = TrackedProject {
             id,
             other_names: clean_other_names(&other_names, &cleaned),
@@ -240,7 +284,7 @@ impl ProjectsPage {
             return;
         }
         let other_names = clean_other_names(&other_names, &cleaned);
-        self.edit_curation(
+        self.edit_curation_then(
             move |curation| {
                 let Some(project) = curation.tracked.iter_mut().find(|p| p.id == id) else {
                     return false;
@@ -249,15 +293,24 @@ impl ProjectsPage {
                 project.name = cleaned.clone();
                 true
             },
+            |_, changed| still_tracked(changed),
             cx,
         );
     }
 
     fn stop_tracking(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.edit_curation(move |curation| curation.stop_tracking(id), cx);
+        self.edit_curation_then(
+            move |curation| curation.stop_tracking(id),
+            move |library, changed| {
+                if changed {
+                    remove_note(library, id);
+                }
+                Ok(())
+            },
+            cx,
+        );
         self.select(None);
         cx.notify();
-        self.remove_note(id, cx);
     }
 
     fn remove_rule(&mut self, id: Uuid, cx: &mut Context<Self>) {
@@ -265,27 +318,28 @@ impl ProjectsPage {
     }
 
     fn merge(&mut self, source: Uuid, target: Uuid, cx: &mut Context<Self>) {
-        if self.edit_curation(move |curation| curation.merge(source, target), cx) {
+        if self.edit_curation_then(
+            move |curation| curation.merge(source, target),
+            move |library, changed| {
+                still_tracked(changed)?;
+                remove_note(library, source);
+                Ok(())
+            },
+            cx,
+        ) {
             self.select(Some(selection_id(target)));
-            self.remove_note(source, cx);
         }
     }
 
     fn add_name(&mut self, name: &str, target: Uuid, cx: &mut Context<Self>) {
         let name = name.to_string();
-        if self.edit_curation(move |curation| curation.add_name(&name, target), cx) {
+        if self.edit_curation_then(
+            move |curation| curation.add_name(&name, target),
+            |_, changed| still_tracked(changed),
+            cx,
+        ) {
             self.select(Some(selection_id(target)));
         }
-    }
-
-    fn remove_note(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        let library = self.data.read(cx).library.clone();
-        cx.background_spawn(async move {
-            if let Err(err) = library.remove_project_summary(&selection_id(id)) {
-                log::warn!("project note not removed: {err:#}");
-            }
-        })
-        .detach();
     }
 
     fn hide_suggestion(&mut self, project: &ProjectProfile, cx: &mut Context<Self>) {
@@ -973,5 +1027,140 @@ mod tests {
         cx.run_until_parked();
         let kept = test.library.project_curation().unwrap();
         assert_eq!(kept.tracked.len(), 2);
+    }
+
+    fn save_note(library: &Library, id: Uuid) {
+        let note = serde_json::json!({
+            "projectID": selection_id(id),
+            "overview": "Generated note",
+            "generatedAt": "2026-10-02T09:00:00Z",
+        });
+        library
+            .save_project_summary(serde_json::from_value(note).unwrap())
+            .unwrap();
+    }
+
+    fn has_note(library: &Library, id: Uuid) -> bool {
+        library
+            .project_summaries()
+            .unwrap()
+            .iter()
+            .any(|note| note.project_id == selection_id(id))
+    }
+
+    fn save_tracked(library: &Library, id: Uuid, name: &str) {
+        let project = TrackedProject {
+            id,
+            name: name.into(),
+            other_names: Vec::new(),
+            created_at: lokalbot_core::time::now_seconds(),
+        };
+        library
+            .update_project_curation(|curation| {
+                curation.tracked.push(project);
+                true
+            })
+            .unwrap();
+    }
+
+    fn page_with_noted_projects(
+        cx: &mut TestAppContext,
+    ) -> (TestLibrary, Entity<LibraryProfiles>, Entity<ProjectsPage>) {
+        let test = TestLibrary::with_a_meeting(cx);
+        for (id, name) in [(1, "Delta"), (2, "Echo")] {
+            save_tracked(&test.library, Uuid::from_u128(id), name);
+            save_note(&test.library, Uuid::from_u128(id));
+        }
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        let shown = profiles.clone();
+        let page = test.open(cx, |window, cx| ProjectsPage::new(shown, window, cx));
+        test.reload(cx);
+        test.show(Section::Projects, cx);
+        (test, profiles, page)
+    }
+
+    #[gpui_kit::test]
+    fn a_refused_merge_keeps_the_note_and_says_so(cx: &mut TestAppContext) {
+        for saved_before_the_edits in [true, false] {
+            let (test, profiles, page) = page_with_noted_projects(cx);
+            let source = Uuid::from_u128(1);
+            let saved = Uuid::from_u128(3);
+            profiles.update(cx, |profiles, cx| {
+                profiles.save(|_| Ok(true), |err| err, cx)
+            });
+            if saved_before_the_edits {
+                save_tracked(&test.library, saved, "Atlas");
+            }
+            page.update(cx, |page, cx| {
+                page.track("Atlas", Vec::new(), cx);
+                let unsaved = page.curation.tracked_named("Atlas").unwrap().id;
+                assert_ne!(unsaved, saved);
+                page.merge(source, unsaved, cx);
+            });
+            if !saved_before_the_edits {
+                save_tracked(&test.library, saved, "Atlas");
+            }
+            cx.run_until_parked();
+
+            let kept = test.library.project_curation().unwrap();
+            assert_eq!(kept.tracked.len(), 3);
+            assert!(kept.tracked_by_id(source).is_some());
+            assert!(has_note(&test.library, source));
+            test.data.read_with(cx, |data, _| {
+                let message = &data.toast.as_ref().unwrap().message;
+                assert!(message.contains("no longer tracked"), "{message}");
+            });
+            page.read_with(cx, |page, _| {
+                assert_eq!(page.selected, Some(selection_id(saved)));
+                assert!(page.selected_project().is_some());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn tracking_a_project_saved_meanwhile_selects_that_one(cx: &mut TestAppContext) {
+        let (test, profiles, page) = page_with_noted_projects(cx);
+        let saved = Uuid::from_u128(3);
+        save_tracked(&test.library, saved, "Atlas");
+        profiles.update(cx, |profiles, cx| {
+            profiles.save(|_| Ok(true), |err| err, cx)
+        });
+        page.update(cx, |page, cx| page.track("Atlas", Vec::new(), cx));
+        cx.run_until_parked();
+
+        assert_eq!(test.library.project_curation().unwrap().tracked.len(), 3);
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.selected, Some(selection_id(saved)));
+            assert!(page.selected_project().is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_note_goes_only_once_its_edit_is_saved(cx: &mut TestAppContext) {
+        let (test, _, page) = page_with_noted_projects(cx);
+        let (first, second) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let file = test.library.paths().projects_dir().join("tracked.json");
+        let readable = std::fs::read(&file).unwrap();
+        std::fs::write(&file, "{").unwrap();
+        page.update(cx, |page, cx| page.stop_tracking(second, cx));
+        cx.run_until_parked();
+        assert!(has_note(&test.library, second));
+        std::fs::write(&file, &readable).unwrap();
+        test.reload(cx);
+        std::fs::write(&file, "{").unwrap();
+        page.update(cx, |page, cx| page.merge(first, second, cx));
+        cx.run_until_parked();
+        assert!(has_note(&test.library, first));
+        assert!(has_note(&test.library, second));
+
+        std::fs::write(&file, readable).unwrap();
+        test.reload(cx);
+        page.update(cx, |page, cx| page.merge(first, second, cx));
+        cx.run_until_parked();
+        assert!(!has_note(&test.library, first));
+        assert!(has_note(&test.library, second));
+        page.update(cx, |page, cx| page.stop_tracking(second, cx));
+        cx.run_until_parked();
+        assert!(!has_note(&test.library, second));
     }
 }

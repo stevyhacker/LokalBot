@@ -71,6 +71,7 @@ pub struct LibraryProfiles {
     load: Option<Task<()>>,
     preload: Option<Task<()>>,
     saves: usize,
+    saved_since_load: bool,
     writes: Arc<Writes>,
     _subscription: Subscription,
 }
@@ -89,6 +90,7 @@ impl LibraryProfiles {
             load: None,
             preload: None,
             saves: 0,
+            saved_since_load: false,
             writes: Arc::default(),
             _subscription: subscription,
         };
@@ -174,8 +176,16 @@ impl LibraryProfiles {
         self.load = None;
         if self.removals == self.removals_now(cx) {
             match built {
-                Ok(snapshot) => self.snapshot = Arc::new(snapshot),
-                Err(err) => log::warn!("loading people and projects failed: {err:#}"),
+                Ok(snapshot) => {
+                    self.snapshot = Arc::new(snapshot);
+                    self.saved_since_load = false;
+                }
+                Err(err) => {
+                    log::warn!("loading people and projects failed: {err:#}");
+                    if self.saved_since_load {
+                        self.snapshot = Arc::default();
+                    }
+                }
             }
             self.loaded = true;
         }
@@ -192,6 +202,7 @@ impl LibraryProfiles {
         self.load = None;
         self.loaded_revision = None;
         self.saves += 1;
+        self.saved_since_load = true;
         self.writes.add(Box::new(move |library| {
             write(library)
                 .map(drop)
@@ -200,13 +211,14 @@ impl LibraryProfiles {
         let writes = self.writes.clone();
         let data = self.data.clone();
         let library = data.read(cx).library.clone();
+        let section = data.read(cx).section;
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move { writes.run_oldest(&library) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.saves -= 1;
-                if !this.is_showing(cx) {
+                if !this.is_showing(cx) || this.data.read(cx).section != section {
                     this.discard(cx);
                 }
             });
@@ -350,6 +362,66 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_refresh_after_a_save_drops_the_old_contents(cx: &mut TestAppContext) {
+        for section in [Section::Projects, Section::People] {
+            let test = TestLibrary::with_a_meeting(cx);
+            let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+            test.reload(cx);
+            test.show(section, cx);
+            let fail = |cx: &mut TestAppContext| {
+                profiles.update(cx, |profiles, cx| {
+                    profiles.finish(Err(anyhow::anyhow!("unreadable")), cx)
+                })
+            };
+            fail(cx);
+            assert!(!snapshot(&profiles, cx).people.is_empty());
+
+            profiles.update(cx, |profiles, cx| {
+                profiles.save(|_| Ok(true), |err| err, cx)
+            });
+            while profiles.read_with(cx, |profiles, _| profiles.saves > 0) {
+                assert!(cx.executor().tick());
+            }
+            fail(cx);
+            profiles.read_with(cx, |profiles, _| {
+                assert!(profiles.is_loaded());
+                assert!(!profiles.is_refreshing());
+                assert!(profiles.snapshot().people.is_empty());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn leaving_for_the_other_page_before_a_save_ends_drops_the_old_contents(
+        cx: &mut TestAppContext,
+    ) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let profiles = cx.update(|cx| cx.new(LibraryProfiles::new));
+        test.reload(cx);
+        test.show(Section::Projects, cx);
+        let dropped = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = dropped.clone();
+        let _subscription = cx.update(|cx| {
+            cx.observe(&profiles, move |profiles, cx| {
+                let profiles = profiles.read(cx);
+                seen.set(seen.get() || profiles.snapshot().people.is_empty());
+            })
+        });
+        profiles.update(cx, |profiles, cx| {
+            profiles.save(|_| Ok(true), |err| err, cx)
+        });
+        cx.run_until_parked();
+        assert!(!dropped.get());
+
+        profiles.update(cx, |profiles, cx| {
+            profiles.save(|_| Ok(true), |err| err, cx)
+        });
+        test.show(Section::People, cx);
+        assert!(dropped.get());
+        assert!(!snapshot(&profiles, cx).people.is_empty());
     }
 
     #[gpui_kit::test]

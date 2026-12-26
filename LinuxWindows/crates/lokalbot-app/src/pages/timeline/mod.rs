@@ -88,7 +88,6 @@ pub struct TimelinePage {
     load_generation: u64,
     load_removals: u64,
     model_removals: u64,
-    was_showing: bool,
     loaded_key: Option<(u64, NaiveDate)>,
     selection: Option<Selection>,
     selection_trail: Vec<Selection>,
@@ -173,7 +172,6 @@ impl TimelinePage {
             load_generation: 0,
             load_removals: 0,
             model_removals: 0,
-            was_showing: false,
             loaded_key: None,
             selection: None,
             selection_trail: Vec::new(),
@@ -233,21 +231,21 @@ impl TimelinePage {
         let data = self.data.read(cx);
         let removals = lokalbot_core::evidence::removals(data.library.paths().root());
         let showing = data.section == Section::Timeline;
-        let kept_showing = showing && self.was_showing;
-        self.was_showing = showing;
         if self.load_removals != removals {
             self.load_removals = removals;
             self.load_generation += 1;
             self.loaded_key = None;
         }
-        if self.model_removals != removals && !kept_showing {
+        if self.model_removals != removals {
             self.model_removals = removals;
             self.model = None;
             self.meeting_preview = None;
             self.release_thumbnails();
             self.release_moment_image();
-            for image in std::mem::take(&mut self.released_images) {
-                cx.drop_image(image, None);
+            if !showing {
+                for image in std::mem::take(&mut self.released_images) {
+                    cx.drop_image(image, None);
+                }
             }
         }
     }
@@ -432,11 +430,11 @@ impl TimelinePage {
         let Some(Selection::Meeting(id)) = self.selection.clone() else {
             return;
         };
-        let Some(meeting) = self
-            .model
-            .as_ref()
-            .and_then(|m| m.meetings.iter().find(|m| m.id == id).cloned())
-        else {
+        let Some(model) = &self.model else {
+            return;
+        };
+        let Some(meeting) = model.meetings.iter().find(|m| m.id == id).cloned() else {
+            self.select(None, cx);
             return;
         };
         let library = self.data.read(cx).library.clone();
@@ -445,7 +443,12 @@ impl TimelinePage {
                 .background_spawn(async move { MeetingPreview::load(&library, meeting) })
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.selection == Some(Selection::Meeting(preview.meeting.id)) {
+                let id = preview.meeting.id;
+                let is_kept = this
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.meetings.iter().any(|m| m.id == id));
+                if is_kept && this.selection == Some(Selection::Meeting(id)) {
                     this.meeting_preview = Some(preview);
                     cx.notify();
                 }
@@ -1194,5 +1197,127 @@ mod tests {
         page.read_with(cx, |page, _| assert!(page.model.is_none()));
         cx.run_until_parked();
         page.read_with(cx, |page, _| assert_eq!(moments(page), Some(0)));
+    }
+
+    fn page_with_a_selected_meeting(
+        cx: &mut TestAppContext,
+    ) -> (TestLibrary, Meeting, Entity<TimelinePage>) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let meeting = test.library.list_meetings().unwrap().remove(0);
+        let day = lokalbot_core::time::local_day(meeting.started_at);
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.data
+            .update(cx, |data, cx| data.open_timeline(day, None, cx));
+        cx.run_until_parked();
+        page.update(cx, |page, cx| {
+            page.select(Some(Selection::Meeting(meeting.id)), cx)
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| assert!(page.meeting_preview.is_some()));
+        (test, meeting, page)
+    }
+
+    fn load_a_thumbnail(test: &TestLibrary, page: &Entity<TimelinePage>, cx: &mut TestAppContext) {
+        test.add_screen_moment();
+        let hour = chrono::Duration::hours(1);
+        let mut moment = test
+            .library
+            .screen_moments(Utc::now() - hour, Utc::now() + hour)
+            .unwrap()
+            .remove(0);
+        moment.path = "gone.png".into();
+        page.update(cx, |page, cx| {
+            page.thumbnail(&moment, cx);
+            assert_eq!(page.thumbnails.borrow().len(), 1);
+        });
+    }
+
+    fn delete(test: &TestLibrary, meeting: &Meeting, cx: &mut TestAppContext) {
+        test.library.delete_meeting(meeting).unwrap();
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+    }
+
+    #[gpui_kit::test]
+    fn an_open_timeline_drops_a_deleted_meeting_at_once(cx: &mut TestAppContext) {
+        let (test, meeting, page) = page_with_a_selected_meeting(cx);
+        load_a_thumbnail(&test, &page, cx);
+        cx.run_until_parked();
+
+        delete(&test, &meeting, cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert!(page.meeting_preview.is_none());
+            assert!(page.thumbnails.borrow().is_empty());
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert!(page.model.as_ref().unwrap().meetings.is_empty());
+            assert!(page.meeting_preview.is_none());
+            assert!(page.selection.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn an_open_timeline_drops_a_deleted_capture_at_once(cx: &mut TestAppContext) {
+        let test = TestLibrary::with_a_meeting(cx);
+        let moment = test.add_screen_moment();
+        let page = test.open(cx, TimelinePage::new);
+        test.reload(cx);
+        test.show(Section::Timeline, cx);
+        page.update(cx, |page, cx| {
+            page.select(Some(Selection::Moment(moment)), cx);
+            page.moment_image = Some(moment::MomentImage {
+                id: moment,
+                image: Some(crate::windows::screen_image::ScreenImage::Unavailable("")),
+            });
+        });
+
+        test.library.delete_screen_moments(&[moment]).unwrap();
+        test.data
+            .update(cx, |data, cx| data.mark_library_changed(cx));
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert!(page.moment_image.is_none());
+        });
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert!(page.model.as_ref().unwrap().moments.is_empty());
+            assert!(page.moment_image.is_none());
+        });
+    }
+
+    #[gpui_kit::test(iterations = 10)]
+    fn a_preview_or_thumbnail_that_loads_after_a_deletion_is_not_kept(cx: &mut TestAppContext) {
+        for section in [Section::Timeline, Section::Today] {
+            let (test, meeting, page) = page_with_a_selected_meeting(cx);
+            page.update(cx, |page, cx| page.refresh_meeting_preview(cx));
+            load_a_thumbnail(&test, &page, cx);
+            test.data.update(cx, |data, cx| data.navigate(section, cx));
+            delete(&test, &meeting, cx);
+            cx.run_until_parked();
+            page.read_with(cx, |page, _| {
+                assert!(page.meeting_preview.is_none());
+                assert!(page.thumbnails.borrow().is_empty());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_hidden_timeline_drops_a_deleted_meeting(cx: &mut TestAppContext) {
+        let (test, meeting, page) = page_with_a_selected_meeting(cx);
+        test.show(Section::Today, cx);
+        delete(&test, &meeting, cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_none());
+            assert!(page.meeting_preview.is_none());
+        });
+        test.show(Section::Timeline, cx);
+        page.read_with(cx, |page, _| {
+            assert!(page.model.is_some());
+            assert!(page.meeting_preview.is_none());
+            assert!(page.selection.is_none());
+        });
     }
 }

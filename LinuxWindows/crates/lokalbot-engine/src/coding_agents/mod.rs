@@ -235,6 +235,7 @@ impl Ingestor {
             if Configuration::new(&settings()) != configuration {
                 break;
             }
+            let removals = evidence::removals(library.paths().root());
             match apply_scan(library, &scan, &configuration, now) {
                 Ok(days) => {
                     changed.extend(days);
@@ -242,6 +243,9 @@ impl Ingestor {
                 }
                 Err(err) => {
                     log::warn!("coding-agent evidence update failed: {err:#}");
+                    if evidence::removals(library.paths().root()) != removals {
+                        changed.extend(first.iter_days().take_while(|day| *day <= last));
+                    }
                     *self.last_error.lock() = Some(format!("{err:#}"));
                 }
             }
