@@ -357,6 +357,14 @@ Retention or an explicit deletion may remove OCR text while embedding is suspend
 
 Where: `LokalBot/Services/Search/EmbeddingIndex.swift` (`EmbeddingIndex.performScreenTextReindex`).
 
+### Screen text is looked up by capture through the metadata index
+
+`snapshot_id` is unindexed in FTS5, so filtering `ocr_fts` by it reads every stored text. The backfill did that once per document inside a write transaction, on the Mac's main actor. Lookups start from `ocr_metadata` instead and reach `ocr_fts` by rowid. `CROSS JOIN` fixes that order, and sorting by `ts, snapshot_id, rowid` follows an index and keeps the lowest rowid first when one capture has several rows.
+
+Every version since 0.8.4 writes both rows in one transaction, and the migration that creates `ocr_metadata` fills it in the same transaction. Coverage can lapse only when an older version writes to the library afterwards. That version neither adds metadata for new text nor removes it with old text, and SQLite can give the freed rowid to another capture. So the lookups also compare the `snapshot_id` stored with the text, and a stale row never attaches one capture's text to another. Search ranks rows and reads their snippets in separate statements, and another connection can free and reuse a rowid in between, so the snippet query makes the same comparison and drops the hit. Text without metadata gets no vector; search by meaning already ignored such captures, so nothing findable is lost. `Library.screen_text` and the CLI's saved moments fall back to reading the table when the index has no row.
+
+Where: `LokalBot/Services/Search/EmbeddingIndex.swift` (`screenTextWithoutVectorsSQL`, `liveScreenTextSQL`), `LokalBot/CLISupport/ScreenMemoryReader.swift` (`savedMoments`), `LinuxWindows/crates/lokalbot-core/src/screen_search.rs`, `LinuxWindows/crates/lokalbot-core/src/action_completion.rs` (`Library.screen_text`).
+
 ## Logs, diagnostics and transcripts
 
 ### Export diagnostics never reads meetings, screenshots or screen text

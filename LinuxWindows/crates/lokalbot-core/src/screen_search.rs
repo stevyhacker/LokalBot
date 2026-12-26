@@ -373,23 +373,31 @@ fn cosine(blob: &[u8], query: &[f32]) -> Option<f32> {
     })
 }
 
+const TEXT_WITHOUT_VECTORS_SQL: &str = "SELECT meta.snapshot_id, meta.ts, ocr.app, ocr.text \
+    FROM ocr_metadata AS meta \
+    CROSS JOIN screenshots AS shot ON shot.id = meta.snapshot_id \
+    CROSS JOIN ocr_fts AS ocr ON ocr.rowid = meta.rowid \
+    WHERE meta.snapshot_id > 0 \
+      AND CAST(ocr.snapshot_id AS INTEGER) = meta.snapshot_id \
+      AND NOT EXISTS (SELECT 1 FROM screen_embeddings AS embedded \
+          WHERE embedded.snapshot_id = meta.snapshot_id AND embedded.model_id = ?1) \
+    ORDER BY meta.ts, meta.snapshot_id, meta.rowid \
+    LIMIT ?2";
+
+const LIVE_TEXT_SQL: &str = "SELECT ocr.text \
+    FROM ocr_metadata AS meta \
+    CROSS JOIN screenshots AS shot ON shot.id = meta.snapshot_id \
+    CROSS JOIN ocr_fts AS ocr ON ocr.rowid = meta.rowid \
+    WHERE meta.snapshot_id = ?1 AND CAST(ocr.snapshot_id AS INTEGER) = meta.snapshot_id \
+    ORDER BY meta.rowid LIMIT 1";
+
 impl Library {
     pub fn screen_documents_without_vectors(&self, limit: usize) -> Result<Vec<ScreenDocument>> {
         self.with_db(|db| {
-            if !table_exists(db, "ocr_fts")? || !table_exists(db, "screenshots")? {
+            if !table_exists(db, "ocr_metadata")? || !table_exists(db, "screenshots")? {
                 return Ok(Vec::new());
             }
-            let mut statement = db.prepare(
-                "SELECT CAST(ocr.snapshot_id AS INTEGER), CAST(ocr.ts AS REAL), ocr.app, ocr.text \
-                 FROM ocr_fts AS ocr \
-                 JOIN screenshots AS shot ON shot.id = CAST(ocr.snapshot_id AS INTEGER) \
-                 WHERE CAST(ocr.snapshot_id AS INTEGER) > 0 \
-                   AND NOT EXISTS (SELECT 1 FROM screen_embeddings AS embedded \
-                       WHERE embedded.snapshot_id = CAST(ocr.snapshot_id AS INTEGER) \
-                         AND embedded.model_id = ?1) \
-                 ORDER BY CAST(ocr.ts AS REAL), CAST(ocr.snapshot_id AS INTEGER) \
-                 LIMIT ?2",
-            )?;
+            let mut statement = db.prepare(TEXT_WITHOUT_VECTORS_SQL)?;
             let rows = statement.query_map(params![MODEL_ID, limit as i64], |row| {
                 let text: String = row.get(3)?;
                 Ok(ScreenDocument {
@@ -411,13 +419,7 @@ impl Library {
             let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
             for (document, vector) in rows {
                 let live: Option<String> = tx
-                    .query_row(
-                        "SELECT ocr.text FROM ocr_fts AS ocr \
-                         JOIN screenshots AS shot ON shot.id = CAST(ocr.snapshot_id AS INTEGER) \
-                         WHERE CAST(ocr.snapshot_id AS INTEGER) = ?1 LIMIT 1",
-                        [document.snapshot_id],
-                        |row| row.get(0),
-                    )
+                    .query_row(LIVE_TEXT_SQL, [document.snapshot_id], |row| row.get(0))
                     .optional()?;
                 let same = live.is_some_and(|text| {
                     text.chars().take(DOCUMENT_CHARS).eq(document.text.chars())
@@ -1071,6 +1073,154 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    const SCANNED_PENDING_SQL: &str = "SELECT CAST(ocr.snapshot_id AS INTEGER), CAST(ocr.ts AS REAL), ocr.app, ocr.text \
+        FROM ocr_fts AS ocr \
+        JOIN screenshots AS shot ON shot.id = CAST(ocr.snapshot_id AS INTEGER) \
+        WHERE CAST(ocr.snapshot_id AS INTEGER) > 0 \
+          AND NOT EXISTS (SELECT 1 FROM screen_embeddings AS embedded \
+              WHERE embedded.snapshot_id = CAST(ocr.snapshot_id AS INTEGER) AND embedded.model_id = ?1) \
+        ORDER BY CAST(ocr.ts AS REAL), CAST(ocr.snapshot_id AS INTEGER) LIMIT ?2";
+
+    const SCANNED_LIVE_SQL: &str = "SELECT ocr.text FROM ocr_fts AS ocr \
+        JOIN screenshots AS shot ON shot.id = CAST(ocr.snapshot_id AS INTEGER) \
+        WHERE CAST(ocr.snapshot_id AS INTEGER) = ?1 LIMIT 1";
+
+    fn random_library(root: &std::path::Path, seed: u64) -> Library {
+        let mut state = seed;
+        let mut next = move |bound: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) % bound) as i64
+        };
+        let library = Library::open(crate::LibraryPaths::new(root)).unwrap();
+        library
+            .with_db(|db| {
+                db.execute_batch("DROP TABLE ocr_metadata")?;
+                for id in 1..=60 {
+                    if next(8) == 0 {
+                        continue;
+                    }
+                    db.execute(
+                        "INSERT INTO screenshots (id, ts, path, app) VALUES (?1, ?2, '', 'App')",
+                        params![id, next(20) as f64],
+                    )?;
+                    if next(4) == 0 {
+                        let model = if next(2) == 0 { MODEL_ID } else { "older" };
+                        db.execute(
+                            "INSERT INTO screen_embeddings (snapshot_id, ts, app, text, vec, model_id) \
+                             VALUES (?1, 1, 'App', 'vector', x'00', ?2)",
+                            params![id, model],
+                        )?;
+                    }
+                }
+                for row in 1..=90 {
+                    let id = next(68) - 1;
+                    let snapshot: rusqlite::types::Value = match next(8) {
+                        0 => id.to_string().into(),
+                        1 => format!("{id}x").into(),
+                        2 => "none".to_string().into(),
+                        _ => id.into(),
+                    };
+                    db.execute(
+                        "INSERT INTO ocr_fts (rowid, text, window_title, ts, app, text_source, snapshot_id) \
+                         VALUES (?1, ?2, '', ?3, 'App', 'ocr', ?4)",
+                        params![row * 3 % 97, format!("text {row}"), next(20) as f64 + 0.25, snapshot],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        drop(library);
+        Library::open(crate::LibraryPaths::new(root)).unwrap()
+    }
+
+    #[test]
+    fn indexed_lookups_return_the_scanned_rows_in_the_same_order() {
+        for seed in 1..=30 {
+            let dir = tempfile::tempdir().unwrap();
+            let library = random_library(dir.path(), seed);
+            library
+                .with_db(|db| {
+                    let pending = |sql: &str| -> rusqlite::Result<Vec<(i64, f64, String, String)>> {
+                        db.prepare(sql)?
+                            .query_map(params![MODEL_ID, 32], |row| {
+                                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                            })?
+                            .collect()
+                    };
+                    let expected = pending(SCANNED_PENDING_SQL)?;
+                    assert!(!expected.is_empty());
+                    assert_eq!(pending(TEXT_WITHOUT_VECTORS_SQL)?, expected, "seed {seed}");
+                    for id in -1..=66 {
+                        let live = |sql: &str| {
+                            db.query_row(sql, [id], |row| row.get::<_, String>(0))
+                                .optional()
+                        };
+                        assert_eq!(live(LIVE_TEXT_SQL)?, live(SCANNED_LIVE_SQL)?, "{seed} {id}");
+                    }
+                    Ok(())
+                })
+                .unwrap();
+            let scanned = |id: i64| {
+                library
+                    .with_db(|db| {
+                        Ok(db
+                            .query_row(
+                                "SELECT text FROM ocr_fts WHERE CAST(snapshot_id AS INTEGER) = ?1 LIMIT 1",
+                                [id],
+                                |row| row.get::<_, String>(0),
+                            )
+                            .optional()?)
+                    })
+                    .unwrap()
+            };
+            let expected: Vec<_> = (-1..=66).map(scanned).collect();
+            let read = || -> Vec<_> {
+                (-1..=66)
+                    .map(|id| library.screen_text(id, usize::MAX))
+                    .collect()
+            };
+            assert_eq!(read(), expected);
+            library
+                .with_db(|db| Ok(db.execute_batch("DROP TABLE ocr_metadata")?))
+                .unwrap();
+            assert_eq!(read(), expected, "a library without the index still reads");
+        }
+    }
+
+    #[test]
+    fn backfill_lookups_never_scan_the_text_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let (library, id) = library_with_capture(dir.path());
+        library
+            .with_db(|db| {
+                for (sql, bindings) in [
+                    (TEXT_WITHOUT_VECTORS_SQL, vec![1, 32]),
+                    (LIVE_TEXT_SQL, vec![id]),
+                    (crate::action_completion::INDEXED_TEXT_SQL, vec![id]),
+                ] {
+                    let plan: Vec<String> = db
+                        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                        .query_map(rusqlite::params_from_iter(bindings), |row| row.get(3))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    assert!(
+                        plan.iter()
+                            .any(|step| step == "SCAN ocr VIRTUAL TABLE INDEX 0:="),
+                        "{plan:?}"
+                    );
+                    assert!(
+                        !plan.iter().any(|step| {
+                            step.ends_with("VIRTUAL TABLE INDEX 0:") || step.contains("TEMP B-TREE")
+                        }),
+                        "{plan:?}"
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

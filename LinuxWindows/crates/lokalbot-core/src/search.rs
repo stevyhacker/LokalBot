@@ -713,58 +713,8 @@ impl Library {
             if !table_exists(db, "ocr_fts")? || !table_exists(db, "screenshots")? {
                 return Ok(Vec::new());
             }
-            let mut conditions = vec!["ocr_fts MATCH ?1".to_string(), "CAST(ocr_fts.snapshot_id AS INTEGER) > 0".to_string()];
-            let mut values: Vec<rusqlite::types::Value> = vec![expression.into()];
-            if let Some((start, end)) = interval {
-                values.push(to_epoch(start).into());
-                conditions.push(format!("CAST(ocr_fts.ts AS REAL) >= ?{}", values.len()));
-                values.push(to_epoch(end).into());
-                conditions.push(format!("CAST(ocr_fts.ts AS REAL) < ?{}", values.len()));
-            }
-            if let Some(app) = app.map(str::trim).filter(|a| !a.is_empty()) {
-                values.push(app.to_string().into());
-                conditions.push(format!("ocr_fts.app = ?{} COLLATE NOCASE", values.len()));
-            }
-            let sql = format!(
-                "WITH candidates AS (
-                    SELECT CAST(ocr_fts.snapshot_id AS INTEGER) AS snapshot_id,
-                           CAST(ocr_fts.ts AS REAL) AS captured_at,
-                           snippet(ocr_fts, 0, '«', '»', '…', 14) AS snippet_text,
-                           ocr_fts.rank AS match_rank,
-                           CASE WHEN shot.similarity_group > 0
-                                THEN 'group:' || CAST(shot.similarity_group AS TEXT)
-                                ELSE 'fallback:' || lower(CAST(ocr_fts.app AS TEXT)) || char(31)
-                                     || lower(CAST(ocr_fts.window_title AS TEXT)) || char(31)
-                                     || strftime('%Y-%m-%d', CAST(ocr_fts.ts AS REAL), 'unixepoch', 'localtime')
-                           END AS deduplication_key
-                    FROM ocr_fts JOIN screenshots AS shot ON shot.id = CAST(ocr_fts.snapshot_id AS INTEGER)
-                    WHERE {}
-                ), grouped AS (
-                    SELECT *, ROW_NUMBER() OVER (PARTITION BY deduplication_key
-                                                 ORDER BY match_rank, captured_at DESC, snapshot_id) AS evidence_rank,
-                              COUNT(*) OVER (PARTITION BY deduplication_key) AS capture_count
-                    FROM candidates
-                )
-                SELECT snapshot_id, snippet_text, match_rank, capture_count FROM grouped
-                WHERE evidence_rank = 1 ORDER BY match_rank, captured_at DESC, snapshot_id LIMIT {limit}",
-                conditions.join(" AND ")
-            );
-            let mut statement = db.prepare(&sql)?;
-            let rows: Vec<(i64, String, f64, i64)> = statement
-                .query_map(params_from_iter(values.iter()), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let columns = crate::timeline::screen_columns(db)?;
-            let mut moment_statement = db.prepare(&format!(
-                "SELECT {columns} FROM screenshots AS shot \
-                 LEFT JOIN screen_bookmarks AS bookmark ON bookmark.snapshot_id = shot.id WHERE shot.id = ?1"
-            ))?;
-            let mut hits = Vec::new();
-            for (id, snippet, rank, count) in rows {
-                if let Some(moment) = moment_statement.query_row([id], crate::timeline::screen_moment_from_row).optional()? {
-                    hits.push(ScreenHit { moment, snippet, rank, capture_count: count.max(1) as usize });
-                }
-            }
-            Ok(hits)
+            let ranked = ranked_screen_text(db, &expression, interval, app, limit)?;
+            screen_hits(db, &expression, ranked)
         })
     }
 
@@ -782,6 +732,100 @@ impl Library {
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
     }
+}
+
+type RankedText = (i64, i64, f64, i64);
+
+fn ranked_screen_text(
+    db: &Connection,
+    expression: &str,
+    interval: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    app: Option<&str>,
+    limit: usize,
+) -> Result<Vec<RankedText>> {
+    let mut conditions = vec![
+        "ocr_fts MATCH ?1".to_string(),
+        "CAST(ocr_fts.snapshot_id AS INTEGER) > 0".to_string(),
+    ];
+    let mut values: Vec<rusqlite::types::Value> = vec![expression.to_string().into()];
+    if let Some((start, end)) = interval {
+        values.push(to_epoch(start).into());
+        conditions.push(format!("CAST(ocr_fts.ts AS REAL) >= ?{}", values.len()));
+        values.push(to_epoch(end).into());
+        conditions.push(format!("CAST(ocr_fts.ts AS REAL) < ?{}", values.len()));
+    }
+    if let Some(app) = app.map(str::trim).filter(|a| !a.is_empty()) {
+        values.push(app.to_string().into());
+        conditions.push(format!("ocr_fts.app = ?{} COLLATE NOCASE", values.len()));
+    }
+    let sql = format!(
+        "WITH candidates AS (
+            SELECT CAST(ocr_fts.snapshot_id AS INTEGER) AS snapshot_id,
+                   CAST(ocr_fts.ts AS REAL) AS captured_at,
+                   ocr_fts.rowid AS text_row,
+                   ocr_fts.rank AS match_rank,
+                   CASE WHEN shot.similarity_group > 0
+                        THEN 'group:' || CAST(shot.similarity_group AS TEXT)
+                        ELSE 'fallback:' || lower(CAST(ocr_fts.app AS TEXT)) || char(31)
+                             || lower(CAST(ocr_fts.window_title AS TEXT)) || char(31)
+                             || strftime('%Y-%m-%d', CAST(ocr_fts.ts AS REAL), 'unixepoch', 'localtime')
+                   END AS deduplication_key
+            FROM ocr_fts JOIN screenshots AS shot ON shot.id = CAST(ocr_fts.snapshot_id AS INTEGER)
+            WHERE {}
+        ), grouped AS (
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY deduplication_key
+                                         ORDER BY match_rank, captured_at DESC, snapshot_id) AS evidence_rank,
+                      COUNT(*) OVER (PARTITION BY deduplication_key) AS capture_count
+            FROM candidates
+        )
+        SELECT snapshot_id, text_row, match_rank, capture_count FROM grouped
+        WHERE evidence_rank = 1 ORDER BY match_rank, captured_at DESC, snapshot_id LIMIT {limit}",
+        conditions.join(" AND ")
+    );
+    let mut statement = db.prepare(&sql)?;
+    let rows = statement
+        .query_map(params_from_iter(values.iter()), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+fn screen_hits(
+    db: &Connection,
+    expression: &str,
+    ranked: Vec<RankedText>,
+) -> Result<Vec<ScreenHit>> {
+    let columns = crate::timeline::screen_columns(db)?;
+    let mut moment_statement = db.prepare(&format!(
+        "SELECT {columns} FROM screenshots AS shot \
+         LEFT JOIN screen_bookmarks AS bookmark ON bookmark.snapshot_id = shot.id WHERE shot.id = ?1"
+    ))?;
+    let mut snippet_statement = db.prepare(
+        "SELECT snippet(ocr_fts, 0, '«', '»', '…', 14) FROM ocr_fts WHERE ocr_fts MATCH ?1 AND rowid = ?2 \
+         AND CAST(ocr_fts.snapshot_id AS INTEGER) = ?3",
+    )?;
+    let mut hits = Vec::new();
+    for (id, text_row, rank, count) in ranked {
+        let snippet: Option<String> = snippet_statement
+            .query_row(rusqlite::params![expression, text_row, id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        let Some(snippet) = snippet else { continue };
+        if let Some(moment) = moment_statement
+            .query_row([id], crate::timeline::screen_moment_from_row)
+            .optional()?
+        {
+            hits.push(ScreenHit {
+                moment,
+                snippet,
+                rank,
+                capture_count: count.max(1) as usize,
+            });
+        }
+    }
+    Ok(hits)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -815,6 +859,64 @@ mod tests {
             Some("\"what\" OR \"is\" OR \"it\"")
         );
         assert_eq!(fts_query("   ", MatchMode::All), None);
+    }
+
+    #[test]
+    fn a_snippet_never_comes_from_text_that_reused_the_row_after_ranking() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::LibraryPaths::new(dir.path());
+        let library = Library::open(paths.clone()).unwrap();
+        let writer = Library::open(paths).unwrap();
+        let capture = |app: &str, text: &str| crate::screen::ScreenCapture {
+            ts: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
+            app: app.into(),
+            text: text.into(),
+            text_source: "ocr".into(),
+            ..Default::default()
+        };
+        let first = library
+            .insert_screen_capture(&capture("First", "report on first invoice"))
+            .unwrap();
+        let expression = fts_query("report", MatchMode::All).unwrap();
+        let text_row = |library: &Library, id: i64| -> i64 {
+            library
+                .with_db(|db| {
+                    Ok(db.query_row(
+                        "SELECT rowid FROM ocr_metadata WHERE snapshot_id = ?1",
+                        [id],
+                        |row| row.get(0),
+                    )?)
+                })
+                .unwrap()
+        };
+        let freed = text_row(&library, first);
+        library
+            .with_db(|db| {
+                let rank = || ranked_screen_text(db, &expression, None, Some("First"), 6);
+                let undisturbed = screen_hits(db, &expression, rank()?)?;
+                assert_eq!(undisturbed.len(), 1);
+                assert_eq!(undisturbed[0].snippet, "«report» on first invoice");
+
+                let ranked = rank()?;
+                writer.with_db(|other| {
+                    other.execute("DELETE FROM ocr_fts WHERE rowid = ?1", [freed])?;
+                    other.execute("DELETE FROM ocr_metadata WHERE rowid = ?1", [freed])?;
+                    Ok(())
+                })?;
+                let second =
+                    writer.insert_screen_capture(&capture("Second", "report on second invoice"))?;
+                assert_eq!(
+                    text_row(&writer, second),
+                    freed,
+                    "the row id must be reused"
+                );
+
+                assert_eq!(screen_hits(db, &expression, ranked)?, []);
+                Ok(())
+            })
+            .unwrap();
+        let left = library.screen_moment(first).unwrap();
+        assert!(left.is_some(), "the screenshot outlives its text");
     }
 
     fn semantic_library() -> (tempfile::TempDir, Library, Meeting) {
