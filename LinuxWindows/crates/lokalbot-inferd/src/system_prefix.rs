@@ -1,6 +1,6 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use lokalbot_infer_core::{AnchorKey, PREFILL_CHUNK_TOKENS};
+use lokalbot_infer_core::{AnchorId, AnchorKey, PREFILL_CHUNK_TOKENS};
 
 pub(crate) const SLOTS: usize = 2;
 const MAX_TOTAL_BYTES: u64 = 256 * 1_048_576;
@@ -10,33 +10,48 @@ const BLOCK_TOKENS: usize = 64;
 const SPLIT_TOKENS: usize = PREFILL_CHUNK_TOKENS as usize;
 
 #[derive(Default)]
-pub(crate) struct RecentPrompts(VecDeque<(String, Vec<i32>)>);
+pub(crate) struct RecentPrompts {
+    model: Option<String>,
+    anchors: VecDeque<AnchorId>,
+}
 
 impl RecentPrompts {
+    pub(crate) fn select_model(&mut self, model: &str) -> Option<String> {
+        if self.model.as_deref() == Some(model) {
+            return None;
+        }
+        self.anchors.clear();
+        self.model.replace(model.to_owned())
+    }
+
     pub(crate) fn forget_model(&mut self, model: &str) {
-        self.0.retain(|(id, _)| id != model);
+        if self.model.as_deref() == Some(model) {
+            *self = Self::default();
+        }
+    }
+
+    pub(crate) fn remember(&mut self, id: AnchorId) {
+        self.anchors.retain(|&seen| seen != id);
+        if self.anchors.len() >= RECENT_PROMPTS {
+            self.anchors.pop_front();
+        }
+        self.anchors.push_back(id);
     }
 
     pub(crate) fn boundary(
-        &mut self,
-        model: &str,
+        &self,
+        tokens: &HashMap<AnchorId, Vec<i32>>,
         system: &[i32],
         user_end: usize,
         exact_splits: bool,
     ) -> Option<usize> {
         let shared = self
-            .0
+            .anchors
             .iter()
-            .filter(|(id, _)| id == model)
-            .map(|(_, seen)| common_len(seen, system))
+            .filter_map(|id| tokens.get(id))
+            .map(|seen| common_len(seen, system))
             .filter(|&len| len >= MIN_TOKENS)
             .max();
-        self.0
-            .retain(|(id, seen)| id != model || seen.as_slice() != system);
-        if self.0.len() >= RECENT_PROMPTS {
-            self.0.pop_front();
-        }
-        self.0.push_back((model.to_owned(), system.to_vec()));
         shared
             .into_iter()
             .chain([system.len()])
@@ -271,6 +286,38 @@ mod tests {
     }
 
     #[test]
+    fn evicting_a_prompt_also_forgets_its_shared_boundary() {
+        let mut recent = RecentPrompts::default();
+        let system = vec![1; 1_200];
+        let id = AnchorId(7);
+        let mut anchors = HashMap::from([(id, system[..1_000].to_vec())]);
+        recent.remember(id);
+        assert_eq!(recent.boundary(&anchors, &system, 1_280, true), Some(960));
+        anchors.remove(&id);
+        assert_eq!(recent.boundary(&anchors, &system, 1_280, true), Some(1_152));
+    }
+
+    #[test]
+    fn switching_models_drops_system_snapshots_even_when_both_models_fit() {
+        let engine = engine(hybrid(), 24_576);
+        let system = system(1_000, "memory ");
+        let different = "different ".repeat(1_200);
+        for model in ["qwen3.5", "qwen3.5-other"] {
+            for (key, prompt) in [("first", &system), ("second", &different)] {
+                let (cached, _) = Ask {
+                    model,
+                    ..Ask::new(key, prompt, 80)
+                }
+                .run(&engine);
+                assert_eq!(cached, 0);
+            }
+        }
+        assert_eq!(engine.loaded_models().len(), 2);
+        assert_eq!(engine.with_backend_ref(|b| b.anchor_count()), 4 + SLOTS);
+        assert_eq!(Ask::new("back", &system, 90).run(&engine).0, 0);
+    }
+
+    #[test]
     fn models_that_can_truncate_save_no_system_snapshot() {
         let engine = engine(InMemoryGgmlExecutor::default(), 24_576);
         let system = system(1_000, "memory ");
@@ -281,12 +328,13 @@ mod tests {
 
     #[test]
     fn a_boundary_never_leaves_a_short_batch_or_moves_a_later_split() {
+        let anchors = HashMap::new();
         for system in (200..5_000).step_by(7) {
             for extra in [0, 13, 31, 32, 64, 65, 700] {
                 let user_end = (system + extra) / 32 * 32;
                 let tokens = vec![1; system];
                 let boundary =
-                    |exact| RecentPrompts::default().boundary("m", &tokens, user_end, exact);
+                    |exact| RecentPrompts::default().boundary(&anchors, &tokens, user_end, exact);
                 assert_eq!(
                     boundary(false),
                     (system >= SPLIT_TOKENS).then(|| system - system % SPLIT_TOKENS)

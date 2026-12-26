@@ -468,6 +468,10 @@ fn common_prefix_len(a: &[i32], b: &[i32]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
 }
 
+fn interactive_think(request: &InferRequest) -> bool {
+    request.role == Role::Think && request.priority == Priority::Interactive
+}
+
 fn user_prefix_bounds<B: ModelBackend>(
     backend: &mut B,
     handle: ModelHandle,
@@ -619,6 +623,13 @@ fn admit_job<B: ModelBackend>(
 ) -> Result<ActiveSlot> {
     let started = Instant::now();
     let (handle, resident_model_id) = ensure_model_loaded_locked(state, &job.request)?;
+    if interactive_think(&job.request)
+        && let Some(previous) = state.recent_prompts.select_model(&resident_model_id)
+    {
+        for index in 0..system_prefix::SLOTS {
+            drop_anchor(state, &system_prefix::key(&previous, index));
+        }
+    }
     let model_context_tokens = state.backend.model_context_tokens(handle).unwrap_or(4_096);
 
     let dialect = if job.request.messages.is_empty() {
@@ -826,7 +837,7 @@ fn admit_job<B: ModelBackend>(
         let mut system_end = None;
         let mut rejoin_splits = false;
         if cached_tokens == 0
-            && job.request.priority == Priority::Interactive
+            && interactive_think(&job.request)
             && let Some((system_len, user_end)) = user_bounds
         {
             cached_tokens =
@@ -835,7 +846,7 @@ fn admit_job<B: ModelBackend>(
             system_end = state
                 .recent_prompts
                 .boundary(
-                    &resident_model_id,
+                    &state.anchor_tokens,
                     &tokens[..system_len],
                     user_end,
                     state.backend.prefill_splits_are_exact(),
@@ -1127,6 +1138,12 @@ fn run_prefill_step<B: ModelBackend>(
                 for evicted_id in evicted {
                     state.anchor_tokens.remove(&evicted_id);
                     let _ = state.backend.evict_prefix_anchor(evicted_id);
+                }
+                if interactive_think(&slot.request)
+                    && slot.request.flags.user_prefix_bytes()
+                    && state.anchor_tokens.contains_key(&anchor_id)
+                {
+                    state.recent_prompts.remember(anchor_id);
                 }
             }
         }

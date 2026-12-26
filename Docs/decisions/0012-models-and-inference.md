@@ -61,18 +61,18 @@ The daemon restores a snapshot only for the same model and key when every saved 
 
 Snapshots stay in the daemon's byte-limited, least-recently-used cache until replacement, eviction or model unload. The key contains no meeting, conversation or device identifier and is never written to the notes recovery ledger.
 
-### A new Ask question reuses the system prompt only at a split that keeps replies identical
+### Ask reuses a matching system prefix at selected batch boundaries
 
-Each question gets its own key, so its first request used to read the whole prompt again. While reading a keyed prompt on a hybrid model, the daemon also saves the state near the end of the system prompt. The next request whose key misses starts from that state if every saved token matches. When the system prompt changed, the next snapshot moves back to the last text both prompts contain.
+Each question gets its own key, so its first request used to read the whole prompt again. While reading a keyed interactive Think prompt on a hybrid model, the daemon also saves the state near the end of the system prompt. The next request whose key misses can start from that state if every saved token matches. To find a shared boundary when the system prompt changes, the daemon remembers up to four recent prompt cache IDs. Evicting a prompt removes its tokens from consideration without keeping another copy of them.
 
-Batch sizes change the last bits of the logits, and that can change the wording of a reply. The daemon therefore keeps every other batch boundary where it was and picks the snapshot position by backend, measured on llama.cpp b13604 with Qwen3.5 0.8B and 4B:
+Batch sizes can change the logits and the wording of a reply. The daemon keeps later batch boundaries where they were. The rules below come from tests on llama.cpp b13604 with Qwen3.5 0.8B and 4B.
 
-- On the CPU, a cut at a multiple of 64 tokens with at least 64 tokens before the next boundary gives bit-identical logits. Flash attention works in tiles of 64 rows, and a smaller piece takes another code path. Zen 4, Alder Lake and Haswell kernels all matched.
-- On a GPU, any new cut can shift the logits: the 4B on Vulkan moved by about 0.3 at every position tried. An existing 2,048-token batch boundary stays exact, so a GPU reuses the system prompt only up to such a boundary, and a shorter system prompt is read again. A runtime counts as a CPU one only when no Metal, CUDA or Vulkan library ships with it; `llama_supports_gpu_offload` can't tell, because it is also true when the RPC plugin is present.
+- CPU runs matched at multiples of 64 tokens with at least 64 tokens before the next boundary. Shorter pieces could change the logits. The tests covered x86 CPU kernels. Other CPUs and models may behave differently.
+- On Vulkan, adding a new cut changed 4B logits by about 0.3 in the probe. Saving at an existing 2,048-token batch boundary preserved them. The daemon therefore limits all GPU profiles to existing boundaries and reads shorter system prompts again. It uses the runtime profile because the RPC plugin alone can make `llama_supports_gpu_offload` return true on a CPU runtime.
 
-Saving during the first question copies a state that already exists, so nothing runs while idle. An idle snapshot would not make GPU follow-ups identical either, because the follow-up would still start at a new cut.
+Saving during the first question copies a state that already exists. The copy costs time on that request and needs no idle work.
 
-The daemon keeps at most two of these snapshots, up to 256 MiB together, inside the byte limit above. They live only in memory and leave with the model. A failed restore drops the snapshot and reads the whole prompt.
+The daemon keeps at most two system snapshots in memory, together limited to the smaller of 256 MiB or half the existing prefix cache budget. The limit applies to retained state after serialization. Switching the interactive Think model drops both snapshots even if the previous model stays loaded. Unloading the model also frees them. A failed restore drops the snapshot and reads the whole prompt.
 
 Where: `LinuxWindows/crates/lokalbot-inferd/src/system_prefix.rs`, `LinuxWindows/crates/lokalbot-inferd/src/engine.rs` (`restore_system_prefix`, `save_system_prefix`), `LinuxWindows/crates/lokalbot-infer-ggml/src/backend.rs` (`prefill_splits_are_exact`).
 
