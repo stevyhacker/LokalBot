@@ -34,9 +34,11 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
                 result.bytesRead += meta.size
                 if try db.tableExists("orchestration_v2_projection_threads") {
                     var memory: T3ThreadMemory? = cache?.value(for: v2URL.path)
+                    var consulted = cache?.consultedThreadIDs.withLock { $0 } ?? []
                     let loaded = try Self.readV2(
                         db: db, in: interval, at: now(),
-                        memoryLimit: memoryLimit, memory: &memory)
+                        memoryLimit: memoryLimit, memory: &memory, consultedByThread: &consulted)
+                    cache?.consultedThreadIDs.withLock { [consulted] in $0.formUnion(consulted) }
                     if let memory { cache?.store(memory, for: v2URL.path) }
                     result.claimedSessions.formUnion(loaded.claimed)
                     for transcript in loaded.transcripts where seenThreadIDs.insert(transcript.sessionID).inserted {
@@ -82,7 +84,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
 
     private static func readV2(
         db: T3ReadOnlyDatabase, in interval: DateInterval, at now: Date,
-        memoryLimit: Int, memory: inout T3ThreadMemory?
+        memoryLimit: Int, memory: inout T3ThreadMemory?, consultedByThread: inout Set<String>
     ) throws -> (transcripts: [CodingAgentTranscript], claimed: Set<CodingAgentSessionKey>) {
         let wideStart = isoUTC(interval.start.addingTimeInterval(-14 * 3_600))
         let wideEnd = isoUTC(interval.end.addingTimeInterval(14 * 3_600))
@@ -160,7 +162,6 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
         guard !threads.isEmpty else { return ([], claimed) }
 
         var eventsByThread: [String: [CodingAgentEvent]] = [:]
-        var consultedByThread: Set<String> = []
 
         for (threadID, header) in threads {
             for pr in Self.linkedPullRequests(in: header.pullRequestsJSON, fallback: header.createdAt)
@@ -199,7 +200,6 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
             return remembered[id]?.stamp != stamp
         }
         let changedIDs = try Self.jsonArray(changed)
-        consultedByThread.formUnion(memory?.consultedThreadIDs ?? [])
 
         if !changed.isEmpty, try db.tableExists("orchestration_v2_projection_messages") {
             let msgSQL = """
@@ -372,8 +372,7 @@ struct T3CodeSessionReader: CodingAgentSessionReader {
         }
 
         var next = T3ThreadMemory(
-            source: source, fullReadAt: remembered.isEmpty ? now : memory?.fullReadAt ?? now,
-            consultedThreadIDs: consultedByThread)
+            source: source, fullReadAt: remembered.isEmpty ? now : memory?.fullReadAt ?? now)
         let changedThreads = Set(changed)
         var transcripts: [CodingAgentTranscript] = []
         for (threadID, header) in threads.sorted(by: { $0.key < $1.key }) {
@@ -669,14 +668,12 @@ struct T3ThreadMemory: Sendable {
 
     let source: Source
     let fullReadAt: Date
-    let consultedThreadIDs: Set<String>
     private(set) var entries: [String: Entry] = [:]
     private(set) var approximateBytes = 0
 
-    init(source: Source, fullReadAt: Date, consultedThreadIDs: Set<String>) {
+    init(source: Source, fullReadAt: Date) {
         self.source = source
         self.fullReadAt = fullReadAt
-        self.consultedThreadIDs = consultedThreadIDs
     }
 
     func entries(from source: Source, at now: Date) -> [String: Entry] {

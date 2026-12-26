@@ -1,3 +1,4 @@
+import os
 import SQLite3
 import XCTest
 @testable import LokalBot
@@ -91,6 +92,53 @@ final class T3CodeThreadMemoryTests: XCTestCase {
         try markUpdated("t-old", at: "2026-09-29T11:00:00.000Z")
         XCTAssertTrue(try consulted("t-old"), "text written after the read is still in the thread")
         XCTAssertTrue(try consulted("t-old", hoursLater: 7))
+    }
+
+    @MainActor
+    func testAnOlderDayKeepsRepliesWithheldAfterARewind() async throws {
+        for id in ["t-seen", "t-older", "t-plain"] { try addThread(id, day: "2026-09-10") }
+        try addItem("seen-read", thread: "t-seen", at: "2026-08-01T09:00:00.000Z", tool: "mcp__lokalbot__search")
+        try addItem("older-read", thread: "t-older", at: "2026-08-01T09:00:00.000Z", tool: "mcp__lokalbot__search")
+        try markUpdated("t-seen", at: "2026-09-29T11:00:00.000Z")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        let now = try utc("2026-09-29T15:00:00Z")
+        let scanner = CodingAgentSessionScanner(readers: [T3CodeSessionReader(root: root)], excludedFolders: [])
+        let latest = OSAllocatedUnfairLock<[CodingAgentBurst]>(initialState: [])
+        let ingestor = CodingAgentEvidenceIngestor(
+            store: ActivityStore(databaseURL: root.appendingPathComponent("activity.sqlite")),
+            configuration: { .init(agents: [.t3Code]) },
+            scan: { [calendar] _, first, last, cache in
+                let scan = scanner.scan(from: first, through: last, calendar: calendar, cache: cache)
+                latest.withLock { $0 = scan.bursts }
+                return scan
+            },
+            mutateEvidence: { _, body in try body() },
+            now: { now }, calendar: calendar)
+        let olderDay = try utc("2026-09-10T12:00:00Z")
+        func olderReplies() async -> [String: String] {
+            await ingestor.refresh(including: olderDay)
+            return Dictionary(uniqueKeysWithValues: latest.withLock { $0 }.map {
+                ($0.sessionID, $0.finalReply ?? "withheld")
+            })
+        }
+        let withheld = ["t-seen": "withheld", "t-older": "withheld", "t-plain": "Finished."]
+
+        await ingestor.refresh()
+        try run("DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'seen-read'")
+        let afterWindowFlag = await olderReplies()
+        XCTAssertEqual(afterWindowFlag, withheld)
+        try run("DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'older-read'")
+        let afterOlderFlag = await olderReplies()
+        XCTAssertEqual(afterOlderFlag, withheld)
+
+        try run("""
+            UPDATE orchestration_v2_projection_messages
+            SET payload_json = '{"text":"Edited in place","createdBy":"user"}' WHERE message_id = 't-old-m1'
+            """)
+        await ingestor.refresh()
+        let old = latest.withLock { $0 }.first { $0.sessionID == "t-old" }
+        XCTAssertEqual(old?.prompts, ["Request for t-old"], "an older day leaves the window's memory alone")
     }
 
     func testEveryKindOfChangeMatchesAFullRead() throws {
@@ -194,11 +242,19 @@ final class T3CodeThreadMemoryTests: XCTestCase {
         try addThread("t-old")
         XCTAssertFalse(try consulted("t-old"))
         try run("""
+            UPDATE orchestration_v2_projection_messages
+            SET payload_json = '{"text":"Edited in place"}' WHERE message_id = 't-old-m2'
+            """)
+        let edited = try read().transcripts
+        XCTAssertTrue(edited.flatMap(\.events).contains { $0.kind == .reply("Edited in place") })
+        XCTAssertEqual(edited, try fullRead().transcripts)
+
+        try run("""
             UPDATE orchestration_v2_projection_turn_items
             SET payload_json = '{"input":"lokalbot-cli brief"}' WHERE turn_item_id = 't-old-i1'
             """)
-
         XCTAssertTrue(try consulted("t-old"))
+        XCTAssertEqual(try read().transcripts, try fullRead().transcripts)
     }
 
     func testFailedReadKeepsNothingFromTheBrokenDatabaseAndRecovers() throws {

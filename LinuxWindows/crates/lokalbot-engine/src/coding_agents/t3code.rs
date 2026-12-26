@@ -43,6 +43,9 @@ impl T3CodeReader {
             && DateTime::<Utc>::from(modified) >= start
         {
             let mut memory: Option<ThreadMemory> = cache.and_then(|cache| cache.take(&v2_path));
+            let mut consulted = cache
+                .map(|cache| cache.consulted_threads.lock().clone())
+                .unwrap_or_default();
             let identity = database_identity(&v2_path);
             let read = open_read_only(&v2_path).and_then(|(db, is_live)| {
                 result.files_read += 1;
@@ -64,10 +67,13 @@ impl T3CodeReader {
                     now,
                     memory_limit,
                 };
-                read_v2(&db, scan, &mut memory).map(Some)
+                read_v2(&db, scan, &mut memory, &mut consulted).map(Some)
             });
-            if let (Some(cache), Some(memory)) = (cache, memory) {
-                cache.put(&v2_path, memory);
+            if let Some(cache) = cache {
+                cache.consulted_threads.lock().extend(consulted);
+                if let Some(memory) = memory {
+                    cache.put(&v2_path, memory);
+                }
             }
             match read {
                 Ok(Some((transcripts, claimed))) => {
@@ -193,7 +199,6 @@ impl Entry {
 struct ThreadMemory {
     source: Source,
     full_read_at: DateTime<Utc>,
-    consulted_threads: HashSet<String>,
     entries: HashMap<String, Entry>,
 }
 
@@ -256,6 +261,7 @@ fn read_v2(
     db: &Connection,
     scan: ThreadScan,
     memory: &mut Option<ThreadMemory>,
+    consulted_by_thread: &mut HashSet<String>,
 ) -> rusqlite::Result<(Vec<Transcript>, HashSet<SessionKey>)> {
     let (start, end) = (scan.source.start, scan.source.end);
     let wide_start = iso_utc(start - Duration::hours(14));
@@ -371,7 +377,6 @@ fn read_v2(
     }
 
     let mut events_by_thread: HashMap<String, Vec<Event>> = HashMap::new();
-    let mut consulted_by_thread: HashSet<String> = HashSet::new();
 
     for (thread_id, header) in &threads {
         for (url, at) in
@@ -447,9 +452,6 @@ fn read_v2(
         .cloned()
         .collect();
     let changed_ids = json_array(changed.iter());
-    if let Some(previous) = memory.as_ref() {
-        consulted_by_thread.extend(previous.consulted_threads.iter().cloned());
-    }
 
     if !changed.is_empty() && table_exists(db, "orchestration_v2_projection_messages")? {
         let mut stmt = db.prepare(
@@ -757,7 +759,6 @@ fn read_v2(
     *memory = Some(ThreadMemory {
         source: scan.source,
         full_read_at,
-        consulted_threads: consulted_by_thread,
         entries,
     });
     Ok((transcripts, claimed))

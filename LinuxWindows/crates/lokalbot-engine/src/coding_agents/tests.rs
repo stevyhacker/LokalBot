@@ -46,14 +46,14 @@ fn claude_assistant(at: DateTime<Utc>, uuid: &str, blocks: serde_json::Value) ->
     })
 }
 
-fn chosen() -> Settings {
+pub(super) fn chosen() -> Settings {
     Settings {
         coding_agent_evidence_confirmed: true,
         ..Settings::default()
     }
 }
 
-fn library(dir: &Path) -> Library {
+pub(super) fn library(dir: &Path) -> Library {
     Library::open(LibraryPaths::new(dir.join("library"))).unwrap()
 }
 

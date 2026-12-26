@@ -7,12 +7,13 @@ use rusqlite::Connection;
 use super::builder::{EventKind, Transcript};
 use super::cache::ParseCache;
 use super::t3code::{MEMORY_BYTE_LIMIT, T3CodeReader};
+use super::{Ingestor, Settings};
 
 const STATUS: &str = "status TEXT NOT NULL DEFAULT 'completed',";
 const LATE: &str = "2026-08-01T09:00:00.000Z";
 
 struct Fixture {
-    _dir: tempfile::TempDir,
+    home: tempfile::TempDir,
     root: PathBuf,
     writer: Connection,
     cache: ParseCache,
@@ -49,10 +50,11 @@ fn open_writer(path: &PathBuf, status: &str) -> Connection {
 impl Fixture {
     fn new(status: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().to_path_buf();
+        let root = dir.path().join(".t3/userdata");
+        fs::create_dir_all(&root).unwrap();
         let writer = open_writer(&root.join("statev2.sqlite"), status);
         let fixture = Self {
-            _dir: dir,
+            home: dir,
             root,
             writer,
             cache: ParseCache::default(),
@@ -209,6 +211,64 @@ fn the_lokalbot_flag_survives_a_rewind_eviction_and_restart() {
 }
 
 #[test]
+fn an_older_day_keeps_replies_withheld_after_a_rewind() {
+    let fixture = Fixture::new(STATUS);
+    for id in ["t-seen", "t-older", "t-plain"] {
+        fixture.add_thread(id, &format!("Request for {id}"), 10);
+    }
+    fixture.add_tool("seen-read", "t-seen", LATE, "mcp__lokalbot__search");
+    fixture.add_tool("older-read", "t-older", LATE, "mcp__lokalbot__search");
+    fixture.mark_updated("t-seen", "2026-09-29T11:00:00.000Z");
+    let ingestor = Ingestor::default();
+    let refresh = |day: Option<DateTime<Utc>>| {
+        let dir = tempfile::tempdir().unwrap();
+        let library = super::tests::library(dir.path());
+        ingestor.refresh_from(
+            &library,
+            fixture.home.path(),
+            || Settings {
+                keep_ocr_text_forever: true,
+                ..super::tests::chosen()
+            },
+            day.map(super::local_day),
+            utc(29, 15),
+        );
+        library.coding_agent_bursts(utc(1, 0), utc(30, 0)).unwrap()
+    };
+    let older_replies = || {
+        let mut replies: Vec<_> = refresh(Some(utc(10, 9)))
+            .into_iter()
+            .filter(|burst| burst.start < utc(11, 0))
+            .map(|burst| (burst.session_id, burst.final_reply))
+            .collect();
+        replies.sort();
+        replies
+    };
+    let withheld = vec![
+        ("t-older".to_string(), None),
+        ("t-plain".to_string(), Some("Finished.".to_string())),
+        ("t-seen".to_string(), None),
+    ];
+
+    refresh(None);
+    fixture
+        .run("DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'seen-read'");
+    assert_eq!(older_replies(), withheld);
+    fixture.run(
+        "DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'older-read'",
+    );
+    assert_eq!(older_replies(), withheld);
+
+    fixture.run(
+        r#"UPDATE orchestration_v2_projection_messages
+           SET payload_json = '{"text":"Edited in place","createdBy":"user"}' WHERE message_id = 't-old-m1'"#,
+    );
+    let window = refresh(None);
+    let old = window.iter().find(|burst| burst.session_id == "t-old");
+    assert_eq!(old.unwrap().prompts, ["Request for t-old"]);
+}
+
+#[test]
 fn every_kind_of_change_matches_a_full_read() {
     let fixture = Fixture::new(STATUS);
     fixture.read(0);
@@ -301,10 +361,19 @@ fn a_schema_that_cannot_be_compared_is_read_in_full() {
     let fixture = Fixture::new("");
     assert!(!consulted(&fixture.read(0), "t-old"));
     fixture.run(
+        r#"UPDATE orchestration_v2_projection_messages
+           SET payload_json = '{"text":"Edited in place"}' WHERE message_id = 't-old-m2'"#,
+    );
+    let edited = fixture.read(0);
+    assert!(format!("{edited:?}").contains("Edited in place"));
+    assert_eq!(edited, fixture.full_read());
+    fixture.run(
         r#"UPDATE orchestration_v2_projection_turn_items
            SET payload_json = '{"input":"lokalbot-cli brief"}' WHERE turn_item_id = 't-old-i1'"#,
     );
-    assert!(consulted(&fixture.read(0), "t-old"));
+    let flagged = fixture.read(0);
+    assert!(consulted(&flagged, "t-old"));
+    assert_eq!(flagged, fixture.full_read());
 }
 
 #[test]

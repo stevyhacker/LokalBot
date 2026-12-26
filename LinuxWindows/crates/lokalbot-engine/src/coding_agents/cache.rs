@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead as _, BufReader, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use chrono::{DateTime, Local, Utc};
@@ -139,9 +140,19 @@ pub fn current_utc_offset() -> i32 {
 #[derive(Default)]
 pub struct ParseCache {
     states: Mutex<HashMap<PathBuf, Box<dyn Any + Send>>>,
+    discards_transcripts: bool,
+    pub consulted_threads: Arc<Mutex<HashSet<String>>>,
 }
 
 impl ParseCache {
+    pub fn sharing_only_consulted_threads(&self) -> Self {
+        Self {
+            discards_transcripts: true,
+            consulted_threads: self.consulted_threads.clone(),
+            ..Self::default()
+        }
+    }
+
     fn state<S: FileSummary>(&self, path: &Path) -> Option<FileState<S>> {
         self.states
             .lock()
@@ -151,9 +162,7 @@ impl ParseCache {
     }
 
     fn store<S: FileSummary>(&self, path: &Path, state: FileState<S>) {
-        self.states
-            .lock()
-            .insert(path.to_path_buf(), Box::new(state));
+        self.put(path, state);
     }
 
     pub fn take<T: 'static>(&self, path: &Path) -> Option<T> {
@@ -167,6 +176,9 @@ impl ParseCache {
     }
 
     pub fn put<T: Send + 'static>(&self, path: &Path, state: T) {
+        if self.discards_transcripts {
+            return;
+        }
         self.states
             .lock()
             .insert(path.to_path_buf(), Box::new(state));

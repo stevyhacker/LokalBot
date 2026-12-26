@@ -215,13 +215,14 @@ impl Ingestor {
         );
         let today = local_day(now);
         let window_start = today - chrono::Duration::days(WINDOW_DAYS - 1);
-        let mut ranges = vec![(window_start, today, true)];
+        let consulted_only = self.cache.sharing_only_consulted_threads();
+        let mut ranges = vec![(window_start, today, &self.cache)];
         if let Some(day) = day.filter(|day| *day < window_start) {
-            ranges.push((day, day, false));
+            ranges.push((day, day, &consulted_only));
         }
         let mut changed = BTreeSet::new();
-        for (first, last, cached) in ranges {
-            let scan = scanner.scan(first, last, cached.then_some(&self.cache));
+        for (first, last, cache) in ranges {
+            let scan = scanner.scan(first, last, Some(cache));
             log::debug!(
                 "coding-agent scan: {} sessions, {} files, {} bytes, {} unreadable, {} excluded",
                 scan.session_count,
