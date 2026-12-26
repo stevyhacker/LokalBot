@@ -67,4 +67,23 @@ final class AppDelegateLifecycleTests: XCTestCase {
             XCTAssertEqual(loads.withLock { $0 }, 0)
         }
     }
+
+    func testScheduledTerminationAllowsNestedMainActorTasksToDrain() {
+        let finished = expectation(description: "scheduled termination callback ran")
+        var nestedMainActorTaskRan = false
+
+        PermissionManager.scheduleTermination(after: 0.01) {
+            Task { @MainActor in
+                nestedMainActorTaskRan = true
+            }
+            let deadline = Date().addingTimeInterval(0.5)
+            while !nestedMainActorTaskRan, Date() < deadline {
+                RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+            }
+            finished.fulfill()
+        }
+
+        wait(for: [finished], timeout: 2.0)
+        XCTAssertTrue(nestedMainActorTaskRan)
+    }
 }
