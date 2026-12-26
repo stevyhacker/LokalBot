@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Plan disjoint XCTest shards and verify executed tests plus every matrix PNG.
-
-The two functional shards are balanced from Scripts/ci/ui-durations.json; a
-test without a timing counts as 30 s. Refresh the file from passing runs with
-`ui-shards.py timings functional-1.log functional-2.log [more logs]`.
-"""
 import collections
 import json
 import os
@@ -33,7 +27,9 @@ ROUTES = ['today', 'actions', 'meeting', 'transcript', 'review', 'timeline', 'se
           'settings', 'models', 'dictation', 'autocomplete', 'agent']
 GROUPS = {
     'runner-1': ['smoke', 'functional-1', 'reduced-motion'],
-    'runner-2': ['functional-2', 'visual', 'background'],
+    'runner-2': ['functional-2', 'background', f'visual-{SIZES[0]}'],
+    'runner-3': ['functional-3', f'visual-{SIZES[1]}'],
+    'runner-4': ['functional-4', f'visual-{SIZES[2]}'],
 }
 REDUCED_MOTION_DEFAULTS = [('com.apple.universalaccess', 'reduceMotion'),
                            ('org.localhost.lokalbot.redesign-ci', 'requiresReducedMotion')]
@@ -71,36 +67,31 @@ def plan(include_visual_matrix=None):
     background = [test for test in tests if test.startswith(BACKGROUND + '/')]
     remainder = set(tests) - set(smoke) - set(background) - {REDUCED, VISUAL}
     timings = json.loads(Path('Scripts/ci/ui-durations.json').read_text())
-    shards = [[], []]
-    totals = [0, 0]
+    phases = {'smoke': smoke, 'background': background, 'reduced-motion': [REDUCED]}
+    totals = {}
+    for members in GROUPS.values():
+        shard, = [phase for phase in members if phase.startswith('functional-')]
+        totals[shard] = sum(timings.get(test, 30) for phase in members for test in phases.get(phase, []))
+        phases[shard] = []
     for test in sorted(remainder, key=lambda test: (-timings.get(test, 30), test)):
-        index = totals.index(min(totals))
-        shards[index].append(test)
-        totals[index] += timings.get(test, 30)
-    phases = dict(smoke=smoke, background=background, **{'reduced-motion': [REDUCED],
-                  'functional-1': shards[0], 'functional-2': shards[1]})
+        shard = min(totals, key=totals.get)
+        phases[shard].append(test)
+        totals[shard] += timings.get(test, 30)
     if include_visual(include_visual_matrix):
         phases.update({f'visual-{size}': [VISUAL] for size in SIZES})
     return phases
 
 
 def timings(logs):
-    """Mean duration of each functional-shard test over the given shard logs.
-
-    The logs are `functional-1.log` and `functional-2.log` from the
-    `ui-results-runner-*` artifacts of passing UI Tests runs. A test the
-    logs do not hold keeps the timing it had.
-    """
     pattern = re.compile(r"Test Case '-\[LokalBotUITests\.(\w+) (\w+)\]' passed \(([\d.]+) seconds\)")
     seen = collections.defaultdict(list)
     for log in logs:
         for match in pattern.finditer(Path(log).read_text(errors='replace')):
             seen[f'{match[1]}/{match[2]}'].append(float(match[3]))
-    phases = plan()
-    functional = phases['functional-1'] + phases['functional-2']
+    tests = [test for phase, members in plan().items() if not phase.startswith('visual-') for test in members]
     known = json.loads(Path('Scripts/ci/ui-durations.json').read_text())
-    measured = {test: round(sum(seen[test]) / len(seen[test]), 1) for test in functional if test in seen}
-    return {test: measured.get(test, known.get(test)) for test in sorted(functional)
+    measured = {test: round(sum(seen[test]) / len(seen[test]), 1) for test in tests if test in seen}
+    return {test: measured.get(test, known.get(test)) for test in sorted(tests)
             if test in measured or test in known}
 
 
@@ -120,28 +111,23 @@ def selected_tests(selector):
     return selected
 
 
-def gate(build, first, second, selector=''):
+def gate(build, first, matrix, selector=''):
     if build != 'success' or first != 'success':
         raise ValueError('Build and the critical or focused tests must succeed')
     if selector:
         selected_tests(selector)
-        if second != 'skipped':
-            raise ValueError('Focused runs must skip the second runner')
-    elif second != 'success':
-        raise ValueError('Every phase on both runners must succeed')
+        if matrix != 'skipped':
+            raise ValueError('Focused runs must skip the shard matrix')
+    elif matrix != 'success':
+        raise ValueError('Every shard must succeed')
+
+
+def runner_phases(runner, include_visual_matrix=None):
+    return [phase for phase in GROUPS[runner] if include_visual(include_visual_matrix) or not phase.startswith('visual-')]
 
 
 def grouped_phases(include_visual_matrix=None):
-    with_visual = include_visual(include_visual_matrix)
-    result = []
-    for members in GROUPS.values():
-        for member in members:
-            if member == 'visual':
-                if with_visual:
-                    result.extend(f'visual-{size}' for size in SIZES)
-            else:
-                result.append(member)
-    return result
+    return [phase for runner in GROUPS for phase in runner_phases(runner, include_visual_matrix)]
 
 
 def reduce_motion(enabled):
@@ -151,8 +137,7 @@ def reduce_motion(enabled):
 
 def execute(phase, selected=None):
     if phase in GROUPS:
-        members = [member for member in GROUPS[phase] if member != 'visual' or include_visual()]
-        codes = [execute(member) for member in members]
+        codes = [execute(member) for member in runner_phases(phase)]
         return next((code for code in codes if code), 0)
     if phase == 'visual':
         codes = [execute(f'visual-{size}') for size in SIZES]
@@ -272,9 +257,10 @@ if __name__ == '__main__':
         elif mode == 'timings':
             Path('Scripts/ci/ui-durations.json').write_text(json.dumps(timings(args), indent=2) + '\n')
             durations = json.loads(Path('Scripts/ci/ui-durations.json').read_text())
-            for phase in ['functional-1', 'functional-2']:
-                tests = plan()[phase]
-                print(f"{phase}: {len(tests)} tests, about {round(sum(durations.get(t, 30) for t in tests))} s")
+            phases = plan()
+            for runner in GROUPS:
+                tests = [test for phase in runner_phases(runner, False) for test in phases[phase]]
+                print(f"{runner}: {len(tests)} tests, about {round(sum(durations.get(t, 30) for t in tests))} s")
         else:
             raise ValueError('Expected plan, run, gate, verify or timings')
     except (ValueError, OSError, subprocess.CalledProcessError) as error:

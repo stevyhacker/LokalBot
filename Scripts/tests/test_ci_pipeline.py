@@ -479,7 +479,7 @@ class CompleteCoverageTests(unittest.TestCase):
 
 
 class ParallelGateTests(unittest.TestCase):
-    def test_both_runners_depend_only_on_build(self):
+    def test_critical_job_and_matrix_depend_only_on_build(self):
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         for job in ['build-smoke', 'shards']:
             block = workflow.split(f'  {job}:\n', 1)[1].split('    steps:', 1)[0]
@@ -522,21 +522,30 @@ class ParallelGateTests(unittest.TestCase):
             with patch.object(shards, 'SMOKE', []):
                 plan = shards.plan()
         self.assertEqual(plan['background'], ['BackgroundFlowUITests/testA'])
-        self.assertNotIn('BackgroundFlowUITests/testA', plan['functional-1'] + plan['functional-2'])
+        for phase, tests in plan.items():
+            if phase != 'background':
+                self.assertNotIn('BackgroundFlowUITests/testA', tests)
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         self.assertIn('background', shards.GROUPS['runner-2'])
         self.assertIn('fetch-bun.sh', workflow.split('\n  shards:\n', 1)[1].split('\n  complete:\n', 1)[0])
 
-    def test_two_runners_run_every_planned_phase_once(self):
-        self.assertEqual(sorted(shards.grouped_phases()), sorted(shards.plan()))
-        self.assertEqual(len(shards.grouped_phases()), len(set(shards.grouped_phases())))
+    def test_four_runners_run_every_planned_phase_once(self):
+        for visual in (False, True):
+            self.assertCountEqual(shards.grouped_phases(visual), shards.plan(visual).keys())
         workflow = (ROOT / '.github/workflows/ui-tests.yml').read_text()
         first = workflow.split('\n  build-smoke:\n', 1)[1].split('\n  shards:\n', 1)[0]
-        second = workflow.split('\n  shards:\n', 1)[1].split('\n  complete:\n', 1)[0]
+        matrix = workflow.split('\n  shards:\n', 1)[1].split('\n  complete:\n', 1)[0]
         self.assertIn('python3 Scripts/ci/ui-shards.py run runner-1\n', first)
-        self.assertIn('python3 Scripts/ci/ui-shards.py run runner-2\n', second)
-        self.assertNotIn('matrix:', second)
-        self.assertEqual(sorted(shards.GROUPS), ['runner-1', 'runner-2'])
+        self.assertIn('fail-fast: false', matrix)
+        self.assertIn("if: github.event_name != 'workflow_dispatch' || inputs.filter == ''", matrix)
+        groups = re.search(r'group: \[([^]]+)\]', matrix).group(1).split(', ')
+        self.assertEqual(len(groups), 3)
+        self.assertCountEqual(['runner-1', *groups], shards.GROUPS.keys())
+        self.assertIn('python3 Scripts/ci/ui-shards.py run "${{ matrix.group }}"', matrix)
+        self.assertIn('name: ui-results-${{ matrix.group }}', matrix)
+        self.assertIn("if: matrix.group == 'runner-2'", matrix)
+        for group in groups:
+            self.assertEqual(sum(p.startswith('visual-') for p in shards.runner_phases(group, True)), 1)
 
     def test_a_group_runs_every_phase_after_a_failure_and_restores_each_phase(self):
         with tempfile.TemporaryDirectory() as temp:

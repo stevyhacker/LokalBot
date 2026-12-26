@@ -59,6 +59,12 @@ AppKit invokes key-equivalent handling inside its event dispatch. Publishing the
 
 Where: `LokalBot/AppLifecycle.swift` (`AppDelegate.openUITestWindow`).
 
+### Balance whole UI jobs by measured test duration
+
+The critical group and Reduce Motion took about six minutes on macOS 26, and background flows took two. Dividing only the remaining tests evenly left the first runner on the critical path. The planner assigns the longest remaining test to the lightest of four runners, counting each runner's fixed work first. This leaves one of the five standard macOS slots available for the unit job when a single PR is running. Additional PRs can queue. Each runner has separate evidence so a failed job can reuse the original build.
+
+Refresh `Scripts/ci/ui-durations.json` with `python3 Scripts/ci/ui-shards.py timings` followed by all smoke, functional, background and Reduce Motion logs from passing `ui-results-runner-*` artifacts. The initial weights use [run 51750041393](https://github.com/stevyhacker/LokalBot/actions/runs/51750041393) and [run 51795346750](https://github.com/stevyhacker/LokalBot/actions/runs/51795346750). Unmeasured tests count as 30 seconds.
+
 ### The required UI gate builds and runs on macOS 26 with Xcode 26.4.1
 
 The required `UI Tests` workflow (`XCUITest (macOS)`) builds and runs on `macos-26` with Xcode 26.4.1, matching Build, Nightly and Release and avoiding hosted `macos-15` runner capacity cancellations. macOS 15 checks remain available on demand through `.github/workflows/ui-tests-macos15.yml` (built on `macos-26` with 26.4.1 and run on `macos-15` with Xcode 26.3, with an optional `include_visual` dispatch input for the 78-capture visual matrix), and are not a merge or release gate.

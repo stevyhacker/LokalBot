@@ -29,28 +29,32 @@ class CheckedInTimingTests(unittest.TestCase):
     def setUp(self):
         with WorkingDirectory(ROOT):
             plan = shards.plan()
-        self.functional = plan['functional-1'] + plan['functional-2']
+        self.tests = [test for phase, tests in plan.items() if not phase.startswith('visual-') for test in tests]
         self.timings = json.loads((ROOT / 'Scripts/ci/ui-durations.json').read_text())
 
     def test_no_timing_names_a_test_that_is_gone(self):
-        self.assertEqual(sorted(set(self.timings) - set(self.functional)), [],
-                         'remove timings of deleted, renamed or moved tests')
+        self.assertEqual(sorted(set(self.timings) - set(self.tests)), [],
+                         'remove timings of deleted or renamed tests')
 
-    def test_most_functional_tests_have_a_timing(self):
-        untimed = [test for test in self.functional if test not in self.timings]
-        self.assertLessEqual(len(untimed), len(self.functional) // 10,
+    def test_most_tests_have_a_timing(self):
+        untimed = [test for test in self.tests if test not in self.timings]
+        self.assertLessEqual(len(untimed), len(self.tests) // 10,
                              f'refresh Scripts/ci/ui-durations.json (ui-shards.py timings): {untimed}')
 
-    def test_the_two_shards_are_planned_within_a_minute(self):
+    def test_all_runners_including_fixed_phases_are_planned_within_a_minute(self):
         with WorkingDirectory(ROOT):
-            plan = shards.plan()
-        totals = [sum(self.timings.get(test, 30) for test in plan[phase]) for phase in ['functional-1', 'functional-2']]
-        self.assertLess(abs(totals[0] - totals[1]), 60, totals)
+            plan = shards.plan(False)
+        totals = [sum(self.timings.get(test, 30) for phase in shards.runner_phases(group, False) for test in plan[phase])
+                  for group in shards.GROUPS]
+        self.assertLess(max(totals) - min(totals), 60, totals)
+        for phase, tests in plan.items():
+            self.assertTrue(tests, phase)
 
 
 class TimingRefreshTests(unittest.TestCase):
     def test_timings_average_passed_runs_and_keep_what_was_not_measured(self):
-        plan = {'functional-1': ['A/testOne', 'A/testNew'], 'functional-2': ['B/testTwo', 'B/testKept']}
+        plan = {'functional-1': ['A/testOne', 'A/testNew'], 'functional-2': ['B/testTwo', 'B/testKept'],
+                'smoke': ['Smoke/testElsewhere'], 'visual-1000x700': ['A/testMatrix']}
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / 'Scripts/ci').mkdir(parents=True)
@@ -65,7 +69,7 @@ class TimingRefreshTests(unittest.TestCase):
                 "Test Case '-[LokalBotUITests.B testTwo]' passed (30.250 seconds).\n")
             with WorkingDirectory(root), patch.object(shards, 'plan', return_value=plan):
                 result = shards.timings(['first.log', 'second.log'])
-        self.assertEqual(result, {'A/testOne': 15.0, 'B/testKept': 12.5, 'B/testTwo': 30.2},
+        self.assertEqual(result, {'A/testOne': 15.0, 'B/testKept': 12.5, 'B/testTwo': 30.2, 'Smoke/testElsewhere': 7.0},
                          'mean of passed runs; an unmeasured test keeps its timing; a new one waits; others drop')
 
 

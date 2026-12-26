@@ -310,11 +310,13 @@ jobs:
           retention-days: 14
 
   shards:
-    # Scripts/ci/ui-shards.py GROUPS; a test keeps the two runners' commands
-    # equal to it. `visual` runs the three window sizes one after another.
-    name: UI functional-2, visual and background
+    name: UI tests (${{ matrix.group }})
     needs: build
     if: github.event_name != 'workflow_dispatch' || inputs.filter == ''
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [runner-2, runner-3, runner-4]
     runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 60
     steps:
@@ -334,19 +336,20 @@ jobs:
       - name: Enable standard UI motion
         run: defaults write com.apple.universalaccess reduceMotion -bool false
       - name: Fetch pinned Bun for the background shard's model stub
+        if: matrix.group == 'runner-2'
         run: echo "LOKALBOT_TEST_BUN=$(bash Scripts/ci/fetch-bun.sh | tail -1)" >> "$GITHUB_ENV"
       - name: Run shards
         env:
           CODE_SIGNING_ALLOWED: "NO"
           CAPTURE_MODE: ${{ inputs.capture_mode || 'ready' }}
           UI_INCLUDE_VISUAL: ${{ github.event_name == 'schedule' || inputs.include_visual == true }}
-        run: python3 Scripts/ci/ui-shards.py run runner-2
+        run: python3 Scripts/ci/ui-shards.py run "${{ matrix.group }}"
       - name: Save shard evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           overwrite: true # full reruns replace artifacts from earlier attempts
-          name: ui-results-runner-2
+          name: ui-results-${{ matrix.group }}
           path: .build/ui-results
           retention-days: 14
 
@@ -370,11 +373,11 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.build.result }}
           FIRST_RESULT: ${{ needs.build-smoke.result }}
-          SECOND_RESULT: ${{ needs.shards.result }}
+          SHARDS_RESULT: ${{ needs.shards.result }}
           FILTER: ${{ inputs.filter || '' }}
           CAPTURE_MODE: ${{ inputs.capture_mode || 'ready' }}
         run: |
-          python3 Scripts/ci/ui-shards.py gate "$BUILD_RESULT" "$FIRST_RESULT" "$SECOND_RESULT" "$FILTER"
+          python3 Scripts/ci/ui-shards.py gate "$BUILD_RESULT" "$FIRST_RESULT" "$SHARDS_RESULT" "$FILTER"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: needs.changes.outputs.relevant == 'true' && inputs.filter == ''
         with:
