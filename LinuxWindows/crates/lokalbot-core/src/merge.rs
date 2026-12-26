@@ -627,43 +627,40 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(LibraryPaths::new(dir.path())).unwrap();
         let labels = ["", "me", "Them 1", "them 2 ", "local unclear", "говорник 3"];
-        let segments: Vec<Segment> = (0..3_000)
+        let segments: Vec<Segment> = (0..6_000)
             .map(|i| {
-                let start = f64::from(i) * 0.5;
-                let speaker = labels[i as usize % labels.len()];
-                segment(start, start + 0.4, speaker, "Update on the plan.")
+                let start = f64::from(i) * 0.25;
+                segment(start, start + 0.2, labels[i as usize % labels.len()], "Go.")
             })
             .collect();
-        let meetings = [120, 60].map(|ago| {
-            let meeting = finished(&library, "Review", ago, 1_800.0);
-            with_transcript(&library, &meeting, segments.clone());
-            meeting
-        });
-        let source = library.transcript(&meetings[0]).unwrap().unwrap();
+        let meeting = finished(&library, "Review", 60, 1_800.0);
+        with_transcript(&library, &meeting, segments);
+        let transcript = library.transcript(&meeting).unwrap().unwrap();
+        let sources = [Source {
+            folder: library.meeting_dir(&meeting),
+            meeting,
+            duration: 1_800.0,
+            start: 0.0,
+            end: 1_800.0,
+        }];
 
         let started = std::time::Instant::now();
-        let expected: BTreeSet<String> = source
+        let expected: BTreeSet<String> = transcript
             .segments
             .iter()
-            .map(|s| format!("{} · source 1", source.speaker_name(&s.speaker)))
+            .map(|s| format!("{} · source 1", transcript.speaker_name(&s.speaker)))
             .collect();
-        let one_source_rescanned = started.elapsed();
+        let rescanned = started.elapsed();
 
         let started = std::time::Instant::now();
-        let result = merge_meetings(&library, &meetings, "", &no_audio).unwrap();
-        let both_sources_merged = started.elapsed();
+        let merged = merged_transcript(&sources).unwrap().0.unwrap();
+        let elapsed = started.elapsed();
 
-        let merged = library.transcript(&result.meeting).unwrap().unwrap();
-        let names: BTreeSet<String> = merged
-            .speaker_aliases
-            .iter()
-            .filter(|(key, _)| key.starts_with("source1:"))
-            .map(|(_, name)| name.clone())
-            .collect();
+        let names: BTreeSet<String> = merged.speaker_aliases.into_values().collect();
         assert_eq!(names, expected);
         assert!(
-            both_sources_merged < one_source_rescanned,
-            "merging took {both_sources_merged:?}, one rescan {one_source_rescanned:?}"
+            elapsed * 4 < rescanned,
+            "merged in {elapsed:?}, rescanned in {rescanned:?}"
         );
     }
 
