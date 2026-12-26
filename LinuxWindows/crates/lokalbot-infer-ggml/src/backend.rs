@@ -10,7 +10,7 @@ use lokalbot_infer_core::{
 };
 use lokalbot_infer_proto::{BackendCapabilities, ChatMessage, KvQuant, SpecMode};
 
-use crate::hardware::HardwareProfile;
+use crate::hardware::{ComputeKind, HardwareProfile};
 
 pub trait GgmlExecutor: Send {
     fn open_model(
@@ -333,6 +333,8 @@ pub struct InMemoryGgmlExecutor {
     pub batched_decode_calls: usize,
     pub max_batch_slots_seen: usize,
     pub reject_partial_truncate: bool,
+    pub prefill_ranges: Vec<(u32, u32)>,
+    pub fail_restores: Arc<AtomicBool>,
     pub dflash2_proposals: Vec<i32>,
     pub draft_proposals_requested: usize,
     pub masked_spec_steps_executed: usize,
@@ -517,7 +519,7 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         &mut self,
         handle: ModelHandle,
         slot: SlotId,
-        _chunk: &[i32],
+        chunk: &[i32],
         pos_start: u32,
         _request_last_logits: bool,
     ) -> Result<()> {
@@ -525,6 +527,8 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
             self.decode_counts.remove(&(handle, slot));
         }
         self.prefill_chunks_executed += 1;
+        self.prefill_ranges
+            .push((pos_start, pos_start + chunk.len() as u32));
         Ok(())
     }
 
@@ -692,6 +696,9 @@ impl GgmlExecutor for InMemoryGgmlExecutor {
         slot: SlotId,
         _state: &[u8],
     ) -> Result<()> {
+        if self.fail_restores.load(Ordering::Acquire) {
+            return Err(anyhow!("restore failed"));
+        }
         self.decode_counts.remove(&(handle, slot));
         Ok(())
     }
@@ -929,6 +936,10 @@ impl<E: GgmlExecutor> ModelBackend for GgmlBackend<E> {
 
     fn supports_partial_kv_rollback(&self, handle: ModelHandle) -> bool {
         self.models.contains_key(&handle) && self.executor.supports_partial_kv_rollback(handle)
+    }
+
+    fn prefill_splits_are_exact(&self) -> bool {
+        self.hardware.compute == ComputeKind::Cpu
     }
 
     fn active_spec_mode(&self, handle: ModelHandle) -> Option<SpecMode> {
