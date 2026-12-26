@@ -549,6 +549,88 @@ final class DayDigestLifecycleTests: XCTestCase {
         lifecycle.stopAutomaticGeneration()
     }
 
+    func testMinuteCheckLoadsActivityEvidenceOnlyForAnInvalidatedDay() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("digest-check-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let meeting = try finishedMeeting()
+        let day = meeting.startedAt
+        let now = try date("2026-08-24T08:00:00Z")
+        let block = ActivityBlock(id: 1, app: "Notes", title: "Launch plan", start: day, end: day.addingTimeInterval(600))
+        let context = DayScreenContext(snapshotID: 1, capturedAt: day, app: "Notes", windowTitle: "Launch plan", text: "Ship it")
+        let folder = root.appendingPathComponent(meeting.relativePath, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let summary = folder.appendingPathComponent("summary.md")
+        try "Agreed the plan".write(to: summary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: day], ofItemAtPath: summary.path)
+
+        var loads: [String] = []
+        let scheduler = DayDigestScheduler(calendar: calendar, now: { now })
+        let lifecycle = DayDigestLifecycle(
+            storageRoot: root, calendar: calendar, now: { now }, scheduler: scheduler,
+            blocks: { _ in loads.append("activity"); return [block] },
+            screenContexts: { _ in loads.append("screen text"); return [context] },
+            codingAgentBursts: { _ in loads.append("agent work"); return [] },
+            meetings: { [meeting] }, latestActivityEvidenceAt: { _ in day }, settings: AppSettings.init,
+            generator: { _, _, _, _ in throw CancellationError() })
+        let evidence = try FileDailyEvidenceSource(root: root, calendar: calendar)
+            .snapshot(for: day, meetings: [meeting], activityBlocks: [block], screenContexts: [context],
+                      codingAgentBursts: [], includeScreenSummary: false)
+            .digestEvidence(calendar: calendar)
+        let journal = lifecycle.journalURL(for: day)
+        try FileManager.default.createDirectory(at: journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "Agreed the plan".write(to: journal, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: journal.path)
+        try DayDigestGenerationMetadataStore.record(
+            quality: .complete, evidenceLatestAt: evidence.latestEvidenceAt,
+            evidenceSignature: evidence.contentSignature, meetingEvidenceSignature: evidence.meetingSignature,
+            for: journal, generatedAt: now)
+
+        lifecycle.configureAutomaticGeneration(.init(enabled: true, hour: 18), canRun: { false }, onError: { XCTFail($0) })
+        defer { lifecycle.stopAutomaticGeneration() }
+        scheduler.tick()
+        XCTAssertEqual(loads, [], "an unchanged day needs only its meetings")
+
+        lifecycle.reconsiderEvidence(for: day)
+        XCTAssertEqual(loads, ["activity", "screen text", "agent work"], "a changed day is compared in full")
+        scheduler.tick()
+        XCTAssertEqual(loads.count, 6, "and stays compared in full until its digest is written")
+    }
+
+    func testMinuteCheckReopensAnUninvalidatedDayWhenItsMeetingChanged() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("digest-check-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let meeting = try finishedMeeting()
+        let day = meeting.startedAt
+        let now = try date("2026-08-24T08:00:00Z")
+        let evidence = try FileDailyEvidenceSource(root: root, calendar: calendar)
+            .snapshot(for: day, meetings: [meeting], includeScreenSummary: false)
+            .digestEvidence(calendar: calendar)
+        let journal = root.appendingPathComponent("journal/2026-08-23.md")
+        try FileManager.default.createDirectory(at: journal.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "Agreed the plan".write(to: journal, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: journal.path)
+        try DayDigestGenerationMetadataStore.record(
+            quality: .complete, evidenceLatestAt: evidence.latestEvidenceAt,
+            evidenceSignature: evidence.contentSignature, meetingEvidenceSignature: evidence.meetingSignature,
+            for: journal, generatedAt: now)
+        var renamed = meeting
+        renamed.title = "Renamed"
+
+        let regenerated = expectation(description: "A renamed meeting reopens the day without a notification")
+        let lifecycle = DayDigestLifecycle(
+            storageRoot: root, calendar: calendar, now: { now },
+            scheduler: DayDigestScheduler(calendar: calendar, now: { now }),
+            blocks: { _ in [] }, screenContexts: { _ in [] }, meetings: { [renamed] },
+            latestActivityEvidenceAt: { _ in nil }, settings: AppSettings.init,
+            generator: { _, _, _, _ in
+                regenerated.fulfill()
+                throw CancellationError()
+            })
+        lifecycle.configureAutomaticGeneration(.init(enabled: true, hour: 18), canRun: { true }, onError: { XCTFail($0) })
+        await fulfillment(of: [regenerated], timeout: 2)
+        lifecycle.stopAutomaticGeneration()
+    }
+
     private func makeLifecycle(
         root: URL,
         now: @escaping () -> Date = Date.init,
