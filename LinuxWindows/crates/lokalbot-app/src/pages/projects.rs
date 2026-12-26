@@ -56,7 +56,7 @@ pub struct ProjectsPage {
     _subscriptions: Vec<Subscription>,
 }
 
-fn still_tracked(changed: bool) -> anyhow::Result<()> {
+pub(super) fn still_tracked(changed: bool) -> anyhow::Result<()> {
     anyhow::ensure!(changed, "the project is no longer tracked");
     Ok(())
 }
