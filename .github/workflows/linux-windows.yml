@@ -106,6 +106,7 @@ jobs:
     outputs:
       linux: ${{ steps.pick.outputs.linux }}
       windows: ${{ steps.pick.outputs.windows }}
+      linux-self-hosted: ${{ steps.pick.outputs.linux-self-hosted }}
       windows-self-hosted: ${{ steps.pick.outputs.windows-self-hosted }}
       wayland: ${{ steps.wayland.outputs.run }}
     steps:
@@ -132,11 +133,14 @@ jobs:
             if jq -e 'index("lokalbot-linux")' <<<"$idle" >/dev/null; then linux='["self-hosted","lokalbot-linux"]'; fi
             if jq -e 'index("lokalbot-windows")' <<<"$idle" >/dev/null; then windows='["self-hosted","lokalbot-windows"]'; fi
           fi
+          self_hosted_linux=false
+          if [ "$linux" != '"ubuntu-24.04"' ]; then self_hosted_linux=true; fi
           self_hosted_windows=false
           if [ "$windows" != '"windows-2025"' ]; then self_hosted_windows=true; fi
           {
             echo "linux=$linux"
             echo "windows=$windows"
+            echo "linux-self-hosted=$self_hosted_linux"
             echo "windows-self-hosted=$self_hosted_windows"
           } >>"$GITHUB_OUTPUT"
           {
@@ -245,7 +249,8 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: scripts/ci/runners/check-runner.sh
 
-      - name: Install build and display dependencies
+      - &linux-dependencies
+        name: Install build and display dependencies
         if: runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
@@ -259,26 +264,32 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            LinuxWindows/target
-          key: linux-cargo-${{ hashFiles('LinuxWindows/Cargo.lock', 'LinuxWindows/rust-toolchain.toml') }}
-          restore-keys: linux-cargo-
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            LinuxWindows/target/release
+          key: linux-cargo-release-${{ hashFiles('LinuxWindows/Cargo.lock', 'LinuxWindows/rust-toolchain.toml') }}
+          restore-keys: linux-cargo-release-
 
       - name: Format
-        run: cargo fmt --all -- --check
+        if: runner.environment == 'self-hosted'
+        run: &linux-format cargo fmt --all -- --check
 
       - name: Check localization parity with macOS
-        run: python3 -m unittest discover -s scripts/tests
+        if: runner.environment == 'self-hosted'
+        run: &localization python3 -m unittest discover -s scripts/tests
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        if: runner.environment == 'self-hosted'
+        run: &clippy cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        if: runner.environment == 'self-hosted'
+        run: &linux-workspace cargo test --workspace --locked
 
       - name: Test D-Bus notifications and tray
-        run: dbus-run-session -- cargo test --locked -p lokalbot-platform --test live_dbus -- --ignored --test-threads=1
+        if: runner.environment == 'self-hosted'
+        run: &live-dbus dbus-run-session -- cargo test --locked -p lokalbot-platform --test live_dbus -- --ignored --test-threads=1
 
       - name: Build release
         run: cargo build --release --locked -p lokalbot-app -p lokalbot-cli -p lokalbot-inferd
@@ -339,11 +350,12 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            LinuxWindows/target
-          key: windows-cargo-${{ hashFiles('LinuxWindows/Cargo.lock', 'LinuxWindows/rust-toolchain.toml') }}
-          restore-keys: windows-cargo-
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            LinuxWindows/target/release
+          key: windows-cargo-release-${{ hashFiles('LinuxWindows/Cargo.lock', 'LinuxWindows/rust-toolchain.toml') }}
+          restore-keys: windows-cargo-release-
 
       - name: Clear old build timings
         shell: pwsh
@@ -352,8 +364,9 @@ jobs:
           Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $target "cargo-timings")
 
       - name: Test
+        if: runner.environment == 'self-hosted'
         # Every crate, so one run shows every failure: this job takes a while.
-        run: cargo test --workspace --locked --timings --no-fail-fast
+        run: &windows-workspace cargo test --workspace --locked --timings --no-fail-fast
 
       # One build for the release programs and the desktop-check programs, so
       # they share every library and link side by side. lokalbot-update gets
@@ -454,4 +467,74 @@ jobs:
         with:
           name: windows-screenshots
           path: ${{ runner.temp }}/screenshots
+          retention-days: 14
+
+  linux-tests:
+    name: Linux workspace tests
+    needs: pick
+    if: needs.pick.outputs.linux-self-hosted != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - *linux-dependencies
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            LinuxWindows/target/debug
+          key: linux-cargo-tests-${{ hashFiles('LinuxWindows/Cargo.lock', 'LinuxWindows/rust-toolchain.toml') }}
+          restore-keys: linux-cargo-tests-
+
+      - name: Format
+        run: *linux-format
+
+      - name: Check localization parity with macOS
+        run: *localization
+
+      - name: Clippy
+        run: *clippy
+
+      - name: Test
+        run: *linux-workspace
+
+      - name: Test D-Bus notifications and tray
+        run: *live-dbus
+
+  windows-tests:
+    name: Windows workspace tests
+    needs: pick
+    if: needs.pick.outputs.windows-self-hosted != 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            LinuxWindows/target/debug
+          key: windows-cargo-tests-${{ hashFiles('LinuxWindows/Cargo.lock', 'LinuxWindows/rust-toolchain.toml') }}
+          restore-keys: windows-cargo-tests-
+
+      - name: Test
+        run: *windows-workspace
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-test-cargo-timings
+          path: LinuxWindows/target/cargo-timings/cargo-timing-*.html
           retention-days: 14
