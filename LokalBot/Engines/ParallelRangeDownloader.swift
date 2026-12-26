@@ -117,7 +117,7 @@ enum ParallelRangeDownloader {
                 minimumRangedBytes: minimumRangedBytes,
                 stashDirectory: stashDirectory, retry: retry, progress: progress)
         } catch is FallbackRequired {
-            return try await retrying(tries: retry.wholeFileTries, retry: retry) {
+            return try await retrying(tries: retry.wholeFileTries, retry: retry) { () async throws -> URL in
                 try await downloadWhole(from: url, session: session, retry: retry, progress: progress)
             }
         }
@@ -180,8 +180,10 @@ enum ParallelRangeDownloader {
         progress: @escaping @Sendable (Progress) -> Void
     ) async throws -> URL {
         try Task.checkCancellation()
-        let probe = try await retrying(tries: retry.probeTries, retry: retry, waitsWhileOffline: true) {
-            try await probe(url: url, session: session)
+        let probe: Probe = try await retrying(
+            tries: retry.probeTries, retry: retry, waitsWhileOffline: true
+        ) { () async throws -> Probe in
+            try await Self.probe(url: url, session: session)
         }
         guard probe.supportsByteRanges,
               probe.totalBytes >= minimumRangedBytes else {
