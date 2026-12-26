@@ -75,9 +75,9 @@ public final class AskModel {
     }
 
     public func loadSubjects(_ session: CompanionSession) async {
-        let people = (try? await session.store.people()) ?? []
+        let people = (await session.read { try await $0.people() }) ?? []
         let person = people.first { $0.openWork.contains { !$0.theirs } } ?? people.first
-        let project = ((try? await session.store.projects()) ?? []).first
+        let project = ((await session.read { try await $0.projects() }) ?? []).first
         subjects = Subjects(person: person?.displayName, project: project?.name)
     }
 
@@ -118,8 +118,8 @@ public final class AskModel {
     }
 
     public func load(_ session: CompanionSession) async {
-        let history = (try? await session.store.askHistory(limit: 500)) ?? []
-        let queued = (try? await session.store.queuedQuestions()) ?? []
+        let history = (await session.read { try await $0.askHistory(limit: 500) }) ?? []
+        let queued = (await session.read { try await $0.queuedQuestions() }) ?? []
         var turnsByConversation: [String: [Turn]] = [:]
         for exchange in history {
             turnsByConversation[exchange.request.conversationId, default: []].append(Turn(

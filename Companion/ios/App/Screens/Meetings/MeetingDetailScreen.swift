@@ -77,7 +77,7 @@ struct MeetingDetailScreen: View {
             .disabled(titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || titleDraft == model.meeting?.title)
             Button("Cancel", role: .cancel) {}
         }
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) {
             await model.load(session)
             applyFocusOnce()

@@ -269,7 +269,9 @@ Every screen reads its records again when the library's revision changes, which 
 
 A sync reloads when in doubt. Both apps reload when records arrived or were removed, when a change was waiting or was made while the sync ran (a refused change counts nowhere in the report), when the day or time zone moved, and on the first success after a failed or cancelled sync. That last rule is about correctness: a sync that stops halfway may already have stored records or removals, and the next one reports them as nothing new. An iOS background sync that stops halfway counts as failed too. iOS also compares the pairing, manifest, recordings and sync cursor with what it last showed.
 
-Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`refresh(changed:)`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/ReloadGate.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
+An iOS screen shows nothing when a read of the local copy fails, so it can't keep removed records. Screens therefore read through `CompanionSession.read`, which makes the next successful sync reload after a failed read. Only a reload clears that request, so a read that fails after a sync cleared it asks again. Pull to refresh always reloads, even when the sync brings nothing or fails.
+
+Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`refresh(changed:)`, `read`, `pullToRefresh`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/ReloadGate.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
 
 ### Phones show five destinations and a More page; Record is a button, not a menu item
 

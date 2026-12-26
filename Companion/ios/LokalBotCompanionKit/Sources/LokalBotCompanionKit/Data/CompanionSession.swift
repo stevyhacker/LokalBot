@@ -95,6 +95,21 @@ public final class CompanionSession {
         reloadOwed = true
     }
 
+    public func read<T: Sendable>(_ work: (any CompanionStore) async throws -> T?) async -> T? {
+        do {
+            return try await work(store)
+        } catch {
+            reloadAfterNextSync()
+            return nil
+        }
+    }
+
+    public func pullToRefresh() async {
+        let startingRevision = revision
+        await syncNow()
+        if revision == startingRevision { revision += 1 }
+    }
+
     private func refresh(changed: Bool) async {
         status = (try? await store.status()) ?? .unpaired
         pairedMac = try? await store.pairedMac()

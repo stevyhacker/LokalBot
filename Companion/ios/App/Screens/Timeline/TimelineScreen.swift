@@ -76,7 +76,7 @@ struct TimelineScreen: View {
                 }
             }
         }
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) {
             await model.load(session)
             await consumeRequestedDay()
