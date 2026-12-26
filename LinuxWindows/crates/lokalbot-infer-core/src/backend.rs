@@ -213,6 +213,10 @@ pub trait ModelBackend: Send {
         true
     }
 
+    fn prefill_splits_are_exact(&self) -> bool {
+        false
+    }
+
     fn active_spec_mode(&self, handle: ModelHandle) -> Option<SpecMode> {
         let _ = handle;
         None

@@ -21,6 +21,8 @@ use lokalbot_infer_proto::{
 };
 use parking_lot::{Condvar, Mutex, RwLock};
 
+use crate::system_prefix::{self, RecentPrompts};
+
 const AUTO_CHECKPOINT_MIN_TOKENS: usize = 4;
 const AUTO_CHECKPOINT_MAX_TOKENS: usize = 4_096;
 const AUTOCOMPLETE_TAIL_TOKENS: u32 = 8;
@@ -60,6 +62,7 @@ struct EngineState<B: ModelBackend> {
     slot_checkpoints: HashMap<(ModelHandle, SlotId), Vec<SlotPromptCheckpoint>>,
     slot_checkpoint_cursor: HashMap<(ModelHandle, SlotId), usize>,
     anchor_tokens: HashMap<AnchorId, Vec<i32>>,
+    recent_prompts: RecentPrompts,
     active_model_refs: HashMap<String, usize>,
 }
 
@@ -93,6 +96,8 @@ enum SlotStage {
     Prefill {
         cursor: usize,
         prefix_anchor_end: Option<usize>,
+        system_end: Option<usize>,
+        rejoin_splits: bool,
         prefill_end: usize,
     },
     Decode {
@@ -196,6 +201,7 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             slot_checkpoints: HashMap::new(),
             slot_checkpoint_cursor: HashMap::new(),
             anchor_tokens: HashMap::new(),
+            recent_prompts: RecentPrompts::default(),
             active_model_refs: HashMap::new(),
         }));
         let worker = Arc::new(SharedWorker {
@@ -307,6 +313,7 @@ fn preload_model_locked<B: ModelBackend>(
                         .slot_checkpoint_cursor
                         .retain(|(h, _), _| *h != handle);
                     state.grammar_factories.remove(&handle);
+                    state.recent_prompts.forget_model(id);
                     for removed_id in state.anchors.remove_for_model(id) {
                         state.anchor_tokens.remove(&removed_id);
                     }
@@ -461,25 +468,116 @@ fn common_prefix_len(a: &[i32], b: &[i32]) -> usize {
     a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
 }
 
-fn user_prefix_end<B: ModelBackend>(
+fn user_prefix_bounds<B: ModelBackend>(
     backend: &mut B,
     handle: ModelHandle,
     request: &InferRequest,
     rendered: &str,
     tokens: &[i32],
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     let user = request.messages.last().filter(|m| m.role == "user")?;
     let bytes = request.shared_prefix_bytes as usize;
     if bytes == 0 || !user.content.is_char_boundary(bytes) {
         return None;
     }
-    let end = rendered.rfind(&user.content)? + bytes;
-    let prefix = backend
-        .tokenize(handle, &rendered[..end], true, true)
-        .ok()?;
-    let stable = common_prefix_len(&prefix, tokens).min(prefix.len().saturating_sub(1));
+    let start = rendered.rfind(&user.content)?;
+    let mut stable_tokens = |end: usize| {
+        let prefix = backend
+            .tokenize(handle, &rendered[..end], true, true)
+            .ok()?;
+        Some(common_prefix_len(&prefix, tokens).min(prefix.len().saturating_sub(1)))
+    };
+    let stable = stable_tokens(start + bytes)?;
     let end = stable - stable % USER_PREFIX_BLOCK_TOKENS;
-    (end > 0).then_some(end)
+    (end > 0).then(|| (stable_tokens(start).unwrap_or(0), end))
+}
+
+fn drop_anchor<B: ModelBackend>(state: &mut EngineState<B>, key: &AnchorKey) {
+    if let Some(id) = state.anchors.remove(key) {
+        state.anchor_tokens.remove(&id);
+        let _ = state.backend.evict_prefix_anchor(id);
+    }
+}
+
+fn restore_system_prefix<B: ModelBackend>(
+    state: &mut EngineState<B>,
+    slot_key: (ModelHandle, SlotId),
+    model: &str,
+    tokens: &[i32],
+    user_end: usize,
+) -> u32 {
+    let exact = state.backend.prefill_splits_are_exact();
+    let best = (0..system_prefix::SLOTS)
+        .map(|slot| system_prefix::key(model, slot))
+        .filter_map(|key| {
+            let anchor = state.anchors.peek(&key)?;
+            let saved = state.anchor_tokens.get(&anchor.id)?;
+            (saved.len() == anchor.token_count as usize
+                && tokens.starts_with(saved)
+                && system_prefix::keeps_other_splits(saved.len(), user_end, exact))
+            .then_some((anchor.token_count, anchor.id, key))
+        })
+        .max_by_key(|(len, _, _)| *len);
+    let Some((len, id, key)) = best else {
+        return 0;
+    };
+    state.slot_live_tokens.remove(&slot_key);
+    let restored = state
+        .backend
+        .restore_prefix_anchor(slot_key.0, slot_key.1, id);
+    if restored.is_ok_and(|n| n == len) {
+        state.anchors.lookup(&key);
+        state
+            .slot_live_tokens
+            .insert(slot_key, tokens[..len as usize].to_vec());
+        len
+    } else {
+        drop_anchor(state, &key);
+        0
+    }
+}
+
+fn save_system_prefix<B: ModelBackend>(state: &mut EngineState<B>, slot: &ActiveSlot) {
+    let saved = &slot.tokens[..slot.pos as usize];
+    let model = &slot.resident_model_id;
+    let mut oldest = None;
+    for index in 0..system_prefix::SLOTS {
+        let key = system_prefix::key(model, index);
+        let used = state.anchors.peek(&key);
+        if used.is_some_and(|a| {
+            state
+                .anchor_tokens
+                .get(&a.id)
+                .is_some_and(|t| t.as_slice() == saved)
+        }) {
+            return;
+        }
+        let seq = used.map_or(0, |a| a.last_used_seq);
+        if oldest.as_ref().is_none_or(|(best, _)| seq < *best) {
+            oldest = Some((seq, key));
+        }
+    }
+    let Some((_, key)) = oldest else { return };
+    drop_anchor(state, &key);
+    let Ok((id, bytes)) =
+        state
+            .backend
+            .save_prefix_anchor(slot.handle, slot.slot_id, slot.pos, key.clone())
+    else {
+        return;
+    };
+    if bytes > system_prefix::max_snapshot_bytes(state.anchors.max_bytes()) {
+        let _ = state.backend.evict_prefix_anchor(id);
+        return;
+    }
+    state.anchor_tokens.insert(id, saved.to_vec());
+    for evicted in state
+        .anchors
+        .insert_with_id(id, key, slot.pos, bytes.max(1))
+    {
+        state.anchor_tokens.remove(&evicted);
+        let _ = state.backend.evict_prefix_anchor(evicted);
+    }
 }
 
 fn grammar_factory_locked<B: ModelBackend>(
@@ -616,16 +714,16 @@ fn admit_job<B: ModelBackend>(
         tokens.len().saturating_sub(1)
     };
     let slot_key = (handle, slot_id);
-    let kv_setup = (|| -> Result<(u32, Option<usize>)> {
+    let kv_setup = (|| -> Result<(u32, Option<usize>, Option<usize>, bool)> {
         let mut cached_tokens = 0u32;
         let mut shared_sequence = None;
         let user_prefix = job.request.flags.user_prefix_bytes();
-        let user_end = if user_prefix
+        let user_bounds = if user_prefix
             && !job.request.skip_kv_reuse
             && job.request.shared_prefix_key.is_some()
             && !state.backend.supports_partial_kv_rollback(handle)
         {
-            user_prefix_end(
+            user_prefix_bounds(
                 &mut state.backend,
                 handle,
                 &job.request,
@@ -635,6 +733,7 @@ fn admit_job<B: ModelBackend>(
         } else {
             None
         };
+        let user_end = user_bounds.map(|(_, end)| end);
         if !job.request.skip_kv_reuse
             && (!user_prefix || user_end.is_some())
             && let Some(prefix_key) = &job.request.shared_prefix_key
@@ -724,6 +823,25 @@ fn admit_job<B: ModelBackend>(
                 .slot_live_tokens
                 .insert(slot_key, tokens[..cached_tokens as usize].to_vec());
         }
+        let mut system_end = None;
+        let mut rejoin_splits = false;
+        if cached_tokens == 0
+            && job.request.priority == Priority::Interactive
+            && let Some((system_len, user_end)) = user_bounds
+        {
+            cached_tokens =
+                restore_system_prefix(state, slot_key, &resident_model_id, &tokens, user_end);
+            rejoin_splits = cached_tokens > 0;
+            system_end = state
+                .recent_prompts
+                .boundary(
+                    &resident_model_id,
+                    &tokens[..system_len],
+                    user_end,
+                    state.backend.prefill_splits_are_exact(),
+                )
+                .filter(|&end| end > cached_tokens as usize);
+        }
         if cached_tokens == 0 {
             state.backend.clear_slot_kv(handle, slot_id, 0)?;
             state.slot_live_tokens.entry(slot_key).or_default().clear();
@@ -778,10 +896,10 @@ fn admit_job<B: ModelBackend>(
         } else {
             None
         };
-        Ok((cached_tokens, prefix_anchor_end))
+        Ok((cached_tokens, prefix_anchor_end, system_end, rejoin_splits))
     })();
-    let (cached_tokens, prefix_anchor_end) = match kv_setup {
-        Ok(pair) => pair,
+    let (cached_tokens, prefix_anchor_end, system_end, rejoin_splits) = match kv_setup {
+        Ok(setup) => setup,
         Err(err) => {
             state.scheduler.release_slot(job.job_id);
             return Err(err);
@@ -811,6 +929,8 @@ fn admit_job<B: ModelBackend>(
         SlotStage::Prefill {
             cursor: cached_tokens as usize,
             prefix_anchor_end,
+            system_end,
+            rejoin_splits,
             prefill_end,
         }
     } else {
@@ -885,6 +1005,8 @@ fn run_prefill_step<B: ModelBackend>(
     let SlotStage::Prefill {
         cursor,
         prefix_anchor_end,
+        system_end,
+        rejoin_splits,
         prefill_end,
     } = &mut slot.stage
     else {
@@ -898,7 +1020,15 @@ fn run_prefill_step<B: ModelBackend>(
         Priority::Processing | Priority::Background => 512usize,
         Priority::Interactive | Priority::Autocomplete => PREFILL_CHUNK_TOKENS as usize,
     };
-    let end = (*cursor + slice_cap).min(chunk_limit);
+    let slice_end = if *rejoin_splits {
+        system_prefix::next_split(*cursor)
+    } else {
+        *cursor + slice_cap
+    };
+    let end = match *system_end {
+        Some(system_end) if *cursor < system_end => slice_end.min(chunk_limit).min(system_end),
+        _ => slice_end.min(chunk_limit),
+    };
     let chunk = &slot.tokens[*cursor..end];
 
     let mut processed = 0usize;
@@ -952,7 +1082,24 @@ fn run_prefill_step<B: ModelBackend>(
         }
         *cursor = cursor.saturating_add(processed);
         slot.pos = progress.next_position;
+        *rejoin_splits = false;
     }
+
+    let at_system_end = system_end.is_some_and(|end| end == *cursor);
+    if at_system_end {
+        *system_end = None;
+        *rejoin_splits = true;
+        save_system_prefix(&mut state_lock.lock(), slot);
+    }
+    let SlotStage::Prefill {
+        cursor,
+        prefix_anchor_end,
+        prefill_end,
+        ..
+    } = &mut slot.stage
+    else {
+        return Ok(false);
+    };
 
     if let Some(anchor_end) = *prefix_anchor_end
         && *cursor >= anchor_end

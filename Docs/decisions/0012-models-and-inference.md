@@ -61,6 +61,21 @@ The daemon restores a snapshot only for the same model and key when every saved 
 
 Snapshots stay in the daemon's byte-limited, least-recently-used cache until replacement, eviction or model unload. The key contains no meeting, conversation or device identifier and is never written to the notes recovery ledger.
 
+### A new Ask question reuses the system prompt only at a split that keeps replies identical
+
+Each question gets its own key, so its first request used to read the whole prompt again. While reading a keyed prompt on a hybrid model, the daemon also saves the state near the end of the system prompt. The next request whose key misses starts from that state if every saved token matches. When the system prompt changed, the next snapshot moves back to the last text both prompts contain.
+
+Batch sizes change the last bits of the logits, and that can change the wording of a reply. The daemon therefore keeps every other batch boundary where it was and picks the snapshot position by backend, measured on llama.cpp b13604 with Qwen3.5 0.8B and 4B:
+
+- On the CPU, a cut at a multiple of 64 tokens with at least 64 tokens before the next boundary gives bit-identical logits. Flash attention works in tiles of 64 rows, and a smaller piece takes another code path. Zen 4, Alder Lake and Haswell kernels all matched.
+- On a GPU, any new cut can shift the logits: the 4B on Vulkan moved by about 0.3 at every position tried. An existing 2,048-token batch boundary stays exact, so a GPU reuses the system prompt only up to such a boundary, and a shorter system prompt is read again. A runtime counts as a CPU one only when no Metal, CUDA or Vulkan library ships with it; `llama_supports_gpu_offload` can't tell, because it is also true when the RPC plugin is present.
+
+Saving during the first question copies a state that already exists, so nothing runs while idle. An idle snapshot would not make GPU follow-ups identical either, because the follow-up would still start at a new cut.
+
+The daemon keeps at most two of these snapshots, up to 256 MiB together, inside the byte limit above. They live only in memory and leave with the model. A failed restore drops the snapshot and reads the whole prompt.
+
+Where: `LinuxWindows/crates/lokalbot-inferd/src/system_prefix.rs`, `LinuxWindows/crates/lokalbot-inferd/src/engine.rs` (`restore_system_prefix`, `save_system_prefix`), `LinuxWindows/crates/lokalbot-infer-ggml/src/backend.rs` (`prefill_splits_are_exact`).
+
 ### Large MoE models enable n-gram speculation and automatic MoE expert caching when memory is tight
 
 On Main, catalog large MoE models (`qwen4-35b-a3b`, `qwen3.6-35b-a3b`, and `inkling-2-mini`) pass `--spec-type ngram-mod`. In the 2026-12-09 L4 benchmark, `ngram-mod` raised `Qwen4-35B-A3B` median decode speed by 31.3% (28.94 to 38.00 tok/s) with identical quality (`Memory120` 118/120, `SparkX26` identical), and up to 4.25x on verbatim JSON quoting. Small hybrid Gated DeltaNet models (`Qwen3.5-4B`, `2B`, `0.8B`) deliberately skip `--spec-type ngram-mod`: on paraphrased `Private28` notes, `Qwen3.5-4B` only accepted 12.4% of drafted tokens (1,658/13,333), and recurrent GDN state rollbacks negated the speedup.
