@@ -213,6 +213,7 @@ class CuttingLink:
         self.target = target
         self.limit = limit
         self.syncs = []
+        self.cuts = 0
         self.listener = socket.create_server(("127.0.0.1", port))
         threading.Thread(target=self.accept, daemon=True).start()
 
@@ -241,6 +242,7 @@ class CuttingLink:
             with contextlib.suppress(OSError):
                 end.shutdown(socket.SHUT_RDWR)
         if limit is not None:
+            self.cuts += carried >= limit
             self.syncs.append(carried)
 
     def close(self):
@@ -258,8 +260,8 @@ def finish_over_a_connection_that_keeps_dropping(host, sync):
     host.port = free_port()
     host.long_meetings = 40
     host.start()
-    limit, library, nothing_new = 1_300_000, 2_400_000, 100_000
-    link = CuttingLink(port, host.port, limit)
+    library, nothing_new = 2_400_000, 100_000
+    link = CuttingLink(port, host.port, 1_300_000)
     try:
         for _ in range(8):
             before = len(link.syncs)
@@ -269,7 +271,8 @@ def finish_over_a_connection_that_keeps_dropping(host, sync):
                 break
         else:
             raise Failure(f"The sync never finished. Bytes on each connection: {link.syncs}.")
-        cuts = sum(carried >= limit for carried in link.syncs)
-        check(cuts, f"the link dropped {cuts} connections before the sync finished")
+        if not link.cuts:
+            raise Failure(f"The sync finished, but the link never dropped it. Bytes on each connection: {link.syncs}.")
+        check(True, f"the sync finished after {link.cuts} dropped connections")
     finally:
         link.close()
