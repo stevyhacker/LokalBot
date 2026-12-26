@@ -79,7 +79,7 @@ struct ActionsList: View {
         .listSectionSpacing(.compact)
         .navigationTitle("Actions")
         .toolbarTitleDisplayMode(.inlineLarge)
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: TaskKey(revision: session.revision, status: model.status)) { await model.load(session) }
         .alert("Couldn't change the action", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK", role: .cancel) {}
@@ -178,7 +178,7 @@ struct ActionDetailScreen: View {
     }
 
     private func load() async {
-        meeting = try? await session.store.meeting(id: route.meetingID)
+        meeting = await session.read { try await $0.meeting(id: route.meetingID) }
         row = meeting.flatMap { meeting in
             meeting.actions.first { $0.id == route.actionID }.map { ActionRow(meeting: meeting, action: $0) }
         }

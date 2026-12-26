@@ -263,6 +263,20 @@ The Rust sync core's calls block, so on iOS reads and local changes run on one s
 
 Where: `Companion/ios/App/Platform/RustStore.swift` (`RustStore`), `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
 
+### A sync that changed nothing does not reload the screens
+
+Every screen reads its records again when the library's revision changes, which costs more the larger the library is. A sync that brought nothing leaves the revision alone. The last sync time, sync errors and recording progress are observed on their own, so they still update.
+
+A sync reloads when in doubt. Both apps reload when records arrived or were removed, when a change was waiting or was made while the sync ran (a refused change counts nowhere in the report), when the day or time zone moved, and on the first success after a failed or cancelled sync. That last rule is about correctness: a sync that stops halfway may already have stored records or removals, and the next one reports them as nothing new. An iOS background sync that stops halfway counts as failed too. iOS also compares the pairing, manifest, recordings and sync cursor with what it last showed.
+
+On iOS, foreground and background syncs use the same rule. They check the sync report, whether edits were pending at the start and whether the library revision changed during sync. Pull to refresh always reloads, even when the sync brings nothing or fails. A recording update can trigger an earlier reload before a failing sync stores a deletion.
+
+An iOS screen shows nothing when a read of the local copy fails, so it can't keep removed records. Screens therefore read through `CompanionSession.read`, which makes the next successful sync reload after a failed read. Only a reload clears that request, so a read that fails after a sync cleared it asks again.
+
+Each iOS window has its own Ask conversation and draft. Saving an answer or queuing a question changes shared history independently of sync. Ask observes both library and history changes through `askRevision`, so other windows pick up those writes immediately while unrelated screens stay put. A history read that spans a change yields to the newer read, and reloading keeps local turns still in progress.
+
+Where: `Companion/ios/LokalBotCompanionKit/Sources/LokalBotCompanionKit/Data/CompanionSession.swift` (`refresh(changed:)`, `read`, `pullToRefresh`, `askRevision`), `Companion/ios/App/Screens/Ask/AskScreen.swift`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/ReloadGate.kt`, `Companion/android/app/src/main/java/me/dotenv/lokalbot/companion/data/RustRepository.kt` (`RustRepository.sync`).
+
 ### Phones show five destinations and a More page; Record is a button, not a menu item
 
 A phone's bottom bar holds Today, Meetings, Actions, Ask and More on both systems. More is a page that lists Timeline, People, Projects and Settings, with Back returning to it, because a dropdown hid half the app behind an unlabelled icon. Recording starts from a visible button on Today and Meetings. Larger Android windows show every destination in the rail or the sidebar and have no More.

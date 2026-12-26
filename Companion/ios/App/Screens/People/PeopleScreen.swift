@@ -56,7 +56,7 @@ struct PeopleList: View {
         }
         .navigationTitle("People")
         .toolbarTitleDisplayMode(selection == nil ? .automatic : .inlineLarge)
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }
     }
 
@@ -157,7 +157,7 @@ struct PersonDetailScreen: View {
                 }
             }
         }
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }
     }
 

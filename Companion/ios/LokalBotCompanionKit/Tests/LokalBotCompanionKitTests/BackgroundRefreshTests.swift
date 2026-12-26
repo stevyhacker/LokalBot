@@ -32,8 +32,24 @@ private func isOnMainThread() -> Bool {
     Thread.isMainThread
 }
 
-private actor RefreshStubStore: CompanionStore {
-    let paired: Bool
+struct StubLibrary: Sendable {
+    var manifest: Manifest?
+    var meetings: [Meeting] = []
+    var recordings: [RecordingItem] = []
+    var macName = "Test Mac"
+    var lastSyncAt: Date?
+    var cursor: UInt64 = 0
+    var pendingOps = 0
+    var sample = false
+    var readsFail = false
+    var pageGate: AsyncStream<Void>?
+    var fixture: FixtureStore?
+}
+
+actor RefreshStubStore: CompanionStore {
+    var paired: Bool
+    var library = StubLibrary()
+    var scriptedSync: (@Sendable (RefreshStubStore) async throws -> SyncReport)?
     let statusError: CompanionStoreError?
     let syncHandler: @Sendable ([String]) async throws -> SyncReport
     private(set) var syncCalls = 0
@@ -50,54 +66,102 @@ private actor RefreshStubStore: CompanionStore {
         self.syncHandler = syncHandler
     }
 
-    func manifest() async throws -> Manifest? { nil }
-    func meetings(fromDay: String?, toDay: String?, limit: Int) async throws -> [Meeting] { [] }
-    func newestMeetings(limit: Int) async throws -> MeetingsPage { MeetingsPage(meetings: [], hasMore: false) }
-    func meeting(id: String) async throws -> Meeting? { nil }
-    func transcript(meetingID: String) async throws -> Transcript? { nil }
-    func days(limit: Int) async throws -> [String] { [] }
-    func day(_ date: String) async throws -> DayRecord? { nil }
-    func actions(_ filter: ActionFilter) async throws -> [ActionRow] { [] }
-    func people() async throws -> [Person] { [] }
-    func person(id: String) async throws -> Person? { nil }
-    func projects() async throws -> [Project] { [] }
-    func project(id: String) async throws -> Project? { nil }
-    func search(_ query: String, limit: Int) async throws -> [SearchHit] { [] }
+    func edit(_ change: @Sendable (inout StubLibrary) -> Void) { change(&library) }
+    func setPaired(_ paired: Bool) { self.paired = paired }
+    func onSync(_ sync: @escaping @Sendable (RefreshStubStore) async throws -> SyncReport) { scriptedSync = sync }
+
+    private func readable() throws { if library.readsFail { throw CompanionStoreError.failed("Busy") } }
+
+    func manifest() async throws -> Manifest? { library.manifest }
+    func meetings(fromDay: String?, toDay: String?, limit: Int) async throws -> [Meeting] {
+        try readable()
+        return library.meetings
+    }
+    func newestMeetings(limit: Int) async throws -> MeetingsPage {
+        if let gate = library.pageGate { for await _ in gate { break } }
+        try readable()
+        return MeetingsPage(meetings: library.meetings, hasMore: false)
+    }
+    func meeting(id: String) async throws -> Meeting? {
+        try readable()
+        return library.meetings.first { $0.id == id }
+    }
+    func transcript(meetingID: String) async throws -> Transcript? {
+        try readable()
+        return await library.fixture?.transcript(meetingID: meetingID)
+    }
+    func days(limit: Int) async throws -> [String] {
+        try readable()
+        return await library.fixture?.days(limit: limit) ?? []
+    }
+    func day(_ date: String) async throws -> DayRecord? {
+        try readable()
+        return await library.fixture?.day(date)
+    }
+    func actions(_ filter: ActionFilter) async throws -> [ActionRow] {
+        try readable()
+        return await library.fixture?.actions(filter) ?? []
+    }
+    func people() async throws -> [Person] {
+        try readable()
+        return await library.fixture?.people() ?? []
+    }
+    func person(id: String) async throws -> Person? {
+        try readable()
+        return await library.fixture?.person(id: id)
+    }
+    func projects() async throws -> [Project] {
+        try readable()
+        return await library.fixture?.projects() ?? []
+    }
+    func project(id: String) async throws -> Project? {
+        try readable()
+        return await library.fixture?.project(id: id)
+    }
+    func search(_ query: String, limit: Int) async throws -> [SearchHit] {
+        try readable()
+        return await library.fixture?.search(query, limit: limit) ?? []
+    }
     func renameMeeting(meetingID: String, title: String) async throws {}
-    func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws {}
+    func setActionStatus(meetingID: String, actionID: String, status: ActionStatus) async throws { library.pendingOps += 1 }
     func ask(_ request: AskRequest, extraAddresses: [String], onDelta: @escaping @Sendable (String) -> Void) async throws -> AskResult {
         throw CompanionStoreError.notPaired
     }
     func queueQuestion(_ request: AskRequest) async throws {}
     func queuedQuestions() async throws -> [AskRequest] { [] }
-    func askHistory(limit: Int) async throws -> [AskExchange] { [] }
+    func askHistory(limit: Int) async throws -> [AskExchange] {
+        try readable()
+        return await library.fixture?.askHistory(limit: limit) ?? []
+    }
     func beginRecording(title: String?) async throws -> RecordingItem { throw CompanionStoreError.notPaired }
     func finishRecording(id: String, durationSeconds: Double) async throws -> RecordingItem { throw CompanionStoreError.notPaired }
     func recoverRecordings() async throws {}
     func discardRecording(id: String) async throws {}
     func setRecordingTitle(id: String, title: String) async throws {}
     func retryRecording(id: String) async throws {}
-    func recordings() async throws -> [RecordingItem] { [] }
+    func recordings() async throws -> [RecordingItem] { library.recordings }
     func uploadRecordings(extraAddresses: [String], onProgress: @escaping @Sendable (String, Int64, Int64) -> Void) async throws -> UploadReport {
         UploadReport(uploaded: 0, waiting: 0, failed: 0)
     }
     func pair(payload: String) async throws -> PairedMac { throw CompanionStoreError.pairingUnavailable }
     func pairedMac() async throws -> PairedMac? {
         guard paired else { return nil }
-        return PairedMac(macName: "Test Mac", macKeyB64: Data(repeating: 1, count: 32).base64EncodedString(),
-                         addresses: ["192.168.1.20"], port: 17890, pairedAt: Date())
+        return PairedMac(macName: library.macName, macKeyB64: Data(repeating: 1, count: 32).base64EncodedString(),
+                         addresses: ["192.168.1.20"], port: 17890, pairedAt: SampleLibrary.referenceDate)
     }
     func sync(extraAddresses: [String]) async throws -> SyncReport {
         syncCalls += 1
+        if let scriptedSync { return try await scriptedSync(self) }
         return try await syncHandler(extraAddresses)
     }
     func unpair() async throws {}
     func status() async throws -> SyncStatus {
         if let statusError { throw statusError }
-        return SyncStatus(paired: paired, lastSyncAt: nil, lastAddress: nil, cursor: 0, pendingOps: 0, macName: paired ? "Test Mac" : nil)
+        return SyncStatus(paired: paired, lastSyncAt: library.lastSyncAt, lastAddress: nil, cursor: library.cursor,
+                          pendingOps: library.pendingOps, macName: paired ? library.macName : nil)
     }
     func loadSampleLibrary() async throws {}
-    func isSample() async -> Bool { false }
+    func isSample() async -> Bool { library.sample }
 }
 
 @Suite("Background refresh")
@@ -111,7 +175,7 @@ struct BackgroundRefreshTests {
             storeProvider: { store },
             scheduleNext: { scheduled.increment() },
             cancelScheduled: { cancelled.increment() },
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .seconds(5)
         )
 
@@ -152,7 +216,7 @@ struct BackgroundRefreshTests {
             discoverAddresses: { _ in ["192.168.1.20:17890"] },
             scheduleNext: { scheduled.increment() },
             cancelScheduled: { cancelled.increment() },
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .seconds(5)
         )
 
@@ -180,7 +244,7 @@ struct BackgroundRefreshTests {
             storeProvider: { store },
             scheduleNext: {},
             cancelScheduled: {},
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .milliseconds(80)
         )
 
@@ -212,7 +276,7 @@ struct BackgroundRefreshTests {
             storeProvider: { store },
             scheduleNext: {},
             cancelScheduled: {},
-            onSynced: { synced.increment() },
+            onSynced: { _, _, _ in synced.increment() },
             budget: .seconds(10)
         )
 

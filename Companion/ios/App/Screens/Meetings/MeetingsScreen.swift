@@ -88,7 +88,7 @@ struct MeetingsList: View {
         .toolbarTitleDisplayMode(.inlineLarge)
         .toolbar { RecordToolbarItem() }
         .searchable(text: $model.query, isPresented: $searchFocused, prompt: "Meetings, transcripts, digests")
-        .refreshable { await session.syncNow() }
+        .refreshable { await session.pullToRefresh() }
         .task(id: session.revision) { await model.load(session) }
         .task(id: model.query) {
             try? await Task.sleep(for: .milliseconds(200))

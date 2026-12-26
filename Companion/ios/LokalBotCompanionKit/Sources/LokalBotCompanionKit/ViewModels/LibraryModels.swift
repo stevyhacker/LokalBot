@@ -17,25 +17,24 @@ public final class TodayModel {
     public var digestIsToday: Bool { digestRecord != nil && digestRecord?.date == todayRecord?.date }
 
     public func load(_ session: CompanionSession) async {
-        let store = session.store
         let today = session.today
-        let mine = (try? await store.actions(.myOpen)) ?? []
+        let mine = (await session.read { try await $0.actions(.myOpen) }) ?? []
         let sorted = ActionOrdering.sorted(mine, today: today)
         attention = Array(sorted.prefix(Self.attentionLimit))
         openActionCount = sorted.count
-        todayRecord = try? await store.day(today.description)
+        todayRecord = await session.read { try await $0.day(today.description) }
         if todayRecord?.digest != nil {
             digestRecord = todayRecord
         } else {
             digestRecord = nil
-            for key in (try? await store.days(limit: 14)) ?? [] where key < today.description {
-                if let record = try? await store.day(key), record.digest != nil {
+            for key in (await session.read { try await $0.days(limit: 14) }) ?? [] where key < today.description {
+                if let record = await session.read({ try await $0.day(key) }), record.digest != nil {
                     digestRecord = record
                     break
                 }
             }
         }
-        meetings = ((try? await store.meetings(fromDay: today.description, toDay: today.description, limit: 50)) ?? [])
+        meetings = ((await session.read { try await $0.meetings(fromDay: today.description, toDay: today.description, limit: 50) }) ?? [])
             .sorted { $0.startedAt < $1.startedAt }
         loaded = true
     }
@@ -63,7 +62,7 @@ public final class MeetingsModel {
     public init() {}
 
     public func load(_ session: CompanionSession) async {
-        let page = (try? await session.store.newestMeetings(limit: listed)) ?? MeetingsPage(meetings: [], hasMore: false)
+        let page = (await session.read { try await $0.newestMeetings(limit: listed) }) ?? MeetingsPage(meetings: [], hasMore: false)
         hasMore = page.hasMore
         groups = Self.grouped(page.meetings)
         loaded = true
@@ -85,7 +84,7 @@ public final class MeetingsModel {
             searchedQuery = ""
             return
         }
-        hits = (try? await session.store.search(needle, limit: 100)) ?? []
+        hits = (await session.read { try await $0.search(needle, limit: 100) }) ?? []
         searchedQuery = needle
     }
 
@@ -131,8 +130,8 @@ public final class MeetingDetailModel {
     }
 
     public func load(_ session: CompanionSession) async {
-        meeting = try? await session.store.meeting(id: meetingID)
-        transcript = meeting?.hasTranscript == true ? try? await session.store.transcript(meetingID: meetingID) : nil
+        meeting = await session.read { try await $0.meeting(id: meetingID) }
+        transcript = meeting?.hasTranscript == true ? await session.read { try await $0.transcript(meetingID: meetingID) } : nil
         pendingActionIDs = Set((meeting?.actions ?? []).filter(\.pending).map(\.id))
         loaded = true
     }
@@ -176,7 +175,7 @@ public final class ActionsModel {
 
     public func load(_ session: CompanionSession) async {
         today = session.today
-        let all = (try? await session.store.actions(ActionFilter(status: status))) ?? []
+        let all = (await session.read { try await $0.actions(ActionFilter(status: status)) }) ?? []
         rows = ActionOrdering.sorted(all, today: today)
         counts = Dictionary(uniqueKeysWithValues: ActionOrdering.Owner.allCases.map { owner in
             (owner, rows.filter { owner.matches($0.action) }.count)
@@ -219,7 +218,7 @@ public final class TimelineModel {
         let newToday = session.today
         if resetToToday || !loaded { day = newToday } else if day > newToday { day = newToday }
         today = newToday
-        recordedDays = (try? await session.store.days(limit: 3_650)) ?? []
+        recordedDays = (await session.read { try await $0.days(limit: 3_650) }) ?? []
         await loadDay(session)
         loaded = true
     }
@@ -237,8 +236,8 @@ public final class TimelineModel {
 
     private func loadDay(_ session: CompanionSession) async {
         let key = day.description
-        record = try? await session.store.day(key)
-        meetings = ((try? await session.store.meetings(fromDay: key, toDay: key, limit: 100)) ?? [])
+        record = await session.read { try await $0.day(key) }
+        meetings = ((await session.read { try await $0.meetings(fromDay: key, toDay: key, limit: 100) }) ?? [])
             .sorted { $0.startedAt < $1.startedAt }
     }
 }
@@ -251,7 +250,7 @@ public final class PeopleModel {
     public init() {}
 
     public func load(_ session: CompanionSession) async {
-        people = (try? await session.store.people()) ?? []
+        people = (await session.read { try await $0.people() }) ?? []
         loaded = true
     }
 }
@@ -270,7 +269,7 @@ public final class PersonDetailModel {
     }
 
     public func load(_ session: CompanionSession) async {
-        person = try? await session.store.person(id: personID)
+        person = await session.read { try await $0.person(id: personID) }
         meetings = await MeetingLookup.meetings(Set((person?.meetingIds ?? [])
             + (person?.openWork.map(\.meetingId) ?? []) + (person?.decisionsTogether.map(\.meetingId) ?? [])), in: session)
         loaded = true
@@ -285,7 +284,7 @@ public final class ProjectsModel {
     public init() {}
 
     public func load(_ session: CompanionSession) async {
-        projects = (try? await session.store.projects()) ?? []
+        projects = (await session.read { try await $0.projects() }) ?? []
         loaded = true
     }
 }
@@ -304,7 +303,7 @@ public final class ProjectDetailModel {
     }
 
     public func load(_ session: CompanionSession) async {
-        project = try? await session.store.project(id: projectID)
+        project = await session.read { try await $0.project(id: projectID) }
         let ids = (project?.meetingIds ?? []) + (project?.decisions.map(\.meetingId) ?? [])
             + (project?.yourActions.map(\.meetingId) ?? []) + (project?.waitingOnOthers.map(\.meetingId) ?? [])
         meetings = await MeetingLookup.meetings(Set(ids), in: session)
@@ -317,7 +316,7 @@ enum MeetingLookup {
     static func meetings(_ ids: Set<String>, in session: CompanionSession) async -> [String: Meeting] {
         var result: [String: Meeting] = [:]
         for id in ids {
-            if let meeting = try? await session.store.meeting(id: id) { result[id] = meeting }
+            if let meeting = await session.read({ try await $0.meeting(id: id) }) { result[id] = meeting }
         }
         return result
     }
