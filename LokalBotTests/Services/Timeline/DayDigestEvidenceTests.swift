@@ -1535,13 +1535,14 @@ extension DayDigestEvidenceTests {
         XCTAssertEqual(aggregationPrefix.userBytes, requests[2].context.joined(separator: "\n\n").utf8.count)
     }
 
-    func testPerSegmentBadResponseOrHTTP400ContinuesRemainingSegments() async throws {
+    func testPerSegmentInputHTTPStatusesContinueRemainingSegments() async throws {
         let evidence = DayDigestEvidence.build(
             day: day,
             blocks: [
                 block(1, 8, "Morning implementation"),
-                block(2, 13, "Midday investigation"),
-                block(3, 19, "Evening verification"),
+                block(2, 11, "Late morning review"),
+                block(3, 15, "Afternoon debugging"),
+                block(4, 19, "Evening verification"),
             ],
             screenContexts: [],
             meetings: [],
@@ -1552,16 +1553,74 @@ extension DayDigestEvidenceTests {
             evidence: evidence,
             engine: StructuredDigestEngine(
                 recorder: recorder,
-                focusHTTPStatus: [1: 400],
-                focusBadResponseCalls: [2],
+                focusHTTPStatus: [1: 400, 2: 413, 3: 422],
                 invalidFinal: true),
             customPrompt: "",
             calendar: calendar,
             sleep: { _ in })
 
         XCTAssertEqual(result.quality, .partial)
-        XCTAssertTrue(result.summary.contains("**Task 3**"))
+        XCTAssertTrue(result.summary.contains("**Task 4**"))
         let calls = await recorder.calls
-        XCTAssertEqual(calls.filter(\.isFocus).count, 3)
+        XCTAssertEqual(calls.filter(\.isFocus).count, 4)
+    }
+
+    func testProviderWideHTTPStatusesAndBadResponseStopSegmentLoopImmediately() async throws {
+        let evidence = DayDigestEvidence.build(
+            day: day,
+            blocks: [
+                block(1, 8, "Morning implementation"),
+                block(2, 13, "Midday investigation"),
+                block(3, 19, "Evening verification"),
+            ],
+            screenContexts: [],
+            meetings: [],
+            calendar: calendar)
+
+        for code in [403, 404, 407] {
+            let recorder = GenerationRecorder()
+            let result = try await DayDigestOverviewGenerator.generateResult(
+                evidence: evidence,
+                engine: StructuredDigestEngine(
+                    recorder: recorder,
+                    focusHTTPStatus: [1: code]),
+                customPrompt: "",
+                calendar: calendar,
+                sleep: { _ in })
+
+            XCTAssertEqual(result.quality, .fallback, "HTTP \(code) should stop segment loop")
+            let calls = await recorder.calls
+            XCTAssertEqual(calls.filter(\.isFocus).count, 1, "HTTP \(code) must not run remaining segments")
+        }
+
+        for code in [409, 429] {
+            let recorder = GenerationRecorder()
+            let result = try await DayDigestOverviewGenerator.generateResult(
+                evidence: evidence,
+                engine: StructuredDigestEngine(
+                    recorder: recorder,
+                    focusHTTPStatus: [1: code, 2: code]),
+                customPrompt: "",
+                calendar: calendar,
+                sleep: { _ in })
+
+            XCTAssertEqual(result.quality, .fallback, "HTTP \(code) should stop segment loop")
+            let calls = await recorder.calls
+            XCTAssertEqual(calls.filter(\.isFocus).count, 2, "HTTP \(code) may replay segment 1 once but must not run remaining segments")
+        }
+
+        let badResponseRecorder = GenerationRecorder()
+        let badResponseResult = try await DayDigestOverviewGenerator.generateResult(
+            evidence: evidence,
+            engine: StructuredDigestEngine(
+                recorder: badResponseRecorder,
+                focusBadResponseCalls: [1]),
+            customPrompt: "",
+            calendar: calendar,
+            sleep: { _ in })
+
+        XCTAssertEqual(badResponseResult.quality, .fallback)
+        let badResponseCalls = await badResponseRecorder.calls
+        XCTAssertEqual(badResponseCalls.filter(\.isFocus).count, 1)
     }
 }

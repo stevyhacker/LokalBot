@@ -673,7 +673,7 @@ fn plan_chunks(
         let mut end = units.len();
         loop {
             let slice = &units[start..end];
-            let size = prompt_size(think, &format!("{fixed}{}", evidence.prompt(slice)))?;
+            let size = prompt_size(think, &format!("{fixed}{}\n\n", evidence.prompt(slice)))?;
             let enums = enum_limit
                 .map(|_| evidence::enum_value_count(&evidence.schema(slice, template, 1, 1, None)))
                 .unwrap_or(0);
@@ -1042,14 +1042,17 @@ fn request_with_budget(
         content_chars: completion.text.len(),
     });
     if think.falls_back(&request, &completion) {
-        let retry_reserved = u64::from(tokens);
-        if budget
-            .reserve(None, u64::from(input), retry_reserved)
-            .is_ok()
+        let retry_request = single_attempt.reasoning(TaskReasoning::Off);
+        let retry_thinking = think.reasoning_allowance(&retry_request);
+        let retry_reserved = u64::from(tokens) + u64::from(retry_thinking);
+        if input.saturating_add(tokens).saturating_add(retry_thinking) <= context_tokens
+            && budget
+                .reserve(None, u64::from(input), retry_reserved)
+                .is_ok()
         {
             log::info!("notes {stage}: reply was all reasoning, retrying once with reasoning off");
             let retry_started = Instant::now();
-            match think.complete_full(&single_attempt.reasoning(TaskReasoning::Off)) {
+            match think.complete_full(&retry_request) {
                 Ok(retry) => {
                     budget.finish(
                         retry_reserved,

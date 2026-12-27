@@ -798,6 +798,39 @@ final class MeetingNotesGeneratorTests: XCTestCase {
         XCTAssertEqual(calls[1].options.localPrefix, calls[2].options.localPrefix)
     }
 
+    func testChunkPlanningAccountsForTrailingSeparatorBeforePassZero() async throws {
+        let evidence = MeetingNotesEvidence(transcript: transcript)
+        let system = MeetingNotesGenerator.systemPrompt(template: .meeting, language: .matchTranscript)
+        let rows = MeetingNotesGenerator.prompt(units: evidence.units, roster: evidence.roster)
+        let withoutTrailing = (system + "\n\n" + rows).utf8.count
+        let plannerEngine = Engine(script: Script([]), hasTokenizer: false)
+
+        let tightChunks = try await MeetingNotesGenerator.makeChunks(
+            evidence: evidence,
+            engine: plannerEngine,
+            system: system,
+            context: [],
+            contextTokens: withoutTrailing + 4_096 + 1_536)
+        XCTAssertGreaterThan(tightChunks.count, 1)
+
+        let exactChunks = try await MeetingNotesGenerator.makeChunks(
+            evidence: evidence,
+            engine: plannerEngine,
+            system: system,
+            context: [],
+            contextTokens: withoutTrailing + 2 + 4_096 + 1_536)
+        XCTAssertEqual(exactChunks.count, 1)
+
+        let script = Script([.text(try response(notes: [note()], actions: [action()]))])
+        _ = try await generate(
+            script,
+            contextTokens: withoutTrailing + 2 + 4_096 + 1_536,
+            engine: Engine(script: script, hasTokenizer: false))
+        let calls = await script.recorded()
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertEqual(calls[0].options.maxTokens, 4_096)
+    }
+
     func testContinuationPersistsAcrossRequestLimitWithoutRepeatingTheFirstPage() async throws {
         let output = try folder()
         let first = Script([.text(try response(notes: [note("s1", "Accepted first page.")], actions: [action()], more: true))])

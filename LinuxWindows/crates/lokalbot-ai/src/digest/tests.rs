@@ -932,7 +932,7 @@ fn retries_append_retry_instruction_after_cached_evidence_and_preserve_prefix() 
 }
 
 #[test]
-fn per_segment_http_400_and_bad_response_continue_remaining_segments() {
+fn per_segment_input_http_statuses_continue_remaining_segments() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counter = calls.clone();
     let server = StubServer::start(move |request| {
@@ -953,7 +953,8 @@ fn per_segment_http_400_and_bad_response_continue_remaining_segments() {
         }
         match counter.fetch_add(1, Ordering::SeqCst) {
             0 => Reply::Json(400, json!({"error": {"message": "bad segment payload"}})),
-            1 => Reply::Json(200, json!({"choices": []})),
+            1 => Reply::Json(413, json!({"error": {"message": "payload too large"}})),
+            2 => Reply::Json(422, json!({"error": {"message": "unprocessable entity"}})),
             _ => chat(focus("Survived segment", true)),
         }
     });
@@ -972,23 +973,69 @@ fn per_segment_http_400_and_bad_response_continue_remaining_segments() {
     assert!(overview.summary.contains("Survived segment"));
     assert_eq!(calls.load(Ordering::SeqCst), 5);
     purge_cache(&[evidence.day]);
+}
 
-    let auth_calls = Arc::new(AtomicUsize::new(0));
-    let auth_counter = auth_calls.clone();
-    let auth_server = StubServer::start(move |_| {
-        auth_counter.fetch_add(1, Ordering::SeqCst);
-        Reply::Json(401, json!({"error": {"message": "unauthorized"}}))
+#[test]
+fn provider_wide_http_statuses_and_bad_response_stop_segment_loop() {
+    let mut evidence = synthetic();
+    for (offset, code) in [(902, 403_u16), (903, 404), (904, 407)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let server = StubServer::start(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Reply::Json(code, json!({"error": {"message": "provider failure"}}))
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", &format!("stop-{code}"));
+        evidence.day = day() + Duration::days(offset);
+        let overview = generate_overview(
+            &think,
+            &evidence,
+            "",
+            &DailySummaryLanguage::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(overview.quality, DigestQuality::Fallback, "HTTP {code}");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "HTTP {code}");
+    }
+
+    for (offset, code) in [(905, 409_u16), (906, 429)] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let server = StubServer::start(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Reply::Json(code, json!({"error": {"message": "provider failure"}}))
+        });
+        let think = ThinkClient::llama_server(&server.url("/v1"), "t", &format!("stop-{code}"));
+        evidence.day = day() + Duration::days(offset);
+        let overview = generate_overview(
+            &think,
+            &evidence,
+            "",
+            &DailySummaryLanguage::default(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(overview.quality, DigestQuality::Fallback, "HTTP {code}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "HTTP {code}");
+    }
+
+    let bad_calls = Arc::new(AtomicUsize::new(0));
+    let bad_counter = bad_calls.clone();
+    let bad_server = StubServer::start(move |_| {
+        bad_counter.fetch_add(1, Ordering::SeqCst);
+        Reply::Json(200, json!({"choices": []}))
     });
-    let auth_think = ThinkClient::llama_server(&auth_server.url("/v1"), "t", "auth-error-test");
-    evidence.day = day() + Duration::days(902);
-    let auth_overview = generate_overview(
-        &auth_think,
+    let bad_think = ThinkClient::llama_server(&bad_server.url("/v1"), "t", "stop-bad-response");
+    evidence.day = day() + Duration::days(907);
+    let bad_overview = generate_overview(
+        &bad_think,
         &evidence,
         "",
         &DailySummaryLanguage::default(),
         &mut |_| {},
     )
     .unwrap();
-    assert_eq!(auth_overview.quality, DigestQuality::Fallback);
-    assert_eq!(auth_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(bad_overview.quality, DigestQuality::Fallback);
+    assert_eq!(bad_calls.load(Ordering::SeqCst), 1);
 }

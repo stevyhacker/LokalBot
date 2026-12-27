@@ -1382,11 +1382,11 @@ enum DayDigestOverviewGenerator {
     private static func isPerSegmentError(_ error: Error) -> Bool {
         guard let engineError = error as? TextEngineError else { return false }
         switch engineError {
-        case .badResponse, .outputTruncated:
+        case .outputTruncated:
             return true
         case .httpStatus(let code, _, _):
-            return (400...499).contains(code) && code != 401 && code != 403 && code != 408 && code != 429
-        case .serverUnreachable, .noModel, .unavailable:
+            return code == 400 || code == 413 || code == 422
+        case .badResponse, .serverUnreachable, .noModel, .unavailable:
             return false
         }
     }

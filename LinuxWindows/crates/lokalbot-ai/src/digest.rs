@@ -2244,10 +2244,8 @@ fn is_truncation(err: &anyhow::Error) -> bool {
 
 fn is_per_segment_error(err: &anyhow::Error) -> bool {
     match crate::error::ai_error(err) {
-        Some(AiError::BadResponse(_) | AiError::Truncated { .. }) => true,
-        Some(AiError::HttpStatus { code, .. }) => {
-            (400..=499).contains(code) && !matches!(code, 401 | 403 | 408 | 429)
-        }
+        Some(AiError::Truncated { .. }) => true,
+        Some(AiError::HttpStatus { code, .. }) => matches!(code, 400 | 413 | 422),
         _ => false,
     }
 }
