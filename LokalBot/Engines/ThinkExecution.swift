@@ -251,13 +251,12 @@ final class ThinkExecution {
                 throw ThinkExecutionError.agentConfiguration(
                     "The built-in model isn't downloaded yet. Download it under Settings → Models.")
             }
-            let lease = try await LlamaServer.$requiresToolCallingContext.withValue(true) {
-                try await broker.lease(
-                    .mainLLM,
-                    model: modelURL,
-                    priority: .interactive,
-                    purpose: "agent session")
-            }
+            let lease = try await broker.lease(
+                .mainLLM,
+                model: modelURL,
+                requiresToolCalling: true,
+                priority: .interactive,
+                purpose: "agent session")
             let authenticationToken = includingCredentials ? await server.authenticationToken() : nil
             let endpoint = AgentLLMEndpoint(
                 baseURL: server.baseURL,

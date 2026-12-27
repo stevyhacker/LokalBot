@@ -47,7 +47,7 @@ export function takeAgentCapability(): string | undefined {
 export function isPlainLokalBotCLICommand(command: unknown): boolean {
   if (typeof command !== "string") return false;
   const stripped = command.replace(/(\s+2>&1)?(\s*\|\s*(head|tail)(\s+-n\s+[0-9]+|\s+-[0-9]+))?\s*$/, "");
-  if (!/^[A-Za-z0-9 \-_. ,:="'/]+$/.test(stripped)) return false;
+  if (!/^[\p{L}\p{N}\p{M} \-._,:="'/]+$/u.test(stripped)) return false;
   const trimmed = stripped.trim();
   return trimmed === "lokalbot-cli" || trimmed.startsWith("lokalbot-cli ");
 }
@@ -128,7 +128,11 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
               upstream, level, dialect, model, defaultOff, effortTemplate,
             );
           shaped = applyRequestOverrides(shaped, dialect, requestOverrides);
-          shaped = applyOpenRouterDataPolicy(shaped, dialect, openRouterPolicy);
+          shaped = applyOpenRouterDataPolicy(
+            shaped,
+            dialect,
+            readOpenRouterDataCollection(reasoningFile, openRouterPolicy),
+          );
           return shaped;
         },
       },
@@ -341,6 +345,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function openRouterDataCollection(value: string | undefined): "deny" | "allow" {
   return value === "allow" ? "allow" : "deny";
+}
+
+export function readOpenRouterDataCollection(
+  path: string | undefined,
+  fallback: "deny" | "allow",
+): "deny" | "allow" {
+  if (!path) return fallback;
+  try {
+    const file = JSON.parse(readFileSync(path, "utf8")) as {
+      openRouterDataCollection?: unknown;
+    };
+    if (file.openRouterDataCollection === undefined) return fallback;
+    return openRouterDataCollection(
+      typeof file.openRouterDataCollection === "string"
+        ? file.openRouterDataCollection
+        : undefined,
+    );
+  } catch {
+    return fallback;
+  }
 }
 
 export function applyOpenRouterDataPolicy(

@@ -180,11 +180,13 @@ impl PiLauncher {
                 let lease = runtime.main_server_for_agent(entry).map_err(|err| {
                     LaunchError::Other(format!("Couldn't start {}: {err:#}", entry.display_name))
                 })?;
+                let base_url = lease.base_url();
+                let token = lease.token().to_string();
                 let endpoint = LlmEndpoint {
-                    base_url: lease.base_url(),
+                    base_url: base_url.clone(),
                     model: entry.id.to_string(),
                     context_tokens: lokalbot_ai::Role::Main.context_tokens(),
-                    api_key: Some(lease.token().to_string()),
+                    api_key: Some(token.clone()),
                     reasoning_dialect: ReasoningDialect::LlamaServer,
                     api: ProviderApi::ChatCompletions,
                     plan: None,
@@ -193,7 +195,7 @@ impl PiLauncher {
                 };
                 Ok(Connection {
                     endpoint,
-                    lease: Some(ModelLease::new(lease)),
+                    lease: Some(ModelLease::with_endpoint(lease, base_url, token)),
                     relay: None,
                 })
             }
@@ -274,7 +276,11 @@ impl Launcher for PiLauncher {
                 let result = match lokalbot_ai::catalog::entry(&model_id) {
                     Some(entry) => runtime
                         .main_server_for_agent(entry)
-                        .map(|lease| Some(ModelLease::new(lease)))
+                        .map(|lease| {
+                            let base_url = lease.base_url();
+                            let token = lease.token().to_string();
+                            Some(ModelLease::with_endpoint(lease, base_url, token))
+                        })
                         .map_err(|err| format!("Couldn't start {}: {err:#}", entry.display_name)),
                     None => Err(
                         "The selected built-in model is no longer available. Pick a model under Settings → Models."

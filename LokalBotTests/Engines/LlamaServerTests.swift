@@ -757,6 +757,127 @@ final class LlamaServerTests: XCTestCase {
             at: draftURL, expectedBytes: Int64(badMagic.count), expectedSHA256: badDigest))
     }
 
+    func testOptionalDraftRejectsSameSizePostHeaderCorruptionWithStaleSidecar() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("optional-draft-stale-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let draftURL = dir.appendingPathComponent("mtp-stale.gguf")
+        let validBytes = Data("GGUF-original-body".utf8)
+        try validBytes.write(to: draftURL)
+        let digest = try SHA256Verifier.hexDigest(of: draftURL)
+        let sidecar = draftURL.appendingPathExtension("sha256")
+        XCTAssertTrue(MainLLMRuntimePolicy.verifyOptionalDraft(
+            at: draftURL, expectedBytes: Int64(validBytes.count), expectedSHA256: digest))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sidecar.path))
+
+        let older = Date(timeIntervalSinceNow: -60)
+        try FileManager.default.setAttributes([.modificationDate: older], ofItemAtPath: sidecar.path)
+        let corruptedBytes = Data("GGUF-corrupted-bdy".utf8)
+        XCTAssertEqual(corruptedBytes.count, validBytes.count)
+        try corruptedBytes.write(to: draftURL)
+
+        XCTAssertFalse(MainLLMRuntimePolicy.verifyOptionalDraft(
+            at: draftURL, expectedBytes: Int64(validBytes.count), expectedSHA256: digest))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sidecar.path))
+    }
+
+    func testOptionalDraftStartupFailureFallsBackWithoutDraftAndRemembers() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("llama-server-draft-fallback-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let port = try (52_000...58_000).first(where: { LlamaServer.listeningPIDs(onPort: $0).isEmpty })
+            ?? { throw XCTSkip("No free loopback port available") }()
+        let logFile = tempDir.appendingPathComponent("starts.log")
+        let modelURL = tempDir.appendingPathComponent("fake.gguf")
+        let draftURL = tempDir.appendingPathComponent("mtp-fake.gguf")
+        try Data("GGUFxxxx".utf8).write(to: modelURL)
+        try Data("GGUFdrft".utf8).write(to: draftURL)
+
+        let scriptBody = """
+            #!/usr/bin/env python3
+            import http.server, json, os, signal, sys
+
+            signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+            args = sys.argv[1:]
+            has_draft = "--model-draft" in args
+            with open(\(String(reflecting: logFile.path)), "a", encoding="utf-8") as out:
+                out.write(("with-draft" if has_draft else "without-draft") + "\\n")
+            if has_draft:
+                sys.stderr.write("failed to load draft model\\n")
+                sys.exit(1)
+            port = int(args[args.index("--port") + 1])
+            model = args[args.index("-m") + 1]
+            key_file = args[args.index("--api-key-file") + 1]
+            with open(key_file, "r", encoding="utf-8") as fh:
+                token = fh.read().strip()
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, format, *args):
+                    pass
+                def do_GET(self):
+                    if self.headers.get("Authorization") != f"Bearer {token}":
+                        self.send_response(401)
+                        self.end_headers()
+                        return
+                    if self.path == "/health":
+                        body = b'{"status":"ok"}'
+                    elif self.path == "/v1/models":
+                        body = json.dumps({"data": [{"id": model}]}).encode("utf-8")
+                    else:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            class Server(http.server.ThreadingHTTPServer):
+                allow_reuse_address = True
+
+            Server(("127.0.0.1", port), Handler).serve_forever()
+            """
+        let llamaScript = tempDir.appendingPathComponent("llama-server")
+        try Data(scriptBody.utf8).write(to: llamaScript)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: llamaScript.path)
+
+        let markerFile = LocalLlamaServerAuthentication.markerURL(port: port)
+        let lockFile = markerFile.appendingPathExtension("owner-lock")
+        let server = LlamaServer(
+            port: port,
+            contextTokens: 512,
+            extraArgs: [],
+            role: .main,
+            unifiedSettingLoader: { false },
+            binaryProvider: { llamaScript },
+            processPathResolver: { _ in
+                LocalLlamaServerAuthentication.readMarker(port: port)?.binaryPath
+            },
+            draftResolver: { _ in (draftURL, true) })
+        defer {
+            Task { await server.stop() }
+            try? FileManager.default.removeItem(at: markerFile)
+            try? FileManager.default.removeItem(at: lockFile)
+        }
+
+        try await server.ensureRunning(modelAt: modelURL)
+        let disabledAfterFallback = await server.isOptionalDraftDisabled(at: draftURL)
+        XCTAssertTrue(disabledAfterFallback)
+
+        try await server.ensureRunning(modelAt: modelURL)
+        let starts = try String(contentsOf: logFile, encoding: .utf8).split(separator: "\n").map(String.init)
+        XCTAssertEqual(starts, ["with-draft", "without-draft"])
+
+        await server.resetRuntimePreference()
+        let disabledAfterReset = await server.isOptionalDraftDisabled(at: draftURL)
+        XCTAssertFalse(disabledAfterReset)
+    }
+
     func testMoECacheGuardsTinyMemoryBudgets() {
         let gib: UInt64 = 1_073_741_824
         XCTAssertNil(MainLLMRuntimePolicy.moeCacheMiB(forModelID: "qwen4-35b-a3b", physicalMemoryBytes: 4 * gib))

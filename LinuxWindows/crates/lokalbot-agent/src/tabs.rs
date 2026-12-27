@@ -547,9 +547,10 @@ impl TaskList {
             return false;
         };
         let before = tab.session.state.clone();
+        let before_queue = tab.session.queued_prompts.len();
         let changed = tab.session.handle(input.generation, input.input);
         let after = tab.session.state.clone();
-        let mut persist = false;
+        let mut persist = before_queue != tab.session.queued_prompts.len();
         if before != after && matches!(after, SessionState::Running | SessionState::Ready) {
             tab.record.modified_at = Utc::now();
             persist = true;
@@ -792,5 +793,77 @@ mod tests {
         assert_eq!(list.tabs.len(), 1);
         assert!(!list.tabs[0].session.has_live_runtime());
         assert!(!list.sessions_directory().join("x.jsonl").exists());
+    }
+
+    #[test]
+    fn pending_leased_prompt_survives_tab_persistence() {
+        struct HoldingLeaseLauncher;
+        impl Launcher for HoldingLeaseLauncher {
+            fn launch(
+                &self,
+                _request: LaunchRequest,
+                sink: Sink<RequestTag>,
+                done: Box<dyn FnOnce(Result<Launched, LaunchError>) + Send>,
+            ) {
+                let client = RpcClient::new(sink, REQUEST_TIMEOUT);
+                client.attach(Arc::new(RecordingTransport::default()) as Arc<dyn LineTransport>);
+                done(Ok(Launched {
+                    client,
+                    process: None,
+                    lease: Some(crate::session::ModelLease::new(())),
+                    relay: None,
+                    capability: None,
+                    endpoint: LlmEndpoint {
+                        base_url: "http://127.0.0.1:17872/v1".into(),
+                        model: "qwen3.5-4b".into(),
+                        context_tokens: 32_768,
+                        api_key: None,
+                        reasoning_dialect: ReasoningDialect::LlamaServer,
+                        api: Default::default(),
+                        plan: None,
+                        open_router_data_collection: None,
+                        request_overrides: None,
+                    },
+                    reports_session_file: false,
+                }));
+            }
+
+            fn lease_built_in(
+                &self,
+                _model_id: &str,
+                _done: Box<dyn FnOnce(Result<Option<crate::session::ModelLease>, String>) + Send>,
+            ) {
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("LokalBot");
+        let paths = lokalbot_core::LibraryPaths::new(&root);
+        let env = Arc::new(AgentEnvironment {
+            library: lokalbot_core::Library::open(paths.clone()).unwrap(),
+            dirs: AgentDirectories::new(&paths),
+            layout: RuntimeLayout::for_library(&paths),
+            settings: Arc::new(RwLock::new(lokalbot_core::Settings::default())),
+            launcher: Arc::new(HoldingLeaseLauncher),
+        });
+        let (tx, rx) = async_channel::unbounded();
+        let mut list = TaskList::new(env.clone(), tx.clone());
+        let id = list.selected_id;
+        list.start(id);
+        pump(&mut list, &rx);
+
+        list.session_mut(id).unwrap().draft = "persist while waiting for lease".into();
+        list.submit(id, false);
+        assert!(list.tab(id).unwrap().session.is_acquiring_lease());
+        list.persist();
+
+        let reloaded = TaskList::new(env, tx);
+        let tab = reloaded.tab(id).unwrap();
+        assert_eq!(tab.session.queued_prompts.len(), 1);
+        assert_eq!(
+            tab.session.queued_prompts[0].text,
+            "persist while waiting for lease"
+        );
+        assert!(tab.session.queue_is_paused);
     }
 }

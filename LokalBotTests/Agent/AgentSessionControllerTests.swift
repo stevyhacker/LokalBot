@@ -1639,4 +1639,107 @@ final class AgentSessionControllerTests: XCTestCase {
             return false
         })
     }
+
+    func testOpenRouterDataPolicyChangeUpdatesSidecarImmediatelyForOpenSession() async throws {
+        let box = SettingsBox()
+        box.settings.summarizerBackend = .openAICompatible
+        box.settings.openAIBaseURL = "https://openrouter.ai/api/v1"
+        box.settings.openAIModel = "z-ai/glm-5.3"
+        box.settings.approvedRemoteInferenceOrigins = ["https://openrouter.ai"]
+        box.settings.openRouterDataPolicy = .accountPolicy
+        let fake = FakeTransport()
+        var plan: PiLaunchPlan?
+        let controller = AgentSessionController(
+            settings: { box.settings },
+            storage: fixtureStorage,
+            sessionsDirectory: fixtureRoot.appendingPathComponent("sessions"),
+            defaultWorkspace: fixtureRoot.appendingPathComponent("workspace"),
+            makeTransport: { plan = $0; return fake },
+            approvalModeDefaults: makeApprovalModeDefaults())
+
+        await controller.start()
+        XCTAssertEqual(controller.state, .ready)
+        let path = try XCTUnwrap(plan?.environment["LOKALBOT_LLM_REASONING_FILE"])
+        func policy() throws -> String? {
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?[
+                "openRouterDataCollection"
+            ] as? String
+        }
+
+        XCTAssertEqual(try policy(), "allow")
+        box.settings.openRouterDataPolicy = .privateOnly
+        controller.openRouterDataPolicyDidChange()
+        XCTAssertEqual(try policy(), "deny")
+        box.settings.openRouterDataPolicy = .accountPolicy
+        controller.openRouterDataPolicyDidChange()
+        XCTAssertEqual(try policy(), "allow")
+        await controller.shutdown()
+    }
+
+    func testRevokedAttachmentDuringLeaseWaitIsNotDispatched() async throws {
+        let root = fixtureRoot.appendingPathComponent("revoked-attachment-lease")
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("models"), withIntermediateDirectories: true)
+        let entry = ModelCatalog.Entry(
+            id: "agent-revoke-attachment-fixture", displayName: "Agent Revoke Fixture",
+            fileName: "agent-revoke-attachment-fixture.gguf", url: "", sizeGB: 0,
+            blurb: "", disablesThinking: false)
+        try Data("GGUF".utf8).write(to: root.appendingPathComponent("models/\(entry.fileName)"))
+        let attachedFile = root.appendingPathComponent("secret-note.txt")
+        try Data("Sensitive meeting notes".utf8).write(to: attachedFile)
+        let attachment = AgentAttachment.file(attachedFile)
+
+        var settings = AppSettings()
+        settings.summarizerBackend = .builtIn
+        settings.builtInModelID = entry.id
+        settings.customBuiltInModels = [entry]
+        let gate = BlockingBrokerEnsure()
+        let ensures = EnsureCount()
+        var hooks: [InferenceRole: InferenceBroker.RuntimeHooks] = [:]
+        for role in InferenceRole.allCases {
+            hooks[role] = .init(
+                ensure: { _ in
+                    if role == .mainLLM, await ensures.next() > 1 { await gate.block() }
+                },
+                stop: {})
+        }
+        let broker = InferenceBroker(hooks: hooks, leaseStateSink: { _, _ in })
+        let fake = FakeTransport()
+        let controller = AgentSessionController(
+            settings: { settings },
+            storage: StorageManager(rootURL: root),
+            sessionsDirectory: root.appendingPathComponent("sessions"),
+            defaultWorkspace: fixtureRoot.appendingPathComponent("workspace"),
+            broker: broker,
+            makeTransport: { _ in fake },
+            approvalModeDefaults: makeApprovalModeDefaults())
+
+        await controller.start()
+        XCTAssertEqual(controller.state, .ready)
+        var initialLeases = await broker.activeLeaseCount(.mainLLM)
+        for _ in 0..<80 where initialLeases != 0 {
+            try await Task.sleep(for: .milliseconds(25))
+            initialLeases = await broker.activeLeaseCount(.mainLLM)
+        }
+
+        let send = Task {
+            await controller.send(prompt: "Summarize", attachments: [attachment])
+        }
+        await gate.waitUntilStarted()
+        try FileManager.default.removeItem(at: attachedFile)
+        await gate.release()
+        let sent = await send.value
+
+        XCTAssertFalse(sent)
+        XCTAssertNotNil(controller.composerError)
+        XCTAssertTrue(fake.sentLines.isEmpty)
+        var activeLeases = await broker.activeLeaseCount(.mainLLM)
+        for _ in 0..<80 where activeLeases != 0 {
+            try await Task.sleep(for: .milliseconds(25))
+            activeLeases = await broker.activeLeaseCount(.mainLLM)
+        }
+        XCTAssertEqual(activeLeases, 0)
+        await controller.shutdown()
+    }
 }

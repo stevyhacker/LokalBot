@@ -3,16 +3,24 @@ import Foundation
 actor InferenceBroker {
 
     struct RuntimeHooks {
-        let ensure: (URL, URL?) async throws -> Void
+        let ensure: (URL, URL?, Bool) async throws -> Void
         let stop: () async -> Void
 
         init(ensure: @escaping (URL) async throws -> Void, stop: @escaping () async -> Void) {
-            self.ensure = { model, _ in try await ensure(model) }
+            self.ensure = { model, _, _ in try await ensure(model) }
             self.stop = stop
         }
 
         init(ensureWithProjector: @escaping (URL, URL?) async throws -> Void, stop: @escaping () async -> Void) {
-            self.ensure = ensureWithProjector
+            self.ensure = { model, projector, _ in try await ensureWithProjector(model, projector) }
+            self.stop = stop
+        }
+
+        init(
+            ensureWithRequirements: @escaping (URL, URL?, Bool) async throws -> Void,
+            stop: @escaping () async -> Void
+        ) {
+            self.ensure = ensureWithRequirements
             self.stop = stop
         }
     }
@@ -30,20 +38,30 @@ actor InferenceBroker {
     private struct ModelWaiter {
         let id: UUID
         let modelPath: String
+        let compatibilityKey: String
         let priority: InferencePriority
         let order: UInt64
         let continuation: CheckedContinuation<Void, Error>
     }
+    private struct ActiveSelection {
+        let modelPath: String
+        let compatibilityKey: String
+    }
     private var modelWaiters: [InferenceRole: [ModelWaiter]] = [:]
     private var nextWaiterOrder: UInt64 = 0
-    private var selectedModelPaths: [InferenceRole: String] = [:]
+    private var selectedModels: [InferenceRole: ActiveSelection] = [:]
 
     init(hooks: [InferenceRole: RuntimeHooks]? = nil,
          lingerSeconds: [InferenceRole: TimeInterval] = [:],
          leaseStateSink: (@MainActor (Set<String>, [String: [String]]) async -> Void)? = nil) {
         self.hooks = hooks ?? [
             .mainLLM: RuntimeHooks(
-                ensureWithProjector: { try await LlamaServer.shared.ensureRunning(modelAt: $0, projectorAt: $1) },
+                ensureWithRequirements: {
+                    try await LlamaServer.shared.ensureRunning(
+                        modelAt: $0,
+                        projectorAt: $1,
+                        requiresToolCalling: $2)
+                },
                 stop: { await LlamaServer.shared.stop() }),
             .embedder: RuntimeHooks(
                 ensure: { try await LlamaServer.embedder.ensureRunning(modelAt: $0) },
@@ -59,12 +77,23 @@ actor InferenceBroker {
         }
     }
 
-    func lease(_ role: InferenceRole, model: URL, projector: URL? = nil, priority: InferencePriority,
+    func lease(_ role: InferenceRole, model: URL, projector: URL? = nil,
+               requiresToolCalling: Bool = false,
+               priority: InferencePriority,
                purpose: String,
                expiresAfter ttl: TimeInterval? = nil) async throws -> InferenceLease {
         let modelPath = Self.canonicalModelPath(model, projector: projector)
+        let needsToolCalling = role == .mainLLM
+            && (requiresToolCalling || LlamaServer.requiresToolCallingContext)
+        let compatibilityKey = Self.compatibilityKey(
+            modelPath: modelPath,
+            requiresToolCalling: needsToolCalling)
         let queued = ProcessInfo.processInfo.systemUptime
-        try await waitUntilCompatible(role: role, modelPath: modelPath, priority: priority)
+        try await waitUntilCompatible(
+            role: role,
+            modelPath: modelPath,
+            compatibilityKey: compatibilityKey,
+            priority: priority)
         let queueSeconds = ProcessInfo.processInfo.systemUptime - queued
         do {
             try Task.checkCancellation()
@@ -83,7 +112,9 @@ actor InferenceBroker {
         await pushLeaseState()
         let preparationStarted = ProcessInfo.processInfo.systemUptime
         do {
-            try await runtimeHooks(for: role).ensure(model, projector)
+            try await LlamaServer.$requiresToolCallingContext.withValue(needsToolCalling) {
+                try await runtimeHooks(for: role).ensure(model, projector, needsToolCalling)
+            }
             try Task.checkCancellation()
             await MeetingGenerationBudget.current?.recordPhase("runtimePreparation", seconds: ProcessInfo.processInfo.systemUptime - preparationStarted)
         } catch {
@@ -112,10 +143,16 @@ actor InferenceBroker {
     }
 
     nonisolated func withLease<T>(_ role: InferenceRole, model: URL, projector: URL? = nil,
+                                  requiresToolCalling: Bool = false,
                                   priority: InferencePriority, purpose: String,
                                   _ body: () async throws -> T) async throws -> T {
-        let acquired = try await lease(role, model: model, projector: projector, priority: priority,
-                                       purpose: purpose)
+        let acquired = try await lease(
+            role,
+            model: model,
+            projector: projector,
+            requiresToolCalling: requiresToolCalling,
+            priority: priority,
+            purpose: purpose)
         do {
             let value = try await body()
             await release(acquired)
@@ -131,15 +168,16 @@ actor InferenceBroker {
     }
 
     func activeModelPath(_ role: InferenceRole) -> String? {
-        selectedModelPaths[role]
+        selectedModels[role]?.modelPath
     }
 
     private func waitUntilCompatible(
         role: InferenceRole,
         modelPath: String,
+        compatibilityKey: String,
         priority: InferencePriority
     ) async throws {
-        while let active = selectedModelPaths[role], active != modelPath {
+        while let active = selectedModels[role], active.compatibilityKey != compatibilityKey {
             let waiterID = UUID()
             nextWaiterOrder &+= 1
             let order = nextWaiterOrder
@@ -152,6 +190,7 @@ actor InferenceBroker {
                     modelWaiters[role, default: []].append(ModelWaiter(
                         id: waiterID,
                         modelPath: modelPath,
+                        compatibilityKey: compatibilityKey,
                         priority: priority,
                         order: order,
                         continuation: continuation))
@@ -160,8 +199,10 @@ actor InferenceBroker {
                 Task { [weak self] in await self?.cancelWaiter(id: waiterID, role: role) }
             }
         }
-        if selectedModelPaths[role] == nil {
-            selectedModelPaths[role] = modelPath
+        if selectedModels[role] == nil {
+            selectedModels[role] = ActiveSelection(
+                modelPath: modelPath,
+                compatibilityKey: compatibilityKey)
         }
     }
 
@@ -173,22 +214,24 @@ actor InferenceBroker {
     }
 
     private func resumeEligibleWaiters(for role: InferenceRole) {
-        guard selectedModelPaths[role] == nil,
+        guard selectedModels[role] == nil,
               book.activeCount(for: role) == 0,
               let waiting = modelWaiters[role], !waiting.isEmpty else { return }
         let selected = waiting.min {
             ($0.priority.rawValue, $0.order) < ($1.priority.rawValue, $1.order)
         }!
-        let admitted = waiting.filter { $0.modelPath == selected.modelPath }
-        selectedModelPaths[role] = selected.modelPath
-        modelWaiters[role] = waiting.filter { $0.modelPath != selected.modelPath }
+        let admitted = waiting.filter { $0.compatibilityKey == selected.compatibilityKey }
+        selectedModels[role] = ActiveSelection(
+            modelPath: selected.modelPath,
+            compatibilityKey: selected.compatibilityKey)
+        modelWaiters[role] = waiting.filter { $0.compatibilityKey != selected.compatibilityKey }
         if modelWaiters[role]?.isEmpty == true { modelWaiters[role] = nil }
         for waiter in admitted { waiter.continuation.resume() }
     }
 
     private func releaseModelTurnIfUnused(_ role: InferenceRole) {
         guard book.activeCount(for: role) == 0 else { return }
-        selectedModelPaths[role] = nil
+        selectedModels[role] = nil
         resumeEligibleWaiters(for: role)
     }
 
@@ -196,6 +239,13 @@ actor InferenceBroker {
         let base = url.standardizedFileURL.resolvingSymlinksInPath().path
         guard let projector else { return base }
         return "\(base)|mmproj=\(projector.standardizedFileURL.resolvingSymlinksInPath().path)"
+    }
+
+    private nonisolated static func compatibilityKey(
+        modelPath: String,
+        requiresToolCalling: Bool
+    ) -> String {
+        requiresToolCalling ? "\(modelPath)|tools=1" : modelPath
     }
 
     private func scheduleLinger(for role: InferenceRole) {

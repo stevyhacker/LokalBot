@@ -66,6 +66,20 @@ enum MainLLMRuntimePolicy {
         return candidate
     }
 
+    static func isOptionalDraft(forModelURL url: URL, draftURL: URL) -> Bool {
+        let name = url.lastPathComponent
+        guard let entry = ModelCatalog.entries.first(where: { $0.fileName == name }),
+              let optionalDraft = entry.optionalDraftFile else {
+            return false
+        }
+        return optionalDraft.fileName == draftURL.lastPathComponent
+    }
+
+    static func resolvedDraft(forModelURL url: URL) -> (url: URL, isOptional: Bool)? {
+        guard let draftURL = draftModelURL(forModelURL: url) else { return nil }
+        return (draftURL, isOptionalDraft(forModelURL: url, draftURL: draftURL))
+    }
+
     static func verifyOptionalDraft(
         at url: URL,
         expectedBytes: Int64,
@@ -81,10 +95,17 @@ enum MainLLMRuntimePolicy {
         let sidecarURL = url.appendingPathExtension("sha256")
         if let sidecar = try? String(contentsOf: sidecarURL, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines) {
-            return sidecar.lowercased() == expected
+            guard sidecar.lowercased() == expected else { return false }
+            if let draftModified = attributes[.modificationDate] as? Date,
+               let sidecarAttributes = try? FileManager.default.attributesOfItem(atPath: sidecarURL.path),
+               let sidecarModified = sidecarAttributes[.modificationDate] as? Date,
+               draftModified < sidecarModified {
+                return true
+            }
         }
         guard let digest = try? SHA256Verifier.hexDigest(of: url),
               digest.lowercased() == expected else {
+            try? FileManager.default.removeItem(at: sidecarURL)
             return false
         }
         try? expected.write(to: sidecarURL, atomically: true, encoding: .utf8)
@@ -294,6 +315,7 @@ actor LlamaServer {
     private let unifiedSettingLoader: @Sendable () -> Bool
     private let binaryProvider: (@Sendable () throws -> URL)?
     private let processPathResolver: @Sendable (pid_t) -> String?
+    private let draftResolver: @Sendable (URL) -> (url: URL, isOptional: Bool)?
     nonisolated var baseURL: URL { URL(string: "http://127.0.0.1:\(port)/v1")! }
 
     init(role: LlamaServerRole, contextTokens: Int, extraArgs: [String],
@@ -302,14 +324,18 @@ actor LlamaServer {
          physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
          unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
          binaryProvider: (@Sendable () throws -> URL)? = nil,
-         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
+         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:),
+         draftResolver: @escaping @Sendable (URL) -> (url: URL, isOptional: Bool)? = {
+             MainLLMRuntimePolicy.resolvedDraft(forModelURL: $0)
+         }) {
         self.init(port: role.port, contextTokens: contextTokens,
                   extraArgs: extraArgs, role: role, environment: environment,
                   runtimeAllowanceBytes: runtimeAllowanceBytes,
                   physicalMemoryBytes: physicalMemoryBytes,
                   unifiedSettingLoader: unifiedSettingLoader,
                   binaryProvider: binaryProvider,
-                  processPathResolver: processPathResolver)
+                  processPathResolver: processPathResolver,
+                  draftResolver: draftResolver)
     }
 
     init(port: Int, contextTokens: Int, extraArgs: [String],
@@ -319,7 +345,10 @@ actor LlamaServer {
          physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
          unifiedSettingLoader: @escaping @Sendable () -> Bool = { AppSettings.load().unifiedInferenceEnabled },
          binaryProvider: (@Sendable () throws -> URL)? = nil,
-         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:)) {
+         processPathResolver: @escaping @Sendable (pid_t) -> String? = LlamaServer.processPath(for:),
+         draftResolver: @escaping @Sendable (URL) -> (url: URL, isOptional: Bool)? = {
+             MainLLMRuntimePolicy.resolvedDraft(forModelURL: $0)
+         }) {
         self.port = port
         self.role = role
         self.contextTokens = contextTokens
@@ -330,6 +359,7 @@ actor LlamaServer {
         self.unifiedSettingLoader = unifiedSettingLoader
         self.binaryProvider = binaryProvider
         self.processPathResolver = processPathResolver
+        self.draftResolver = draftResolver
         self.sessionAuthenticationToken = Self.makeAuthenticationToken()
     }
 
@@ -346,6 +376,7 @@ actor LlamaServer {
 
     private nonisolated let loadedRuntime = OSAllocatedUnfairLock<LoadedRuntime?>(initialState: nil)
     private var failedUnified: (modelPath: String, retryAt: ContinuousClock.Instant)?
+    private var disabledOptionalDraftPaths: Set<String> = []
     var usesUnifiedRuntime: Bool { loadedRuntime.withLock { $0 == .unified } }
     nonisolated var usesLegacyTextRuntime: Bool { loadedRuntime.withLock { $0 == .legacyText } }
     private var residencyGeneration: UUID?
@@ -467,14 +498,31 @@ actor LlamaServer {
         failedUnified = (modelPath, .now.advanced(by: .seconds(3_600)))
     }
 
+    private func activeDraft(forModelURL url: URL) -> (url: URL, isOptional: Bool)? {
+        guard role == .main, let draft = draftResolver(url) else { return nil }
+        if draft.isOptional,
+           disabledOptionalDraftPaths.contains(draft.url.standardizedFileURL.path) {
+            return nil
+        }
+        return draft
+    }
+
     private func effectiveExtraArgs(
         modelAt url: URL,
         projectorAt projectorURL: URL?,
         draftAt draftModelURL: URL? = nil
     ) -> [String] {
+        let resolvedDraft = role == .main ? (draftModelURL ?? activeDraft(forModelURL: url)?.url) : nil
+        return serverExtraArgs(modelAt: url, projectorAt: projectorURL, resolvedDraft: resolvedDraft)
+    }
+
+    private func serverExtraArgs(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        resolvedDraft: URL?
+    ) -> [String] {
         var args = extraArgs
         if role == .main {
-            let resolvedDraft = draftModelURL ?? MainLLMRuntimePolicy.draftModelURL(forModelURL: url)
             args.append(contentsOf: MainLLMRuntimePolicy.modelExtraArguments(
                 forModelURL: url,
                 draftModelURL: resolvedDraft,
@@ -549,7 +597,11 @@ actor LlamaServer {
             throw ServerError.failedToStart(
                 "port \(port) is already in use. Close the other LokalBot instance or local server and try again")
         }
-        let launchExtraArgs = effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)
+        let activeDraft = activeDraft(forModelURL: url)
+        let launchExtraArgs = serverExtraArgs(
+            modelAt: url,
+            projectorAt: projectorURL,
+            resolvedDraft: activeDraft?.url)
         let loadReservation = await ModelResidency.shared.willLoad(
             id: residencyID,
             bytes: estimatedResidentBytes(modelAt: url, projectorAt: projectorURL),
@@ -560,14 +612,13 @@ actor LlamaServer {
             let authenticationToken = sessionAuthenticationToken
             let authenticationTokenURL = try writeAuthenticationTokenFile(authenticationToken)
             let launchEnvironment = ProcessInfo.processInfo.environment.merging(environment) { _, added in added }
-            let draftURL = role == .main ? MainLLMRuntimePolicy.draftModelURL(forModelURL: url) : nil
             let unifiedPlan = preferUnified ? UnifiedInferMode.launchPlan(
                 role: role,
                 llamaServerBinary: binary,
                 modelURL: url,
                 modelID: MainLLMRuntimePolicy.catalogModelID(forModelURL: url),
                 projectorURL: projectorURL,
-                draftModelURL: draftURL,
+                draftModelURL: activeDraft?.url,
                 port: port,
                 contextTokens: contextTokens,
                 authenticationTokenFileURL: authenticationTokenURL,
@@ -649,10 +700,21 @@ actor LlamaServer {
         } catch {
             await ModelResidency.shared.cancelLoad(loadReservation)
             await stop()
-            guard attemptedUnified, !Task.isCancelled, !(error is CancellationError) else { throw error }
-            lokalbotLog("lokalbot-inferd startup failed port=\(port), retrying with local llama-server")
-            recordUnifiedFailure(modelPath: url.path)
-            try await start(modelAt: url, projectorAt: projectorURL, preferUnified: false)
+            guard !Task.isCancelled, !(error is CancellationError) else { throw error }
+            if attemptedUnified {
+                lokalbotLog("lokalbot-inferd startup failed port=\(port), retrying with local llama-server")
+                recordUnifiedFailure(modelPath: url.path)
+                try await start(modelAt: url, projectorAt: projectorURL, preferUnified: false)
+                return
+            }
+            if let activeDraft, activeDraft.isOptional {
+                lokalbotLog(
+                    "llama-server startup failed with optional draft \(activeDraft.url.lastPathComponent) port=\(port), retrying without draft")
+                disabledOptionalDraftPaths.insert(activeDraft.url.standardizedFileURL.path)
+                try await start(modelAt: url, projectorAt: projectorURL, preferUnified: preferUnified)
+                return
+            }
+            throw error
         }
     }
 
@@ -722,7 +784,12 @@ actor LlamaServer {
 
     func resetRuntimePreference() async {
         failedUnified = nil
+        disabledOptionalDraftPaths.removeAll()
         await stop()
+    }
+
+    func isOptionalDraftDisabled(at url: URL) -> Bool {
+        disabledOptionalDraftPaths.contains(url.standardizedFileURL.path)
     }
 
     static func stopServersUsing(paths: Set<String>) async {
@@ -733,6 +800,10 @@ actor LlamaServer {
     }
 
     func stopIfLoaded(paths: Set<String>) async {
+        for path in paths {
+            disabledOptionalDraftPaths.remove(path)
+            disabledOptionalDraftPaths.remove(URL(fileURLWithPath: path).standardizedFileURL.path)
+        }
         let loaded = [loadedModelPath, loadedProjectorPath].compactMap { $0 }
         guard loaded.contains(where: { path in
             paths.contains(path) || paths.contains(URL(fileURLWithPath: path).standardizedFileURL.path)
