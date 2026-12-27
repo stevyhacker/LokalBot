@@ -2,9 +2,11 @@ package me.dotenv.lokalbot.companion.ui
 
 import com.google.common.truth.Truth.assertThat
 import java.time.LocalDate
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -384,6 +386,162 @@ class ViewModelTest {
         val restored = recreated.state.value.turns.single()
         assertThat(restored.request.requestId).isEqualTo(request.requestId)
         assertThat(restored.phase).isEqualTo(TurnPhase.Queued)
+    }
+
+    @Test
+    fun `retrying a non-final failed turn marks busy true and blocks new questions`() = runTest {
+        val retryStream = MutableSharedFlow<AskEvent>(extraBufferCapacity = 2)
+        var calls = 0
+        val scripted = object : CompanionRepository by repository {
+            override fun ask(request: AskRequest): Flow<AskEvent> = when (++calls) {
+                1 -> flowOf(AskEvent.Failed("Temporary failure", macUnreachable = false))
+                2 -> flowOf(
+                    AskEvent.Done(
+                        me.dotenv.lokalbot.companion.data.model.AskResult(
+                            requestId = request.requestId,
+                            answer = "Second done",
+                            citations = emptyList(),
+                            engineLabel = "Fixture",
+                            location = me.dotenv.lokalbot.companion.data.model.AnswerLocation.Mac,
+                            answeredAt = TestLibrary.now.toString(),
+                        ),
+                    ),
+                )
+                else -> retryStream
+            }
+        }
+        val viewModel = AskViewModel(scripted)
+        viewModel.ask("First question")
+        val firstId = viewModel.state.value.turns[0].request.requestId
+        viewModel.ask("Second question")
+        assertThat(viewModel.state.value.turns).hasSize(2)
+        assertThat(viewModel.state.value.busy).isFalse()
+
+        viewModel.retry(firstId)
+        assertThat(viewModel.state.value.turns[0].phase).isEqualTo(TurnPhase.Streaming)
+        assertThat(viewModel.state.value.turns[1].phase).isEqualTo(TurnPhase.Done)
+        assertThat(viewModel.state.value.busy).isTrue()
+
+        viewModel.ask("Third question while retrying")
+        assertThat(viewModel.state.value.turns).hasSize(2)
+        assertThat(calls).isEqualTo(3)
+
+        retryStream.emit(
+            AskEvent.Done(
+                me.dotenv.lokalbot.companion.data.model.AskResult(
+                    requestId = firstId,
+                    answer = "First recovered",
+                    citations = emptyList(),
+                    engineLabel = "Fixture",
+                    location = me.dotenv.lokalbot.companion.data.model.AnswerLocation.Mac,
+                    answeredAt = TestLibrary.now.toString(),
+                ),
+            ),
+        )
+        assertThat(viewModel.state.value.busy).isFalse()
+        assertThat(viewModel.state.value.turns[0].phase).isEqualTo(TurnPhase.Done)
+    }
+
+    @Test
+    fun `reopening a conversation preserves cleared scope when latest queued question has null scope`() = runTest {
+        var offline = false
+        val scripted = object : CompanionRepository by repository {
+            override fun ask(request: AskRequest): Flow<AskEvent> = if (offline) {
+                flowOf(AskEvent.Failed("No route to the Mac", macUnreachable = true))
+            } else {
+                repository.ask(request)
+            }
+        }
+        val first = AskViewModel(scripted)
+        first.newConversation(AskScope(day = "2026-10-30"))
+        val conversationId = first.state.value.conversationId
+        first.ask("What happened on that day?")
+        assertThat(first.state.value.turns.single().phase).isEqualTo(TurnPhase.Done)
+
+        first.clearScope()
+        offline = true
+        first.ask("And across all meetings?")
+        val queuedRequest = first.state.value.turns.last().request
+        assertThat(queuedRequest.scope).isNull()
+        first.askWhenMacIsBack(queuedRequest.requestId)
+
+        val reopened = AskViewModel(scripted)
+        reopened.openConversation(conversationId)
+        assertThat(reopened.state.value.scope).isNull()
+        assertThat(reopened.state.value.turns).hasSize(2)
+    }
+
+    @Test
+    fun `refreshHistory deduplicates transitioning questions and ignores stale refresh overwrites`() = runTest {
+        val changes = MutableStateFlow(0L)
+        val firstGate = CompletableDeferred<Unit>()
+        var queuedReads = 0
+        val callOrder = mutableListOf<String>()
+        val transitioningRequest = AskRequest(
+            requestId = "req-transition",
+            conversationId = "conv-transition",
+            question = "Transitioning question",
+            history = emptyList(),
+        )
+        val freshRequest = AskRequest(
+            requestId = "req-fresh",
+            conversationId = "conv-fresh",
+            question = "Fresh question",
+            history = emptyList(),
+        )
+        val staleRequest = AskRequest(
+            requestId = "req-stale",
+            conversationId = "conv-stale",
+            question = "Stale question",
+            history = emptyList(),
+        )
+        val transitioningExchange = me.dotenv.lokalbot.companion.data.model.AskExchange(
+            request = transitioningRequest,
+            result = me.dotenv.lokalbot.companion.data.model.AskResult(
+                requestId = transitioningRequest.requestId,
+                answer = "Answered",
+                citations = emptyList(),
+                engineLabel = "Fixture",
+                location = me.dotenv.lokalbot.companion.data.model.AnswerLocation.Mac,
+                answeredAt = TestLibrary.now.toString(),
+            ),
+        )
+        val racingRepo = object : CompanionRepository by repository {
+            override val revision: StateFlow<Long> = changes
+
+            override suspend fun queuedQuestions(): List<AskRequest> {
+                val n = ++queuedReads
+                callOrder += "queued-$n"
+                return if (n == 1) {
+                    firstGate.await()
+                    listOf(staleRequest)
+                } else {
+                    listOf(transitioningRequest, freshRequest)
+                }
+            }
+
+            override suspend fun askHistory(limit: Int): List<me.dotenv.lokalbot.companion.data.model.AskExchange> {
+                callOrder += "history-$queuedReads"
+                return if (queuedReads == 1) {
+                    emptyList()
+                } else {
+                    listOf(transitioningExchange)
+                }
+            }
+        }
+
+        val viewModel = AskViewModel(racingRepo)
+        changes.value += 1
+        assertThat(viewModel.state.value.conversations.map { it.id })
+            .containsExactly("conv-fresh", "conv-transition")
+        val transitionConv = viewModel.state.value.conversations.first { it.id == "conv-transition" }
+        assertThat(transitionConv.exchanges).hasSize(1)
+        assertThat(transitionConv.queued).isEmpty()
+
+        firstGate.complete(Unit)
+        assertThat(viewModel.state.value.conversations.map { it.id })
+            .containsExactly("conv-fresh", "conv-transition")
+        assertThat(callOrder.indexOf("queued-2")).isLessThan(callOrder.indexOf("history-2"))
     }
 
     @Test

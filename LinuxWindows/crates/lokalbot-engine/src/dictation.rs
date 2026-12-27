@@ -763,6 +763,10 @@ impl Runner {
             self.is_current(session)
         });
         drop(working);
+        self.finish_run(session, result);
+    }
+
+    fn finish_run(&self, session: u64, result: Result<(DictationUpdate, Option<ReadBack>)>) {
         if !self.is_current(session) {
             return;
         }
@@ -777,7 +781,7 @@ impl Runner {
                     Some(lokalbot_speech::SpeechError::Cancelled)
                 ) =>
             {
-                return;
+                (DictationUpdate::Cancelled, None)
             }
             Err(err) => (
                 DictationUpdate::Failed {
@@ -789,7 +793,7 @@ impl Runner {
         *self.state.lock() = State::Idle;
         self.shared.emit(EngineEvent::Dictation(update));
         if let Some(read_back) = read_back {
-            read_back.run(&self, session);
+            read_back.run(self, session);
         }
     }
 
@@ -2342,5 +2346,45 @@ mod tests {
         let started = Instant::now();
         run_preview(&state, &shared, &sessions, 1, &stop, &preview);
         assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn remote_cancellation_while_session_is_current_resets_state_to_idle_and_emits_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let shared = Shared::for_tests(library, Settings::default(), move |event| {
+            sink.lock().push(event);
+        });
+        let models = Models::new(shared.clone());
+        let state = Arc::new(Mutex::new(State::Working));
+        let sessions = Arc::new(AtomicU64::new(7));
+        let runner = Runner {
+            shared,
+            models,
+            state: state.clone(),
+            sessions: sessions.clone(),
+            recent: Arc::new(Recent {
+                path: dir.path().join("recent.bin"),
+                history: Mutex::new(DictationHistory::default()),
+                files: Mutex::new(()),
+            }),
+            notice: Arc::new(Mutex::new(None)),
+        };
+
+        runner.finish_run(6, Err(lokalbot_speech::SpeechError::Cancelled.into()));
+        assert!(matches!(*state.lock(), State::Working));
+        assert!(events.lock().is_empty());
+
+        runner.finish_run(7, Err(lokalbot_speech::SpeechError::Cancelled.into()));
+        assert!(matches!(*state.lock(), State::Idle));
+        assert!(
+            events
+                .lock()
+                .iter()
+                .any(|e| matches!(e, EngineEvent::Dictation(DictationUpdate::Cancelled)))
+        );
     }
 }

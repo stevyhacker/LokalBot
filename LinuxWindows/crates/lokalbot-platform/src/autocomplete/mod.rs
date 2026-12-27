@@ -79,8 +79,31 @@ pub struct SelectionSnapshot {
     pub selection_rect: Rect,
     pub field_frame: Option<Rect>,
     pub caret_exact: bool,
+    pub is_integrated_terminal: bool,
+    pub is_code_buffer: bool,
     pub style: Option<FieldStyle>,
     pub target: InsertTarget,
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) fn refresh_site_check(
+    policy: &ReadPolicy,
+    app_name: &str,
+    app_id: &str,
+    cached_window_title: &mut String,
+    cached_url: &mut Option<String>,
+    fresh_window_title: String,
+    fresh_url: Option<String>,
+) -> Option<&'static str> {
+    *cached_window_title = fresh_window_title;
+    *cached_url = fresh_url;
+    site_refusal(
+        policy,
+        app_name,
+        app_id,
+        cached_window_title,
+        cached_url.as_deref(),
+    )
 }
 
 #[cfg(any(target_os = "linux", windows, test))]
@@ -1092,5 +1115,64 @@ mod tests {
             site_refusal(&policy, "Notes", "notes", "Scratchpad", None),
             None
         );
+    }
+
+    #[test]
+    fn refresh_site_check_replaces_stale_cached_browser_url_and_title() {
+        let policy = ReadPolicy {
+            enabled: true,
+            excluded_domains: vec!["bank.example.com".into()],
+            ..ReadPolicy::default()
+        };
+        let mut cached_title = "Docs".to_string();
+        let mut cached_url = Some("https://docs.example.com/page".to_string());
+        assert_eq!(
+            refresh_site_check(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                &mut cached_title,
+                &mut cached_url,
+                "Online Banking".to_string(),
+                Some("https://app.bank.example.com/transfer".to_string()),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(cached_title, "Online Banking");
+        assert_eq!(
+            cached_url.as_deref(),
+            Some("https://app.bank.example.com/transfer")
+        );
+
+        let mut cached_title = "Docs".to_string();
+        let mut cached_url = Some("https://docs.example.com/page".to_string());
+        assert_eq!(
+            refresh_site_check(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                &mut cached_title,
+                &mut cached_url,
+                "New Tab - Incognito".to_string(),
+                Some("https://docs.example.com/page".to_string()),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+
+        let mut cached_title = "Docs".to_string();
+        let mut cached_url = Some("https://docs.example.com/page".to_string());
+        assert_eq!(
+            refresh_site_check(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                &mut cached_title,
+                &mut cached_url,
+                "Unknown Tab".to_string(),
+                None,
+            ),
+            Some(policy::reasons::UNVERIFIABLE_SITE)
+        );
+        assert_eq!(cached_url, None);
     }
 }

@@ -332,6 +332,8 @@ pub enum AutocompleteCommand {
         before: String,
         selected: String,
         after: String,
+        is_integrated_terminal: bool,
+        is_code_buffer: bool,
         force_activated: bool,
     },
     Accepted {

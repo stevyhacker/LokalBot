@@ -53,8 +53,11 @@ final class CompanionAnswerStream {
         let stripped = Self.withoutPartialMarker(partial)
         let extracted = ChatCitationParser.extract(stripped).display
         let display = Self.cleanedForStreaming(extracted)
-        guard display.count > sent.count, display.hasPrefix(sent) else { return nil }
-        let delta = String(display.dropFirst(sent.count))
+        let displayUTF8 = display.utf8
+        let sentUTF8 = sent.utf8
+        guard displayUTF8.count > sentUTF8.count, displayUTF8.starts(with: sentUTF8) else { return nil }
+        let startIndex = displayUTF8.index(displayUTF8.startIndex, offsetBy: sentUTF8.count)
+        let delta = String(decoding: displayUTF8[startIndex...], as: UTF8.self)
         sent = display
         return delta
     }
@@ -116,9 +119,12 @@ final class CompanionAskResponder {
             return
         }
         let now = dependencies.now()
-        let meetingIDs = Set(dependencies.meetings()
-            .filter { CompanionLibrary.isShared($0, history: sharing.history, now: now, calendar: .current) }
-            .map(\.id))
+        let includeMeetings = scopes.contains(.meetings)
+        let meetingIDs: Set<UUID> = includeMeetings
+            ? Set(dependencies.meetings()
+                .filter { CompanionLibrary.isShared($0, history: sharing.history, now: now, calendar: .current) }
+                .map(\.id))
+            : []
         let historyIsLimited = sharing.history != .all
         let meetingScope = historyIsLimited
             ? "meetings from the \(sharing.history.displayName.lowercased()), "
@@ -127,7 +133,7 @@ final class CompanionAskResponder {
         let activityNotBefore = sharing.history.startOfWindow(now: now)
         var focus: [String] = []
         if let raw = request.scope?.meetingId {
-            guard let id = UUID(uuidString: raw), meetingIDs.contains(id),
+            guard includeMeetings, let id = UUID(uuidString: raw), meetingIDs.contains(id),
                   let meeting = dependencies.meetings().first(where: { $0.id == id }) else {
                 output.failed("That meeting is not shared with this device.")
                 return
@@ -165,7 +171,9 @@ final class CompanionAskResponder {
                 agent.adaptLimits(to: engine)
                 let stream = CompanionAnswerStream()
                 let answer = try await agent.respond(history: history, latest: request.question) { event in
-                    guard case .answerPartial(let text) = event, let delta = stream.next(text) else { return }
+                    guard !Task.isCancelled, case .answerPartial(let text) = event, let delta = stream.next(text) else {
+                        return
+                    }
                     output.delta(delta)
                 }
                 try Task.checkCancellation()

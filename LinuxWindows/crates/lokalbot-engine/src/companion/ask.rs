@@ -347,6 +347,24 @@ pub struct AskResponder {
     tasks: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
+struct TaskRegistration {
+    tasks: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    request_id: String,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for TaskRegistration {
+    fn drop(&mut self) {
+        let mut tasks = self.tasks.lock();
+        if tasks
+            .get(&self.request_id)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.cancel))
+        {
+            tasks.remove(&self.request_id);
+        }
+    }
+}
+
 impl AskResponder {
     pub fn new(library: Library, engine: Arc<dyn AskEngine>) -> Self {
         Self {
@@ -356,10 +374,43 @@ impl AskResponder {
         }
     }
 
+    #[cfg(test)]
     pub fn answer(&self, request_json: &str, sharing: Sharing, output: Arc<dyn AskOutput>) {
+        self.answer_with_sharing(request_json, move || Some(sharing), output);
+    }
+
+    pub fn answer_with_sharing<F>(
+        &self,
+        request_json: &str,
+        current_sharing: F,
+        output: Arc<dyn AskOutput>,
+    ) where
+        F: Fn() -> Option<Sharing>,
+    {
         let request: Option<AskRequest> = serde_json::from_str(request_json).ok();
         let Some(request) = request.filter(|r| !r.question.trim().is_empty()) else {
             output.failed("Your computer could not read this question.".into());
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(earlier) = self
+            .tasks
+            .lock()
+            .insert(request.request_id.clone(), cancel.clone())
+        {
+            earlier.store(true, Ordering::Relaxed);
+        }
+        let registration = TaskRegistration {
+            tasks: self.tasks.clone(),
+            request_id: request.request_id.clone(),
+            cancel: cancel.clone(),
+        };
+        if cancel.load(Ordering::Relaxed) {
+            output.failed("Your computer stopped answering this question.".into());
+            return;
+        }
+        let Some(sharing) = current_sharing() else {
+            output.failed("Sharing with phones and tablets is turned off on your computer.".into());
             return;
         };
         if !sharing.enabled || !sharing.answers_questions {
@@ -377,10 +428,14 @@ impl AskResponder {
             return;
         }
         let now = Utc::now();
-        let meetings: Vec<Meeting> = read_all_meetings(&self.library)
-            .into_iter()
-            .filter(|meeting| is_shared(meeting, sharing.history, now))
-            .collect();
+        let meetings: Vec<Meeting> = if include_meetings {
+            read_all_meetings(&self.library)
+                .into_iter()
+                .filter(|meeting| is_shared(meeting, sharing.history, now))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut meeting_ids: Vec<Uuid> = meetings.iter().map(|meeting| meeting.id).collect();
         let held_to = (sharing.history != HistoryWindow::All).then(|| {
             format!(
@@ -394,9 +449,13 @@ impl AskResponder {
         let mut focus_ids: Vec<Uuid> = Vec::new();
         let request_scope = request.scope.clone().unwrap_or_default();
         if let Some(raw) = &request_scope.meeting_id {
-            let found = Uuid::parse_str(raw)
-                .ok()
-                .and_then(|id| meetings.iter().find(|meeting| meeting.id == id));
+            let found = include_meetings
+                .then(|| {
+                    Uuid::parse_str(raw)
+                        .ok()
+                        .and_then(|id| meetings.iter().find(|meeting| meeting.id == id))
+                })
+                .flatten();
             let Some(meeting) = found else {
                 output.failed("That meeting is not shared with this device.".into());
                 return;
@@ -456,31 +515,39 @@ impl AskResponder {
             focus,
         };
         let history = history_messages(&request);
-        let cancel = Arc::new(AtomicBool::new(false));
-        if let Some(earlier) = self
-            .tasks
-            .lock()
-            .insert(request.request_id.clone(), cancel.clone())
-        {
-            earlier.store(true, Ordering::Relaxed);
+        if cancel.load(Ordering::Relaxed) {
+            output.failed("Your computer stopped answering this question.".into());
+            return;
+        }
+        match current_sharing() {
+            None => {
+                output.failed(
+                    "Sharing with phones and tablets is turned off on your computer.".into(),
+                );
+                return;
+            }
+            Some(latest) if !latest.enabled || !latest.answers_questions => {
+                output.failed(
+                    "Answering questions from your devices is turned off on your computer.".into(),
+                );
+                return;
+            }
+            Some(latest) if super::host::should_cancel_active_questions(sharing, latest) => {
+                output.failed("Your computer stopped answering this question.".into());
+                return;
+            }
+            Some(_) => {}
         }
         let engine = self.engine.clone();
-        let tasks = self.tasks.clone();
         let spawned = std::thread::Builder::new()
             .name("lokalbot-companion-ask".into())
             .spawn({
                 let output = output.clone();
                 move || {
+                    let _registration = registration;
                     run(
                         &*engine, &request, &history, &scope, &meetings, &cancel, &*output,
                     );
-                    let mut tasks = tasks.lock();
-                    if tasks
-                        .get(&request.request_id)
-                        .is_some_and(|current| Arc::ptr_eq(current, &cancel))
-                    {
-                        tasks.remove(&request.request_id);
-                    }
                 }
             });
         if spawned.is_err() {
@@ -520,9 +587,19 @@ fn run(
     cancel: &AtomicBool,
     output: &dyn AskOutput,
 ) {
+    if cancel.load(Ordering::Relaxed) {
+        output.failed("Your computer stopped answering this question.".into());
+        return;
+    }
     let mut stream = AnswerStream::default();
     let result = engine.answer(&request.question, history, scope, cancel, &mut |text| {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
         if let Some(delta) = stream.next(text) {
+            if cancel.load(Ordering::Relaxed) {
+                return;
+            }
             output.delta(delta);
         }
     });
@@ -533,6 +610,10 @@ fn run(
     match result {
         Ok(answer) => {
             let body = finished_result(request, &answer, meetings, Utc::now());
+            if cancel.load(Ordering::Relaxed) {
+                output.failed("Your computer stopped answering this question.".into());
+                return;
+            }
             match encode(&body) {
                 Some(json) => output.done(json),
                 None => output.failed("Your computer produced an unreadable answer.".into()),

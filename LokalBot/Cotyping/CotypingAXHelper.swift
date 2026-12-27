@@ -510,6 +510,18 @@ enum CotypingAXHelper {
                                  capability: .unsupported("No caret in this field."), field: nil)
         }
 
+        let domClassList = stringArrayAttribute(element, "AXDOMClassList")
+        let isIntegratedTerminal = CotypingSurfaceClassifier.isIntegratedTerminal(
+            domClassList: domClassList)
+        let surfaceClass = CotypingSurfaceClassifier.classify(
+            bundleID: bundleID,
+            isIntegratedTerminal: isIntegratedTerminal)
+        let isCodeBuffer = CotypingCodeEditorDetector.isCodeBuffer(
+            surfaceClass: surfaceClass,
+            role: role,
+            domClassList: domClassList,
+            roleDescription: roleDescription)
+
         if selection.length > 0 {
             let rawInputFrameRect = CotypingAXGeometryResolver.elementFrame(element).map {
                 CotypingAXGeometryResolver.cocoaRect(fromAX: $0)
@@ -543,7 +555,9 @@ enum CotypingAXHelper {
                 role: role,
                 focusIdentityKey: focusIdentityKey,
                 usesMarkerSelection: usesMarkerSelection,
-                skipsBreaks: content.skipsBreaks)
+                skipsBreaks: content.skipsBreaks,
+                isIntegratedTerminal: isIntegratedTerminal,
+                isCodeBuffer: isCodeBuffer)
             return CotypingFocus(appName: appName, bundleID: bundleID,
                                  capability: .blocked("Text selected."), field: nil,
                                  focusIdentityKey: focusIdentityKey,
@@ -593,17 +607,6 @@ enum CotypingAXHelper {
                         ?? markerFieldStyleUnlessMissed(for: element, processID: pid, caretLocation: caret)
             }
             : nil
-        let domClassList = stringArrayAttribute(element, "AXDOMClassList")
-        let isIntegratedTerminal = CotypingSurfaceClassifier.isIntegratedTerminal(
-            domClassList: domClassList)
-        let surfaceClass = CotypingSurfaceClassifier.classify(
-            bundleID: bundleID,
-            isIntegratedTerminal: isIntegratedTerminal)
-        let isCodeBuffer = CotypingCodeEditorDetector.isCodeBuffer(
-            surfaceClass: surfaceClass,
-            role: role,
-            domClassList: domClassList,
-            roleDescription: roleDescription)
 
         var field = CotypingField(
             appName: appName, bundleID: bundleID, processID: pid, role: role,
@@ -687,7 +690,9 @@ enum CotypingAXHelper {
         role: String,
         focusIdentityKey: String,
         usesMarkerSelection: Bool,
-        skipsBreaks: Bool
+        skipsBreaks: Bool,
+        isIntegratedTerminal: Bool,
+        isCodeBuffer: Bool
     ) -> CotypingSelectionSnapshot? {
         guard selection.length > 0, selection.length <= CotypingSynonyms.maximumLength * 2 else { return nil }
         let nsValue = value as NSString
@@ -719,7 +724,9 @@ enum CotypingAXHelper {
             selectionRect: caretRect,
             inputFrameRect: inputFrameRect,
             fieldStyle: nil,
-            caretIsExact: exact)
+            caretIsExact: exact,
+            isIntegratedTerminal: isIntegratedTerminal,
+            isCodeBuffer: isCodeBuffer)
     }
 
     private static func focusIdentityKey(

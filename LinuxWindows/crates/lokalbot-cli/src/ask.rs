@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -186,55 +186,36 @@ fn process_exe_path(pid: u32) -> Option<PathBuf> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn is_loopback_proc_net_address(hex_ip: &str) -> bool {
-    if hex_ip.len() == 8 {
-        return u32::from_str_radix(hex_ip, 16)
-            .ok()
-            .is_some_and(|raw| Ipv4Addr::from(raw.to_ne_bytes()) == Ipv4Addr::LOCALHOST);
+fn is_ipv4_loopback_proc_net_address(hex_ip: &str) -> bool {
+    if hex_ip.len() != 8 {
+        return false;
     }
-    if hex_ip.len() == 32 {
-        let mut bytes = [0u8; 16];
-        for (i, chunk) in hex_ip.as_bytes().as_chunks::<8>().0.iter().enumerate() {
-            let Ok(part) = std::str::from_utf8(chunk) else {
-                return false;
-            };
-            let Ok(word) = u32::from_str_radix(part, 16) else {
-                return false;
-            };
-            bytes[i * 4..(i + 1) * 4].copy_from_slice(&word.to_ne_bytes());
-        }
-        let addr = Ipv6Addr::from(bytes);
-        return addr.is_loopback()
-            || addr
-                .to_ipv4_mapped()
-                .is_some_and(|v4| v4 == Ipv4Addr::LOCALHOST);
-    }
-    false
+    u32::from_str_radix(hex_ip, 16)
+        .ok()
+        .is_some_and(|raw| Ipv4Addr::from(raw.to_ne_bytes()) == Ipv4Addr::LOCALHOST)
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn loopback_listener_inodes(proc_net_tcp: &str, proc_net_tcp6: &str, port: u16) -> HashSet<u64> {
+fn loopback_listener_inodes(proc_net_tcp: &str, port: u16) -> HashSet<u64> {
     let mut inodes = HashSet::new();
-    for table in [proc_net_tcp, proc_net_tcp6] {
-        for line in table.lines().skip(1) {
-            let cols: Vec<&str> = line.split_whitespace().collect();
-            if cols.len() < 10 || cols[3] != "0A" {
-                continue;
-            }
-            let Some((ip_hex, port_hex)) = cols[1].split_once(':') else {
-                continue;
-            };
-            if u16::from_str_radix(port_hex, 16).ok() != Some(port) {
-                continue;
-            }
-            if !is_loopback_proc_net_address(ip_hex) {
-                continue;
-            }
-            if let Ok(inode) = cols[9].parse::<u64>()
-                && inode > 0
-            {
-                inodes.insert(inode);
-            }
+    for line in proc_net_tcp.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 10 || cols[3] != "0A" {
+            continue;
+        }
+        let Some((ip_hex, port_hex)) = cols[1].split_once(':') else {
+            continue;
+        };
+        if u16::from_str_radix(port_hex, 16).ok() != Some(port) {
+            continue;
+        }
+        if !is_ipv4_loopback_proc_net_address(ip_hex) {
+            continue;
+        }
+        if let Ok(inode) = cols[9].parse::<u64>()
+            && inode > 0
+        {
+            inodes.insert(inode);
         }
     }
     inodes
@@ -244,8 +225,7 @@ fn pid_owns_loopback_port(pid: u32, port: u16) -> bool {
     #[cfg(target_os = "linux")]
     {
         let tcp = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default();
-        let tcp6 = std::fs::read_to_string("/proc/net/tcp6").unwrap_or_default();
-        let inodes = loopback_listener_inodes(&tcp, &tcp6, port);
+        let inodes = loopback_listener_inodes(&tcp, port);
         if inodes.is_empty() {
             return false;
         }
@@ -1200,13 +1180,19 @@ mod tests {
    1: 00000000:45D0 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11111 1 00000000 100 0 0 10 0
    2: 0100007F:45D0 00000000:0000 01 00000000:00000000 00:00000000 00000000  1000        0 22222 1 00000000 100 0 0 10 0
 ";
-        let inodes = loopback_listener_inodes(tcp, "", MAIN_PORT);
+        let inodes = loopback_listener_inodes(tcp, MAIN_PORT);
         assert_eq!(inodes, HashSet::from([98765]));
+        assert!(!is_ipv4_loopback_proc_net_address(
+            "00000000000000000000000001000000"
+        ));
+        assert!(!is_ipv4_loopback_proc_net_address(
+            "0000000000000000FFFF00000100007F"
+        ));
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn live_loopback_listener_is_owned_by_current_pid() {
+    fn live_loopback_listener_is_owned_by_current_pid_and_rejects_ipv6_only() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let pid = std::process::id();
@@ -1214,6 +1200,12 @@ mod tests {
         assert!(pid_owns_loopback_port(pid, port));
         assert!(!pid_owns_loopback_port(pid, port.wrapping_add(1)));
         drop(listener);
+
+        if let Ok(v6_listener) = std::net::TcpListener::bind("[::1]:0") {
+            let v6_port = v6_listener.local_addr().unwrap().port();
+            assert!(!pid_owns_loopback_port(pid, v6_port));
+            drop(v6_listener);
+        }
     }
 
     #[test]

@@ -328,6 +328,10 @@ impl crate::ServerDelegate for NoDelegate {
         }
     }
 
+    fn accepts_questions(&self) -> bool {
+        false
+    }
+
     fn ask(&self, _: String, sink: std::sync::Arc<crate::AskSink>) {
         sink.failed("no".into());
     }

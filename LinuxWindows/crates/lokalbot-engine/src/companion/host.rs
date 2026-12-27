@@ -241,17 +241,29 @@ impl ServerDelegate for Delegate {
         outcome.result
     }
 
+    fn accepts_questions(&self) -> bool {
+        self.bridge.upgrade().is_some_and(|bridge| {
+            let sharing = Sharing::new(&bridge.environment.settings());
+            bridge.publisher.read().is_some() && sharing.enabled && sharing.answers_questions
+        })
+    }
+
     fn ask(&self, request_json: String, sink: Arc<AskSink>) {
         let Some(bridge) = self.bridge.upgrade() else {
             sink.failed("Sharing with phones and tablets is turned off on your computer.".into());
             return;
         };
-        if bridge.publisher.read().is_none() {
-            sink.failed("Sharing with phones and tablets is turned off on your computer.".into());
-            return;
-        }
-        let sharing = Sharing::new(&bridge.environment.settings());
-        bridge.responder.answer(&request_json, sharing, sink);
+        let bridge_ref = Arc::clone(&bridge);
+        bridge.responder.answer_with_sharing(
+            &request_json,
+            move || {
+                if bridge_ref.publisher.read().is_none() {
+                    return None;
+                }
+                Some(Sharing::new(&bridge_ref.environment.settings()))
+            },
+            sink,
+        );
     }
 
     fn devices_changed(&self) {
@@ -421,6 +433,7 @@ impl Host {
         }
         if should_cancel_active_questions(running.sharing, sharing) {
             self.bridge.responder.cancel_all();
+            running.server.clear_answers();
         }
         running.publisher.update(Context {
             sharing,
@@ -440,6 +453,7 @@ impl Host {
         let was_running = self.running.take();
         let was_off = was_running.is_none() && self.snapshot.status == CompanionStatus::Off;
         if let Some(running) = was_running {
+            running.server.clear_answers();
             running.publisher.stop();
             running.server.stop();
         }

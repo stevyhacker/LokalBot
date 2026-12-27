@@ -19,6 +19,22 @@ extension CotypingCoordinator {
         guard let selection = focus.selection else {
             return "No text selected."
         }
+        let syntheticField = CotypingField(
+            appName: selection.appName,
+            bundleID: selection.bundleID,
+            processID: selection.processID,
+            role: selection.role,
+            focusIdentityKey: selection.focusIdentityKey,
+            precedingText: selection.precedingText,
+            trailingText: selection.trailingText,
+            selectionLength: selection.selectedText.count,
+            caretRect: selection.selectionRect,
+            inputFrameRect: selection.inputFrameRect,
+            isSecure: false,
+            isIntegratedTerminal: selection.isIntegratedTerminal,
+            isCodeBuffer: selection.isCodeBuffer,
+            caretIsExact: selection.caretIsExact,
+            fieldStyle: selection.fieldStyle)
         return CotypingAvailability.disabledReason(
             enabled: settings.cotypingEnabled,
             excludedApps: settings.cotypingExcludedAppList,
@@ -31,7 +47,7 @@ extension CotypingCoordinator {
                 appName: focus.appName,
                 bundleID: focus.bundleID,
                 capability: .supported,
-                field: nil,
+                field: syntheticField,
                 focusIdentityKey: focus.focusIdentityKey,
                 host: focus.host,
                 isPrivateWindow: focus.isPrivateWindow,
@@ -130,7 +146,7 @@ extension CotypingCoordinator {
         if refreshForURL,
            CotypingBrowserDomain.hasConfiguredExclusions(settings.cotypingExcludedDomainList),
            CotypingSurfaceClassifier.classify(bundleID: focus.bundleID) == .browser {
-            guard let validated = await focusTracker.refreshForValidation(includeURL: true),
+            guard let validated = await focusTracker.probeForValidation(includeURL: true),
                   isRunning, work == synonymGeneration, !Task.isCancelled else { return }
             activeFocus = validated
         } else {
@@ -209,6 +225,8 @@ extension CotypingCoordinator {
                 caretRect: activeSelection.selectionRect,
                 inputFrameRect: activeSelection.inputFrameRect,
                 isSecure: false,
+                isIntegratedTerminal: activeSelection.isIntegratedTerminal,
+                isCodeBuffer: activeSelection.isCodeBuffer,
                 caretIsExact: activeSelection.caretIsExact,
                 fieldStyle: activeSelection.fieldStyle)
             let pickerItems = candidates.map { word in

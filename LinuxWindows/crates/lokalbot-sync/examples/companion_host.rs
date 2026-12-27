@@ -200,6 +200,10 @@ impl ServerDelegate for Delegate {
         }
     }
 
+    fn accepts_questions(&self) -> bool {
+        true
+    }
+
     fn ask(&self, request_json: String, sink: Arc<AskSink>) {
         println!("question: {request_json}");
         std::thread::spawn(move || {

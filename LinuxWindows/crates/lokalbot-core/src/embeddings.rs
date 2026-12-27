@@ -316,7 +316,12 @@ impl Library {
             return Ok(Vec::new());
         }
         self.with_db(|db| {
-            if !table_exists(db, "embeddings")? {
+            let tx = rusqlite::Transaction::new_unchecked(
+                db,
+                rusqlite::TransactionBehavior::Deferred,
+            )?;
+            if !table_exists(&tx, "embeddings")? {
+                tx.finish()?;
                 return Ok(Vec::new());
             }
             let mut best: Vec<(i64, Uuid, f64, f32)> = Vec::new();
@@ -375,14 +380,14 @@ impl Library {
                          AND EXISTS (SELECT 1 FROM embedded_meetings AS indexed WHERE indexed.meeting_id = embedded.meeting_id AND indexed.model_id = ?1) \
                          AND NOT EXISTS (SELECT 1 FROM deleted_meetings AS deleted WHERE deleted.meeting_id = embedded.meeting_id)"
                     );
-                    let mut statement = db.prepare(&sql)?;
+                    let mut statement = tx.prepare(&sql)?;
                     let mut rows = statement.query(rusqlite::params_from_iter(
                         std::iter::once(MODEL_ID).chain(chunk.iter().map(String::as_str)),
                     ))?;
                     scan(&mut rows)?;
                 }
             } else {
-                let mut statement = db.prepare(
+                let mut statement = tx.prepare(
                     "SELECT embedded.rowid, embedded.meeting_id, embedded.start, embedded.vec \
                      FROM embeddings AS embedded \
                      WHERE EXISTS (SELECT 1 FROM embedded_meetings AS indexed WHERE indexed.meeting_id = embedded.meeting_id AND indexed.model_id = ?1) \
@@ -392,20 +397,30 @@ impl Library {
                 scan(&mut rows)?;
             }
             best.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
-            let mut text_statement =
-                db.prepare("SELECT text FROM embeddings WHERE rowid = ?1")?;
             let mut results = Vec::with_capacity(best.len());
             for (rowid, meeting_id, start, score) in best {
-                if let Some(text) = text_statement
-                    .query_row([rowid], |row| row.get::<_, String>(0))
-                    .optional()?
-                {
+                if let Some(text) = hydrate_embedding_text(&tx, rowid, &meeting_id)? {
                     results.push((meeting_id, start, text, score));
                 }
             }
+            tx.finish()?;
             Ok(results)
         })
     }
+}
+
+fn hydrate_embedding_text(
+    conn: &rusqlite::Connection,
+    rowid: i64,
+    meeting_id: &Uuid,
+) -> Result<Option<String>> {
+    let mut statement =
+        conn.prepare_cached("SELECT text FROM embeddings WHERE rowid = ?1 AND meeting_id = ?2")?;
+    Ok(statement
+        .query_row(params![rowid, crate::ids::uuid_upper(meeting_id)], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()?)
 }
 
 fn has_notes_vectors(db: &rusqlite::Connection, id: &str) -> Result<bool> {
@@ -620,5 +635,76 @@ mod tests {
         assert!(scoped.iter().all(|h| h.0 == current.id));
         assert_eq!(scoped[0].2, "best current");
         assert_eq!(scoped[1].2, "second current");
+    }
+
+    #[test]
+    fn deferred_hydration_checks_meeting_id_and_preserves_read_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = crate::LibraryPaths::new(dir.path());
+        let library = Library::open(paths.clone()).unwrap();
+        let first = library
+            .create_meeting("First", "Zoom", crate::time::now_seconds())
+            .unwrap();
+        let second = library
+            .create_meeting("Second", "Zoom", crate::time::now_seconds())
+            .unwrap();
+        library
+            .store_meeting_embeddings(
+                first.id,
+                1.0,
+                MODEL_ID,
+                &[(0.0, "first meeting text".into(), vec![1.0, 0.0])],
+            )
+            .unwrap();
+
+        let reader = rusqlite::Connection::open(paths.database()).unwrap();
+        let writer = rusqlite::Connection::open(paths.database()).unwrap();
+        let tx =
+            rusqlite::Transaction::new_unchecked(&reader, rusqlite::TransactionBehavior::Deferred)
+                .unwrap();
+        let rowid: i64 = tx
+            .query_row(
+                "SELECT rowid FROM embeddings WHERE meeting_id = ?1",
+                [crate::ids::uuid_upper(&first.id)],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        writer
+            .execute(
+                "DELETE FROM embeddings WHERE meeting_id = ?1",
+                [crate::ids::uuid_upper(&first.id)],
+            )
+            .unwrap();
+        writer
+            .execute(
+                "INSERT INTO embeddings (rowid, meeting_id, start, text, vec) VALUES (?1, ?2, 0.0, ?3, ?4)",
+                params![
+                    rowid,
+                    crate::ids::uuid_upper(&second.id),
+                    "second meeting text",
+                    vec![0u8; 8],
+                ],
+            )
+            .unwrap();
+
+        assert_eq!(
+            hydrate_embedding_text(&tx, rowid, &first.id)
+                .unwrap()
+                .as_deref(),
+            Some("first meeting text")
+        );
+        tx.finish().unwrap();
+
+        assert_eq!(
+            hydrate_embedding_text(&reader, rowid, &first.id).unwrap(),
+            None
+        );
+        assert_eq!(
+            hydrate_embedding_text(&reader, rowid, &second.id)
+                .unwrap()
+                .as_deref(),
+            Some("second meeting text")
+        );
     }
 }

@@ -1137,6 +1137,9 @@ impl ServerDelegate for RefuseEverything {
             message: None,
         }
     }
+    fn accepts_questions(&self) -> bool {
+        false
+    }
     fn ask(&self, _: String, sink: Arc<lokalbot_sync::AskSink>) {
         sink.failed("no".into());
     }
@@ -1763,6 +1766,195 @@ fn turning_sharing_off_cancels_an_answer() {
     }
     responder.cancel_all();
     assert!(output.wait().unwrap_err().contains("stopped answering"));
+}
+
+#[test]
+fn disabling_meetings_keeps_meeting_ids_out_of_ask_and_rejects_meeting_scope() {
+    let fixture = fixture();
+    let upper = lokalbot_core::ids::uuid_upper(&fixture.design_review.id);
+    let engine = Arc::new(FakeEngine::default());
+    *engine.reply.lock() = format!("Timeline answer [meeting:{upper}].");
+    let mut timeline_only = sharing();
+    timeline_only.data_classes.meetings = false;
+    timeline_only.data_classes.timeline = true;
+    timeline_only.data_classes.window_titles = true;
+
+    let refused = Arc::new(RecordingOutput::default());
+    let meeting_scoped = json!({"scope": {"meetingId": key(&fixture.design_review)}});
+    asking(&fixture, engine.clone()).answer(
+        &question(meeting_scoped),
+        timeline_only,
+        refused.clone(),
+    );
+    assert!(refused.wait().unwrap_err().contains("not shared"));
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 0);
+
+    let output = Arc::new(RecordingOutput::default());
+    let day_scoped = json!({"scope": {"day": fixture.day_key()}});
+    asking(&fixture, engine.clone()).answer(&question(day_scoped), timeline_only, output.clone());
+    let result: Value = serde_json::from_str(&output.wait().unwrap()).unwrap();
+    let scope = engine.scope.lock().clone().unwrap();
+    assert!(!scope.include_meetings);
+    assert!(scope.include_activity);
+    assert_eq!(scope.meeting_ids, [Uuid::nil()]);
+    assert!(scope.focus.unwrap().meeting_ids.is_empty());
+    assert_eq!(result["citations"][0]["meetingId"], Value::Null);
+    assert_eq!(result["citations"][0]["label"], "Meeting");
+}
+
+#[test]
+fn cancellation_during_scope_read_and_streaming_suppresses_deltas_and_done() {
+    let fixture = fixture();
+    let engine = Arc::new(FakeEngine::default());
+    let responder = Arc::new(asking(&fixture, engine.clone()));
+    let output = Arc::new(RecordingOutput::default());
+    let responder_ref = Arc::clone(&responder);
+    let calls = AtomicUsize::new(0);
+    responder.answer_with_sharing(
+        &question(json!({})),
+        move || {
+            let count = calls.fetch_add(1, Ordering::SeqCst);
+            if count == 0 {
+                responder_ref.cancel_all();
+            }
+            Some(sharing())
+        },
+        output.clone(),
+    );
+    assert!(output.wait().unwrap_err().contains("stopped answering"));
+    assert_eq!(engine.calls.load(Ordering::SeqCst), 0);
+
+    struct CancellingStreamEngine;
+    impl AskEngine for CancellingStreamEngine {
+        fn answer(
+            &self,
+            _: &str,
+            _: &[ChatMessage],
+            _: &AskScope,
+            cancel: &AtomicBool,
+            on_text: &mut dyn FnMut(&str),
+        ) -> Result<EngineAnswer> {
+            on_text("First ");
+            cancel.store(true, Ordering::Relaxed);
+            on_text("First leaked second");
+            Ok(EngineAnswer {
+                text: "First leaked second".into(),
+                engine_label: "Fixture Model".into(),
+                is_local: true,
+            })
+        }
+    }
+
+    let output = Arc::new(RecordingOutput::default());
+    AskResponder::new(fixture.library.clone(), Arc::new(CancellingStreamEngine)).answer(
+        &question(json!({})),
+        sharing(),
+        output.clone(),
+    );
+    assert!(output.wait().unwrap_err().contains("stopped answering"));
+    assert_eq!(output.deltas.lock().join(""), "First");
+}
+
+#[test]
+fn answer_stream_handles_grapheme_extension_without_stalling() {
+    let mut stream = ask::AnswerStream::default();
+    let mut streamed = String::new();
+    for partial in ["Done 👍", "Done 👍🏽", "Done 👍🏽 here [meeting:abc123]."] {
+        if let Some(delta) = stream.next(partial) {
+            streamed.push_str(&delta);
+        }
+    }
+    assert_eq!(streamed, "Done 👍🏽 here [1].");
+}
+
+#[test]
+fn revoking_ask_or_narrowing_sharing_clears_cached_answers_on_host() {
+    let mut harness = Harness::start();
+    harness.apply(sharing());
+    let port = harness.listening_port();
+    let phone = harness.phone("pixel");
+    harness.pair(&phone, true).unwrap();
+
+    *harness.engine.reply.lock() = "Cached secret answer.".into();
+    let request = json!({
+        "requestId": "req-cached",
+        "conversationId": "conv-cached",
+        "question": "What happened?",
+        "history": [],
+    })
+    .to_string();
+    let ask_once = || {
+        let streamed = Arc::new(Mutex::new(String::new()));
+        phone.ask(
+            request.clone(),
+            vec![address(port)],
+            Box::new(PrintNothing(streamed)),
+        )
+    };
+    let first: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+    assert_eq!(first["answer"], "Cached secret answer.");
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 1);
+
+    harness
+        .environment
+        .settings
+        .lock()
+        .companion_answers_questions = false;
+    let mut ask_off = sharing();
+    ask_off.answers_questions = false;
+    harness.apply(ask_off);
+    let refused = ask_once();
+    assert!(
+        matches!(refused, Err(SyncError::Protocol(ref msg)) if msg.contains("turned off")),
+        "{refused:?}"
+    );
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 1);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        phone.sync(vec![address(port)]).unwrap();
+        if phone
+            .manifest()
+            .unwrap()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .is_some_and(|manifest| manifest["askEnabled"] == false)
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "host never applied ask_off");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    harness
+        .environment
+        .settings
+        .lock()
+        .companion_answers_questions = true;
+    harness.apply(sharing());
+    *harness.engine.reply.lock() = "Fresh after restore.".into();
+    let second: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+    assert_eq!(second["answer"], "Fresh after restore.");
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 2);
+
+    harness.environment.settings.lock().companion_history = 30;
+    let mut narrowed = sharing();
+    narrowed.history = HistoryWindow::Days30;
+    harness.apply(narrowed);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    *harness.engine.reply.lock() = "Narrowed answer.".into();
+    let third: Value = loop {
+        let answer: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+        if answer["answer"] == "Narrowed answer." {
+            break answer;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "host never cleared cached answer"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(third["answer"], "Narrowed answer.");
+    assert!(harness.engine.calls.load(Ordering::SeqCst) >= 3);
+    harness.finish();
 }
 
 #[derive(Default)]

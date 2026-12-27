@@ -408,6 +408,61 @@ final class CompanionAskResponderTests: XCTestCase {
         XCTAssertNil(result.citations.first?.meetingId)
         XCTAssertEqual(result.citations.first?.label, "Meeting")
     }
+
+    func testStreamDoesNotStallOnGraphemeExtension() {
+        let stream = CompanionAnswerStream()
+        var streamed = ""
+        for partial in [
+            "Done 👍",
+            "Done 👍🏽",
+            "Done 👍🏽 here [meeting:\(shortID)].",
+        ] {
+            if let delta = stream.next(partial) {
+                streamed += delta
+            }
+        }
+        XCTAssertEqual(streamed, "Done 👍🏽 here [1].")
+    }
+
+    func testMeetingsDisabledExcludesMeetingIDsAndRejectsMeetingScope() async throws {
+        let engine = CompanionScriptedEngine([
+            #"{"tool": "activity_summary", "arguments": {}}"#,
+            "FINAL_ANSWER:\nActivity only [meeting:\(shortID)].",
+        ])
+        let runner = CompanionFakeRunner(evidence: ChatEvidence())
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        settings.companionShareMeetings = false
+        settings.companionShareTimeline = true
+        settings.companionShareWindowTitles = true
+        let meeting = meeting
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { settings },
+            makeEngine: { engine },
+            tools: { runner },
+            meetings: { [meeting] }))
+
+        let refused = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-meeting-off-scope",
+            question: "What happened in that meeting?",
+            scope: .init(meetingId: meeting.id.uuidString.lowercased()))), output: refused)
+        await fulfillment(of: [refused.finished], timeout: 1)
+        XCTAssertEqual(refused.failure, "That meeting is not shared with this device.")
+
+        let output = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-meeting-off-timeline",
+            question: "What did I work on today?")), output: output)
+        await fulfillment(of: [output.finished], timeout: 10)
+        XCTAssertNil(output.failure)
+        let result = try JSONDecoder().decode(
+            CompanionAskResult.self,
+            from: Data(try XCTUnwrap(output.result).utf8))
+        XCTAssertEqual(result.citations.count, 1)
+        XCTAssertNil(result.citations.first?.meetingId)
+        XCTAssertEqual(result.citations.first?.label, "Meeting")
+    }
 }
 
 private final class CompanionScriptedEngine: TextEngine {

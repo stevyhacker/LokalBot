@@ -377,4 +377,32 @@ final class AskLibraryEngineTests: XCTestCase {
             listeningPIDs: { _ in [101] }))
         XCTAssertEqual(validated.modelPath, "/models/Inkling-2-Mini-IQ4_NL.gguf")
     }
+
+    func testIPv4LoopbackListeningPIDsRejectsIPv6AndWildcardListeners() {
+        let output = """
+        p1001
+        f5
+        n[::1]:17872
+        p1002
+        f6
+        n*:17872
+        p1003
+        f7
+        n192.168.1.5:17872
+        p1004
+        f8
+        n127.0.0.1:17872
+        p1005
+        f9
+        n127.0.0.1:17873
+        """
+        XCTAssertEqual(
+            LocalLlamaServerAuthentication.ipv4LoopbackListeningPIDs(fromLsofOutput: output, port: 17_872),
+            [1004])
+        XCTAssertEqual(
+            LocalLlamaServerAuthentication.ipv4LoopbackListeningPIDs(
+                fromLsofOutput: "p1001\nn[::1]:17872\n",
+                port: 17_872),
+            [])
+    }
 }

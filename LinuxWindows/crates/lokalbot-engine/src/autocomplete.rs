@@ -992,6 +992,8 @@ impl Worker {
                 before,
                 selected,
                 after,
+                is_integrated_terminal,
+                is_code_buffer,
                 force_activated,
             } => self.on_request_synonyms(
                 field_id,
@@ -1002,6 +1004,8 @@ impl Worker {
                 before,
                 selected,
                 after,
+                is_integrated_terminal,
+                is_code_buffer,
                 force_activated,
             ),
             AutocompleteCommand::Accepted {
@@ -1546,6 +1550,8 @@ impl Worker {
         before: String,
         selected: String,
         after: String,
+        is_integrated_terminal: bool,
+        is_code_buffer: bool,
         force_activated: bool,
     ) {
         let settings = self.host.settings();
@@ -1566,6 +1572,8 @@ impl Worker {
                 app_id: app_id.to_string(),
                 window_title,
                 url,
+                is_integrated_terminal,
+                is_code_buffer,
                 ..Default::default()
             }),
             focus_key: None,
@@ -3931,7 +3939,7 @@ mod tests {
 
     #[test]
     fn synonyms_respect_private_windows_excluded_domains_and_apps_and_use_raw_prompt() {
-        let h = harness(&[" rapid\n2. swift\n3. quick"], 0);
+        let h = harness(&[" rapid\n2. swift\n3. quick", " brisk\n2. speedy"], 0);
         {
             let mut settings = h.host.settings.lock();
             settings.cotyping_selection_synonyms = true;
@@ -3971,9 +3979,27 @@ mod tests {
                 before: "This was very ".into(),
                 selected: "fast".into(),
                 after: " today.".into(),
+                is_integrated_terminal: false,
+                is_code_buffer: false,
                 force_activated: true,
             });
         }
+        for (is_integrated_terminal, is_code_buffer) in [(true, false), (false, true)] {
+            h.autocomplete.handle(AutocompleteCommand::RequestSynonyms {
+                field_id: 1,
+                app_name: "Visual Studio Code".into(),
+                app_id: "code".into(),
+                window_title: "main.rs".into(),
+                url: None,
+                before: "This was very ".into(),
+                selected: "fast".into(),
+                after: " today.".into(),
+                is_integrated_terminal,
+                is_code_buffer,
+                force_activated: false,
+            });
+        }
+        assert!(h.host.raw_prompts.lock().is_empty());
         h.autocomplete.handle(AutocompleteCommand::RequestSynonyms {
             field_id: 2,
             app_name: "Google Chrome".into(),
@@ -3983,10 +4009,28 @@ mod tests {
             before: "This was very ".into(),
             selected: "fast".into(),
             after: " today.".into(),
+            is_integrated_terminal: false,
+            is_code_buffer: false,
             force_activated: false,
         });
         assert_eq!(h.suggestion(), "rapid");
         assert_eq!(h.kinds(), ["synonyms"]);
         assert_eq!(*h.host.raw_prompts.lock(), [true]);
+
+        h.autocomplete.handle(AutocompleteCommand::RequestSynonyms {
+            field_id: 3,
+            app_name: "Visual Studio Code".into(),
+            app_id: "code".into(),
+            window_title: "main.rs".into(),
+            url: None,
+            before: "This was very ".into(),
+            selected: "fast".into(),
+            after: " today.".into(),
+            is_integrated_terminal: true,
+            is_code_buffer: false,
+            force_activated: true,
+        });
+        assert_eq!(h.suggestion(), "brisk");
+        assert_eq!(*h.host.raw_prompts.lock(), [true, true]);
     }
 }

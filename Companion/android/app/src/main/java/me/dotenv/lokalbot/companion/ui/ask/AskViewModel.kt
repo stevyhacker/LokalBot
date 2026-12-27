@@ -3,6 +3,7 @@ package me.dotenv.lokalbot.companion.ui.ask
 import androidx.lifecycle.viewModelScope
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,7 +54,7 @@ data class AskState(
     val scope: AskScope? = null,
     val scopeMeetingTitle: String? = null,
 ) {
-    val busy: Boolean get() = turns.lastOrNull()?.phase == TurnPhase.Streaming
+    val busy: Boolean get() = turns.any { it.phase == TurnPhase.Streaming }
 }
 
 class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repository) {
@@ -62,6 +63,7 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
     val syncState: StateFlow<SyncState> = repository.syncState
     val isSample: Boolean get() = repository.isSample
     private var job: Job? = null
+    private val historyGeneration = AtomicLong(0L)
 
     val subjects: StateFlow<AskSubjects> = library(AskSubjects()) {
         val people = repository.people()
@@ -196,8 +198,7 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
         val conversation = _state.value.conversations.firstOrNull { it.id == id } ?: return
         job?.cancel()
         job = null
-        val scope = conversation.queued.lastOrNull()?.scope
-            ?: conversation.exchanges.lastOrNull()?.request?.scope
+        val scope = (conversation.queued.lastOrNull() ?: conversation.exchanges.lastOrNull()?.request)?.scope
         val answeredTurns = conversation.exchanges.map { exchange ->
             AskTurnState(
                 request = exchange.request,
@@ -226,10 +227,12 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
     }
 
     private fun refreshHistory() {
+        val generation = historyGeneration.incrementAndGet()
         viewModelScope.launch {
+            val queuedRaw = repository.queuedQuestions()
             val history = repository.askHistory(200)
             val savedIds = history.map { it.request.requestId }.toSet()
-            val queued = repository.queuedQuestions().filterNot { it.requestId in savedIds }
+            val queued = queuedRaw.filterNot { it.requestId in savedIds }
             val exchangesByConversation = history.groupBy { it.request.conversationId }
             val queuedByConversation = queued.groupBy { it.conversationId }
             val ids = LinkedHashSet<String>().apply {
@@ -251,7 +254,9 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
                     queued = pending,
                 )
             }
-            _state.update { it.copy(conversations = conversations) }
+            if (generation == historyGeneration.get()) {
+                _state.update { it.copy(conversations = conversations) }
+            }
         }
     }
 

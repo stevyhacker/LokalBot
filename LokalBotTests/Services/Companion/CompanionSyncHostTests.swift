@@ -200,6 +200,48 @@ final class CompanionSyncHostTests: XCTestCase {
     }
 
     @MainActor
+    func testApplyUpdatesAcceptsQuestionsAndClearsCachedAnswersWhenNarrowed() async throws {
+        let capturedEvents = OSAllocatedUnfairLock<CompanionServerEvents?>(initialState: nil)
+        let fakeServer = StubCompanionServer(onStart: {}, onStop: {})
+        let factory = Self.stubFactory(server: fakeServer) { events in
+            capturedEvents.withLock { $0 = events }
+        }
+        let host = makeStubHost(factory: factory)
+        defer { host.stop() }
+
+        var sharing = CompanionSharing()
+        sharing.enabled = true
+        sharing.answersQuestions = true
+        host.apply(sharing)
+        let deadline = Date().addingTimeInterval(2)
+        while !host.isListening, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(host.isListening)
+        let events = try XCTUnwrap(capturedEvents.withLock { $0 })
+        XCTAssertTrue(events.acceptsQuestions())
+        XCTAssertEqual(fakeServer.clearAnswersCount, 0)
+
+        sharing.acceptsRecordings = false
+        host.apply(sharing)
+        XCTAssertEqual(fakeServer.clearAnswersCount, 0)
+
+        sharing.answersQuestions = false
+        host.apply(sharing)
+        XCTAssertFalse(events.acceptsQuestions())
+        XCTAssertEqual(fakeServer.clearAnswersCount, 1)
+
+        sharing.answersQuestions = true
+        host.apply(sharing)
+        XCTAssertTrue(events.acceptsQuestions())
+        XCTAssertEqual(fakeServer.clearAnswersCount, 1)
+
+        sharing.dataClasses.meetings = false
+        host.apply(sharing)
+        XCTAssertEqual(fakeServer.clearAnswersCount, 2)
+    }
+
+    @MainActor
     private func makeStubHost(
         factory: CompanionServerFactory,
         bridgeTimeouts: CompanionHost.BridgeTimeouts = .standard,
@@ -267,6 +309,7 @@ private final class StubCompanionServer: CompanionServer, @unchecked Sendable {
     private let onStart: @Sendable () -> Void
     private let onStop: @Sendable () -> Void
     private let stops = OSAllocatedUnfairLock(initialState: 0)
+    private let clears = OSAllocatedUnfairLock(initialState: 0)
 
     init(onStart: @escaping @Sendable () -> Void, onStop: @escaping @Sendable () -> Void) {
         self.onStart = onStart
@@ -274,6 +317,7 @@ private final class StubCompanionServer: CompanionServer, @unchecked Sendable {
     }
 
     var stopCount: Int { stops.withLock { $0 } }
+    var clearAnswersCount: Int { clears.withLock { $0 } }
 
     func start() throws { onStart() }
     func stop() {
@@ -285,6 +329,7 @@ private final class StubCompanionServer: CompanionServer, @unchecked Sendable {
         CompanionPairingOffer(qrPayload: "lokalbot://pair?d=stub", pairingID: "stub", expiresAt: Date().addingTimeInterval(60))
     }
     func cancelPairing() {}
+    func clearAnswers() { clears.withLock { $0 += 1 } }
     func pairedDevices() throws -> [CompanionPairedDevice] { [] }
     func removeDevice(id: String) throws {}
     func connectedDeviceIDs() -> Set<String> { [] }
@@ -370,6 +415,7 @@ private final class CompanionTripEvents: CompanionServerEvents, @unchecked Senda
 
     func approvePairing(deviceName: String, platform: String) -> Bool { true }
     func applyOp(_ json: String) -> CompanionOpResult { CompanionOpResult(status: .rejected) }
+    func acceptsQuestions() -> Bool { false }
     func ask(_ requestJSON: String, output: CompanionAskOutput) { output.failed("not in tests") }
     func devicesChanged() {}
     func acceptsRecordings() -> Bool { true }
@@ -390,6 +436,7 @@ private final class CompanionTripEvents: CompanionServerEvents, @unchecked Senda
 private final class CompanionNoEvents: CompanionServerEvents {
     func approvePairing(deviceName: String, platform: String) -> Bool { false }
     func applyOp(_ json: String) -> CompanionOpResult { CompanionOpResult(status: .rejected) }
+    func acceptsQuestions() -> Bool { false }
     func ask(_ requestJSON: String, output: CompanionAskOutput) { output.failed("not in tests") }
     func devicesChanged() {}
     func acceptsRecordings() -> Bool { false }

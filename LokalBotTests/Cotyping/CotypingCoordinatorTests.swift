@@ -1048,4 +1048,119 @@ final class CotypingCoordinatorTests: XCTestCase {
         XCTAssertEqual(engine.requests.count, 1)
         XCTAssertEqual(engine.requests.first?.isRawPrompt, true)
     }
+
+    func testAutomaticSynonymsRespectIntegratedTerminalAndCodeBufferRestrictions() {
+        settings.cotypingEnabled = true
+        settings.cotypingSelectionSynonyms = true
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            stats: stats)
+
+        func editorFocus(isIntegratedTerminal: Bool, isCodeBuffer: Bool) -> CotypingFocus {
+            let snapshot = CotypingSelectionSnapshot(
+                appName: "Visual Studio Code",
+                bundleID: "com.microsoft.VSCode",
+                processID: 42,
+                role: "AXTextArea",
+                focusIdentityKey: "code-field",
+                selectedText: "fast",
+                precedingText: "This was very ",
+                trailingText: " today.",
+                selectionRect: CGRect(x: 10, y: 10, width: 40, height: 18),
+                inputFrameRect: CGRect(x: 0, y: 0, width: 400, height: 200),
+                fieldStyle: nil,
+                caretIsExact: true,
+                isIntegratedTerminal: isIntegratedTerminal,
+                isCodeBuffer: isCodeBuffer)
+            return CotypingFocus(
+                appName: "Visual Studio Code",
+                bundleID: "com.microsoft.VSCode",
+                capability: .blocked("Text selected."),
+                field: nil,
+                focusIdentityKey: "code-field",
+                selection: snapshot)
+        }
+
+        let terminalFocus = editorFocus(isIntegratedTerminal: true, isCodeBuffer: false)
+        XCTAssertEqual(
+            coordinator.synonymsDisabledReason(for: terminalFocus, settings: settings, forceActivated: false),
+            "Not available in the integrated terminal.")
+        XCTAssertNil(
+            coordinator.synonymsDisabledReason(for: terminalFocus, settings: settings, forceActivated: true))
+
+        let codeFocus = editorFocus(isIntegratedTerminal: false, isCodeBuffer: true)
+        XCTAssertEqual(
+            coordinator.synonymsDisabledReason(for: codeFocus, settings: settings, forceActivated: false),
+            "Code editor completions are off for Visual Studio Code.")
+        XCTAssertNil(
+            coordinator.synonymsDisabledReason(for: codeFocus, settings: settings, forceActivated: true))
+    }
+
+    func testBrowserDwellSynonymValidationDoesNotSelfCancelWhenHostResolves() async throws {
+        settings.cotypingEnabled = true
+        settings.cotypingSelectionSynonyms = true
+        settings.cotypingSelectionSynonymsDelayMs = 200
+        settings.cotypingExcludedDomains = "bank.example.com"
+        engine.result = .success(" rapid\n2. swift")
+
+        let snapshot = CotypingSelectionSnapshot(
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            processID: 42,
+            role: "AXTextArea",
+            focusIdentityKey: "safari-field",
+            selectedText: "fast",
+            precedingText: "This was very ",
+            trailingText: " today.",
+            selectionRect: CGRect(x: 10, y: 10, width: 40, height: 18),
+            inputFrameRect: CGRect(x: 0, y: 0, width: 400, height: 200),
+            fieldStyle: nil,
+            caretIsExact: true)
+        let withoutHost = CotypingFocus(
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            capability: .blocked("Text selected."),
+            field: nil,
+            focusIdentityKey: "safari-field",
+            host: nil,
+            selection: snapshot)
+        let allowedHost = CotypingFocus(
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            capability: .blocked("Text selected."),
+            field: nil,
+            focusIdentityKey: "safari-field",
+            host: "docs.example.com",
+            selection: snapshot)
+
+        let executor = CotypingAXSnapshotExecutor(deadlineMilliseconds: 1_000) { options in
+            options.contains(.url) ? allowedHost : withoutHost
+        }
+        let tracker = CotypingFocusTracker(snapshotExecutor: executor)
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isLowPowerModeProvider: { false },
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            focusTracker: tracker,
+            stats: stats)
+        tracker.onChange = { [weak coordinator] focus in
+            coordinator?.handleFocusChange(focus)
+        }
+        coordinator.isRunning = true
+        defer { coordinator.stop() }
+
+        _ = await tracker.refreshNow(includeURL: false)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while engine.requests.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(engine.requests.first?.isRawPrompt, true)
+        XCTAssertNil(tracker.focus.host)
+    }
 }

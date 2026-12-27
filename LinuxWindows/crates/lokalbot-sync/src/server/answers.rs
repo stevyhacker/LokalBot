@@ -59,6 +59,18 @@ impl Answers {
             .lock()
             .retain(|(device, _), _| device != device_id);
     }
+
+    pub fn clear_all(&self) {
+        let pending: Vec<Arc<Answer>> = {
+            let mut entries = self.entries.lock();
+            entries.drain().map(|(_, answer)| answer).collect()
+        };
+        for answer in pending {
+            answer.end(Outcome::Failed(
+                "Your computer stopped answering this question.".into(),
+            ));
+        }
+    }
 }
 
 pub(crate) struct Answer {

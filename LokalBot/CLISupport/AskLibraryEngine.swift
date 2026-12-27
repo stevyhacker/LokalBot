@@ -91,19 +91,38 @@ enum LocalLlamaServerAuthentication {
         return result > 0 ? String(cString: buffer) : nil
     }
 
+    static func ipv4LoopbackListeningPIDs(fromLsofOutput output: String, port: Int) -> [pid_t] {
+        let expectedName = "127.0.0.1:\(port)"
+        var currentPID: pid_t?
+        var matched: [pid_t] = []
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let prefix = line.first else { continue }
+            let value = String(line.dropFirst())
+            switch prefix {
+            case "p":
+                currentPID = pid_t(value)
+            case "n":
+                if value == expectedName, let pid = currentPID, !matched.contains(pid) {
+                    matched.append(pid)
+                }
+            default:
+                break
+            }
+        }
+        return matched
+    }
+
     private static func listeningPIDs(onPort port: Int) -> [pid_t] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        process.arguments = ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN", "-t"]
+        process.arguments = ["-nP", "-i4TCP:\(port)", "-sTCP:LISTEN", "-F", "pn"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return [] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
-            .split(whereSeparator: { $0.isWhitespace })
-            .compactMap { pid_t($0) }
+        return ipv4LoopbackListeningPIDs(fromLsofOutput: String(decoding: data, as: UTF8.self), port: port)
     }
 }
 

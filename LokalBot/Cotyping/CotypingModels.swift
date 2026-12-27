@@ -56,6 +56,8 @@ struct CotypingSelectionSnapshot: Equatable, Sendable {
     let inputFrameRect: CGRect?
     let fieldStyle: CotypingFieldStyle?
     let caretIsExact: Bool
+    var isIntegratedTerminal: Bool = false
+    var isCodeBuffer: Bool = false
 }
 
 struct CotypingFocus: Equatable, Sendable {
