@@ -1033,13 +1033,20 @@ pub fn occasions(meetings: &[MeetingRef]) -> Vec<Vec<MeetingRef>> {
     let mut sorted = meetings.to_vec();
     sorted.sort_by_key(|m| std::cmp::Reverse(m.started_at));
     let mut groups: Vec<Vec<MeetingRef>> = Vec::new();
+    let mut indexes_by_day: HashMap<NaiveDate, Vec<usize>> = HashMap::new();
     for meeting in sorted {
-        match groups
-            .iter_mut()
-            .find(|g| g.iter().any(|m| same_occasion(m, &meeting)))
+        let indexes = indexes_by_day
+            .entry(crate::time::local_day(meeting.started_at))
+            .or_default();
+        match indexes
+            .iter()
+            .find(|&&index| groups[index].iter().any(|m| same_occasion(m, &meeting)))
         {
-            Some(group) => group.push(meeting),
-            None => groups.push(vec![meeting]),
+            Some(&index) => groups[index].push(meeting),
+            None => {
+                indexes.push(groups.len());
+                groups.push(vec![meeting]);
+            }
         }
     }
     groups
@@ -1481,6 +1488,94 @@ mod tests {
         assert!(is_named("Maya Chen", "We asked Maya to lead."));
         assert!(!is_named("May Lee", "May we start?"));
         assert!(is_named("Will Smith", "Ask Will Smith."));
+    }
+
+    fn occasions_comparing_every_pair(meetings: &[MeetingRef]) -> Vec<Vec<MeetingRef>> {
+        let mut sorted = meetings.to_vec();
+        sorted.sort_by_key(|m| std::cmp::Reverse(m.started_at));
+        let mut groups: Vec<Vec<MeetingRef>> = Vec::new();
+        for meeting in sorted {
+            match groups
+                .iter_mut()
+                .find(|g| g.iter().any(|m| same_occasion(m, &meeting)))
+            {
+                Some(group) => group.push(meeting),
+                None => groups.push(vec![meeting]),
+            }
+        }
+        groups
+    }
+
+    fn reference(
+        title: &str,
+        started_at: chrono::DateTime<chrono::Utc>,
+        minutes: Option<i64>,
+        event: Option<String>,
+    ) -> MeetingRef {
+        MeetingRef {
+            id: Uuid::new_v4(),
+            title: title.into(),
+            started_at,
+            ended_at: minutes.map(|m| started_at + chrono::Duration::minutes(m)),
+            calendar_event_id: event,
+            participant_count: 2,
+        }
+    }
+
+    #[test]
+    fn occasions_match_comparing_every_pair_across_clock_changes() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = |bound: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % bound) as i64
+        };
+        for origin in [
+            "2026-03-28T00:00:00Z",
+            "2026-10-24T00:00:00Z",
+            "2026-11-01T00:00:00Z",
+            "2018-02-17T00:00:00Z",
+            "2010-11-06T12:00:00Z",
+            "2011-12-29T12:00:00Z",
+        ] {
+            let origin: chrono::DateTime<chrono::Utc> = origin.parse().unwrap();
+            for round in 0..40 {
+                let meetings: Vec<MeetingRef> = (0..60)
+                    .map(|_| {
+                        let title = ["Sync", "sync", "Review"][random(3) as usize];
+                        let start =
+                            origin + chrono::Duration::seconds(random(3 * 288) * 300 + random(2));
+                        let minutes = (random(4) != 0).then(|| random(90));
+                        let event = [None, None, Some("one"), Some("two")][random(4) as usize];
+                        reference(title, start, minutes, event.map(String::from))
+                    })
+                    .collect();
+                assert_eq!(
+                    occasions(&meetings),
+                    occasions_comparing_every_pair(&meetings),
+                    "{origin} round {round}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thousands_of_shared_meetings_group_without_comparing_every_day() {
+        let newest: chrono::DateTime<chrono::Utc> = "2026-06-01T12:00:00Z".parse().unwrap();
+        let meetings: Vec<MeetingRef> = (0..8_000)
+            .map(|day| {
+                reference(
+                    "Weekly sync",
+                    newest - chrono::Duration::days(day),
+                    Some(30),
+                    Some(format!("event-{day}")),
+                )
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        assert_eq!(occasions(&meetings).len(), 8_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
     }
 
     #[test]
