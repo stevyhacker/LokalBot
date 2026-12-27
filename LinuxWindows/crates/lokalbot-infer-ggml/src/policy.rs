@@ -19,7 +19,7 @@ pub struct MoeProfile {
 pub fn moe_profile(model_id: &str) -> Option<MoeProfile> {
     match model_id {
         "qwen4-35b-a3b" => Some(MoeProfile {
-            full_offload_mib: 21_600,
+            full_offload_mib: 22_000,
             base_resident_mib: 4_096,
         }),
         "qwen3.6-35b-a3b" | "inkling-2-mini" => Some(MoeProfile {
@@ -259,8 +259,17 @@ mod tests {
         assert_eq!(qwen4_l4.kv_quant, KvQuant::Q8_0);
         assert_eq!(qwen4_l4.flash_attn, Some("on"));
         assert_eq!(qwen4_l4.spec_mode, SpecMode::NgramMod);
-        assert!(!qwen4_l4.cpu_moe);
-        assert_eq!(qwen4_l4.moe_cache_mib, None);
+        assert!(qwen4_l4.cpu_moe);
+        assert_eq!(qwen4_l4.moe_cache_mib, Some(17_408));
+
+        let rtx4090 = HardwareProfile::from_list_devices_line(
+            ComputeKind::Cuda,
+            "NVIDIA GeForce RTX 4090 (24564 MiB, 23800 MiB free)",
+            65_536,
+        );
+        let qwen4_4090 = build_launch_plan(Role::Think, "qwen4-35b-a3b", &rtx4090, false);
+        assert!(!qwen4_4090.cpu_moe);
+        assert_eq!(qwen4_4090.moe_cache_mib, None);
 
         let qwen35_l4 = build_launch_plan(Role::Think, "qwen3.5-4b-lokalbot-v4", &l4, false);
         assert_eq!(qwen35_l4.spec_mode, SpecMode::Disabled);
