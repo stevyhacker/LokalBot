@@ -217,4 +217,21 @@ final class GeminiPlanEngineTests: XCTestCase {
             .init(slug: "gemini-3.5-flash", displayName: "gemini-3.5-flash", inputTokens: 1_048_576),
         ])
     }
+
+    func testAnchoredErrorClassificationIgnoresUnrelatedNumbers() {
+        let inferred = GeminiPlanEngine.failure(message: "HTTP 502 Bad Gateway", statusCode: nil)
+        guard case TextEngineError.httpStatus(502, _, _) = inferred else {
+            return XCTFail("expected HTTP 502, got \(inferred)")
+        }
+        for benign in [
+            "schema enum cannot exceed 500 values",
+            "request_id=40123 failed validation",
+            "batch of 429 items was rejected",
+        ] {
+            let err = GeminiPlanEngine.failure(message: benign, statusCode: nil)
+            guard case TextEngineError.badResponse = err else {
+                return XCTFail("expected badResponse for '\(benign)', got \(err)")
+            }
+        }
+    }
 }
