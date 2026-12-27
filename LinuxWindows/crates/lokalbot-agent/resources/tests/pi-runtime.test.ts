@@ -1104,13 +1104,18 @@ test("OpenRouter data collection defaults to deny, merges into provider, and fol
   });
   try {
     expect(readOpenRouterDataCollection(undefined, "allow")).toBe("allow");
-    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("allow");
+    expect(readOpenRouterDataCollection("", "allow")).toBe("allow");
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
     await writeFile(sidecar, JSON.stringify({ level: "automatic" }));
-    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("allow");
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
     await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "deny" }));
     expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
     await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "bogus" }));
     expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
+    await writeFile(sidecar, "not-json");
+    expect(readOpenRouterDataCollection(sidecar, "allow")).toBe("deny");
+    await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "allow" }));
+    expect(readOpenRouterDataCollection(sidecar, "deny")).toBe("allow");
 
     const baseUrl = `http://127.0.0.1:${server.port}/v1`;
     for (const policyEnv of [{}, { LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION: "allow" }]) {
@@ -1142,6 +1147,8 @@ test("OpenRouter data collection defaults to deny, merges into provider, and fol
       await ask();
       await writeFile(sidecar, JSON.stringify({ level: "automatic", openRouterDataCollection: "allow" }));
       await ask();
+      await rm(sidecar);
+      await ask();
     }, baseUrl, {
       LOKALBOT_LLM_REASONING_DIALECT: "openrouter",
       LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION: "allow",
@@ -1151,7 +1158,53 @@ test("OpenRouter data collection defaults to deny, merges into provider, and fol
       { data_collection: "allow" },
       { data_collection: "deny" },
       { data_collection: "allow" },
+      { data_collection: "deny" },
     ]);
+  } finally {
+    server.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("OpenRouter reasoning retry re-reads live data policy before retrying", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lokalbot-openrouter-retry-"));
+  const sidecar = join(root, "level.json");
+  const bodies: any[] = [];
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0,
+    async fetch(request) {
+      const body = await request.json();
+      bodies.push(body);
+      if (bodies.length === 1) {
+        await writeFile(sidecar, JSON.stringify({ level: "high", openRouterDataCollection: "deny" }));
+        return new Response("reasoning field not supported", { status: 400 });
+      }
+      const chunk = (delta: object, finish: string | null) =>
+        `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 0, model: "fixture",
+          choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+      return new Response(chunk({ role: "assistant", content: "ok" }, null) + chunk({}, "stop") + "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } });
+    },
+  });
+  try {
+    await writeFile(sidecar, JSON.stringify({ level: "high", openRouterDataCollection: "allow" }));
+    const baseUrl = `http://127.0.0.1:${server.port}/v1`;
+    await withExtensionFixture(async ({ provider }) => {
+      const model = { ...provider.models[0], provider: "lokalbot", api: provider.api,
+        baseUrl, maxTokens: 128, name: "Fixture", reasoning: false };
+      const stream = provider.streamSimple(model, {
+        messages: [{ role: "user", content: "hi", timestamp: Date.now() }],
+      }, { apiKey: "synthetic-token", maxRetries: 0, timeoutMs: 2_000 });
+      for await (const _ of stream) {}
+    }, baseUrl, {
+      LOKALBOT_LLM_REASONING_DIALECT: "openrouter",
+      LOKALBOT_LLM_OPENROUTER_DATA_COLLECTION: "allow",
+      LOKALBOT_LLM_REASONING_FILE: sidecar,
+    });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0].reasoning).toEqual({ effort: "high" });
+    expect(bodies[0].provider).toEqual({ data_collection: "allow" });
+    expect(bodies[1].reasoning).toBeUndefined();
+    expect(bodies[1].provider).toEqual({ data_collection: "deny" });
   } finally {
     server.stop(true);
     await rm(root, { recursive: true, force: true });

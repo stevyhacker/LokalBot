@@ -100,7 +100,14 @@ export default function lokalbotExtension(pi: ExtensionAPI) {
     effortTemplate: process.env.LOKALBOT_LLM_REASONING_EFFORT_TEMPLATE === "1",
   };
   const streams = api === "openai-responses" ? openAIResponsesApi() : openAICompletionsApi();
-  const inferenceFetch = retryRejectedReasoning(inferenceFetchForOrigin(endpoint));
+  const inferenceFetch = retryRejectedReasoning(
+    inferenceFetchForOrigin(endpoint),
+    (body) => applyOpenRouterDataPolicy(
+      body,
+      dialect,
+      readOpenRouterDataCollection(reasoningFile, openRouterPolicy),
+    ),
+  );
 
   pi.registerProvider("lokalbot", {
     baseUrl,
@@ -347,14 +354,13 @@ export function readOpenRouterDataCollection(
     const file = JSON.parse(readFileSync(path, "utf8")) as {
       openRouterDataCollection?: unknown;
     };
-    if (file.openRouterDataCollection === undefined) return fallback;
     return openRouterDataCollection(
       typeof file.openRouterDataCollection === "string"
         ? file.openRouterDataCollection
         : undefined,
     );
   } catch {
-    return fallback;
+    return "deny";
   }
 }
 
@@ -404,7 +410,10 @@ export function applyResponsesReasoningLevel(
   return { ...payload, reasoning: { ...reasoning, effort: level === "off" ? "none" : level } };
 }
 
-export function retryRejectedReasoning(implementation: typeof globalThis.fetch) {
+export function retryRejectedReasoning(
+  implementation: typeof globalThis.fetch,
+  shapeRetry?: (body: Record<string, unknown>) => Record<string, unknown>,
+) {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const response = await implementation(input, init);
     if ((response.status !== 400 && response.status !== 422) || typeof init?.body !== "string") {
@@ -420,7 +429,7 @@ export function retryRejectedReasoning(implementation: typeof globalThis.fetch) 
     const effort = body.reasoning_effort ?? nested?.effort;
     if (typeof effort !== "string") return response;
     if (!/reasoning/i.test(await response.clone().text())) return response;
-    const retried = { ...body };
+    let retried: Record<string, unknown> = { ...body };
     if (effort === "none") {
       if (body.reasoning_effort !== undefined) retried.reasoning_effort = "low";
       else retried.reasoning = { ...nested, effort: "low" };
@@ -428,6 +437,7 @@ export function retryRejectedReasoning(implementation: typeof globalThis.fetch) 
       delete retried.reasoning_effort;
       delete retried.reasoning;
     }
+    if (shapeRetry) retried = shapeRetry(retried);
     return implementation(input, { ...init, body: JSON.stringify(retried) });
   };
 }

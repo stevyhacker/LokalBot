@@ -329,6 +329,7 @@ pub struct AgentSession {
     failure_teardown_in_progress: bool,
     stops_pending: usize,
     start_after_stop: bool,
+    pinned_restart_built_in_model: Option<String>,
     pending_submission: Option<PendingSubmission>,
     reasoning_level_file: PathBuf,
     written_reasoning_level: Option<ReasoningLevel>,
@@ -410,6 +411,7 @@ impl AgentSession {
             failure_teardown_in_progress: false,
             stops_pending: 0,
             start_after_stop: false,
+            pinned_restart_built_in_model: None,
             pending_submission: None,
             reasoning_level_file: std::env::temp_dir()
                 .join(format!("lokalbot-agent-reasoning-{}.json", Uuid::new_v4())),
@@ -611,6 +613,15 @@ impl AgentSession {
             return;
         }
         let settings = self.env.settings();
+        if let Some(pinned_model_id) = self.pinned_restart_built_in_model.take()
+            && !Self::matches_built_in_model(&settings, &pinned_model_id)
+        {
+            self.set_failure(LaunchError::Configuration(
+                "The local model connection changed and settings now point to a different model. Restart this task to reconnect safely."
+                    .into(),
+            ));
+            return;
+        }
         self.model_context = Some(ModelContext::from_settings(&settings));
         self.generation += 1;
         let generation = self.generation;
@@ -671,6 +682,7 @@ impl AgentSession {
         self.is_sending = false;
         self.is_stopping = false;
         self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.cancel_pending_approvals();
         self.revoke_capability();
         self.client = None;
@@ -710,6 +722,7 @@ impl AgentSession {
         self.is_sending = false;
         self.is_stopping = false;
         self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.cancel_pending_approvals();
         self.revoke_capability();
         self.client = None;
@@ -1020,7 +1033,31 @@ impl AgentSession {
         );
     }
 
+    fn matches_built_in_model(settings: &Settings, expected_model_id: &str) -> bool {
+        matches!(
+            crate::endpoint::resolve(settings, None),
+            crate::endpoint::Resolution::BuiltIn { model_id } if model_id == expected_model_id
+        )
+    }
+
     fn restart_for_endpoint_change(&mut self, resume_queue: bool) {
+        let settings = self.env.settings();
+        let Some(expected_model_id) = self.built_in_model_id.clone() else {
+            self.transition_to_failure(
+                "The local model connection changed and could not be verified. Restart this task to reconnect safely."
+                    .into(),
+                RecoveryAction::Restart,
+            );
+            return;
+        };
+        if !Self::matches_built_in_model(&settings, &expected_model_id) {
+            self.transition_to_failure(
+                "The local model connection changed and settings now point to a different model. Restart this task to reconnect safely."
+                    .into(),
+                RecoveryAction::OpenModels,
+            );
+            return;
+        }
         let saved = self
             .active_session_file
             .as_deref()
@@ -1028,11 +1065,19 @@ impl AgentSession {
         let keep_active_file = self.active_session_file.clone();
         if let Some(saved) = saved {
             self.launch_mode = LaunchMode::Saved(saved);
-        } else if !self.folder.items().is_empty() && self.can_resume_previous_session() {
-            self.launch_mode = LaunchMode::ContinueRecent;
+        } else if !self.folder.items().is_empty() {
+            self.transition_to_failure(
+                "The local model credentials changed and this conversation's saved session could not be verified to reconnect safely. Restart the task to continue."
+                    .into(),
+                RecoveryAction::Restart,
+            );
+            return;
+        } else {
+            self.launch_mode = LaunchMode::Fresh;
         }
         self.shutdown();
         self.active_session_file = keep_active_file;
+        self.pinned_restart_built_in_model = Some(expected_model_id);
         if resume_queue {
             self.queue_is_paused = false;
         }
@@ -1053,9 +1098,17 @@ impl AgentSession {
                             || self.connected_api_key.as_deref() != Some(token)
                     },
                 );
-                if endpoint_changed && pending_send.is_some() {
+                if endpoint_changed {
                     drop(lease);
-                    self.restart_for_endpoint_change(true);
+                    if pending_send.is_some() {
+                        self.restart_for_endpoint_change(true);
+                    } else {
+                        self.transition_to_failure(
+                            "The local model server restarted with new credentials while this task was active. Restart the task to reconnect."
+                                .into(),
+                            RecoveryAction::Restart,
+                        );
+                    }
                     return;
                 }
                 let keep_lease = pending_send.is_some()
@@ -1286,12 +1339,23 @@ impl AgentSession {
 
     pub fn abort(&mut self) {
         self.queue_is_paused = true;
-        self.pending_submission = None;
+        if let Some(pending) = self.pending_submission.take() {
+            self.queued_prompts.retain(|p| p.id != pending.prompt_id);
+            if self.draft.is_empty() && self.attachments.is_empty() {
+                self.draft = pending.text;
+                self.attachments = pending.attachments;
+            }
+        }
         self.lease_request_id = None;
-        if self.pending_leased_send.take().is_some() {
+        if let Some(dispatch) = self.pending_leased_send.take() {
+            self.queued_prompts.retain(|p| p.id != dispatch.prompt_id);
             self.is_sending = false;
             self.composer_error =
                 Some("Stopped while waiting for the model. Nothing was sent.".into());
+            if self.draft.is_empty() && self.attachments.is_empty() {
+                self.draft = dispatch.pending.text;
+                self.attachments = dispatch.pending.attachments;
+            }
             if self.state != SessionState::Running {
                 return;
             }
@@ -1925,6 +1989,7 @@ impl AgentSession {
         self.is_sending = false;
         self.is_stopping = false;
         self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.folder.resolve_all_approvals();
         self.reset_approval_policy();
         self.revoke_capability();
@@ -1966,6 +2031,7 @@ impl AgentSession {
         self.is_stopping = false;
         self.queue_is_paused = true;
         self.pending_submission = None;
+        self.pinned_restart_built_in_model = None;
         self.folder.resolve_all_approvals();
         self.active_session_file = None;
         self.model_context = None;

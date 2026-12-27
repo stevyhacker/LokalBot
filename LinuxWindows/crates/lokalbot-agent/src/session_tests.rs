@@ -1153,9 +1153,8 @@ fn built_in_lease_is_released_between_turns_and_reacquired_per_turn() {
     h.session.abort();
     assert!(!h.session.is_waiting_to_send());
     assert!(!h.session.is_acquiring_lease());
-    assert!(h.session.queue_is_paused);
-    assert_eq!(h.session.queued_prompts.len(), 1);
-    assert_eq!(h.session.queued_prompts[0].text, "aborted while waiting");
+    assert_eq!(h.session.draft, "aborted while waiting");
+    assert!(h.session.queued_prompts.is_empty());
     for finish in h.launcher.held_leases.lock().drain(..) {
         finish();
     }
@@ -1164,6 +1163,62 @@ fn built_in_lease_is_released_between_turns_and_reacquired_per_turn() {
         h.launcher.active_leases.load(Ordering::SeqCst),
         0,
         "a late lease after abort must be dropped immediately"
+    );
+}
+
+#[test]
+fn explicitly_stopped_lease_prompt_does_not_auto_execute_after_later_turn() {
+    let mut h = Harness::new();
+    *h.launcher.track_leases.lock() = true;
+    h.start();
+
+    *h.launcher.hold_lease.lock() = true;
+    h.session.draft = "stopped prompt".into();
+    h.session.submit(false);
+    assert!(h.session.is_acquiring_lease());
+    h.session.abort();
+    assert_eq!(h.session.draft, "stopped prompt");
+    assert!(h.session.queued_prompts.is_empty());
+    for finish in h.launcher.held_leases.lock().drain(..) {
+        finish();
+    }
+    h.pump();
+
+    *h.launcher.hold_lease.lock() = false;
+    h.send("replacement prompt");
+    assert_eq!(h.last_line()["message"], "replacement prompt");
+    h.ack(true);
+    h.event(r#"{"type":"agent_start"}"#);
+    h.event(r#"{"type":"agent_settled"}"#);
+    assert_eq!(
+        h.lines().iter().filter(|l| l["type"] == "prompt").count(),
+        1,
+        "explicitly stopped prompt must never auto-execute after a later turn"
+    );
+
+    *h.launcher.hold_lease.lock() = true;
+    h.session.draft = "stopped with newer draft".into();
+    h.session.submit(false);
+    h.session.draft = "keep this newer draft".into();
+    h.session.abort();
+    assert_eq!(h.session.draft, "keep this newer draft");
+    assert!(h.session.queued_prompts.is_empty());
+    for finish in h.launcher.held_leases.lock().drain(..) {
+        finish();
+    }
+    h.pump();
+
+    *h.launcher.hold_lease.lock() = false;
+    h.session.submit(false);
+    h.pump();
+    assert_eq!(h.last_line()["message"], "keep this newer draft");
+    h.ack(true);
+    h.event(r#"{"type":"agent_start"}"#);
+    h.event(r#"{"type":"agent_settled"}"#);
+    assert!(
+        !h.lines()
+            .iter()
+            .any(|l| l["message"] == "stopped with newer draft")
     );
 }
 
@@ -1232,12 +1287,26 @@ fn revoked_attachment_during_lease_wait_is_not_dispatched() {
 #[test]
 fn reacquired_lease_with_changed_token_restarts_pi_before_dispatching_prompt() {
     let mut h = Harness::new();
+    h.env.settings.write().built_in_model_id = "qwen3.5-4b".into();
     *h.launcher.track_leases.lock() = true;
     *h.launcher.api_key.lock() = Some("token-1".into());
     *h.launcher.lease_token.lock() = Some("token-1".into());
     h.start();
     assert_eq!(h.launcher.requests.lock().len(), 1);
     assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 0);
+
+    std::fs::create_dir_all(h.env.dirs.sessions()).unwrap();
+    let exact_session = h.env.dirs.sessions().join("exact-task.jsonl");
+    std::fs::write(
+        &exact_session,
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({"type": "session", "id": "exact", "cwd": h.workspace()}),
+            serde_json::json!({"type": "message", "id": "u1", "parentId": null, "message": {"role": "user", "content": "first turn"}}),
+        ),
+    )
+    .unwrap();
+    h.session.active_session_file = Some(exact_session.clone());
 
     h.send("first turn");
     h.ack(true);
@@ -1257,6 +1326,10 @@ fn reacquired_lease_with_changed_token_restarts_pi_before_dispatching_prompt() {
         "stale pi must never receive a prompt when the lease token changed"
     );
     assert_eq!(h.launcher.requests.lock().len(), 2);
+    assert_eq!(
+        h.launcher.requests.lock()[1].session,
+        SessionChoice::Saved(exact_session)
+    );
     assert_eq!(h.session.state, SessionState::Starting);
     assert_eq!(h.session.queued_prompts.len(), 1);
     assert_eq!(h.session.queued_prompts[0].text, "second turn");
@@ -1271,6 +1344,123 @@ fn reacquired_lease_with_changed_token_restarts_pi_before_dispatching_prompt() {
     assert!(h.session.queued_prompts.is_empty());
     assert_eq!(h.last_line()["type"], "prompt");
     assert_eq!(h.last_line()["message"], "second turn");
+}
+
+#[test]
+fn token_recovery_fails_cleanly_when_session_file_is_unavailable() {
+    let mut h = Harness::new();
+    h.env.settings.write().built_in_model_id = "qwen3.5-4b".into();
+    *h.launcher.track_leases.lock() = true;
+    *h.launcher.api_key.lock() = Some("token-1".into());
+    *h.launcher.lease_token.lock() = Some("token-1".into());
+    h.start();
+
+    std::fs::create_dir_all(h.env.dirs.sessions()).unwrap();
+    std::fs::write(
+        h.env.dirs.sessions().join("unrelated-task.jsonl"),
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({"type": "session", "id": "other", "cwd": h.workspace()}),
+            serde_json::json!({"type": "message", "id": "u1", "parentId": null, "message": {"role": "user", "content": "other task"}}),
+        ),
+    )
+    .unwrap();
+    assert!(h.session.can_resume_previous_session());
+
+    h.send("first turn");
+    h.ack(true);
+    h.event(r#"{"type":"agent_start"}"#);
+    h.event(r#"{"type":"agent_settled"}"#);
+    let sent_after_first = h.lines().len();
+
+    *h.launcher.lease_token.lock() = Some("token-2".into());
+    h.send("second turn");
+
+    assert_eq!(
+        h.launcher.requests.lock().len(),
+        1,
+        "must not fall back to ContinueRecent and attach to another task"
+    );
+    assert_eq!(h.lines().len(), sent_after_first);
+    assert!(matches!(h.session.state, SessionState::Failed(_)));
+    assert_eq!(h.session.recovery_action, Some(RecoveryAction::Restart));
+    assert!(h.session.queue_is_paused);
+    assert_eq!(h.session.queued_prompts.len(), 1);
+    assert_eq!(h.session.queued_prompts[0].text, "second turn");
+}
+
+#[test]
+fn token_recovery_refuses_to_forward_local_prompt_after_switching_to_remote_model() {
+    let mut h = Harness::new();
+    h.env.settings.write().built_in_model_id = "qwen3.5-4b".into();
+    *h.launcher.track_leases.lock() = true;
+    *h.launcher.api_key.lock() = Some("token-1".into());
+    *h.launcher.lease_token.lock() = Some("token-1".into());
+    h.start();
+
+    std::fs::create_dir_all(h.env.dirs.sessions()).unwrap();
+    let exact_session = h.env.dirs.sessions().join("local-task.jsonl");
+    std::fs::write(
+        &exact_session,
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({"type": "session", "id": "local", "cwd": h.workspace()}),
+            serde_json::json!({"type": "message", "id": "u1", "parentId": null, "message": {"role": "user", "content": "local turn"}}),
+        ),
+    )
+    .unwrap();
+    h.session.active_session_file = Some(exact_session);
+
+    h.send("local turn");
+    h.ack(true);
+    h.event(r#"{"type":"agent_start"}"#);
+    h.event(r#"{"type":"agent_settled"}"#);
+
+    {
+        let mut settings = h.env.settings.write();
+        settings.summarizer_backend = lokalbot_core::settings::SummarizerBackend::OpenAICompatible;
+        settings.openai_base_url = "https://openrouter.ai/api/v1".into();
+        settings.openai_model = "z-ai/glm-5.3".into();
+        settings
+            .approved_remote_inference_origins
+            .push("https://openrouter.ai".into());
+    }
+    *h.launcher.lease_token.lock() = Some("token-2".into());
+    h.send("private local prompt");
+
+    assert_eq!(
+        h.launcher.requests.lock().len(),
+        1,
+        "must never silently restart a local task onto a newly chosen remote model"
+    );
+    assert!(matches!(h.session.state, SessionState::Failed(_)));
+    assert_eq!(h.session.recovery_action, Some(RecoveryAction::OpenModels));
+    assert!(h.session.queue_is_paused);
+    assert_eq!(h.session.queued_prompts.len(), 1);
+    assert_eq!(h.session.queued_prompts[0].text, "private local prompt");
+}
+
+#[test]
+fn agent_start_reacquisition_with_changed_token_fails_instead_of_leaving_stale_pi() {
+    let mut h = Harness::new();
+    h.env.settings.write().built_in_model_id = "qwen3.5-4b".into();
+    *h.launcher.track_leases.lock() = true;
+    *h.launcher.api_key.lock() = Some("token-1".into());
+    *h.launcher.lease_token.lock() = Some("token-1".into());
+    h.start();
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 0);
+
+    *h.launcher.lease_token.lock() = Some("token-2".into());
+    h.event(r#"{"type":"agent_start"}"#);
+
+    assert!(matches!(h.session.state, SessionState::Failed(_)));
+    assert_eq!(h.session.recovery_action, Some(RecoveryAction::Restart));
+    assert!(!h.session.has_live_runtime());
+    assert_eq!(
+        h.launcher.active_leases.load(Ordering::SeqCst),
+        0,
+        "stale-token AgentStart reacquisition must drop the lease and fail cleanly"
+    );
 }
 
 #[test]

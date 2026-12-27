@@ -379,6 +379,9 @@ actor LlamaServer {
     private var disabledOptionalDraftPaths: Set<String> = []
     var usesUnifiedRuntime: Bool { loadedRuntime.withLock { $0 == .unified } }
     nonisolated var usesLegacyTextRuntime: Bool { loadedRuntime.withLock { $0 == .legacyText } }
+    nonisolated var supportsToolCallingRuntime: Bool {
+        loadedRuntime.withLock { $0 == .legacyText || $0 == .projector }
+    }
     private var residencyGeneration: UUID?
     private var outputTail: LlamaServerOutputTail?
     private let startup = AsyncSingleFlight()
