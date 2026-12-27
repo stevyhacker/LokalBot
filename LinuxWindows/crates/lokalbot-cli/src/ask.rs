@@ -1,4 +1,6 @@
+#[cfg(any(target_os = "linux", test))]
 use std::collections::HashSet;
+#[cfg(any(target_os = "linux", windows, test))]
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -1198,8 +1200,9 @@ mod tests {
         let pid = std::process::id();
         assert!(pid_alive(pid));
         assert!(pid_owns_loopback_port(pid, port));
-        assert!(!pid_owns_loopback_port(pid, port.wrapping_add(1)));
+        assert!(!pid_owns_loopback_port(0, port));
         drop(listener);
+        assert!(!pid_owns_loopback_port(pid, port));
 
         if let Ok(v6_listener) = std::net::TcpListener::bind("[::1]:0") {
             let v6_port = v6_listener.local_addr().unwrap().port();
@@ -1252,6 +1255,8 @@ mod tests {
             let _ = stream.write_all(resp.as_bytes());
             let _ = stream.flush();
             let _ = stream.shutdown(std::net::Shutdown::Write);
+            let mut eof = [0u8; 64];
+            while matches!(stream.read(&mut eof), Ok(n) if n > 0) {}
         });
         let err = complete_at(
             &format!("http://127.0.0.1:{port}"),

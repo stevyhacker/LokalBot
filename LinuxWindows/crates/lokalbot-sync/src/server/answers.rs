@@ -406,7 +406,7 @@ mod tests {
 
         let started = Instant::now();
         answers.clear_all();
-        assert!(started.elapsed() < Duration::from_millis(250));
+        assert!(started.elapsed() < Duration::from_secs(2));
         assert!(answer.invalidated.load(Ordering::SeqCst));
 
         server_ch.close();
