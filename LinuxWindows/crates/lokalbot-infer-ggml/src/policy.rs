@@ -64,9 +64,10 @@ pub fn recommended_moe_placement(
                 .saturating_mul(MACOS_WIRED_CAP_PERCENT)
                 / 100
         }
-        ComputeKind::Cuda | ComputeKind::Vulkan => hardware
-            .total_vram_mib?
-            .saturating_sub(GPU_VRAM_HEADROOM_MIB),
+        ComputeKind::Cuda | ComputeKind::Vulkan => match hardware.total_vram_mib {
+            Some(vram) if vram > 0 => vram.saturating_sub(GPU_VRAM_HEADROOM_MIB),
+            _ => return Some(MoePlacement::CpuMoe { cache_mib: None }),
+        },
         ComputeKind::Cpu => return None,
     };
     if usable_mib >= profile.full_offload_mib {
@@ -386,5 +387,39 @@ mod tests {
         let plan_mac_4gb = build_launch_plan(Role::Think, "qwen4-35b-a3b", &mac_4gb, false);
         assert!(plan_mac_4gb.cpu_moe);
         assert!(plan_mac_4gb.cpu_only);
+    }
+
+    #[test]
+    fn unknown_discrete_vram_uses_cpu_moe_without_blind_full_offload() {
+        let unknown_vulkan = HardwareProfile::from_list_devices_line(
+            ComputeKind::Vulkan,
+            "Intel Arc Graphics",
+            32_768,
+        );
+        assert_eq!(unknown_vulkan.total_vram_mib, None);
+
+        let zero_cuda = HardwareProfile {
+            compute: ComputeKind::Cuda,
+            device_name: "Unknown CUDA GPU".into(),
+            total_vram_mib: Some(0),
+            free_vram_mib: None,
+            system_ram_mib: 32_768,
+            is_weak_igpu: false,
+        };
+
+        for hw in [&unknown_vulkan, &zero_cuda] {
+            assert_eq!(
+                recommended_moe_placement("qwen4-35b-a3b", hw),
+                Some(MoePlacement::CpuMoe { cache_mib: None })
+            );
+            assert_eq!(recommended_moe_cache_mib("qwen4-35b-a3b", hw), None);
+            let plan = build_launch_plan(Role::Think, "qwen4-35b-a3b", hw, false);
+            assert!(plan.cpu_moe);
+            assert!(!plan.cpu_only);
+            assert_eq!(plan.moe_cache_mib, None);
+            assert!(plan.cli_args.iter().any(|a| a == "--cpu-moe"));
+            assert!(!plan.cli_args.iter().any(|a| a == "--moe-cache-mib"));
+            assert!(!plan.cli_args.iter().any(|a| a == "-ngl"));
+        }
     }
 }

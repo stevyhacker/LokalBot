@@ -620,7 +620,11 @@ fn target_slot_for_job<B: ModelBackend>(
             .iter()
             .filter(|slot| slot.handle == target_model.handle)
             .fold(0u32, |acc, slot| {
+                let unshared =
+                    slot_unshared_checkpoint_tokens(state, target_model.handle, slot.slot_id)
+                        .min(u32::MAX as usize) as u32;
                 acc.saturating_add(active_slot_kv_reservation(slot))
+                    .saturating_add(unshared)
             });
         if active_need > 0 {
             let ctx_limit = target_model.context_tokens.unwrap_or(4_096);
@@ -662,16 +666,12 @@ fn total_live_kv_tokens<B: ModelBackend>(state: &EngineState<B>, handle: ModelHa
     live.saturating_add(unshared_checkpoints)
 }
 
-fn slot_live_and_unshared_tokens<B: ModelBackend>(
+fn slot_unshared_checkpoint_tokens<B: ModelBackend>(
     state: &EngineState<B>,
     handle: ModelHandle,
     slot_id: SlotId,
 ) -> usize {
-    let live = state
-        .slot_live_tokens
-        .get(&(handle, slot_id))
-        .map_or(0, Vec::len);
-    let unshared: usize = state
+    state
         .slot_checkpoints
         .get(&(handle, slot_id))
         .map_or(0, |list| {
@@ -684,8 +684,19 @@ fn slot_live_and_unshared_tokens<B: ModelBackend>(
                     _ => None,
                 })
                 .sum()
-        });
-    live.saturating_add(unshared)
+        })
+}
+
+fn slot_live_and_unshared_tokens<B: ModelBackend>(
+    state: &EngineState<B>,
+    handle: ModelHandle,
+    slot_id: SlotId,
+) -> usize {
+    let live = state
+        .slot_live_tokens
+        .get(&(handle, slot_id))
+        .map_or(0, Vec::len);
+    live.saturating_add(slot_unshared_checkpoint_tokens(state, handle, slot_id))
 }
 
 struct KvEvictTarget<'a> {
@@ -1055,16 +1066,19 @@ fn admit_job<B: ModelBackend>(
         .min(model_context_tokens);
     let busy_slots: HashSet<(ModelHandle, SlotId)> =
         active.iter().map(|s| (s.handle, s.slot_id)).collect();
-    let active_other_reserved: usize = active
-        .iter()
-        .filter(|s| s.handle == handle)
-        .map(|s| active_slot_kv_reservation(s) as usize)
-        .sum();
-    let active_other_live: usize = active
-        .iter()
-        .filter(|s| s.handle == handle)
-        .map(|s| slot_live_and_unshared_tokens(state, handle, s.slot_id))
-        .sum();
+    let mut active_other_footprint = 0usize;
+    let mut active_other_live = 0usize;
+    for s in active.iter().filter(|s| s.handle == handle) {
+        let s_live = state
+            .slot_live_tokens
+            .get(&(handle, s.slot_id))
+            .map_or(0, Vec::len);
+        let s_unshared = slot_unshared_checkpoint_tokens(state, handle, s.slot_id);
+        let s_reserved = (active_slot_kv_reservation(s) as usize).max(s_live);
+        active_other_live = active_other_live.saturating_add(s_live.saturating_add(s_unshared));
+        active_other_footprint =
+            active_other_footprint.saturating_add(s_reserved.saturating_add(s_unshared));
+    }
     let mut protected_slots = HashSet::new();
     let interactive_slot = SlotKind::Interactive.slot_id();
     if chosen_slot != interactive_slot
@@ -1080,7 +1094,6 @@ fn admit_job<B: ModelBackend>(
         .iter()
         .map(|&s| slot_live_and_unshared_tokens(state, handle, s))
         .sum();
-    let active_other_footprint = active_other_reserved.max(active_other_live);
     if active_other_footprint > 0
         && active_other_footprint
             .saturating_add(planned_slot_total as usize)
@@ -1147,10 +1160,29 @@ fn admit_job<B: ModelBackend>(
                         && tokens.starts_with(saved)
                 });
                 if tokens_match {
+                    state.backend.clear_slot_kv(handle, slot_id, 0)?;
                     state.slot_live_tokens.remove(&slot_key);
-                    if let Ok(restored) = state
-                        .backend
-                        .restore_prefix_anchor(handle, slot_id, anchor.id)
+                    let restore_len = anchor.token_count as usize;
+                    let restore_needed = restore_len
+                        .max(planned_slot_total as usize)
+                        .saturating_add(active_other_future);
+                    evict_idle_kv_for_headroom(
+                        state,
+                        KvEvictTarget {
+                            handle,
+                            resident_model_id: &resident_model_id,
+                            incoming_slot: slot_id,
+                            model_context_tokens: model_context_tokens as usize,
+                            needed: restore_needed,
+                        },
+                        &busy_slots,
+                        &protected_slots,
+                    )?;
+                    if total_live_kv_tokens(state, handle).saturating_add(restore_len)
+                        <= model_context_tokens as usize
+                        && let Ok(restored) = state
+                            .backend
+                            .restore_prefix_anchor(handle, slot_id, anchor.id)
                         && restored == anchor.token_count
                     {
                         cached_tokens = restored;
@@ -1220,17 +1252,40 @@ fn admit_job<B: ModelBackend>(
                     .copy_slot_kv(handle, slot, slot_id)
                     .unwrap_or(false),
                 CheckpointState::Snapshot(id) => {
-                    let restored = state
-                        .backend
-                        .restore_prefix_anchor(handle, slot_id, id)
-                        .is_ok_and(|n| n as usize == cp_len);
-                    if restored && match_len < cp_len {
-                        state
+                    state.backend.clear_slot_kv(handle, slot_id, 0)?;
+                    state.slot_live_tokens.remove(&slot_key);
+                    let restore_needed = cp_len
+                        .max(planned_slot_total as usize)
+                        .saturating_add(active_other_future);
+                    evict_idle_kv_for_headroom(
+                        state,
+                        KvEvictTarget {
+                            handle,
+                            resident_model_id: &resident_model_id,
+                            incoming_slot: slot_id,
+                            model_context_tokens: model_context_tokens as usize,
+                            needed: restore_needed,
+                        },
+                        &busy_slots,
+                        &protected_slots,
+                    )?;
+                    if total_live_kv_tokens(state, handle).saturating_add(cp_len)
+                        <= model_context_tokens as usize
+                    {
+                        let restored = state
                             .backend
-                            .truncate_slot_kv(handle, slot_id, match_len as u32)
-                            .unwrap_or(false)
+                            .restore_prefix_anchor(handle, slot_id, id)
+                            .is_ok_and(|n| n as usize == cp_len);
+                        if restored && match_len < cp_len {
+                            state
+                                .backend
+                                .truncate_slot_kv(handle, slot_id, match_len as u32)
+                                .unwrap_or(false)
+                        } else {
+                            restored
+                        }
                     } else {
-                        restored
+                        false
                     }
                 }
             }
@@ -1807,28 +1862,67 @@ fn flush_thinking_utf8(
     }
 }
 
+struct CloseInjectContext<'a> {
+    handle: ModelHandle,
+    slot_id: SlotId,
+    resident_model_id: &'a str,
+    model_context_tokens: u32,
+    effective_ctx: u32,
+    busy_slots: &'a HashSet<(ModelHandle, SlotId)>,
+}
+
 fn inject_close_sequence<B: ModelBackend>(
     state: &mut EngineState<B>,
-    slot_key: (ModelHandle, SlotId),
+    ctx: &CloseInjectContext<'_>,
     slot_pos: &mut u32,
     pending_token: &mut i32,
     history: &mut Vec<i32>,
     sampled_tok: i32,
     close_seq: &str,
-) -> Result<()> {
-    let (target_handle, slot_id) = slot_key;
-    let close_tokens = state
-        .backend
-        .tokenize(target_handle, close_seq, false, true)?;
+) -> Result<bool> {
+    let close_tokens = state.backend.tokenize(ctx.handle, close_seq, false, true)?;
     let mut sequence = Vec::with_capacity(1 + close_tokens.len());
     sequence.push(sampled_tok);
     sequence.extend_from_slice(&close_tokens);
     if sequence.len() > 1 {
         let prefill_slice = &sequence[..sequence.len() - 1];
+        if (*slot_pos).saturating_add(1 + prefill_slice.len() as u32) > ctx.effective_ctx {
+            return Ok(false);
+        }
+        let needed = prefill_slice.len();
+        let target_ctx = ctx.model_context_tokens as usize;
+        if total_live_kv_tokens(state, ctx.handle).saturating_add(needed) > target_ctx {
+            let mut protected_slots = HashSet::new();
+            let interactive_slot = SlotKind::Interactive.slot_id();
+            if ctx.slot_id != interactive_slot
+                && !ctx.busy_slots.contains(&(ctx.handle, interactive_slot))
+                && state
+                    .scheduler
+                    .slot(SlotKind::Interactive)
+                    .is_conversation_pinned(now_epoch_secs())
+            {
+                protected_slots.insert(interactive_slot);
+            }
+            evict_idle_kv_for_headroom(
+                state,
+                KvEvictTarget {
+                    handle: ctx.handle,
+                    resident_model_id: ctx.resident_model_id,
+                    incoming_slot: ctx.slot_id,
+                    model_context_tokens: target_ctx,
+                    needed,
+                },
+                ctx.busy_slots,
+                &protected_slots,
+            )?;
+            if total_live_kv_tokens(state, ctx.handle).saturating_add(needed) > target_ctx {
+                return Ok(false);
+            }
+        }
         let no_yield = AtomicBool::new(false);
         let progress = state.backend.prefill_chunk(
-            target_handle,
-            slot_id,
+            ctx.handle,
+            ctx.slot_id,
             prefill_slice,
             &[],
             *slot_pos,
@@ -1837,14 +1931,14 @@ fn inject_close_sequence<B: ModelBackend>(
         let added = (progress.tokens_processed as usize).min(prefill_slice.len());
         state
             .slot_live_tokens
-            .entry((target_handle, slot_id))
+            .entry((ctx.handle, ctx.slot_id))
             .or_default()
             .extend_from_slice(&prefill_slice[..added]);
         *slot_pos = progress.next_position;
     }
     *pending_token = *sequence.last().unwrap_or(&sampled_tok);
     history.extend_from_slice(&close_tokens);
-    Ok(())
+    Ok(true)
 }
 
 fn emit_partial_stats(slot: &ActiveSlot) {
@@ -1931,18 +2025,22 @@ fn run_decode_batch_step<B: ModelBackend>(
         false
     };
 
-    let other_active_kv_for = |active: &[ActiveSlot], self_idx: usize| -> u32 {
-        active
-            .iter()
-            .enumerate()
-            .filter(|&(i, s)| i != self_idx && s.handle == target_handle)
-            .fold(0u32, |acc, (_, s)| {
-                acc.saturating_add(s.prompt_tokens.max(s.pos.saturating_add(1)))
-            })
-    };
+    let other_active_kv_for =
+        |state: &EngineState<B>, active: &[ActiveSlot], self_idx: usize| -> u32 {
+            active
+                .iter()
+                .enumerate()
+                .filter(|&(i, s)| i != self_idx && s.handle == target_handle)
+                .fold(0u32, |acc, (_, s)| {
+                    let unshared = slot_unshared_checkpoint_tokens(state, target_handle, s.slot_id)
+                        .min(u32::MAX as usize) as u32;
+                    acc.saturating_add(s.prompt_tokens.max(s.pos.saturating_add(1)))
+                        .saturating_add(unshared)
+                })
+        };
 
     for &idx in batch_indices {
-        let other_active_kv = other_active_kv_for(active, idx);
+        let other_active_kv = other_active_kv_for(&state, active, idx);
         let slot = &mut active[idx];
         let effective_ctx = slot.model_context_tokens.saturating_sub(other_active_kv);
         let SlotStage::Decode {
@@ -2028,7 +2126,7 @@ fn run_decode_batch_step<B: ModelBackend>(
                     .saturating_sub(1)
                     as usize,
                 ThinkingMode::ModelDefault => {
-                    let default_cap = slot.model_context_tokens.saturating_sub(
+                    let default_cap = effective_ctx.saturating_sub(
                         slot.prompt_tokens
                             .saturating_add(max_steps)
                             .saturating_add(slot.close_think_tokens_len),
@@ -2282,10 +2380,21 @@ fn run_decode_batch_step<B: ModelBackend>(
         }
     };
 
+    let busy_slots: HashSet<(ModelHandle, SlotId)> =
+        active.iter().map(|s| (s.handle, s.slot_id)).collect();
+
     for ((&idx, step), outcome) in valid_indices.iter().zip(steps).zip(outcomes) {
-        let other_active_kv = other_active_kv_for(active, idx);
+        let other_active_kv = other_active_kv_for(&state, active, idx);
         let slot = &mut active[idx];
         let effective_ctx = slot.model_context_tokens.saturating_sub(other_active_kv);
+        let close_ctx = CloseInjectContext {
+            handle: target_handle,
+            slot_id: slot.slot_id,
+            resident_model_id: &slot.resident_model_id,
+            model_context_tokens: slot.model_context_tokens,
+            effective_ctx,
+            busy_slots: &busy_slots,
+        };
         let max_steps = slot.request.max_answer_tokens.max(1);
         let max_total = slot.request.max_total_tokens;
         let model_default_thinking_cap = effective_ctx.saturating_sub(
@@ -2488,20 +2597,29 @@ fn run_decode_batch_step<B: ModelBackend>(
                                 slot.request.flags.stream_thinking(),
                                 &slot.sender,
                             );
-                            if let Err(err) = inject_close_sequence(
+                            match inject_close_sequence(
                                 &mut state,
-                                (target_handle, slot.slot_id),
+                                &close_ctx,
                                 &mut slot.pos,
                                 pending_token,
                                 history,
                                 tok,
                                 &close_seq,
                             ) {
-                                slot_err = Some(err);
-                                stop_now = true;
-                                break;
+                                Ok(true) => {
+                                    let _ = slot.fsm.on_token(&close_seq);
+                                }
+                                Ok(false) => {
+                                    hit_length_limit = true;
+                                    stop_now = true;
+                                    break;
+                                }
+                                Err(err) => {
+                                    slot_err = Some(err);
+                                    stop_now = true;
+                                    break;
+                                }
                             }
-                            let _ = slot.fsm.on_token(&close_seq);
                         }
                     }
                 }
@@ -2616,18 +2734,26 @@ fn run_decode_batch_step<B: ModelBackend>(
                         stop_now = true;
                         break;
                     }
-                    if let Err(err) = inject_close_sequence(
+                    match inject_close_sequence(
                         &mut state,
-                        (target_handle, slot.slot_id),
+                        &close_ctx,
                         &mut slot.pos,
                         pending_token,
                         history,
                         tok,
                         &close_seq,
                     ) {
-                        slot_err = Some(err);
-                        stop_now = true;
-                        break;
+                        Ok(true) => {}
+                        Ok(false) => {
+                            hit_length_limit = true;
+                            stop_now = true;
+                            break;
+                        }
+                        Err(err) => {
+                            slot_err = Some(err);
+                            stop_now = true;
+                            break;
+                        }
                     }
                 }
                 ThinkingAction::Suppress => {
@@ -2666,20 +2792,29 @@ fn run_decode_batch_step<B: ModelBackend>(
                                 slot.request.flags.stream_thinking(),
                                 &slot.sender,
                             );
-                            if let Err(err) = inject_close_sequence(
+                            match inject_close_sequence(
                                 &mut state,
-                                (target_handle, slot.slot_id),
+                                &close_ctx,
                                 &mut slot.pos,
                                 pending_token,
                                 history,
                                 tok,
                                 &close_seq,
                             ) {
-                                slot_err = Some(err);
-                                stop_now = true;
-                                break;
+                                Ok(true) => {
+                                    let _ = slot.fsm.on_token(&close_seq);
+                                }
+                                Ok(false) => {
+                                    hit_length_limit = true;
+                                    stop_now = true;
+                                    break;
+                                }
+                                Err(err) => {
+                                    slot_err = Some(err);
+                                    stop_now = true;
+                                    break;
+                                }
                             }
-                            let _ = slot.fsm.on_token(&close_seq);
                         }
                     }
                 }

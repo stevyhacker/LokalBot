@@ -4603,6 +4603,21 @@ mod tests {
             cleared: Vec<u16>,
             saved: Vec<u16>,
             restored: Vec<u16>,
+            slot_kv: std::collections::HashMap<u16, usize>,
+            max_total_kv: usize,
+        }
+
+        impl PinnedEvictTracker {
+            fn record_kv(&mut self, slot: SlotId, end_pos: usize) -> Result<()> {
+                let entry = self.slot_kv.entry(slot.0).or_insert(0);
+                *entry = (*entry).max(end_pos);
+                let total: usize = self.slot_kv.values().sum();
+                self.max_total_kv = self.max_total_kv.max(total);
+                if total > 4_096 {
+                    return Err(anyhow!("unified KV overflow: total {total} > 4096"));
+                }
+                Ok(())
+            }
         }
 
         impl GgmlExecutor for PinnedEvictTracker {
@@ -4666,6 +4681,9 @@ mod tests {
             ) -> Result<()> {
                 if from_pos == 0 {
                     self.cleared.push(slot.0);
+                    self.slot_kv.remove(&slot.0);
+                } else if let Some(v) = self.slot_kv.get_mut(&slot.0) {
+                    *v = (*v).min(from_pos as usize);
                 }
                 self.inner.clear_slot_kv(handle, slot, from_pos)
             }
@@ -4684,6 +4702,7 @@ mod tests {
                 pos_start: u32,
                 request_last_logits: bool,
             ) -> Result<()> {
+                self.record_kv(slot, pos_start as usize + chunk.len())?;
                 self.inner.evaluate_prefill_chunk(
                     handle,
                     slot,
@@ -4698,11 +4717,19 @@ mod tests {
                 step: &DecodeSlotStep,
                 grammar_mask: Option<&TokenBitmaskRef>,
             ) -> Result<VerifyOutcome> {
-                self.inner.step_decode(handle, step, grammar_mask)
+                let outcome = self.inner.step_decode(handle, step, grammar_mask)?;
+                self.record_kv(
+                    step.slot,
+                    step.position as usize
+                        + step.prompt_prefix.len()
+                        + outcome.committed_tokens.len(),
+                )?;
+                Ok(outcome)
             }
-            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+            fn save_slot_state(&mut self, _handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
                 self.saved.push(slot.0);
-                self.inner.save_slot_state(handle, slot)
+                let len = self.slot_kv.get(&slot.0).copied().unwrap_or(0) as u32;
+                Ok(len.to_le_bytes().to_vec())
             }
             fn restore_slot_state(
                 &mut self,
@@ -4710,6 +4737,25 @@ mod tests {
                 slot: SlotId,
                 state: &[u8],
             ) -> Result<()> {
+                let restored_len = if state.len() >= 4 {
+                    u32::from_le_bytes([state[0], state[1], state[2], state[3]]) as usize
+                } else {
+                    0
+                };
+                let other_live: usize = self
+                    .slot_kv
+                    .iter()
+                    .filter(|&(&s, _)| s != slot.0)
+                    .map(|(_, &n)| n)
+                    .sum();
+                let total = other_live.saturating_add(restored_len);
+                if total > 4_096 {
+                    return Err(anyhow!(
+                        "unified KV overflow on restore: other_live={other_live} + restored={restored_len} > 4096"
+                    ));
+                }
+                self.slot_kv.insert(slot.0, restored_len);
+                self.max_total_kv = self.max_total_kv.max(total);
                 self.restored.push(slot.0);
                 self.inner.restore_slot_state(handle, slot, state)
             }
@@ -4838,7 +4884,14 @@ mod tests {
             follow_up_cached >= 2_099,
             "expected pinned slot restored from snapshot, got cached={follow_up_cached}"
         );
-        assert!(engine.with_backend_ref(|b| b.executor().restored.contains(&0)));
+        engine.with_backend_ref(|b| {
+            assert!(b.executor().restored.contains(&0));
+            assert!(
+                b.executor().max_total_kv <= 4_096,
+                "max_total_kv {} exceeded 4096",
+                b.executor().max_total_kv
+            );
+        });
     }
 
     #[test]
@@ -5391,5 +5444,1017 @@ mod tests {
         assert_eq!(ctx_llama_body["stopped_limit"], true);
 
         server.stop();
+    }
+
+    #[test]
+    fn unified_kv_admission_counts_active_unshared_checkpoints() {
+        use std::collections::HashMap;
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::Duration;
+
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferRequest, KvQuant, Priority, Role, SpecMode,
+            ThinkingMode,
+        };
+
+        struct UnsharedCheckpointKvExecutor {
+            n_ctx: usize,
+            slot_kv: HashMap<u16, usize>,
+            shared_with: HashMap<u16, u16>,
+            max_total_kv: usize,
+            saw_unshared_copy: bool,
+            decode_enter_tx: Option<mpsc::Sender<()>>,
+            decode_gate_rx: Option<mpsc::Receiver<()>>,
+        }
+
+        impl UnsharedCheckpointKvExecutor {
+            fn physical_total_kv(&self) -> usize {
+                self.slot_kv
+                    .iter()
+                    .filter(|(s, _)| !self.shared_with.contains_key(s))
+                    .map(|(_, &n)| n)
+                    .sum()
+            }
+
+            fn record_kv(&mut self, slot: SlotId, end_pos: usize) -> Result<()> {
+                let entry = self.slot_kv.entry(slot.0).or_insert(0);
+                *entry = (*entry).max(end_pos);
+                let total = self.physical_total_kv();
+                self.max_total_kv = self.max_total_kv.max(total);
+                if total > self.n_ctx {
+                    return Err(anyhow!(
+                        "unified KV overflow with unshared checkpoints: {total} > {}",
+                        self.n_ctx
+                    ));
+                }
+                Ok(())
+            }
+        }
+
+        impl GgmlExecutor for UnsharedCheckpointKvExecutor {
+            fn open_model(
+                &mut self,
+                _handle: ModelHandle,
+                _spec: &ModelLoadSpec,
+                _budget: &MemoryBudget,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn close_model(&mut self, _handle: ModelHandle) -> Result<()> {
+                Ok(())
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                Ok(text
+                    .split_whitespace()
+                    .map(|w| match w {
+                        "alpha" => 10,
+                        "beta" => 20,
+                        "gamma" => 30,
+                        _ => 40,
+                    })
+                    .collect())
+            }
+            fn token_to_piece(
+                &mut self,
+                _handle: ModelHandle,
+                _token: i32,
+                _special: bool,
+            ) -> Result<String> {
+                Ok("x".into())
+            }
+            fn is_eog(&self, _handle: ModelHandle, token: i32) -> bool {
+                token == 2
+            }
+            fn apply_chat_template(
+                &self,
+                _handle: ModelHandle,
+                messages: &[ChatMessage],
+                _add_generation_prompt: bool,
+            ) -> Result<String> {
+                Ok(messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "))
+            }
+            fn vocab_pieces(&mut self, _handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                Ok(Arc::new(vec!["x".into(); 16]))
+            }
+            fn supports_partial_kv_rollback(&self, _handle: ModelHandle) -> bool {
+                false
+            }
+            fn copy_slot_kv(
+                &mut self,
+                _handle: ModelHandle,
+                from: SlotId,
+                to: SlotId,
+            ) -> Result<bool> {
+                let len = self.slot_kv.get(&from.0).copied().unwrap_or(0);
+                self.slot_kv.insert(to.0, len);
+                self.shared_with.insert(to.0, from.0);
+                self.saw_unshared_copy = true;
+                Ok(true)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                _handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                if from_pos == 0 {
+                    self.slot_kv.remove(&slot.0);
+                    self.shared_with.remove(&slot.0);
+                    self.shared_with.retain(|_, src| *src != slot.0);
+                } else if let Some(v) = self.slot_kv.get_mut(&slot.0) {
+                    *v = (*v).min(from_pos as usize);
+                }
+                Ok(())
+            }
+            fn set_abort_flag(
+                &mut self,
+                _handle: ModelHandle,
+                _flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                _handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                _request_last_logits: bool,
+            ) -> Result<()> {
+                self.record_kv(slot, pos_start as usize + chunk.len())
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                if step.slot == SlotId(2)
+                    && let Some(tx) = self.decode_enter_tx.take()
+                {
+                    let _ = tx.send(());
+                    if let Some(rx) = self.decode_gate_rx.take() {
+                        let _ = rx.recv_timeout(Duration::from_secs(2));
+                    }
+                }
+                let pending = match &step.rows {
+                    DecodeRows::Exact { pending_token, .. }
+                    | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+                };
+                self.record_kv(step.slot, step.position as usize + 1)?;
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: vec![pending],
+                    emitted_token: 3,
+                    first_word_confidence: Some(0.9),
+                    emitted_logprob: None,
+                    top_logprobs: Vec::new(),
+                    verdict: AheadVerdict {
+                        proposed_tokens: Vec::new(),
+                        accepted_prefix: 0,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn save_slot_state(&mut self, _handle: ModelHandle, _slot: SlotId) -> Result<Vec<u8>> {
+                Ok(vec![1])
+            }
+            fn restore_slot_state(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _state: &[u8],
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn compute_embeddings(
+                &mut self,
+                _handle: ModelHandle,
+                _inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                Ok(Vec::new())
+            }
+            fn encode_media(
+                &mut self,
+                _handle: ModelHandle,
+                _media: &MediaInput,
+                _scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                Ok(MediaEmbeddings {
+                    token_count: 0,
+                    hidden_dim: 0,
+                    values: Vec::new(),
+                })
+            }
+        }
+
+        let (enter_tx, enter_rx) = mpsc::channel();
+        let (gate_tx, gate_rx) = mpsc::channel();
+        let exec = UnsharedCheckpointKvExecutor {
+            n_ctx: 64,
+            slot_kv: HashMap::new(),
+            shared_with: HashMap::new(),
+            max_total_kv: 0,
+            saw_unshared_copy: false,
+            decode_enter_tx: Some(enter_tx),
+            decode_gate_rx: Some(gate_rx),
+        };
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "hybrid64".into(),
+                model_path: PathBuf::from("/nonexistent/hybrid64.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 64,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                cpu_only: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        let seed_ac = InferRequest {
+            request_id: 1,
+            role: Role::Autocomplete,
+            priority: Priority::Autocomplete,
+            model_id: "hybrid64".into(),
+            model_path: "/nonexistent/hybrid64.gguf".into(),
+            prompt: "alpha ".repeat(21),
+            max_answer_tokens: 0,
+            prefill_only: true,
+            thinking_mode: ThinkingMode::HardOff,
+            ..Default::default()
+        };
+        engine.submit(seed_ac, &mut |_| {}).unwrap();
+        assert!(engine.with_backend_ref(|b| b.executor().saw_unshared_copy));
+
+        let e1 = Arc::clone(&engine);
+        let t1 = thread::spawn(move || {
+            let req = InferRequest {
+                request_id: 2,
+                role: Role::Autocomplete,
+                priority: Priority::Autocomplete,
+                model_id: "hybrid64".into(),
+                model_path: "/nonexistent/hybrid64.gguf".into(),
+                prompt: "beta ".repeat(20),
+                max_answer_tokens: 16,
+                thinking_mode: ThinkingMode::HardOff,
+                ..Default::default()
+            };
+            let mut done = false;
+            e1.submit(req, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    done = true;
+                }
+            })
+            .unwrap();
+            assert!(done);
+        });
+
+        enter_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("slot 2 entered decode with unshared checkpoint");
+
+        let e2 = Arc::clone(&engine);
+        let t2 = thread::spawn(move || {
+            let req = InferRequest {
+                request_id: 3,
+                role: Role::Think,
+                priority: Priority::Interactive,
+                model_id: "hybrid64".into(),
+                model_path: "/nonexistent/hybrid64.gguf".into(),
+                prompt: "gamma ".repeat(12),
+                max_answer_tokens: 4,
+                thinking_mode: ThinkingMode::HardOff,
+                ..Default::default()
+            };
+            let mut done = false;
+            e2.submit(req, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    done = true;
+                }
+            })
+            .unwrap();
+            assert!(done);
+        });
+
+        thread::sleep(Duration::from_millis(40));
+        let _ = gate_tx.send(());
+        t1.join().unwrap();
+        t2.join().unwrap();
+
+        engine.with_backend_ref(|b| {
+            assert!(
+                b.executor().max_total_kv <= 64,
+                "max_total_kv {} exceeded 64",
+                b.executor().max_total_kv
+            );
+        });
+    }
+
+    #[test]
+    fn forced_thinking_close_evicts_idle_sibling_kv_before_injecting_close_tokens() {
+        use std::collections::HashMap;
+
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferFlags, InferRequest, KvQuant, Priority, Role,
+            SpecMode, ThinkingMode,
+        };
+
+        struct CloseEvictExecutor {
+            n_ctx: usize,
+            vocab: Vec<Vec<u8>>,
+            slot_kv: HashMap<u16, usize>,
+            cleared_slots: Vec<u16>,
+            max_total_kv: usize,
+            think_steps: usize,
+        }
+
+        impl CloseEvictExecutor {
+            fn record_kv(&mut self, slot: SlotId, end_pos: usize) -> Result<()> {
+                let entry = self.slot_kv.entry(slot.0).or_insert(0);
+                *entry = (*entry).max(end_pos);
+                let total: usize = self.slot_kv.values().sum();
+                self.max_total_kv = self.max_total_kv.max(total);
+                if total > self.n_ctx {
+                    return Err(anyhow!(
+                        "unified KV overflow during forced close: {total} > {}",
+                        self.n_ctx
+                    ));
+                }
+                Ok(())
+            }
+        }
+
+        impl GgmlExecutor for CloseEvictExecutor {
+            fn open_model(
+                &mut self,
+                _handle: ModelHandle,
+                _spec: &ModelLoadSpec,
+                _budget: &MemoryBudget,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn close_model(&mut self, _handle: ModelHandle) -> Result<()> {
+                Ok(())
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                if text == "</think>\n" {
+                    return Ok(vec![4, 5]);
+                }
+                let count = text.split_whitespace().count().max(1);
+                Ok((0..count).map(|i| 10 + (i as i32)).collect())
+            }
+            fn token_to_bytes(
+                &mut self,
+                _handle: ModelHandle,
+                token: i32,
+                _special: bool,
+            ) -> Result<Vec<u8>> {
+                Ok(self
+                    .vocab
+                    .get(token as usize)
+                    .cloned()
+                    .unwrap_or_else(|| b"x".to_vec()))
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                Ok(
+                    String::from_utf8_lossy(&self.token_to_bytes(handle, token, special)?)
+                        .into_owned(),
+                )
+            }
+            fn is_eog(&self, _handle: ModelHandle, token: i32) -> bool {
+                token == 0
+            }
+            fn apply_chat_template(
+                &self,
+                _handle: ModelHandle,
+                messages: &[ChatMessage],
+                _add_generation_prompt: bool,
+            ) -> Result<String> {
+                Ok(messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "))
+            }
+            fn vocab_pieces(&mut self, _handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                Ok(Arc::new(
+                    self.vocab
+                        .iter()
+                        .map(|b| String::from_utf8_lossy(b).into_owned())
+                        .collect(),
+                ))
+            }
+            fn thinking_dialect_override(&self, _handle: ModelHandle) -> Option<ThinkingDialect> {
+                Some(ThinkingDialect::QwenThinkTag)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                _handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                if from_pos == 0 {
+                    self.cleared_slots.push(slot.0);
+                    self.slot_kv.remove(&slot.0);
+                } else if let Some(v) = self.slot_kv.get_mut(&slot.0) {
+                    *v = (*v).min(from_pos as usize);
+                }
+                Ok(())
+            }
+            fn set_abort_flag(
+                &mut self,
+                _handle: ModelHandle,
+                _flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                _handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                _request_last_logits: bool,
+            ) -> Result<()> {
+                self.record_kv(slot, pos_start as usize + chunk.len())
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                let pending = match &step.rows {
+                    DecodeRows::Exact { pending_token, .. }
+                    | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+                };
+                self.record_kv(
+                    step.slot,
+                    step.position as usize + step.prompt_prefix.len() + 1,
+                )?;
+                let emitted = if step.slot == SlotId(2) {
+                    0
+                } else if pending == 5 {
+                    6
+                } else if pending == 6 {
+                    0
+                } else if self.think_steps == 0 {
+                    self.think_steps += 1;
+                    1
+                } else {
+                    self.think_steps += 1;
+                    2
+                };
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: vec![pending],
+                    emitted_token: emitted,
+                    first_word_confidence: Some(0.9),
+                    emitted_logprob: None,
+                    top_logprobs: Vec::new(),
+                    verdict: AheadVerdict {
+                        proposed_tokens: Vec::new(),
+                        accepted_prefix: 0,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn save_slot_state(&mut self, _handle: ModelHandle, _slot: SlotId) -> Result<Vec<u8>> {
+                Ok(vec![1])
+            }
+            fn restore_slot_state(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _state: &[u8],
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn compute_embeddings(
+                &mut self,
+                _handle: ModelHandle,
+                _inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                Ok(Vec::new())
+            }
+            fn encode_media(
+                &mut self,
+                _handle: ModelHandle,
+                _media: &MediaInput,
+                _scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                Ok(MediaEmbeddings {
+                    token_count: 0,
+                    hidden_dim: 0,
+                    values: Vec::new(),
+                })
+            }
+        }
+
+        let vocab = vec![
+            b"<eos>".to_vec(),
+            b"<think>".to_vec(),
+            b"t".to_vec(),
+            b"u".to_vec(),
+            b"</think>".to_vec(),
+            b"\n".to_vec(),
+            br#"{"ok":true}"#.to_vec(),
+        ];
+        let exec = CloseEvictExecutor {
+            n_ctx: 16,
+            vocab,
+            slot_kv: HashMap::new(),
+            cleared_slots: Vec::new(),
+            max_total_kv: 0,
+            think_steps: 0,
+        };
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap();
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "close16".into(),
+                model_path: PathBuf::from("/nonexistent/close16.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 16,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                cpu_only: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        let idle_ac = InferRequest {
+            request_id: 1,
+            role: Role::Autocomplete,
+            priority: Priority::Autocomplete,
+            model_id: "close16".into(),
+            model_path: "/nonexistent/close16.gguf".into(),
+            prompt: "a b c d e f".into(),
+            max_answer_tokens: 1,
+            thinking_mode: ThinkingMode::HardOff,
+            ..Default::default()
+        };
+        engine.submit(idle_ac, &mut |_| {}).unwrap();
+
+        let cleared_before = engine.with_backend_ref(|b| b.executor().cleared_slots.len());
+        let chat = InferRequest {
+            request_id: 2,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: "close16".into(),
+            model_path: "/nonexistent/close16.gguf".into(),
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "one two three four".into(),
+            }],
+            max_answer_tokens: 4,
+            thinking_mode: ThinkingMode::ModelDefault,
+            flags: InferFlags(InferFlags::STREAM_THINKING),
+            ..Default::default()
+        };
+        let mut answer = String::new();
+        engine
+            .submit(chat, &mut |ev| {
+                if ev.kind == InferEventKind::AnswerDelta {
+                    answer.push_str(&ev.text);
+                }
+            })
+            .unwrap();
+
+        assert_eq!(answer, r#"{"ok":true}"#);
+        engine.with_backend_ref(|b| {
+            let new_clears = &b.executor().cleared_slots[cleared_before..];
+            assert!(
+                new_clears.contains(&2),
+                "expected idle slot 2 evicted before close injection: {new_clears:?}"
+            );
+            assert!(
+                b.executor().max_total_kv <= 16,
+                "max_total_kv {} exceeded 16",
+                b.executor().max_total_kv
+            );
+        });
+    }
+
+    #[test]
+    fn dflash2_model_default_thinking_spec_cap_respects_sibling_effective_ctx() {
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::Duration;
+
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferFlags, InferRequest, KvQuant, Priority, Role,
+            SpecMode, ThinkingMode,
+        };
+
+        struct DFlashEffectiveCtxExecutor {
+            vocab: Vec<Vec<u8>>,
+            slot0_opened_tx: Option<mpsc::Sender<()>>,
+            slot0_wait_sibling_rx: Option<mpsc::Receiver<()>>,
+            slot1_prefill_active: bool,
+            limits_while_sibling_active: Vec<usize>,
+            slot0_step: usize,
+        }
+
+        impl GgmlExecutor for DFlashEffectiveCtxExecutor {
+            fn open_model(
+                &mut self,
+                _handle: ModelHandle,
+                _spec: &ModelLoadSpec,
+                _budget: &MemoryBudget,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn close_model(&mut self, _handle: ModelHandle) -> Result<()> {
+                Ok(())
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                if text == "</think>\n" {
+                    return Ok(vec![3]);
+                }
+                if text == "SIBLING1024" {
+                    self.slot1_prefill_active = true;
+                    return Ok((0..1_024).map(|i| 10 + i).collect());
+                }
+                let count = text.split_whitespace().count().max(1);
+                Ok((0..count).map(|i| 10 + (i as i32)).collect())
+            }
+            fn token_to_bytes(
+                &mut self,
+                _handle: ModelHandle,
+                token: i32,
+                _special: bool,
+            ) -> Result<Vec<u8>> {
+                Ok(self
+                    .vocab
+                    .get(token as usize)
+                    .cloned()
+                    .unwrap_or_else(|| b"x".to_vec()))
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                Ok(
+                    String::from_utf8_lossy(&self.token_to_bytes(handle, token, special)?)
+                        .into_owned(),
+                )
+            }
+            fn is_eog(&self, _handle: ModelHandle, token: i32) -> bool {
+                token == 0
+            }
+            fn apply_chat_template(
+                &self,
+                _handle: ModelHandle,
+                messages: &[ChatMessage],
+                _add_generation_prompt: bool,
+            ) -> Result<String> {
+                Ok(messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "))
+            }
+            fn vocab_pieces(&mut self, _handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                Ok(Arc::new(
+                    self.vocab
+                        .iter()
+                        .map(|b| String::from_utf8_lossy(b).into_owned())
+                        .collect(),
+                ))
+            }
+            fn thinking_dialect_override(&self, _handle: ModelHandle) -> Option<ThinkingDialect> {
+                Some(ThinkingDialect::QwenThinkTag)
+            }
+            fn active_spec_mode(&self, _handle: ModelHandle) -> Option<SpecMode> {
+                Some(SpecMode::DFlash2)
+            }
+            fn draft_block_limit(&self, _handle: ModelHandle) -> Option<usize> {
+                Some(8)
+            }
+            fn propose_draft_tokens(
+                &mut self,
+                _handle: ModelHandle,
+                slot: SlotId,
+                _pos0: u32,
+                _last_token: i32,
+                limit: usize,
+            ) -> Result<Vec<i32>> {
+                if slot == SlotId(0) && self.slot1_prefill_active {
+                    self.limits_while_sibling_active.push(limit);
+                }
+                Ok(vec![2; limit])
+            }
+            fn clear_slot_kv(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _from_pos: u32,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn set_abort_flag(
+                &mut self,
+                _handle: ModelHandle,
+                _flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                _handle: ModelHandle,
+                slot: SlotId,
+                _chunk: &[i32],
+                _pos_start: u32,
+                _request_last_logits: bool,
+            ) -> Result<()> {
+                if slot == SlotId(1) {
+                    self.slot1_prefill_active = true;
+                }
+                Ok(())
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                let (pending, proposals) = match &step.rows {
+                    DecodeRows::Exact {
+                        pending_token,
+                        acceptable_proposals,
+                    } => (*pending_token, acceptable_proposals.as_slice()),
+                    DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[][..]),
+                };
+                if step.slot == SlotId(1) {
+                    self.slot1_prefill_active = false;
+                    return Ok(VerifyOutcome {
+                        slot: step.slot,
+                        committed_tokens: vec![pending],
+                        emitted_token: 0,
+                        first_word_confidence: Some(0.9),
+                        emitted_logprob: None,
+                        top_logprobs: Vec::new(),
+                        verdict: AheadVerdict {
+                            proposed_tokens: Vec::new(),
+                            accepted_prefix: 0,
+                            front_lookahead_hits: 0,
+                        },
+                    });
+                }
+                self.slot0_step += 1;
+                if self.slot0_step == 1
+                    && let Some(tx) = self.slot0_opened_tx.take()
+                {
+                    let _ = tx.send(());
+                    if let Some(rx) = self.slot0_wait_sibling_rx.take() {
+                        let _ = rx.recv_timeout(Duration::from_secs(2));
+                    }
+                    return Ok(VerifyOutcome {
+                        slot: step.slot,
+                        committed_tokens: vec![pending],
+                        emitted_token: 1,
+                        first_word_confidence: Some(0.9),
+                        emitted_logprob: None,
+                        top_logprobs: Vec::new(),
+                        verdict: AheadVerdict {
+                            proposed_tokens: Vec::new(),
+                            accepted_prefix: 0,
+                            front_lookahead_hits: 0,
+                        },
+                    });
+                }
+                if pending == 4 {
+                    return Ok(VerifyOutcome {
+                        slot: step.slot,
+                        committed_tokens: vec![pending],
+                        emitted_token: 0,
+                        first_word_confidence: Some(0.9),
+                        emitted_logprob: None,
+                        top_logprobs: Vec::new(),
+                        verdict: AheadVerdict {
+                            proposed_tokens: proposals.to_vec(),
+                            accepted_prefix: 0,
+                            front_lookahead_hits: 0,
+                        },
+                    });
+                }
+                let mut committed = Vec::with_capacity(1 + proposals.len());
+                committed.push(pending);
+                committed.extend_from_slice(proposals);
+                let emitted = if pending == 3 { 4 } else { 2 };
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: committed,
+                    emitted_token: emitted,
+                    first_word_confidence: Some(0.9),
+                    emitted_logprob: None,
+                    top_logprobs: Vec::new(),
+                    verdict: AheadVerdict {
+                        proposed_tokens: proposals.to_vec(),
+                        accepted_prefix: proposals.len() as u32,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn save_slot_state(&mut self, _handle: ModelHandle, _slot: SlotId) -> Result<Vec<u8>> {
+                Ok(vec![1])
+            }
+            fn restore_slot_state(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _state: &[u8],
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn compute_embeddings(
+                &mut self,
+                _handle: ModelHandle,
+                _inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                Ok(Vec::new())
+            }
+            fn encode_media(
+                &mut self,
+                _handle: ModelHandle,
+                _media: &MediaInput,
+                _scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                Ok(MediaEmbeddings {
+                    token_count: 0,
+                    hidden_dim: 0,
+                    values: Vec::new(),
+                })
+            }
+        }
+
+        let (opened_tx, opened_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let vocab = vec![
+            b"<eos>".to_vec(),
+            b"<think>".to_vec(),
+            b"t".to_vec(),
+            b"</think>\n".to_vec(),
+            b"ok".to_vec(),
+        ];
+        let exec = DFlashEffectiveCtxExecutor {
+            vocab,
+            slot0_opened_tx: Some(opened_tx),
+            slot0_wait_sibling_rx: Some(go_rx),
+            slot1_prefill_active: false,
+            limits_while_sibling_active: Vec::new(),
+            slot0_step: 0,
+        };
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "dflash1k".into(),
+                model_path: PathBuf::from("/nonexistent/dflash1k.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 1_036,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::DFlash2,
+                cpu_moe: false,
+                cpu_only: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        let e0 = Arc::clone(&engine);
+        let t0 = thread::spawn(move || {
+            let req = InferRequest {
+                request_id: 1,
+                role: Role::Think,
+                priority: Priority::Interactive,
+                model_id: "dflash1k".into(),
+                model_path: "/nonexistent/dflash1k.gguf".into(),
+                messages: vec![ChatMessage {
+                    role: "user".into(),
+                    content: "one two three four".into(),
+                }],
+                max_answer_tokens: 4,
+                thinking_mode: ThinkingMode::ModelDefault,
+                flags: InferFlags(InferFlags::STREAM_THINKING | InferFlags::ENABLE_SPECULATIVE),
+                ..Default::default()
+            };
+            let mut answer = String::new();
+            e0.submit(req, &mut |ev| {
+                if ev.kind == InferEventKind::AnswerDelta {
+                    answer.push_str(&ev.text);
+                }
+            })
+            .unwrap();
+            assert_eq!(answer, "ok");
+        });
+
+        opened_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("slot 0 entered step 1");
+
+        let e1 = Arc::clone(&engine);
+        let t1 = thread::spawn(move || {
+            let req = InferRequest {
+                request_id: 2,
+                role: Role::Think,
+                priority: Priority::Processing,
+                model_id: "dflash1k".into(),
+                model_path: "/nonexistent/dflash1k.gguf".into(),
+                prompt: "SIBLING1024".into(),
+                max_answer_tokens: 2,
+                thinking_mode: ThinkingMode::HardOff,
+                ..Default::default()
+            };
+            let mut done = false;
+            e1.submit(req, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    done = true;
+                }
+            })
+            .unwrap();
+            assert!(done);
+        });
+
+        thread::sleep(Duration::from_millis(30));
+        let _ = go_tx.send(());
+        t0.join().unwrap();
+        t1.join().unwrap();
+
+        engine.with_backend_ref(|b| {
+            let limits = &b.executor().limits_while_sibling_active;
+            assert!(
+                !limits.is_empty(),
+                "expected DFlash proposal while sibling prefill was active"
+            );
+            assert!(
+                limits.iter().all(|&lim| lim <= 2),
+                "DFlash proposal limits {limits:?} exceeded sibling-bounded effective_ctx cap (<= 2)"
+            );
+        });
     }
 }
