@@ -419,6 +419,9 @@ impl Host {
             self.start(sharing);
             return;
         }
+        if should_cancel_active_questions(running.sharing, sharing) {
+            self.bridge.responder.cancel_all();
+        }
         running.publisher.update(Context {
             sharing,
             mac_name: self.environment.computer_name(),
@@ -677,6 +680,32 @@ impl Host {
             (self.emit)(self.snapshot.clone());
         }
     }
+}
+
+pub(crate) fn should_cancel_active_questions(old: Sharing, new: Sharing) -> bool {
+    if !new.enabled {
+        return true;
+    }
+    if old.answers_questions && !new.answers_questions {
+        return true;
+    }
+    let old_classes = old.data_classes.effective();
+    let new_classes = new.data_classes.effective();
+    let class_removed = (old_classes.meetings && !new_classes.meetings)
+        || (old_classes.transcripts && !new_classes.transcripts)
+        || (old_classes.digests && !new_classes.digests)
+        || (old_classes.timeline && !new_classes.timeline)
+        || (old_classes.window_titles && !new_classes.window_titles)
+        || (old_classes.people && !new_classes.people)
+        || (old_classes.projects && !new_classes.projects);
+    if class_removed {
+        return true;
+    }
+    let rank = |window: super::sharing::HistoryWindow| match window {
+        super::sharing::HistoryWindow::All => u32::MAX,
+        other => other.days(),
+    };
+    rank(new.history) < rank(old.history)
 }
 
 fn routable(addresses: &[String]) -> Vec<String> {

@@ -350,6 +350,64 @@ final class CompanionAskResponderTests: XCTestCase {
         await fulfillment(of: [output.finished], timeout: 1)
         XCTAssertEqual(output.failure, "That day is not shared with this device.")
     }
+
+    func testStreamDoesNotStallOnWhitespaceAroundCitationsAndPunctuation() {
+        let stream = CompanionAnswerStream()
+        var streamed = ""
+        for partial in [
+            "We agreed ",
+            "We agreed [meeting:",
+            "We agreed [meeting:\(shortID)]",
+            "We agreed [meeting:\(shortID)].",
+            "We agreed [meeting:\(shortID)]. Next ",
+            "We agreed [meeting:\(shortID)]. Next  step [screen:42] .",
+        ] {
+            if let delta = stream.next(partial) {
+                streamed += delta
+            }
+        }
+        XCTAssertEqual(streamed, "We agreed [1]. Next step [2].")
+    }
+
+    func testCitationsExcludeUnsharedMeetingsOutsideHistoryWindow() async throws {
+        let oldMeeting = Meeting(
+            id: UUID(uuidString: "99999999-8A4E-4D2B-9B1E-0A1B2C3D4E01")!,
+            title: "Secret old meeting",
+            appName: "Zoom",
+            startedAt: Date().addingTimeInterval(-90 * 86_400),
+            endedAt: Date().addingTimeInterval(-90 * 86_400 + 1_800),
+            relativePath: "meetings/2026/07/old")
+        let oldShortID = SessionLookup.shortID(oldMeeting.id)
+        var evidence = ChatEvidence()
+        evidence.addMeeting(oldMeeting.id)
+        let engine = CompanionScriptedEngine([
+            #"{"tool": "search_meetings", "arguments": {"query": "earlier"}}"#,
+            "FINAL_ANSWER:\nMentioned earlier [meeting:\(oldShortID)].",
+        ])
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        settings.companionHistory = .days30
+        let shared = meeting
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { settings },
+            makeEngine: { engine },
+            tools: { CompanionFakeRunner(evidence: evidence) },
+            meetings: { [shared, oldMeeting] }))
+        let output = CompanionCollectingOutput()
+        responder.answer(try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-unshared",
+            conversationId: "c-unshared",
+            question: "What happened?")), output: output)
+        await fulfillment(of: [output.finished], timeout: 10)
+
+        XCTAssertNil(output.failure)
+        let result = try JSONDecoder().decode(
+            CompanionAskResult.self,
+            from: Data(try XCTUnwrap(output.result).utf8))
+        XCTAssertEqual(result.citations.count, 1)
+        XCTAssertNil(result.citations.first?.meetingId)
+        XCTAssertEqual(result.citations.first?.label, "Meeting")
+    }
 }
 
 private final class CompanionScriptedEngine: TextEngine {

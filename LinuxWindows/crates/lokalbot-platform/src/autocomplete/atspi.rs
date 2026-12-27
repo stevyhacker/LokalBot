@@ -923,6 +923,16 @@ impl Reader {
             cursor = self.bus.parent(&node);
         }
         fixed.window_relative = frame.and_then(|_| self.window_origin(obj, pid));
+        if let Some(reason) = super::site_refusal(
+            &self.policy,
+            &fixed.app_name,
+            &fixed.app_id,
+            &fixed.window_title,
+            fixed.url.as_deref(),
+        ) {
+            fixed.refusal = Some(Refusal::Blocked(reason));
+            return Some(fixed);
+        }
         let placeholder = attributes
             .get("placeholder-text")
             .map_or("", String::as_str);
@@ -1069,6 +1079,7 @@ impl Reader {
                             app_id: fixed.app_id.clone(),
                             pid: fixed.pid,
                             window_title: fixed.window_title.clone(),
+                            url: fixed.url.clone(),
                             selected_text: selected_clean,
                             before,
                             after,

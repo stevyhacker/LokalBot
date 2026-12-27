@@ -327,9 +327,12 @@ pub enum AutocompleteCommand {
         field_id: u64,
         app_name: String,
         app_id: String,
+        window_title: String,
+        url: Option<String>,
         before: String,
         selected: String,
         after: String,
+        force_activated: bool,
     },
     Accepted {
         field_id: u64,

@@ -308,6 +308,85 @@ class ViewModelTest {
     }
 
     @Test
+    fun `ask caps conversation history to last 6 turns and strips citations`() = runTest {
+        val sent = mutableListOf<AskRequest>()
+        val recording = object : CompanionRepository by repository {
+            override fun ask(request: AskRequest): Flow<AskEvent> {
+                sent += request
+                val result = me.dotenv.lokalbot.companion.data.model.AskResult(
+                    requestId = request.requestId,
+                    answer = "Answer to ${request.question} [1][2]",
+                    citations = emptyList(),
+                    engineLabel = "Fixture",
+                    location = me.dotenv.lokalbot.companion.data.model.AnswerLocation.Mac,
+                    answeredAt = TestLibrary.now.toString(),
+                )
+                return flowOf(AskEvent.Done(result))
+            }
+        }
+        val viewModel = AskViewModel(recording)
+        for (i in 1..8) {
+            viewModel.ask("Question $i")
+        }
+        val lastHistory = sent.last().history
+        assertThat(lastHistory).hasSize(12)
+        assertThat(lastHistory.first().text).isEqualTo("Question 2")
+        assertThat(lastHistory[1].text).isEqualTo("Answer to Question 2")
+        assertThat(lastHistory.none { it.text.contains("[1]") || it.text.contains("[2]") }).isTrue()
+    }
+
+    @Test
+    fun `retry reuses failed turn requestId in place without duplicating turns`() = runTest {
+        val sent = mutableListOf<AskRequest>()
+        var failFirst = true
+        val flaky = object : CompanionRepository by repository {
+            override fun ask(request: AskRequest): Flow<AskEvent> {
+                sent += request
+                return if (failFirst) {
+                    failFirst = false
+                    flowOf(AskEvent.Failed("Temporary failure", macUnreachable = false))
+                } else {
+                    repository.ask(request)
+                }
+            }
+        }
+        val viewModel = AskViewModel(flaky)
+        viewModel.ask("What did Maya ask me?")
+        val failed = viewModel.state.value.turns.single()
+        assertThat(failed.phase).isEqualTo(TurnPhase.Failed)
+
+        viewModel.retry(failed.request.requestId)
+        assertThat(viewModel.state.value.turns).hasSize(1)
+        val retried = viewModel.state.value.turns.single()
+        assertThat(retried.request.requestId).isEqualTo(failed.request.requestId)
+        assertThat(retried.phase).isEqualTo(TurnPhase.Done)
+        assertThat(sent.map { it.requestId }).containsExactly(failed.request.requestId, failed.request.requestId)
+    }
+
+    @Test
+    fun `queued questions persist in conversations across ViewModel recreation`() = runTest {
+        val offline = object : CompanionRepository by repository {
+            override fun ask(request: AskRequest): Flow<AskEvent> =
+                flowOf(AskEvent.Failed("No route to the Mac", macUnreachable = true))
+        }
+        val first = AskViewModel(offline)
+        first.ask("What is due tomorrow?")
+        val request = first.state.value.turns.single().request
+        first.askWhenMacIsBack(request.requestId)
+
+        val recreated = AskViewModel(offline)
+        val conversation = recreated.state.value.conversations.firstOrNull { it.id == request.conversationId }
+        assertThat(conversation).isNotNull()
+        assertThat(conversation!!.title).isEqualTo("What is due tomorrow?")
+        assertThat(conversation.queued.map { it.requestId }).containsExactly(request.requestId)
+
+        recreated.openConversation(request.conversationId)
+        val restored = recreated.state.value.turns.single()
+        assertThat(restored.request.requestId).isEqualTo(request.requestId)
+        assertThat(restored.phase).isEqualTo(TurnPhase.Queued)
+    }
+
+    @Test
     fun `pairing confirms the Mac, then waits for approval`() {
         val validLink = PairingLinkFixture.link(TestLibrary.now.epochSecond + 300)
         var approved: PairOutcome = PairOutcome.Failed("Your Mac said no.")

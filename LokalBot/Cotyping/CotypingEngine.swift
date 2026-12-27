@@ -185,6 +185,9 @@ final class CotypingEngine: CotypingCompleting {
         let engine = try await makeEngine()
         let (completion, requiredPrefix) = completionRequest(for: request)
         let raw = try await engine.complete(completion)
+        if request.isRawPrompt {
+            return CotypingNormalizationResult(text: raw, suppression: nil)
+        }
         let reply = restoresWordSpace ? Self.restoringWordSpace(raw, for: request) : raw
         return Self.normalize(reply, requiredPrefix: requiredPrefix, for: request)
     }
@@ -197,6 +200,10 @@ final class CotypingEngine: CotypingCompleting {
         let raw: String
         do {
             raw = try await engine.completeStreaming(completion) { cumulative in
+                if request.isRawPrompt {
+                    onPartial(CotypingNormalizationResult(text: cumulative, suppression: nil))
+                    return
+                }
                 guard cumulative.count > requiredPrefix.count || requiredPrefix.isEmpty else { return }
                 let reply = restoresWordSpace ? Self.restoringWordSpace(cumulative, for: request) : cumulative
                 onPartial(Self.normalize(reply, requiredPrefix: requiredPrefix, for: request))
@@ -206,6 +213,9 @@ final class CotypingEngine: CotypingCompleting {
             onPartial(result)
             return result
         }
+        if request.isRawPrompt {
+            return CotypingNormalizationResult(text: raw, suppression: nil)
+        }
         let reply = restoresWordSpace ? Self.restoringWordSpace(raw, for: request) : raw
         return Self.normalize(reply, requiredPrefix: requiredPrefix, for: request)
     }
@@ -213,7 +223,7 @@ final class CotypingEngine: CotypingCompleting {
     private func completionRequest(for request: CotypingRequest) -> (CompletionRequest, requiredPrefix: String) {
         var prompt = request.prompt
         var requiredPrefix = ""
-        if healsCaretBoundary {
+        if healsCaretBoundary && !request.isRawPrompt {
             let healed = LocalLlamaCotypingEngine.healedGeneration(for: request)
             prompt = healed.prompt
             requiredPrefix = String(decoding: healed.requiredPrefixUTF8, as: UTF8.self)
@@ -224,7 +234,7 @@ final class CotypingEngine: CotypingCompleting {
             topP: request.topP, topK: request.topK, minP: request.minP,
             repeatPenalty: request.repeatPenalty, seed: request.seed,
             stop: request.isMultiLine ? [] : ["\n"], requiredPrefix: requiredPrefix,
-            checkFirstWord: healsCaretBoundary && request.wordPrefixAtCaret.isEmpty)
+            checkFirstWord: healsCaretBoundary && !request.isRawPrompt && request.wordPrefixAtCaret.isEmpty)
         return (completion, requiredPrefix)
     }
 
@@ -250,6 +260,9 @@ final class CotypingEngine: CotypingCompleting {
 
     nonisolated static func normalize(_ raw: String, requiredPrefix: String,
                                       for request: CotypingRequest) -> CotypingNormalizationResult {
+        if request.isRawPrompt {
+            return CotypingNormalizationResult(text: raw, suppression: nil)
+        }
         guard !requiredPrefix.isEmpty else { return CotypingTextNormalizer.normalizeDetailed(raw, for: request) }
         guard raw.hasPrefix(requiredPrefix) else {
             return CotypingNormalizationResult(text: "", suppression: raw.isEmpty ? .emptyGeneration : .wordCompletionMismatch)

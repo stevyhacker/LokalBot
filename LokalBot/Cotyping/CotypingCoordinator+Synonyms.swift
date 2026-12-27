@@ -1,23 +1,31 @@
 import Foundation
 
 extension CotypingCoordinator {
-    func scheduleSelectionSynonymsIfNeeded(for focus: CotypingFocus) {
-        let settings = settingsProvider()
-        guard isRunning,
-              settings.cotypingSelectionSynonyms,
-              !isMeetingRecordingActive(),
-              !isPausedForLowPowerMode,
-              let selection = focus.selection,
-              let selectedText = CotypingSynonyms.eligibleSelection(selection.selectedText) else {
-            cancelSelectionSynonyms()
-            return
+    func synonymsDisabledReason(
+        for focus: CotypingFocus,
+        settings: AppSettings,
+        forceActivated: Bool,
+        checkBrowserDomains: Bool = true
+    ) -> String? {
+        guard settings.cotypingSelectionSynonyms else {
+            return "Selection synonyms are off."
         }
-        guard CotypingAvailability.disabledReason(
+        guard !isMeetingRecordingActive() else {
+            return CotypingMeetingPause.reason
+        }
+        if isPausedForLowPowerMode, !forceActivated {
+            return CotypingLowPowerPause.reason
+        }
+        guard let selection = focus.selection else {
+            return "No text selected."
+        }
+        return CotypingAvailability.disabledReason(
             enabled: settings.cotypingEnabled,
             excludedApps: settings.cotypingExcludedAppList,
-            excludedDomains: settings.cotypingExcludedDomainList,
+            excludedDomains: checkBrowserDomains ? settings.cotypingExcludedDomainList : [],
             suggestInIntegratedTerminals: settings.cotypingSuggestInIntegratedTerminals,
             appOverrides: settings.cotypingAppOverrides,
+            forceActivated: forceActivated,
             selfBundleID: selfBundleID,
             focus: CotypingFocus(
                 appName: focus.appName,
@@ -27,7 +35,25 @@ extension CotypingCoordinator {
                 focusIdentityKey: focus.focusIdentityKey,
                 host: focus.host,
                 isPrivateWindow: focus.isPrivateWindow,
-                selection: selection)) == nil else {
+                selection: selection))
+    }
+
+    func scheduleSelectionSynonymsIfNeeded(for focus: CotypingFocus) {
+        let settings = settingsProvider()
+        guard isRunning,
+              let selection = focus.selection,
+              let selectedText = CotypingSynonyms.eligibleSelection(selection.selectedText) else {
+            cancelSelectionSynonyms()
+            return
+        }
+        let deferBrowserDomainCheck = focus.host == nil
+            && CotypingSurfaceClassifier.classify(bundleID: focus.bundleID) == .browser
+            && CotypingBrowserDomain.hasConfiguredExclusions(settings.cotypingExcludedDomainList)
+        guard synonymsDisabledReason(
+            for: focus,
+            settings: settings,
+            forceActivated: false,
+            checkBrowserDomains: !deferBrowserDomainCheck) == nil else {
             cancelSelectionSynonyms()
             return
         }
@@ -46,17 +72,42 @@ extension CotypingCoordinator {
         synonymDwellTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(delayMs))
             guard let self, !Task.isCancelled, work == self.synonymGeneration else { return }
-            await self.generateSelectionSynonyms(for: selection, work: work)
+            await self.generateSelectionSynonyms(
+                for: focus,
+                selection: selection,
+                work: work,
+                forceActivated: false,
+                refreshForURL: true)
         }
     }
 
-    func requestSynonymsNow(for selection: CotypingSelectionSnapshot) {
+    func requestSynonymsNow(for focus: CotypingFocus, forceActivated: Bool = false) {
+        let settings = settingsProvider()
+        guard isRunning,
+              let selection = focus.selection,
+              CotypingSynonyms.eligibleSelection(selection.selectedText) != nil else {
+            cancelSelectionSynonyms()
+            return
+        }
+        if let reason = synonymsDisabledReason(
+            for: focus,
+            settings: settings,
+            forceActivated: forceActivated) {
+            cancelSelectionSynonyms()
+            state = .disabled(reason)
+            return
+        }
         cancelSelectionSynonyms()
         synonymGeneration &+= 1
         let work = synonymGeneration
         synonymDwellTask = Task { [weak self] in
             guard let self, !Task.isCancelled, work == self.synonymGeneration else { return }
-            await self.generateSelectionSynonyms(for: selection, work: work)
+            await self.generateSelectionSynonyms(
+                for: focus,
+                selection: selection,
+                work: work,
+                forceActivated: forceActivated,
+                refreshForURL: false)
         }
     }
 
@@ -67,20 +118,43 @@ extension CotypingCoordinator {
     }
 
     private func generateSelectionSynonyms(
-        for selection: CotypingSelectionSnapshot,
-        work: UInt64
+        for focus: CotypingFocus,
+        selection: CotypingSelectionSnapshot,
+        work: UInt64,
+        forceActivated: Bool,
+        refreshForURL: Bool
     ) async {
         guard isRunning, work == synonymGeneration else { return }
-        guard let selectedText = CotypingSynonyms.eligibleSelection(selection.selectedText) else { return }
+        let settings = settingsProvider()
+        let activeFocus: CotypingFocus
+        if refreshForURL,
+           CotypingBrowserDomain.hasConfiguredExclusions(settings.cotypingExcludedDomainList),
+           CotypingSurfaceClassifier.classify(bundleID: focus.bundleID) == .browser {
+            guard let validated = await focusTracker.refreshForValidation(includeURL: true),
+                  isRunning, work == synonymGeneration, !Task.isCancelled else { return }
+            activeFocus = validated
+        } else {
+            activeFocus = focus
+        }
+        guard synonymsDisabledReason(
+            for: activeFocus,
+            settings: settingsProvider(),
+            forceActivated: forceActivated) == nil,
+              let activeSelection = activeFocus.selection,
+              activeSelection.focusIdentityKey == selection.focusIdentityKey,
+              let selectedText = CotypingSynonyms.eligibleSelection(activeSelection.selectedText),
+              selectedText == CotypingSynonyms.eligibleSelection(selection.selectedText) else {
+            return
+        }
         let prompt = CotypingSynonyms.prompt(
-            before: selection.precedingText,
+            before: activeSelection.precedingText,
             selected: selectedText,
-            after: selection.trailingText,
+            after: activeSelection.trailingText,
             limit: CotypingSynonyms.defaultLimit)
         let request = CotypingRequest(
             prompt: prompt,
-            prefixText: selection.precedingText,
-            trailingText: selection.trailingText,
+            prefixText: activeSelection.precedingText,
+            trailingText: activeSelection.trailingText,
             isMultiLine: true,
             maxTokens: 48,
             maxWords: 20,
@@ -93,12 +167,28 @@ extension CotypingCoordinator {
             generation: generation,
             currentWordOnly: false,
             useSmartQuotes: false,
+            isRawPrompt: true,
             logitBoosts: [])
         do {
             let result = try await engine.generate(request)
             guard isRunning, work == synonymGeneration, !Task.isCancelled else { return }
-            guard let liveSelection = focusTracker.focus.selection,
-                  liveSelection.focusIdentityKey == selection.focusIdentityKey,
+            let liveFocus = focusTracker.focus
+            let currentSettings = settingsProvider()
+            let checkLiveFocus = CotypingFocus(
+                appName: liveFocus.appName,
+                bundleID: liveFocus.bundleID,
+                capability: liveFocus.capability,
+                field: liveFocus.field,
+                focusIdentityKey: liveFocus.focusIdentityKey,
+                host: liveFocus.host ?? activeFocus.host,
+                isPrivateWindow: liveFocus.isPrivateWindow,
+                selection: liveFocus.selection)
+            guard synonymsDisabledReason(
+                for: checkLiveFocus,
+                settings: currentSettings,
+                forceActivated: forceActivated) == nil,
+                  let liveSelection = liveFocus.selection,
+                  liveSelection.focusIdentityKey == activeSelection.focusIdentityKey,
                   CotypingSynonyms.eligibleSelection(liveSelection.selectedText) == selectedText else {
                 return
             }
@@ -108,19 +198,19 @@ extension CotypingCoordinator {
                 limit: CotypingSynonyms.defaultLimit)
             guard !candidates.isEmpty else { return }
             let syntheticField = CotypingField(
-                appName: selection.appName,
-                bundleID: selection.bundleID,
-                processID: selection.processID,
-                role: selection.role,
-                focusIdentityKey: selection.focusIdentityKey,
-                precedingText: selection.precedingText,
-                trailingText: selection.trailingText,
+                appName: activeSelection.appName,
+                bundleID: activeSelection.bundleID,
+                processID: activeSelection.processID,
+                role: activeSelection.role,
+                focusIdentityKey: activeSelection.focusIdentityKey,
+                precedingText: activeSelection.precedingText,
+                trailingText: activeSelection.trailingText,
                 selectionLength: selectedText.count,
-                caretRect: selection.selectionRect,
-                inputFrameRect: selection.inputFrameRect,
+                caretRect: activeSelection.selectionRect,
+                inputFrameRect: activeSelection.inputFrameRect,
                 isSecure: false,
-                caretIsExact: selection.caretIsExact,
-                fieldStyle: selection.fieldStyle)
+                caretIsExact: activeSelection.caretIsExact,
+                fieldStyle: activeSelection.fieldStyle)
             let pickerItems = candidates.map { word in
                 CotypingPickerItem(label: word, insertion: word)
             }

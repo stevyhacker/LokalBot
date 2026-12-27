@@ -585,6 +585,16 @@ impl Reader {
             if crate::privacy::is_browser(&fixed.app_name, &fixed.app_id) {
                 fixed.url = self.document_url(element);
             }
+            if let Some(reason) = super::site_refusal(
+                &self.policy,
+                &fixed.app_name,
+                &fixed.app_id,
+                &fixed.window_title,
+                fixed.url.as_deref(),
+            ) {
+                fixed.refusal = Some(Refusal::Blocked(reason));
+                return Some(fixed);
+            }
             let single_line_field =
                 fixed.single_line != Some(false) && control != UIA_DocumentControlTypeId;
             if fixed.url.is_some()
@@ -1027,6 +1037,7 @@ impl Reader {
                 app_id: fixed.app_id.clone(),
                 pid: fixed.pid,
                 window_title: fixed.window_title.clone(),
+                url: fixed.url.clone(),
                 selected_text: selected_clean,
                 before,
                 after,

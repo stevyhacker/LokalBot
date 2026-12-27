@@ -45,14 +45,32 @@ enum CompanionAskCitations {
 }
 
 final class CompanionAnswerStream {
+    private static let markerPrefixes = ["[meeting:", "[meetings:", "[screen:", "[file:", "[note:"]
+
     private(set) var sent = ""
 
     func next(_ partial: String) -> String? {
-        let display = ChatCitationParser.extract(partial).display
+        let stripped = Self.withoutPartialMarker(partial)
+        let extracted = ChatCitationParser.extract(stripped).display
+        let display = Self.cleanedForStreaming(extracted)
         guard display.count > sent.count, display.hasPrefix(sent) else { return nil }
         let delta = String(display.dropFirst(sent.count))
         sent = display
         return delta
+    }
+
+    private static func withoutPartialMarker(_ text: String) -> String {
+        guard let bracket = text.lastIndex(of: "[") else { return text }
+        let suffix = text[bracket...]
+        guard !suffix.contains("]") else { return text }
+        let writing = markerPrefixes.contains { $0.hasPrefix(suffix) || suffix.hasPrefix($0) }
+        return writing ? String(text[..<bracket]) : text
+    }
+
+    private static func cleanedForStreaming(_ text: String) -> String {
+        text.replacingOccurrences(of: #"[ \t]+([.,;:!?])"#, with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: #"(?<=\S)[ \t]{2,}"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -151,7 +169,8 @@ final class CompanionAskResponder {
                     output.delta(delta)
                 }
                 try Task.checkCancellation()
-                let mapped = CompanionAskCitations.map(answer, meetings: dependencies.meetings())
+                let sharedMeetings = dependencies.meetings().filter { meetingIDs.contains($0.id) }
+                let mapped = CompanionAskCitations.map(answer, meetings: sharedMeetings)
                 let result = CompanionAskResult(
                     requestId: request.requestId,
                     answer: mapped.answer,

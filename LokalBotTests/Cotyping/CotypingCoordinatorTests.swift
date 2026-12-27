@@ -966,4 +966,86 @@ final class CotypingCoordinatorTests: XCTestCase {
         coordinator.lowPowerModeChanged()
         XCTAssertEqual(coordinator.state, .idle)
     }
+
+    func testSelectionSynonymsRespectPrivacyRecordingAndUseRawPrompt() async throws {
+        settings.cotypingEnabled = true
+        settings.cotypingSelectionSynonyms = true
+        settings.cotypingExcludedApps = "SecretApp"
+        settings.cotypingExcludedDomains = "bank.example.com"
+        engine.result = .success(" rapid\n2. swift\n3. quick")
+
+        func selectionFocus(
+            appName: String = "Safari",
+            bundleID: String = "com.apple.Safari",
+            host: String? = "docs.example.com",
+            isPrivateWindow: Bool = false
+        ) -> CotypingFocus {
+            let snapshot = CotypingSelectionSnapshot(
+                appName: appName,
+                bundleID: bundleID,
+                processID: 42,
+                role: "AXTextArea",
+                focusIdentityKey: "field-1",
+                selectedText: "fast",
+                precedingText: "This was very ",
+                trailingText: " today.",
+                selectionRect: CGRect(x: 10, y: 10, width: 40, height: 18),
+                inputFrameRect: CGRect(x: 0, y: 0, width: 400, height: 200),
+                fieldStyle: nil,
+                caretIsExact: true)
+            return CotypingFocus(
+                appName: appName,
+                bundleID: bundleID,
+                capability: .blocked("Text selected."),
+                field: nil,
+                focusIdentityKey: "field-1",
+                host: host,
+                isPrivateWindow: isPrivateWindow,
+                selection: snapshot)
+        }
+
+        var recording = true
+        let coordinator = CotypingCoordinator(
+            engine: engine,
+            settingsProvider: { self.settings },
+            learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isMeetingRecordingActive: { recording },
+            selfBundleID: "me.dotenv.LokalBot.tests",
+            stats: stats)
+        coordinator.isRunning = true
+        defer { coordinator.stop() }
+
+        coordinator.requestSynonymsNow(for: selectionFocus(), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled(CotypingMeetingPause.reason))
+        XCTAssertTrue(engine.requests.isEmpty)
+
+        recording = false
+        coordinator.requestSynonymsNow(for: selectionFocus(isPrivateWindow: true), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Disabled in private browser windows."))
+
+        coordinator.requestSynonymsNow(for: selectionFocus(host: "app.bank.example.com"), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Disabled on app.bank.example.com."))
+
+        coordinator.requestSynonymsNow(for: selectionFocus(host: nil), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Cannot verify this browser site — Cotyping paused."))
+
+        coordinator.requestSynonymsNow(
+            for: selectionFocus(appName: "SecretApp", bundleID: "com.example.secret", host: nil),
+            forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Disabled in SecretApp."))
+
+        settings.cotypingSelectionSynonyms = false
+        coordinator.requestSynonymsNow(for: selectionFocus(), forceActivated: true)
+        XCTAssertEqual(coordinator.state, .disabled("Selection synonyms are off."))
+        XCTAssertTrue(engine.requests.isEmpty)
+
+        settings.cotypingSelectionSynonyms = true
+        coordinator.requestSynonymsNow(for: selectionFocus(), forceActivated: true)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while engine.requests.isEmpty, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(engine.requests.count, 1)
+        XCTAssertEqual(engine.requests.first?.isRawPrompt, true)
+    }
 }

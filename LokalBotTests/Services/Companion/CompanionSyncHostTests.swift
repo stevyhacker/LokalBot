@@ -173,6 +173,33 @@ final class CompanionSyncHostTests: XCTestCase {
     }
 
     @MainActor
+    func testShouldCancelActiveQuestionsWhenSharingNarrows() {
+        let base = CompanionSharing()
+        XCTAssertFalse(CompanionHost.shouldCancelActiveQuestions(from: base, to: base))
+
+        var noAsk = base
+        noAsk.answersQuestions = false
+        XCTAssertTrue(CompanionHost.shouldCancelActiveQuestions(from: base, to: noAsk))
+
+        var noMeetings = base
+        noMeetings.dataClasses.meetings = false
+        XCTAssertTrue(CompanionHost.shouldCancelActiveQuestions(from: base, to: noMeetings))
+
+        var noTitles = base
+        noTitles.dataClasses.windowTitles = false
+        XCTAssertTrue(CompanionHost.shouldCancelActiveQuestions(from: base, to: noTitles))
+
+        var narrowedHistory = base
+        narrowedHistory.history = .days30
+        XCTAssertTrue(CompanionHost.shouldCancelActiveQuestions(from: base, to: narrowedHistory))
+        XCTAssertFalse(CompanionHost.shouldCancelActiveQuestions(from: narrowedHistory, to: base))
+
+        var recordingsOff = base
+        recordingsOff.acceptsRecordings = false
+        XCTAssertFalse(CompanionHost.shouldCancelActiveQuestions(from: base, to: recordingsOff))
+    }
+
+    @MainActor
     private func makeStubHost(
         factory: CompanionServerFactory,
         bridgeTimeouts: CompanionHost.BridgeTimeouts = .standard,

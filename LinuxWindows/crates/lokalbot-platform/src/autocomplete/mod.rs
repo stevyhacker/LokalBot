@@ -72,6 +72,7 @@ pub struct SelectionSnapshot {
     pub app_id: String,
     pub pid: u32,
     pub window_title: String,
+    pub url: Option<String>,
     pub selected_text: String,
     pub before: String,
     pub after: String,
@@ -80,6 +81,34 @@ pub struct SelectionSnapshot {
     pub caret_exact: bool,
     pub style: Option<FieldStyle>,
     pub target: InsertTarget,
+}
+
+#[cfg(any(target_os = "linux", windows, test))]
+pub(crate) fn site_refusal(
+    policy: &ReadPolicy,
+    app_name: &str,
+    app_id: &str,
+    window_title: &str,
+    url: Option<&str>,
+) -> Option<&'static str> {
+    if crate::privacy::is_private_window(window_title) {
+        return Some(policy::reasons::EXCLUDED_SITE);
+    }
+    let host = url.and_then(policy::host_from_url);
+    if policy::is_host_disabled(host.as_deref(), &policy.excluded_domains)
+        || crate::privacy::is_excluded_url(url, &policy.capture_excluded_domains)
+    {
+        return Some(policy::reasons::EXCLUDED_SITE);
+    }
+    let has_site_rules = policy.excluded_domains.iter().any(|d| !d.trim().is_empty())
+        || policy
+            .capture_excluded_domains
+            .iter()
+            .any(|d| !d.trim().is_empty());
+    if has_site_rules && crate::privacy::is_browser(app_name, app_id) && host.is_none() {
+        return Some(policy::reasons::UNVERIFIABLE_SITE);
+    }
+    None
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1005,5 +1034,63 @@ mod tests {
         CELL.with(|cell| {
             *cell.borrow_mut() = None;
         });
+    }
+
+    #[test]
+    fn site_refusal_blocks_private_windows_excluded_domains_and_unverifiable_browsers() {
+        let policy = ReadPolicy {
+            enabled: true,
+            excluded_domains: vec!["bank.example.com".into()],
+            capture_excluded_domains: vec!["vault.example.org".into()],
+            ..ReadPolicy::default()
+        };
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Inbox - Incognito",
+                Some("https://mail.example.com"),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Banking",
+                Some("https://app.bank.example.com/transfer"),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Vault",
+                Some("https://vault.example.org/items"),
+            ),
+            Some(policy::reasons::EXCLUDED_SITE)
+        );
+        assert_eq!(
+            site_refusal(&policy, "Google Chrome", "google-chrome", "Tab", None),
+            Some(policy::reasons::UNVERIFIABLE_SITE)
+        );
+        assert_eq!(
+            site_refusal(
+                &policy,
+                "Google Chrome",
+                "google-chrome",
+                "Docs",
+                Some("https://docs.example.com/a"),
+            ),
+            None
+        );
+        assert_eq!(
+            site_refusal(&policy, "Notes", "notes", "Scratchpad", None),
+            None
+        );
     }
 }

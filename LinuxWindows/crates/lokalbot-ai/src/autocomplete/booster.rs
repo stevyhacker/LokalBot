@@ -62,11 +62,21 @@ impl PersonalizationBooster {
     }
 
     pub fn prune(&mut self, now: DateTime<Utc>) -> bool {
-        let before = self.snapshot.clone();
-        self.snapshot.unigrams.retain(|_, e| is_retained(e, now));
-        prune_context_map(&mut self.snapshot.bigrams, now);
-        prune_context_map(&mut self.snapshot.trigrams, now);
-        self.snapshot != before
+        let mut removed = false;
+        self.snapshot.unigrams.retain(|_, e| {
+            let keep = is_retained(e, now);
+            if !keep {
+                removed = true;
+            }
+            keep
+        });
+        if prune_context_map(&mut self.snapshot.bigrams, now) {
+            removed = true;
+        }
+        if prune_context_map(&mut self.snapshot.trigrams, now) {
+            removed = true;
+        }
+        removed
     }
 
     pub fn record(&mut self, before: &str, accepted: &str, now: DateTime<Utc>) -> bool {
@@ -335,11 +345,27 @@ fn increment_context(
     }
 }
 
-fn prune_context_map(map: &mut BTreeMap<String, BTreeMap<String, Entry>>, now: DateTime<Utc>) {
+fn prune_context_map(
+    map: &mut BTreeMap<String, BTreeMap<String, Entry>>,
+    now: DateTime<Utc>,
+) -> bool {
+    let mut removed = false;
     map.retain(|_, entries| {
-        entries.retain(|_, e| is_retained(e, now));
-        !entries.is_empty()
+        entries.retain(|_, e| {
+            let keep = is_retained(e, now);
+            if !keep {
+                removed = true;
+            }
+            keep
+        });
+        if entries.is_empty() {
+            removed = true;
+            false
+        } else {
+            true
+        }
     });
+    removed
 }
 
 fn trim_context_map(map: &mut BTreeMap<String, BTreeMap<String, Entry>>, limit: usize) {
@@ -486,5 +512,19 @@ mod tests {
         let vocab = memory_vocabulary(Some("Release owner is PodgoricaOps for Q4."));
         let boosts = booster.logit_boosts("Ask ", &vocab, now);
         assert!(boosts.iter().any(|(text, _)| text == "PodgoricaOps"));
+    }
+
+    #[test]
+    fn prune_reports_changes_in_place_without_false_positives() {
+        let now = Utc::now();
+        let stale = now - Duration::days(RETENTION_DAYS + 1);
+        let mut booster = PersonalizationBooster::default();
+        assert!(!booster.prune(now));
+        booster.record("Deploy ", "LokalBot cluster", stale);
+        booster.record("Ship ", "FreshBuild now", now);
+        assert!(booster.prune(now));
+        assert!(!booster.prune(now));
+        assert!(booster.snapshot().unigrams.contains_key("freshbuild"));
+        assert!(!booster.snapshot().unigrams.contains_key("lokalbot"));
     }
 }

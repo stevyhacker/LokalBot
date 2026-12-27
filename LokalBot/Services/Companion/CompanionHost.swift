@@ -79,6 +79,26 @@ final class CompanionHost: ObservableObject {
         root.appendingPathComponent("companion", isDirectory: true).appendingPathComponent("companion.sqlite")
     }
 
+    static func shouldCancelActiveQuestions(from old: CompanionSharing, to new: CompanionSharing) -> Bool {
+        if !new.enabled { return true }
+        if old.answersQuestions && !new.answersQuestions { return true }
+        let oldClasses = old.dataClasses.effective
+        let newClasses = new.dataClasses.effective
+        let classRemoved =
+            (oldClasses.meetings && !newClasses.meetings)
+            || (oldClasses.transcripts && !newClasses.transcripts)
+            || (oldClasses.digests && !newClasses.digests)
+            || (oldClasses.timeline && !newClasses.timeline)
+            || (oldClasses.windowTitles && !newClasses.windowTitles)
+            || (oldClasses.people && !newClasses.people)
+            || (oldClasses.projects && !newClasses.projects)
+        if classRemoved { return true }
+        let rank: (CompanionHistoryWindow) -> Int = { window in
+            window == .all ? Int.max : window.rawValue
+        }
+        return rank(new.history) < rank(old.history)
+    }
+
     func apply(_ sharing: CompanionSharing) {
         guard sharing.enabled else {
             stop()
@@ -89,6 +109,9 @@ final class CompanionHost: ObservableObject {
                 stop()
                 start(sharing)
                 return
+            }
+            if Self.shouldCancelActiveQuestions(from: running.sharing, to: sharing) {
+                askResponder.cancelAll()
             }
             running.publisher.update(context: context(for: sharing))
             activeEvents?.setAcceptsRecordings(sharing.acceptsRecordings)

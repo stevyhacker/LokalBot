@@ -1420,14 +1420,63 @@ fn stream_sends_only_new_numbered_text() {
     assert_eq!(stream.next("Hello"), None);
     assert_eq!(
         stream.next("Hello [meeting:abc"),
-        Some(" ".to_string()),
-        "held until it closes"
+        None,
+        "trailing whitespace and partial citation stay held until closed"
     );
     assert_eq!(
         stream.next("Hello [meeting:abc@1:05] there"),
-        Some("[1] there".to_string())
+        Some(" [1] there".to_string())
     );
     assert_eq!(stream.next("Restarted"), None, "not an extension");
+}
+
+#[test]
+fn stream_does_not_stall_on_whitespace_around_citations_and_punctuation() {
+    let mut stream = ask::AnswerStream::default();
+    let mut streamed = String::new();
+    for partial in [
+        "We agreed ",
+        "We agreed [meeting:",
+        "We agreed [meeting:abc123]",
+        "We agreed [meeting:abc123].",
+        "We agreed [meeting:abc123]. Next ",
+        "We agreed [meeting:abc123]. Next  step [meeting:def456] .",
+    ] {
+        if let Some(delta) = stream.next(partial) {
+            streamed.push_str(&delta);
+        }
+    }
+    assert_eq!(streamed, "We agreed [1]. Next step [2].");
+}
+
+#[test]
+fn host_apply_cancels_active_questions_when_permissions_narrow() {
+    let base = sharing();
+    assert!(!host::should_cancel_active_questions(base, base));
+
+    let mut no_ask = base;
+    no_ask.answers_questions = false;
+    assert!(host::should_cancel_active_questions(base, no_ask));
+
+    let mut no_meetings = base;
+    no_meetings.data_classes.meetings = false;
+    assert!(host::should_cancel_active_questions(base, no_meetings));
+
+    let mut no_titles = base;
+    no_titles.data_classes.window_titles = false;
+    assert!(host::should_cancel_active_questions(base, no_titles));
+
+    let mut narrowed_history = base;
+    narrowed_history.history = HistoryWindow::Days30;
+    assert!(host::should_cancel_active_questions(base, narrowed_history));
+    assert!(!host::should_cancel_active_questions(
+        narrowed_history,
+        base
+    ));
+
+    let mut recordings_off = base;
+    recordings_off.accepts_recordings = false;
+    assert!(!host::should_cancel_active_questions(base, recordings_off));
 }
 
 #[test]

@@ -125,6 +125,8 @@ struct CotypingRequest: Sendable, Equatable {
 
     var useSmartQuotes: Bool = false
 
+    var isRawPrompt: Bool = false
+
     var logitBoosts: [CotypingLogitBoost] = []
 
     var precedingEndsWithWhitespace: Bool {

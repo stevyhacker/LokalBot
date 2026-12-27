@@ -16,12 +16,24 @@ use crate::Shared;
 
 const IDLE_UNLOAD: Duration = Duration::from_secs(120);
 
-#[derive(Default)]
 pub struct SpeechCache {
     loaded: Mutex<Option<Loaded>>,
+    remote_cancel: Mutex<Arc<AtomicBool>>,
     urgent: AtomicUsize,
     dictation_terms: Mutex<Option<(String, Vec<String>)>>,
     voice_loaded: AtomicBool,
+}
+
+impl Default for SpeechCache {
+    fn default() -> Self {
+        Self {
+            loaded: Mutex::new(None),
+            remote_cancel: Mutex::new(Arc::new(AtomicBool::new(false))),
+            urgent: AtomicUsize::new(0),
+            dictation_terms: Mutex::new(None),
+            voice_loaded: AtomicBool::new(false),
+        }
+    }
 }
 
 struct Loaded {
@@ -45,7 +57,11 @@ impl Drop for Urgent<'_> {
     }
 }
 
-fn server_client(settings: &Settings) -> Result<Client> {
+fn server_client(
+    shared: &Shared,
+    settings: &Settings,
+    remote_cancel: Arc<AtomicBool>,
+) -> Result<Client> {
     let local_transcription =
         crate::secrets::tolerates_unreadable_store(&settings.remote_transcription_base_url);
     let remote_key = match crate::secrets::remote_transcription_api_key() {
@@ -76,13 +92,30 @@ fn server_client(settings: &Settings) -> Result<Client> {
     if let Some(err) = fallback_error {
         return Err(err);
     }
-    Ok(Client::new(
-        &RemoteTranscription::from_settings(settings),
-        key,
-    )?)
+    let config = RemoteTranscription::from_settings(settings);
+    let expected_endpoint = config.validated_endpoint()?;
+    let live_settings = shared.settings_handle();
+    let client = Client::new(&config, key)?.with_consent_check(move || {
+        if remote_cancel.load(Ordering::Relaxed) {
+            return Err("Remote transcription was cancelled.".to_string());
+        }
+        let live = live_settings.read().clone();
+        if !is_remote(&live.transcription_model) {
+            return Err("Remote transcription was turned off.".to_string());
+        }
+        match RemoteTranscription::from_settings(&live).validated_endpoint() {
+            Ok(endpoint) if endpoint == expected_endpoint => Ok(()),
+            Ok(_) => Err("The remote transcription server URL changed.".to_string()),
+            Err(err) => Err(err.to_string()),
+        }
+    });
+    Ok(client)
 }
 
-struct ServerClient(Client);
+struct ServerClient {
+    client: Client,
+    remote_cancel: Arc<AtomicBool>,
+}
 
 impl SpeechServer for ServerClient {
     fn transcribe(
@@ -92,12 +125,15 @@ impl SpeechServer for ServerClient {
         prompt: Option<&str>,
         cancel: &AtomicBool,
     ) -> Result<String> {
+        if self.remote_cancel.load(Ordering::Relaxed) {
+            return Err(SpeechError::Cancelled.into());
+        }
         let wav = lokalbot_audio::wav_bytes(samples, lokalbot_audio::SAMPLE_RATE);
-        Ok(self.0.transcribe(&wav, language, prompt, cancel)?)
+        Ok(self.client.transcribe(&wav, language, prompt, cancel)?)
     }
 
     fn provides_word_timings(&self) -> bool {
-        self.0.provides_word_timings()
+        self.client.provides_word_timings()
     }
 
     fn transcribe_timed(
@@ -107,8 +143,13 @@ impl SpeechServer for ServerClient {
         prompt: Option<&str>,
         cancel: &AtomicBool,
     ) -> Result<lokalbot_core::remote_transcription::WindowTranscription> {
+        if self.remote_cancel.load(Ordering::Relaxed) {
+            return Err(SpeechError::Cancelled.into());
+        }
         let wav = lokalbot_audio::wav_bytes(samples, lokalbot_audio::SAMPLE_RATE);
-        Ok(self.0.transcribe_timed(&wav, language, prompt, cancel)?)
+        Ok(self
+            .client
+            .transcribe_timed(&wav, language, prompt, cancel)?)
     }
 }
 
@@ -164,10 +205,25 @@ impl SpeechCache {
         }
     }
 
+    pub fn cancel_and_evict_remote(&self) {
+        let mut cancel_slot = self.remote_cancel.lock();
+        cancel_slot.store(true, Ordering::SeqCst);
+        *cancel_slot = Arc::new(AtomicBool::new(false));
+        drop(cancel_slot);
+        let mut loaded = self.loaded.lock();
+        if loaded
+            .as_ref()
+            .is_some_and(|entry| entry.model_id.split('|').next().is_some_and(is_remote))
+        {
+            *loaded = None;
+        }
+    }
+
     fn transcriber(&self, shared: &Shared, model_id: &str) -> Result<Arc<Transcriber>> {
         let settings = shared.settings();
+        let remote_cancel = self.remote_cancel.lock().clone();
         let server = is_remote(model_id)
-            .then(|| server_client(&settings))
+            .then(|| server_client(shared, &settings, remote_cancel.clone()))
             .transpose()?;
         let identity = match &server {
             Some(client) => format!("{model_id}|{}", client.identity()),
@@ -196,7 +252,10 @@ impl SpeechCache {
                     paths,
                     threads,
                     RemoteTranscription::from_settings(&settings).transcript_engine(),
-                    Arc::new(ServerClient(client)),
+                    Arc::new(ServerClient {
+                        client,
+                        remote_cancel,
+                    }),
                 ),
                 None => match lokalbot_speech::models::find(model_id) {
                     Some(model) if model.uses_llama_runtime() => {
@@ -471,5 +530,35 @@ mod tests {
         go_on.send(()).unwrap();
         pass.join().unwrap().unwrap();
         assert_eq!(answer.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
+
+    #[test]
+    fn cancel_and_evict_remote_trips_cancel_flag_and_drops_remote_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let library =
+            lokalbot_core::Library::open(lokalbot_core::LibraryPaths::new(dir.path())).unwrap();
+        let remote_id = lokalbot_core::remote_transcription::MODEL_ID;
+        let settings = Settings {
+            transcription_model: remote_id.into(),
+            ..Default::default()
+        };
+        let shared = Shared::for_tests(library, settings, |_| {});
+        let active_cancel = shared.speech.remote_cancel.lock().clone();
+        let transcriber = Transcriber::with_server(
+            shared.library.paths(),
+            1,
+            "remote".into(),
+            Arc::new(NoWords),
+        );
+        *shared.speech.loaded.lock() = Some(Loaded {
+            model_id: format!("{remote_id}|http://127.0.0.1:9999/v1/audio/transcriptions|w|k"),
+            transcriber: Arc::new(transcriber),
+            last_used: Instant::now(),
+        });
+        assert!(shared.speech.is_loaded(remote_id));
+        shared.speech.cancel_and_evict_remote();
+        assert!(active_cancel.load(Ordering::SeqCst));
+        assert!(!shared.speech.is_loaded(remote_id));
+        assert!(!shared.speech.remote_cancel.lock().load(Ordering::SeqCst));
     }
 }

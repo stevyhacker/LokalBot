@@ -511,6 +511,28 @@ enum CotypingAXHelper {
         }
 
         if selection.length > 0 {
+            let rawInputFrameRect = CotypingAXGeometryResolver.elementFrame(element).map {
+                CotypingAXGeometryResolver.cocoaRect(fromAX: $0)
+            }
+            let inputFrameRect = resolveVisibleEditorFrame(
+                for: element,
+                rawFrame: rawInputFrameRect,
+                focusIdentityKey: focusIdentityKey)
+            let host = includeURL
+                ? resolveSurfaceCapture(
+                    element: element,
+                    processID: pid,
+                    bundleID: bundleID,
+                    role: role,
+                    subrole: subrole,
+                    focusIdentityKey: focusIdentityKey,
+                    inputFrameRect: inputFrameRect,
+                    includeSurface: false,
+                    includeURL: true,
+                    knownWindowTitle: focusedWindowTitle)
+                    .urlString
+                    .flatMap(CotypingBrowserDomain.host(fromURLString:))
+                : nil
             let selectionSnapshot = captureSelectionSnapshot(
                 element: element,
                 value: value,
@@ -525,6 +547,7 @@ enum CotypingAXHelper {
             return CotypingFocus(appName: appName, bundleID: bundleID,
                                  capability: .blocked("Text selected."), field: nil,
                                  focusIdentityKey: focusIdentityKey,
+                                 host: host,
                                  selection: selectionSnapshot)
         }
 

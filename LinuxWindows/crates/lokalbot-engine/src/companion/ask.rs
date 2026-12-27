@@ -228,7 +228,8 @@ pub struct AnswerStream {
 
 impl AnswerStream {
     pub fn next(&mut self, partial: &str) -> Option<String> {
-        let (display, _) = extract_citations(without_partial_marker(partial));
+        let (extracted, _) = extract_citations(without_partial_marker(partial));
+        let display = cleaned(&extracted);
         if display.len() <= self.sent.len() || !display.starts_with(&self.sent) {
             return None;
         }
