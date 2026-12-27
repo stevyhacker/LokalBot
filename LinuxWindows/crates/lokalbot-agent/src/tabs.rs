@@ -624,6 +624,8 @@ mod tests {
                     reasoning_dialect: ReasoningDialect::LlamaServer,
                     api: Default::default(),
                     plan: None,
+                    open_router_data_collection: None,
+                    request_overrides: None,
                 },
                 reports_session_file: false,
             }));

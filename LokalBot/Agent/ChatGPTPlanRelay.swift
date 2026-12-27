@@ -396,7 +396,7 @@ enum ChatGPTPlanRelayPolicy {
             message["role"] = "developer"
             return message
         }
-        return try JSONSerialization.data(withJSONObject: body)
+        return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
     static func shouldRetry(code: String?, message: String?, param: String?) -> Bool? {

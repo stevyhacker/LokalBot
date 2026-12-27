@@ -86,10 +86,22 @@ impl LaunchError {
     }
 }
 
+pub struct ModelLease {
+    _guard: Box<dyn std::any::Any + Send>,
+}
+
+impl ModelLease {
+    pub fn new<T: Send + 'static>(lease: T) -> Self {
+        Self {
+            _guard: Box::new(lease),
+        }
+    }
+}
+
 pub struct Launched {
     pub client: RpcClient<RequestTag>,
     pub process: Option<Arc<PiProcess>>,
-    pub lease: Option<lokalbot_ai::Lease>,
+    pub lease: Option<ModelLease>,
     pub relay: Option<Relay>,
     pub capability: Option<String>,
     pub endpoint: LlmEndpoint,
@@ -112,11 +124,23 @@ pub trait Launcher: Send + Sync {
         sink: Sink<RequestTag>,
         done: Box<dyn FnOnce(Result<Launched, LaunchError>) + Send>,
     );
+
+    fn lease_built_in(
+        &self,
+        _model_id: &str,
+        done: Box<dyn FnOnce(Result<Option<ModelLease>, String>) + Send>,
+    ) {
+        done(Ok(None));
+    }
 }
 
 pub enum SessionInput {
     Client(ClientMessage<RequestTag>),
     Launched(Result<Launched, LaunchError>),
+    ModelLeased {
+        request_id: u64,
+        result: Result<Option<ModelLease>, String>,
+    },
     Stopped,
     FailureTornDown {
         message: String,
@@ -276,7 +300,11 @@ pub struct AgentSession {
     folder: TranscriptFolder,
     client: Option<RpcClient<RequestTag>>,
     process: Option<Arc<PiProcess>>,
-    lease: Option<lokalbot_ai::Lease>,
+    lease: Option<ModelLease>,
+    built_in_model_id: Option<String>,
+    next_lease_request_id: u64,
+    lease_request_id: Option<u64>,
+    pending_leased_send: Option<PendingLeasedSend>,
     relay: Option<Relay>,
     capability: Option<String>,
     next_request_id: u64,
@@ -295,6 +323,17 @@ struct PendingSubmission {
     text: String,
     attachments: Vec<Attachment>,
     steer: bool,
+}
+
+#[derive(Clone, Debug)]
+struct PendingLeasedSend {
+    prompt: String,
+    wire_prompt: String,
+    sources: Vec<Attachment>,
+    steer: bool,
+    was_running: bool,
+    from_queue: bool,
+    pending: QueuedPrompt,
 }
 
 impl AgentSession {
@@ -340,6 +379,10 @@ impl AgentSession {
             client: None,
             process: None,
             lease: None,
+            built_in_model_id: None,
+            next_lease_request_id: 0,
+            lease_request_id: None,
+            pending_leased_send: None,
             relay: None,
             capability: None,
             next_request_id: 0,
@@ -388,7 +431,7 @@ impl AgentSession {
     }
 
     pub fn is_waiting_to_send(&self) -> bool {
-        self.pending_submission.is_some()
+        self.pending_submission.is_some() || self.pending_leased_send.is_some()
     }
 
     pub fn was_stopped(&self) -> bool {
@@ -804,18 +847,9 @@ impl AgentSession {
         }
         let was_running = self.state == SessionState::Running;
         let pending = QueuedPrompt::new(prompt, sources.clone());
-        if let Some(base) = &self.connected_endpoint {
-            let settings = self.env.settings();
-            if let Some(reason) = remote_block(base, &settings) {
-                self.composer_error = Some(reason);
-                return false;
-            }
-            if let Some(plan) = self.connected_plan
-                && !plan.is_approved(&settings)
-            {
-                self.composer_error = Some(plan.approval_required_message());
-                return false;
-            }
+        if let Some(reason) = self.destination_block_reason() {
+            self.composer_error = Some(reason);
+            return false;
         }
         let wire_prompt = match self.context_resolver().prompt(prompt, &sources) {
             Ok(wire) => wire,
@@ -824,49 +858,165 @@ impl AgentSession {
                 return false;
             }
         };
+        let dispatch = PendingLeasedSend {
+            prompt: prompt.to_string(),
+            wire_prompt,
+            sources,
+            steer,
+            was_running,
+            from_queue,
+            pending,
+        };
+        if self.built_in_model_id.is_some() && self.lease.is_none() {
+            self.is_sending = true;
+            self.composer_error = None;
+            self.pending_leased_send = Some(dispatch);
+            if self.lease_request_id.is_none() {
+                self.request_built_in_lease();
+            }
+            return true;
+        }
+        self.dispatch_send(client, dispatch);
+        true
+    }
+
+    fn dispatch_send(&mut self, client: RpcClient<RequestTag>, dispatch: PendingLeasedSend) {
         self.is_sending = true;
-        self.last_submitted_prompt = Some(pending.clone());
+        self.last_submitted_prompt = Some(dispatch.pending.clone());
         self.composer_error = None;
         self.turn_error = None;
         self.was_stopped = false;
         self.queue_is_paused = false;
         if self.session_title.is_none() {
-            self.session_title = Some(make_session_title(prompt));
+            self.session_title = Some(make_session_title(&dispatch.prompt));
         }
-        self.folder.note_user_prompt(prompt);
+        self.folder.note_user_prompt(&dispatch.prompt);
         if let Some(item) = self.folder.items().last() {
             self.message_attachments
-                .insert(item.id().to_string(), sources.clone());
+                .insert(item.id().to_string(), dispatch.sources.clone());
         }
         self.publish();
-        for source in sources {
+        for source in dispatch.sources {
             if !self.source_attachments.iter().any(|s| s.id == source.id) {
                 self.source_attachments.push(source);
             }
         }
         self.state = SessionState::Running;
         self.write_reasoning_level();
-        let command = if steer && was_running {
+        let command = if dispatch.steer && dispatch.was_running {
             PiCommand::Steer {
                 id: self.fresh_id("steer"),
-                message: wire_prompt,
+                message: dispatch.wire_prompt,
             }
         } else {
             PiCommand::Prompt {
                 id: self.fresh_id("p"),
-                message: wire_prompt,
-                streaming_behavior: was_running.then(|| "followUp".to_string()),
+                message: dispatch.wire_prompt,
+                streaming_behavior: dispatch.was_running.then(|| "followUp".to_string()),
             }
         };
         client.request(
             command,
             RequestTag::Prompt {
-                pending,
-                was_running,
-                from_queue,
+                pending: dispatch.pending,
+                was_running: dispatch.was_running,
+                from_queue: dispatch.from_queue,
             },
         );
-        true
+    }
+
+    fn destination_block_reason(&self) -> Option<String> {
+        let settings = self.env.settings();
+        if let Some(base) = &self.connected_endpoint
+            && let Some(reason) = remote_block(base, &settings)
+        {
+            return Some(reason);
+        }
+        if let Some(plan) = self.connected_plan
+            && !plan.is_approved(&settings)
+        {
+            return Some(plan.approval_required_message());
+        }
+        None
+    }
+
+    pub fn remote_approvals_did_change(&mut self) {
+        if self.state != SessionState::Running && !self.is_sending {
+            return;
+        }
+        if let Some(reason) = self.destination_block_reason() {
+            self.transition_to_failure(reason, RecoveryAction::OpenModels);
+        }
+    }
+
+    fn request_built_in_lease(&mut self) {
+        let Some(model_id) = self.built_in_model_id.clone() else {
+            return;
+        };
+        self.next_lease_request_id += 1;
+        let request_id = self.next_lease_request_id;
+        self.lease_request_id = Some(request_id);
+        let inbox = self.inbox.clone();
+        let task = self.task;
+        let generation = self.generation;
+        self.env.launcher.lease_built_in(
+            &model_id,
+            Box::new(move |result| {
+                let _ = inbox.send_blocking(TaskInput {
+                    task,
+                    generation,
+                    input: SessionInput::ModelLeased { request_id, result },
+                });
+            }),
+        );
+    }
+
+    fn on_model_leased(&mut self, request_id: u64, result: Result<Option<ModelLease>, String>) {
+        if self.lease_request_id != Some(request_id) {
+            return;
+        }
+        self.lease_request_id = None;
+        let pending_send = self.pending_leased_send.take();
+        match result {
+            Ok(lease) => {
+                let keep_lease = pending_send.is_some()
+                    || self.state == SessionState::Running
+                    || self.is_sending;
+                if keep_lease && self.lease.is_none() {
+                    self.lease = lease;
+                }
+                if let Some(mut dispatch) = pending_send {
+                    if let Some(reason) = self.destination_block_reason() {
+                        self.is_sending = false;
+                        self.composer_error = Some(reason);
+                        self.requeue_or_restore(dispatch.pending, dispatch.from_queue);
+                        if self.state == SessionState::Ready {
+                            self.release_model_between_turns();
+                        }
+                        return;
+                    }
+                    let Some(client) = self.client.clone() else {
+                        self.is_sending = false;
+                        self.requeue_or_restore(dispatch.pending, dispatch.from_queue);
+                        self.release_model_between_turns();
+                        return;
+                    };
+                    dispatch.was_running = self.state == SessionState::Running;
+                    self.dispatch_send(client, dispatch);
+                } else if self.state != SessionState::Running && !self.is_sending {
+                    self.release_model_between_turns();
+                }
+            }
+            Err(message) => {
+                if let Some(dispatch) = pending_send {
+                    self.is_sending = false;
+                    self.composer_error = Some(message);
+                    self.requeue_or_restore(dispatch.pending, dispatch.from_queue);
+                } else {
+                    log::warn!("agent built-in model lease failed: {message}");
+                }
+            }
+        }
     }
 
     pub fn queue_draft(&mut self) {
@@ -1042,6 +1192,16 @@ impl AgentSession {
 
     pub fn abort(&mut self) {
         self.queue_is_paused = true;
+        self.lease_request_id = None;
+        if let Some(dispatch) = self.pending_leased_send.take() {
+            self.is_sending = false;
+            self.composer_error =
+                Some("Stopped while waiting for the model. Nothing was sent.".into());
+            self.requeue_or_restore(dispatch.pending, dispatch.from_queue);
+            if self.state != SessionState::Running {
+                return;
+            }
+        }
         let Some(client) = self.client.clone() else {
             return;
         };
@@ -1169,6 +1329,13 @@ impl AgentSession {
                 self.on_launched(result);
                 true
             }
+            SessionInput::ModelLeased { request_id, result } => {
+                if generation != self.generation {
+                    return false;
+                }
+                self.on_model_leased(request_id, result);
+                true
+            }
             SessionInput::Preview { session, result } => {
                 if generation != self.generation || self.has_live_runtime() {
                     return false;
@@ -1208,6 +1375,10 @@ impl AgentSession {
         self.connected_plan = launched.endpoint.plan;
         self.client = Some(launched.client.clone());
         self.process = launched.process;
+        self.built_in_model_id = launched
+            .lease
+            .is_some()
+            .then(|| launched.endpoint.model.clone());
         self.lease = launched.lease;
         self.relay = launched.relay;
         self.capability = launched.capability;
@@ -1245,8 +1416,11 @@ impl AgentSession {
             self.state = SessionState::Ready;
         }
         self.deliver_pending_submission();
-        if self.state == SessionState::Ready {
+        if self.state == SessionState::Ready && !self.is_sending {
             self.maybe_deliver_queued();
+        }
+        if self.state == SessionState::Ready && !self.is_sending {
+            self.release_model_between_turns();
         }
     }
 
@@ -1259,6 +1433,12 @@ impl AgentSession {
                 self.state = SessionState::Running;
                 self.turn_error = None;
                 self.was_stopped = false;
+                if self.built_in_model_id.is_some()
+                    && self.lease.is_none()
+                    && self.lease_request_id.is_none()
+                {
+                    self.request_built_in_lease();
+                }
             }
             PiEvent::ToolExecutionStart {
                 call_id,
@@ -1280,6 +1460,9 @@ impl AgentSession {
         self.publish();
         if event == PiEvent::AgentSettled {
             self.maybe_deliver_queued();
+            if self.state == SessionState::Ready && !self.is_sending {
+                self.release_model_between_turns();
+            }
         }
     }
 
@@ -1364,6 +1547,7 @@ impl AgentSession {
                         self.queue_is_paused = true;
                         if !was_running {
                             self.state = SessionState::Ready;
+                            self.release_model_between_turns();
                         }
                         let message = response.error.unwrap_or_else(|| {
                             "The agent rejected this message. Review it before retrying.".into()
@@ -1379,6 +1563,9 @@ impl AgentSession {
                         }
                         if self.state == SessionState::Ready {
                             self.maybe_deliver_queued();
+                            if self.state == SessionState::Ready && !self.is_sending {
+                                self.release_model_between_turns();
+                            }
                         }
                     }
                     Err(error) => {
@@ -1551,8 +1738,15 @@ impl AgentSession {
         }
     }
 
+    fn release_model_between_turns(&mut self) {
+        self.lease = None;
+    }
+
     fn release_model_connection(&mut self) {
         self.lease = None;
+        self.built_in_model_id = None;
+        self.lease_request_id = None;
+        self.pending_leased_send = None;
         self.relay = None;
     }
 

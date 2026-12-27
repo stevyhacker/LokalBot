@@ -45,11 +45,50 @@ enum MainLLMRuntimePolicy {
 
     static func draftModelURL(forModelURL url: URL) -> URL? {
         let name = url.lastPathComponent
-        guard let draftFileName = ModelCatalog.entries.first(where: { $0.fileName == name })?.draftFileName else {
+        guard let entry = ModelCatalog.entries.first(where: { $0.fileName == name }),
+              let draftFileName = entry.draftFileName else {
             return nil
         }
         let candidate = url.deletingLastPathComponent().appendingPathComponent(draftFileName)
-        return FileManager.default.fileExists(atPath: candidate.path) ? candidate : nil
+        guard FileManager.default.fileExists(atPath: candidate.path) else {
+            return nil
+        }
+        if let optionalDraft = entry.optionalDraftFile,
+           optionalDraft.fileName == draftFileName,
+           !verifyOptionalDraft(
+               at: candidate,
+               expectedBytes: optionalDraft.sizeBytes,
+               expectedSHA256: optionalDraft.sha256) {
+            lokalbotLog(
+                "llama-server: ignoring invalid optional draft \(optionalDraft.fileName) for \(entry.id)")
+            return nil
+        }
+        return candidate
+    }
+
+    static func verifyOptionalDraft(
+        at url: URL,
+        expectedBytes: Int64,
+        expectedSHA256: String
+    ) -> Bool {
+        guard expectedBytes > 0,
+              ModelFileValidator.looksLikeGGUF(url),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attributes[.size] as? NSNumber)?.int64Value == expectedBytes else {
+            return false
+        }
+        let expected = expectedSHA256.lowercased()
+        let sidecarURL = url.appendingPathExtension("sha256")
+        if let sidecar = try? String(contentsOf: sidecarURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines) {
+            return sidecar.lowercased() == expected
+        }
+        guard let digest = try? SHA256Verifier.hexDigest(of: url),
+              digest.lowercased() == expected else {
+            return false
+        }
+        try? expected.write(to: sidecarURL, atomically: true, encoding: .utf8)
+        return true
     }
 
     static func moeCacheMiB(
@@ -58,8 +97,9 @@ enum MainLLMRuntimePolicy {
     ) -> Int? {
         guard let profile = largeMoEProfile(forModelID: modelID) else { return nil }
         let wiredBudgetMiB = Int((physicalMemoryBytes * macOSWiredMemoryPercent / 100) / 1_048_576)
-        guard wiredBudgetMiB < profile.fullOffloadMiB else { return nil }
-        let availableMiB = max(minimumMoECacheMiB, wiredBudgetMiB - profile.baseResidentMiB)
+        guard wiredBudgetMiB < profile.fullOffloadMiB,
+              wiredBudgetMiB >= profile.baseResidentMiB + minimumMoECacheMiB else { return nil }
+        let availableMiB = wiredBudgetMiB - profile.baseResidentMiB
         let aligned = (availableMiB / moeCacheGranularityMiB) * moeCacheGranularityMiB
         return max(minimumMoECacheMiB, aligned)
     }
@@ -158,10 +198,23 @@ enum MainLLMRuntimePolicy {
             return [:]
         }
     }
+
+    static func numericRequestOverrides(for modelID: String) -> [String: Double] {
+        var overrides: [String: Double] = [:]
+        for (key, value) in requestOverrides(for: modelID) {
+            if let number = value as? Double {
+                overrides[key] = number
+            } else if let number = value as? Int {
+                overrides[key] = Double(number)
+            }
+        }
+        return overrides
+    }
 }
 
 actor LlamaServer {
 
+    @TaskLocal static var requiresToolCallingContext = false
     static let lowMemoryThresholdBytes: UInt64 = 16 * 1_073_741_824
 
     struct MainRuntimeConfiguration: Equatable {
@@ -170,8 +223,25 @@ actor LlamaServer {
         let runtimeAllowanceBytes: Int64
     }
 
-    static func mainRuntimeConfiguration(
+    static func mainRuntimeAllowanceBytes(
+        forModelBytes weightBytes: Int64,
         physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory
+    ) -> Int64 {
+        if physicalMemoryBytes < lowMemoryThresholdBytes {
+            return 1_536 * 1_048_576
+        }
+        if weightBytes <= 4_000_000_000 {
+            return 1_536 * 1_048_576
+        }
+        if weightBytes <= 10_000_000_000 {
+            return 2_304 * 1_048_576
+        }
+        return 3 * 1_073_741_824
+    }
+
+    static func mainRuntimeConfiguration(
+        physicalMemoryBytes: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        modelBytes: Int64? = nil
     ) -> MainRuntimeConfiguration {
         if physicalMemoryBytes < lowMemoryThresholdBytes {
             return MainRuntimeConfiguration(
@@ -188,10 +258,13 @@ actor LlamaServer {
                 ],
                 runtimeAllowanceBytes: 1_536 * 1_048_576)
         }
+        let allowance = modelBytes.map {
+            mainRuntimeAllowanceBytes(forModelBytes: $0, physicalMemoryBytes: physicalMemoryBytes)
+        } ?? 3 * 1_073_741_824
         return MainRuntimeConfiguration(
             contextTokens: MainLLMRuntimePolicy.contextTokens,
             extraArgs: MainLLMRuntimePolicy.serverExtraArguments,
-            runtimeAllowanceBytes: 3 * 1_073_741_824)
+            runtimeAllowanceBytes: allowance)
     }
 
     static let shared: LlamaServer = {
@@ -320,14 +393,20 @@ actor LlamaServer {
 
 
     func ensureRunning(modelAt url: URL) async throws {
-        try await ensureRunning(modelAt: url, projectorAt: nil)
+        try await ensureRunning(modelAt: url, projectorAt: nil, requiresToolCalling: false)
     }
 
-    func ensureRunning(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
+    func ensureRunning(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        requiresToolCalling: Bool = false
+    ) async throws {
+        let needsToolCalling = requiresToolCalling || Self.requiresToolCallingContext
         while true {
             if let process, process.isRunning,
                loadedModelPath == url.path,
                loadedProjectorPath == projectorURL?.path,
+               !(needsToolCalling && usesUnifiedRuntime),
                await healthy(),
                await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
                 await registerResidency(modelAt: url, projectorAt: projectorURL)
@@ -337,24 +416,36 @@ actor LlamaServer {
                 guard let self else {
                     throw ServerError.failedToStart("server was released during startup")
                 }
-                try await self.ensureRunningOnce(modelAt: url, projectorAt: projectorURL)
+                try await self.ensureRunningOnce(
+                    modelAt: url,
+                    projectorAt: projectorURL,
+                    requiresToolCalling: needsToolCalling)
             }
-            guard loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path else { continue }
+            guard loadedModelPath == url.path,
+                  loadedProjectorPath == projectorURL?.path,
+                  !(needsToolCalling && usesUnifiedRuntime) else { continue }
             await registerResidency(modelAt: url, projectorAt: projectorURL)
             return
         }
     }
 
-    private func ensureRunningOnce(modelAt url: URL, projectorAt projectorURL: URL?) async throws {
+    private func ensureRunningOnce(
+        modelAt url: URL,
+        projectorAt projectorURL: URL?,
+        requiresToolCalling: Bool
+    ) async throws {
         if let process, process.isRunning,
            loadedModelPath == url.path,
            loadedProjectorPath == projectorURL?.path,
+           !(requiresToolCalling && usesUnifiedRuntime),
            await healthy(),
            await healthyServingExpectedConfiguration(modelAt: url, projectorAt: projectorURL) {
             return
         }
         try Task.checkCancellation()
-        if usesUnifiedRuntime, loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path {
+        let switchingForToolCalling = requiresToolCalling && usesUnifiedRuntime
+        if !switchingForToolCalling, usesUnifiedRuntime,
+           loadedModelPath == url.path, loadedProjectorPath == projectorURL?.path {
             recordUnifiedFailure(modelPath: url.path)
         }
         if let failure = failedUnified,
@@ -362,9 +453,12 @@ actor LlamaServer {
             failedUnified = nil
         }
         do {
-            try await start(modelAt: url, projectorAt: projectorURL, preferUnified: failedUnified == nil)
+            try await start(
+                modelAt: url,
+                projectorAt: projectorURL,
+                preferUnified: !requiresToolCalling && failedUnified == nil)
         } catch {
-            if !Task.isCancelled { failedUnified = nil }
+            if !Task.isCancelled && !requiresToolCalling { failedUnified = nil }
             throw error
         }
     }
@@ -562,7 +656,7 @@ actor LlamaServer {
         }
     }
 
-    private func estimatedResidentBytes(modelAt url: URL, projectorAt projectorURL: URL?) -> Int64 {
+    func estimatedResidentBytes(modelAt url: URL, projectorAt projectorURL: URL? = nil) -> Int64 {
         let launchExtraArgs = effectiveExtraArgs(modelAt: url, projectorAt: projectorURL)
         var projectorBytes: Int64 = 0
         if let projectorFlag = launchExtraArgs.firstIndex(of: "--mmproj"),
@@ -591,8 +685,19 @@ actor LlamaServer {
             let cachedTotal = Int64(profile.baseResidentMiB + cacheMiB) * 1_048_576
             return Self.saturatingAdd(cachedTotal, sidecarBytes)
         }
-        let total = Self.saturatingAdd(ModelResidency.weightBytes(at: url), sidecarBytes)
-        return Self.saturatingAdd(total, max(0, runtimeAllowanceBytes))
+        let weightBytes = ModelResidency.weightBytes(at: url)
+        let total = Self.saturatingAdd(weightBytes, sidecarBytes)
+        let allowance: Int64
+        if role == .main {
+            allowance = min(
+                max(0, runtimeAllowanceBytes),
+                Self.mainRuntimeAllowanceBytes(
+                    forModelBytes: weightBytes,
+                    physicalMemoryBytes: physicalMemoryBytes))
+        } else {
+            allowance = max(0, runtimeAllowanceBytes)
+        }
+        return Self.saturatingAdd(total, allowance)
     }
 
     private func startupFailure(_ summary: String, output: LlamaServerOutputTail) async -> String {

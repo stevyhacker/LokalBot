@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
@@ -8,6 +9,14 @@ use crate::endpoint::{Destination, ProviderApi, ReasoningDialect};
 use crate::rpc::tests::RecordingTransport;
 use crate::rpc::{LineTransport, REQUEST_TIMEOUT};
 
+struct TrackedLease(Arc<AtomicUsize>);
+
+impl Drop for TrackedLease {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 struct FakeLauncher {
     transport: Arc<RecordingTransport>,
     requests: Mutex<Vec<LaunchRequest>>,
@@ -16,6 +25,20 @@ struct FakeLauncher {
     hold: Mutex<bool>,
     held: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
     plan: Mutex<Option<SubscriptionPlan>>,
+    base_url: Mutex<String>,
+    track_leases: Mutex<bool>,
+    active_leases: Arc<AtomicUsize>,
+    lease_requests: Mutex<Vec<String>>,
+    hold_lease: Mutex<bool>,
+    held_leases: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+    lease_failure: Mutex<Option<String>>,
+}
+
+impl FakeLauncher {
+    fn issue_lease(&self) -> ModelLease {
+        self.active_leases.fetch_add(1, Ordering::SeqCst);
+        ModelLease::new(TrackedLease(self.active_leases.clone()))
+    }
 }
 
 impl Launcher for FakeLauncher {
@@ -33,20 +56,23 @@ impl Launcher for FakeLauncher {
         let client = RpcClient::new(sink, REQUEST_TIMEOUT);
         client.attach(self.transport.clone() as Arc<dyn LineTransport>);
         self.clients.lock().push(client.clone());
+        let lease = (*self.track_leases.lock()).then(|| self.issue_lease());
         let launched = Launched {
             client,
             process: None,
-            lease: None,
+            lease,
             relay: None,
             capability: None,
             endpoint: LlmEndpoint {
-                base_url: "http://127.0.0.1:17872/v1".into(),
+                base_url: self.base_url.lock().clone(),
                 model: "qwen3.5-4b".into(),
                 context_tokens: 32_768,
                 api_key: None,
                 reasoning_dialect: ReasoningDialect::LlamaServer,
                 api: ProviderApi::ChatCompletions,
                 plan: *self.plan.lock(),
+                open_router_data_collection: None,
+                request_overrides: None,
             },
             reports_session_file: false,
         };
@@ -54,6 +80,34 @@ impl Launcher for FakeLauncher {
             self.held.lock().push(Box::new(move || done(Ok(launched))));
         } else {
             done(Ok(launched));
+        }
+    }
+
+    fn lease_built_in(
+        &self,
+        model_id: &str,
+        done: Box<dyn FnOnce(Result<Option<ModelLease>, String>) + Send>,
+    ) {
+        self.lease_requests.lock().push(model_id.to_string());
+        if let Some(err) = self.lease_failure.lock().clone() {
+            if *self.hold_lease.lock() {
+                self.held_leases
+                    .lock()
+                    .push(Box::new(move || done(Err(err))));
+            } else {
+                done(Err(err));
+            }
+            return;
+        }
+        let active = self.active_leases.clone();
+        let finish = move || {
+            active.fetch_add(1, Ordering::SeqCst);
+            done(Ok(Some(ModelLease::new(TrackedLease(active)))));
+        };
+        if *self.hold_lease.lock() {
+            self.held_leases.lock().push(Box::new(finish));
+        } else {
+            finish();
         }
     }
 }
@@ -81,6 +135,13 @@ impl Harness {
             hold: Mutex::new(false),
             held: Mutex::new(Vec::new()),
             plan: Mutex::new(None),
+            base_url: Mutex::new("http://127.0.0.1:17872/v1".into()),
+            track_leases: Mutex::new(false),
+            active_leases: Arc::new(AtomicUsize::new(0)),
+            lease_requests: Mutex::new(Vec::new()),
+            hold_lease: Mutex::new(false),
+            held_leases: Mutex::new(Vec::new()),
+            lease_failure: Mutex::new(None),
         });
         let env = Arc::new(AgentEnvironment {
             library,
@@ -959,4 +1020,130 @@ fn an_approval_names_its_file_and_where_it_sits() {
     h.confirm("c1", lookup(&ws, "ls -la"));
     let request = h.session.pending_approvals()[2].clone();
     assert_eq!(h.session.approval_file(&request), None);
+}
+
+#[test]
+fn revoking_remote_approval_mid_turn_stops_running_task_but_leaves_ready_for_send() {
+    let mut h = Harness::new();
+    *h.launcher.base_url.lock() = "https://reviewed.example/v1".into();
+    h.env
+        .settings
+        .write()
+        .approved_remote_inference_origins
+        .push("https://reviewed.example".into());
+    h.start();
+
+    h.session.remote_approvals_did_change();
+    assert_eq!(h.session.state, SessionState::Ready);
+
+    h.send("Summarize my meetings");
+    h.ack(true);
+    h.event(r#"{"type":"agent_start"}"#);
+    assert_eq!(h.session.state, SessionState::Running);
+
+    h.env
+        .settings
+        .write()
+        .approved_remote_inference_origins
+        .clear();
+    h.session.remote_approvals_did_change();
+    match &h.session.state {
+        SessionState::Failed(message) => {
+            assert!(message.contains("https://reviewed.example"), "{message}")
+        }
+        other => panic!("expected failure after revocation, got {other:?}"),
+    }
+    assert_eq!(h.session.recovery_action, Some(RecoveryAction::OpenModels));
+    assert!(!h.session.has_live_runtime());
+    assert_eq!(
+        h.session.failed_prompt.as_ref().map(|p| p.text.as_str()),
+        Some("Summarize my meetings")
+    );
+
+    let mut ready_case = Harness::new();
+    *ready_case.launcher.base_url.lock() = "https://reviewed.example/v1".into();
+    ready_case
+        .env
+        .settings
+        .write()
+        .approved_remote_inference_origins
+        .push("https://reviewed.example".into());
+    ready_case.start();
+    ready_case
+        .env
+        .settings
+        .write()
+        .approved_remote_inference_origins
+        .clear();
+    ready_case.session.remote_approvals_did_change();
+    assert_eq!(ready_case.session.state, SessionState::Ready);
+    assert!(!ready_case.session.send("Go", Vec::new(), false, false));
+    assert!(ready_case.session.composer_error.is_some());
+}
+
+#[test]
+fn built_in_lease_is_released_between_turns_and_reacquired_per_turn() {
+    let mut h = Harness::new();
+    *h.launcher.track_leases.lock() = true;
+    h.start();
+    assert_eq!(
+        h.launcher.active_leases.load(Ordering::SeqCst),
+        0,
+        "an idle ready tab must not pin the built-in model"
+    );
+
+    h.send("hello");
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 1);
+    assert_eq!(h.last_line()["type"], "prompt");
+    assert_eq!(h.launcher.lease_requests.lock().as_slice(), ["qwen3.5-4b"]);
+    h.ack(true);
+    h.event(r#"{"type":"agent_start"}"#);
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 1);
+
+    h.event(r#"{"type":"agent_settled"}"#);
+    assert_eq!(h.session.state, SessionState::Ready);
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 0);
+
+    h.send("rejected");
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 1);
+    h.ack(false);
+    assert_eq!(h.session.state, SessionState::Ready);
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 0);
+
+    *h.launcher.hold_lease.lock() = true;
+    h.event(r#"{"type":"agent_start"}"#);
+    assert_eq!(h.session.state, SessionState::Running);
+    assert_eq!(h.launcher.held_leases.lock().len(), 1);
+    h.session.draft = "steer while acquiring".into();
+    h.session.submit(true);
+    assert_eq!(
+        h.launcher.held_leases.lock().len(),
+        1,
+        "AgentStart and Steer share one in-flight lease request"
+    );
+    for finish in h.launcher.held_leases.lock().drain(..) {
+        finish();
+    }
+    h.pump();
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 1);
+    assert_eq!(h.last_line()["type"], "steer");
+    h.ack(true);
+    h.event(r#"{"type":"agent_settled"}"#);
+    assert_eq!(h.launcher.active_leases.load(Ordering::SeqCst), 0);
+
+    h.session.draft = "aborted while waiting".into();
+    h.session.submit(false);
+    assert!(h.session.is_waiting_to_send());
+    h.session.abort();
+    assert!(!h.session.is_waiting_to_send());
+    assert_eq!(h.session.draft, "aborted while waiting");
+    for finish in h.launcher.held_leases.lock().drain(..) {
+        finish();
+    }
+    h.pump();
+    assert_eq!(
+        h.launcher.active_leases.load(Ordering::SeqCst),
+        0,
+        "a late lease after abort must be dropped immediately"
+    );
 }

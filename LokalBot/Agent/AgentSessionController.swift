@@ -813,8 +813,10 @@ final class AgentSessionController: ObservableObject {
         let generation = lifecycleGeneration
         let broker = broker
         let wait = Task {
-            try await broker.lease(.mainLLM, model: builtInModel, priority: .interactive,
-                                   purpose: "agent session")
+            try await LlamaServer.$requiresToolCallingContext.withValue(true) {
+                try await broker.lease(.mainLLM, model: builtInModel, priority: .interactive,
+                                       purpose: "agent session")
+            }
         }
         modelWaits.insert(wait)
         let lease: InferenceLease
