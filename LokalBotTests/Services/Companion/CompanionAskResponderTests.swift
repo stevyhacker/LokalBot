@@ -425,11 +425,13 @@ final class CompanionAskResponderTests: XCTestCase {
     }
 
     func testMeetingsDisabledExcludesMeetingIDsAndRejectsMeetingScope() async throws {
+        var evidence = ChatEvidence()
+        evidence.addMeeting(meeting.id)
         let engine = CompanionScriptedEngine([
             #"{"tool": "activity_summary", "arguments": {}}"#,
             "FINAL_ANSWER:\nActivity only [meeting:\(shortID)].",
         ])
-        let runner = CompanionFakeRunner(evidence: ChatEvidence())
+        let runner = CompanionFakeRunner(evidence: evidence)
         var settings = AppSettings()
         settings.companionSharingEnabled = true
         settings.companionShareMeetings = false
@@ -456,6 +458,8 @@ final class CompanionAskResponderTests: XCTestCase {
             question: "What did I work on today?")), output: output)
         await fulfillment(of: [output.finished], timeout: 10)
         XCTAssertNil(output.failure)
+        XCTAssertEqual(runner.arguments.first?["_lokalbot_include_meetings"], "false")
+        XCTAssertEqual(runner.arguments.first?["_lokalbot_meeting_ids"], "")
         let result = try JSONDecoder().decode(
             CompanionAskResult.self,
             from: Data(try XCTUnwrap(output.result).utf8))

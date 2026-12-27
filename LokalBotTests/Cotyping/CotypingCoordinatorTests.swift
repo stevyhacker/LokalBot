@@ -1010,6 +1010,7 @@ final class CotypingCoordinatorTests: XCTestCase {
             settingsProvider: { self.settings },
             learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
             isMeetingRecordingActive: { recording },
+            isLowPowerModeProvider: { false },
             selfBundleID: "me.dotenv.LokalBot.tests",
             stats: stats)
         coordinator.isRunning = true
@@ -1056,6 +1057,7 @@ final class CotypingCoordinatorTests: XCTestCase {
             engine: engine,
             settingsProvider: { self.settings },
             learningStore: CotypingLearningStore(storageRoot: tempDir, initialSnapshot: .init()),
+            isLowPowerModeProvider: { false },
             selfBundleID: "me.dotenv.LokalBot.tests",
             stats: stats)
 
