@@ -591,13 +591,24 @@ impl Worker<'_> {
             let _ = self.events.send(Event::AskFinished);
             return;
         }
+        if !self.inner.delegate.accepts_questions() {
+            let _ = self.channel.send(&Message::AskFailed {
+                request_id,
+                message: "Answering questions from your devices is turned off on this computer."
+                    .into(),
+            });
+            let _ = self.events.send(Event::AskFinished);
+            return;
+        }
         let answers = &self.inner.answers;
         let (answer, new) = answers.begin(
             &self.device.device_id,
             &request_id,
             self.tuning.answer_retention,
         );
-        answer.attach(&self.channel, &self.events);
+        if !answer.attach(&self.channel, &self.events) {
+            return;
+        }
         if new {
             let sink = AskSink::new(answer, Arc::clone(answers));
             self.inner.delegate.ask(request.to_string(), Arc::new(sink));
