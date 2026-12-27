@@ -6,6 +6,7 @@ mod keys;
 mod listen;
 mod pairing;
 mod recordings;
+mod resume;
 mod search;
 mod session;
 mod share;
@@ -214,7 +215,11 @@ impl Host {
     }
 
     pub fn on_port(port: u16) -> crate::error::Result<Self> {
-        let dir = TempDir::new().unwrap();
+        let key = crate::generate_static_key().private_key;
+        Self::at(TempDir::new().unwrap(), key, port)
+    }
+
+    pub fn at(dir: TempDir, private_key: Vec<u8>, port: u16) -> crate::error::Result<Self> {
         let delegate = Arc::new(TestDelegate {
             approve: AtomicBool::new(true),
             approval_delay: Mutex::new(Duration::ZERO),
@@ -236,7 +241,7 @@ impl Host {
                     .to_string_lossy()
                     .into_owned(),
                 mac_name: "Test Mac".into(),
-                static_private_key: crate::generate_static_key().private_key,
+                static_private_key: private_key,
                 port,
             },
             Box::new(SharedDelegate(Arc::clone(&delegate))),

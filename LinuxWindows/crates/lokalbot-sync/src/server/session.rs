@@ -5,14 +5,15 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::resume::{ChangedKey, Position, Resume, Step};
 use super::store::DeviceRow;
 use super::uploads::{self, Append, Begin, Incoming};
 use super::{AskSink, OpOutcome, ServerInner, UploadOutcome};
 use crate::error::{Result, SyncError};
 use crate::keys::KEY_LEN;
-use crate::messages::{Envelope, Message};
+use crate::messages::Message;
 use crate::net::unmap;
-use crate::records::now_iso;
+use crate::records::{holdings_digest, now_iso};
 use crate::wire::{
     Channel, Inbox, PAIRING_ID_LEN, PREFACE_PAIRING, PREFACE_SESSION, PROTOCOL_VERSION, RawConn,
     SCHEMA_VERSION, Tuning, pairing_handshake, remote_static, session_handshake,
@@ -292,13 +293,14 @@ struct Worker<'a> {
 impl Worker<'_> {
     fn run(&mut self) -> Result<()> {
         let deadline = Instant::now() + self.tuning.handshake_timeout;
-        let (cursor, purpose) = loop {
+        let (cursor, purpose, resume) = loop {
             match self.next(Some(deadline)) {
                 Some(Event::Message(Message::Hello {
                     protocol_version,
                     schema_version,
                     cursor,
                     purpose,
+                    resume,
                     ..
                 })) => {
                     if protocol_version > PROTOCOL_VERSION || schema_version > SCHEMA_VERSION {
@@ -308,7 +310,7 @@ impl Worker<'_> {
                         );
                         return Ok(());
                     }
-                    break (cursor, purpose);
+                    break (cursor, purpose, resume);
                 }
                 Some(
                     Event::Message(Message::Ping | Message::Unknown)
@@ -342,7 +344,7 @@ impl Worker<'_> {
         match purpose.as_str() {
             "sync" => {
                 self.syncing = true;
-                self.catch_up(cursor)?;
+                self.catch_up(cursor, resume.as_deref())?;
             }
             "ask" => {}
             "upload" => self.uploading = true,
@@ -430,15 +432,13 @@ impl Worker<'_> {
         }
     }
 
-    fn catch_up(&mut self, cursor: u64) -> Result<()> {
-        let (snapshot, keys) = {
-            let store = self.inner.store.lock();
-            let snapshot = store.current_seq()?;
-            let cursor = if cursor > snapshot { 0 } else { cursor };
-            (snapshot, store.changed_keys(cursor, snapshot)?)
-        };
-        self.send_records(&keys, snapshot)?;
-        self.sent_seq = snapshot;
+    fn catch_up(&mut self, cursor: u64, token: Option<&str>) -> Result<()> {
+        let catch_up = self.inner.store.lock().catch_up(cursor, token)?;
+        let resume = token
+            .is_some()
+            .then_some((&catch_up.resume, catch_up.skipped.as_slice()));
+        self.send_records(&catch_up.keys, catch_up.snapshot, resume)?;
+        self.sent_seq = catch_up.snapshot;
         Ok(())
     }
 
@@ -451,41 +451,84 @@ impl Worker<'_> {
             }
             (latest, store.changed_keys(self.sent_seq, latest)?)
         };
-        self.send_records(&keys, latest)?;
+        self.send_records(&keys, latest, None)?;
         self.sent_seq = latest;
         Ok(())
     }
 
-    fn send_records(&self, keys: &[(String, String)], last_seq: u64) -> Result<()> {
+    fn resume_token(&self, resume: &Resume, snapshot: u64, upto: &Position) -> Option<String> {
+        let mark = self.inner.store.lock().mark_snapshot(snapshot);
+        let mark = mark
+            .inspect_err(|e| log::warn!("companion session: no resume marker saved: {e}"))
+            .ok()?;
+        resume
+            .advanced(Step {
+                snapshot,
+                mark,
+                upto: upto.clone(),
+            })
+            .token()
+    }
+
+    fn send_records(
+        &self,
+        keys: &[ChangedKey],
+        last_seq: u64,
+        resume: Option<(&Resume, &[ChangedKey])>,
+    ) -> Result<()> {
+        let mut held: Vec<(String, String, u64)> = resume
+            .iter()
+            .flat_map(|(_, skipped)| skipped.iter())
+            .map(|skipped| {
+                let ChangedKey {
+                    kind,
+                    key,
+                    position,
+                } = skipped;
+                (kind.clone(), key.clone(), position.seq)
+            })
+            .collect();
+        let confirm = !held.is_empty();
         let mut batch: Vec<String> = Vec::new();
+        let mut batched_upto: Option<&Position> = None;
         let mut size = 0;
         for chunk in keys.chunks(64) {
-            let envelopes: Vec<Envelope> = {
-                let store = self.inner.store.lock();
-                let mut envelopes = Vec::with_capacity(chunk.len());
-                for (kind, key) in chunk {
-                    envelopes.extend(store.envelope(kind, key)?);
-                }
-                envelopes
-            };
-            for envelope in envelopes {
+            let envelopes = self.inner.store.lock().envelopes(chunk)?;
+            for (position, envelope) in envelopes {
                 let json = serde_json::to_string(&envelope)
                     .map_err(|e| SyncError::protocol(e.to_string()))?;
                 if !batch.is_empty() && size + json.len() > self.tuning.batch_bytes {
-                    self.send_batch(&batch, last_seq, false)?;
+                    let token = resume
+                        .zip(batched_upto)
+                        .and_then(|((resume, _), upto)| self.resume_token(resume, last_seq, upto));
+                    self.send_batch(&batch, last_seq, false, token.as_deref())?;
                     batch.clear();
                     size = 0;
                 }
+                if confirm {
+                    held.push((envelope.kind, envelope.key, envelope.seq));
+                }
                 size += json.len() + 1;
                 batch.push(json);
+                batched_upto = Some(position);
             }
         }
-        self.send_batch(&batch, last_seq, true)
+        let digest = confirm.then(|| holdings_digest(held));
+        self.send_batch(&batch, last_seq, true, digest.as_deref())
     }
 
-    fn send_batch(&self, items: &[String], last_seq: u64, done: bool) -> Result<()> {
+    fn send_batch(
+        &self,
+        items: &[String],
+        last_seq: u64,
+        done: bool,
+        resume: Option<&str>,
+    ) -> Result<()> {
+        let resume = resume.map_or_else(String::new, |token| {
+            format!(r#","resume":{}"#, Value::from(token))
+        });
         let json = format!(
-            r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}}}"#,
+            r#"{{"type":"records","items":[{}],"lastSeq":{last_seq},"done":{done}{resume}}}"#,
             items.join(",")
         );
         self.channel.send_json(json.as_bytes())

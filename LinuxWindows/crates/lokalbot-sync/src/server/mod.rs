@@ -1,4 +1,5 @@
 mod answers;
+pub(crate) mod resume;
 mod session;
 pub(crate) mod store;
 mod uploads;
