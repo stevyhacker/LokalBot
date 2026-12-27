@@ -38,6 +38,8 @@ pub struct ModelLoadSpec {
     pub spec_mode: SpecMode,
     #[serde(default)]
     pub cpu_moe: bool,
+    #[serde(default)]
+    pub cpu_only: bool,
     pub moe_cache_bytes: Option<u64>,
 }
 

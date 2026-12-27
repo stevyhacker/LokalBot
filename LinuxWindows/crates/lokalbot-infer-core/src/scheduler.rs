@@ -413,6 +413,15 @@ impl PriorityScheduler {
         }
     }
 
+    pub fn clear_cached_tokens(&mut self, slot_id: SlotId) {
+        for slot in &mut self.slots {
+            if slot.slot_id == slot_id {
+                slot.cached_tokens = 0;
+                slot.conversation_id = None;
+            }
+        }
+    }
+
     pub fn slot(&self, kind: SlotKind) -> &SlotState {
         &self.slots[kind as usize]
     }

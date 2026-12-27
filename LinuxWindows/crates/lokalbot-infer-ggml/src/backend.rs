@@ -1174,6 +1174,7 @@ mod tests {
             kv_quant: KvQuant::Q8_0,
             spec_mode: SpecMode::NgramMod,
             cpu_moe: false,
+            cpu_only: false,
             moe_cache_bytes: Some(12_800 * 1_048_576),
         }
     }

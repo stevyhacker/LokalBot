@@ -234,7 +234,13 @@ fn handle_http_connection<H: IpcHandler>(
             let request_id = next_unique_request_id();
             let wants_stream = payload.get("stream").and_then(Value::as_bool) == Some(true);
             let stops = extract_stop_sequences(&payload);
-            let request = chat_payload_to_request(request_id, &payload);
+            let request = match chat_payload_to_request(request_id, &payload) {
+                Ok(req) => req,
+                Err(msg) => {
+                    let _ = write_json_response(&mut stream, 400, &json!({"error": msg}));
+                    return;
+                }
+            };
             let model_name = request.model_id.clone();
 
             if wants_stream {
@@ -501,7 +507,9 @@ fn handle_http_connection<H: IpcHandler>(
             }
             let finish_reason = if hit_stop {
                 "stop"
-            } else if max_answer_tokens > 0 && final_stats.generated_tokens >= max_answer_tokens {
+            } else if final_stats.hit_length_limit
+                || (max_answer_tokens > 0 && final_stats.generated_tokens >= max_answer_tokens)
+            {
                 "length"
             } else {
                 "stop"
@@ -641,7 +649,23 @@ fn parse_sampling_params(payload: &Value) -> SamplingParams {
     }
 }
 
-fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
+fn parse_optional_u32_limit(
+    payload: &Value,
+    key: &str,
+) -> std::result::Result<Option<u32>, String> {
+    match payload.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .map(|n| Some(n.min(u64::from(u32::MAX)) as u32))
+            .ok_or_else(|| format!("{key} must be a non-negative integer")),
+    }
+}
+
+fn chat_payload_to_request(
+    request_id: u64,
+    payload: &Value,
+) -> std::result::Result<InferRequest, String> {
     let model_id = payload
         .get("model")
         .and_then(Value::as_str)
@@ -709,11 +733,9 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
     } else {
         ThinkingMode::ModelDefault
     };
-    let requested_max_tokens = payload
-        .get("max_completion_tokens")
-        .or_else(|| payload.get("max_tokens"))
-        .and_then(Value::as_u64)
-        .map(|v| v.min(u64::from(u32::MAX)) as u32);
+    let max_completion = parse_optional_u32_limit(payload, "max_completion_tokens")?;
+    let max_tokens = parse_optional_u32_limit(payload, "max_tokens")?;
+    let requested_max_tokens = max_completion.or(max_tokens);
     let max_answer_tokens = requested_max_tokens.unwrap_or(1024);
     let sampling = parse_sampling_params(payload);
     let priority = parse_priority(payload);
@@ -742,7 +764,7 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
     {
         flags |= InferFlags::ENABLE_SPECULATIVE;
     }
-    InferRequest {
+    Ok(InferRequest {
         request_id,
         role: Role::Think,
         priority,
@@ -763,7 +785,7 @@ fn chat_payload_to_request(request_id: u64, payload: &Value) -> InferRequest {
         flags: InferFlags(flags),
         skip_kv_reuse: payload.get("cache_prompt").and_then(Value::as_bool) == Some(false),
         ..Default::default()
-    }
+    })
 }
 
 fn parse_llama_prompt(payload: &Value) -> (String, Vec<i32>) {
@@ -1170,11 +1192,14 @@ fn handle_streaming_chat<H: IpcHandler>(
     let max_stop_len = stops.iter().map(String::len).max().unwrap_or(0);
 
     let submit_result = handler.submit(request, &mut |event| {
-        if write_failed || hit_stop {
+        if write_failed {
             return;
         }
         match event.kind {
             InferEventKind::ThinkingDelta => {
+                if hit_stop {
+                    return;
+                }
                 if !event.text.is_empty() {
                     let payload = json!({
                         "id": chunk_id,
@@ -1195,7 +1220,7 @@ fn handle_streaming_chat<H: IpcHandler>(
                 }
             }
             InferEventKind::AnswerDelta => {
-                if event.text.is_empty() {
+                if hit_stop || event.text.is_empty() {
                     return;
                 }
                 if stops.is_empty() {
@@ -1271,7 +1296,9 @@ fn handle_streaming_chat<H: IpcHandler>(
             }
             InferEventKind::Stats | InferEventKind::Done => final_stats = event.stats,
             InferEventKind::Error => {
-                saw_error = event.error.or(Some("inference failed".into()));
+                if !hit_stop {
+                    saw_error = event.error.or(Some("inference failed".into()));
+                }
             }
         }
     });
@@ -1391,11 +1418,14 @@ fn handle_streaming_llama_completion<H: IpcHandler>(
     let max_stop_len = stops.iter().map(String::len).max().unwrap_or(0);
 
     let submit_result = handler.submit(request, &mut |event| {
-        if write_failed || hit_stop {
+        if write_failed {
             return;
         }
         match event.kind {
             InferEventKind::AnswerDelta => {
+                if hit_stop {
+                    return;
+                }
                 if stops.is_empty() {
                     let mut payload = json!({
                         "content": event.text,
@@ -1472,7 +1502,9 @@ fn handle_streaming_llama_completion<H: IpcHandler>(
             }
             InferEventKind::Stats | InferEventKind::Done => final_stats = event.stats,
             InferEventKind::Error => {
-                saw_error = event.error.or(Some("inference failed".into()));
+                if !hit_stop {
+                    saw_error = event.error.or(Some("inference failed".into()));
+                }
             }
             InferEventKind::ThinkingDelta => {}
         }
@@ -1554,12 +1586,12 @@ fn handle_streaming_completion<H: IpcHandler>(
     let max_stop_len = stops.iter().map(String::len).max().unwrap_or(0);
 
     let submit_result = handler.submit(request, &mut |event| {
-        if write_failed || hit_stop {
+        if write_failed {
             return;
         }
         match event.kind {
             InferEventKind::AnswerDelta => {
-                if event.text.is_empty() {
+                if hit_stop || event.text.is_empty() {
                     return;
                 }
                 accumulated.push_str(&event.text);
@@ -1616,7 +1648,9 @@ fn handle_streaming_completion<H: IpcHandler>(
             }
             InferEventKind::Stats | InferEventKind::Done => final_stats = event.stats,
             InferEventKind::Error => {
-                saw_error = event.error.or(Some("inference failed".into()));
+                if !hit_stop {
+                    saw_error = event.error.or(Some("inference failed".into()));
+                }
             }
             InferEventKind::ThinkingDelta => {}
         }
@@ -1661,7 +1695,9 @@ fn handle_streaming_completion<H: IpcHandler>(
     }
     let finish_reason = if hit_stop {
         "stop"
-    } else if max_answer_tokens > 0 && final_stats.generated_tokens >= max_answer_tokens {
+    } else if final_stats.hit_length_limit
+        || (max_answer_tokens > 0 && final_stats.generated_tokens >= max_answer_tokens)
+    {
         "length"
     } else {
         "stop"
@@ -2031,7 +2067,8 @@ mod tests {
                     }
                 ]
             }),
-        );
+        )
+        .unwrap();
         assert_eq!(chat.max_answer_tokens, 256);
         assert_eq!(chat.max_total_tokens, Some(256));
         assert_eq!(chat.messages.len(), 1);
@@ -2040,27 +2077,64 @@ mod tests {
         assert_eq!(chat.sampling.repeat_last_n, 96);
         assert_eq!(chat.sampling.seed, Some(42));
 
-        let fallback = chat_payload_to_request(
+        let null_completion_fallback = chat_payload_to_request(
             2,
             &json!({
                 "model": "qwen4-35b-a3b",
-                "max_tokens": 300,
+                "max_completion_tokens": null,
+                "max_tokens": 32,
                 "seed": -1,
                 "messages": [{"role": "user", "content": "hi"}]
             }),
+        )
+        .unwrap();
+        assert_eq!(null_completion_fallback.max_answer_tokens, 32);
+        assert_eq!(null_completion_fallback.max_total_tokens, Some(32));
+        assert_eq!(null_completion_fallback.sampling.repeat_last_n, 64);
+        assert_eq!(null_completion_fallback.sampling.seed, None);
+
+        let zero_limit = chat_payload_to_request(
+            3,
+            &json!({
+                "model": "qwen4-35b-a3b",
+                "max_completion_tokens": 0,
+                "messages": [{"role": "user", "content": "hi"}]
+            }),
+        )
+        .unwrap();
+        assert_eq!(zero_limit.max_answer_tokens, 0);
+        assert_eq!(zero_limit.max_total_tokens, Some(0));
+
+        assert!(
+            chat_payload_to_request(
+                4,
+                &json!({"model": "m", "max_completion_tokens": -5, "messages": []})
+            )
+            .is_err()
         );
-        assert_eq!(fallback.max_answer_tokens, 300);
-        assert_eq!(fallback.max_total_tokens, Some(300));
-        assert_eq!(fallback.sampling.repeat_last_n, 64);
-        assert_eq!(fallback.sampling.seed, None);
+        assert!(
+            chat_payload_to_request(
+                5,
+                &json!({"model": "m", "max_tokens": "bad", "messages": []})
+            )
+            .is_err()
+        );
+        assert!(
+            chat_payload_to_request(
+                6,
+                &json!({"model": "m", "max_completion_tokens": 1.5, "messages": []})
+            )
+            .is_err()
+        );
 
         let default_chat = chat_payload_to_request(
-            3,
+            7,
             &json!({
                 "model": "qwen4-35b-a3b",
                 "messages": [{"role": "user", "content": "hi"}]
             }),
-        );
+        )
+        .unwrap();
         assert_eq!(default_chat.max_answer_tokens, 1024);
         assert_eq!(default_chat.max_total_tokens, None);
 
@@ -2109,6 +2183,31 @@ mod tests {
                         "prompt exceeds context window (5000 >= 4096 tokens)"
                     ));
                 }
+                if request.prompt.contains("CTX_EXHAUST") {
+                    emit(InferEvent {
+                        request_id: request.request_id,
+                        kind: InferEventKind::AnswerDelta,
+                        text: "one".into(),
+                        stats: InferStats::default(),
+                        error: None,
+                        token_prob: None,
+                    });
+                    emit(InferEvent {
+                        request_id: request.request_id,
+                        kind: InferEventKind::Done,
+                        text: String::new(),
+                        stats: InferStats {
+                            prompt_tokens: 15,
+                            generated_tokens: 1,
+                            answer_tokens: 1,
+                            hit_length_limit: true,
+                            ..Default::default()
+                        },
+                        error: None,
+                        token_prob: None,
+                    });
+                    return Ok(());
+                }
                 for chunk in ["hello ", "ST", "OP ignored"] {
                     emit(InferEvent {
                         request_id: request.request_id,
@@ -2121,13 +2220,19 @@ mod tests {
                 }
                 emit(InferEvent {
                     request_id: request.request_id,
-                    kind: InferEventKind::Done,
+                    kind: InferEventKind::Stats,
                     text: String::new(),
-                    stats: InferStats::default(),
+                    stats: InferStats {
+                        prompt_tokens: 11,
+                        cached_tokens: 3,
+                        generated_tokens: 4,
+                        answer_tokens: 4,
+                        ..Default::default()
+                    },
                     error: None,
                     token_prob: None,
                 });
-                Ok(())
+                Err(anyhow!("request {} aborted", request.request_id))
             }
             fn embed(&self, _model: &str, _inputs: &[String]) -> Result<Vec<Vec<f32>>> {
                 Ok(Vec::new())
@@ -2179,6 +2284,10 @@ mod tests {
             serde_json::from_str(non_stream.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert_eq!(body["choices"][0]["message"]["content"], "hello ");
         assert_eq!(body["choices"][0]["finish_reason"], "stop");
+        assert_eq!(body["usage"]["prompt_tokens"], 11);
+        assert_eq!(body["usage"]["completion_tokens"], 4);
+        assert_eq!(body["usage"]["total_tokens"], 15);
+        assert_eq!(body["usage"]["prompt_tokens_details"]["cached_tokens"], 3);
 
         let stream_resp = send(
             "/v1/chat/completions",
@@ -2186,16 +2295,65 @@ mod tests {
         );
         assert!(stream_resp.starts_with("HTTP/1.1 200 OK"));
         let mut combined = String::new();
+        let mut last_usage: Option<Value> = None;
         for line in stream_resp.lines() {
             if let Some(data) = line.strip_prefix("data: ")
                 && data != "[DONE]"
                 && let Ok(val) = serde_json::from_str::<Value>(data)
-                && let Some(delta) = val["choices"][0]["delta"]["content"].as_str()
             {
-                combined.push_str(delta);
+                if let Some(delta) = val["choices"][0]["delta"]["content"].as_str() {
+                    combined.push_str(delta);
+                }
+                if val.get("usage").is_some_and(Value::is_object) {
+                    last_usage = Some(val["usage"].clone());
+                }
             }
         }
         assert_eq!(combined, "hello ");
+        let usage = last_usage.expect("streaming stop must still emit usage");
+        assert_eq!(usage["prompt_tokens"], 11);
+        assert_eq!(usage["completion_tokens"], 4);
+        assert_eq!(usage["total_tokens"], 15);
+
+        let cmpl_len = send(
+            "/v1/completions",
+            r#"{"model":"m","prompt":"CTX_EXHAUST","max_tokens":8}"#,
+        );
+        assert!(cmpl_len.starts_with("HTTP/1.1 200"));
+        let cmpl_len_body: Value =
+            serde_json::from_str(cmpl_len.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(cmpl_len_body["choices"][0]["finish_reason"], "length");
+
+        let cmpl_len_stream = send(
+            "/v1/completions",
+            r#"{"model":"m","prompt":"CTX_EXHAUST","max_tokens":8,"stream":true}"#,
+        );
+        assert!(cmpl_len_stream.starts_with("HTTP/1.1 200 OK"));
+        assert!(cmpl_len_stream.contains(r#""finish_reason":"length""#));
+
+        let llama_len = send(
+            "/completion",
+            r#"{"model":"m","prompt":"CTX_EXHAUST","n_predict":8,"stream":false}"#,
+        );
+        assert!(llama_len.starts_with("HTTP/1.1 200"));
+        let llama_len_body: Value =
+            serde_json::from_str(llama_len.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(llama_len_body["stop_type"], "limit");
+        assert_eq!(llama_len_body["stopped_limit"], true);
+
+        let llama_len_stream = send(
+            "/completion",
+            r#"{"model":"m","prompt":"CTX_EXHAUST","n_predict":8,"stream":true}"#,
+        );
+        assert!(llama_len_stream.starts_with("HTTP/1.1 200 OK"));
+        assert!(llama_len_stream.contains(r#""stop_type":"limit""#));
+        assert!(llama_len_stream.contains(r#""stopped_limit":true"#));
+
+        let bad_limit = send(
+            "/v1/chat/completions",
+            r#"{"model":"m","max_completion_tokens":-1,"messages":[{"role":"user","content":"go"}]}"#,
+        );
+        assert!(bad_limit.starts_with("HTTP/1.1 400"));
 
         let err_non_stream = send(
             "/v1/chat/completions",

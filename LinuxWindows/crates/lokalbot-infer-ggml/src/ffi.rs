@@ -33,7 +33,7 @@ const LLAMA_DFLASH_VARIANT_DFLASH2: c_int = 1;
 const LLAMA_PROCESS_TYPE_DECODE: c_int = 1;
 const DFLASH2_DEFAULT_BLOCK_SIZE: usize = 16;
 const DFLASH2_STATE_MAGIC: &[u8; 4] = b"LBD2";
-const CPU_MOE_TENSOR_PATTERN: &CStr = c"\\.ffn_(up|down|gate)_exps\\.";
+const CPU_MOE_TENSOR_PATTERN: &CStr = c"\\.ffn_(up|down|gate|gate_up)_(ch|)exps";
 
 #[cfg(not(target_pointer_width = "64"))]
 compile_error!("lokalbot-infer-ggml FFI layouts require a 64-bit target matching llama.cpp b13604");
@@ -872,6 +872,31 @@ fn build_cpu_moe_overrides(cpu_buft: *mut c_void) -> [LlamaModelTensorBuftOverri
             buft: ptr::null_mut(),
         },
     ]
+}
+
+fn resolve_model_offload(
+    spec: &ModelLoadSpec,
+    budget: &MemoryBudget,
+    supports_gpu_offload: bool,
+    resolve_cpu_buft: impl FnOnce() -> Option<*mut c_void>,
+) -> (i32, Option<[LlamaModelTensorBuftOverride; 2]>) {
+    if spec.cpu_only || budget.gpu_bytes == 0 || !supports_gpu_offload {
+        return (0, None);
+    }
+    if spec.cpu_moe {
+        match resolve_cpu_buft() {
+            Some(buft) if !buft.is_null() => (99, Some(build_cpu_moe_overrides(buft))),
+            _ => {
+                eprintln!(
+                    "lokalbot-infer-ggml: warning: ggml_backend_cpu_buffer_type unavailable; falling back to CPU-only load for {}",
+                    spec.model_id
+                );
+                (0, None)
+            }
+        }
+    } else {
+        (99, None)
+    }
 }
 
 fn configure_context_params(
@@ -2263,26 +2288,13 @@ impl GgmlExecutor for LibLlamaExecutor {
                 .get::<FnModelDefaultParams>(b"llama_model_default_params\0")?;
             f()
         };
-        mparams.n_gpu_layers =
-            if budget.gpu_bytes > 0 && self.library.capabilities().supports_gpu_offload {
-                99
-            } else {
-                0
-            };
-        let cpu_moe_overrides = if spec.cpu_moe {
-            match self.library.cpu_buffer_type() {
-                Some(buft) if !buft.is_null() => Some(build_cpu_moe_overrides(buft)),
-                _ => {
-                    eprintln!(
-                        "lokalbot-infer-ggml: warning: ggml_backend_cpu_buffer_type unavailable; loading {} without --cpu-moe override",
-                        spec.model_id
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let (n_gpu_layers, cpu_moe_overrides) = resolve_model_offload(
+            spec,
+            budget,
+            self.library.capabilities().supports_gpu_offload,
+            || self.library.cpu_buffer_type(),
+        );
+        mparams.n_gpu_layers = n_gpu_layers;
         if let Some(overrides) = cpu_moe_overrides.as_ref() {
             mparams.tensor_buft_overrides = overrides.as_ptr();
         }
@@ -3901,6 +3913,7 @@ mod tests {
                 kv_quant: KvQuant::Fp16,
                 spec_mode: SpecMode::Disabled,
                 cpu_moe: false,
+                cpu_only: false,
                 moe_cache_bytes: Some(2 * 1_073_741_824),
             };
             configure_context_params(&mut cp, &spec, false, false, true);
@@ -3923,6 +3936,7 @@ mod tests {
             kv_quant: KvQuant::Q8_0,
             spec_mode: SpecMode::Disabled,
             cpu_moe: false,
+            cpu_only: false,
             moe_cache_bytes: Some(4 * 1_073_741_824),
         };
         configure_context_params(&mut cp_disabled_spec, &think_spec, true, false, true);
@@ -3949,11 +3963,81 @@ mod tests {
         assert_eq!(offset_of!(LlamaModelTensorBuftOverride, buft), 8);
         assert_eq!(
             unsafe { CStr::from_ptr(overrides[0].pattern) },
-            c"\\.ffn_(up|down|gate)_exps\\."
+            c"\\.ffn_(up|down|gate|gate_up)_(ch|)exps"
         );
         assert_eq!(overrides[0].buft, fake_buft);
         assert!(overrides[1].pattern.is_null());
         assert!(overrides[1].buft.is_null());
+
+        let pattern_str = CPU_MOE_TENSOR_PATTERN.to_str().unwrap();
+        let (prefix, rest) = pattern_str.split_once('(').unwrap();
+        let (kinds_raw, rest) = rest.split_once(")_(").unwrap();
+        let (ch_raw, suffix) = rest.split_once(')').unwrap();
+        let literal_prefix = prefix.replace("\\.", ".");
+        let matches_pattern = |tensor_name: &str| {
+            kinds_raw.split('|').any(|kind| {
+                ch_raw.split('|').any(|ch| {
+                    let needle = format!("{literal_prefix}{kind}_{ch}{suffix}");
+                    tensor_name.contains(&needle)
+                })
+            })
+        };
+        for expected_match in [
+            "blk.0.ffn_up_exps.weight",
+            "blk.0.ffn_down_exps.weight",
+            "blk.0.ffn_gate_exps.weight",
+            "blk.0.ffn_gate_up_exps.weight",
+            "blk.0.ffn_up_chexps.weight",
+            "blk.0.ffn_gate_up_chexps.weight",
+        ] {
+            assert!(
+                matches_pattern(expected_match),
+                "pattern {pattern_str} must match {expected_match}"
+            );
+        }
+        for expected_miss in [
+            "blk.0.ffn_up.weight",
+            "blk.0.attn_q.weight",
+            "ffn_up_exps.weight",
+        ] {
+            assert!(
+                !matches_pattern(expected_miss),
+                "pattern {pattern_str} must not match {expected_miss}"
+            );
+        }
+
+        let gpu_budget = MemoryBudget {
+            gpu_bytes: 8 * 1_073_741_824,
+            host_ram_bytes: 16 * 1_073_741_824,
+            allow_direct_ssd_stream: true,
+        };
+        let (ngl_ok, ov_ok) =
+            resolve_model_offload(&moe_spec, &gpu_budget, true, || Some(fake_buft));
+        assert_eq!(ngl_ok, 99);
+        assert!(ov_ok.is_some());
+
+        let (ngl_missing, ov_missing) =
+            resolve_model_offload(&moe_spec, &gpu_budget, true, || None);
+        assert_eq!(ngl_missing, 0);
+        assert!(ov_missing.is_none());
+
+        let mut cpu_only_spec = moe_spec.clone();
+        cpu_only_spec.cpu_only = true;
+        cpu_only_spec.moe_cache_bytes = None;
+        let (ngl_cpu_only, ov_cpu_only) =
+            resolve_model_offload(&cpu_only_spec, &gpu_budget, true, || Some(fake_buft));
+        assert_eq!(ngl_cpu_only, 0);
+        assert!(ov_cpu_only.is_none());
+
+        let mut no_cache_moe = moe_spec;
+        no_cache_moe.moe_cache_bytes = None;
+        let (ngl_no_cache, ov_no_cache) =
+            resolve_model_offload(&no_cache_moe, &gpu_budget, true, || Some(fake_buft));
+        assert_eq!(ngl_no_cache, 99);
+        assert!(ov_no_cache.is_some());
+        let mut cp_no_cache = default_cparams_for_test();
+        configure_context_params(&mut cp_no_cache, &no_cache_moe, true, false, true);
+        assert_eq!(cp_no_cache.moe_cache_size, 0);
     }
 
     #[test]
