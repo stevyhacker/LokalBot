@@ -398,6 +398,12 @@ final class AgentSessionTabs: ObservableObject {
         }
     }
 
+    func openRouterDataPolicyDidChange() {
+        for controller in tabs.map(\.controller) {
+            controller.openRouterDataPolicyDidChange()
+        }
+    }
+
     func shutdownAll() async {
         pendingHandoffStarts.removeAll()
         handoffStartTask?.cancel(); handoffStartTask = nil
