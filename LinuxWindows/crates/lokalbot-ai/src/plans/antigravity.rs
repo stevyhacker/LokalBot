@@ -352,7 +352,7 @@ pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
     use ReasoningLevel::*;
     let name = model.trim().to_ascii_lowercase();
     if has_explicit_effort_suffix(&name) || name.contains("orchestrator") {
-        return (ReasoningSupport::new(&[], None), true);
+        return (ReasoningSupport::unavailable(), true);
     }
     if name.is_empty() || name.contains("neon") || name.contains("hydrogen") {
         return (
@@ -375,6 +375,33 @@ fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Optio
         return support.clamp(ReasoningLevel::Off);
     }
     None
+}
+
+pub(crate) fn reasoning_allowance(
+    model: &str,
+    level: ReasoningLevel,
+    request: &ChatRequest,
+) -> u32 {
+    let (_, thinks_by_default) = traits(model);
+    if request.reasoning == TaskReasoning::Off {
+        if let Some(chosen) = effort(model, level, TaskReasoning::Off)
+            && chosen != ReasoningLevel::Off
+        {
+            return chosen.budget_tokens().unwrap_or(0);
+        }
+        return 0;
+    }
+    if let Some(chosen) = effort(model, level, request.reasoning) {
+        return chosen.budget_tokens().unwrap_or(0);
+    }
+    if !thinks_by_default {
+        return 0;
+    }
+    request
+        .max_tokens
+        .map(|a| a.max(1))
+        .unwrap_or(crate::think::DEFAULT_THINKING_BUDGET)
+        .min(crate::think::DEFAULT_THINKING_BUDGET)
 }
 
 pub fn arguments(model: &str, level: ReasoningLevel, request: &ChatRequest) -> Vec<String> {
@@ -533,7 +560,7 @@ pub(crate) fn failure(message: &str) -> anyhow::Error {
         || lowered.contains("not signed in")
         || lowered.contains("unauthenticated")
         || lowered.contains("login")
-        || lowered.contains("401")
+        || cli::contains_http_status(&lowered, 401)
     {
         return PlanError::AntigravitySignInRequired.into();
     }
@@ -543,27 +570,21 @@ pub(crate) fn failure(message: &str) -> anyhow::Error {
         || lowered.contains("limit reached")
         || lowered.contains("resource_exhausted")
         || lowered.contains("exhausted")
-        || lowered.contains("429")
+        || cli::contains_http_status(&lowered, 429)
     {
         return PlanError::AntigravityUsageLimitReached(message.chars().take(300).collect()).into();
     }
-    if lowered.contains("503")
-        || lowered.contains("502")
-        || lowered.contains("504")
-        || lowered.contains("500")
-        || lowered.contains("529")
-        || lowered.contains("overloaded")
-        || lowered.contains("temporarily unavailable")
-    {
-        let code = if lowered.contains("503") {
-            503
-        } else if lowered.contains("529") {
-            529
-        } else {
-            500
-        };
+    if let Some(code) = cli::matched_http_status(&lowered, &[503, 529, 502, 504, 500]) {
         return AiError::HttpStatus {
             code,
+            detail: message.chars().take(600).collect(),
+            retry_after: None,
+        }
+        .into();
+    }
+    if lowered.contains("overloaded") || lowered.contains("temporarily unavailable") {
+        return AiError::HttpStatus {
+            code: 503,
             detail: message.chars().take(600).collect(),
             retry_after: None,
         }
@@ -942,6 +963,10 @@ gpt-oss-120b-medium   GPT-OSS 120B (Medium)\n";
             plan_error(&failure("Authentication failed. Please sign in.")),
             Some(&PlanError::AntigravitySignInRequired)
         );
+        assert_eq!(
+            plan_error(&failure("HTTP 401 Unauthorized")),
+            Some(&PlanError::AntigravitySignInRequired)
+        );
         assert!(matches!(
             plan_error(&failure("RESOURCE_EXHAUSTED: quota exceeded")),
             Some(PlanError::AntigravityUsageLimitReached(_))
@@ -951,6 +976,44 @@ gpt-oss-120b-medium   GPT-OSS 120B (Medium)\n";
             transient
                 .downcast_ref::<AiError>()
                 .is_some_and(AiError::is_retryable)
+        );
+
+        for benign in [
+            "schema enum cannot exceed 500 values",
+            "request_id=40123 failed validation",
+            "batch of 429 items was rejected",
+        ] {
+            let err = failure(benign);
+            assert!(plan_error(&err).is_none(), "{benign}");
+            assert!(
+                matches!(err.downcast_ref::<AiError>(), Some(AiError::BadResponse(_))),
+                "{benign}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn reasoning_allowance_matches_model_and_level() {
+        let req = ChatRequest::new("s", "u").max_tokens(4_096);
+        assert_eq!(
+            reasoning_allowance("gemini-4-neon", ReasoningLevel::Automatic, &req),
+            4_096
+        );
+        assert_eq!(
+            reasoning_allowance("gemini-4-neon", ReasoningLevel::High, &req),
+            8_192
+        );
+        assert_eq!(
+            reasoning_allowance(
+                "gemini-4-neon",
+                ReasoningLevel::Automatic,
+                &req.clone().reasoning(TaskReasoning::Off)
+            ),
+            512
+        );
+        assert_eq!(
+            reasoning_allowance("gemini-4-neon-high", ReasoningLevel::Automatic, &req),
+            4_096
         );
     }
 }

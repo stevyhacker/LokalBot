@@ -417,6 +417,7 @@ pub(crate) fn failure(message: &str, status_code: Option<u64>) -> anyhow::Error 
         .into();
     }
     if status_code == Some(401)
+        || cli::contains_http_status(&lowered, 401)
         || lowered.contains("api_key_invalid")
         || lowered.contains("api key not valid")
         || lowered.contains("not authenticated")
@@ -429,6 +430,7 @@ pub(crate) fn failure(message: &str, status_code: Option<u64>) -> anyhow::Error 
         return PlanError::GeminiSignInRequired.into();
     }
     if status_code == Some(429)
+        || cli::contains_http_status(&lowered, 429)
         || lowered.contains("resource_exhausted")
         || lowered.contains("quota")
         || lowered.contains("rate limit")
@@ -445,16 +447,17 @@ pub(crate) fn failure(message: &str, status_code: Option<u64>) -> anyhow::Error 
         }
         .into();
     }
-    if lowered.contains("503")
-        || lowered.contains("502")
-        || lowered.contains("504")
-        || lowered.contains("500")
-        || lowered.contains("overloaded")
-        || lowered.contains("unavailable")
-    {
-        let code = if lowered.contains("503") { 503 } else { 500 };
+    if let Some(code) = cli::matched_http_status(&lowered, &[503, 502, 504, 500]) {
         return AiError::HttpStatus {
             code,
+            detail: message.chars().take(600).collect(),
+            retry_after: None,
+        }
+        .into();
+    }
+    if lowered.contains("overloaded") || lowered.contains("unavailable") {
+        return AiError::HttpStatus {
+            code: 503,
             detail: message.chars().take(600).collect(),
             retry_after: None,
         }
@@ -878,5 +881,22 @@ mod tests {
                 .downcast_ref::<AiError>()
                 .is_some_and(AiError::is_retryable)
         );
+        let inferred = failure("HTTP 502 Bad Gateway", None);
+        assert!(matches!(
+            inferred.downcast_ref::<AiError>(),
+            Some(AiError::HttpStatus { code: 502, .. })
+        ));
+        for benign in [
+            "schema enum cannot exceed 500 values",
+            "request_id=40123 failed validation",
+            "batch of 429 items was rejected",
+        ] {
+            let err = failure(benign, None);
+            assert!(plan_error(&err).is_none(), "{benign}");
+            assert!(
+                matches!(err.downcast_ref::<AiError>(), Some(AiError::BadResponse(_))),
+                "{benign}: {err}"
+            );
+        }
     }
 }

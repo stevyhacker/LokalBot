@@ -5,16 +5,24 @@ final class ServerContextWindowCatalogTests: XCTestCase {
     private actor Server {
         var replies: [String: (Int, Data)]
         var requests: [URLRequest] = []
+        var delay: Duration = .zero
 
-        init(_ replies: [String: (Int, Data)]) { self.replies = replies }
-        func answer(_ request: URLRequest) throws -> (Data, URLResponse) {
+        init(_ replies: [String: (Int, Data)], delay: Duration = .zero) {
+            self.replies = replies
+            self.delay = delay
+        }
+        func answer(_ request: URLRequest) async throws -> (Data, URLResponse) {
             requests.append(request)
+            if delay > .zero {
+                try await Task.sleep(for: delay)
+            }
             guard let url = request.url, let (status, data) = replies[url.absoluteString] else {
                 throw URLError(.cannotConnectToHost)
             }
             return (data, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
         }
         func recorded() -> [URLRequest] { requests }
+        func setReplies(_ next: [String: (Int, Data)]) { replies = next }
         func stop() { replies = [:] }
     }
 
@@ -173,5 +181,57 @@ final class ServerContextWindowCatalogTests: XCTestCase {
         XCTAssertNil(request?.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(ServerContextWindowCatalog.anthropicModelURL(
             baseURL: URL(string: "https://api.anthropic.com")!, model: "../organizations"))
+    }
+
+    func testConcurrentContextLookupsCoalesceIntoSingleRequest() async {
+        let base = URL(string: "https://api.groq.com/openai/v1")!
+        let server = Server(
+            ["https://api.groq.com/openai/v1/models":
+                (200, json(["data": [["id": "openai/gpt-oss-120b", "context_window": 131_072]]]))],
+            delay: .milliseconds(250))
+        let lookups = catalog(server)
+
+        async let first = lookups.contextTokens(
+            model: "openai/gpt-oss-120b", baseURL: base,
+            approvedOrigins: ["https://api.groq.com"], apiKey: { "k" })
+        async let second = lookups.contextTokens(
+            model: "openai/gpt-oss-120b", baseURL: base,
+            approvedOrigins: ["https://api.groq.com"], apiKey: { "k" })
+        let results = await [first, second]
+
+        XCTAssertEqual(results, [131_072, 131_072])
+        let requests = await server.recorded()
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    func testLoopbackOriginsUseShortInMemoryTTLWithoutPersistingToUserDefaults() async {
+        let base = URL(string: "http://127.0.0.1:8080/v1")!
+        let server = Server([
+            "http://127.0.0.1:8080/v1/models": (200, json(["data": [["id": "qwen"]]])),
+            "http://127.0.0.1:8080/props": (200, json(["default_generation_settings": ["n_ctx": 8_192]])),
+        ])
+        let stored = defaults()
+        let clock = Clock()
+        let lookups = catalog(server, defaults: stored, clock: clock)
+
+        let first = await lookups.contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
+        XCTAssertEqual(first, 8_192)
+        XCTAssertNil(stored.dictionary(forKey: ServerContextWindowCatalog.defaultsKey))
+
+        await server.setReplies([
+            "http://127.0.0.1:8080/v1/models": (200, json(["data": [["id": "qwen"]]])),
+            "http://127.0.0.1:8080/props": (200, json(["default_generation_settings": ["n_ctx": 16_384]])),
+        ])
+        clock.now += 30
+        let cached = await lookups.contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
+        XCTAssertEqual(cached, 8_192)
+
+        clock.now += 31
+        let refreshed = await lookups.contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
+        XCTAssertEqual(refreshed, 16_384)
+
+        let relaunched = await catalog(Server([:]), defaults: stored, clock: clock)
+            .contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
+        XCTAssertNil(relaunched)
     }
 }

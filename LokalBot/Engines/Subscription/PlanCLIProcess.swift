@@ -35,20 +35,31 @@ enum PlanCLIProcess {
         process.standardError = stderr
         let collector = OutputCollector(onLine: onLine)
         let finished = DispatchGroup()
+        let stderrEOF = BoundedSignal()
+        let stdoutLeft = OnceFlag()
         finished.enter()
         stdout.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
                 collector.finishStdout()
-                finished.leave()
+                if stdoutLeft.mark() { finished.leave() }
             } else {
                 collector.appendStdout(data)
             }
         }
         stderr.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { collector.appendStderr(data) }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                stderrEOF.signal()
+            } else {
+                collector.appendStderr(data)
+            }
+        }
+        defer {
+            stdout.fileHandleForReading.readabilityHandler = nil
+            stderr.fileHandleForReading.readabilityHandler = nil
         }
         finished.enter()
         process.terminationHandler = { _ in finished.leave() }
@@ -60,6 +71,8 @@ enum PlanCLIProcess {
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
+            if stdoutLeft.mark() { finished.leave() }
+            finished.leave()
             throw failedError("\(programName) couldn't start: \(error.localizedDescription)")
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -79,6 +92,11 @@ enum PlanCLIProcess {
         } onCancel: {
             stopper.stop(reason: "cancelled")
         }
+        if !Task.isCancelled && stopper.reason == nil {
+            await stderrEOF.wait(timeout: .milliseconds(500))
+        }
+        stdout.fileHandleForReading.readabilityHandler = nil
+        stderr.fileHandleForReading.readabilityHandler = nil
         if Task.isCancelled { throw CancellationError() }
         if stopper.reason == "timed out" {
             let seconds = timeout.components.seconds
@@ -204,5 +222,149 @@ enum PlanCLIProcess {
                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             }
         }
+    }
+
+    private final class OnceFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var marked = false
+
+        func mark() -> Bool {
+            lock.withLock {
+                guard !marked else { return false }
+                marked = true
+                return true
+            }
+        }
+    }
+
+    private final class BoundedSignal: @unchecked Sendable {
+        private let lock = NSLock()
+        private var signaled = false
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        func signal() {
+            let pending: CheckedContinuation<Void, Never>? = lock.withLock {
+                guard !signaled else { return nil }
+                signaled = true
+                let cont = continuation
+                continuation = nil
+                return cont
+            }
+            pending?.resume()
+        }
+
+        func wait(timeout: DispatchTimeInterval) async {
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                let ready: Bool = lock.withLock {
+                    if signaled { return true }
+                    continuation = cont
+                    return false
+                }
+                if ready {
+                    cont.resume()
+                    return
+                }
+                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                    let pending: CheckedContinuation<Void, Never>? = self.lock.withLock {
+                        guard let stored = self.continuation else { return nil }
+                        self.continuation = nil
+                        return stored
+                    }
+                    pending?.resume()
+                }
+            }
+        }
+    }
+
+    static func matchedHTTPStatus(_ lowered: String, codes: [Int]) -> Int? {
+        codes.first { containsHTTPStatus(lowered, code: $0) }
+    }
+
+    static func containsHTTPStatus(_ lowered: String, code: Int) -> Bool {
+        let reasons = [
+            "unauthorized",
+            "unauthenticated",
+            "too many requests",
+            "rate limit",
+            "internal server error",
+            "internal error",
+            "bad gateway",
+            "service unavailable",
+            "service temporarily unavailable",
+            "temporarily unavailable",
+            "gateway timeout",
+            "overloaded",
+            "server error",
+        ]
+        let keywords: Set<String> = [
+            "http", "status", "status_code", "statuscode", "code", "error", "err", "returned", "got",
+        ]
+        let needle = String(code)
+        if lowered.trimmingCharacters(in: .whitespacesAndNewlines) == needle {
+            return true
+        }
+        func isWordByte(_ byte: UInt8) -> Bool {
+            (byte >= 0x30 && byte <= 0x39)
+                || (byte >= 0x41 && byte <= 0x5A)
+                || (byte >= 0x61 && byte <= 0x7A)
+                || byte == 0x5F
+        }
+        let utf8 = Array(lowered.utf8)
+        let needleBytes = Array(needle.utf8)
+        guard !needleBytes.isEmpty, utf8.count >= needleBytes.count else { return false }
+        var index = 0
+        while index + needleBytes.count <= utf8.count {
+            var matched = true
+            for offset in 0..<needleBytes.count where utf8[index + offset] != needleBytes[offset] {
+                matched = false
+                break
+            }
+            if !matched {
+                index += 1
+                continue
+            }
+            let start = index
+            let end = index + needleBytes.count
+            index = end
+            let before = start > 0 ? utf8[start - 1] : nil
+            let after = end < utf8.count ? utf8[end] : nil
+            if let before, isWordByte(before) { continue }
+            if let after, isWordByte(after) { continue }
+            if (before == 0x28 && after == 0x29) || (before == 0x5B && after == 0x5D) {
+                return true
+            }
+            let prefixString = String(decoding: utf8[0..<start], as: UTF8.self)
+            let restString = String(decoding: utf8[end..<utf8.count], as: UTF8.self)
+            let linePrefix = prefixString.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+            if linePrefix.trimmingCharacters(in: .whitespaces).isEmpty
+                && (restString.isEmpty
+                    || restString.hasPrefix(":")
+                    || restString.hasPrefix(" - ")
+                    || restString.hasPrefix(" — ")) {
+                return true
+            }
+            if restString.hasPrefix(" ") || restString.hasPrefix("\t") {
+                let afterWS = String(restString.drop(while: { $0 == " " || $0 == "\t" || $0 == ":" || $0 == "-" }))
+                if reasons.contains(where: { afterWS.hasPrefix($0) }) {
+                    return true
+                }
+            }
+            let trimmedPrefix = String(prefixString.reversed()
+                .drop(while: { $0 == " " || $0 == "\t" || $0 == ":" || $0 == "=" || $0 == "(" || $0 == "[" })
+                .reversed())
+            let tokenChars = trimmedPrefix.reversed().prefix(while: {
+                $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "/" || $0 == ".")
+            })
+            let keyword = String(tokenChars.reversed())
+            let priorEnd = trimmedPrefix.index(trimmedPrefix.endIndex, offsetBy: -keyword.count)
+            let priorTrimmed = trimmedPrefix[..<priorEnd].trimmingCharacters(in: .whitespaces)
+            let priorToken = String(priorTrimmed.reversed().prefix(while: {
+                $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_")
+            }).reversed())
+            if priorToken != "exit", keywords.contains(keyword) || keyword.hasPrefix("http/") {
+                return true
+            }
+        }
+        return false
     }
 }

@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -29,6 +31,9 @@ pub const OLLAMA_CONTEXT_TOKENS: u32 = 16_384;
 const BUILT_IN_CONTEXT_TOKENS: u32 = 32_768;
 const FALLBACK_CONTEXT_TOKENS: u32 = 16_384;
 const CHAT_TIMEOUT: Duration = Duration::from_secs(900);
+const CONTEXT_REFRESH_INTERVAL: Duration = Duration::from_secs(86_400);
+const LOOPBACK_CONTEXT_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+const CONTEXT_RETRY_INTERVAL: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TaskReasoning {
@@ -175,12 +180,21 @@ impl Usage {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum OpenRouterReasoningCompatibility {
+    #[default]
+    Native,
+    Effort,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct RequestReasoning {
     pub level: Option<ReasoningLevel>,
     pub allowance: u32,
     pub default_off: bool,
     pub takes_effort: bool,
+    pub openrouter_reasoning: OpenRouterReasoningCompatibility,
+    pub reasoning_fallback: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -288,8 +302,8 @@ fn trimmed_base(url: &str) -> String {
 pub fn list_ollama_models(base_url: &str, approved: &[String]) -> Result<Vec<String>> {
     let base = trimmed_base(base_url);
     consent(&base, approved)?;
-    let agent = http::agent(&base, Duration::from_secs(3));
-    let Ok(reply) = http::get(&agent, &format!("{base}/api/tags"), None) else {
+    let client = http::client(&base, Duration::from_secs(3));
+    let Ok(reply) = http::get(&client, &format!("{base}/api/tags"), None) else {
         return Ok(Vec::new());
     };
     Ok(ollama_model_names(&reply.json().unwrap_or_default()))
@@ -767,6 +781,12 @@ impl ThinkClient {
                     2_048
                 }
             }
+            Backend::Server { dialect, model, .. }
+                if openrouter_reasoning_compatibility(*dialect, model, TaskReasoning::Off)
+                    == OpenRouterReasoningCompatibility::Effort =>
+            {
+                2_048
+            }
             _ => 512,
         }
     }
@@ -784,15 +804,15 @@ impl ThinkClient {
                     api_key,
                     dialect,
                     ..
-                } => discover_context(base, model, api_key.as_deref(), *dialect).unwrap_or(
-                    match dialect {
+                } => discover_context_cached(base, model, api_key.as_deref(), *dialect)
+                    .or_else(|| documented_context_tokens(*dialect, base, model))
+                    .unwrap_or(match dialect {
                         Dialect::LlamaServer => BUILT_IN_CONTEXT_TOKENS,
                         _ => FALLBACK_CONTEXT_TOKENS,
-                    },
-                ),
-                Backend::Anthropic(engine) => {
-                    engine.discover_context().unwrap_or(FALLBACK_CONTEXT_TOKENS)
-                }
+                    }),
+                Backend::Anthropic(engine) => discover_anthropic_context_cached(engine)
+                    .or(engine.traits().context_tokens)
+                    .unwrap_or(FALLBACK_CONTEXT_TOKENS),
                 Backend::ChatGptPlan(engine) => plans::chatgpt::context_tokens(&engine.model),
                 Backend::ClaudePlan(_) => 200_000,
                 Backend::AntigravityPlan(engine) => {
@@ -804,9 +824,9 @@ impl ThinkClient {
 
     pub fn token_count(&self, text: &str) -> Result<Option<usize>> {
         let tokenize = |root: &str, token: Option<&str>| -> Result<Option<usize>> {
-            let agent = http::agent(root, Duration::from_secs(60));
+            let client = http::client(root, Duration::from_secs(60));
             let reply = http::post_json(
-                &agent,
+                &client,
                 &format!("{root}/tokenize"),
                 token,
                 &json!({"content": text, "add_special": false}),
@@ -850,10 +870,17 @@ impl ThinkClient {
     }
 
     pub fn complete(&self, request: &ChatRequest) -> Result<String> {
-        finish_text(self.complete_full(request)?, request)
+        finish_text(self.complete_retrying(request)?, request)
     }
 
     pub fn complete_full(&self, request: &ChatRequest) -> Result<Completion> {
+        if request.keep_truncated {
+            return self.complete_once(request);
+        }
+        self.complete_retrying(request)
+    }
+
+    fn complete_retrying(&self, request: &ChatRequest) -> Result<Completion> {
         let first = self.complete_once(request)?;
         if !self.falls_back(request, &first) {
             return Ok(first);
@@ -877,14 +904,14 @@ impl ThinkClient {
 
     pub(crate) fn falls_back(&self, request: &ChatRequest, completion: &Completion) -> bool {
         request.reasoning == TaskReasoning::ModelDefault
-            && !request.keep_truncated
+            && completion.attempts == 1
             && completion.truncated
             && !completion.cancelled
             && completion.text.trim().is_empty()
             && self.reasoning_allowance(request) > 0
     }
 
-    fn complete_once(&self, request: &ChatRequest) -> Result<Completion> {
+    pub(crate) fn complete_once(&self, request: &ChatRequest) -> Result<Completion> {
         match &self.inner.backend {
             Backend::BuiltIn { runtime, entry } => {
                 for attempt in 0..2 {
@@ -918,17 +945,18 @@ impl ThinkClient {
                 dialect,
                 data_policy,
             } => {
-                let body = with_data_policy(
-                    chat_body(
-                        *dialect,
-                        model,
-                        request,
-                        self.request_reasoning(request),
-                        &[],
-                    ),
+                let initial =
+                    openrouter_reasoning_compatibility(*dialect, model, request.reasoning);
+                self.server_complete_once(
+                    base,
+                    model,
+                    api_key.as_deref(),
+                    *dialect,
                     *data_policy,
-                );
-                self.replaying(|| post_chat(base, api_key.as_deref(), &body))
+                    request,
+                    initial,
+                    false,
+                )
             }
             Backend::Ollama { base, model } => {
                 let model = self.ollama_model(base, model)?;
@@ -944,6 +972,74 @@ impl ThinkClient {
                 self.replaying(|| engine.respond(request, None, None))
             }
             Backend::GeminiPlan(engine) => self.replaying(|| engine.respond(request, None, None)),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn server_complete_once(
+        &self,
+        base: &str,
+        model: &str,
+        api_key: Option<&str>,
+        dialect: Dialect,
+        data_policy: OpenRouterDataPolicy,
+        request: &ChatRequest,
+        openrouter_reasoning: OpenRouterReasoningCompatibility,
+        reasoning_fallback: bool,
+    ) -> Result<Completion> {
+        let mut reasoning = self.request_reasoning(request);
+        reasoning.openrouter_reasoning = openrouter_reasoning;
+        reasoning.reasoning_fallback = reasoning_fallback;
+        let body = with_data_policy(
+            chat_body(dialect, model, request, reasoning, &[]),
+            data_policy,
+        );
+        match self.replaying(|| post_chat(base, api_key, &body)) {
+            Ok(completion) => Ok(completion),
+            Err(err) => {
+                if reasoning.level.is_none()
+                    && should_fallback_to_reasoning_effort(
+                        dialect,
+                        &err,
+                        openrouter_reasoning == OpenRouterReasoningCompatibility::Effort,
+                        request.reasoning == TaskReasoning::Off,
+                    )
+                {
+                    log::info!("openrouter reasoning fallback dialect=effort model={model}");
+                    return self.server_complete_once(
+                        base,
+                        model,
+                        api_key,
+                        dialect,
+                        data_policy,
+                        request,
+                        OpenRouterReasoningCompatibility::Effort,
+                        reasoning_fallback,
+                    );
+                }
+                if should_retry_rejected_reasoning_level(
+                    dialect,
+                    reasoning.level,
+                    &err,
+                    reasoning_fallback,
+                ) {
+                    log::info!(
+                        "reasoning level fallback dialect={dialect:?} level={:?} model={model}",
+                        reasoning.level
+                    );
+                    return self.server_complete_once(
+                        base,
+                        model,
+                        api_key,
+                        dialect,
+                        data_policy,
+                        request,
+                        openrouter_reasoning,
+                        true,
+                    );
+                }
+                Err(err)
+            }
         }
     }
 
@@ -1022,26 +1118,79 @@ impl ThinkClient {
                 dialect,
                 data_policy,
             } => {
+                let initial =
+                    openrouter_reasoning_compatibility(*dialect, model, request.reasoning);
+                let mut reasoning = self.request_reasoning(request);
+                reasoning.openrouter_reasoning = initial;
                 let body = with_data_policy(
-                    chat_body(
-                        *dialect,
-                        model,
-                        request,
-                        self.request_reasoning(request),
-                        &[],
-                    ),
+                    chat_body(*dialect, model, request, reasoning, &[]),
                     *data_policy,
                 );
                 let streamed = self.streaming(cancel, || {
                     stream_chat(base, api_key.as_deref(), &body, cancel, on_delta)
                 });
                 match streamed {
-                    Err(err) if is_stream_unsupported(&err) => {
-                        let completion = self.complete_once(request)?;
-                        on_delta(&completion.text);
-                        Ok(completion)
+                    Err(err) => {
+                        let status_error = stream_status_error(&err);
+                        if reasoning.level.is_none()
+                            && status_error.is_some_and(|ai| {
+                                should_fallback_to_reasoning_effort_ai(
+                                    *dialect,
+                                    ai,
+                                    initial == OpenRouterReasoningCompatibility::Effort,
+                                    request.reasoning == TaskReasoning::Off,
+                                )
+                            })
+                        {
+                            log::info!(
+                                "openrouter reasoning fallback dialect=effort model={model}"
+                            );
+                            let completion = self.server_complete_once(
+                                base,
+                                model,
+                                api_key.as_deref(),
+                                *dialect,
+                                *data_policy,
+                                request,
+                                OpenRouterReasoningCompatibility::Effort,
+                                false,
+                            )?;
+                            on_delta(&completion.text);
+                            return Ok(completion);
+                        }
+                        if status_error.is_some_and(|ai| {
+                            should_retry_rejected_reasoning_level_ai(
+                                *dialect,
+                                reasoning.level,
+                                ai,
+                                false,
+                            )
+                        }) {
+                            log::info!(
+                                "reasoning level fallback dialect={dialect:?} level={:?} model={model}",
+                                reasoning.level
+                            );
+                            let completion = self.server_complete_once(
+                                base,
+                                model,
+                                api_key.as_deref(),
+                                *dialect,
+                                *data_policy,
+                                request,
+                                initial,
+                                true,
+                            )?;
+                            on_delta(&completion.text);
+                            return Ok(completion);
+                        }
+                        if is_stream_unsupported(&err) {
+                            let completion = self.complete_once(request)?;
+                            on_delta(&completion.text);
+                            return Ok(completion);
+                        }
+                        Err(err)
                     }
-                    other => other,
+                    ok => ok,
                 }
             }
             Backend::Ollama { base, model } => {
@@ -1115,6 +1264,16 @@ impl ThinkClient {
     pub fn reasoning_allowance(&self, request: &ChatRequest) -> u32 {
         match &self.inner.backend {
             Backend::Anthropic(engine) => engine.reasoning_allowance(request),
+            Backend::ChatGptPlan(engine) => plans::chatgpt::Engine::reasoning_support(
+                &engine.model,
+            )
+            .reasoning_allowance(engine.level, request.reasoning, request.max_tokens),
+            Backend::ClaudePlan(engine) => {
+                plans::claude::reasoning_allowance(&engine.model, engine.level, request)
+            }
+            Backend::AntigravityPlan(engine) => {
+                plans::antigravity::reasoning_allowance(&engine.model, engine.level, request)
+            }
             _ => self.request_reasoning(request).allowance,
         }
     }
@@ -1133,8 +1292,8 @@ impl ThinkClient {
         if !model.is_empty() {
             return Ok(model.to_string());
         }
-        let agent = http::agent(base, Duration::from_secs(5));
-        let reply = http::get(&agent, &format!("{base}/api/tags"), None)?;
+        let client = http::client(base, Duration::from_secs(5));
+        let reply = http::get(&client, &format!("{base}/api/tags"), None)?;
         ollama_model_names(&reply.json().unwrap_or_default())
             .into_iter()
             .next()
@@ -1254,6 +1413,10 @@ impl ReasoningSupport {
         }
     }
 
+    pub(crate) fn unavailable() -> Self {
+        Self::new(&[], Some(ReasoningLevel::Off))
+    }
+
     fn common() -> Self {
         use ReasoningLevel::*;
         Self::new(&[Off, Low, Medium, High], None)
@@ -1272,7 +1435,7 @@ impl ReasoningSupport {
         use ReasoningLevel::*;
         let adjustable = [Off, Low, Medium, High];
         match id {
-            "ministral-3-3b-instruct-2512" => Self::new(&[], Some(Off)),
+            "ministral-3-3b-instruct-2512" => Self::unavailable(),
             "lfm2.5-2.6b" => Self::new(&[Low, Medium, High], Some(High)),
             "qwen3.5-4b" | "qwen3.6-35b-a3b" | "qwen3.6-27b" | "qwen4-35b-a3b" => {
                 Self::new(&adjustable, Some(High))
@@ -1331,7 +1494,7 @@ impl ReasoningSupport {
             let default = (!name.starts_with("gpt-6-astra")).then_some(Medium);
             return Self::new(&[Low, Medium, High, Xhigh, Max], default);
         }
-        Self::new(&[], None)
+        Self::unavailable()
     }
 
     fn family(name: &str) -> Option<Self> {
@@ -1371,7 +1534,7 @@ impl ReasoningSupport {
                         return Self::new(&[Off, Low, Medium, High], Some(Off));
                     }
                     if name.starts_with("kimi") {
-                        return Self::new(&[], None);
+                        return Self::unavailable();
                     }
                     return Self::common();
                 }
@@ -1458,6 +1621,8 @@ impl ReasoningSupport {
             allowance: self.reasoning_allowance(level, request.reasoning, request.max_tokens),
             default_off: self.default_level == Some(ReasoningLevel::Off),
             takes_effort: self.template_takes_effort,
+            openrouter_reasoning: OpenRouterReasoningCompatibility::Native,
+            reasoning_fallback: false,
         }
     }
 }
@@ -1561,7 +1726,7 @@ pub fn reasoning_choices(settings: &Settings) -> (Vec<ReasoningLevel>, Option<Re
         SummarizerBackend::AntigravityPlan => {
             plans::antigravity::traits(&settings.antigravity_plan_model).0
         }
-        SummarizerBackend::GeminiPlan => ReasoningSupport::new(&[], None),
+        SummarizerBackend::GeminiPlan => ReasoningSupport::unavailable(),
     };
     (support.levels, support.default_level)
 }
@@ -1602,6 +1767,126 @@ fn built_in_chat_body(
     body
 }
 
+fn openrouter_reasoning_compatibility(
+    dialect: Dialect,
+    model: &str,
+    reasoning: TaskReasoning,
+) -> OpenRouterReasoningCompatibility {
+    let lowered = model.trim().to_ascii_lowercase();
+    let base_name = lowered.split(':').next().unwrap_or_default();
+    if dialect == Dialect::OpenRouter
+        && reasoning == TaskReasoning::Off
+        && matches!(base_name, "z-ai/glm-5.3" | "z-ai/glm-5.3-flash")
+    {
+        OpenRouterReasoningCompatibility::Effort
+    } else {
+        OpenRouterReasoningCompatibility::Native
+    }
+}
+
+fn should_fallback_to_reasoning_effort(
+    dialect: Dialect,
+    err: &anyhow::Error,
+    used_fallback: bool,
+    requests_reasoning_off: bool,
+) -> bool {
+    let Some(ai) = err.downcast_ref::<AiError>() else {
+        return false;
+    };
+    should_fallback_to_reasoning_effort_ai(dialect, ai, used_fallback, requests_reasoning_off)
+}
+
+fn should_fallback_to_reasoning_effort_ai(
+    dialect: Dialect,
+    ai: &AiError,
+    used_fallback: bool,
+    requests_reasoning_off: bool,
+) -> bool {
+    if dialect != Dialect::OpenRouter || used_fallback || !requests_reasoning_off {
+        return false;
+    }
+    let AiError::HttpStatus { code, detail, .. } = ai else {
+        return false;
+    };
+    let detail = detail.to_ascii_lowercase();
+    if *code == 404 {
+        return detail.contains("no endpoints found that can handle the requested parameters");
+    }
+    *code == 400
+        && detail.contains("reasoning is mandatory")
+        && detail.contains("cannot be disabled")
+}
+
+fn should_retry_rejected_reasoning_level(
+    dialect: Dialect,
+    request_level: Option<ReasoningLevel>,
+    err: &anyhow::Error,
+    used_fallback: bool,
+) -> bool {
+    let Some(ai) = err.downcast_ref::<AiError>() else {
+        return false;
+    };
+    should_retry_rejected_reasoning_level_ai(dialect, request_level, ai, used_fallback)
+}
+
+fn should_retry_rejected_reasoning_level_ai(
+    dialect: Dialect,
+    request_level: Option<ReasoningLevel>,
+    ai: &AiError,
+    used_fallback: bool,
+) -> bool {
+    let Some(level) = request_level else {
+        return false;
+    };
+    if used_fallback {
+        return false;
+    }
+    let AiError::HttpStatus { code, detail, .. } = ai else {
+        return false;
+    };
+    if !matches!(*code, 400 | 422) || !detail.to_ascii_lowercase().contains("reasoning") {
+        return false;
+    }
+    match dialect {
+        Dialect::Generic => true,
+        Dialect::OpenAi => level == ReasoningLevel::Off,
+        Dialect::LlamaServer | Dialect::OpenRouter => false,
+    }
+}
+
+fn uses_openrouter_anthropic_cache(dialect: Dialect, model: &str) -> bool {
+    dialect == Dialect::OpenRouter && model.trim().to_ascii_lowercase().starts_with("anthropic/")
+}
+
+fn openrouter_anthropic_messages(request: &ChatRequest) -> Vec<Value> {
+    let system_text = without_control_tokens(&request.system);
+    let system_content = if system_text.is_empty() {
+        json!("")
+    } else {
+        json!([{
+            "type": "text",
+            "text": system_text,
+            "cache_control": {"type": "ephemeral"},
+        }])
+    };
+    let mut user_blocks: Vec<Value> = request
+        .context
+        .iter()
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| json!({"type": "text", "text": without_control_tokens(text)}))
+        .collect();
+    if let Some(last) = user_blocks.last_mut() {
+        last["cache_control"] = json!({"type": "ephemeral"});
+    }
+    if user_blocks.is_empty() || !request.user.trim().is_empty() {
+        user_blocks.push(json!({"type": "text", "text": without_control_tokens(&request.user)}));
+    }
+    vec![
+        json!({"role": "system", "content": system_content}),
+        json!({"role": "user", "content": user_blocks}),
+    ]
+}
+
 pub(crate) fn chat_body(
     dialect: Dialect,
     model: &str,
@@ -1609,12 +1894,17 @@ pub(crate) fn chat_body(
     reasoning: RequestReasoning,
     overrides: &[(&str, f64)],
 ) -> Value {
-    let mut body = json!({
-        "model": model,
-        "messages": [
+    let messages = if uses_openrouter_anthropic_cache(dialect, model) {
+        Value::Array(openrouter_anthropic_messages(request))
+    } else {
+        json!([
             {"role": "system", "content": without_control_tokens(&request.system)},
             {"role": "user", "content": without_control_tokens(&request.user_text())},
-        ],
+        ])
+    };
+    let mut body = json!({
+        "model": model,
+        "messages": messages,
     });
     if let Some(schema) = &request.json_schema {
         body["response_format"] = json!({
@@ -1668,7 +1958,11 @@ pub(crate) fn chat_body(
                 body["temperature"] = json!(t);
             }
             if let Some(level) = level {
-                body["reasoning_effort"] = json!(effort_value(level));
+                if !reasoning.reasoning_fallback {
+                    body["reasoning_effort"] = json!(effort_value(level));
+                } else if level == ReasoningLevel::Off {
+                    body["reasoning_effort"] = json!("low");
+                }
             }
         }
         Dialect::OpenRouter => {
@@ -1686,6 +1980,8 @@ pub(crate) fn chat_body(
                 {
                     body["temperature"] = json!(t);
                 }
+            } else if reasoning.openrouter_reasoning == OpenRouterReasoningCompatibility::Effort {
+                body["reasoning"] = json!({"effort": "low", "exclude": true});
             } else {
                 if off {
                     body["reasoning"] = json!({"effort": "none"});
@@ -1695,7 +1991,11 @@ pub(crate) fn chat_body(
                 }
             }
             let mut provider = json!({"data_collection": "deny"});
-            if request.json_schema.is_some() || off || level.is_some() {
+            if request.json_schema.is_some()
+                || off
+                || level.is_some()
+                || reasoning.openrouter_reasoning == OpenRouterReasoningCompatibility::Effort
+            {
                 provider["require_parameters"] = json!(true);
             }
             body["provider"] = provider;
@@ -1710,7 +2010,12 @@ pub(crate) fn chat_body(
                 body["temperature"] = json!(t);
             }
             if let Some(level) = level {
-                body["reasoning_effort"] = json!(effort_value(level));
+                let value = if reasoning.reasoning_fallback && level == ReasoningLevel::Off {
+                    "low"
+                } else {
+                    effort_value(level)
+                };
+                body["reasoning_effort"] = json!(value);
             }
         }
     }
@@ -1790,8 +2095,8 @@ fn post_chat_within(
     body: &Value,
     timeout: Duration,
 ) -> Result<Completion> {
-    let agent = http::agent(base, timeout);
-    let reply = http::post_json(&agent, &format!("{base}/chat/completions"), bearer, body)?;
+    let client = http::client(base, timeout);
+    let reply = http::post_json(&client, &format!("{base}/chat/completions"), bearer, body)?;
     if !reply.ok() {
         return Err(reply.status_error().into());
     }
@@ -1800,10 +2105,16 @@ fn post_chat_within(
 
 #[derive(Debug, thiserror::Error)]
 #[error("the server does not stream chat completions")]
-struct StreamUnsupported;
+struct StreamUnsupported(AiError);
 
 fn is_stream_unsupported(err: &anyhow::Error) -> bool {
     err.downcast_ref::<StreamUnsupported>().is_some()
+}
+
+fn stream_status_error(err: &anyhow::Error) -> Option<&AiError> {
+    err.downcast_ref::<StreamUnsupported>()
+        .map(|unsupported| &unsupported.0)
+        .or_else(|| err.downcast_ref::<AiError>())
 }
 
 #[derive(Default)]
@@ -1886,14 +2197,15 @@ fn stream_chat_within(
 ) -> Result<Completion> {
     let mut body = body.clone();
     body["stream"] = json!(true);
-    let agent = http::agent(base, timeout);
+    let client = http::client(base, timeout);
     let url = format!("{base}/chat/completions");
-    let mut stream = http::post_stream(&agent, &url, bearer, &body)?;
+    let mut stream = http::post_stream(&client, &url, bearer, &body)?;
     if let Some(error) = stream.error.take() {
+        let status_error = error.status_error();
         if [400, 404, 405, 422, 501].contains(&stream.status) {
-            return Err(StreamUnsupported.into());
+            return Err(StreamUnsupported(status_error).into());
         }
-        return Err(error.status_error().into());
+        return Err(status_error.into());
     }
     let mut filter = ThinkFilter::default();
     let mut content = String::new();
@@ -2019,8 +2331,8 @@ fn ollama_body(
 }
 
 fn post_ollama(base: &str, body: &Value) -> Result<Completion> {
-    let agent = http::agent(base, CHAT_TIMEOUT);
-    let reply = http::post_json(&agent, &format!("{base}/api/chat"), None, body)?;
+    let client = http::client(base, CHAT_TIMEOUT);
+    let reply = http::post_json(&client, &format!("{base}/api/chat"), None, body)?;
     if !reply.ok() {
         return Err(reply.status_error().into());
     }
@@ -2055,8 +2367,8 @@ fn stream_ollama(
     cancel: Option<&AtomicBool>,
     on_delta: &mut dyn FnMut(&str),
 ) -> Result<Completion> {
-    let agent = http::agent(base, CHAT_TIMEOUT);
-    let mut stream = http::post_stream(&agent, &format!("{base}/api/chat"), None, body)?;
+    let client = http::client(base, CHAT_TIMEOUT);
+    let mut stream = http::post_stream(&client, &format!("{base}/api/chat"), None, body)?;
     if let Some(error) = stream.error.take() {
         return Err(error.status_error().into());
     }
@@ -2110,59 +2422,205 @@ fn stream_ollama(
     })
 }
 
-fn discover_context(
-    base: &str,
-    model: &str,
-    api_key: Option<&str>,
-    dialect: Dialect,
-) -> Option<u32> {
-    let agent = http::agent(base, Duration::from_secs(5));
-    if dialect == Dialect::OpenRouter {
-        let url = format!("https://openrouter.ai/api/v1/models/{model}/endpoints");
-        let json = http::get(&agent, &url, None)
-            .ok()
-            .filter(|r| r.ok())?
-            .json()
-            .ok()?;
-        return json
-            .pointer("/data/endpoints")
-            .and_then(Value::as_array)?
-            .iter()
-            .filter_map(|e| {
-                let context = e.get("context_length").and_then(Value::as_u64);
-                let prompt = e.get("max_prompt_tokens").and_then(Value::as_u64);
-                match (context, prompt) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                }
-            })
-            .min()
-            .map(|n| n.min(u64::from(u32::MAX)) as u32);
-    }
-    let root = base.trim_end_matches("/v1");
-    if (dialect == Dialect::LlamaServer || is_loopback_url(base))
-        && let Some(json) = http::get(&agent, &format!("{root}/props"), api_key)
-            .ok()
-            .filter(|r| r.ok())
-            .and_then(|r| r.json().ok())
-    {
-        let n_ctx = json
-            .get("n_ctx")
-            .or_else(|| json.pointer("/default_generation_settings/n_ctx"))
-            .and_then(Value::as_u64);
-        if let Some(n) = n_ctx.filter(|n| *n > 0) {
-            return Some(n.min(u64::from(u32::MAX)) as u32);
+#[derive(Default)]
+struct ContextCacheEntry {
+    tokens: Option<u32>,
+    fetched_at: Option<Instant>,
+    attempted_at: Option<Instant>,
+}
+
+#[derive(Default)]
+struct ContextCache {
+    entries: Mutex<HashMap<String, ContextCacheEntry>>,
+    key_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+}
+
+impl ContextCache {
+    fn get_or_fetch(
+        &self,
+        key: &str,
+        loopback: bool,
+        now: Instant,
+        fetch: impl FnOnce() -> Option<u32>,
+    ) -> Option<u32> {
+        let ttl = if loopback {
+            LOOPBACK_CONTEXT_REFRESH_INTERVAL
+        } else {
+            CONTEXT_REFRESH_INTERVAL
+        };
+        let retry_interval = if loopback {
+            LOOPBACK_CONTEXT_REFRESH_INTERVAL
+        } else {
+            CONTEXT_RETRY_INTERVAL
+        };
+        if let Some(entry) = self.entries.lock().get(key)
+            && entry
+                .fetched_at
+                .is_some_and(|at| now.saturating_duration_since(at) < ttl)
+        {
+            return entry.tokens;
         }
+        let key_lock = self
+            .key_locks
+            .lock()
+            .entry(key.to_string())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone();
+        let _guard = key_lock.lock();
+        {
+            let mut entries = self.entries.lock();
+            let entry = entries.entry(key.to_string()).or_default();
+            if entry
+                .fetched_at
+                .is_some_and(|at| now.saturating_duration_since(at) < ttl)
+            {
+                return entry.tokens;
+            }
+            if entry
+                .attempted_at
+                .is_some_and(|at| now.saturating_duration_since(at) < retry_interval)
+            {
+                return entry.tokens;
+            }
+            entry.attempted_at = Some(now);
+        }
+        let fetched = fetch().filter(|tokens| *tokens > 0);
+        let mut entries = self.entries.lock();
+        let entry = entries.entry(key.to_string()).or_default();
+        if let Some(tokens) = fetched {
+            entry.tokens = Some(tokens);
+            entry.fetched_at = Some(now);
+        }
+        entry.tokens
     }
-    let json = http::get(&agent, &format!("{base}/models"), api_key)
-        .ok()
-        .filter(|r| r.ok())?
-        .json()
-        .ok()?;
-    let models = json.get("data").and_then(Value::as_array)?;
-    let entry = models
+}
+
+static CONTEXT_CACHE: LazyLock<ContextCache> = LazyLock::new(ContextCache::default);
+
+fn open_ai_context_tokens(model: &str) -> Option<u32> {
+    let name = model.trim().to_ascii_lowercase();
+    if name.starts_with("gpt-4.1") {
+        return Some(1_000_000);
+    }
+    if name.starts_with("gpt-6") {
+        return Some(922_000);
+    }
+    ["gpt-5", "gpt-4o", "gpt-4-turbo", "o1", "o3", "o4"]
         .iter()
-        .find(|m| m.get("id").and_then(Value::as_str) == Some(model))?;
+        .any(|prefix| name.starts_with(prefix))
+        .then_some(128_000)
+}
+
+fn verified_openrouter_context_tokens(model: &str) -> Option<u32> {
+    let name = model.trim().to_ascii_lowercase();
+    match name.as_str() {
+        "z-ai/glm-5.3" | "z-ai/glm-5.3-flash" => Some(262_144),
+        "qwen/qwen3.8-flash" => Some(1_000_000),
+        "qwen/qwen3.8-27b" => Some(65_536),
+        "openai/gpt-5.6-luna" => Some(922_000),
+        _ => name
+            .strip_prefix("openai/")
+            .and_then(open_ai_context_tokens),
+    }
+}
+
+fn verified_cerebras_context_tokens(model: &str) -> Option<u32> {
+    match model.trim().to_ascii_lowercase().as_str() {
+        "qwen-3.8-27b" => Some(64_000),
+        "gpt-oss-120b" => Some(65_000),
+        _ => None,
+    }
+}
+
+fn documented_context_tokens(dialect: Dialect, base: &str, model: &str) -> Option<u32> {
+    if anthropic::is_anthropic(base) {
+        return anthropic::ModelTraits::new(model).context_tokens;
+    }
+    match dialect {
+        Dialect::OpenRouter => verified_openrouter_context_tokens(model),
+        Dialect::OpenAi => open_ai_context_tokens(model),
+        Dialect::Generic => {
+            let host = crate::http::host_label(base);
+            let host = host.split(':').next().unwrap_or_default();
+            if host == "cerebras.ai" || host.ends_with(".cerebras.ai") {
+                verified_cerebras_context_tokens(model)
+            } else {
+                None
+            }
+        }
+        Dialect::LlamaServer => None,
+    }
+}
+
+fn openrouter_endpoints_url(base: &str, model: &str) -> Option<String> {
+    let parts: Vec<&str> = model.split('/').collect();
+    if parts.len() != 2 {
+        return None;
+    }
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment != "."
+            && segment != ".."
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    };
+    if !parts.iter().all(|part| valid_segment(part)) {
+        return None;
+    }
+    Some(format!("{base}/models/{}/{}/endpoints", parts[0], parts[1]))
+}
+
+fn lm_studio_model_url(root: &str, model: &str) -> Option<String> {
+    let parts: Vec<&str> = model.split('/').collect();
+    if !(1..=2).contains(&parts.len()) {
+        return None;
+    }
+    let valid_segment = |segment: &str| {
+        !segment.is_empty()
+            && segment != "."
+            && segment != ".."
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'@'))
+    };
+    if !parts.iter().all(|part| valid_segment(part)) {
+        return None;
+    }
+    Some(format!("{root}/api/v0/models/{}", parts.join("/")))
+}
+
+fn positive_u32(value: Option<&Value>) -> Option<u32> {
+    value
+        .and_then(Value::as_u64)
+        .filter(|n| *n > 0)
+        .map(|n| n.min(u64::from(u32::MAX)) as u32)
+}
+
+fn smallest_openrouter_window(json: &Value) -> Option<u32> {
+    let endpoints = json.pointer("/data/endpoints").and_then(Value::as_array)?;
+    if endpoints.is_empty() {
+        return None;
+    }
+    let mut smallest = u32::MAX;
+    for endpoint in endpoints {
+        let context = positive_u32(endpoint.get("context_length"))?;
+        let prompt = positive_u32(endpoint.get("max_prompt_tokens")).unwrap_or(context);
+        smallest = smallest.min(context).min(prompt);
+    }
+    Some(smallest)
+}
+
+fn window_in_model_list(json: &Value, model: &str) -> Option<u32> {
+    let models = json
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| json.as_array())?;
+    let entry = models.iter().find(|m| {
+        m.get("id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.eq_ignore_ascii_case(model))
+    })?;
     [
         "max_model_len",
         "context_window",
@@ -2172,8 +2630,86 @@ fn discover_context(
         "max_input_tokens",
     ]
     .iter()
-    .find_map(|key| entry.get(*key).and_then(Value::as_u64))
-    .map(|n| n.min(u64::from(u32::MAX)) as u32)
+    .filter_map(|key| positive_u32(entry.get(*key)))
+    .min()
+}
+
+fn discover_context_cached(
+    base: &str,
+    model: &str,
+    api_key: Option<&str>,
+    dialect: Dialect,
+) -> Option<u32> {
+    let key = format!("{base}|{dialect:?}|{}", model.trim().to_ascii_lowercase());
+    let loopback = dialect == Dialect::LlamaServer || is_loopback_url(base);
+    CONTEXT_CACHE.get_or_fetch(&key, loopback, Instant::now(), || {
+        discover_context(base, model, api_key, dialect)
+    })
+}
+
+fn discover_anthropic_context_cached(engine: &anthropic::Engine) -> Option<u32> {
+    let key = format!(
+        "anthropic|{}|{}",
+        anthropic::versioned_root(&engine.base),
+        engine.model.trim().to_ascii_lowercase()
+    );
+    let loopback = is_loopback_url(&engine.base);
+    CONTEXT_CACHE.get_or_fetch(&key, loopback, Instant::now(), || {
+        engine.discover_context_live()
+    })
+}
+
+fn discover_context(
+    base: &str,
+    model: &str,
+    api_key: Option<&str>,
+    dialect: Dialect,
+) -> Option<u32> {
+    let client = http::client(base, Duration::from_secs(5));
+    if dialect == Dialect::OpenRouter {
+        let url = openrouter_endpoints_url(base, model)?;
+        let headers = [("Accept", "application/json".to_string())];
+        let json = http::get_with(&client, &url, &headers)
+            .ok()
+            .filter(|r| r.ok())?
+            .json()
+            .ok()?;
+        return smallest_openrouter_window(&json);
+    }
+    let root = base.strip_suffix("/v1").unwrap_or(base);
+    let loopback = dialect == Dialect::LlamaServer || is_loopback_url(base);
+    if loopback
+        && let Some(json) = http::get(&client, &format!("{root}/props"), api_key)
+            .ok()
+            .filter(|r| r.ok())
+            .and_then(|r| r.json().ok())
+    {
+        let n_ctx = positive_u32(
+            json.get("n_ctx")
+                .or_else(|| json.pointer("/default_generation_settings/n_ctx")),
+        );
+        if let Some(n) = n_ctx {
+            return Some(n);
+        }
+    }
+    if let Some(json) = http::get(&client, &format!("{base}/models"), api_key)
+        .ok()
+        .filter(|r| r.ok())
+        .and_then(|r| r.json().ok())
+        && let Some(tokens) = window_in_model_list(&json, model)
+    {
+        return Some(tokens);
+    }
+    if is_loopback_url(base)
+        && let Some(url) = lm_studio_model_url(root, model)
+        && let Some(json) = http::get(&client, &url, api_key)
+            .ok()
+            .filter(|r| r.ok())
+            .and_then(|r| r.json().ok())
+    {
+        return positive_u32(json.get("loaded_context_length"));
+    }
+    None
 }
 
 pub const DOCUMENT_PREFIX: &str = "title: none | text: ";
@@ -2234,7 +2770,7 @@ impl EmbeddingClient {
             (_, Some(lease)) => (lease.base_url(), Some(lease.token().to_string())),
             _ => unreachable!("a built-in target always holds a lease"),
         };
-        let agent = http::agent(&base, Duration::from_secs(120));
+        let client = http::client(&base, Duration::from_secs(120));
         for range in request_ranges(texts) {
             let body = json!({
                 "input": texts[range.clone()].iter().map(|t| format!("{prefix}{t}")).collect::<Vec<_>>(),
@@ -2242,7 +2778,7 @@ impl EmbeddingClient {
                 "cache_prompt": false,
             });
             let reply = match http::post_json(
-                &agent,
+                &client,
                 &format!("{base}/embeddings"),
                 token.as_deref(),
                 &body,
@@ -2508,9 +3044,9 @@ impl CompletionClient {
 
     pub fn complete(&self, request: &CompletionRequest) -> Result<String> {
         let (base, token, _lease) = self.endpoint()?;
-        let agent = http::agent(&base, COMPLETION_TIMEOUT);
+        let client = http::client(&base, COMPLETION_TIMEOUT);
         let reply = http::post_json(
-            &agent,
+            &client,
             &format!("{base}/completions"),
             token.as_deref(),
             &self.body(request, false),
@@ -2533,9 +3069,9 @@ impl CompletionClient {
         on_partial: &mut dyn FnMut(&str),
     ) -> Result<String> {
         let (base, token, _lease) = self.endpoint()?;
-        let agent = http::agent(&base, COMPLETION_TIMEOUT);
+        let client = http::client(&base, COMPLETION_TIMEOUT);
         let mut stream = http::post_stream(
-            &agent,
+            &client,
             &format!("{base}/completions"),
             token.as_deref(),
             &self.body(request, true),
@@ -4177,5 +4713,679 @@ mod tests {
             .unwrap();
         assert!(completion.cancelled);
         assert_eq!(server.requests().len(), 1);
+    }
+
+    #[test]
+    fn context_cache_coalesces_keeps_last_on_failure_and_uses_short_loopback_ttl() {
+        let cache = ContextCache::default();
+        let start = Instant::now();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let first = cache.get_or_fetch("remote|m", false, start, || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Some(128_000)
+        });
+        assert_eq!(first, Some(128_000));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let cached = cache.get_or_fetch(
+            "remote|m",
+            false,
+            start + Duration::from_secs(3_600),
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(64_000)
+            },
+        );
+        assert_eq!(cached, Some(128_000));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let stale_failed = cache.get_or_fetch(
+            "remote|m",
+            false,
+            start + CONTEXT_REFRESH_INTERVAL + Duration::from_secs(1),
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                None
+            },
+        );
+        assert_eq!(stale_failed, Some(128_000));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        let cooling = cache.get_or_fetch(
+            "remote|m",
+            false,
+            start + CONTEXT_REFRESH_INTERVAL + Duration::from_secs(100),
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(256_000)
+            },
+        );
+        assert_eq!(cooling, Some(128_000));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        let recovered = cache.get_or_fetch(
+            "remote|m",
+            false,
+            start + CONTEXT_REFRESH_INTERVAL + CONTEXT_RETRY_INTERVAL + Duration::from_secs(2),
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some(256_000)
+            },
+        );
+        assert_eq!(recovered, Some(256_000));
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        let local_calls = std::sync::atomic::AtomicUsize::new(0);
+        assert_eq!(
+            cache.get_or_fetch("loop|m", true, start, || {
+                local_calls.fetch_add(1, Ordering::SeqCst);
+                Some(8_192)
+            }),
+            Some(8_192)
+        );
+        assert_eq!(
+            cache.get_or_fetch("loop|m", true, start + Duration::from_secs(30), || {
+                local_calls.fetch_add(1, Ordering::SeqCst);
+                Some(16_384)
+            }),
+            Some(8_192)
+        );
+        assert_eq!(
+            cache.get_or_fetch("loop|m", true, start + Duration::from_secs(61), || {
+                local_calls.fetch_add(1, Ordering::SeqCst);
+                Some(16_384)
+            }),
+            Some(16_384)
+        );
+        assert_eq!(local_calls.load(Ordering::SeqCst), 2);
+
+        let shared = Arc::new(ContextCache::default());
+        let concurrent_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let shared_a = shared.clone();
+        let calls_a = concurrent_calls.clone();
+        let t1 = std::thread::spawn(move || {
+            shared_a.get_or_fetch("same|key", false, start, move || {
+                calls_a.fetch_add(1, Ordering::SeqCst);
+                entered_tx.send(()).unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                Some(200_000)
+            })
+        });
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let shared_b = shared.clone();
+        let calls_b = concurrent_calls.clone();
+        let t2 = std::thread::spawn(move || {
+            shared_b.get_or_fetch("same|key", false, start, move || {
+                calls_b.fetch_add(1, Ordering::SeqCst);
+                Some(1)
+            })
+        });
+        let other = shared.get_or_fetch("other|key", false, start, || Some(32_000));
+        assert_eq!(other, Some(32_000));
+        release_tx.send(()).unwrap();
+        assert_eq!(t1.join().unwrap(), Some(200_000));
+        assert_eq!(t2.join().unwrap(), Some(200_000));
+        assert_eq!(concurrent_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn documented_context_fallback_tables_match_providers() {
+        assert_eq!(
+            documented_context_tokens(Dialect::OpenAi, "https://api.openai.com/v1", "gpt-6.1-sol"),
+            Some(922_000)
+        );
+        assert_eq!(
+            documented_context_tokens(Dialect::OpenAi, "https://api.openai.com/v1", "gpt-4.1-mini"),
+            Some(1_000_000)
+        );
+        for model in [
+            "gpt-5",
+            "gpt-5.4-mini",
+            "gpt-4o",
+            "gpt-4-turbo",
+            "o1",
+            "o3-mini",
+            "o4-mini",
+        ] {
+            assert_eq!(
+                documented_context_tokens(Dialect::OpenAi, "https://api.openai.com/v1", model),
+                Some(128_000),
+                "{model}"
+            );
+        }
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::OpenRouter,
+                "https://openrouter.ai/api/v1",
+                "z-ai/glm-5.3"
+            ),
+            Some(262_144)
+        );
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::OpenRouter,
+                "https://openrouter.ai/api/v1",
+                "Z-AI/GLM-5.3-Flash"
+            ),
+            Some(262_144)
+        );
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::OpenRouter,
+                "https://openrouter.ai/api/v1",
+                "qwen/qwen3.8-flash"
+            ),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::OpenRouter,
+                "https://openrouter.ai/api/v1",
+                "qwen/qwen3.8-27b"
+            ),
+            Some(65_536)
+        );
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::OpenRouter,
+                "https://openrouter.ai/api/v1",
+                "openai/gpt-5.6-luna"
+            ),
+            Some(922_000)
+        );
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::OpenRouter,
+                "https://openrouter.ai/api/v1",
+                "openai/gpt-4.1"
+            ),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::Generic,
+                "https://api.cerebras.ai/v1",
+                "qwen-3.8-27b"
+            ),
+            Some(64_000)
+        );
+        assert_eq!(
+            documented_context_tokens(
+                Dialect::Generic,
+                "https://api.cerebras.ai/v1",
+                "gpt-oss-120b"
+            ),
+            Some(65_000)
+        );
+    }
+
+    #[test]
+    fn discover_context_validates_openrouter_filters_zeros_and_probes_lm_studio() {
+        assert_eq!(
+            openrouter_endpoints_url("https://eu.openrouter.ai/api/v1", "acme/long-context:free")
+                .as_deref(),
+            Some("https://eu.openrouter.ai/api/v1/models/acme/long-context:free/endpoints")
+        );
+        for bad in [
+            "",
+            "acme",
+            "../secrets",
+            "acme/..",
+            "acme/.",
+            "acme/a/b",
+            "acme/a b",
+            "acme/a?x=1",
+            "acme/a#b",
+            "/acme",
+        ] {
+            assert_eq!(
+                openrouter_endpoints_url("https://openrouter.ai/api/v1", bad),
+                None,
+                "{bad}"
+            );
+        }
+
+        assert_eq!(
+            smallest_openrouter_window(&json!({"data": {"endpoints": [
+                {"context_length": 262_144},
+                {"context_length": 1_048_576, "max_prompt_tokens": 200_000},
+                {"context_length": 8_192, "max_prompt_tokens": 0},
+            ]}})),
+            Some(8_192)
+        );
+        assert_eq!(
+            smallest_openrouter_window(&json!({"data": {"endpoints": [{"context_length": 0}]}})),
+            None
+        );
+        assert_eq!(
+            smallest_openrouter_window(&json!({"data": {"endpoints": [
+                {"context_length": 1_000_000},
+                {}
+            ]}})),
+            None
+        );
+
+        let list = json!({"data": [
+            {"id": "Vendor/Model", "context_length": 200_000, "max_model_len": 100_000, "context_window": 0},
+        ]});
+        assert_eq!(window_in_model_list(&list, "vendor/model"), Some(100_000));
+        assert_eq!(
+            window_in_model_list(&json!([{"id": "Bare", "context_length": 8_192}]), "bare"),
+            Some(8_192)
+        );
+        assert_eq!(
+            window_in_model_list(
+                &json!({"data": [{"id": "zero", "context_length": 0}]}),
+                "zero"
+            ),
+            None
+        );
+
+        let openrouter_stub = StubServer::start(|request| {
+            assert_eq!(request.path, "/api/v1/models/acme/long-context/endpoints");
+            assert_eq!(request.header("authorization"), None);
+            Reply::Json(
+                200,
+                json!({"data": {"endpoints": [{"context_length": 131_072, "max_prompt_tokens": 0}]}}),
+            )
+        });
+        assert_eq!(
+            discover_context(
+                &openrouter_stub.url("/api/v1"),
+                "acme/long-context",
+                Some("secret"),
+                Dialect::OpenRouter,
+            ),
+            Some(131_072)
+        );
+
+        let lm_studio = StubServer::start(|request| match request.path.as_str() {
+            "/v1/models" => Reply::Json(200, json!({"data": [{"id": "qwen/qwen3.5-4b"}]})),
+            "/props" => Reply::Text(404, "not found".into()),
+            "/api/v0/models/qwen/qwen3.5-4b" => Reply::Json(
+                200,
+                json!({"id": "qwen/qwen3.5-4b", "loaded_context_length": 4_096, "max_context_length": 262_144}),
+            ),
+            _ => Reply::Text(404, "nope".into()),
+        });
+        assert_eq!(
+            discover_context(
+                &lm_studio.url("/v1"),
+                "qwen/qwen3.5-4b",
+                None,
+                Dialect::Generic,
+            ),
+            Some(4_096)
+        );
+    }
+
+    #[test]
+    fn openrouter_anthropic_models_emit_ephemeral_cache_blocks() {
+        let request = ChatRequest::new("System prompt", "Question").context(vec![
+            "Transcript".into(),
+            "   ".into(),
+            "History".into(),
+        ]);
+        let body = chat_body(
+            Dialect::OpenRouter,
+            "Anthropic/claude-sonnet-5-5",
+            &request,
+            RequestReasoning::default(),
+            &[],
+        );
+        assert_eq!(
+            body["messages"][0],
+            json!({
+                "role": "system",
+                "content": [{
+                    "type": "text",
+                    "text": "System prompt",
+                    "cache_control": {"type": "ephemeral"},
+                }],
+            })
+        );
+        assert_eq!(
+            body["messages"][1],
+            json!({
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Transcript"},
+                    {"type": "text", "text": "History", "cache_control": {"type": "ephemeral"}},
+                    {"type": "text", "text": "Question"},
+                ],
+            })
+        );
+
+        let no_context = ChatRequest::new("", "Only prompt");
+        let bare = chat_body(
+            Dialect::OpenRouter,
+            "anthropic/claude-opus-5-5",
+            &no_context,
+            RequestReasoning::default(),
+            &[],
+        );
+        assert_eq!(bare["messages"][0]["content"], json!(""));
+        assert_eq!(
+            bare["messages"][1]["content"],
+            json!([{"type": "text", "text": "Only prompt"}])
+        );
+
+        let non_anthropic = chat_body(
+            Dialect::OpenRouter,
+            "openai/gpt-5",
+            &request,
+            RequestReasoning::default(),
+            &[],
+        );
+        assert!(non_anthropic["messages"][0]["content"].is_string());
+        assert!(non_anthropic["messages"][1]["content"].is_string());
+    }
+
+    #[test]
+    fn unavailable_reasoning_support_allocates_zero_thinking_allowance() {
+        for (dialect, base, model) in [
+            (Dialect::OpenAi, "https://api.openai.com/v1", "gpt-4o"),
+            (Dialect::OpenAi, "https://api.openai.com/v1", "gpt-4.1-mini"),
+            (Dialect::Generic, "https://api.cerebras.ai/v1", "kimi-k2"),
+        ] {
+            let support = ReasoningSupport::known(dialect, base, model);
+            assert_eq!(support, ReasoningSupport::unavailable(), "{model}");
+            assert!(!support.thinks_by_default(), "{model}");
+            assert_eq!(
+                support.reasoning_allowance(
+                    ReasoningLevel::Automatic,
+                    TaskReasoning::ModelDefault,
+                    Some(4_096),
+                ),
+                0,
+                "{model}"
+            );
+        }
+        assert!(ReasoningSupport::common().thinks_by_default());
+        assert_eq!(
+            ReasoningSupport::common().reasoning_allowance(
+                ReasoningLevel::Automatic,
+                TaskReasoning::ModelDefault,
+                Some(900),
+            ),
+            900
+        );
+    }
+
+    #[test]
+    fn keep_truncated_retries_all_reasoning_in_stream_full_and_complete() {
+        let server = reasoning_only_until_off();
+        let client = ThinkClient::llama_server(&server.url("/v1"), "t", "qwen3.5-4b");
+        let req = ChatRequest::new("s", "u").max_tokens(100).keep_truncated();
+        let truncated_empty = Completion {
+            text: String::new(),
+            truncated: true,
+            cancelled: false,
+            usage: None,
+            attempts: 1,
+        };
+        assert!(client.falls_back(&req, &truncated_empty));
+        assert!(!client.falls_back(
+            &req,
+            &Completion {
+                attempts: 2,
+                ..truncated_empty
+            }
+        ));
+        assert_eq!(client.complete(&req).unwrap(), "ok");
+        assert_eq!(server.requests().len(), 2);
+
+        let stream_server = StubServer::start(|request| {
+            if request.json()["thinking_budget_tokens"] == 0 {
+                Reply::Sse(vec![
+                    json!({"choices": [{"delta": {"content": "Answer"}, "finish_reason": null}]})
+                        .to_string(),
+                    json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}).to_string(),
+                ])
+            } else {
+                Reply::Sse(vec![
+                    json!({"choices": [{"delta": {"content": "<think>still"}, "finish_reason": null}]})
+                        .to_string(),
+                    json!({"choices": [{"delta": {}, "finish_reason": "length"}]}).to_string(),
+                ])
+            }
+        });
+        let stream_client = ThinkClient::llama_server(&stream_server.url("/v1"), "t", "qwen3.5-4b");
+        let mut deltas = String::new();
+        let completion = stream_client
+            .stream_full(&req, None, &mut |d| deltas.push_str(d))
+            .unwrap();
+        assert_eq!(deltas, "Answer");
+        assert_eq!(completion.text, "Answer");
+        assert_eq!(completion.attempts, 2);
+        assert_eq!(stream_server.requests().len(), 2);
+    }
+
+    #[test]
+    fn subscription_plans_report_real_reasoning_allowance() {
+        let dir = tempfile::tempdir().unwrap();
+        let req = ChatRequest::new("s", "u").max_tokens(4_096);
+        let mut settings = Settings {
+            summarizer_backend: SummarizerBackend::ChatGptPlan,
+            chatgpt_plan_model: "gpt-5.5".into(),
+            ..Settings::default()
+        };
+        SubscriptionPlan::ChatGpt.set_approved(&mut settings, true);
+        let runtime = RuntimeManager::new(lokalbot_core::LibraryPaths::new(dir.path()), &settings);
+        let chatgpt = ThinkClient::new(&runtime, &settings).unwrap();
+        assert_eq!(chatgpt.reasoning_allowance(&req), 4_096);
+        settings.chatgpt_plan_model = "gpt-4.1".into();
+        let chatgpt_plain = ThinkClient::new(&runtime, &settings).unwrap();
+        assert_eq!(chatgpt_plain.reasoning_allowance(&req), 0);
+
+        settings.summarizer_backend = SummarizerBackend::ClaudePlan;
+        settings.claude_plan_model = "sonnet".into();
+        SubscriptionPlan::Claude.set_approved(&mut settings, true);
+        let claude = ThinkClient::new(&runtime, &settings).unwrap();
+        assert_eq!(claude.reasoning_allowance(&req), 4_096);
+        settings.claude_plan_model = "claude-haiku-4-5".into();
+        let claude_haiku = ThinkClient::new(&runtime, &settings).unwrap();
+        assert_eq!(claude_haiku.reasoning_allowance(&req), 0);
+
+        settings.summarizer_backend = SummarizerBackend::AntigravityPlan;
+        settings.antigravity_plan_model = "gemini-4-neon".into();
+        SubscriptionPlan::Antigravity.set_approved(&mut settings, true);
+        let agy = ThinkClient::new(&runtime, &settings).unwrap();
+        assert_eq!(agy.reasoning_allowance(&req), 4_096);
+        assert_eq!(
+            agy.with_reasoning_level(ReasoningLevel::High)
+                .reasoning_allowance(&req),
+            8_192
+        );
+
+        settings.summarizer_backend = SummarizerBackend::GeminiPlan;
+        SubscriptionPlan::Gemini.set_approved(&mut settings, true);
+        let gemini = ThinkClient::new(&runtime, &settings).unwrap();
+        assert_eq!(gemini.reasoning_allowance(&req), 0);
+    }
+
+    #[test]
+    fn openrouter_glm_and_rejected_reasoning_retries_match_mac() {
+        let glm = ThinkClient::openai_compatible(
+            "https://openrouter.ai/api/v1",
+            "z-ai/glm-5.3-flash:nitro",
+            Some("k".into()),
+            &["https://openrouter.ai".into()],
+        )
+        .unwrap();
+        assert_eq!(glm.minimum_structured_output_tokens(), 2_048);
+
+        let off = ChatRequest::new("s", "u")
+            .max_tokens(768)
+            .temperature(0.2)
+            .reasoning(TaskReasoning::Off);
+        let mut reasoning = RequestReasoning::default();
+        reasoning.openrouter_reasoning = openrouter_reasoning_compatibility(
+            Dialect::OpenRouter,
+            "z-ai/glm-5.3-flash",
+            off.reasoning,
+        );
+        let glm_body = chat_body(
+            Dialect::OpenRouter,
+            "z-ai/glm-5.3-flash",
+            &off,
+            reasoning,
+            &[],
+        );
+        assert_eq!(
+            glm_body["reasoning"],
+            json!({"effort": "low", "exclude": true})
+        );
+        assert!(glm_body.get("temperature").is_none());
+        assert_eq!(glm_body["provider"]["require_parameters"], true);
+
+        let mandatory_400 = StubServer::start(|request| {
+            let body = request.json();
+            if body["reasoning"]["effort"] == "none" {
+                Reply::Json(
+                    400,
+                    json!({"error": {"message": "Reasoning is mandatory for this endpoint and cannot be disabled."}}),
+                )
+            } else {
+                chat_reply("ok-400", "stop")
+            }
+        });
+        let client_400 = ThinkClient::from_backend(
+            Backend::Server {
+                base: mandatory_400.url("/api/v1"),
+                model: "vendor/thinker".into(),
+                api_key: Some("k".into()),
+                dialect: Dialect::OpenRouter,
+                data_policy: OpenRouterDataPolicy::PrivateOnly,
+            },
+            ReasoningLevel::Automatic,
+        );
+        assert_eq!(client_400.complete(&off).unwrap(), "ok-400");
+        let sent_400: Vec<Value> = mandatory_400
+            .requests()
+            .into_iter()
+            .map(|r| r.json())
+            .collect();
+        assert_eq!(sent_400.len(), 2);
+        assert_eq!(sent_400[0]["reasoning"]["effort"], "none");
+        assert_eq!(
+            sent_400[1]["reasoning"],
+            json!({"effort": "low", "exclude": true})
+        );
+        assert!(sent_400[1].get("temperature").is_none());
+
+        let mismatch_404 = StubServer::start(|request| {
+            let body = request.json();
+            if body["reasoning"]["effort"] == "none" {
+                Reply::Json(
+                    404,
+                    json!({"error": {"message": "No endpoints found that can handle the requested parameters."}}),
+                )
+            } else {
+                chat_reply("ok-404", "stop")
+            }
+        });
+        let client_404 = ThinkClient::from_backend(
+            Backend::Server {
+                base: mismatch_404.url("/api/v1"),
+                model: "vendor/thinker".into(),
+                api_key: Some("k".into()),
+                dialect: Dialect::OpenRouter,
+                data_policy: OpenRouterDataPolicy::PrivateOnly,
+            },
+            ReasoningLevel::Automatic,
+        );
+        let mut streamed = String::new();
+        assert_eq!(
+            client_404
+                .stream(&off, &mut |d| streamed.push_str(d))
+                .unwrap(),
+            "ok-404"
+        );
+        assert_eq!(streamed, "ok-404");
+        assert_eq!(mismatch_404.requests().len(), 2);
+
+        let generic_reject = StubServer::start(|request| {
+            let body = request.json();
+            if body["reasoning_effort"] == "none" {
+                Reply::Json(
+                    422,
+                    json!({"error": {"message": "reasoning_effort 'none' is unsupported"}}),
+                )
+            } else if body["reasoning_effort"] == "high" {
+                Reply::Json(
+                    400,
+                    json!({"error": {"message": "reasoning parameter rejected"}}),
+                )
+            } else {
+                chat_reply("ok-generic", "stop")
+            }
+        });
+        let generic_off =
+            ThinkClient::openai_compatible(&generic_reject.url("/v1"), "m", None, &[])
+                .unwrap()
+                .with_reasoning_level(ReasoningLevel::Off);
+        assert_eq!(
+            generic_off.complete(&ChatRequest::new("s", "u")).unwrap(),
+            "ok-generic"
+        );
+        assert_eq!(
+            generic_reject.last_json("/v1/chat/completions")["reasoning_effort"],
+            "low"
+        );
+
+        let generic_high =
+            ThinkClient::openai_compatible(&generic_reject.url("/v1"), "m", None, &[])
+                .unwrap()
+                .with_reasoning_level(ReasoningLevel::High);
+        assert_eq!(
+            generic_high.complete(&ChatRequest::new("s", "u")).unwrap(),
+            "ok-generic"
+        );
+        assert!(
+            generic_reject
+                .last_json("/v1/chat/completions")
+                .get("reasoning_effort")
+                .is_none()
+        );
+
+        let openai_reject = StubServer::start(|request| {
+            let body = request.json();
+            if body["reasoning_effort"] == "none" {
+                Reply::Json(
+                    400,
+                    json!({"error": {"message": "Unsupported value: 'none' is not supported for reasoning_effort"}}),
+                )
+            } else if body["reasoning_effort"] == "high" {
+                Reply::Json(
+                    400,
+                    json!({"error": {"message": "Unsupported value for reasoning_effort"}}),
+                )
+            } else {
+                chat_reply("ok-openai", "stop")
+            }
+        });
+        let openai_client = ThinkClient::from_backend(
+            Backend::Server {
+                base: openai_reject.url("/v1"),
+                model: "gpt-5.2".into(),
+                api_key: Some("k".into()),
+                dialect: Dialect::OpenAi,
+                data_policy: OpenRouterDataPolicy::PrivateOnly,
+            },
+            ReasoningLevel::Off,
+        );
+        assert_eq!(
+            openai_client.complete(&ChatRequest::new("s", "u")).unwrap(),
+            "ok-openai"
+        );
+        assert_eq!(
+            openai_reject.last_json("/v1/chat/completions")["reasoning_effort"],
+            "low"
+        );
+        let openai_high = openai_client.with_reasoning_level(ReasoningLevel::High);
+        assert!(openai_high.complete(&ChatRequest::new("s", "u")).is_err());
     }
 }

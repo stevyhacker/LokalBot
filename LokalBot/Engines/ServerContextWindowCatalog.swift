@@ -7,6 +7,7 @@ actor ServerContextWindowCatalog {
     static let defaultsKey = "lokalbotv3.serverContextTokens"
     static let timestampsKey = "lokalbotv3.serverContextTokens.timestamps"
     static let refreshInterval: TimeInterval = 86_400
+    static let loopbackRefreshInterval: TimeInterval = 60
     static let retryInterval: TimeInterval = 600
     static let modelListFields = ["max_model_len", "context_window", "context_length", "max_context_length"]
 
@@ -17,6 +18,7 @@ actor ServerContextWindowCatalog {
     private let now: @Sendable () -> Date
     private var fetched: [String: (tokens: Int, at: Date)] = [:]
     private var attempted: [String: Date] = [:]
+    private var contextLookups: [String: Task<Int?, Never>] = [:]
 
     init(fetch: Fetch? = nil, defaults: UserDefaults? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
         self.fetch = fetch ?? { try await ServerContextWindowCatalog.session.data(for: $0) }
@@ -29,32 +31,46 @@ actor ServerContextWindowCatalog {
         guard !model.isEmpty, ChatCompletionDialect.inferred(from: baseURL) != .openRouter,
               InferenceEndpointPolicy.isAllowed(baseURL, approvedOrigins: approvedOrigins),
               let origin = InferenceEndpointPolicy.origin(for: baseURL) else { return nil }
+        let isLoopback = InferenceEndpointPolicy.isLoopback(baseURL)
+        let ttl = isLoopback ? Self.loopbackRefreshInterval : Self.refreshInterval
+        let retryInterval = isLoopback ? Self.loopbackRefreshInterval : Self.retryInterval
         let key = "\(origin)\(baseURL.path)|\(model.lowercased())"
         let current = now()
-        if let cached = fetched[key], current.timeIntervalSince(cached.at) < Self.refreshInterval {
+        if let cached = fetched[key], current.timeIntervalSince(cached.at) < ttl {
             return cached.tokens
         }
-        if let persistedAt = storedTimestamps()[key],
+        if !isLoopback,
+           let persistedAt = storedTimestamps()[key],
            current.timeIntervalSince1970 - persistedAt < Self.refreshInterval,
            let persistedTokens = stored()[key] {
             fetched[key] = (persistedTokens, Date(timeIntervalSince1970: persistedAt))
             return persistedTokens
         }
-        if let last = attempted[key], current.timeIntervalSince(last) < Self.retryInterval {
-            return fetched[key]?.tokens ?? stored()[key]
+        if let existing = contextLookups[key] {
+            return await existing.value
+        }
+        if let last = attempted[key], current.timeIntervalSince(last) < retryInterval {
+            return fetched[key]?.tokens ?? (isLoopback ? nil : stored()[key])
         }
         attempted[key] = current
-        if let tokens = await lookUp(model: model, baseURL: baseURL, apiKey: apiKey()) {
-            fetched[key] = (tokens, current)
-            var stored = stored()
-            stored[key] = tokens
-            defaults.set(stored, forKey: Self.defaultsKey)
-            var timestamps = storedTimestamps()
-            timestamps[key] = current.timeIntervalSince1970
-            defaults.set(timestamps, forKey: Self.timestampsKey)
-            return tokens
+        let lookup = Task<Int?, Never> {
+            defer { contextLookups[key] = nil }
+            if let tokens = await lookUp(model: model, baseURL: baseURL, apiKey: apiKey()) {
+                fetched[key] = (tokens, current)
+                if !isLoopback {
+                    var stored = stored()
+                    stored[key] = tokens
+                    defaults.set(stored, forKey: Self.defaultsKey)
+                    var timestamps = storedTimestamps()
+                    timestamps[key] = current.timeIntervalSince1970
+                    defaults.set(timestamps, forKey: Self.timestampsKey)
+                }
+                return tokens
+            }
+            return fetched[key]?.tokens ?? (isLoopback ? nil : stored()[key])
         }
-        return fetched[key]?.tokens ?? stored()[key]
+        contextLookups[key] = lookup
+        return await lookup.value
     }
 
     private func storedTimestamps() -> [String: Double] {

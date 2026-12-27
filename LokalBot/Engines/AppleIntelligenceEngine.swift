@@ -66,8 +66,16 @@ struct AppleIntelligenceEngine: TextEngine {
             let response = try await session.respond(to: prompt)
             return response.content.trimmingCharacters(in: .whitespacesAndNewlines)
         } catch {
-            throw TextEngineError.badResponse(errorMessage(for: error))
+            throw mappedRespondError(error)
         }
+    }
+
+    @available(macOS 26.0, *)
+    nonisolated static func mappedRespondError(_ error: Error) -> Error {
+        if error is CancellationError {
+            return error
+        }
+        return TextEngineError.badResponse(errorMessage(for: error))
     }
 
     @available(macOS 26.0, *)

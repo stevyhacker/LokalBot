@@ -525,6 +525,29 @@ final class ClaudePlanEngineTests: XCTestCase {
         XCTAssertEqual(ClaudeCodeModelCatalog.displayName(for: "sonnet[1m]"), "Sonnet 5.6 (1M)")
     }
 
+    func testReasoningAllowanceKeepsTruncatedReplyAndStderrDrain() async throws {
+        XCTAssertEqual(ClaudePlanEngine(model: "sonnet").reasoningAllowance(for: .init(maxTokens: 4_096)), 4_096)
+        XCTAssertEqual(ClaudePlanEngine(model: "claude-haiku-4-5").reasoningAllowance(for: .init(maxTokens: 4_096)), 0)
+
+        let runner = FakeRunner { _ in
+            Self.result(["result": "Partial visible", "stop_reason": "max_tokens"])
+        }
+        let kept = try await ClaudePlanEngine(model: "sonnet", runner: runner)
+            .generate(system: "s", prompt: "p", context: [], options: .init(keepsTruncatedReply: true))
+        XCTAssertEqual(kept, "Partial visible")
+
+        let stderrOutput = try await PlanCLIProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'boom-stderr' >&2; exit 1"],
+            environment: [:],
+            timeout: .seconds(5),
+            programName: "Test CLI",
+            notInstalledError: ClaudePlanError.notInstalled,
+            failedError: ClaudePlanError.failed)
+        XCTAssertEqual(stderrOutput.status, 1)
+        XCTAssertEqual(stderrOutput.stderrTail, "boom-stderr")
+    }
+
     final class LineLog: @unchecked Sendable {
         private let lock = NSLock()
         private var stored: [String] = []

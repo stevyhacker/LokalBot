@@ -16,6 +16,7 @@ actor OpenRouterModelCatalog {
     private let now: @Sendable () -> Date
     private var fetched: [String: (tokens: Int, at: Date)] = [:]
     private var contextAttempted: [String: Date] = [:]
+    private var contextLookups: [String: Task<Int?, Never>] = [:]
     private var reasoningByModel: [String: ReasoningSupport] = [:]
     private var reasoningFetchedAt: Date?
     private var reasoningAttemptedAt: Date?
@@ -43,25 +44,33 @@ actor OpenRouterModelCatalog {
             fetched[key] = (persistedTokens, Date(timeIntervalSince1970: persistedAt))
             return persistedTokens
         }
+        if let existing = contextLookups[key] {
+            return await existing.value
+        }
         if let last = contextAttempted[key], current.timeIntervalSince(last) < Self.contextRetryInterval {
             return fetched[key]?.tokens ?? stored()[key]
         }
         contextAttempted[key] = current
-        var request = URLRequest(url: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let (data, response) = try? await fetch(request),
-           (response as? HTTPURLResponse)?.statusCode == 200,
-           let tokens = Self.smallestWindow(inEndpoints: data) {
-            fetched[key] = (tokens, current)
-            var stored = stored()
-            stored[key] = tokens
-            defaults.set(stored, forKey: Self.defaultsKey)
-            var timestamps = storedTimestamps()
-            timestamps[key] = current.timeIntervalSince1970
-            defaults.set(timestamps, forKey: Self.timestampsKey)
-            return tokens
+        let lookup = Task<Int?, Never> {
+            defer { contextLookups[key] = nil }
+            var request = URLRequest(url: url)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let (data, response) = try? await fetch(request),
+               (response as? HTTPURLResponse)?.statusCode == 200,
+               let tokens = Self.smallestWindow(inEndpoints: data) {
+                fetched[key] = (tokens, current)
+                var stored = stored()
+                stored[key] = tokens
+                defaults.set(stored, forKey: Self.defaultsKey)
+                var timestamps = storedTimestamps()
+                timestamps[key] = current.timeIntervalSince1970
+                defaults.set(timestamps, forKey: Self.timestampsKey)
+                return tokens
+            }
+            return fetched[key]?.tokens ?? stored()[key]
         }
-        return fetched[key]?.tokens ?? stored()[key]
+        contextLookups[key] = lookup
+        return await lookup.value
     }
 
     private func storedTimestamps() -> [String: Double] {

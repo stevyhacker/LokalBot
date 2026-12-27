@@ -170,4 +170,16 @@ final class AppleIntelligenceEngineTests: XCTestCase {
         #endif
         #endif
     }
+
+    func testRespondRethrowsCancellationError() {
+        #if canImport(FoundationModels)
+        if #available(macOS 26.0, *) {
+            XCTAssertTrue(AppleIntelligenceEngine.mappedRespondError(CancellationError()) is CancellationError)
+            let mapped = AppleIntelligenceEngine.mappedRespondError(URLError(.timedOut))
+            guard case TextEngineError.badResponse = mapped else {
+                return XCTFail("expected badResponse, got \(mapped)")
+            }
+        }
+        #endif
+    }
 }

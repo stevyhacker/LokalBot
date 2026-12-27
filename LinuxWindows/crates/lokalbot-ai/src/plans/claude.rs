@@ -746,7 +746,7 @@ pub(crate) fn traits_for(model: &str, entry: Option<&ModelEntry>) -> (ReasoningS
             );
         }
         if entry.supports_thinking_off == Some(true) {
-            return (ReasoningSupport::new(&[], None), false);
+            return (ReasoningSupport::unavailable(), false);
         }
         if !entry.resolved_model.is_empty() {
             return (
@@ -784,6 +784,33 @@ fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Optio
         return support.clamp(ReasoningLevel::Off);
     }
     None
+}
+
+pub(crate) fn reasoning_allowance(
+    model: &str,
+    level: ReasoningLevel,
+    request: &ChatRequest,
+) -> u32 {
+    let (_, thinks_by_default) = traits(model);
+    if !thinks_by_default {
+        return 0;
+    }
+    if request.reasoning == TaskReasoning::Off {
+        if let Some(chosen) = effort(model, level, TaskReasoning::Off)
+            && chosen != ReasoningLevel::Off
+        {
+            return chosen.budget_tokens().unwrap_or(0);
+        }
+        return 0;
+    }
+    if let Some(chosen) = effort(model, level, request.reasoning) {
+        return chosen.budget_tokens().unwrap_or(0);
+    }
+    request
+        .max_tokens
+        .map(|a| a.max(1))
+        .unwrap_or(crate::think::DEFAULT_THINKING_BUDGET)
+        .min(crate::think::DEFAULT_THINKING_BUDGET)
 }
 
 pub fn arguments(

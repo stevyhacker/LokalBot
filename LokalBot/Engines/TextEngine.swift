@@ -152,12 +152,54 @@ enum TextEngineError: LocalizedError, Sendable {
         let requestID = response.value(forHTTPHeaderField: "x-request-id")
             ?? response.value(forHTTPHeaderField: "request-id")
         let diagnostic = requestID.map { "\(detail) (request ID: \($0))" } ?? detail
-        let retryAfter = response.value(forHTTPHeaderField: "Retry-After")
-            .flatMap { TimeInterval($0) }
-            .map { max(0, $0) }
+        let retryAfter = Self.parseRetryAfter(
+            retryAfterHeader: response.value(forHTTPHeaderField: "Retry-After"),
+            retryAfterMsHeader: response.value(forHTTPHeaderField: "Retry-After-Ms"))
         return .httpStatus(code: response.statusCode,
                            detail: diagnostic,
                            retryAfter: retryAfter)
+    }
+
+    static func parseRetryAfter(
+        retryAfterHeader: String?,
+        retryAfterMsHeader: String?,
+        now: Date = Date()
+    ) -> TimeInterval? {
+        if let value = retryAfterHeader?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+            if let seconds = Double(value) {
+                if seconds.isFinite { return max(0, seconds) }
+            } else if let date = parseHTTPDate(value) {
+                return max(0, date.timeIntervalSince(now))
+            }
+        }
+        if let value = retryAfterMsHeader?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !value.isEmpty,
+           let milliseconds = Double(value),
+           milliseconds.isFinite {
+            return max(0, milliseconds / 1_000.0)
+        }
+        return nil
+    }
+
+    private static func parseHTTPDate(_ value: String) -> Date? {
+        let normalized = value
+            .split(whereSeparator: { $0 == " " || $0 == "\t" })
+            .joined(separator: " ")
+        let formats = [
+            "EEE, dd MMM yyyy HH:mm:ss 'GMT'",
+            "EEEE, dd-MMM-yy HH:mm:ss 'GMT'",
+            "EEE MMM d HH:mm:ss yyyy",
+        ]
+        for format in formats {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            if let date = formatter.date(from: normalized) {
+                return date
+            }
+        }
+        return nil
     }
 
     private static func serverErrorDetail(_ data: Data) -> String {
@@ -468,15 +510,19 @@ struct OllamaEngine: TextEngine {
             metric.outputTokens = json["eval_count"] as? Int
             let truncated = json["done_reason"] as? String == "length"
             metric.outcome = truncated ? "truncated" : "complete"
-            let reply = strippingReasoning(content)
+            var reply = strippingReasoning(content)
             if truncated {
-                if OpenAICompatibleEngine.visibleText(ofTruncatedReply: reply).isEmpty,
+                let visible = OpenAICompatibleEngine.visibleText(ofTruncatedReply: reply)
+                if visible.isEmpty,
                    options?.reasoning != .off,
                    reasoningAllowance(for: options) > 0 {
                     throw ReasoningExhaustedReply()
                 }
                 if budget != nil { throw TruncatedStructuredResponse(content: reply) }
-                throw TextEngineError.outputTruncated
+                guard options?.keepsTruncatedReply == true, !visible.isEmpty else {
+                    throw TextEngineError.outputTruncated
+                }
+                reply = visible
             }
             metric.wallSeconds = ProcessInfo.processInfo.systemUptime - started
             metric.log()
@@ -832,7 +878,23 @@ struct OpenAICompatibleEngine: TextEngine {
         var body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any] ?? [:]
         body["stream"] = true
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (bytes, response) = try await llmSession.bytes(for: request)
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+        do {
+            (bytes, response) = try await llmSession.bytes(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            let diagnostic = error as NSError
+            lokalbotLog(
+                "text engine stream transport failure host=\(baseURL.host ?? "unknown") "
+                    + "domain=\(diagnostic.domain) code=\(diagnostic.code)")
+            throw TextEngineError.serverUnreachable(
+                baseURL.absoluteString,
+                transportCode: diagnostic.code)
+        }
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             var errorBody = Data()
             for try await byte in bytes {
@@ -900,12 +962,17 @@ struct OpenAICompatibleEngine: TextEngine {
             }
             if let reason = choice["finish_reason"] as? String {
                 if reason == "length" {
-                    if Self.visibleText(ofTruncatedReply: strippingReasoning(content)).isEmpty,
+                    let visible = Self.visibleText(ofTruncatedReply: strippingReasoning(content))
+                    if visible.isEmpty,
                        canRetryWithoutReasoning(options) {
                         lokalbotLog("reasoning used the whole streamed output; retrying without it model=\(model)")
                         return try await generateStreaming(system: system, prompt: prompt, context: context,
                                                            options: Self.withoutReasoning(options),
                                                            onPartial: onPartial)
+                    }
+                    if options.keepsTruncatedReply, !visible.isEmpty {
+                        await onPartial(visible)
+                        return visible
                     }
                     throw TextEngineError.outputTruncated
                 }
@@ -999,24 +1066,58 @@ struct OpenAICompatibleEngine: TextEngine {
         let original = (context + [prompt]).joined(separator: "\n\n")
         let user = ChatControlTokens.defused(original)
         let images = options?.images ?? []
+        let systemText = ChatControlTokens.defused(system)
+        let usesOpenRouterAnthropicCache = chatDialect == .openRouter
+            && model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("anthropic/")
+        let systemContent: Any
         let userContent: Any
-        if images.isEmpty {
-            userContent = user
-        } else {
+        if usesOpenRouterAnthropicCache {
+            if systemText.isEmpty {
+                systemContent = ""
+            } else {
+                systemContent = [[
+                    "type": "text",
+                    "text": systemText,
+                    "cache_control": ["type": "ephemeral"],
+                ] as [String: Any]]
+            }
             var parts: [[String: Any]] = []
+            for text in context where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                parts.append(["type": "text", "text": ChatControlTokens.defused(text)])
+            }
+            if !parts.isEmpty {
+                parts[parts.count - 1]["cache_control"] = ["type": "ephemeral"]
+            }
             for image in images {
                 if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
                     parts.append(["type": "text", "text": ChatControlTokens.defused(label)])
                 }
                 parts.append(["type": "image_url", "image_url": ["url": image.dataURI]])
             }
-            parts.append(["type": "text", "text": user])
+            if parts.isEmpty || !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                parts.append(["type": "text", "text": ChatControlTokens.defused(prompt)])
+            }
             userContent = parts
+        } else {
+            systemContent = systemText
+            if images.isEmpty {
+                userContent = user
+            } else {
+                var parts: [[String: Any]] = []
+                for image in images {
+                    if let label = image.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                        parts.append(["type": "text", "text": ChatControlTokens.defused(label)])
+                    }
+                    parts.append(["type": "image_url", "image_url": ["url": image.dataURI]])
+                }
+                parts.append(["type": "text", "text": user])
+                userContent = parts
+            }
         }
         var body: [String: Any] = [
             "model": model,
             "messages": [
-                ["role": "system", "content": ChatControlTokens.defused(system)],
+                ["role": "system", "content": systemContent],
                 ["role": "user", "content": userContent],
             ],
         ]
@@ -1335,10 +1436,31 @@ struct OpenAICompatibleEngine: TextEngine {
         var receivedTerminalEvent = false
         var stoppedByPolicy = false
         do {
-            let (bytes, response) = try await completionSession.bytes(for: urlRequest)
+            let bytes: URLSession.AsyncBytes
+            let response: URLResponse
+            do {
+                (bytes, response) = try await completionSession.bytes(for: urlRequest)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch {
+                let diagnostic = error as NSError
+                lokalbotLog(
+                    "text engine transport failure host=\(baseURL.host ?? "unknown") "
+                        + "domain=\(diagnostic.domain) code=\(diagnostic.code)")
+                throw TextEngineError.serverUnreachable(
+                    baseURL.absoluteString,
+                    transportCode: diagnostic.code)
+            }
             let httpResponse = response as? HTTPURLResponse
             guard let status = httpResponse?.statusCode, (200...299).contains(status) else {
-                throw TextEngineError.fromHTTPResponse(httpResponse, data: Data())
+                var errorBody = Data()
+                for try await byte in bytes {
+                    errorBody.append(byte)
+                    if errorBody.count >= 65_536 { break }
+                }
+                throw TextEngineError.fromHTTPResponse(httpResponse, data: errorBody)
             }
             for try await line in bytes.lines {
                 guard let event = cotypingParseSSEEvent(line, localProbabilities: confidence != nil) else { continue }

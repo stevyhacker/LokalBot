@@ -1336,6 +1336,148 @@ final class TextEngineTests: XCTestCase {
         }
         XCTAssertEqual(server.bodies.count, 1)
     }
+
+    func testUnavailableReasoningSupportAllocatesZeroThinkingAllowance() {
+        XCTAssertFalse(ReasoningSupport.unavailable.thinksByDefault)
+        XCTAssertEqual(
+            ReasoningSupport.unavailable.reasoningAllowance(.automatic, reasoning: .modelDefault, answerTokens: 4_096),
+            0)
+        for (provider, model) in [
+            (ReasoningSupport.Provider.openAI, "gpt-4o"),
+            (.openAI, "gpt-4.1-mini"),
+            (.cerebras, "kimi-k2"),
+        ] {
+            let support = ReasoningSupport.known(provider: provider, model: model)
+            XCTAssertEqual(support, .unavailable, model)
+            XCTAssertFalse(support.thinksByDefault, model)
+            XCTAssertEqual(support.reasoningAllowance(.automatic, reasoning: .modelDefault, answerTokens: 4_096), 0, model)
+        }
+        XCTAssertTrue(ReasoningSupport.common.thinksByDefault)
+    }
+
+    func testOpenRouterAnthropicModelsEmitEphemeralCacheBlocks() throws {
+        let engine = OpenAICompatibleEngine(
+            baseURL: URL(string: "https://openrouter.ai/api/v1")!,
+            model: "Anthropic/claude-sonnet-5-5",
+            apiKey: "test-token",
+            chatDialect: .openRouter)
+        let request = try engine.makeChatRequest(
+            system: "System prompt",
+            prompt: "Question",
+            context: ["Transcript", "   ", "History"],
+            schema: nil,
+            options: nil)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+        let messages = try XCTUnwrap(body["messages"] as? [[String: Any]])
+        let systemBlocks = try XCTUnwrap(messages[0]["content"] as? [[String: Any]])
+        XCTAssertEqual(systemBlocks.count, 1)
+        XCTAssertEqual(systemBlocks[0]["text"] as? String, "System prompt")
+        XCTAssertEqual(systemBlocks[0]["cache_control"] as? [String: String], ["type": "ephemeral"])
+
+        let userBlocks = try XCTUnwrap(messages[1]["content"] as? [[String: Any]])
+        XCTAssertEqual(userBlocks.map { $0["text"] as? String }, ["Transcript", "History", "Question"])
+        XCTAssertNil(userBlocks[0]["cache_control"])
+        XCTAssertEqual(userBlocks[1]["cache_control"] as? [String: String], ["type": "ephemeral"])
+        XCTAssertNil(userBlocks[2]["cache_control"])
+    }
+
+    func testRetryAfterParsesTrimmedSecondsHTTPDateAndRetryAfterMs() throws {
+        let now = Date(timeIntervalSince1970: 1_792_567_665)
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(retryAfterHeader: " 2.5 ", retryAfterMsHeader: nil, now: now),
+            2.5)
+        XCTAssertNil(
+            TextEngineError.parseRetryAfter(retryAfterHeader: "NaN", retryAfterMsHeader: nil, now: now))
+        XCTAssertNil(
+            TextEngineError.parseRetryAfter(retryAfterHeader: "inf", retryAfterMsHeader: nil, now: now))
+        XCTAssertNil(
+            TextEngineError.parseRetryAfter(retryAfterHeader: "-inf", retryAfterMsHeader: nil, now: now))
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(
+                retryAfterHeader: "Wed, 21 Oct 2026 07:28:00 GMT", retryAfterMsHeader: nil, now: now),
+            15)
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(
+                retryAfterHeader: "Wed, 21 Oct 2026 07:27:00 GMT", retryAfterMsHeader: nil, now: now),
+            0)
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(retryAfterHeader: nil, retryAfterMsHeader: " 750 ", now: now),
+            0.75)
+
+        let response = try XCTUnwrap(HTTPURLResponse(
+            url: URL(string: "https://api.openai.com/v1/chat/completions")!,
+            statusCode: 429,
+            httpVersion: nil,
+            headerFields: ["Retry-After-Ms": "1250"]))
+        guard case .httpStatus(429, _, let retryAfter) = TextEngineError.fromHTTPResponse(response, data: Data()) else {
+            return XCTFail("expected 429")
+        }
+        XCTAssertEqual(retryAfter, 1.25)
+    }
+
+    func testCompleteStreamingReadsErrorBodyDetail() async throws {
+        let server = try StreamingReasoningFixture { _ in
+            (400, #"{"error":{"message":"not a completion model"}}"#)
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let engine = OpenAICompatibleEngine(baseURL: server.baseURL, model: "m", apiKey: nil)
+        let request = CompletionRequest(prompt: "hi", maxTokens: 8, temperature: 0.1, topP: 0.7,
+                                        topK: 20, minP: 0.08, repeatPenalty: 1.05, seed: 1, stop: [])
+        do {
+            _ = try await engine.completeStreaming(request) { _ in }
+            XCTFail("expected HTTP 400")
+        } catch let TextEngineError.httpStatus(code, detail, _) {
+            XCTAssertEqual(code, 400)
+            XCTAssertTrue(detail.contains("not a completion model"), detail)
+        }
+    }
+
+    func testOllamaEngineKeepsTruncatedReplyWhenRequested() async throws {
+        let server = try StreamingReasoningFixture { _ in
+            (200, #"{"message":{"content":"Partial visible answer"},"done_reason":"length"}"#)
+        }
+        try await server.start()
+        defer { server.stop() }
+
+        let engine = OllamaEngine(baseURL: server.baseURL, model: "llama3")
+        let kept = try await engine.generate(
+            system: "s", prompt: "p", context: [],
+            options: .init(maxTokens: 64, reasoning: .off, keepsTruncatedReply: true))
+        XCTAssertEqual(kept, "Partial visible answer")
+
+        do {
+            _ = try await engine.generate(
+                system: "s", prompt: "p", context: [],
+                options: .init(maxTokens: 64, reasoning: .off, keepsTruncatedReply: false))
+            XCTFail("expected outputTruncated")
+        } catch TextEngineError.outputTruncated {}
+    }
+
+    func testGenerateStreamingAndCompleteStreamingWrapTransportErrors() async {
+        let engine = OpenAICompatibleEngine(baseURL: URL(string: "http://127.0.0.1:1/v1")!, model: "m", apiKey: nil)
+        do {
+            _ = try await engine.generateStreaming(
+                system: "s", prompt: "p", context: [], options: .init()) { _ in }
+            XCTFail("expected serverUnreachable")
+        } catch let TextEngineError.serverUnreachable(base, _) {
+            XCTAssertEqual(base, "http://127.0.0.1:1/v1")
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+
+        let request = CompletionRequest(prompt: "hi", maxTokens: 8, temperature: 0.1, topP: 0.7,
+                                        topK: 20, minP: 0.08, repeatPenalty: 1.05, seed: 1, stop: [])
+        do {
+            _ = try await engine.completeStreaming(request) { _ in }
+            XCTFail("expected serverUnreachable")
+        } catch let TextEngineError.serverUnreachable(base, _) {
+            XCTAssertEqual(base, "http://127.0.0.1:1/v1")
+        } catch {
+            XCTFail("unexpected error: \(error)")
+        }
+    }
 }
 
 private final class StreamingReasoningFixture: @unchecked Sendable {

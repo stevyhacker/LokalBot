@@ -292,4 +292,35 @@ final class AntigravityPlanEngineTests: XCTestCase {
             .init(slug: "gpt-oss-120b-medium", displayName: "GPT-OSS 120B (Medium)", effortLevels: []),
         ])
     }
+
+    func testReasoningAllowanceKeepsTruncatedReplyAndAnchoredErrorClassification() async throws {
+        XCTAssertEqual(
+            AntigravityPlanEngine(model: "gemini-4-neon").reasoningAllowance(for: .init(maxTokens: 4_096)),
+            4_096)
+        XCTAssertEqual(
+            AntigravityPlanEngine(model: "gemini-4-neon", reasoningLevel: .high)
+                .reasoningAllowance(for: .init(maxTokens: 4_096)),
+            8_192)
+
+        let runner = FakeRunner { _ in
+            Self.resultEvent(["response": "Partial visible", "finished_reason": "max_tokens"])
+        }
+        let kept = try await AntigravityPlanEngine(model: "gemini-4-neon", runner: runner)
+            .generate(system: "s", prompt: "p", context: [], options: .init(keepsTruncatedReply: true))
+        XCTAssertEqual(kept, "Partial visible")
+
+        XCTAssertEqual(
+            AntigravityPlanEngine.failure(message: "HTTP 401 Unauthorized") as? AntigravityPlanError,
+            .signInRequired)
+        for benign in [
+            "schema enum cannot exceed 500 values",
+            "request_id=40123 failed validation",
+            "batch of 429 items was rejected",
+        ] {
+            let err = AntigravityPlanEngine.failure(message: benign)
+            guard case TextEngineError.badResponse = err else {
+                return XCTFail("expected badResponse for '\(benign)', got \(err)")
+            }
+        }
+    }
 }

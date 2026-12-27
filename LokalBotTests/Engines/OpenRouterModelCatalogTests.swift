@@ -250,4 +250,35 @@ final class OpenRouterModelCatalogTests: XCTestCase {
         XCTAssertEqual(unapproved.0, 16_384)
         XCTAssertEqual(unapproved.1, 0, "an unapproved origin is never contacted")
     }
+
+    func testConcurrentContextLookupsCoalesceIntoSingleRequest() async throws {
+        let server = Server([.delayed(endpoints([(262_144, nil)]))])
+        let catalog = catalog(server, defaults: defaults())
+
+        async let first = catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+        async let second = catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+        let results = await [first, second]
+
+        XCTAssertEqual(results, [262_144, 262_144])
+        let requests = await server.recorded()
+        XCTAssertEqual(requests.count, 1)
+    }
+
+    func testACancelledContextCallerDoesNotCancelTheLookup() async throws {
+        let server = Server([.delayed(endpoints([(131_072, nil)]))])
+        let catalog = catalog(server, defaults: defaults())
+
+        let first = Task {
+            await catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+        }
+        while await server.recorded().isEmpty { await Task.yield() }
+        first.cancel()
+        let second = await catalog.contextTokens(model: "acme/long-context", baseURL: base, approvedOrigins: approved)
+
+        XCTAssertEqual(second, 131_072)
+        let firstValue = await first.value
+        XCTAssertEqual(firstValue, 131_072)
+        let requests = await server.recorded()
+        XCTAssertEqual(requests.count, 1)
+    }
 }
