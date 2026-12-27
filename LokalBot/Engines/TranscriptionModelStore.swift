@@ -84,7 +84,8 @@ struct TranscriptionModelStore {
         graniteConfiguration: GraniteSpeechModelConfiguration = .defaultModel,
         funASRNanoDirectory: String = "",
         remoteTranscriptionReady: Bool = false,
-        appleSpeechAssetInstalled: Bool = false
+        appleSpeechAssetInstalled: Bool = false,
+        tinyASRLanguage: String? = nil
     ) -> Set<String> {
         Set(TranscriptionModelChoice.allCases.filter {
             isDownloaded(
@@ -93,7 +94,8 @@ struct TranscriptionModelStore {
                 graniteConfiguration: graniteConfiguration,
                 funASRNanoDirectory: funASRNanoDirectory,
                 remoteTranscriptionReady: remoteTranscriptionReady,
-                appleSpeechAssetInstalled: appleSpeechAssetInstalled)
+                appleSpeechAssetInstalled: appleSpeechAssetInstalled,
+                tinyASRLanguage: tinyASRLanguage)
         }.map(\.id))
     }
 
@@ -102,7 +104,8 @@ struct TranscriptionModelStore {
                              graniteConfiguration: GraniteSpeechModelConfiguration = .defaultModel,
                              funASRNanoDirectory: String = "",
                              remoteTranscriptionReady: Bool = false,
-                             appleSpeechAssetInstalled: Bool = false) -> Bool {
+                             appleSpeechAssetInstalled: Bool = false,
+                             tinyASRLanguage: String? = nil) -> Bool {
         switch choice {
         case .parakeetUltra:
             return AsrModels.modelsExist(
@@ -134,6 +137,10 @@ struct TranscriptionModelStore {
                     at: directory,
                     requiredFiles: whisperRequiredFiles)
             }
+        case .tinyASR:
+            return TinyASREngine.isDownloaded(
+                language: tinyASRLanguage,
+                appSupport: environment.appSupport)
         case .cohere:
             return requiredFilesPresent(
                 at: cohereDirectory(.cohereTranscribeCoreml, environment: environment),
@@ -196,6 +203,8 @@ struct TranscriptionModelStore {
                 appSupport: environment.appSupport)]
         case .whisperLarge:
             whisperModelDirectories(environment: environment)
+        case .tinyASR:
+            [TinyASREngine.modelsRoot(appSupport: environment.appSupport)]
         case .cohere:
             [cohereDirectory(.cohereTranscribeCoreml, environment: environment)]
         case .cohere2Nano:

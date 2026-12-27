@@ -204,6 +204,11 @@ jobs:
         with:
           cache-package: "true"
 
+      - name: Build lokalbot-tinyasr
+        uses: ./.github/actions/lokalbot-tinyasr
+        with:
+          cache-package: "true"
+
       - name: Generate project
         run: xcodegen generate
 

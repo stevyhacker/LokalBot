@@ -50,7 +50,7 @@ impl UkrainianSupport {
             return Self::ServerDependent;
         }
         match models::find(model_id).and_then(|model| model.family()) {
-            Some(Family::Whisper) => Self::LanguageToken,
+            Some(Family::Whisper | Family::TinyAsr) => Self::LanguageToken,
             Some(Family::NemoTransducer)
                 if models::find(model_id).is_some_and(|m| m.supports_language("uk")) =>
             {
@@ -128,6 +128,10 @@ mod tests {
             UkrainianSupport::LanguageToken
         );
         assert_eq!(
+            UkrainianSupport::for_model("tinyasr"),
+            UkrainianSupport::LanguageToken
+        );
+        assert_eq!(
             UkrainianSupport::for_model("parakeet-v3"),
             UkrainianSupport::Detected
         );
@@ -168,6 +172,8 @@ mod tests {
             language_selection_message("whisper-large-v3-turbo", "uk"),
             None
         );
+        assert!(is_language_selectable("tinyasr", "uk"));
+        assert_eq!(language_selection_message("tinyasr", "uk"), None);
         assert_eq!(language_selection_message("parakeet-v3", "de"), None);
         assert!(language_selection_message("parakeet-v3", "uk").is_some());
         assert!(language_selection_message("sense-voice", "en").is_some());
@@ -184,6 +190,7 @@ mod tests {
         assert!(validate_language("qwen3-asr-0.6b", "Qwen3-ASR 0.6B", Some("de")).is_ok());
         assert!(validate_language("qwen3-asr-0.6b", "Qwen3-ASR 0.6B", None).is_ok());
         assert!(validate_language("whisper-large-v3-turbo", "Whisper", Some("uk")).is_ok());
+        assert!(validate_language("tinyasr", "TinyASR", Some("uk")).is_ok());
         assert!(validate_language(REMOTE_MODEL_ID, "Server", Some("uk")).is_ok());
     }
 

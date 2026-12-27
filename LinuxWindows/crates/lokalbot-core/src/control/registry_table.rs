@@ -859,6 +859,7 @@ pub(super) fn table() -> Vec<SettingSpec> {
                 c!("qwenASR06BLokalBotV1", "qwen3-asr-0.6b-lokalbot-v1"),
                 c!("parakeetV3", "parakeet-v3"),
                 c!("whisperLarge", "whisper-large-v3-turbo"),
+                c!("tinyASR", "tinyasr"),
                 c!("qwenASR17BLokalBotV3", "qwen3-asr-1.7b-lokalbot-v3"),
                 c!("qwenASR17B", "qwen3-asr-1.7b"),
                 c!("qwenASR06B", "qwen3-asr-0.6b"),
@@ -868,7 +869,7 @@ pub(super) fn table() -> Vec<SettingSpec> {
                 c!("remoteServer", "remote-server"),
             ]),
             Consent,
-            "ASR speech whisper qwen parakeet sensevoice",
+            "ASR speech whisper qwen parakeet sensevoice tinyasr",
             "Speech model for meetings and dictation. remoteServer uses the transcription server.",
         ),
         e(

@@ -33,6 +33,9 @@ lokalbot-infer-ffi = { path = "crates/lokalbot-infer-ffi" }
 # docs/dependency-provenance.md before changing either version.
 gpui-kit = "=0.7.3"
 
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "39021c5372df3d311c9968583c60331e03ab097b", default-features = false, features = ["std"] }
+flate2 = "1"
+
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

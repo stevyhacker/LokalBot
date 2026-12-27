@@ -28,6 +28,7 @@ pub struct Models {
 enum ModelRef {
     Gguf(&'static lokalbot_ai::catalog::ModelEntry),
     Speech(&'static lokalbot_speech::models::SpeechModel),
+    TinyAsrPack(&'static lokalbot_speech::tinyasr_catalog::TinyAsrPack),
     Runtime,
     Ocr,
     OcrLanguages,
@@ -56,6 +57,9 @@ impl Models {
         if let Some(entry) = lokalbot_ai::catalog::entry(id) {
             return Some(ModelRef::Gguf(entry));
         }
+        if let Some(pack) = lokalbot_speech::tinyasr_catalog::parse_pack_virtual_id(id) {
+            return Some(ModelRef::TinyAsrPack(pack));
+        }
         lokalbot_speech::models::find(id).map(ModelRef::Speech)
     }
 
@@ -64,6 +68,9 @@ impl Models {
         match Self::resolve(id) {
             Some(ModelRef::Gguf(entry)) => lokalbot_ai::catalog::is_downloaded(paths, entry),
             Some(ModelRef::Speech(model)) => lokalbot_speech::models::is_installed(paths, model),
+            Some(ModelRef::TinyAsrPack(pack)) => {
+                lokalbot_speech::tinyasr_catalog::is_pack_installed(paths, pack)
+            }
             Some(ModelRef::Runtime) => self.shared.runtime.usable_backend().is_some(),
             Some(ModelRef::Ocr) => lokalbot_ai::ocr::is_installed(paths),
             Some(ModelRef::OcrLanguages) => lokalbot_ai::ocr::status(paths)
@@ -80,6 +87,13 @@ impl Models {
         let mut ids = vec![settings.transcription_model.clone()];
         if lokalbot_speech::models::requires_llama_runtime(&settings.transcription_model) {
             ids.push(RUNTIME_ID.to_string());
+        }
+        if settings.transcription_model == lokalbot_speech::models::TINYASR_MODEL
+            && let Some(pack) = lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                &settings.transcription_language,
+            )
+        {
+            ids.push(lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id));
         }
         ids
     }
@@ -187,6 +201,11 @@ impl Models {
                     lokalbot_speech::models::is_installed(self.shared.library.paths(), model)
                 })
                 .map(|model| model.id.to_string()),
+        );
+        installed.extend(
+            lokalbot_speech::tinyasr_catalog::installed_packs(self.shared.library.paths())
+                .into_iter()
+                .map(|pack| lokalbot_speech::tinyasr_catalog::pack_virtual_id(pack.id)),
         );
         let runtime_backend = self.shared.runtime.installed_backend();
         if self.shared.runtime.usable_backend().is_some() {
@@ -364,6 +383,9 @@ impl Models {
                 lokalbot_ai::catalog::delete_model(&paths, entry).map_err(anyhow::Error::from)
             }
             Some(ModelRef::Speech(model)) => lokalbot_speech::models::uninstall(&paths, model),
+            Some(ModelRef::TinyAsrPack(pack)) => {
+                lokalbot_speech::tinyasr_catalog::uninstall_pack(&paths, pack)
+            }
             Some(ModelRef::Runtime) => self.shared.runtime.uninstall(),
             Some(ModelRef::Ocr) => lokalbot_ai::ocr::delete(&paths).map_err(anyhow::Error::from),
             Some(ModelRef::OcrLanguages) => {
@@ -412,6 +434,7 @@ impl Models {
         let name = match &model {
             ModelRef::Gguf(entry) => entry.display_name.to_string(),
             ModelRef::Speech(model) => model.display_name.to_string(),
+            ModelRef::TinyAsrPack(pack) => pack.display_name.to_string(),
             ModelRef::Runtime => "the llama.cpp runtime".to_string(),
             ModelRef::Ocr => lokalbot_ai::ocr::OCR_DISPLAY_NAME.to_string(),
             ModelRef::OcrLanguages => lokalbot_ai::ocr::OCR_LANGUAGES_DISPLAY_NAME.to_string(),
@@ -475,6 +498,20 @@ impl Models {
                     }
                 }
                 lokalbot_speech::models::finish_install(&paths, model)
+            }
+            ModelRef::TinyAsrPack(pack) => {
+                let item = lokalbot_speech::tinyasr_catalog::pack_download(&paths, pack);
+                if let Some(parent) = item.dest.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let specs = [lokalbot_ai::download::DownloadSpec {
+                    url: item.url,
+                    sha256: item.sha256,
+                    size: item.size,
+                    dest: item.dest,
+                }];
+                lokalbot_ai::download::download_all(&specs, cancel, &mut progress)?;
+                lokalbot_speech::tinyasr_catalog::finish_pack_install(&paths, pack)
             }
             ModelRef::Runtime => {
                 let settings = self.shared.settings();

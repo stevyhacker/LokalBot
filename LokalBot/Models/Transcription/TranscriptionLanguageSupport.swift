@@ -29,7 +29,7 @@ extension TranscriptionModelChoice {
 
     var ukrainianSupport: UkrainianTranscriptionSupport {
         switch self {
-        case .whisperLarge, .appleSpeech: .languageToken
+        case .whisperLarge, .tinyASR, .appleSpeech: .languageToken
         case .parakeetUltra, .parakeetV3: .scriptHint
         case .remoteServer: .serverDependent
         case .parakeetV2, .qwenASR17BLokalBotV5, .qwenASR17BLokalBotV3, .qwenASR17B,
@@ -57,6 +57,12 @@ extension TranscriptionModelChoice {
             guard language == .language(.sr) else { return nil }
             return "Apple Speech does not support Serbian. Choose Whisper or Qwen3-ASR, or select another language."
         }
+        if self == .tinyASR {
+            if language == .auto {
+                return "TinyASR recognizes one language per recording. Auto-detect checks the language packs already downloaded on this Mac."
+            }
+            return nil
+        }
         if self == .cohere2Nano {
             if language == .auto {
                 return "Cohere Transcribe 2 Nano detects only its 14 supported languages. Choose Qwen3-ASR or Whisper for other languages."
@@ -78,6 +84,14 @@ extension TranscriptionModelChoice {
             return
         }
         let normalized = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if self == .tinyASR {
+            guard let normalized, !normalized.isEmpty, normalized != "auto" else { return }
+            guard TinyASRCatalog.route(languageCode: normalized) != nil else {
+                let languageName = LanguageCode(rawValue: normalized)?.transcriptionDisplayName ?? normalized
+                throw UnsupportedTranscriptionLanguage(language: languageName, model: displayName)
+            }
+            return
+        }
         if self == .cohere2Nano {
             guard let normalized, !normalized.isEmpty, normalized != "auto" else { return }
             guard Self.cohereSupportedLanguageCodes.contains(normalized) else {

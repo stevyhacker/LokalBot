@@ -25,6 +25,7 @@ use crate::language::validate_language;
 use crate::models::{self, SpeechModel};
 use crate::sanitize::sanitize;
 use crate::text::{PromptEcho, join_texts, normalized_text, prompt_terms};
+use crate::tinyasr_engine::track_lid_probe;
 use crate::vad::{SAMPLE_RATE, Span, Vad, speech_seconds, split};
 use crate::voice::{VoiceExtractor, raw_turns, voice_samples};
 
@@ -299,6 +300,20 @@ impl Transcriber {
         Ok(())
     }
 
+    fn detect_track_language(&self, samples: &[f32], spans: &[Span]) -> Result<Option<String>> {
+        let Recognizer::Local { model, asr } = &self.recognizer else {
+            return Ok(None);
+        };
+        if model.family() != Some(models::Family::TinyAsr) {
+            return Ok(None);
+        }
+        let probe = track_lid_probe(samples, spans);
+        let turn = self.decoding.lock();
+        let detected = asr.detect_language(&probe);
+        MutexGuard::unlock_fair(turn);
+        detected
+    }
+
     fn decode(
         &self,
         samples: &[f32],
@@ -538,7 +553,13 @@ impl Transcriber {
             .into_iter()
             .map(|span| Piece { span, region: None })
             .collect();
-        let language = self.language(language);
+        let requested_language = self.language(language);
+        let detected_language = if requested_language.is_none() {
+            self.detect_track_language(samples_16k, &spans)?
+        } else {
+            None
+        };
+        let language = requested_language.or(detected_language.as_deref());
         let vocabulary = self.vocabulary(prompt);
         let echo = self.prompt_echo(prompt);
         let mut out = Vec::new();
@@ -907,11 +928,23 @@ impl Transcriber {
                 Some(LOCAL_SERVER_WINDOW_GAP_SECONDS),
                 false,
             ),
+            Recognizer::Local { model, .. } if model.provides_word_timings() => {
+                (1, Some(LOCAL_SERVER_WINDOW_GAP_SECONDS), true)
+            }
             Recognizer::Local { .. } => (1, None, true),
         };
         let word_timed = plan.regions.is_some()
-            && matches!(&self.recognizer, Recognizer::Server { server, .. }
-                if server.provides_word_timings());
+            && match &self.recognizer {
+                Recognizer::Server { server, .. } => server.provides_word_timings(),
+                Recognizer::Local { model, .. } => model.provides_word_timings(),
+                Recognizer::LocalServer { .. } => false,
+            };
+        let detected_language = if language.is_none() {
+            self.detect_track_language(&samples, &plan.spans)?
+        } else {
+            None
+        };
+        let effective_language = language.or(detected_language.as_deref());
         let spans = if let Some(gap) = merge_gap
             && (plan.regions.is_none() || word_timed)
         {
@@ -928,22 +961,24 @@ impl Transcriber {
         let fallback = track_attribution(plan.source, options.microphone_is_user);
         let label = crate::attribution::prefix(plan.source);
         let echo = self.prompt_echo(options.vocabulary_prompt.as_deref());
-        let uploaded =
-            if parallel_workers > 1 || matches!(self.recognizer, Recognizer::Server { .. }) {
-                Some(self.decode_pieces(
-                    &pieces,
-                    &samples,
-                    language,
-                    vocabulary,
-                    word_timed,
-                    parallel_workers,
-                    skip_short_errors,
-                    cancel,
-                    advance,
-                )?)
-            } else {
-                None
-            };
+        let uploaded = if parallel_workers > 1
+            || word_timed
+            || matches!(self.recognizer, Recognizer::Server { .. })
+        {
+            Some(self.decode_pieces(
+                &pieces,
+                &samples,
+                effective_language,
+                vocabulary,
+                word_timed,
+                parallel_workers,
+                skip_short_errors,
+                cancel,
+                advance,
+            )?)
+        } else {
+            None
+        };
         let duration = samples.len() as f64 / SAMPLE_RATE as f64;
         if word_timed {
             let uploaded = uploaded.unwrap_or_default();
@@ -976,7 +1011,7 @@ impl Transcriber {
             } else {
                 let decoded = match self.decode(
                     piece.span.samples(&samples),
-                    language,
+                    effective_language,
                     vocabulary,
                     false,
                     cancel,
@@ -1056,6 +1091,9 @@ impl Transcriber {
         let text = normalized_text(&decoded.text);
         if text.is_empty() {
             return Vec::new();
+        }
+        if let Some(rows) = word_rows(decoded, span) {
+            return rows;
         }
         if let Some(rows) = token_rows(decoded, span)
             && rows.len() > 1
@@ -1142,7 +1180,13 @@ impl Transcriber {
             return Err(SpeechError::NoSpeech.into());
         }
         let windows = merge_spans(&spans, 2.0, self.max_span());
-        let language = self.language(language);
+        let requested_language = self.language(language);
+        let detected_language = if requested_language.is_none() {
+            self.detect_track_language(samples_16k, &spans)?
+        } else {
+            None
+        };
+        let language = requested_language.or(detected_language.as_deref());
         let decode = |vocabulary: &Vocabulary, echo: Option<&PromptEcho>| -> Result<String> {
             let mut texts = Vec::new();
             for window in &windows {
@@ -1461,6 +1505,59 @@ fn word_timed_clips(
             })
         })
         .collect()
+}
+
+fn word_rows(decoded: &Decoded, span: Span) -> Option<Vec<(f64, f64, String, TimingPrecision)>> {
+    if decoded.words.is_empty() {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let mut text = String::new();
+    let mut row_start: Option<f64> = None;
+    let mut last_end = span.start;
+    for word in &decoded.words {
+        let start = (span.start + word.start).clamp(span.start, span.end);
+        let end = (span.start + word.end).clamp(start, span.end);
+        let gap = row_start.is_some() && start - last_end > 1.0;
+        let sentence_end = text.chars().count() >= 200
+            && text.trim_end().ends_with(['.', '?', '!', '。', '？', '！']);
+        if (gap || sentence_end) && !text.trim().is_empty() {
+            rows.push((
+                row_start.unwrap_or(span.start),
+                last_end.max(row_start.unwrap_or(span.start)),
+                std::mem::take(&mut text),
+            ));
+            row_start = None;
+        }
+        if row_start.is_none() {
+            row_start = Some(start);
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(word.text.trim());
+        last_end = end.max(last_end);
+    }
+    if !text.trim().is_empty() {
+        rows.push((
+            row_start.unwrap_or(span.start),
+            last_end.max(row_start.unwrap_or(span.start)),
+            text,
+        ));
+    }
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter_map(|(start, end, text)| {
+            let text = normalized_text(&text);
+            let end = if end > start {
+                end
+            } else {
+                span.end.min(start + 0.01)
+            };
+            (!text.is_empty() && end > start).then_some((start, end, text, TimingPrecision::Token))
+        })
+        .collect();
+    (!rows.is_empty()).then_some(rows)
 }
 
 fn token_rows(decoded: &Decoded, span: Span) -> Option<Vec<(f64, f64, String, TimingPrecision)>> {

@@ -210,6 +210,10 @@ jobs:
         if: steps.prepared.outputs.reused != 'true'
         uses: ./.github/actions/lokalbot-infer
 
+      - name: Build lokalbot-tinyasr
+        if: steps.prepared.outputs.reused != 'true'
+        uses: ./.github/actions/lokalbot-tinyasr
+
       - name: Generate project
         if: steps.prepared.outputs.reused != 'true'
         run: xcodegen generate

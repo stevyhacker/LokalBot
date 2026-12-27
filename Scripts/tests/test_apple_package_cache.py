@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class ApplePackageCacheTests(unittest.TestCase):
     def test_exact_package_hit_still_runs_the_builder_and_only_skips_cargo_restore(self):
-        for kind in ('sync', 'infer'):
+        for kind in ('sync', 'infer', 'tinyasr'):
             action = (ROOT / f'.github/actions/lokalbot-{kind}/action.yml').read_text()
             package, cargo = action.split('    - name: Cache Rust build\n')
             self.assertIn('default: "false"', package)
@@ -25,6 +25,8 @@ class ApplePackageCacheTests(unittest.TestCase):
             if kind == 'infer':
                 script = (ROOT / 'Scripts/build/build-infer-xcframework.sh').read_text()
                 crates = re.search(r'for crate in ([^;]+); do', script)[1].split()
+            elif kind == 'tinyasr':
+                crates = ['lokalbot-tinyasr-ffi']
             patterns = re.findall(r"'(LinuxWindows/crates/[^']+)/\*\*'", key)
             for crate in crates:
                 self.assertTrue(any((ROOT / 'LinuxWindows/crates' / crate).match(pattern) for pattern in patterns), crate)
@@ -36,7 +38,7 @@ class ApplePackageCacheTests(unittest.TestCase):
     def test_only_validation_workflows_opt_in(self):
         enabled = {path.stem: path.read_text().count('cache-package: "true"')
                    for path in (ROOT / '.github/workflows').glob('*.yml') if 'cache-package:' in path.read_text()}
-        self.assertEqual(enabled, {'build': 2, 'ui-tests': 2, 'companion-ios': 1})
+        self.assertEqual(enabled, {'build': 3, 'ui-tests': 3, 'companion-ios': 1})
 
     def test_shared_cache_contains_only_native_runtimes(self):
         keys = set()
@@ -65,4 +67,5 @@ class ApplePackageCacheTests(unittest.TestCase):
                 self.assertIn("if: steps.runtimes.outputs.cache-hit != 'true'", step)
                 self.assertLess(workflow.index(step), workflow.index('      - name: Build lokalbot-sync'))
                 self.assertLess(workflow.index(step), workflow.index('      - name: Build lokalbot-infer'))
+                self.assertLess(workflow.index(step), workflow.index('      - name: Build lokalbot-tinyasr'))
         self.assertEqual(readers, {'build', 'ui-tests'})

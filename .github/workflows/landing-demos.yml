@@ -75,6 +75,8 @@ jobs:
         uses: ./.github/actions/lokalbot-sync
       - name: Build lokalbot-infer
         uses: ./.github/actions/lokalbot-infer
+      - name: Build lokalbot-tinyasr
+        uses: ./.github/actions/lokalbot-tinyasr
       - name: Generate project
         run: xcodegen generate
       - name: Fetch llama.cpp vendor

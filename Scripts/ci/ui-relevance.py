@@ -36,6 +36,7 @@ UI_PATTERNS = [
     "LinuxWindows/Cargo.toml", "LinuxWindows/Cargo.lock", "LinuxWindows/rust-toolchain.toml",
     "LinuxWindows/crates/lokalbot-sync/**", ".github/actions/lokalbot-sync/**",
     *infer_crate_patterns(), ".github/actions/lokalbot-infer/**",
+    "LinuxWindows/crates/lokalbot-tinyasr-ffi/**", ".github/actions/lokalbot-tinyasr/**",
     "LokalBotTests/Fixtures/stub-openai.ts",
     ".agents/skills/lokalbot-cli/SKILL.md",
     "LICENSE", "PRIVACY.md", "THIRD_PARTY_NOTICES.md", "LICENSES/**",

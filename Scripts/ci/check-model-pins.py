@@ -25,7 +25,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 KOKORO = "LokalBot/Engines/KokoroSpeechEngine.swift"
 ONNX = "LokalBot/Engines/OnnxTranscriptionEngine.swift"
+SWIFT_TINYASR = "LokalBot/Engines/TinyASREngine.swift"
 RUST = "LinuxWindows/crates/lokalbot-speech/src/models.rs"
+RUST_TINYASR = "LinuxWindows/crates/lokalbot-speech/src/tinyasr_catalog.rs"
 RELEASE_URL = re.compile(
     r"https://github\.com/([\w.-]+/[\w.-]+)/releases/download/([^/\"]+)/([^\"]+)"
 )
@@ -113,14 +115,28 @@ def onnx_pins(source):
     return pins
 
 
-def rust_pins(source):
+def tinyasr_swift_pins(source):
+    repo = re.search(r'static let repository = "([^"]+)"', source)[1]
+    revision = re.search(r'static let revision = "([0-9a-f]{40})"', source)[1]
+    pins = []
+    for name, size, digest in re.findall(
+        r'PinnedFile\(\s*name:\s*"([^"]+)",\s*bytes:\s*([\d_]+),\s*sha256:\s*"([0-9a-f]{64})"',
+        source,
+        re.S,
+    ):
+        url = f"https://huggingface.co/{repo}/resolve/{revision}/{name}"
+        pins.append(Pin(SWIFT_TINYASR, url, number(size), digest))
+    return pins
+
+
+def rust_pins(source, source_path=RUST):
     constants = dict(re.findall(r'const (\w+): &str =\s*"([0-9a-f]{64})"', source))
     pins = []
     for url, digest, size in re.findall(
         r'url: "([^"]+)",\s*sha256: ("[0-9a-f]{64}"|\w+),\s*size: ([\d_]+)', source
     ):
         if RELEASE_URL.fullmatch(url):
-            pins.append(Pin(RUST, url, number(size), constants.get(digest, digest.strip('"'))))
+            pins.append(Pin(source_path, url, number(size), constants.get(digest, digest.strip('"'))))
     for repo, revision, files_body in re.findall(
         r'HuggingFaceFiles\s*\{\s*repo:\s*"([^"]+)",\s*revision:\s*"([0-9a-f]{40})",\s*files:\s*&\[(.*?)\],\s*\}',
         source,
@@ -132,7 +148,7 @@ def rust_pins(source):
             re.S,
         ):
             url = f"https://huggingface.co/{repo}/resolve/{revision}/{path}"
-            pins.append(Pin(RUST, url, number(size), constants.get(digest, digest.strip('"'))))
+            pins.append(Pin(source_path, url, number(size), constants.get(digest, digest.strip('"'))))
     return pins
 
 
@@ -140,7 +156,9 @@ def all_pins(root=ROOT):
     return (
         kokoro_pins((root / KOKORO).read_text())
         + onnx_pins((root / ONNX).read_text())
+        + tinyasr_swift_pins((root / SWIFT_TINYASR).read_text())
         + rust_pins((root / RUST).read_text())
+        + rust_pins((root / RUST_TINYASR).read_text(), source_path=RUST_TINYASR)
     )
 
 

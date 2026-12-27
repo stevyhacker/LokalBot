@@ -384,6 +384,7 @@ impl SettingsPage {
                 menu = menu.scrollable(true);
                 for (option, title) in language::TRANSCRIPTION_LANGUAGES {
                     let data = language_data.clone();
+                    let active_model = picker_model.clone();
                     menu = menu.item(
                         PopupMenuItem::new(lokalbot_i18n::tr(title))
                             .checked(code == option)
@@ -393,7 +394,23 @@ impl SettingsPage {
                                     data.update_settings(
                                         |s| s.transcription_language = option.to_string(),
                                         cx,
-                                    )
+                                    );
+                                    if active_model == lokalbot_speech::models::TINYASR_MODEL
+                                        && let Some(pack) =
+                                            lokalbot_speech::tinyasr_catalog::required_pack_for_language(
+                                                option,
+                                            )
+                                    {
+                                        let pack_id =
+                                            lokalbot_speech::tinyasr_catalog::pack_virtual_id(
+                                                pack.id,
+                                            );
+                                        if !data.models.installed.contains(&pack_id)
+                                            && !data.downloads.contains_key(&pack_id)
+                                        {
+                                            data.request(AppEvent::DownloadModel(pack_id), cx);
+                                        }
+                                    }
                                 })
                             }),
                     );

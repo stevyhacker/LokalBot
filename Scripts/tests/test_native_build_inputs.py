@@ -21,6 +21,9 @@ class NativeBuildInputsTests(unittest.TestCase):
             if "infer" in name:
                 crates = ["lokalbot-infer-" + part for part in ("core", "proto", "ggml", "ipc", "ffi")] + ["lokalbot-inferd"]
                 inputs.append(workspace / "crates/lokalbot-infer-ffi/include/lokalbot_infer.h")
+            elif "tinyasr" in name:
+                crates = ["lokalbot-tinyasr-ffi"]
+                inputs.append(workspace / "crates/lokalbot-tinyasr-ffi/include/lokalbot_tinyasr.h")
             else:
                 crates = ["lokalbot-sync"]
                 inputs.append(workspace / "crates/lokalbot-sync/uniffi.toml")
@@ -45,7 +48,7 @@ class NativeBuildInputsTests(unittest.TestCase):
                 (root / tool).write_text("#!/bin/sh\necho rebuilding >&2\nexit 73\n")
                 (root / tool).chmod(0o755)
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", LOKALBOT_SYNC_CLEAN_ENV="1",
-                       LOKALBOT_INFER_CLEAN_ENV="1", ANDROID_NDK_HOME=str(root))
+                       LOKALBOT_INFER_CLEAN_ENV="1", LOKALBOT_TINYASR_CLEAN_ENV="1", ANDROID_NDK_HOME=str(root))
             (root / "source.properties").touch()
 
             def run():
@@ -76,6 +79,10 @@ class NativeBuildInputsTests(unittest.TestCase):
     def test_apple_infer(self):
         self.check_inputs("build-infer-xcframework.sh", "Vendor/lokalbot-infer", [
             "Package.swift", "LokalBotInferFFI.xcframework/Info.plist", "bin/lokalbot-inferd"])
+
+    def test_apple_tinyasr(self):
+        self.check_inputs("build-tinyasr-xcframework.sh", "Vendor/lokalbot-tinyasr", [
+            "Package.swift", "LokalBotTinyAsrFFI.xcframework/Info.plist"])
 
     def test_android_sync(self):
         self.check_inputs("build-sync-android.sh", "Companion/android/sync/build/rust", [

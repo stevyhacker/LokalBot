@@ -179,7 +179,11 @@ struct ModelPickerSheet: View {
             if transcription == .funASRNano || transcription == .remoteServer || transcription.isBuiltInSystem {
                 return false
             }
-            return !TranscriptionModelStore.isDownloaded(transcription, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory)
+            return !TranscriptionModelStore.isDownloaded(
+                transcription,
+                graniteConfiguration: granite,
+                funASRNanoDirectory: funASRNanoDirectory,
+                tinyASRLanguage: app.settings.transcriptionLanguage.code)
         }
         return patch.localModelIDs(in: app.settings).contains { id in
             guard let entry = ModelCatalog.entry(id: id, custom: app.settings.customBuiltInModels) else { return true }
@@ -462,7 +466,10 @@ struct ModelPickerSheet: View {
                             detail: transcriptionSize(choice),
                             inUse: choice == app.settings.transcriptionModel,
                             available: choice == .appleSpeech ? appleAvailable : TranscriptionModelStore.isDownloaded(
-                                choice, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory),
+                                choice,
+                                graniteConfiguration: granite,
+                                funASRNanoDirectory: funASRNanoDirectory,
+                                tinyASRLanguage: app.settings.transcriptionLanguage.code),
                             progress: status.progress,
                             blocked: choice == .appleSpeech && !appleAvailable,
                             builtInSystem: choice.isBuiltInSystem,
@@ -551,7 +558,11 @@ struct ModelPickerSheet: View {
     private var transcriptionChoices: [TranscriptionModelChoice] {
         TranscriptionModelChoice.allCases.filter { choice in
             guard !choice.isRemote else { return false }
-            let downloaded = TranscriptionModelStore.isDownloaded(choice, graniteConfiguration: granite, funASRNanoDirectory: funASRNanoDirectory)
+            let downloaded = TranscriptionModelStore.isDownloaded(
+                choice,
+                graniteConfiguration: granite,
+                funASRNanoDirectory: funASRNanoDirectory,
+                tinyASRLanguage: app.settings.transcriptionLanguage.code)
             return (!choice.isLegacy || downloaded || choice == app.settings.transcriptionModel || choice.id == selectedID)
                 && (!installedOnly || downloaded)
                 && (query.isEmpty || "\(choice.displayName) \(choice.blurb)".localizedCaseInsensitiveContains(query))

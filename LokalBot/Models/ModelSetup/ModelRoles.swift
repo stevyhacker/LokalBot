@@ -102,6 +102,7 @@ final class ModelRoles: ObservableObject {
         let funASRNanoDirectory: String?
         let remote: RemoteTranscriptionConfiguration?
         let appleSpeechLanguage: TranscriptionLanguage?
+        let tinyASRLanguage: TranscriptionLanguage?
 
         init(_ choice: TranscriptionModelChoice, _ settings: AppSettings) {
             id = choice.id
@@ -109,6 +110,7 @@ final class ModelRoles: ObservableObject {
             funASRNanoDirectory = choice == .funASRNano ? settings.funASRNanoModelDirectory : nil
             remote = choice == .remoteServer ? settings.remoteTranscription : nil
             appleSpeechLanguage = choice == .appleSpeech ? settings.transcriptionLanguage : nil
+            tinyASRLanguage = choice == .tinyASR ? settings.transcriptionLanguage : nil
         }
     }
 
@@ -173,7 +175,8 @@ final class ModelRoles: ObservableObject {
             TranscriptionModelStore.downloadedChoices(
                 graniteConfiguration: settings.graniteSpeechModel,
                 funASRNanoDirectory: settings.funASRNanoModelDirectory,
-                remoteTranscriptionReady: settings.remoteTranscription.isReady)
+                remoteTranscriptionReady: settings.remoteTranscription.isReady,
+                tinyASRLanguage: settings.transcriptionLanguage.code)
         }
         self.onReadinessChanged = onReadinessChanged
         downloadObserver = downloads.$progress
@@ -305,7 +308,10 @@ final class ModelRoles: ObservableObject {
             && preparationTask?.id == TranscriptionModelChoice.funASRNano.id
         let invalidatedAppleSpeech = old.transcriptionLanguage != new.transcriptionLanguage
             && preparationTask?.id == TranscriptionModelChoice.appleSpeech.id
-        if changedAwayFromActiveSelection || invalidatedActiveGranitePreparation || invalidatedFunASR || invalidatedAppleSpeech {
+        let invalidatedTinyASR = old.transcriptionLanguage != new.transcriptionLanguage
+            && preparationTask?.id == TranscriptionModelChoice.tinyASR.id
+        if changedAwayFromActiveSelection || invalidatedActiveGranitePreparation || invalidatedFunASR
+            || invalidatedAppleSpeech || invalidatedTinyASR {
             cancelPreparation()
         }
         refreshDiskState()
@@ -446,6 +452,7 @@ final class ModelRoles: ObservableObject {
         case .qwenASR06BLokalBotV1: Task { await QwenASREngine.compactLokalBotV1.shutdown() }
         case .qwenASR06B: Task { await QwenASREngine.compact.shutdown() }
         case .graniteSpeech, .graniteSpeech5: Task { await GraniteSpeechEngine.shared.shutdown() }
+        case .tinyASR: Task { await TinyASREngine.shared.shutdown() }
         default: break
         }
         do {
