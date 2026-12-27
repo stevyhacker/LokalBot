@@ -329,13 +329,14 @@ fn split_gguf_total_bytes(path: &Path) -> Option<u64> {
     found_any.then_some(sum)
 }
 
-fn estimate_main_model_bytes(spec: &ModelLoadSpec) -> u64 {
+pub(crate) fn estimate_main_model_bytes(spec: &ModelLoadSpec) -> u64 {
     if spec.cpu_moe
+        && !spec.cpu_only
         && let Some(profile) = moe_profile(&spec.model_id)
     {
         return profile.base_resident_mib.saturating_mul(1_048_576);
     }
-    if !spec.cpu_moe {
+    if !spec.cpu_moe || spec.cpu_only {
         if let Some(ple_bytes) = known_lazy_ple_resident_bytes(&spec.model_id) {
             return ple_bytes;
         }
@@ -390,9 +391,8 @@ fn preload_model_locked<B: ModelBackend>(
                         .slot_checkpoint_cursor
                         .retain(|(h, _), _| *h != handle);
                     state.grammar_factories.remove(&handle);
-                    for removed_id in state.anchors.remove_for_model(id) {
-                        state.anchor_tokens.remove(&removed_id);
-                    }
+                    let removed_ids = state.anchors.remove_for_model(id);
+                    evict_tracked_anchors(state, &removed_ids);
                     let _ = state.backend.unload_model(handle);
                 }
                 state.arena.apply_action(action);
@@ -707,6 +707,21 @@ struct KvEvictTarget<'a> {
     needed: usize,
 }
 
+fn evict_tracked_anchors<B: ModelBackend>(state: &mut EngineState<B>, evicted: &[AnchorId]) {
+    if evicted.is_empty() {
+        return;
+    }
+    for &evicted_id in evicted {
+        state.anchor_tokens.remove(&evicted_id);
+        let _ = state.backend.evict_prefix_anchor(evicted_id);
+    }
+    for checkpoints in state.slot_checkpoints.values_mut() {
+        checkpoints.retain(
+            |cp| !matches!(cp.state, CheckpointState::Snapshot(id) if evicted.contains(&id)),
+        );
+    }
+}
+
 fn evict_idle_kv_for_headroom<B: ModelBackend>(
     state: &mut EngineState<B>,
     target: KvEvictTarget<'_>,
@@ -827,29 +842,30 @@ fn evict_idle_kv_for_headroom<B: ModelBackend>(
                     model_hash: resident_model_id.to_string(),
                     prefix_key: format!("pinned:{}:{}", handle.0, sibling.0),
                 };
-                if let Ok((anchor_id, _)) =
-                    state
-                        .backend
-                        .save_prefix_anchor(handle, sibling, live_tokens.len() as u32, key)
-                {
-                    let list = state.slot_checkpoints.entry((handle, sibling)).or_default();
-                    for old in list
-                        .iter()
-                        .filter(|cp| cp.ring_slot == PINNED_SNAPSHOT_RING_SLOT)
-                    {
-                        if let CheckpointState::Snapshot(old_id) = old.state
-                            && old_id != anchor_id
-                        {
-                            let _ = state.backend.evict_prefix_anchor(old_id);
-                        }
+                if let Ok((anchor_id, saved_bytes)) = state.backend.save_prefix_anchor(
+                    handle,
+                    sibling,
+                    live_tokens.len() as u32,
+                    key.clone(),
+                ) {
+                    let evicted = state.anchors.insert_with_id(
+                        anchor_id,
+                        key,
+                        live_tokens.len() as u32,
+                        saved_bytes.max(1),
+                    );
+                    let rejected = evicted.contains(&anchor_id);
+                    evict_tracked_anchors(state, &evicted);
+                    if !rejected {
+                        let list = state.slot_checkpoints.entry((handle, sibling)).or_default();
+                        list.retain(|cp| cp.ring_slot != PINNED_SNAPSHOT_RING_SLOT);
+                        list.push(SlotPromptCheckpoint {
+                            ring_slot: PINNED_SNAPSHOT_RING_SLOT,
+                            tokens: live_tokens,
+                            state: CheckpointState::Snapshot(anchor_id),
+                        });
+                        snapshotted = true;
                     }
-                    list.retain(|cp| cp.ring_slot != PINNED_SNAPSHOT_RING_SLOT);
-                    list.push(SlotPromptCheckpoint {
-                        ring_slot: PINNED_SNAPSHOT_RING_SLOT,
-                        tokens: live_tokens,
-                        state: CheckpointState::Snapshot(anchor_id),
-                    });
-                    snapshotted = true;
                 }
             }
             state.backend.clear_slot_kv(handle, sibling, 0)?;
@@ -1224,7 +1240,7 @@ fn admit_job<B: ModelBackend>(
         if !job.request.skip_kv_reuse
             && cached_tokens == 0
             && prefill_end > 0
-            && let Some((checkpoint, cp_len, match_len)) =
+            && let Some((checkpoint, ring_slot, cp_len, match_len)) =
                 state.slot_checkpoints.get(&slot_key).and_then(|list| {
                     list.iter()
                         .filter_map(|cp| {
@@ -1239,12 +1255,12 @@ fn admit_job<B: ModelBackend>(
                                 || (supports_rollback
                                     && matches!(cp.state, CheckpointState::Snapshot(_)))
                             {
-                                Some((cp.state, cp.tokens.len(), lcp))
+                                Some((cp.state, cp.ring_slot, cp.tokens.len(), lcp))
                             } else {
                                 None
                             }
                         })
-                        .max_by_key(|&(_, _, lcp)| lcp)
+                        .max_by_key(|&(_, _, _, lcp)| lcp)
                 })
             && match checkpoint {
                 CheckpointState::Sequence { slot, .. } => state
@@ -1276,14 +1292,26 @@ fn admit_job<B: ModelBackend>(
                             .backend
                             .restore_prefix_anchor(handle, slot_id, id)
                             .is_ok_and(|n| n as usize == cp_len);
-                        if restored && match_len < cp_len {
+                        let ok = if restored && match_len < cp_len {
                             state
                                 .backend
                                 .truncate_slot_kv(handle, slot_id, match_len as u32)
                                 .unwrap_or(false)
                         } else {
                             restored
+                        };
+                        if ok {
+                            let prefix_key = if ring_slot == PINNED_SNAPSHOT_RING_SLOT {
+                                format!("pinned:{}:{}", handle.0, slot_id.0)
+                            } else {
+                                format!("auto:{}:{}:{}", handle.0, slot_id.0, ring_slot)
+                            };
+                            let _ = state.anchors.lookup(&AnchorKey {
+                                model_hash: resident_model_id.clone(),
+                                prefix_key,
+                            });
                         }
+                        ok
                     } else {
                         false
                     }
@@ -1590,17 +1618,16 @@ fn run_prefill_step<B: ModelBackend>(
                 anchor_tokens,
                 key.clone(),
             ) {
-                state
-                    .anchor_tokens
-                    .insert(anchor_id, slot.tokens[..anchor_tokens as usize].to_vec());
                 let evicted =
                     state
                         .anchors
                         .insert_with_id(anchor_id, key, anchor_tokens, saved_bytes.max(1));
-                for evicted_id in evicted {
-                    state.anchor_tokens.remove(&evicted_id);
-                    let _ = state.backend.evict_prefix_anchor(evicted_id);
+                if !evicted.contains(&anchor_id) {
+                    state
+                        .anchor_tokens
+                        .insert(anchor_id, slot.tokens[..anchor_tokens as usize].to_vec());
                 }
+                evict_tracked_anchors(&mut state, &evicted);
             }
         }
         *prefix_anchor_end = None;
@@ -1649,9 +1676,24 @@ fn run_prefill_step<B: ModelBackend>(
                         };
                         state
                             .backend
-                            .save_prefix_anchor(slot.handle, slot.slot_id, *prefill_end as u32, key)
+                            .save_prefix_anchor(
+                                slot.handle,
+                                slot.slot_id,
+                                *prefill_end as u32,
+                                key.clone(),
+                            )
                             .ok()
-                            .map(|(id, _)| CheckpointState::Snapshot(id))
+                            .and_then(|(id, saved_bytes)| {
+                                let evicted = state.anchors.insert_with_id(
+                                    id,
+                                    key,
+                                    *prefill_end as u32,
+                                    saved_bytes.max(1),
+                                );
+                                let rejected = evicted.contains(&id);
+                                evict_tracked_anchors(&mut state, &evicted);
+                                (!rejected).then_some(CheckpointState::Snapshot(id))
+                            })
                     };
                     let list = state.slot_checkpoints.entry(slot_key).or_default();
                     list.retain(|cp| cp.ring_slot != ring_slot);

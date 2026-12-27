@@ -6457,4 +6457,470 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    fn cpu_only_residency_estimate_uses_full_ple_and_split_gguf_total() {
+        use std::fs::OpenOptions;
+
+        use lokalbot_infer_core::ModelLoadSpec;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{KvQuant, Role, SpecMode};
+
+        use crate::engine::estimate_main_model_bytes;
+
+        const MIB: u64 = 1_048_576;
+        const GIB: u64 = 1_073_741_824;
+
+        let dir = tempfile::tempdir().unwrap();
+        let shard1 = dir.path().join("inkling-00001-of-00002.gguf");
+        let shard2 = dir.path().join("inkling-00002-of-00002.gguf");
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&shard1)
+            .unwrap()
+            .set_len(110 * MIB)
+            .unwrap();
+        OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&shard2)
+            .unwrap()
+            .set_len(120 * MIB)
+            .unwrap();
+
+        let qwen_cpu_moe = ModelLoadSpec {
+            model_id: "qwen4-35b-a3b".into(),
+            model_path: shard1.clone(),
+            projector_path: None,
+            draft_model_path: None,
+            role: Role::Think,
+            context_tokens: 32_768,
+            kv_quant: KvQuant::Q8_0,
+            spec_mode: SpecMode::NgramMod,
+            cpu_moe: true,
+            cpu_only: false,
+            moe_cache_bytes: Some(8 * GIB),
+        };
+        assert_eq!(estimate_main_model_bytes(&qwen_cpu_moe), 4_096 * MIB);
+
+        let qwen_cpu_only = ModelLoadSpec {
+            cpu_only: true,
+            moe_cache_bytes: None,
+            ..qwen_cpu_moe
+        };
+        assert_eq!(estimate_main_model_bytes(&qwen_cpu_only), 18 * GIB);
+
+        let inkling_cpu_moe = ModelLoadSpec {
+            model_id: "inkling-2-mini".into(),
+            model_path: shard1.clone(),
+            projector_path: None,
+            draft_model_path: None,
+            role: Role::Think,
+            context_tokens: 32_768,
+            kv_quant: KvQuant::Q8_0,
+            spec_mode: SpecMode::Disabled,
+            cpu_moe: true,
+            cpu_only: false,
+            moe_cache_bytes: Some(2 * GIB),
+        };
+        assert_eq!(estimate_main_model_bytes(&inkling_cpu_moe), 3_584 * MIB);
+
+        let inkling_cpu_only = ModelLoadSpec {
+            cpu_only: true,
+            moe_cache_bytes: None,
+            ..inkling_cpu_moe
+        };
+        assert_eq!(estimate_main_model_bytes(&inkling_cpu_only), 230 * MIB);
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4 Ultra", 96_000),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine = UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 96 * GIB).unwrap();
+        engine.preload_model(&qwen_cpu_only).unwrap();
+        engine.preload_model(&inkling_cpu_only).unwrap();
+        let snap = engine.residency();
+        let qwen_res = snap
+            .residents
+            .iter()
+            .find(|r| r.id == "qwen4-35b-a3b")
+            .unwrap();
+        let inkling_res = snap
+            .residents
+            .iter()
+            .find(|r| r.id == "inkling-2-mini")
+            .unwrap();
+        assert_eq!(qwen_res.base_bytes, 18 * GIB);
+        assert_eq!(inkling_res.base_bytes, 230 * MIB);
+    }
+
+    #[test]
+    fn pinned_snapshot_respects_anchor_byte_budget_and_evicts_cleanly() {
+        use lokalbot_infer_core::{
+            DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget, ModelHandle, ModelLoadSpec,
+            SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferRequest, KvQuant, Priority, Role, SpecMode,
+            ThinkingMode,
+        };
+
+        struct SizedSnapshotExecutor {
+            inner: InMemoryGgmlExecutor,
+            state_size: usize,
+            save_calls: usize,
+            restore_calls: usize,
+        }
+
+        impl GgmlExecutor for SizedSnapshotExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                Ok(text
+                    .split_whitespace()
+                    .map(|w| match w {
+                        "alpha" => 10,
+                        "delta" => 40,
+                        "explicit" => 60,
+                        _ => 50,
+                    })
+                    .collect())
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+            fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
+                self.inner.is_eog(handle, token)
+            }
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+            fn set_abort_flag(
+                &mut self,
+                handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.inner.set_abort_flag(handle, flag)
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    chunk,
+                    pos_start,
+                    request_last_logits,
+                )
+            }
+            fn step_decode(
+                &mut self,
+                handle: ModelHandle,
+                step: &DecodeSlotStep,
+                grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                self.inner.step_decode(handle, step, grammar_mask)
+            }
+            fn save_slot_state(&mut self, _handle: ModelHandle, _slot: SlotId) -> Result<Vec<u8>> {
+                self.save_calls += 1;
+                Ok(vec![9u8; self.state_size])
+            }
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                state: &[u8],
+            ) -> Result<()> {
+                self.restore_calls += 1;
+                self.inner.restore_slot_state(handle, slot, state)
+            }
+            fn compute_embeddings(
+                &mut self,
+                handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.inner.compute_embeddings(handle, inputs)
+            }
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        const MIB: usize = 1_048_576;
+        let pinned_prompt = "alpha ".repeat(2_100);
+        let bg_huge = "delta ".repeat(2_500);
+
+        let oversized_exec = SizedSnapshotExecutor {
+            inner: InMemoryGgmlExecutor::default(),
+            state_size: 70 * MIB,
+            save_calls: 0,
+            restore_calls: 0,
+        };
+        let oversized_backend =
+            GgmlBackend::new(HardwareProfile::metal("Apple M4", 512), oversized_exec);
+        let oversized_engine = UnifiedEngine::new(
+            oversized_backend,
+            MemoryPlatform::MacOsUnified,
+            512 * (MIB as u64),
+        )
+        .unwrap();
+        oversized_engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "pin-budget".into(),
+                model_path: PathBuf::from("/nonexistent/pin-budget.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 4_096,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                cpu_only: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        let submit_cached = |engine: &UnifiedEngine<GgmlBackend<SizedSnapshotExecutor>>,
+                             req: InferRequest|
+         -> u32 {
+            let mut cached = 0;
+            engine
+                .submit(req, &mut |ev| {
+                    if ev.kind == InferEventKind::Done {
+                        cached = ev.stats.cached_tokens;
+                    }
+                })
+                .unwrap();
+            cached
+        };
+
+        assert_eq!(
+            submit_cached(
+                &oversized_engine,
+                InferRequest {
+                    request_id: 1,
+                    role: Role::Think,
+                    priority: Priority::Interactive,
+                    model_id: "pin-budget".into(),
+                    model_path: "/nonexistent/pin-budget.gguf".into(),
+                    conversation_id: Some("chat-pinned".into()),
+                    prompt: pinned_prompt.clone(),
+                    max_answer_tokens: 2,
+                    thinking_mode: ThinkingMode::HardOff,
+                    ..Default::default()
+                },
+            ),
+            0
+        );
+        assert_eq!(
+            submit_cached(
+                &oversized_engine,
+                InferRequest {
+                    request_id: 2,
+                    role: Role::Think,
+                    priority: Priority::Processing,
+                    model_id: "pin-budget".into(),
+                    model_path: "/nonexistent/pin-budget.gguf".into(),
+                    prompt: bg_huge.clone(),
+                    max_answer_tokens: 2,
+                    thinking_mode: ThinkingMode::HardOff,
+                    ..Default::default()
+                },
+            ),
+            0
+        );
+        oversized_engine.with_backend_ref(|b| {
+            assert_eq!(b.executor().save_calls, 1);
+            assert_eq!(b.anchor_count(), 0);
+            assert_eq!(b.anchor_bytes(), 0);
+        });
+        assert_eq!(
+            submit_cached(
+                &oversized_engine,
+                InferRequest {
+                    request_id: 3,
+                    role: Role::Think,
+                    priority: Priority::Interactive,
+                    model_id: "pin-budget".into(),
+                    model_path: "/nonexistent/pin-budget.gguf".into(),
+                    conversation_id: Some("chat-pinned".into()),
+                    prompt: format!("{pinned_prompt} followup"),
+                    max_answer_tokens: 2,
+                    thinking_mode: ThinkingMode::HardOff,
+                    ..Default::default()
+                },
+            ),
+            0
+        );
+        oversized_engine.with_backend_ref(|b| {
+            assert_eq!(b.executor().restore_calls, 0);
+        });
+
+        let lru_exec = SizedSnapshotExecutor {
+            inner: InMemoryGgmlExecutor::default(),
+            state_size: 40 * MIB,
+            save_calls: 0,
+            restore_calls: 0,
+        };
+        let lru_backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 512), lru_exec);
+        let lru_engine = UnifiedEngine::new(
+            lru_backend,
+            MemoryPlatform::MacOsUnified,
+            512 * (MIB as u64),
+        )
+        .unwrap();
+        lru_engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "pin-lru".into(),
+                model_path: PathBuf::from("/nonexistent/pin-lru.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 4_096,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                cpu_only: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        assert_eq!(
+            submit_cached(
+                &lru_engine,
+                InferRequest {
+                    request_id: 10,
+                    role: Role::Think,
+                    priority: Priority::Interactive,
+                    model_id: "pin-lru".into(),
+                    model_path: "/nonexistent/pin-lru.gguf".into(),
+                    conversation_id: Some("chat-pinned".into()),
+                    prompt: pinned_prompt.clone(),
+                    max_answer_tokens: 2,
+                    thinking_mode: ThinkingMode::HardOff,
+                    ..Default::default()
+                },
+            ),
+            0
+        );
+        assert_eq!(
+            submit_cached(
+                &lru_engine,
+                InferRequest {
+                    request_id: 11,
+                    role: Role::Think,
+                    priority: Priority::Processing,
+                    model_id: "pin-lru".into(),
+                    model_path: "/nonexistent/pin-lru.gguf".into(),
+                    prompt: bg_huge,
+                    max_answer_tokens: 2,
+                    thinking_mode: ThinkingMode::HardOff,
+                    ..Default::default()
+                },
+            ),
+            0
+        );
+        lru_engine.with_backend_ref(|b| {
+            assert_eq!(b.anchor_count(), 1);
+            assert_eq!(b.anchor_bytes(), 40 * MIB);
+        });
+
+        assert_eq!(
+            submit_cached(
+                &lru_engine,
+                InferRequest {
+                    request_id: 12,
+                    role: Role::Think,
+                    priority: Priority::Processing,
+                    model_id: "pin-lru".into(),
+                    model_path: "/nonexistent/pin-lru.gguf".into(),
+                    prompt: "explicit ".repeat(16),
+                    shared_prefix_key: Some("explicit-40m".into()),
+                    shared_prefix_bytes: 32,
+                    max_answer_tokens: 2,
+                    thinking_mode: ThinkingMode::HardOff,
+                    ..Default::default()
+                },
+            ),
+            0
+        );
+        lru_engine.with_backend_ref(|b| {
+            assert_eq!(b.anchor_count(), 1);
+            assert_eq!(b.anchor_bytes(), 40 * MIB);
+        });
+
+        assert_eq!(
+            submit_cached(
+                &lru_engine,
+                InferRequest {
+                    request_id: 13,
+                    role: Role::Think,
+                    priority: Priority::Interactive,
+                    model_id: "pin-lru".into(),
+                    model_path: "/nonexistent/pin-lru.gguf".into(),
+                    conversation_id: Some("chat-pinned".into()),
+                    prompt: format!("{pinned_prompt} followup"),
+                    max_answer_tokens: 2,
+                    thinking_mode: ThinkingMode::HardOff,
+                    ..Default::default()
+                },
+            ),
+            0
+        );
+        lru_engine.with_backend_ref(|b| {
+            assert_eq!(b.executor().restore_calls, 0);
+        });
+    }
 }
