@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
@@ -14,7 +14,9 @@ use lokalbot_infer_core::{
     SpecDraftController, ThinkingAction, ThinkingBudgetFsm, ThinkingDialect, ThinkingPhase,
     TokenBitmaskRef, Utf8StreamDecoder, WorkPhase,
 };
-use lokalbot_infer_ggml::{ComputeKind, HardwareProfile, build_launch_plan_with_draft};
+use lokalbot_infer_ggml::{
+    ComputeKind, HardwareProfile, build_launch_plan_with_draft, moe_profile,
+};
 use lokalbot_infer_proto::{
     InferEvent, InferEventKind, InferRequest, InferStats, Priority, ResidencySnapshot, Role,
     SamplingParams, SpecMode, ThinkingMode, TokenCandidateProb, TokenProbStep,
@@ -57,6 +59,8 @@ struct EngineState<B: ModelBackend> {
     grammar_factories: HashMap<ModelHandle, Arc<GrammarFactory>>,
     loaded: LoadedModels,
     slot_live_tokens: HashMap<(ModelHandle, SlotId), Vec<i32>>,
+    slot_last_used_seq: HashMap<(ModelHandle, SlotId), u64>,
+    kv_lru_seq: u64,
     slot_checkpoints: HashMap<(ModelHandle, SlotId), Vec<SlotPromptCheckpoint>>,
     slot_checkpoint_cursor: HashMap<(ModelHandle, SlotId), usize>,
     anchor_tokens: HashMap<AnchorId, Vec<i32>>,
@@ -77,7 +81,7 @@ struct SubmittedJob {
 
 struct WorkerInbox {
     pending: Vec<SubmittedJob>,
-    abort_flags: HashMap<u64, Arc<AtomicBool>>,
+    abort_flags: HashMap<u64, (Arc<AtomicBool>, Role)>,
     request_to_job: HashMap<u64, u64>,
     active_prefill_priority: Option<Priority>,
     stop: bool,
@@ -193,6 +197,8 @@ impl<B: ModelBackend + 'static> UnifiedEngine<B> {
             grammar_factories: HashMap::new(),
             loaded: Arc::clone(&loaded),
             slot_live_tokens: HashMap::new(),
+            slot_last_used_seq: HashMap::new(),
+            kv_lru_seq: 0,
             slot_checkpoints: HashMap::new(),
             slot_checkpoint_cursor: HashMap::new(),
             anchor_tokens: HashMap::new(),
@@ -263,6 +269,75 @@ fn now_epoch_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+fn known_lazy_ple_resident_bytes(model_id: &str) -> Option<u64> {
+    const GIB: u64 = 1_073_741_824;
+    match model_id {
+        "qwen4-35b-a3b" => Some(18 * GIB),
+        "muse-glimmer-1.5-30b" => Some(19 * GIB),
+        _ => None,
+    }
+}
+
+fn parse_split_gguf_filename(name: &str) -> Option<(&str, usize, u32, &str)> {
+    let ext_len = if name.len() >= 5 && name[name.len() - 5..].eq_ignore_ascii_case(".gguf") {
+        5
+    } else {
+        return None;
+    };
+    let ext = &name[name.len() - ext_len..];
+    let stem = &name[..name.len() - ext_len];
+    let (left, total_str) = stem.rsplit_once("-of-")?;
+    if total_str.is_empty() || !total_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let (prefix, shard_str) = left.rsplit_once('-')?;
+    if prefix.is_empty()
+        || shard_str.len() != total_str.len()
+        || !shard_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let shard: u32 = shard_str.parse().ok()?;
+    let total: u32 = total_str.parse().ok()?;
+    if shard < 1 || total < 2 || shard > total {
+        return None;
+    }
+    Some((prefix, total_str.len(), total, ext))
+}
+
+fn split_gguf_total_bytes(path: &Path) -> Option<u64> {
+    let file_name = path.file_name()?.to_str()?;
+    let (prefix, width, total_shards, ext) = parse_split_gguf_filename(file_name)?;
+    let parent = path.parent()?;
+    let mut sum = 0u64;
+    let mut found_any = false;
+    for idx in 1..=total_shards {
+        let shard_name = format!("{prefix}-{idx:0width$}-of-{total_shards:0width$}{ext}");
+        if let Ok(meta) = std::fs::metadata(parent.join(shard_name)) {
+            sum = sum.saturating_add(meta.len());
+            found_any = true;
+        }
+    }
+    found_any.then_some(sum)
+}
+
+fn estimate_main_model_bytes(spec: &ModelLoadSpec) -> u64 {
+    if spec.cpu_moe
+        && let Some(profile) = moe_profile(&spec.model_id)
+    {
+        return profile.base_resident_mib.saturating_mul(1_048_576);
+    }
+    if !spec.cpu_moe {
+        if let Some(ple_bytes) = known_lazy_ple_resident_bytes(&spec.model_id) {
+            return ple_bytes;
+        }
+        if let Some(shard_total) = split_gguf_total_bytes(&spec.model_path) {
+            return shard_total.max(64 * 1_048_576);
+        }
+    }
+    std::fs::metadata(&spec.model_path).map_or(512 * 1_048_576, |m| m.len().max(64 * 1_048_576))
+}
+
 fn preload_model_locked<B: ModelBackend>(
     state: &mut EngineState<B>,
     spec: &ModelLoadSpec,
@@ -271,8 +346,7 @@ fn preload_model_locked<B: ModelBackend>(
         state.arena.touch(&spec.model_id);
         return Ok(model.handle);
     }
-    let main_bytes = std::fs::metadata(&spec.model_path)
-        .map_or(512 * 1_048_576, |m| m.len().max(64 * 1_048_576));
+    let main_bytes = estimate_main_model_bytes(spec);
     let draft_bytes = spec
         .draft_model_path
         .as_ref()
@@ -302,6 +376,7 @@ fn preload_model_locked<B: ModelBackend>(
                 let removed = state.loaded.write().remove(id);
                 if let Some(LoadedModel { handle, .. }) = removed {
                     state.slot_live_tokens.retain(|(h, _), _| *h != handle);
+                    state.slot_last_used_seq.retain(|(h, _), _| *h != handle);
                     state.slot_checkpoints.retain(|(h, _), _| *h != handle);
                     state
                         .slot_checkpoint_cursor
@@ -408,10 +483,77 @@ fn ensure_model_loaded_locked<B: ModelBackend>(
         context_tokens,
         kv_quant: plan.kv_quant,
         spec_mode: plan.spec_mode,
+        cpu_moe: plan.cpu_moe,
         moe_cache_bytes: plan.moe_cache_mib.map(|m| m.saturating_mul(1_048_576)),
     };
     let handle = preload_model_locked(state, &spec)?;
     Ok((handle, spec.model_id))
+}
+
+fn estimate_request_tokens(request: &InferRequest) -> u32 {
+    let (bytes, words) = if !request.messages.is_empty() {
+        request.messages.iter().fold((0usize, 0usize), |(b, w), m| {
+            (
+                b.saturating_add(m.content.len()).saturating_add(8),
+                w.saturating_add(m.content.split_whitespace().count())
+                    .saturating_add(2),
+            )
+        })
+    } else {
+        (
+            request.prompt.len(),
+            request.prompt.split_whitespace().count(),
+        )
+    };
+    let est = (bytes / 4).max(words);
+    (est as u32)
+        .saturating_add(request.prompt_suffix_tokens.len() as u32)
+        .max(1)
+}
+
+fn planned_generation_budget(request: &InferRequest) -> u32 {
+    if request.prefill_only {
+        return 0;
+    }
+    let base = request
+        .max_total_tokens
+        .unwrap_or(request.max_answer_tokens);
+    match request.thinking_mode {
+        ThinkingMode::BudgetTokens(b) if request.max_total_tokens.is_none() => {
+            base.saturating_add(b)
+        }
+        _ => base,
+    }
+}
+
+fn active_slot_kv_reservation(slot: &ActiveSlot) -> u32 {
+    let remaining_gen = match &slot.stage {
+        SlotStage::Prefill { .. } => planned_generation_budget(&slot.request),
+        SlotStage::Decode {
+            generated_tokens,
+            answer_tokens,
+            ..
+        } => {
+            if let Some(total) = slot.request.max_total_tokens {
+                total.saturating_sub(*generated_tokens)
+            } else {
+                let ans = slot
+                    .request
+                    .max_answer_tokens
+                    .saturating_sub(*answer_tokens);
+                match slot.request.thinking_mode {
+                    ThinkingMode::BudgetTokens(b) if slot.fsm.phase() != ThinkingPhase::Answer => {
+                        ans.saturating_add(b.saturating_sub(slot.fsm.thinking_tokens()))
+                    }
+                    _ => ans,
+                }
+            }
+        }
+    };
+    slot.prompt_tokens
+        .max(slot.pos)
+        .saturating_add(remaining_gen)
+        .min(slot.model_context_tokens)
 }
 
 fn target_slot_for_job<B: ModelBackend>(
@@ -421,32 +563,171 @@ fn target_slot_for_job<B: ModelBackend>(
     now_secs: u64,
 ) -> Option<SlotId> {
     let slot_busy = |id: SlotId| active.iter().any(|slot| slot.slot_id == id);
-    let preferred =
-        if request.role == Role::Autocomplete || request.priority == Priority::Autocomplete {
-            SlotKind::Autocomplete.slot_id()
-        } else if request.priority == Priority::Interactive {
-            SlotKind::Interactive.slot_id()
-        } else {
-            let processing = SlotKind::Processing.slot_id();
-            let interactive = SlotKind::Interactive.slot_id();
-            if !slot_busy(processing) {
-                processing
-            } else if !slot_busy(interactive)
-                && !state
-                    .scheduler
-                    .slot(SlotKind::Interactive)
-                    .is_conversation_pinned(now_secs)
-            {
-                interactive
-            } else {
-                return None;
-            }
-        };
-    if slot_busy(preferred) {
-        None
-    } else {
-        Some(preferred)
+    if request.role == Role::Autocomplete || request.priority == Priority::Autocomplete {
+        let ac = SlotKind::Autocomplete.slot_id();
+        return (!slot_busy(ac)).then_some(ac);
     }
+    let interactive = SlotKind::Interactive.slot_id();
+    let processing = SlotKind::Processing.slot_id();
+    if request.priority == Priority::Interactive {
+        if !slot_busy(interactive) {
+            return Some(interactive);
+        }
+        if slot_busy(processing) {
+            return None;
+        }
+        let loaded = state.loaded.read();
+        let target_model = loaded.get(&request.model_id).copied().or_else(|| {
+            if request.model_path == request.model_id && loaded.len() == 1 {
+                loaded.values().next().copied()
+            } else {
+                None
+            }
+        })?;
+        let ctx_limit = target_model.context_tokens.unwrap_or(4_096);
+        let active_need: u32 = active
+            .iter()
+            .filter(|slot| slot.handle == target_model.handle)
+            .fold(0u32, |acc, slot| {
+                acc.saturating_add(active_slot_kv_reservation(slot))
+            });
+        let incoming_need =
+            estimate_request_tokens(request).saturating_add(planned_generation_budget(request));
+        if active_need.saturating_add(incoming_need) <= ctx_limit {
+            return Some(processing);
+        }
+        return None;
+    }
+    if !slot_busy(processing) {
+        Some(processing)
+    } else if !slot_busy(interactive)
+        && !state
+            .scheduler
+            .slot(SlotKind::Interactive)
+            .is_conversation_pinned(now_secs)
+    {
+        Some(interactive)
+    } else {
+        None
+    }
+}
+
+fn total_live_kv_tokens<B: ModelBackend>(state: &EngineState<B>, handle: ModelHandle) -> usize {
+    let live: usize = state
+        .slot_live_tokens
+        .iter()
+        .filter(|((h, _), _)| *h == handle)
+        .map(|(_, tokens)| tokens.len())
+        .sum();
+    let unshared_checkpoints: usize = state
+        .slot_checkpoints
+        .iter()
+        .filter(|((h, _), _)| *h == handle)
+        .flat_map(|(_, list)| list.iter())
+        .filter_map(|cp| match cp.state {
+            CheckpointState::Sequence {
+                shares_live_kv: false,
+                ..
+            } => Some(cp.tokens.len()),
+            _ => None,
+        })
+        .sum();
+    live.saturating_add(unshared_checkpoints)
+}
+
+fn evict_idle_kv_for_headroom<B: ModelBackend>(
+    state: &mut EngineState<B>,
+    handle: ModelHandle,
+    incoming_slot: SlotId,
+    busy_slots: &HashSet<(ModelHandle, SlotId)>,
+    model_context_tokens: usize,
+    needed: usize,
+) -> Result<()> {
+    let mut total_live = total_live_kv_tokens(state, handle);
+    if total_live.saturating_add(needed) <= model_context_tokens {
+        return Ok(());
+    }
+    let mut idle_candidates: Vec<(u64, SlotId)> = state
+        .slot_live_tokens
+        .iter()
+        .filter(|((h, s), tokens)| {
+            *h == handle
+                && *s != incoming_slot
+                && !busy_slots.contains(&(*h, *s))
+                && !tokens.is_empty()
+        })
+        .map(|((_, s), _)| {
+            let lru = state
+                .slot_last_used_seq
+                .get(&(handle, *s))
+                .copied()
+                .unwrap_or(0);
+            (lru, *s)
+        })
+        .collect();
+    for ((h, s), list) in &state.slot_checkpoints {
+        if *h == handle
+            && *s != incoming_slot
+            && !busy_slots.contains(&(*h, *s))
+            && list.iter().any(|cp| {
+                matches!(
+                    cp.state,
+                    CheckpointState::Sequence {
+                        shares_live_kv: false,
+                        ..
+                    }
+                )
+            })
+            && !idle_candidates.iter().any(|(_, existing)| existing == s)
+        {
+            let lru = state
+                .slot_last_used_seq
+                .get(&(handle, *s))
+                .copied()
+                .unwrap_or(0);
+            idle_candidates.push((lru, *s));
+        }
+    }
+    idle_candidates.sort_by_key(|&(lru, s)| (lru, s.0));
+
+    for (_, sibling) in idle_candidates {
+        if total_live.saturating_add(needed) <= model_context_tokens {
+            break;
+        }
+        state.backend.clear_slot_kv(handle, sibling, 0)?;
+        state.slot_live_tokens.remove(&(handle, sibling));
+        if let Some(checkpoints) = state.slot_checkpoints.get_mut(&(handle, sibling)) {
+            for cp in checkpoints.iter_mut() {
+                if let CheckpointState::Sequence { slot, .. } = cp.state {
+                    state.backend.clear_slot_kv(handle, slot, 0)?;
+                    cp.tokens.clear();
+                }
+            }
+            checkpoints.retain(|cp| !cp.tokens.is_empty());
+        }
+        total_live = total_live_kv_tokens(state, handle);
+    }
+
+    if total_live.saturating_add(needed) > model_context_tokens
+        && let Some(checkpoints) = state.slot_checkpoints.get_mut(&(handle, incoming_slot))
+    {
+        for cp in checkpoints.iter_mut() {
+            if total_live.saturating_add(needed) <= model_context_tokens {
+                break;
+            }
+            if let CheckpointState::Sequence {
+                slot,
+                shares_live_kv: false,
+            } = cp.state
+            {
+                state.backend.clear_slot_kv(handle, slot, 0)?;
+                total_live = total_live.saturating_sub(cp.tokens.len());
+                cp.tokens.clear();
+            }
+        }
+        checkpoints.retain(|cp| !cp.tokens.is_empty());
+    }
+    Ok(())
 }
 
 fn cleanup_inbox_job(worker: &SharedWorker, job_id: u64, request_id: u64) {
@@ -517,6 +798,8 @@ fn singleton_mask(vocab_size: usize, token: i32) -> Option<TokenBitmaskRef> {
 fn admit_job<B: ModelBackend>(
     state: &mut EngineState<B>,
     job: SubmittedJob,
+    chosen_slot: SlotId,
+    busy_slots: &HashSet<(ModelHandle, SlotId)>,
     now_secs: u64,
 ) -> Result<ActiveSlot> {
     let started = Instant::now();
@@ -595,15 +878,22 @@ fn admit_job<B: ModelBackend>(
             .map_or(1, |v| v.len().max(1) as u32)
     };
     let prompt_tokens = tokens.len() as u32;
+    if prompt_tokens >= model_context_tokens {
+        return Err(anyhow!(
+            "prompt exceeds context window ({prompt_tokens} >= {model_context_tokens} tokens)"
+        ));
+    }
 
-    let slot_id = state.scheduler.allocate_slot(
+    let slot_id = state.scheduler.allocate_specific_slot(
+        chosen_slot,
         job.job_id,
-        job.request.role,
-        job.request.priority,
         job.request.conversation_id.as_deref(),
         prompt_tokens,
         now_secs,
     );
+    state.kv_lru_seq = state.kv_lru_seq.saturating_add(1);
+    let lru_seq = state.kv_lru_seq;
+    state.slot_last_used_seq.insert((handle, slot_id), lru_seq);
     let _ = state
         .grammars
         .get_or_compile(&job.request.model_id, &job.request.grammar, |spec| {
@@ -754,6 +1044,18 @@ fn admit_job<B: ModelBackend>(
             }
             checkpoints.retain(|cp| !cp.tokens.is_empty());
         }
+        let planned_slot_total = prompt_tokens
+            .saturating_add(planned_generation_budget(&job.request))
+            .min(model_context_tokens);
+        let needed = planned_slot_total.saturating_sub(cached_tokens) as usize;
+        evict_idle_kv_for_headroom(
+            state,
+            handle,
+            slot_id,
+            busy_slots,
+            model_context_tokens as usize,
+            needed,
+        )?;
         let prefix_anchor_end = if user_prefix {
             user_end.filter(|&end| end > cached_tokens as usize)
         } else if !hit_explicit_anchor
@@ -865,6 +1167,11 @@ fn finish_slot<B: ModelBackend>(
     slot: ActiveSlot,
     outcome: Result<()>,
 ) {
+    state.kv_lru_seq = state.kv_lru_seq.saturating_add(1);
+    let lru_seq = state.kv_lru_seq;
+    state
+        .slot_last_used_seq
+        .insert((slot.handle, slot.slot_id), lru_seq);
     if let Some(count) = state.active_model_refs.get_mut(&slot.resident_model_id) {
         *count = count.saturating_sub(1);
         if *count == 0 {
@@ -954,6 +1261,10 @@ fn run_prefill_step<B: ModelBackend>(
         slot.pos = progress.next_position;
     }
 
+    if slot.abort_flag.load(Ordering::Acquire) {
+        return Err(anyhow!("request {} aborted", slot.request.request_id));
+    }
+
     if let Some(anchor_end) = *prefix_anchor_end
         && *cursor >= anchor_end
     {
@@ -988,6 +1299,7 @@ fn run_prefill_step<B: ModelBackend>(
 
     if *cursor >= *prefill_end || processed == 0 {
         if *cursor >= *prefill_end
+            && slot.request.role == Role::Autocomplete
             && !slot.request.flags.user_prefix_bytes()
             && !slot.request.skip_kv_reuse
             && (AUTO_CHECKPOINT_MIN_TOKENS..=AUTO_CHECKPOINT_MAX_TOKENS).contains(prefill_end)
@@ -1209,6 +1521,25 @@ fn flush_slot_tail(slot: &mut ActiveSlot) {
     }
 }
 
+fn flush_thinking_utf8(
+    utf8: &mut Utf8StreamDecoder,
+    request_id: u64,
+    stream_thinking: bool,
+    sender: &mpsc::Sender<StreamItem>,
+) {
+    let tail = utf8.finish();
+    if stream_thinking && !tail.is_empty() {
+        let _ = sender.send(StreamItem::Event(InferEvent {
+            request_id,
+            kind: InferEventKind::ThinkingDelta,
+            text: tail,
+            stats: InferStats::default(),
+            error: None,
+            token_prob: None,
+        }));
+    }
+}
+
 fn inject_close_sequence<B: ModelBackend>(
     state: &mut EngineState<B>,
     slot_key: (ModelHandle, SlotId),
@@ -1285,19 +1616,63 @@ fn run_decode_batch_step<B: ModelBackend>(
         let slot = &mut active[idx];
         let SlotStage::Decode {
             pending_token,
+            generated_tokens,
             thinking_tokens,
             answer_tokens,
+            draft_accepted,
+            draft_proposed,
+            first_word_confidence,
             step_idx,
+            ttft_ms,
+            prompt_ms,
+            decode_started,
             history,
             draft,
-            ..
         } = &slot.stage
         else {
             continue;
         };
+        if slot.pos.saturating_add(1) >= slot.model_context_tokens {
+            let final_stats = InferStats {
+                first_word_confidence: *first_word_confidence,
+                prompt_tokens: slot.prompt_tokens,
+                cached_tokens: slot.cached_tokens,
+                generated_tokens: *generated_tokens,
+                thinking_tokens: *thinking_tokens,
+                answer_tokens: *answer_tokens,
+                draft_accepted: *draft_accepted,
+                draft_proposed: *draft_proposed,
+                ttft_ms: *ttft_ms,
+                prompt_ms: *prompt_ms,
+                decode_tps: if *generated_tokens > 0 {
+                    f64::from(*generated_tokens) / decode_started.elapsed().as_secs_f64().max(1e-6)
+                } else {
+                    0.0
+                },
+                hit_length_limit: true,
+            };
+            flush_slot_tail(slot);
+            let _ = slot.sender.send(StreamItem::Event(InferEvent {
+                request_id: slot.request.request_id,
+                kind: InferEventKind::Done,
+                text: String::new(),
+                stats: final_stats,
+                error: None,
+                token_prob: None,
+            }));
+            completed.push((idx, Ok(())));
+            continue;
+        }
         let max_steps = slot.request.max_answer_tokens.max(1);
+        let max_total = slot.request.max_total_tokens.map(|n| n.max(1));
         let remaining_after_one =
             max_steps.saturating_sub(*answer_tokens).saturating_sub(1) as usize;
+        let total_remaining_after_one = max_total.map_or(usize::MAX, |limit| {
+            limit.saturating_sub(*generated_tokens).saturating_sub(1) as usize
+        });
+        let ctx_spec_cap = slot
+            .model_context_tokens
+            .saturating_sub(slot.pos.saturating_add(1)) as usize;
         let prompt_prefix = if *step_idx == 0 && slot.request.role == Role::Autocomplete {
             slot.tokens
                 .get(slot.pos as usize..slot.tokens.len().saturating_sub(1))
@@ -1311,7 +1686,7 @@ fn run_decode_batch_step<B: ModelBackend>(
             && slot.request.n_probs == 0
             && draft.active_mode() != SpecMode::Disabled
             && state.backend.supports_partial_kv_rollback(target_handle);
-        let spec_cap = if !can_propose_spec {
+        let raw_spec_cap = if !can_propose_spec {
             0
         } else if slot.fsm.phase() == ThinkingPhase::Answer {
             draft.current_draft_len().min(remaining_after_one)
@@ -1339,6 +1714,9 @@ fn run_decode_batch_step<B: ModelBackend>(
         } else {
             0
         };
+        let spec_cap = raw_spec_cap
+            .min(total_remaining_after_one)
+            .min(ctx_spec_cap);
         let propose_raw = |state: &mut EngineState<B>, cap: usize| -> Vec<i32> {
             if cap == 0 {
                 return Vec::new();
@@ -1461,6 +1839,19 @@ fn run_decode_batch_step<B: ModelBackend>(
             }
             None
         };
+        let recent_tokens = if slot.request.sampling.repeat_penalty != 1.0
+            && slot.request.sampling.repeat_last_n != 0
+        {
+            if slot.request.sampling.repeat_last_n < 0 {
+                history.clone()
+            } else {
+                let keep = slot.request.sampling.repeat_last_n as usize;
+                let start = history.len().saturating_sub(keep);
+                history[start..].to_vec()
+            }
+        } else {
+            Vec::new()
+        };
         steps.push(DecodeSlotStep {
             slot: slot.slot_id,
             position: slot.pos,
@@ -1472,6 +1863,8 @@ fn run_decode_batch_step<B: ModelBackend>(
             sampling: slot.request.sampling,
             n_probs: slot.request.n_probs,
             compute_confidence: *step_idx == 0,
+            recent_tokens,
+            step_index: *step_idx,
         });
         masks.push(grammar_mask);
         valid_indices.push(idx);
@@ -1517,6 +1910,7 @@ fn run_decode_batch_step<B: ModelBackend>(
     for ((&idx, step), outcome) in valid_indices.iter().zip(steps).zip(outcomes) {
         let slot = &mut active[idx];
         let max_steps = slot.request.max_answer_tokens.max(1);
+        let max_total = slot.request.max_total_tokens.map(|n| n.max(1));
         let model_default_thinking_cap = slot.model_context_tokens.saturating_sub(
             slot.prompt_tokens
                 .saturating_add(max_steps)
@@ -1659,7 +2053,9 @@ fn run_decode_batch_step<B: ModelBackend>(
                         stop_now = true;
                         break;
                     }
-                    if *answer_tokens >= max_steps {
+                    if *answer_tokens >= max_steps
+                        || max_total.is_some_and(|limit| *generated_tokens >= limit)
+                    {
                         hit_length_limit = true;
                         stop_now = true;
                         break;
@@ -1668,6 +2064,46 @@ fn run_decode_batch_step<B: ModelBackend>(
                     *thinking_tokens = thinking_tokens.saturating_add(1);
                     *generated_tokens = generated_tokens.saturating_add(1);
                     *pending_token = tok;
+                    if max_total.is_some_and(|limit| *generated_tokens >= limit) {
+                        hit_length_limit = true;
+                        stop_now = true;
+                        break;
+                    }
+                    if phase_before == ThinkingPhase::InThinking
+                        && slot.request.thinking_mode == ThinkingMode::ModelDefault
+                        && *thinking_tokens >= model_default_thinking_cap
+                    {
+                        let close_seq = slot.fsm.dialect().close_marker().to_string();
+                        if !close_seq.is_empty() {
+                            let required_after_close =
+                                slot.pos.saturating_add(1 + slot.close_think_tokens_len);
+                            if required_after_close > slot.model_context_tokens {
+                                hit_length_limit = true;
+                                stop_now = true;
+                                break;
+                            }
+                            flush_thinking_utf8(
+                                &mut slot.utf8,
+                                slot.request.request_id,
+                                slot.request.flags.stream_thinking(),
+                                &slot.sender,
+                            );
+                            if let Err(err) = inject_close_sequence(
+                                &mut state,
+                                (target_handle, slot.slot_id),
+                                &mut slot.pos,
+                                pending_token,
+                                history,
+                                tok,
+                                &close_seq,
+                            ) {
+                                slot_err = Some(err);
+                                stop_now = true;
+                                break;
+                            }
+                            let _ = slot.fsm.on_token(&close_seq);
+                        }
+                    }
                 }
                 continue;
             }
@@ -1687,6 +2123,11 @@ fn run_decode_batch_step<B: ModelBackend>(
                         }));
                     }
                     *pending_token = tok;
+                    if max_total.is_some_and(|limit| *generated_tokens >= limit) {
+                        hit_length_limit = true;
+                        stop_now = true;
+                        break;
+                    }
                     if slot.request.thinking_mode == ThinkingMode::ModelDefault
                         && *thinking_tokens >= model_default_thinking_cap
                     {
@@ -1699,6 +2140,12 @@ fn run_decode_batch_step<B: ModelBackend>(
                                 stop_now = true;
                                 break;
                             }
+                            flush_thinking_utf8(
+                                &mut slot.utf8,
+                                slot.request.request_id,
+                                slot.request.flags.stream_thinking(),
+                                &slot.sender,
+                            );
                             if let Err(err) = inject_close_sequence(
                                 &mut state,
                                 (target_handle, slot.slot_id),
@@ -1753,7 +2200,9 @@ fn run_decode_batch_step<B: ModelBackend>(
                         stop_now = true;
                         break;
                     }
-                    if *answer_tokens >= max_steps {
+                    if *answer_tokens >= max_steps
+                        || max_total.is_some_and(|limit| *generated_tokens >= limit)
+                    {
                         hit_length_limit = true;
                         stop_now = true;
                         break;
@@ -1800,7 +2249,9 @@ fn run_decode_batch_step<B: ModelBackend>(
                         stop_now = true;
                         break;
                     }
-                    if *answer_tokens >= max_steps {
+                    if *answer_tokens >= max_steps
+                        || max_total.is_some_and(|limit| *generated_tokens >= limit)
+                    {
                         hit_length_limit = true;
                         stop_now = true;
                         break;
@@ -1810,8 +2261,15 @@ fn run_decode_batch_step<B: ModelBackend>(
                     *thinking_tokens = thinking_tokens.saturating_add(1);
                     *generated_tokens = generated_tokens.saturating_add(1);
                     slot.open_think_idx = 0;
-                    if slot.pos.saturating_add(1 + slot.close_think_tokens_len)
-                        > slot.model_context_tokens
+                    flush_thinking_utf8(
+                        &mut slot.utf8,
+                        slot.request.request_id,
+                        slot.request.flags.stream_thinking(),
+                        &slot.sender,
+                    );
+                    if max_total.is_some_and(|limit| *generated_tokens >= limit)
+                        || slot.pos.saturating_add(1 + slot.close_think_tokens_len)
+                            > slot.model_context_tokens
                     {
                         hit_length_limit = true;
                         stop_now = true;
@@ -1842,8 +2300,21 @@ fn run_decode_batch_step<B: ModelBackend>(
                     }
                     *generated_tokens = generated_tokens.saturating_add(1);
                     *pending_token = tok;
+                    if max_total.is_some_and(|limit| *generated_tokens >= limit) {
+                        hit_length_limit = true;
+                        stop_now = true;
+                        break;
+                    }
                 }
             }
+        }
+
+        if !stop_now
+            && slot_err.is_none()
+            && slot.pos.saturating_add(1) >= slot.model_context_tokens
+        {
+            hit_length_limit = true;
+            stop_now = true;
         }
 
         if let Some(err) = slot_err {
@@ -1940,22 +2411,24 @@ fn worker_loop<B: ModelBackend>(state_lock: Arc<Mutex<EngineState<B>>>, worker: 
                     }
                     continue;
                 }
-                let can_admit = {
+                let chosen_slot = {
                     let state = state_lock.lock();
-                    target_slot_for_job(&state, &active, &front.request, now_secs).is_some()
+                    target_slot_for_job(&state, &active, &front.request, now_secs)
                 };
-                if !can_admit {
+                let Some(chosen_slot) = chosen_slot else {
                     break;
-                }
+                };
                 let Some(job) = lane.pop_front() else {
                     break;
                 };
                 let job_id = job.job_id;
                 let req_id = job.request.request_id;
                 let sender_clone = job.sender.clone();
+                let busy_slots: HashSet<(ModelHandle, SlotId)> =
+                    active.iter().map(|s| (s.handle, s.slot_id)).collect();
                 let admitted = {
                     let mut state = state_lock.lock();
-                    admit_job(&mut state, job, now_secs)
+                    admit_job(&mut state, job, chosen_slot, &busy_slots, now_secs)
                 };
                 match admitted {
                     Ok(slot) => active.push(slot),
@@ -2115,6 +2588,8 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
             },
             n_probs: 0,
             compute_confidence: false,
+            recent_tokens: Vec::new(),
+            step_index: 0,
         };
         let result = state.backend.verify_and_sample(handle, &[step], &[None]);
         state.backend.clear_slot_kv(handle, scratch, 0)?;
@@ -2142,12 +2617,24 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
             if inbox.stop {
                 return Err(anyhow!("unified inference engine is shutting down"));
             }
+            if request.role == Role::Autocomplete {
+                for (flag, role) in inbox.abort_flags.values() {
+                    if *role == Role::Autocomplete {
+                        flag.store(true, Ordering::Release);
+                    }
+                }
+                if inbox.active_prefill_priority.is_some() {
+                    self.worker.yield_signal.store(true, Ordering::Release);
+                }
+            }
             if let Some(running) = inbox.active_prefill_priority
                 && request.priority.triggers_prefill_yield(running)
             {
                 self.worker.yield_signal.store(true, Ordering::Release);
             }
-            inbox.abort_flags.insert(job_id, Arc::clone(&abort_flag));
+            inbox
+                .abort_flags
+                .insert(job_id, (Arc::clone(&abort_flag), request.role));
             if request.request_id != 0 {
                 inbox.request_to_job.insert(request.request_id, job_id);
             }
@@ -2170,6 +2657,9 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
     }
 
     fn embed(&self, model: &str, inputs: &[String]) -> Result<Vec<Vec<f32>>> {
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
         let dummy = InferRequest {
             request_id: 0,
             role: Role::Embedder,
@@ -2191,9 +2681,23 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
         };
         let handle = self.ensure_model_loaded(&dummy)?;
         let mut state = self.state.lock();
+        let max_tokens = state
+            .backend
+            .model_context_tokens(handle)
+            .unwrap_or(2_048)
+            .max(1) as usize;
         let mut tokenized = Vec::with_capacity(inputs.len());
         for text in inputs {
-            let tokens = state.backend.tokenize(handle, text, true, false)?;
+            let mut tokens = state.backend.tokenize(handle, text, true, false)?;
+            if tokens.len() > max_tokens {
+                let last = tokens[tokens.len() - 1];
+                if max_tokens >= 2 && state.backend.is_eog(handle, last) {
+                    tokens.truncate(max_tokens - 1);
+                    tokens.push(last);
+                } else {
+                    tokens.truncate(max_tokens);
+                }
+            }
             tokenized.push(tokens);
         }
         let slices: Vec<&[i32]> = tokenized.iter().map(Vec::as_slice).collect();
@@ -2207,7 +2711,7 @@ impl<B: ModelBackend + 'static> lokalbot_infer_ipc::IpcHandler for UnifiedEngine
             .get(&request_id)
             .copied()
             .unwrap_or(request_id);
-        let Some(flag) = inbox.abort_flags.get(&job_id) else {
+        let Some((flag, _)) = inbox.abort_flags.get(&job_id) else {
             return false;
         };
         flag.store(true, Ordering::Release);

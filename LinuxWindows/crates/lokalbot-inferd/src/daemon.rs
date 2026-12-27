@@ -334,6 +334,7 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Q8_0,
                 spec_mode: SpecMode::NgramMod,
+                cpu_moe: false,
                 moe_cache_bytes: Some(700 * 1_048_576),
             })
             .unwrap();
@@ -351,6 +352,7 @@ mod tests {
                 context_tokens: 2_048,
                 kv_quant: KvQuant::Fp16,
                 spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
@@ -369,6 +371,7 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Q8_0,
                 spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: Some(400 * 1_048_576),
             })
             .unwrap();
@@ -1262,6 +1265,7 @@ mod tests {
                 context_tokens: 32_768,
                 kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
                 spec_mode: lokalbot_infer_proto::SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
@@ -1331,6 +1335,7 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: lokalbot_infer_proto::KvQuant::Fp16,
                 spec_mode: lokalbot_infer_proto::SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
@@ -1663,6 +1668,7 @@ mod tests {
                 context_tokens: 32_768,
                 kv_quant: KvQuant::Q8_0,
                 spec_mode: SpecMode::DFlash2,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
@@ -1752,6 +1758,7 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Q8_0,
                 spec_mode: SpecMode::DFlash2,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
@@ -1765,9 +1772,1742 @@ mod tests {
                 context_tokens: 4_096,
                 kv_quant: KvQuant::Fp16,
                 spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
                 moe_cache_bytes: None,
             })
             .unwrap();
         assert_eq!(engine.loaded_models(), vec!["second".to_string()]);
+    }
+
+    #[test]
+    fn embed_truncates_overlong_inputs_and_handles_empty_tokenizations_cleanly() {
+        use lokalbot_infer_core::{
+            DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget, ModelHandle, ModelLoadSpec,
+            SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{ChatMessage, KvQuant, Role, SpecMode};
+
+        #[derive(Default)]
+        struct RecordingEmbedExecutor {
+            inner: InMemoryGgmlExecutor,
+            received: Vec<Vec<i32>>,
+        }
+
+        impl GgmlExecutor for RecordingEmbedExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                match text {
+                    "" => Ok(Vec::new()),
+                    "overlong_eos" => {
+                        let mut v: Vec<i32> = (10..2_610).collect();
+                        v.push(2);
+                        Ok(v)
+                    }
+                    "overlong_plain" => Ok((100..2_700).collect()),
+                    _ => Ok(vec![1, 5, 2]),
+                }
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+            fn is_eog(&self, _handle: ModelHandle, token: i32) -> bool {
+                token == 2
+            }
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+            fn set_abort_flag(
+                &mut self,
+                handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.inner.set_abort_flag(handle, flag)
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    chunk,
+                    pos_start,
+                    request_last_logits,
+                )
+            }
+            fn step_decode(
+                &mut self,
+                handle: ModelHandle,
+                step: &DecodeSlotStep,
+                grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                self.inner.step_decode(handle, step, grammar_mask)
+            }
+            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+                self.inner.save_slot_state(handle, slot)
+            }
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                state: &[u8],
+            ) -> Result<()> {
+                self.inner.restore_slot_state(handle, slot, state)
+            }
+            fn compute_embeddings(
+                &mut self,
+                _handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.received = inputs.iter().map(|s| s.to_vec()).collect();
+                Ok(inputs
+                    .iter()
+                    .map(|slice| {
+                        if slice.is_empty() {
+                            vec![0.0, 0.0]
+                        } else {
+                            vec![slice.len() as f32, *slice.last().unwrap() as f32]
+                        }
+                    })
+                    .collect())
+            }
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            RecordingEmbedExecutor::default(),
+        );
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap();
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "embeddinggemma-2-q8".into(),
+                model_path: PathBuf::from("/nonexistent/emb.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Embedder,
+                context_tokens: 2_048,
+                kv_quant: KvQuant::Fp16,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        assert!(engine.embed("embeddinggemma-2-q8", &[]).unwrap().is_empty());
+
+        let vecs = engine
+            .embed(
+                "embeddinggemma-2-q8",
+                &[
+                    "".into(),
+                    "overlong_eos".into(),
+                    "overlong_plain".into(),
+                    "short".into(),
+                ],
+            )
+            .unwrap();
+        assert_eq!(vecs.len(), 4);
+        assert_eq!(vecs[0], vec![0.0, 0.0]);
+        assert_eq!(vecs[1], vec![2_048.0, 2.0]);
+        assert_eq!(vecs[2], vec![2_048.0, 2_147.0]);
+        assert_eq!(vecs[3], vec![3.0, 2.0]);
+        engine.with_backend_ref(|b| {
+            let rec = &b.executor().received;
+            assert!(rec[0].is_empty());
+            assert_eq!(rec[1].len(), 2_048);
+            assert_eq!(rec[1].last(), Some(&2));
+            assert_eq!(rec[2].len(), 2_048);
+            assert_eq!(rec[3], vec![1, 5, 2]);
+        });
+    }
+
+    #[test]
+    fn arena_accounting_handles_cpu_moe_base_lazy_ple_and_split_gguf_shards() {
+        use lokalbot_infer_core::ModelLoadSpec;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{InferRequest, KvQuant, Priority, Role, SpecMode};
+
+        const MIB: u64 = 1_048_576;
+        const GIB: u64 = 1_073_741_824;
+
+        let dir = tempfile::tempdir().unwrap();
+        let shard1 = dir.path().join("split-model-00001-of-00003.gguf");
+        let shard2 = dir.path().join("split-model-00002-of-00003.gguf");
+        let shard3 = dir.path().join("split-model-00003-of-00003.gguf");
+        std::fs::File::create(&shard1)
+            .unwrap()
+            .set_len(10 * MIB)
+            .unwrap();
+        std::fs::File::create(&shard2)
+            .unwrap()
+            .set_len(100 * MIB)
+            .unwrap();
+        std::fs::File::create(&shard3)
+            .unwrap()
+            .set_len(120 * MIB)
+            .unwrap();
+
+        let big_single = dir.path().join("qwen4-big.gguf");
+        std::fs::File::create(&big_single)
+            .unwrap()
+            .set_len(20 * GIB)
+            .unwrap();
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4 Pro", 24_576),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine = UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * GIB).unwrap();
+        let handle = engine
+            .ensure_model_loaded(&InferRequest {
+                role: Role::Think,
+                priority: Priority::Interactive,
+                model_id: "qwen4-35b-a3b".into(),
+                model_path: big_single.to_string_lossy().into_owned(),
+                ..Default::default()
+            })
+            .unwrap();
+        engine.with_backend_ref(|b| {
+            let spec = b.loaded_model_spec(handle).unwrap();
+            assert!(spec.cpu_moe);
+            assert_eq!(spec.moe_cache_bytes, Some(12_800 * MIB));
+        });
+        let snap = engine.residency();
+        assert_eq!(snap.residents[0].base_bytes, 4_096 * MIB);
+        assert_eq!(snap.residents[0].elastic_cache_bytes, 12_800 * MIB);
+
+        let backend2 = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4 Ultra", 96_000),
+            InMemoryGgmlExecutor::default(),
+        );
+        let engine2 = UnifiedEngine::new(backend2, MemoryPlatform::MacOsUnified, 96 * GIB).unwrap();
+        engine2
+            .preload_model(&ModelLoadSpec {
+                model_id: "qwen4-35b-a3b".into(),
+                model_path: shard1.clone(),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 32_768,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::NgramMod,
+                cpu_moe: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        engine2
+            .preload_model(&ModelLoadSpec {
+                model_id: "muse-glimmer-1.5-30b".into(),
+                model_path: PathBuf::from("/nonexistent/glimmer.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 32_768,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        engine2
+            .preload_model(&ModelLoadSpec {
+                model_id: "custom-split".into(),
+                model_path: shard1,
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 4_096,
+                kv_quant: KvQuant::Fp16,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+        let snap2 = engine2.residency();
+        let qwen_res = snap2
+            .residents
+            .iter()
+            .find(|r| r.id == "qwen4-35b-a3b")
+            .unwrap();
+        let glimmer_res = snap2
+            .residents
+            .iter()
+            .find(|r| r.id == "muse-glimmer-1.5-30b")
+            .unwrap();
+        let split_res = snap2
+            .residents
+            .iter()
+            .find(|r| r.id == "custom-split")
+            .unwrap();
+        assert_eq!(qwen_res.base_bytes, 18 * GIB);
+        assert_eq!(glimmer_res.base_bytes, 19 * GIB);
+        assert_eq!(split_res.base_bytes, 230 * MIB);
+    }
+
+    #[test]
+    fn new_autocomplete_request_immediately_aborts_stale_active_and_queued_prefills() {
+        use std::sync::mpsc;
+        use std::thread;
+        use std::time::{Duration, Instant};
+
+        use lokalbot_infer_core::{
+            DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget, ModelHandle, ModelLoadSpec,
+            SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{ChatMessage, InferEventKind, InferRequest, Priority, Role};
+
+        struct AbortAwarePrefillExecutor {
+            inner: InMemoryGgmlExecutor,
+            abort_flag: Option<Arc<AtomicBool>>,
+            entered_prefill: Option<mpsc::Sender<()>>,
+            saw_abort_in_prefill: bool,
+        }
+
+        impl GgmlExecutor for AbortAwarePrefillExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+            fn tokenize(
+                &mut self,
+                handle: ModelHandle,
+                text: &str,
+                add_special: bool,
+                parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                self.inner
+                    .tokenize(handle, text, add_special, parse_special)
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+            fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
+                self.inner.is_eog(handle, token)
+            }
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+            fn set_abort_flag(
+                &mut self,
+                _handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.abort_flag = flag;
+                Ok(())
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                if let Some(tx) = self.entered_prefill.take() {
+                    let _ = tx.send(());
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while Instant::now() < deadline {
+                        if self
+                            .abort_flag
+                            .as_ref()
+                            .is_some_and(|f| f.load(Ordering::Acquire))
+                        {
+                            self.saw_abort_in_prefill = true;
+                            return Err(anyhow!("prefill aborted via callback"));
+                        }
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                }
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    chunk,
+                    pos_start,
+                    request_last_logits,
+                )
+            }
+            fn step_decode(
+                &mut self,
+                handle: ModelHandle,
+                step: &DecodeSlotStep,
+                grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                self.inner.step_decode(handle, step, grammar_mask)
+            }
+            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+                self.inner.save_slot_state(handle, slot)
+            }
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                state: &[u8],
+            ) -> Result<()> {
+                self.inner.restore_slot_state(handle, slot, state)
+            }
+            fn compute_embeddings(
+                &mut self,
+                handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.inner.compute_embeddings(handle, inputs)
+            }
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let exec = AbortAwarePrefillExecutor {
+            inner: InMemoryGgmlExecutor::default(),
+            abort_flag: None,
+            entered_prefill: Some(entered_tx),
+            saw_abort_in_prefill: false,
+        };
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+
+        let e1 = Arc::clone(&engine);
+        let t1 = thread::spawn(move || {
+            let req = InferRequest {
+                request_id: 1,
+                role: Role::Autocomplete,
+                priority: Priority::Autocomplete,
+                model_id: "lfm2.5".into(),
+                model_path: "/models/lfm2.5.gguf".into(),
+                prompt: "stale ".repeat(32),
+                max_answer_tokens: 4,
+                prefill_only: true,
+                ..Default::default()
+            };
+            e1.submit(req, &mut |_| {})
+        });
+
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("stale prefill entered");
+
+        let mut fresh_done = false;
+        let fresh_req = InferRequest {
+            request_id: 2,
+            role: Role::Autocomplete,
+            priority: Priority::Autocomplete,
+            model_id: "lfm2.5".into(),
+            model_path: "/models/lfm2.5.gguf".into(),
+            prompt: "fresh prompt text".into(),
+            max_answer_tokens: 4,
+            ..Default::default()
+        };
+        engine
+            .submit(fresh_req, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    fresh_done = true;
+                }
+            })
+            .unwrap();
+        assert!(fresh_done);
+        assert!(t1.join().unwrap().is_err());
+        assert!(engine.with_backend_ref(|b| b.executor().saw_abort_in_prefill));
+    }
+
+    #[test]
+    fn decode_steps_pass_repeat_penalty_history_and_seed_to_backend() {
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferRequest, Priority, Role, SamplingParams, ThinkingMode,
+        };
+
+        #[derive(Default)]
+        struct CaptureStepExecutor {
+            inner: InMemoryGgmlExecutor,
+            steps: Vec<DecodeSlotStep>,
+        }
+
+        impl GgmlExecutor for CaptureStepExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                _text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                Ok(vec![10, 20, 30, 40, 50])
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+            fn is_eog(&self, _handle: ModelHandle, token: i32) -> bool {
+                token == 2
+            }
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+            fn set_abort_flag(
+                &mut self,
+                handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.inner.set_abort_flag(handle, flag)
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    chunk,
+                    pos_start,
+                    request_last_logits,
+                )
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                self.steps.push(step.clone());
+                let pending = match &step.rows {
+                    DecodeRows::Exact { pending_token, .. }
+                    | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+                };
+                let emitted = match self.steps.len() {
+                    1 => 60,
+                    2 => 70,
+                    _ => 2,
+                };
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: vec![pending],
+                    emitted_token: emitted,
+                    first_word_confidence: Some(0.9),
+                    emitted_logprob: None,
+                    top_logprobs: Vec::new(),
+                    verdict: AheadVerdict {
+                        proposed_tokens: Vec::new(),
+                        accepted_prefix: 0,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+                self.inner.save_slot_state(handle, slot)
+            }
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                state: &[u8],
+            ) -> Result<()> {
+                self.inner.restore_slot_state(handle, slot, state)
+            }
+            fn compute_embeddings(
+                &mut self,
+                handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.inner.compute_embeddings(handle, inputs)
+            }
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            CaptureStepExecutor::default(),
+        );
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap();
+        let req = InferRequest {
+            request_id: 50,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: "m".into(),
+            model_path: "/models/m.gguf".into(),
+            prompt: "a b c d e".into(),
+            max_answer_tokens: 4,
+            thinking_mode: ThinkingMode::HardOff,
+            sampling: SamplingParams {
+                temperature: 0.7,
+                repeat_penalty: 1.25,
+                repeat_last_n: 3,
+                seed: Some(777),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut saw_done = false;
+        engine
+            .submit(req, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    saw_done = true;
+                }
+            })
+            .unwrap();
+        assert!(saw_done);
+        engine.with_backend_ref(|b| {
+            let steps = &b.executor().steps;
+            assert_eq!(steps.len(), 3);
+            assert_eq!(steps[0].step_index, 0);
+            assert_eq!(steps[0].recent_tokens, vec![30, 40, 50]);
+            assert_eq!(steps[0].sampling.seed, Some(777));
+            assert_eq!(steps[1].step_index, 1);
+            assert_eq!(steps[1].recent_tokens, vec![40, 50, 60]);
+            assert_eq!(steps[2].step_index, 2);
+            assert_eq!(steps[2].recent_tokens, vec![50, 60, 70]);
+        });
+    }
+
+    #[test]
+    fn second_interactive_borrows_slot1_when_headroom_fits_and_serializes_when_tight() {
+        use std::sync::Barrier;
+        use std::thread;
+        use std::time::Duration;
+
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferRequest, KvQuant, Priority, Role, SpecMode,
+            ThinkingMode,
+        };
+
+        struct SlowDecodeExecutor {
+            inner: InMemoryGgmlExecutor,
+            max_batch: usize,
+            seen_slots: Vec<u16>,
+        }
+
+        impl GgmlExecutor for SlowDecodeExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+            fn tokenize(
+                &mut self,
+                handle: ModelHandle,
+                text: &str,
+                add_special: bool,
+                parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                self.inner
+                    .tokenize(handle, text, add_special, parse_special)
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+            fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
+                self.inner.is_eog(handle, token)
+            }
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+            fn set_abort_flag(
+                &mut self,
+                handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.inner.set_abort_flag(handle, flag)
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                self.seen_slots.push(slot.0);
+                thread::sleep(Duration::from_millis(15));
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    chunk,
+                    pos_start,
+                    request_last_logits,
+                )
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                let pending = match &step.rows {
+                    DecodeRows::Exact { pending_token, .. }
+                    | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+                };
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: vec![pending],
+                    emitted_token: 3,
+                    first_word_confidence: Some(0.9),
+                    emitted_logprob: None,
+                    top_logprobs: Vec::new(),
+                    verdict: AheadVerdict {
+                        proposed_tokens: Vec::new(),
+                        accepted_prefix: 0,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn step_decode_batch(
+                &mut self,
+                handle: ModelHandle,
+                steps: &[DecodeSlotStep],
+                grammar_masks: &[Option<TokenBitmaskRef>],
+            ) -> Result<Vec<VerifyOutcome>> {
+                self.max_batch = self.max_batch.max(steps.len());
+                thread::sleep(Duration::from_millis(15));
+                let mut out = Vec::with_capacity(steps.len());
+                for (i, step) in steps.iter().enumerate() {
+                    let mask = grammar_masks.get(i).and_then(Option::as_ref);
+                    out.push(self.step_decode(handle, step, mask)?);
+                }
+                Ok(out)
+            }
+            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+                self.inner.save_slot_state(handle, slot)
+            }
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                state: &[u8],
+            ) -> Result<()> {
+                self.inner.restore_slot_state(handle, slot, state)
+            }
+            fn compute_embeddings(
+                &mut self,
+                handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.inner.compute_embeddings(handle, inputs)
+            }
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        let run_pair = |ctx_tokens: u32, max_answer: u32| -> (usize, Vec<u16>) {
+            let exec = SlowDecodeExecutor {
+                inner: InMemoryGgmlExecutor::default(),
+                max_batch: 0,
+                seen_slots: Vec::new(),
+            };
+            let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+            let engine = Arc::new(
+                UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824)
+                    .unwrap(),
+            );
+            engine
+                .preload_model(&ModelLoadSpec {
+                    model_id: "par2".into(),
+                    model_path: PathBuf::from("/nonexistent/par2.gguf"),
+                    projector_path: None,
+                    draft_model_path: None,
+                    role: Role::Think,
+                    context_tokens: ctx_tokens,
+                    kv_quant: KvQuant::Q8_0,
+                    spec_mode: SpecMode::Disabled,
+                    cpu_moe: false,
+                    moe_cache_bytes: None,
+                })
+                .unwrap();
+
+            let barrier = Arc::new(Barrier::new(2));
+            let handles: Vec<_> = (1..=2u64)
+                .map(|id| {
+                    let e = Arc::clone(&engine);
+                    let b = Arc::clone(&barrier);
+                    thread::spawn(move || {
+                        let req = InferRequest {
+                            request_id: id,
+                            role: Role::Think,
+                            priority: Priority::Interactive,
+                            model_id: "par2".into(),
+                            model_path: "/nonexistent/par2.gguf".into(),
+                            prompt: "one two three four five six seven eight".into(),
+                            max_answer_tokens: max_answer,
+                            thinking_mode: ThinkingMode::HardOff,
+                            ..Default::default()
+                        };
+                        b.wait();
+                        let mut done = false;
+                        e.submit(req, &mut |ev| {
+                            if ev.kind == InferEventKind::Done {
+                                done = true;
+                            }
+                        })
+                        .unwrap();
+                        assert!(done);
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            engine.with_backend_ref(|b| (b.executor().max_batch, b.executor().seen_slots.clone()))
+        };
+
+        let (batch_wide, slots_wide) = run_pair(4_096, 8);
+        assert!(batch_wide >= 2, "expected parallel 2 interactive batch");
+        assert!(slots_wide.contains(&0) && slots_wide.contains(&1));
+
+        let (batch_tight, slots_tight) = run_pair(64, 48);
+        assert_eq!(batch_tight, 1, "tight context should serialize slots");
+        assert!(slots_tight.iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn unified_kv_evicts_lru_idle_sibling_slots_before_prefill() {
+        use lokalbot_infer_core::{
+            DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget, ModelHandle, ModelLoadSpec,
+            SlotId, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferRequest, KvQuant, Priority, Role, SpecMode,
+            ThinkingMode,
+        };
+
+        #[derive(Default)]
+        struct ClearTrackingExecutor {
+            inner: InMemoryGgmlExecutor,
+            cleared_slots: Vec<(u16, u32)>,
+        }
+
+        impl GgmlExecutor for ClearTrackingExecutor {
+            fn open_model(
+                &mut self,
+                handle: ModelHandle,
+                spec: &ModelLoadSpec,
+                budget: &MemoryBudget,
+            ) -> Result<()> {
+                self.inner.open_model(handle, spec, budget)
+            }
+            fn close_model(&mut self, handle: ModelHandle) -> Result<()> {
+                self.inner.close_model(handle)
+            }
+            fn tokenize(
+                &mut self,
+                handle: ModelHandle,
+                text: &str,
+                add_special: bool,
+                parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                self.inner
+                    .tokenize(handle, text, add_special, parse_special)
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                self.inner.token_to_piece(handle, token, special)
+            }
+            fn is_eog(&self, handle: ModelHandle, token: i32) -> bool {
+                self.inner.is_eog(handle, token)
+            }
+            fn apply_chat_template(
+                &self,
+                handle: ModelHandle,
+                messages: &[ChatMessage],
+                add_generation_prompt: bool,
+            ) -> Result<String> {
+                self.inner
+                    .apply_chat_template(handle, messages, add_generation_prompt)
+            }
+            fn vocab_pieces(&mut self, handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                self.inner.vocab_pieces(handle)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                from_pos: u32,
+            ) -> Result<()> {
+                self.cleared_slots.push((slot.0, from_pos));
+                self.inner.clear_slot_kv(handle, slot, from_pos)
+            }
+            fn set_abort_flag(
+                &mut self,
+                handle: ModelHandle,
+                flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                self.inner.set_abort_flag(handle, flag)
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                request_last_logits: bool,
+            ) -> Result<()> {
+                self.inner.evaluate_prefill_chunk(
+                    handle,
+                    slot,
+                    chunk,
+                    pos_start,
+                    request_last_logits,
+                )
+            }
+            fn step_decode(
+                &mut self,
+                handle: ModelHandle,
+                step: &DecodeSlotStep,
+                grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                self.inner.step_decode(handle, step, grammar_mask)
+            }
+            fn save_slot_state(&mut self, handle: ModelHandle, slot: SlotId) -> Result<Vec<u8>> {
+                self.inner.save_slot_state(handle, slot)
+            }
+            fn restore_slot_state(
+                &mut self,
+                handle: ModelHandle,
+                slot: SlotId,
+                state: &[u8],
+            ) -> Result<()> {
+                self.inner.restore_slot_state(handle, slot, state)
+            }
+            fn compute_embeddings(
+                &mut self,
+                handle: ModelHandle,
+                inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                self.inner.compute_embeddings(handle, inputs)
+            }
+            fn encode_media(
+                &mut self,
+                handle: ModelHandle,
+                media: &MediaInput,
+                scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                self.inner.encode_media(handle, media, scratch_budget)
+            }
+        }
+
+        let backend = GgmlBackend::new(
+            HardwareProfile::metal("Apple M4", 24_576),
+            ClearTrackingExecutor::default(),
+        );
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap();
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "tight-kv".into(),
+                model_path: PathBuf::from("/nonexistent/tight-kv.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 64,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::Disabled,
+                cpu_moe: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        let run = |id: u64, role: Role, priority: Priority, prompt: String, max_ans: u32| -> u32 {
+            let req = InferRequest {
+                request_id: id,
+                role,
+                priority,
+                model_id: "tight-kv".into(),
+                model_path: "/nonexistent/tight-kv.gguf".into(),
+                prompt,
+                max_answer_tokens: max_ans,
+                thinking_mode: ThinkingMode::HardOff,
+                ..Default::default()
+            };
+            let mut cached = 0;
+            engine
+                .submit(req, &mut |ev| {
+                    if ev.kind == InferEventKind::Done {
+                        cached = ev.stats.cached_tokens;
+                    }
+                })
+                .unwrap();
+            cached
+        };
+
+        let p0 = "alpha ".repeat(28);
+        let p2 = "beta ".repeat(18);
+        let p1 = "gamma ".repeat(30);
+        assert_eq!(run(1, Role::Think, Priority::Interactive, p0.clone(), 2), 0);
+        assert_eq!(
+            run(2, Role::Autocomplete, Priority::Autocomplete, p2.clone(), 2),
+            0
+        );
+        let clears_before = engine.with_backend_ref(|b| b.executor().cleared_slots.len());
+        assert_eq!(run(3, Role::Think, Priority::Processing, p1, 4), 0);
+
+        let new_clears =
+            engine.with_backend_ref(|b| b.executor().cleared_slots[clears_before..].to_vec());
+        assert!(
+            new_clears.contains(&(0, 0)),
+            "expected LRU idle slot 0 evicted: {new_clears:?}"
+        );
+        assert!(
+            !new_clears.contains(&(2, 0)),
+            "expected newer idle slot 2 preserved: {new_clears:?}"
+        );
+        assert!(run(4, Role::Autocomplete, Priority::Autocomplete, p2, 2) > 0);
+        assert_eq!(run(5, Role::Think, Priority::Interactive, p0, 2), 0);
+    }
+
+    #[test]
+    fn max_total_tokens_and_context_bounds_enforce_ceilings_cleanly() {
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferFlags, InferRequest, InferStats, KvQuant, Priority,
+            Role, SpecMode, ThinkingMode,
+        };
+
+        struct BoundsCheckExecutor {
+            max_pos_seen: u32,
+            max_spec_proposals_seen: usize,
+            vocab: Vec<Vec<u8>>,
+            script: Vec<i32>,
+            cursor: usize,
+        }
+
+        impl GgmlExecutor for BoundsCheckExecutor {
+            fn open_model(
+                &mut self,
+                _handle: ModelHandle,
+                _spec: &ModelLoadSpec,
+                _budget: &MemoryBudget,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn close_model(&mut self, _handle: ModelHandle) -> Result<()> {
+                Ok(())
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                if text == "</think>\n" {
+                    return Ok(vec![5]);
+                }
+                let count = text.split_whitespace().count().max(1);
+                Ok((0..count).map(|i| 10 + (i as i32)).collect())
+            }
+            fn token_to_bytes(
+                &mut self,
+                _handle: ModelHandle,
+                token: i32,
+                _special: bool,
+            ) -> Result<Vec<u8>> {
+                Ok(self
+                    .vocab
+                    .get(token as usize)
+                    .cloned()
+                    .unwrap_or_else(|| b"x".to_vec()))
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                Ok(
+                    String::from_utf8_lossy(&self.token_to_bytes(handle, token, special)?)
+                        .into_owned(),
+                )
+            }
+            fn is_eog(&self, _handle: ModelHandle, token: i32) -> bool {
+                token == 0
+            }
+            fn apply_chat_template(
+                &self,
+                _handle: ModelHandle,
+                messages: &[ChatMessage],
+                _add_generation_prompt: bool,
+            ) -> Result<String> {
+                Ok(messages
+                    .iter()
+                    .map(|m| m.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "))
+            }
+            fn vocab_pieces(&mut self, _handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                Ok(Arc::new(
+                    self.vocab
+                        .iter()
+                        .map(|b| String::from_utf8_lossy(b).into_owned())
+                        .collect(),
+                ))
+            }
+            fn thinking_dialect_override(&self, _handle: ModelHandle) -> Option<ThinkingDialect> {
+                Some(ThinkingDialect::QwenThinkTag)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _from_pos: u32,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn set_abort_flag(
+                &mut self,
+                _handle: ModelHandle,
+                _flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                chunk: &[i32],
+                pos_start: u32,
+                _request_last_logits: bool,
+            ) -> Result<()> {
+                if !chunk.is_empty() {
+                    let last = pos_start + (chunk.len() as u32) - 1;
+                    self.max_pos_seen = self.max_pos_seen.max(last);
+                }
+                Ok(())
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                let (pending, proposals) = match &step.rows {
+                    DecodeRows::Exact {
+                        pending_token,
+                        acceptable_proposals,
+                    } => (*pending_token, acceptable_proposals.as_slice()),
+                    DecodeRows::FrontPrefetch { pending_token, .. } => (*pending_token, &[][..]),
+                };
+                self.max_spec_proposals_seen = self.max_spec_proposals_seen.max(proposals.len());
+                let last_pos = step.position + (proposals.len() as u32);
+                self.max_pos_seen = self.max_pos_seen.max(last_pos);
+                let tok = self.script.get(self.cursor).copied().unwrap_or(6);
+                self.cursor += 1;
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: vec![pending],
+                    emitted_token: tok,
+                    first_word_confidence: Some(0.9),
+                    emitted_logprob: None,
+                    top_logprobs: Vec::new(),
+                    verdict: AheadVerdict {
+                        proposed_tokens: proposals.to_vec(),
+                        accepted_prefix: 0,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn save_slot_state(&mut self, _handle: ModelHandle, _slot: SlotId) -> Result<Vec<u8>> {
+                Ok(vec![1])
+            }
+            fn restore_slot_state(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _state: &[u8],
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn compute_embeddings(
+                &mut self,
+                _handle: ModelHandle,
+                _inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                Ok(Vec::new())
+            }
+            fn encode_media(
+                &mut self,
+                _handle: ModelHandle,
+                _media: &MediaInput,
+                _scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                Ok(MediaEmbeddings {
+                    token_count: 0,
+                    hidden_dim: 0,
+                    values: Vec::new(),
+                })
+            }
+        }
+
+        let vocab = vec![
+            b"<eos>".to_vec(),
+            b"<think>".to_vec(),
+            b"t".to_vec(),
+            b"a".to_vec(),
+            b"b".to_vec(),
+            b"</think>\n".to_vec(),
+            b"z".to_vec(),
+        ];
+        let exec = BoundsCheckExecutor {
+            max_pos_seen: 0,
+            max_spec_proposals_seen: 0,
+            vocab,
+            script: vec![1, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3],
+            cursor: 0,
+        };
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine = Arc::new(
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap(),
+        );
+        engine
+            .preload_model(&ModelLoadSpec {
+                model_id: "bounded".into(),
+                model_path: PathBuf::from("/nonexistent/bounded.gguf"),
+                projector_path: None,
+                draft_model_path: None,
+                role: Role::Think,
+                context_tokens: 16,
+                kv_quant: KvQuant::Q8_0,
+                spec_mode: SpecMode::NgramMod,
+                cpu_moe: false,
+                moe_cache_bytes: None,
+            })
+            .unwrap();
+
+        let overlong = InferRequest {
+            request_id: 1,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: "bounded".into(),
+            model_path: "/nonexistent/bounded.gguf".into(),
+            prompt: "w ".repeat(16),
+            max_answer_tokens: 4,
+            thinking_mode: ThinkingMode::HardOff,
+            ..Default::default()
+        };
+        let err = engine.submit(overlong, &mut |_| {}).unwrap_err();
+        assert!(err.to_string().contains("exceeds context window"));
+
+        let budgeted = InferRequest {
+            request_id: 2,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: "bounded".into(),
+            model_path: "/nonexistent/bounded.gguf".into(),
+            messages: vec![ChatMessage {
+                role: "user".into(),
+                content: "one two".into(),
+            }],
+            max_answer_tokens: 6,
+            max_total_tokens: Some(6),
+            thinking_mode: ThinkingMode::BudgetTokens(2),
+            flags: InferFlags(InferFlags::STREAM_THINKING),
+            ..Default::default()
+        };
+        let mut stats_budget = InferStats::default();
+        engine
+            .submit(budgeted, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    stats_budget = ev.stats;
+                }
+            })
+            .unwrap();
+        assert_eq!(stats_budget.generated_tokens, 6);
+        assert!(stats_budget.hit_length_limit);
+        assert!(stats_budget.answer_tokens > 0);
+        assert!(stats_budget.answer_tokens < 6);
+
+        let near_ctx = InferRequest {
+            request_id: 3,
+            role: Role::Think,
+            priority: Priority::Interactive,
+            model_id: "bounded".into(),
+            model_path: "/nonexistent/bounded.gguf".into(),
+            prompt: "a b c d a b c d a b c d a".into(),
+            max_answer_tokens: 100,
+            thinking_mode: ThinkingMode::HardOff,
+            flags: InferFlags(InferFlags::ENABLE_SPECULATIVE),
+            ..Default::default()
+        };
+        let mut stats_ctx = InferStats::default();
+        engine
+            .submit(near_ctx, &mut |ev| {
+                if ev.kind == InferEventKind::Done {
+                    stats_ctx = ev.stats;
+                }
+            })
+            .unwrap();
+        assert!(stats_ctx.hit_length_limit);
+        assert_eq!(stats_ctx.prompt_tokens + stats_ctx.generated_tokens, 16);
+        engine.with_backend_ref(|b| {
+            assert!(
+                b.executor().max_pos_seen < 16,
+                "max_pos_seen={} must stay below n_ctx=16",
+                b.executor().max_pos_seen
+            );
+        });
+    }
+
+    #[test]
+    fn unkeyed_think_on_hybrid_model_never_creates_auto_snapshots() {
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{InferEventKind, InferRequest, Priority, Role, ThinkingMode};
+
+        let mut exec = InMemoryGgmlExecutor::default();
+        exec.reject_partial_truncate = true;
+        let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+        let engine =
+            UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824).unwrap();
+
+        for id in 1..=3u64 {
+            let req = InferRequest {
+                request_id: id,
+                role: Role::Think,
+                priority: Priority::Interactive,
+                model_id: "qwen3.5-4b".into(),
+                model_path: "/models/qwen3.5.gguf".into(),
+                prompt: format!("unkeyed think prompt number {id} with enough tokens to trigger"),
+                max_answer_tokens: 4,
+                thinking_mode: ThinkingMode::HardOff,
+                ..Default::default()
+            };
+            let mut done = false;
+            engine
+                .submit(req, &mut |ev| {
+                    if ev.kind == InferEventKind::Done {
+                        done = true;
+                    }
+                })
+                .unwrap();
+            assert!(done);
+        }
+        engine.with_backend_ref(|b| {
+            assert_eq!(b.anchor_count(), 0);
+            assert_eq!(b.anchor_bytes(), 0);
+        });
+    }
+
+    #[test]
+    fn thinking_budget_close_flushes_incomplete_utf8_into_thinking_not_answer() {
+        use lokalbot_infer_core::{
+            AheadVerdict, DecodeRows, DecodeSlotStep, MediaEmbeddings, MediaInput, MemoryBudget,
+            ModelHandle, ModelLoadSpec, SlotId, ThinkingDialect, TokenBitmaskRef, VerifyOutcome,
+        };
+        use lokalbot_infer_ggml::GgmlExecutor;
+        use lokalbot_infer_ipc::IpcHandler as _;
+        use lokalbot_infer_proto::{
+            ChatMessage, InferEventKind, InferFlags, InferRequest, KvQuant, Priority, Role,
+            SpecMode, ThinkingMode,
+        };
+
+        struct IncompleteUtf8ThinkExecutor {
+            vocab: Vec<Vec<u8>>,
+            script: Vec<i32>,
+            cursor: usize,
+        }
+
+        impl GgmlExecutor for IncompleteUtf8ThinkExecutor {
+            fn open_model(
+                &mut self,
+                _handle: ModelHandle,
+                _spec: &ModelLoadSpec,
+                _budget: &MemoryBudget,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn close_model(&mut self, _handle: ModelHandle) -> Result<()> {
+                Ok(())
+            }
+            fn tokenize(
+                &mut self,
+                _handle: ModelHandle,
+                text: &str,
+                _add_special: bool,
+                _parse_special: bool,
+            ) -> Result<Vec<i32>> {
+                if text == "</think>\n" {
+                    return Ok(vec![4]);
+                }
+                Ok(vec![10, 11, 12, 13])
+            }
+            fn token_to_bytes(
+                &mut self,
+                _handle: ModelHandle,
+                token: i32,
+                _special: bool,
+            ) -> Result<Vec<u8>> {
+                Ok(self.vocab.get(token as usize).cloned().unwrap_or_default())
+            }
+            fn token_to_piece(
+                &mut self,
+                handle: ModelHandle,
+                token: i32,
+                special: bool,
+            ) -> Result<String> {
+                Ok(
+                    String::from_utf8_lossy(&self.token_to_bytes(handle, token, special)?)
+                        .into_owned(),
+                )
+            }
+            fn is_eog(&self, _handle: ModelHandle, token: i32) -> bool {
+                token == 0
+            }
+            fn apply_chat_template(
+                &self,
+                _handle: ModelHandle,
+                _messages: &[ChatMessage],
+                _add_generation_prompt: bool,
+            ) -> Result<String> {
+                Ok("<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\n".into())
+            }
+            fn vocab_pieces(&mut self, _handle: ModelHandle) -> Result<Arc<Vec<String>>> {
+                Ok(Arc::new(
+                    self.vocab
+                        .iter()
+                        .map(|b| String::from_utf8_lossy(b).into_owned())
+                        .collect(),
+                ))
+            }
+            fn thinking_dialect_override(&self, _handle: ModelHandle) -> Option<ThinkingDialect> {
+                Some(ThinkingDialect::QwenThinkTag)
+            }
+            fn clear_slot_kv(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _from_pos: u32,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn set_abort_flag(
+                &mut self,
+                _handle: ModelHandle,
+                _flag: Option<Arc<AtomicBool>>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn evaluate_prefill_chunk(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _chunk: &[i32],
+                _pos_start: u32,
+                _request_last_logits: bool,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn step_decode(
+                &mut self,
+                _handle: ModelHandle,
+                step: &DecodeSlotStep,
+                _grammar_mask: Option<&TokenBitmaskRef>,
+            ) -> Result<VerifyOutcome> {
+                let pending = match &step.rows {
+                    DecodeRows::Exact { pending_token, .. }
+                    | DecodeRows::FrontPrefetch { pending_token, .. } => *pending_token,
+                };
+                let tok = self.script.get(self.cursor).copied().unwrap_or(0);
+                self.cursor += 1;
+                Ok(VerifyOutcome {
+                    slot: step.slot,
+                    committed_tokens: vec![pending],
+                    emitted_token: tok,
+                    first_word_confidence: Some(0.9),
+                    emitted_logprob: None,
+                    top_logprobs: Vec::new(),
+                    verdict: AheadVerdict {
+                        proposed_tokens: Vec::new(),
+                        accepted_prefix: 0,
+                        front_lookahead_hits: 0,
+                    },
+                })
+            }
+            fn save_slot_state(&mut self, _handle: ModelHandle, _slot: SlotId) -> Result<Vec<u8>> {
+                Ok(vec![1])
+            }
+            fn restore_slot_state(
+                &mut self,
+                _handle: ModelHandle,
+                _slot: SlotId,
+                _state: &[u8],
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn compute_embeddings(
+                &mut self,
+                _handle: ModelHandle,
+                _inputs: &[&[i32]],
+            ) -> Result<Vec<Vec<f32>>> {
+                Ok(Vec::new())
+            }
+            fn encode_media(
+                &mut self,
+                _handle: ModelHandle,
+                _media: &MediaInput,
+                _scratch_budget: u64,
+            ) -> Result<MediaEmbeddings> {
+                Ok(MediaEmbeddings {
+                    token_count: 0,
+                    hidden_dim: 0,
+                    values: Vec::new(),
+                })
+            }
+        }
+
+        let vocab = vec![
+            b"<eos>".to_vec(),
+            b"<think>".to_vec(),
+            b"plan".to_vec(),
+            vec![b'x', 0xF0, 0x9F],
+            b"</think>\n".to_vec(),
+            br#"{"ok":true}"#.to_vec(),
+        ];
+
+        for (mode, ctx_tokens, max_ans) in [
+            (ThinkingMode::BudgetTokens(2), 64, 8),
+            (ThinkingMode::ModelDefault, 15, 8),
+        ] {
+            let exec = IncompleteUtf8ThinkExecutor {
+                vocab: vocab.clone(),
+                script: vec![1, 2, 3, 5, 0],
+                cursor: 0,
+            };
+            let backend = GgmlBackend::new(HardwareProfile::metal("Apple M4", 24_576), exec);
+            let engine =
+                UnifiedEngine::new(backend, MemoryPlatform::MacOsUnified, 24 * 1_073_741_824)
+                    .unwrap();
+            engine
+                .preload_model(&ModelLoadSpec {
+                    model_id: "qwen-utf8".into(),
+                    model_path: PathBuf::from("/nonexistent/qwen.gguf"),
+                    projector_path: None,
+                    draft_model_path: None,
+                    role: Role::Think,
+                    context_tokens: ctx_tokens,
+                    kv_quant: KvQuant::Q8_0,
+                    spec_mode: SpecMode::Disabled,
+                    cpu_moe: false,
+                    moe_cache_bytes: None,
+                })
+                .unwrap();
+
+            let req = InferRequest {
+                request_id: 1,
+                role: Role::Think,
+                priority: Priority::Interactive,
+                model_id: "qwen-utf8".into(),
+                model_path: "/nonexistent/qwen.gguf".into(),
+                messages: vec![ChatMessage {
+                    role: "user".into(),
+                    content: "hi".into(),
+                }],
+                max_answer_tokens: max_ans,
+                thinking_mode: mode,
+                flags: InferFlags(InferFlags::STREAM_THINKING),
+                ..Default::default()
+            };
+            let mut thinking = String::new();
+            let mut answer = String::new();
+            engine
+                .submit(req, &mut |ev| match ev.kind {
+                    InferEventKind::ThinkingDelta => thinking.push_str(&ev.text),
+                    InferEventKind::AnswerDelta => answer.push_str(&ev.text),
+                    _ => {}
+                })
+                .unwrap();
+
+            assert_eq!(answer, r#"{"ok":true}"#);
+            assert!(!answer.contains('\u{FFFD}'));
+            assert!(
+                thinking.contains('\u{FFFD}'),
+                "expected incomplete UTF-8 bytes flushed into thinking, got {thinking:?}"
+            );
+        }
     }
 }

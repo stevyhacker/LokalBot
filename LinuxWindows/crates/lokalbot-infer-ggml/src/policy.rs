@@ -61,9 +61,10 @@ pub fn recommended_moe_cache_mib(model_id: &str, hardware: &HardwareProfile) -> 
     if usable_mib >= profile.full_offload_mib {
         return None;
     }
-    let raw = usable_mib
-        .saturating_sub(profile.base_resident_mib)
-        .max(MIN_MOE_CACHE_MIB);
+    if usable_mib < profile.base_resident_mib.saturating_add(MIN_MOE_CACHE_MIB) {
+        return None;
+    }
+    let raw = usable_mib.saturating_sub(profile.base_resident_mib);
     let aligned = (raw / MOE_CACHE_GRANULARITY_MIB) * MOE_CACHE_GRANULARITY_MIB;
     Some(aligned.max(MIN_MOE_CACHE_MIB))
 }
@@ -287,5 +288,34 @@ mod tests {
                 .windows(2)
                 .any(|w| w[0] == "-ngld" && w[1] == "999")
         );
+    }
+
+    #[test]
+    fn recommended_moe_cache_returns_none_below_base_plus_min_cache_floor() {
+        let gpu_4gb = HardwareProfile::from_list_devices_line(
+            ComputeKind::Cuda,
+            "NVIDIA GTX 1650 (4096 MiB, 3900 MiB free)",
+            16_384,
+        );
+        assert_eq!(recommended_moe_cache_mib("qwen4-35b-a3b", &gpu_4gb), None);
+        assert_eq!(recommended_moe_cache_mib("inkling-2-mini", &gpu_4gb), None);
+        let plan_4gb = build_launch_plan(Role::Think, "qwen4-35b-a3b", &gpu_4gb, false);
+        assert!(!plan_4gb.cpu_moe);
+        assert_eq!(plan_4gb.moe_cache_mib, None);
+        assert!(!plan_4gb.cli_args.iter().any(|a| a == "--cpu-moe"));
+
+        let gpu_6gb = HardwareProfile::from_list_devices_line(
+            ComputeKind::Cuda,
+            "NVIDIA RTX 2060 (6144 MiB, 5900 MiB free)",
+            16_384,
+        );
+        assert_eq!(recommended_moe_cache_mib("qwen4-35b-a3b", &gpu_6gb), None);
+        assert_eq!(
+            recommended_moe_cache_mib("inkling-2-mini", &gpu_6gb),
+            Some(1_024)
+        );
+
+        let mac_4gb = HardwareProfile::metal("Apple Silicon", 4_096);
+        assert_eq!(recommended_moe_cache_mib("qwen4-35b-a3b", &mac_4gb), None);
     }
 }
