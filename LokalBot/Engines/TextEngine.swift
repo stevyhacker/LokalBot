@@ -217,18 +217,40 @@ enum TextEngineError: LocalizedError, Sendable {
         let restParts = normalized[comma.upperBound...].split(separator: " ")
         guard restParts.count == 3, restParts[2] == "GMT" else { return nil }
         let dateParts = restParts[0].split(separator: "-", omittingEmptySubsequences: false)
+        let timeParts = restParts[1].split(separator: ":", omittingEmptySubsequences: false)
+        let months = ["Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "Jun": 6,
+                      "Jul": 7, "Aug": 8, "Sep": 9, "Oct": 10, "Nov": 11, "Dec": 12]
         guard dateParts.count == 3,
+              timeParts.count == 3,
               dateParts[0].count == 2,
               dateParts[1].count == 3,
               dateParts[2].count == 2,
+              dateParts[0].allSatisfy({ $0.isASCII && $0.isNumber }),
               dateParts[2].allSatisfy({ $0.isASCII && $0.isNumber }),
-              let twoDigitYear = Int(dateParts[2]) else { return nil }
-        let nowYear = calendar.component(.year, from: now)
-        var year = (nowYear / 100) * 100 + twoDigitYear
-        if year - nowYear > 50 {
+              timeParts.allSatisfy({ $0.count == 2 && $0.allSatisfy({ $0.isASCII && $0.isNumber }) }),
+              let day = Int(dateParts[0]),
+              let month = months[String(dateParts[1])],
+              let twoDigitYear = Int(dateParts[2]),
+              let hour = Int(timeParts[0]),
+              let minute = Int(timeParts[1]),
+              let second = Int(timeParts[2]),
+              (1...31).contains(day),
+              (0...23).contains(hour),
+              (0...59).contains(minute),
+              (0...59).contains(second) else { return nil }
+        let nowComponents = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: now)
+        guard let nowYear = nowComponents.year,
+              let nowMonth = nowComponents.month,
+              let nowDay = nowComponents.day,
+              let nowHour = nowComponents.hour,
+              let nowMinute = nowComponents.minute,
+              let nowSecond = nowComponents.second else { return nil }
+        let timeSeconds = hour * 3_600 + minute * 60 + second
+        let nowTimeSeconds = nowHour * 3_600 + nowMinute * 60 + nowSecond
+        let cutoff = (nowYear + 50, nowMonth, nowDay, nowTimeSeconds)
+        var year = ((nowYear / 100) + 1) * 100 + twoDigitYear
+        while (year, month, day, timeSeconds) > cutoff {
             year -= 100
-        } else if nowYear - year >= 50 {
-            year += 100
         }
         let yearText = String(format: "%04d", year)
         return "\(weekday), \(dateParts[0])-\(dateParts[1])-\(yearText) \(restParts[1]) GMT"

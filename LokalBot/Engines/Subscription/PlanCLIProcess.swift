@@ -59,11 +59,12 @@ enum PlanCLIProcess {
             }
         }
         defer {
+            process.terminationHandler = nil
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
         }
-        process.terminationHandler = { _ in
-            stopper.markExited()
+        process.terminationHandler = { [weak stopper] _ in
+            stopper?.markExited()
             processExited.signal()
         }
 
@@ -72,6 +73,7 @@ enum PlanCLIProcess {
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
             throw failedError("\(programName) couldn't start: \(error.localizedDescription)")

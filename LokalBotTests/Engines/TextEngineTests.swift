@@ -1539,6 +1539,9 @@ final class TextEngineTests: XCTestCase {
         calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         let now2026 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 21, hour: 7, minute: 27, second: 45)))
         let year2070 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2070, month: 1, day: 1, hour: 0, minute: 0, second: 0)))
+        let year1976Dec31 = try XCTUnwrap(calendar.date(from: DateComponents(year: 1976, month: 12, day: 31, hour: 0, minute: 0, second: 0)))
+        let year2076Jan01 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2076, month: 1, day: 1, hour: 0, minute: 0, second: 0)))
+        let year1976Oct21 = try XCTUnwrap(calendar.date(from: DateComponents(year: 1976, month: 10, day: 21, hour: 7, minute: 27, second: 46)))
         let year1977 = try XCTUnwrap(calendar.date(from: DateComponents(year: 1977, month: 1, day: 1, hour: 0, minute: 0, second: 0)))
 
         XCTAssertEqual(
@@ -1550,6 +1553,21 @@ final class TextEngineTests: XCTestCase {
                 retryAfterMsHeader: nil,
                 now: now2026),
             year2070.timeIntervalSince(now2026))
+        XCTAssertEqual(
+            TextEngineError.parseHTTPDate("Friday, 31-Dec-76 00:00:00 GMT", now: now2026),
+            year1976Dec31)
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(
+                retryAfterHeader: "Friday, 31-Dec-76 00:00:00 GMT",
+                retryAfterMsHeader: nil,
+                now: now2026),
+            0)
+        XCTAssertEqual(
+            TextEngineError.parseHTTPDate("Wednesday, 01-Jan-76 00:00:00 GMT", now: now2026),
+            year2076Jan01)
+        XCTAssertEqual(
+            TextEngineError.parseHTTPDate("Thursday, 21-Oct-76 07:27:46 GMT", now: now2026),
+            year1976Oct21)
         XCTAssertEqual(
             TextEngineError.parseHTTPDate("Saturday, 01-Jan-77 00:00:00 GMT", now: now2026),
             year1977)

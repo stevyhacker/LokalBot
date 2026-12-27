@@ -268,7 +268,7 @@ impl Gate {
         priority: Priority,
         wait: Wait<'_>,
     ) -> Result<Ticket<'_>, Blocked> {
-        if wait.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        if wait.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
             return Err(Blocked::Cancelled);
         }
         let mut state = self.state.lock();
@@ -283,6 +283,14 @@ impl Gate {
         loop {
             self.pump(&mut state, origin);
             if state.admitted.remove(&id) {
+                if wait.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                    let now = self.now();
+                    if let Some(queue) = state.queues.get_mut(origin) {
+                        queue.finish(id, false, None, now);
+                    }
+                    self.pump(&mut state, origin);
+                    return Err(Blocked::Cancelled);
+                }
                 return Ok(Ticket {
                     gate: self,
                     origin: origin.to_string(),
@@ -290,7 +298,7 @@ impl Gate {
                     finished: false,
                 });
             }
-            let gave_up = if wait.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            let gave_up = if wait.cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
                 Some(Blocked::Cancelled)
             } else if wait.deadline.is_some_and(|d| Instant::now() >= d) {
                 Some(Blocked::TimedOut)
@@ -334,6 +342,10 @@ impl Gate {
                 },
             )
             .map_err(|_| AiError::Cancelled)?;
+        if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+            drop(ticket);
+            return Err(AiError::Cancelled.into());
+        }
         let result = operation();
         finish(ticket, &result);
         result
@@ -370,6 +382,10 @@ impl Gate {
                     },
                 )
                 .map_err(|_| AiError::Cancelled)?;
+            if cancel.is_some_and(|c| c.load(Ordering::Acquire)) {
+                drop(ticket);
+                return Err(AiError::Cancelled.into());
+            }
             let result = operation();
             finish(ticket, &result);
             let error = match result {
@@ -403,14 +419,14 @@ impl Gate {
         };
         let mut remaining = delay;
         while !remaining.is_zero() {
-            if cancel.load(Ordering::Relaxed) {
+            if cancel.load(Ordering::Acquire) {
                 return true;
             }
             let step = remaining.min(WAIT_TICK);
             (self.pause)(step);
             remaining = remaining.saturating_sub(step);
         }
-        cancel.load(Ordering::Relaxed)
+        cancel.load(Ordering::Acquire)
     }
 }
 
@@ -753,5 +769,48 @@ mod tests {
         ));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn replaying_cancellable_aborts_if_cancelled_while_queued_for_admission() {
+        let gate = Arc::new(Gate::new(
+            Limits {
+                maximum_concurrent: 1,
+                maximum_background: 1,
+            },
+            std::thread::sleep,
+        ));
+        let holder = gate
+            .acquire("o", Priority::Background, Wait::default())
+            .unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let calls = Arc::new(AtomicU32::new(0));
+        let gate_thread = gate.clone();
+        let cancel_thread = cancel.clone();
+        let calls_thread = calls.clone();
+        let handle = std::thread::spawn(move || {
+            gate_thread.replaying_cancellable(
+                "o",
+                Priority::Background,
+                "test",
+                Some(&cancel_thread),
+                || {
+                    calls_thread.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+        });
+        while gate.snapshot("o").1 == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cancel.store(true, Ordering::Release);
+        holder.finish(false, None);
+        let err = handle.join().unwrap().unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<AiError>(),
+            Some(AiError::Cancelled)
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(gate.snapshot("o"), (0, 0));
     }
 }

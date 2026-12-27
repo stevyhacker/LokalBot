@@ -4,7 +4,7 @@ use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::{DateTime, Datelike, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDateTime, Timelike, Utc};
 use parking_lot::Mutex;
 use serde_json::Value;
 
@@ -208,27 +208,64 @@ fn expand_rfc850_date(normalized: &str, now: DateTime<Utc>) -> Option<String> {
         return None;
     }
     let mut date_parts = date_part.split('-');
-    let day = date_parts.next()?;
-    let month = date_parts.next()?;
-    let yy = date_parts.next()?;
+    let day_str = date_parts.next()?;
+    let month_str = date_parts.next()?;
+    let yy_str = date_parts.next()?;
     if date_parts.next().is_some()
-        || day.len() != 2
-        || month.len() != 3
-        || yy.len() != 2
-        || !yy.bytes().all(|b| b.is_ascii_digit())
+        || day_str.len() != 2
+        || month_str.len() != 3
+        || yy_str.len() != 2
+        || !day_str.bytes().all(|b| b.is_ascii_digit())
+        || !yy_str.bytes().all(|b| b.is_ascii_digit())
     {
         return None;
     }
-    let two_digit_year: i32 = yy.parse().ok()?;
+    let mut time_parts = time_part.split(':');
+    let hour_str = time_parts.next()?;
+    let minute_str = time_parts.next()?;
+    let second_str = time_parts.next()?;
+    if time_parts.next().is_some()
+        || ![hour_str, minute_str, second_str]
+            .iter()
+            .all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return None;
+    }
+    let month = match month_str {
+        "Jan" => 1u32,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let day: u32 = day_str.parse().ok()?;
+    let two_digit_year: i32 = yy_str.parse().ok()?;
+    let hour: u32 = hour_str.parse().ok()?;
+    let minute: u32 = minute_str.parse().ok()?;
+    let second: u32 = second_str.parse().ok()?;
     let now_year = now.year();
-    let mut year = (now_year / 100) * 100 + two_digit_year;
-    if year - now_year > 50 {
+    let cutoff = (
+        now_year + 50,
+        now.month(),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second(),
+    );
+    let mut year = ((now_year / 100) + 1) * 100 + two_digit_year;
+    while (year, month, day, hour, minute, second) > cutoff {
         year -= 100;
-    } else if now_year - year >= 50 {
-        year += 100;
     }
     Some(format!(
-        "{weekday}, {day}-{month}-{year:04} {time_part} GMT"
+        "{weekday}, {day_str}-{month_str}-{year:04} {time_part} GMT"
     ))
 }
 
@@ -989,6 +1026,9 @@ mod tests {
     fn rfc850_two_digit_year_uses_relative_fifty_year_pivot() {
         let now_2026 = Utc.with_ymd_and_hms(2026, 10, 21, 7, 27, 45).unwrap();
         let jan_2070 = Utc.with_ymd_and_hms(2070, 1, 1, 0, 0, 0).unwrap();
+        let dec_1976 = Utc.with_ymd_and_hms(1976, 12, 31, 0, 0, 0).unwrap();
+        let jan_2076 = Utc.with_ymd_and_hms(2076, 1, 1, 0, 0, 0).unwrap();
+        let oct_1976 = Utc.with_ymd_and_hms(1976, 10, 21, 7, 27, 46).unwrap();
         let jan_1977 = Utc.with_ymd_and_hms(1977, 1, 1, 0, 0, 0).unwrap();
         let nov_1994 = Utc.with_ymd_and_hms(1994, 11, 6, 8, 49, 37).unwrap();
 
@@ -999,6 +1039,22 @@ mod tests {
         assert_eq!(
             retry_after_at("Wednesday, 01-Jan-70 00:00:00 GMT", now_2026),
             Some((jan_2070 - now_2026).to_std().unwrap())
+        );
+        assert_eq!(
+            parse_http_date("Friday, 31-Dec-76 00:00:00 GMT", now_2026),
+            Some(dec_1976)
+        );
+        assert_eq!(
+            retry_after_at("Friday, 31-Dec-76 00:00:00 GMT", now_2026),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            parse_http_date("Wednesday, 01-Jan-76 00:00:00 GMT", now_2026),
+            Some(jan_2076)
+        );
+        assert_eq!(
+            parse_http_date("Thursday, 21-Oct-76 07:27:46 GMT", now_2026),
+            Some(oct_1976)
         );
         assert_eq!(
             parse_http_date("Saturday, 01-Jan-77 00:00:00 GMT", now_2026),
