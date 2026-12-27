@@ -1948,6 +1948,27 @@ fn revoking_ask_or_narrowing_sharing_clears_cached_answers_on_host() {
     harness.finish();
 }
 
+#[test]
+fn stale_queued_generation_cannot_overwrite_newer_narrowed_policy() {
+    let fixture = fixture();
+    let engine = Arc::new(FakeEngine::default());
+    let responder = Arc::new(asking(&fixture, engine));
+    let control = host::ActiveAskControl::new(responder);
+
+    let wide = sharing();
+    let gen_wide = control.apply_now(wide);
+
+    let mut narrowed = wide;
+    narrowed.history = HistoryWindow::Days30;
+    let gen_narrowed = control.apply_now(narrowed);
+    assert!(gen_narrowed > gen_wide);
+
+    assert!(!control.update_policy_if_generation(wide, Some(gen_wide)));
+    assert_eq!(control.current_policy(), Some(narrowed));
+    assert!(control.update_policy_if_generation(narrowed, Some(gen_narrowed)));
+    assert_eq!(control.current_policy(), Some(narrowed));
+}
+
 #[derive(Default)]
 struct MemorySink {
     records: Mutex<HashMap<(String, String), String>>,

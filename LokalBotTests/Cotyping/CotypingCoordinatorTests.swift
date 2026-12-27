@@ -1165,4 +1165,16 @@ final class CotypingCoordinatorTests: XCTestCase {
         XCTAssertEqual(engine.requests.first?.isRawPrompt, true)
         XCTAssertNil(tracker.focus.host)
     }
+
+    func testSynonymParseCandidatesStripsCompleteAndDanglingThinkingBlocks() {
+        XCTAssertEqual(
+            CotypingSynonyms.parseCandidates(from: "<think>reasoning</think>rapid\n2. swift", original: "fast"),
+            ["rapid", "swift"])
+        XCTAssertEqual(
+            CotypingSynonyms.parseCandidates(from: "<think>first</think>rapid\n<think>second</think>2. swift", original: "fast"),
+            ["rapid", "swift"])
+        XCTAssertEqual(
+            CotypingSynonyms.parseCandidates(from: "<think>unterminated reasoning\n2. leaked", original: "fast"),
+            [])
+    }
 }

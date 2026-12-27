@@ -224,6 +224,9 @@ class AskViewModel(repository: CompanionRepository) : LibraryViewModel(repositor
             )
         }
         nameScope(scope)
+        if (queuedTurns.isNotEmpty()) {
+            viewModelScope.launch { completeWaitingFromHistory() }
+        }
     }
 
     private fun refreshHistory() {

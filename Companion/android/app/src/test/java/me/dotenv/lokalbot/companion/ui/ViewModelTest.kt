@@ -545,6 +545,45 @@ class ViewModelTest {
     }
 
     @Test
+    fun `opening a conversation reconciles queued turns that were already answered`() = runTest {
+        val queuedRequest = AskRequest(
+            requestId = "req-answered-before-open",
+            conversationId = "conv-reconcile",
+            question = "Was it already answered?",
+            history = emptyList(),
+        )
+        val answeredExchange = me.dotenv.lokalbot.companion.data.model.AskExchange(
+            request = queuedRequest,
+            result = me.dotenv.lokalbot.companion.data.model.AskResult(
+                requestId = queuedRequest.requestId,
+                answer = "Yes, synced before open.",
+                citations = emptyList(),
+                engineLabel = "Fixture",
+                location = me.dotenv.lokalbot.companion.data.model.AnswerLocation.Mac,
+                answeredAt = TestLibrary.now.toString(),
+            ),
+        )
+        var answered = false
+        val scripted = object : CompanionRepository by repository {
+            override suspend fun queuedQuestions(): List<AskRequest> =
+                if (answered) emptyList() else listOf(queuedRequest)
+
+            override suspend fun askHistory(limit: Int): List<me.dotenv.lokalbot.companion.data.model.AskExchange> =
+                if (answered) listOf(answeredExchange) else emptyList()
+        }
+
+        val viewModel = AskViewModel(scripted)
+        assertThat(viewModel.state.value.conversations.single().queued).containsExactly(queuedRequest)
+
+        answered = true
+        viewModel.openConversation(queuedRequest.conversationId)
+
+        val turn = viewModel.state.value.turns.single()
+        assertThat(turn.phase).isEqualTo(TurnPhase.Done)
+        assertThat(turn.answer).isEqualTo("Yes, synced before open.")
+    }
+
+    @Test
     fun `pairing confirms the Mac, then waits for approval`() {
         val validLink = PairingLinkFixture.link(TestLibrary.now.epochSecond + 300)
         var approved: PairOutcome = PairOutcome.Failed("Your Mac said no.")

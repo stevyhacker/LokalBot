@@ -162,37 +162,63 @@ impl RecordSink for SyncServer {
     }
 }
 
+#[derive(Default)]
+struct ControlState {
+    current: Option<Sharing>,
+    generation: u64,
+}
+
 pub(super) struct ActiveAskControl {
     responder: Arc<AskResponder>,
     server: RwLock<Option<Arc<SyncServer>>>,
-    current: Mutex<Option<Sharing>>,
-    generation: AtomicU64,
+    state: Mutex<ControlState>,
 }
 
 impl ActiveAskControl {
-    fn new(responder: Arc<AskResponder>) -> Self {
+    pub(super) fn new(responder: Arc<AskResponder>) -> Self {
         Self {
             responder,
             server: RwLock::new(None),
-            current: Mutex::new(None),
-            generation: AtomicU64::new(0),
+            state: Mutex::new(ControlState::default()),
         }
     }
 
     pub(super) fn apply_now(&self, new: Sharing) -> u64 {
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        self.update_policy(new);
+        let mut state = self.state.lock();
+        state.generation += 1;
+        let generation = state.generation;
+        self.update_policy_locked(&mut state, new);
         generation
     }
 
     fn update_policy(&self, new: Sharing) {
-        let mut current = self.current.lock();
-        let narrowed = current
+        let mut state = self.state.lock();
+        self.update_policy_locked(&mut state, new);
+    }
+
+    pub(super) fn update_policy_if_generation(
+        &self,
+        new: Sharing,
+        expected_generation: Option<u64>,
+    ) -> bool {
+        let mut state = self.state.lock();
+        if let Some(expected) = expected_generation
+            && state.generation != expected
+        {
+            return false;
+        }
+        self.update_policy_locked(&mut state, new);
+        true
+    }
+
+    fn update_policy_locked(&self, state: &mut ControlState, new: Sharing) {
+        let narrowed = state
+            .current
             .is_some_and(|old| should_cancel_active_questions(old, new) || old.port != new.port);
         if narrowed {
             self.cancel_and_clear_answers();
         }
-        *current = new.enabled.then_some(new);
+        state.current = new.enabled.then_some(new);
     }
 
     fn cancel_and_clear_answers(&self) {
@@ -203,14 +229,22 @@ impl ActiveAskControl {
     }
 
     pub(super) fn clear_now(&self) {
-        let mut current = self.current.lock();
+        let mut state = self.state.lock();
         self.cancel_and_clear_answers();
-        *current = None;
+        state.current = None;
     }
 
-    fn set_running(&self, server: Arc<SyncServer>, sharing: Sharing) {
+    fn set_running(
+        &self,
+        server: Arc<SyncServer>,
+        sharing: Sharing,
+        expected_generation: Option<u64>,
+    ) {
         *self.server.write() = Some(server);
-        *self.current.lock() = Some(sharing);
+        let mut state = self.state.lock();
+        if expected_generation.is_none_or(|expected| state.generation == expected) {
+            state.current = Some(sharing);
+        }
     }
 
     fn clear_running(&self) {
@@ -218,8 +252,13 @@ impl ActiveAskControl {
         *self.server.write() = None;
     }
 
-    fn generation(&self) -> u64 {
-        self.generation.load(Ordering::SeqCst)
+    fn is_current_generation(&self, expected: u64) -> bool {
+        self.state.lock().generation == expected
+    }
+
+    #[cfg(test)]
+    pub(super) fn current_policy(&self) -> Option<Sharing> {
+        self.state.lock().current
     }
 }
 
@@ -462,15 +501,11 @@ impl Host {
 
     fn handle(&mut self, message: HostMessage) {
         match message {
-            HostMessage::Apply(sharing) => self.apply(sharing),
+            HostMessage::Apply(sharing) => self.apply_with_generation(sharing, None),
             HostMessage::ApplyQueued {
                 sharing,
                 generation,
-            } => {
-                if generation == self.bridge.control.generation() {
-                    self.apply(sharing);
-                }
-            }
+            } => self.apply_with_generation(sharing, Some(generation)),
             HostMessage::Command(command) => self.command(command),
             HostMessage::EvidenceChanged(days) => {
                 if let Some(running) = &self.running {
@@ -498,22 +533,43 @@ impl Host {
         }
     }
 
+    #[cfg(test)]
     pub fn apply(&mut self, sharing: Sharing) {
+        self.apply_with_generation(sharing, None);
+    }
+
+    fn apply_with_generation(&mut self, sharing: Sharing, expected_generation: Option<u64>) {
+        if expected_generation.is_some_and(|g| !self.bridge.control.is_current_generation(g)) {
+            return;
+        }
         if !sharing.enabled {
+            if !self
+                .bridge
+                .control
+                .update_policy_if_generation(sharing, expected_generation)
+            {
+                return;
+            }
             self.stop();
             let _ = std::fs::remove_dir_all(self.uploads_dir());
             return;
         }
         let Some(running) = &mut self.running else {
-            self.start(sharing);
+            self.start(sharing, expected_generation);
             return;
         };
         if running.sharing.port != sharing.port {
             self.stop();
-            self.start(sharing);
+            self.start(sharing, expected_generation);
             return;
         }
-        self.bridge.control.update_policy(sharing);
+        if !self
+            .bridge
+            .control
+            .update_policy_if_generation(sharing, expected_generation)
+        {
+            return;
+        }
         running.publisher.update(Context {
             sharing,
             mac_name: self.environment.computer_name(),
@@ -542,7 +598,7 @@ impl Host {
         }
     }
 
-    fn start(&mut self, sharing: Sharing) {
+    fn start(&mut self, sharing: Sharing, expected_generation: Option<u64>) {
         self.snapshot.status = CompanionStatus::Starting;
         self.snapshot.action_error = None;
         self.publish_snapshot();
@@ -555,9 +611,11 @@ impl Host {
                 self.reconciled_day = Some(today());
                 self.last_refresh = Utc::now();
                 let env_sharing = Sharing::new(&self.environment.settings());
-                self.bridge
-                    .control
-                    .set_running(running.server.clone(), env_sharing);
+                self.bridge.control.set_running(
+                    running.server.clone(),
+                    env_sharing,
+                    expected_generation,
+                );
                 *self.bridge.publisher.write() = Some(running.publisher.clone());
                 self.running = Some(running);
                 self.update_announcement();

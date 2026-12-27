@@ -679,6 +679,7 @@ impl Autocomplete {
             if !settings.cotyping_selection_synonyms || !self.selection_allowed(&selection, true) {
                 return;
             }
+            self.force_activated_focus_key = Some(selection.focus_key.clone());
             self.next_id += 1;
             let field_id = self.next_id;
             self.current = Some(Current {
@@ -904,6 +905,10 @@ impl Autocomplete {
                     .field
                     .as_ref()
                     .is_some_and(|f| f.focus_key.as_str() == key.as_str())
+                || focus
+                    .selection
+                    .as_ref()
+                    .is_some_and(|s| s.focus_key.as_str() == key.as_str())
         });
         if !force_active {
             self.force_activated_focus_key = None;
