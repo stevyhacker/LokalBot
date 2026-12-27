@@ -34,13 +34,24 @@ final class DayDigestEvidenceTests: XCTestCase {
             var temperature: Double?
         }
 
+        struct RecordedRequest: Equatable, Sendable {
+            var isFocus: Bool
+            var prompt: String
+            var context: [String]
+            var localPrefix: LocalPromptPrefix?
+        }
+
         private(set) var calls: [Call] = []
+        private(set) var requests: [RecordedRequest] = []
         private(set) var aggregationPrompts: [String] = []
         private(set) var systems: [String] = []
 
-        func record(isFocus: Bool, options: TextGenerationOptions, prompt: String = "", system: String = "") -> Int {
+        func record(isFocus: Bool, options: TextGenerationOptions, prompt: String = "",
+                    context: [String] = [], system: String = "") -> Int {
             systems.append(system)
-            if !isFocus { aggregationPrompts.append(prompt) }
+            if !isFocus { aggregationPrompts.append((context + [prompt]).joined(separator: "\n\n")) }
+            requests.append(RecordedRequest(
+                isFocus: isFocus, prompt: prompt, context: context, localPrefix: options.localPrefix))
             calls.append(Call(
                 isFocus: isFocus,
                 maxTokens: options.maxTokens,
@@ -62,6 +73,7 @@ final class DayDigestEvidenceTests: XCTestCase {
         var failedFocusCalls: Set<Int> = []
         var failedFinalCalls: Set<Int> = []
         var focusHTTPStatus: [Int: Int] = [:]
+        var focusBadResponseCalls: Set<Int> = []
         var finalHTTPStatus: [Int: Int] = [:]
         var truncatedFocusCalls: Set<Int> = []
         var truncatedFinalCalls: Set<Int> = []
@@ -80,12 +92,16 @@ final class DayDigestEvidenceTests: XCTestCase {
                       schema: [String: Any],
                       options: TextGenerationOptions) async throws -> String {
             let isFocus = system.hasPrefix(PromptTemplates.dayDigestFocusSystem)
-            let index = await recorder.record(isFocus: isFocus, options: options, prompt: prompt, system: system)
+            let index = await recorder.record(
+                isFocus: isFocus, options: options, prompt: prompt, context: context, system: system)
             if isFocus {
                 if failedFocusCalls.contains(index) {
                     throw TextEngineError.serverUnreachable(
                         "http://127.0.0.1:17872/v1",
                         transportCode: URLError.networkConnectionLost.rawValue)
+                }
+                if focusBadResponseCalls.contains(index) {
+                    throw TextEngineError.badResponse("model refusal on segment")
                 }
                 if let code = focusHTTPStatus[index] {
                     throw TextEngineError.httpStatus(
@@ -1481,5 +1497,71 @@ extension DayDigestEvidenceTests {
         XCTAssertEqual(DayDigestOverviewGenerator.aggregationTokens(candidates: 16), 2_800)
         XCTAssertEqual(DayDigestOverviewGenerator.aggregationTokens(candidates: 40),
                        DayDigestOverviewGenerator.aggregationRetryTokens)
+    }
+
+    func testRetriesKeepEvidenceInCachedContextWithSharedLocalPrefix() async throws {
+        let evidence = DayDigestEvidence.build(
+            day: day, blocks: [block(1, 8, "Morning implementation")],
+            screenContexts: [], meetings: [], calendar: calendar)
+        let recorder = GenerationRecorder()
+
+        _ = try await DayDigestOverviewGenerator.generateResult(
+            evidence: evidence,
+            engine: StructuredDigestEngine(
+                recorder: recorder,
+                truncatedFocusCalls: [1],
+                truncatedFinalCalls: [1]),
+            customPrompt: "",
+            calendar: calendar,
+            sleep: { _ in })
+
+        let requests = await recorder.requests
+        XCTAssertEqual(requests.count, 4)
+        XCTAssertTrue(requests[0].prompt.isEmpty)
+        XCTAssertFalse(requests[1].prompt.isEmpty)
+        XCTAssertEqual(requests[0].context, requests[1].context)
+        XCTAssertEqual(requests[0].context.count, 2)
+        let focusPrefix = try XCTUnwrap(requests[0].localPrefix)
+        XCTAssertEqual(focusPrefix, requests[1].localPrefix)
+        XCTAssertEqual(focusPrefix.userBytes, requests[0].context.joined(separator: "\n\n").utf8.count)
+
+        XCTAssertTrue(requests[2].prompt.isEmpty)
+        XCTAssertFalse(requests[3].prompt.isEmpty)
+        XCTAssertEqual(requests[2].context, requests[3].context)
+        XCTAssertEqual(requests[2].context.count, 2)
+        let aggregationPrefix = try XCTUnwrap(requests[2].localPrefix)
+        XCTAssertEqual(aggregationPrefix, requests[3].localPrefix)
+        XCTAssertNotEqual(focusPrefix.id, aggregationPrefix.id)
+        XCTAssertEqual(aggregationPrefix.userBytes, requests[2].context.joined(separator: "\n\n").utf8.count)
+    }
+
+    func testPerSegmentBadResponseOrHTTP400ContinuesRemainingSegments() async throws {
+        let evidence = DayDigestEvidence.build(
+            day: day,
+            blocks: [
+                block(1, 8, "Morning implementation"),
+                block(2, 13, "Midday investigation"),
+                block(3, 19, "Evening verification"),
+            ],
+            screenContexts: [],
+            meetings: [],
+            calendar: calendar)
+        let recorder = GenerationRecorder()
+
+        let result = try await DayDigestOverviewGenerator.generateResult(
+            evidence: evidence,
+            engine: StructuredDigestEngine(
+                recorder: recorder,
+                focusHTTPStatus: [1: 400],
+                focusBadResponseCalls: [2],
+                invalidFinal: true),
+            customPrompt: "",
+            calendar: calendar,
+            sleep: { _ in })
+
+        XCTAssertEqual(result.quality, .partial)
+        XCTAssertTrue(result.summary.contains("**Task 3**"))
+        let calls = await recorder.calls
+        XCTAssertEqual(calls.filter(\.isFocus).count, 3)
     }
 }

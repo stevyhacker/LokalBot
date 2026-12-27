@@ -64,7 +64,6 @@ enum DreamRollupService {
         guard !due.isEmpty else { return outcome }
         if let last = lastGeneration(root: root), now.timeIntervalSince(last) < minimumInterval { return outcome }
         let engine = try await makeEngine()
-        recordGeneration(root: root, at: now)
         for period in due {
             try Task.checkCancellation()
             let inside = DreamRollupFormat.reviews(in: period, from: reviews)
@@ -76,6 +75,9 @@ enum DreamRollupService {
                                 lastDay: period.lastDay, line: line,
                                 stamp: DreamRollupFormat.stamp(of: inside), generatedAt: now)
             try write(rollup, root: root)
+            if outcome.written.isEmpty {
+                recordGeneration(root: root, at: now)
+            }
             outcome.written.append(rollup)
         }
         return outcome

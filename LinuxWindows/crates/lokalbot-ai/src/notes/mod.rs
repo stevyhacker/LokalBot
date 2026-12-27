@@ -1253,7 +1253,7 @@ fn continuation(records: &[Record], omitted: usize) -> String {
 
 fn fitted_page(
     job: &Job,
-    rows: &str,
+    context: &[String],
     suffix: &str,
     ledger: Option<&[Record]>,
     system: &str,
@@ -1264,8 +1264,10 @@ fn fitted_page(
         let ledger_text = ledger
             .map(|l| continuation(&l[l.len() - kept..], l.len() - kept))
             .unwrap_or_default();
-        let page = format!("{rows}{ledger_text}{suffix}");
-        if let Some(room) = output_room(job, system, &page, job.context, allowance)? {
+        let page = format!("{ledger_text}{suffix}")
+            .trim_matches('\n')
+            .to_string();
+        if let Some(room) = output_room(job, system, &page, context, allowance)? {
             return Ok((page, room));
         }
         if kept == 0 {
@@ -1595,6 +1597,8 @@ fn extract_part(
         &evidence::sections(job.template),
     );
     let rows = job.evidence.prompt(job.units);
+    let mut extract_context = job.context.to_vec();
+    extract_context.push(rows.clone());
     let prefix = LocalPromptPrefix::new(uuid::Uuid::new_v4(), job.context, &rows);
     let word_count: usize = job
         .units
@@ -1625,7 +1629,8 @@ fn extract_part(
             ""
         };
         let ledger = continuing.then_some(recovery.records.as_slice());
-        let (prompt, tokens) = fitted_page(job, &rows, suffix, ledger, &system, allowance)?;
+        let (prompt, tokens) =
+            fitted_page(job, &extract_context, suffix, ledger, &system, allowance)?;
         let maximum_notes =
             ((12.0 * job.output_scale) as usize).min((tokens as usize / 200).max(3));
         let maximum_actions =
@@ -1643,7 +1648,7 @@ fn extract_part(
             Some(&mut held),
             &system,
             &prompt,
-            job.context,
+            &extract_context,
             schema,
             tokens,
             &stage,
@@ -1798,19 +1803,22 @@ fn repair_part(
                 break;
             }
             let ownership_repair = repairable.first().is_some_and(|r| r.action_id.is_some());
-            let mut prompt =
-                repair_prompt(job, &repairable, &repair_units, note_limit, action_limit);
-            let prefix = LocalPromptPrefix::new(prefix_id, &[], &prompt);
-            if attempt > 0 && !ownership_repair {
+            let base = repair_prompt(job, &repairable, &repair_units, note_limit, action_limit);
+            let prefix = LocalPromptPrefix::new(prefix_id, &[], &base);
+            let repair_context = [base];
+            let prompt = if attempt > 0 && !ownership_repair {
                 let ledger: Vec<Record> = recovery
                     .records
                     .iter()
                     .filter(|r| repair_units.iter().any(|u| u.source == r.source))
                     .cloned()
                     .collect();
-                prompt.push_str(&continuation(&ledger, 0));
-            }
-            let Some(repair_tokens) = output_room(job, &repair_system, &prompt, &[], allowance)?
+                continuation(&ledger, 0).trim_matches('\n').to_string()
+            } else {
+                String::new()
+            };
+            let Some(repair_tokens) =
+                output_room(job, &repair_system, &prompt, &repair_context, allowance)?
             else {
                 return Err(input_room_exceeded());
             };
@@ -1835,7 +1843,7 @@ fn repair_part(
                 Some(&mut held),
                 &repair_system,
                 &prompt,
-                &[],
+                &repair_context,
                 schema,
                 repair_tokens,
                 &stage,

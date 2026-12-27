@@ -1051,16 +1051,14 @@ enum DayDigestOverviewGenerator {
         }
     ) async throws -> DayDigestOverviewGeneration {
         let focusSystem = language.system(PromptTemplates.dayDigestFocusSystem)
-        let dateContext = [
-            "Date: \(evidence.day.formatted(date: .complete, time: .omitted))",
-        ]
+        let dateLine = "Date: \(evidence.day.formatted(date: .complete, time: .omitted))"
         func request(
-            _ stage: String, system: String, prompt: String, schema: [String: Any],
+            _ stage: String, system: String, prompt: String, context: [String], schema: [String: Any],
             options: TextGenerationOptions
         ) async throws -> String {
             try await generateReplayingTransientFailure(
                 engine: engine, stage: stage, system: system, prompt: prompt,
-                context: dateContext, schema: schema, options: options, sleep: sleep)
+                context: context, schema: schema, options: options, sleep: sleep)
         }
         let segments = evidence.summarySegments()
         let cacheDay = DreamDay.key(for: evidence.day, calendar: calendar)
@@ -1116,6 +1114,8 @@ enum DayDigestOverviewGenerator {
                         + "events=\(segment.eventCount) reused=true usable=\(parsed.block != nil)")
                 continue segmentLoop
             }
+            let focusContext = [dateLine, focusPrompt]
+            let focusPrefix = LocalPromptPrefix(id: UUID(), blocks: focusContext)
             var attempts = 1
             var output: String
             do {
@@ -1123,11 +1123,13 @@ enum DayDigestOverviewGenerator {
                     output = try await request(
                         "segment \(index + 1)",
                         system: focusSystem,
-                        prompt: focusPrompt,
+                        prompt: "",
+                        context: focusContext,
                         schema: focusSchema,
                         options: TextGenerationOptions(
                             maxTokens: focusTokens,
-                            temperature: 0.2))
+                            temperature: 0.2,
+                            localPrefix: focusPrefix))
                 } catch TextEngineError.outputTruncated {
                     attempts = 2
                     let retryStartedAt = Date()
@@ -1135,12 +1137,14 @@ enum DayDigestOverviewGenerator {
                         output = try await request(
                             "segment \(index + 1) retry",
                             system: focusSystem,
-                            prompt: focusRetryPrompt + "\n\n" + focusPrompt,
+                            prompt: focusRetryPrompt,
+                            context: focusContext,
                             schema: focusSchema,
                             options: TextGenerationOptions(
                                 maxTokens: focusRetryTokens,
                                 reasoning: .off,
-                                temperature: 0))
+                                temperature: 0,
+                                localPrefix: focusPrefix))
                         lokalbotLog(
                             "day digest segment retry index=\(index + 1) "
                                 + "reason=output-limit elapsed="
@@ -1164,6 +1168,12 @@ enum DayDigestOverviewGenerator {
                 throw CancellationError()
             } catch {
                 degraded = true
+                if isPerSegmentError(error) {
+                    lokalbotLog(
+                        "day digest segment skipped index=\(index + 1) "
+                            + "error=\(error.localizedDescription)")
+                    continue segmentLoop
+                }
                 lokalbotLog(
                     "day digest segment generation stopped index=\(index + 1) "
                         + "error=\(error.localizedDescription)")
@@ -1177,12 +1187,14 @@ enum DayDigestOverviewGenerator {
                     output = try await request(
                         "segment \(index + 1) retry",
                         system: focusSystem,
-                        prompt: focusRetryPrompt + "\n\n" + focusPrompt,
+                        prompt: focusRetryPrompt,
+                        context: focusContext,
                         schema: focusSchema,
                         options: TextGenerationOptions(
                             maxTokens: focusRetryTokens,
                             reasoning: .off,
-                            temperature: 0))
+                            temperature: 0,
+                            localPrefix: focusPrefix))
                     parsed = parseFocus(output, segment: segment)
                     lokalbotLog(
                         "day digest segment retry index=\(index + 1) parsed=\(parsed != nil) "
@@ -1195,8 +1207,7 @@ enum DayDigestOverviewGenerator {
                     lokalbotLog(
                         "day digest segment retry index=\(index + 1) error="
                             + error.localizedDescription)
-                    if let engineError = error as? TextEngineError,
-                       case .serverUnreachable = engineError {
+                    if !isPerSegmentError(error) {
                         break segmentLoop
                     }
                 }
@@ -1267,6 +1278,8 @@ enum DayDigestOverviewGenerator {
                 \(material)
                 """
             let aggregationKey = DayDigestSegmentCache.key(engine: engine, system: system, prompt: aggregationPrompt)
+            let aggregationContext = [dateLine, aggregationPrompt]
+            let aggregationPrefix = LocalPromptPrefix(id: UUID(), blocks: aggregationContext)
             let output: String
             if let cached = segmentCache?.output(day: cacheDay, key: aggregationKey),
                parseDigest(cached) != nil {
@@ -1276,23 +1289,27 @@ enum DayDigestOverviewGenerator {
                 do {
                     output = try await request(
                         "task aggregation",
-                    system: system,
-                    prompt: aggregationPrompt,
-                    schema: digestSchema,
+                        system: system,
+                        prompt: "",
+                        context: aggregationContext,
+                        schema: digestSchema,
                         options: TextGenerationOptions(
                             maxTokens: aggregationTokens(candidates: selectedBlocks.count),
-                            temperature: 0.2))
+                            temperature: 0.2,
+                            localPrefix: aggregationPrefix))
                 } catch TextEngineError.outputTruncated {
                     let retryStartedAt = Date()
                     output = try await request(
                         "task aggregation retry",
                         system: system,
-                        prompt: digestRetryPrompt + "\n\n" + aggregationPrompt,
+                        prompt: digestRetryPrompt,
+                        context: aggregationContext,
                         schema: digestSchema,
                         options: TextGenerationOptions(
                             maxTokens: aggregationRetryTokens,
                             reasoning: .off,
-                            temperature: 0))
+                            temperature: 0,
+                            localPrefix: aggregationPrefix))
                     lokalbotLog(
                         "day digest task aggregation retry reason=output-limit elapsed="
                             + String(format: "%.2fs", Date().timeIntervalSince(retryStartedAt)))
@@ -1359,6 +1376,18 @@ enum DayDigestOverviewGenerator {
             return try await engine.generate(
                 system: system, prompt: prompt, context: context,
                 schema: schema, options: options)
+        }
+    }
+
+    private static func isPerSegmentError(_ error: Error) -> Bool {
+        guard let engineError = error as? TextEngineError else { return false }
+        switch engineError {
+        case .badResponse, .outputTruncated:
+            return true
+        case .httpStatus(let code, _, _):
+            return (400...499).contains(code) && code != 401 && code != 403 && code != 408 && code != 429
+        case .serverUnreachable, .noModel, .unavailable:
+            return false
         }
     }
 

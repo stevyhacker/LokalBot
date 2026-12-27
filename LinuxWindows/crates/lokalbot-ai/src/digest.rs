@@ -17,7 +17,7 @@ use lokalbot_core::{Library, Settings};
 
 use crate::error::AiError;
 use crate::language::DailySummaryLanguage;
-use crate::think::{ChatRequest, TaskReasoning, ThinkClient};
+use crate::think::{ChatRequest, LocalPromptPrefix, TaskReasoning, ThinkClient};
 use crate::{json as model_json, prompts, sanitize};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2218,17 +2218,20 @@ fn generate_json(
     think: &ThinkClient,
     system: &str,
     prompt: &str,
-    context: &str,
+    context: &[String],
     max_tokens: u32,
     reasoning: TaskReasoning,
     temperature: f32,
     schema: &Value,
+    local_prefix: Option<LocalPromptPrefix>,
 ) -> Result<String> {
-    let request = ChatRequest::new(system, format!("{context}\n\n{prompt}"))
+    let mut request = ChatRequest::new(system, prompt)
+        .context(context.to_vec())
         .max_tokens(max_tokens)
         .reasoning(reasoning)
         .temperature(temperature)
         .json_schema(schema.clone());
+    request.local_prefix = local_prefix;
     think.complete(&request)
 }
 
@@ -2237,6 +2240,16 @@ fn is_truncation(err: &anyhow::Error) -> bool {
         err.downcast_ref::<AiError>(),
         Some(AiError::Truncated { .. })
     )
+}
+
+fn is_per_segment_error(err: &anyhow::Error) -> bool {
+    match crate::error::ai_error(err) {
+        Some(AiError::BadResponse(_) | AiError::Truncated { .. }) => true,
+        Some(AiError::HttpStatus { code, .. }) => {
+            (400..=499).contains(code) && !matches!(code, 401 | 403 | 408 | 429)
+        }
+        _ => false,
+    }
 }
 
 pub fn generate_overview(
@@ -2304,17 +2317,23 @@ pub fn generate_overview(
             accept(parsed, &mut covered);
             continue;
         }
-        let retry_prompt = format!("{}\n\n{focus_prompt}", prompts::DIGEST_FOCUS_RETRY);
+        let focus_context = [date_context.clone(), focus_prompt.clone()];
+        let focus_prefix = LocalPromptPrefix::new(
+            Uuid::new_v4(),
+            std::slice::from_ref(&date_context),
+            &focus_prompt,
+        );
         let mut attempts = 1;
         let first = generate_json(
             think,
             &focus_system,
-            &focus_prompt,
-            &date_context,
+            "",
+            &focus_context,
             FOCUS_TOKENS,
             TaskReasoning::ModelDefault,
             0.2,
             &focus_schema,
+            Some(focus_prefix),
         );
         let mut output = match first {
             Ok(output) => output,
@@ -2323,17 +2342,22 @@ pub fn generate_overview(
                 match generate_json(
                     think,
                     &focus_system,
-                    &retry_prompt,
-                    &date_context,
+                    prompts::DIGEST_FOCUS_RETRY,
+                    &focus_context,
                     FOCUS_RETRY_TOKENS,
                     TaskReasoning::Off,
                     0.0,
                     &focus_schema,
+                    Some(focus_prefix),
                 ) {
                     Ok(output) => output,
                     Err(err) if crate::error::is_cancelled(&err) => return Err(err),
-                    Err(_) => {
+                    Err(err) => {
                         degraded = true;
+                        if !is_per_segment_error(&err) {
+                            log::warn!("day digest segment {} stopped: {err:#}", index + 1);
+                            break;
+                        }
                         continue;
                     }
                 }
@@ -2341,6 +2365,10 @@ pub fn generate_overview(
             Err(err) if crate::error::is_cancelled(&err) => return Err(err),
             Err(err) => {
                 degraded = true;
+                if is_per_segment_error(&err) {
+                    log::warn!("day digest segment {} skipped: {err:#}", index + 1);
+                    continue;
+                }
                 log::warn!("day digest segment {} stopped: {err:#}", index + 1);
                 break;
             }
@@ -2350,12 +2378,13 @@ pub fn generate_overview(
             match generate_json(
                 think,
                 &focus_system,
-                &retry_prompt,
-                &date_context,
+                prompts::DIGEST_FOCUS_RETRY,
+                &focus_context,
                 FOCUS_RETRY_TOKENS,
                 TaskReasoning::Off,
                 0.0,
                 &focus_schema,
+                Some(focus_prefix),
             ) {
                 Ok(retry) => {
                     output = retry;
@@ -2364,10 +2393,7 @@ pub fn generate_overview(
                 Err(err) if crate::error::is_cancelled(&err) => return Err(err),
                 Err(err) => {
                     degraded = true;
-                    if matches!(
-                        err.downcast_ref::<AiError>(),
-                        Some(AiError::ServerUnreachable(_))
-                    ) {
+                    if !is_per_segment_error(&err) {
                         break;
                     }
                 }
@@ -2447,31 +2473,33 @@ pub fn generate_overview(
     );
     let key = cache_key(think, &system, &prompt);
     let schema = digest_schema();
+    let aggregation_context = [date_context.clone(), prompt.clone()];
+    let aggregation_prefix =
+        LocalPromptPrefix::new(Uuid::new_v4(), std::slice::from_ref(&date_context), &prompt);
     let output = match cached(&day_key, &key).filter(|o| parse_digest(o).is_some()) {
         Some(output) => Ok(output),
         None => match generate_json(
             think,
             &system,
-            &prompt,
-            &date_context,
+            "",
+            &aggregation_context,
             aggregation_tokens(selected.len()),
             TaskReasoning::ModelDefault,
             0.2,
             &schema,
+            Some(aggregation_prefix),
         ) {
-            Err(err) if is_truncation(&err) => {
-                let retry = format!("{}\n\n{prompt}", prompts::DIGEST_AGGREGATION_RETRY);
-                generate_json(
-                    think,
-                    &system,
-                    &retry,
-                    &date_context,
-                    AGGREGATION_RETRY_TOKENS,
-                    TaskReasoning::Off,
-                    0.0,
-                    &schema,
-                )
-            }
+            Err(err) if is_truncation(&err) => generate_json(
+                think,
+                &system,
+                prompts::DIGEST_AGGREGATION_RETRY,
+                &aggregation_context,
+                AGGREGATION_RETRY_TOKENS,
+                TaskReasoning::Off,
+                0.0,
+                &schema,
+                Some(aggregation_prefix),
+            ),
             other => other,
         },
     };

@@ -866,3 +866,54 @@ fn extraction_failure_still_repairs_already_extracted_part() {
         "part one repair must persist even when part two fails extraction: {saved}"
     );
 }
+
+#[test]
+fn extract_and_repair_keep_immutable_evidence_as_cached_prefix_across_continuations() {
+    let (meeting, transcript) = northwind_meeting();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let captured = seen.clone();
+    let (server, _) = model(move |prompt, call| {
+        captured.lock().push(prompt.to_string());
+        match call {
+            0 => chat(json!({
+                "notes": [
+                    {"section": "TL;DR", "text": "SSO is the blocker.", "source": "s1"},
+                    {"section": "Wrong", "text": "Needs repair", "source": "s2"}
+                ],
+                "actions": [],
+                "has_more": true,
+            })),
+            1 => chat(json!({
+                "notes": [{"section": "Open questions", "text": "What would 250 seats cost?", "source": "s3"}],
+                "actions": [],
+                "has_more": false,
+            })),
+            2 => Reply::Json(
+                200,
+                json!({"choices": [{"message": {"content": ""}, "finish_reason": "length"}], "usage": {"completion_tokens": 50}}),
+            ),
+            _ => chat(json!({
+                "notes": [{"section": "Key points", "text": "SSO is on the Q3 roadmap.", "source": "s2"}],
+                "actions": [],
+                "has_more": false,
+            })),
+        }
+    });
+    let think = ThinkClient::llama_server(&server.url("/v1"), "token", "m");
+    let notes = generate_meeting_notes(&think, &meeting, &transcript, "", &settings(), &mut |_| {})
+        .unwrap();
+    assert!(notes.summary_markdown.contains("SSO is on the Q3 roadmap."));
+    let prompts = seen.lock();
+    assert_eq!(prompts.len(), 4);
+    assert!(
+        prompts[1].starts_with(&prompts[0]),
+        "continuation must preserve the exact extraction prefix"
+    );
+    assert!(prompts[1].contains("Previously accepted records:"));
+    assert!(prompts[2].starts_with("This is a targeted repair."));
+    assert!(
+        prompts[3].starts_with(&prompts[2]),
+        "repair continuation must preserve the exact repair prefix"
+    );
+    assert!(prompts[3].contains("Previously accepted records:"));
+}
