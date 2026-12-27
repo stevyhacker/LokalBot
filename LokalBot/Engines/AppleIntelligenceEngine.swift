@@ -75,7 +75,26 @@ struct AppleIntelligenceEngine: TextEngine {
         if error is CancellationError {
             return error
         }
+        if isRateLimited(error) {
+            return TextEngineError.httpStatus(code: 429, detail: errorMessage(for: error), retryAfter: nil)
+        }
         return TextEngineError.badResponse(errorMessage(for: error))
+    }
+
+    @available(macOS 26.0, *)
+    private nonisolated static func isRateLimited(_ error: Error) -> Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *),
+           let modelError = error as? LanguageModelError,
+           case .rateLimited = modelError {
+            return true
+        }
+        #endif
+        if let generationError = error as? LanguageModelSession.GenerationError,
+           case .rateLimited = generationError {
+            return true
+        }
+        return false
     }
 
     @available(macOS 26.0, *)

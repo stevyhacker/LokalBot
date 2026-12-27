@@ -452,8 +452,10 @@ pub(crate) fn contains_http_status(lowered: &str, code: u16) -> bool {
         }
         let prefix = lowered[..start].trim_end_matches([' ', '\t', ':', '=', '(', '[']);
         let token_start = prefix
-            .rfind(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '.')))
-            .map_or(0, |i| i + 1);
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '.')))
+            .map_or(0, |(i, c)| i + c.len_utf8());
         let keyword = &prefix[token_start..];
         let prior = prefix[..token_start].trim_end();
         let preceded_by_exit = prior
@@ -500,6 +502,7 @@ mod tests {
             "401 unauthorized",
             "http status code: 401",
             "500",
+            "错误：http 503",
         ] {
             let matched = matched_http_status(message, &[401, 429, 500, 502, 503, 504, 529]);
             assert!(matched.is_some(), "expected match for: {message}");
@@ -516,6 +519,7 @@ mod tests {
             "exit code 500",
             "exit status 500",
             "enum has 502 items, maximum is 500",
+            "错误：503",
         ] {
             let matched = matched_http_status(message, &[401, 429, 500, 502, 503, 504, 529]);
             assert_eq!(matched, None, "unexpected match for: {message}");

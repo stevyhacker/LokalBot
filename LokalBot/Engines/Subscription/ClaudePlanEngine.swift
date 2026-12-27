@@ -267,8 +267,9 @@ struct ClaudePlanEngine: TextEngine {
         if apiStatus == 429 || lowered.contains("usage limit") || lowered.contains("limit reached") {
             return ClaudePlanError.usageLimitReached(String(message.prefix(300)))
         }
-        if let apiStatus, apiStatus >= 500 || apiStatus == 408 {
-            return TextEngineError.httpStatus(code: apiStatus, detail: String(message.prefix(600)), retryAfter: nil)
+        if let apiStatus, (400...599).contains(apiStatus) {
+            let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
+            return TextEngineError.httpStatus(code: apiStatus, detail: detail, retryAfter: nil)
         }
         let detail = message.isEmpty ? "the request failed" : String(message.prefix(600))
         return TextEngineError.badResponse("Claude Code: \(detail)")

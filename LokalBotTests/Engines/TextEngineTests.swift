@@ -1453,6 +1453,20 @@ final class TextEngineTests: XCTestCase {
                 options: .init(maxTokens: 64, reasoning: .off, keepsTruncatedReply: false))
             XCTFail("expected outputTruncated")
         } catch TextEngineError.outputTruncated {}
+
+        let malformedServer = try StreamingReasoningFixture { _ in
+            (200, "not json")
+        }
+        try await malformedServer.start()
+        defer { malformedServer.stop() }
+
+        let malformedEngine = OllamaEngine(baseURL: malformedServer.baseURL, model: "llama3")
+        do {
+            _ = try await malformedEngine.generate(system: "s", prompt: "p", context: [])
+            XCTFail("expected badResponse")
+        } catch let TextEngineError.badResponse(detail) {
+            XCTAssertEqual(detail, "unexpected /api/chat payload")
+        }
     }
 
     func testGenerateStreamingAndCompleteStreamingWrapTransportErrors() async {
@@ -1477,6 +1491,80 @@ final class TextEngineTests: XCTestCase {
         } catch {
             XCTFail("unexpected error: \(error)")
         }
+    }
+
+    @MainActor
+    func testNonSSETruncatedFallbackKeepsVisibleReplyAndRetriesAllReasoning() async throws {
+        let visibleServer = try StreamingReasoningFixture { _ in
+            (200, #"{"choices":[{"message":{"content":"<think>plan</think>Partial visible"},"finish_reason":"length"}]}"#)
+        }
+        try await visibleServer.start()
+        defer { visibleServer.stop() }
+
+        let visibleEngine = OpenAICompatibleEngine(baseURL: visibleServer.baseURL, model: "m", apiKey: nil)
+        var partials: [String] = []
+        let kept = try await visibleEngine.generateStreaming(
+            system: "s", prompt: "p", context: [],
+            options: .init(maxTokens: 64, reasoning: .off, keepsTruncatedReply: true)) { partials.append($0) }
+        XCTAssertEqual(kept, "Partial visible")
+        XCTAssertEqual(partials, ["Partial visible"])
+
+        do {
+            _ = try await visibleEngine.generateStreaming(
+                system: "s", prompt: "p", context: [],
+                options: .init(maxTokens: 64, reasoning: .off, keepsTruncatedReply: false)) { _ in }
+            XCTFail("expected outputTruncated")
+        } catch TextEngineError.outputTruncated {}
+
+        let retryServer = try StreamingReasoningFixture { body in
+            if body.contains(#""thinking_budget_tokens":0"#) || body.contains(#""enable_thinking":false"#) {
+                return (200, #"{"choices":[{"message":{"content":"Recovered answer"},"finish_reason":"stop"}]}"#)
+            }
+            return (200, #"{"choices":[{"message":{"content":"<think>still thinking"},"finish_reason":"length"}]}"#)
+        }
+        try await retryServer.start()
+        defer { retryServer.stop() }
+
+        let retryEngine = OpenAICompatibleEngine(
+            baseURL: retryServer.baseURL, model: "qwen3.5-4b", apiKey: nil, chatDialect: .llamaServer)
+        let recovered = try await retryEngine.generateStreaming(
+            system: "s", prompt: "p", context: [],
+            options: .init(maxTokens: 64, reasoning: .modelDefault, keepsTruncatedReply: true)) { _ in }
+        XCTAssertEqual(recovered, "Recovered answer")
+        XCTAssertEqual(retryServer.bodies.count, 2)
+    }
+
+    func testRFC850TwoDigitYearUsesRelativeFiftyYearPivot() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let now2026 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: 21, hour: 7, minute: 27, second: 45)))
+        let year2070 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2070, month: 1, day: 1, hour: 0, minute: 0, second: 0)))
+        let year1977 = try XCTUnwrap(calendar.date(from: DateComponents(year: 1977, month: 1, day: 1, hour: 0, minute: 0, second: 0)))
+
+        XCTAssertEqual(
+            TextEngineError.parseHTTPDate("Wednesday, 01-Jan-70 00:00:00 GMT", now: now2026),
+            year2070)
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(
+                retryAfterHeader: "Wednesday, 01-Jan-70 00:00:00 GMT",
+                retryAfterMsHeader: nil,
+                now: now2026),
+            year2070.timeIntervalSince(now2026))
+        XCTAssertEqual(
+            TextEngineError.parseHTTPDate("Saturday, 01-Jan-77 00:00:00 GMT", now: now2026),
+            year1977)
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(
+                retryAfterHeader: "Saturday, 01-Jan-77 00:00:00 GMT",
+                retryAfterMsHeader: nil,
+                now: now2026),
+            0)
+        XCTAssertEqual(
+            TextEngineError.parseRetryAfter(
+                retryAfterHeader: "Wednesday, 21-Oct-26 07:28:05 GMT",
+                retryAfterMsHeader: nil,
+                now: now2026),
+            20)
     }
 }
 

@@ -363,7 +363,11 @@ pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
     (ReasoningSupport::new(&[Low, Medium, High], None), true)
 }
 
-fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Option<ReasoningLevel> {
+pub(crate) fn effort(
+    model: &str,
+    level: ReasoningLevel,
+    reasoning: TaskReasoning,
+) -> Option<ReasoningLevel> {
     let (support, thinks_by_default) = traits(model);
     if support.levels.is_empty() {
         return None;
@@ -560,6 +564,7 @@ pub(crate) fn failure(message: &str) -> anyhow::Error {
         || lowered.contains("not signed in")
         || lowered.contains("unauthenticated")
         || lowered.contains("login")
+        || lowered.contains("log in")
         || cli::contains_http_status(&lowered, 401)
     {
         return PlanError::AntigravitySignInRequired.into();
@@ -611,22 +616,17 @@ pub(crate) fn reply(output: &Output, wants_structured: bool) -> Result<Completio
             output.status,
             stderr.len()
         );
-        let lowered = stderr.to_ascii_lowercase();
-        if lowered.contains("authentication")
-            || lowered.contains("please sign in")
-            || lowered.contains("not signed in")
-            || lowered.contains("log in")
-        {
-            return Err(PlanError::AntigravitySignInRequired.into());
-        }
-        if lowered.contains("quota")
-            || lowered.contains("rate limit")
-            || lowered.contains("usage limit")
-        {
-            return Err(PlanError::AntigravityUsageLimitReached(
-                stderr.chars().take(300).collect(),
-            )
-            .into());
+        if !stderr.is_empty() {
+            let classified = failure(&stderr);
+            if classified.downcast_ref::<PlanError>().is_some() {
+                return Err(classified);
+            }
+            if classified
+                .downcast_ref::<AiError>()
+                .is_some_and(AiError::is_retryable)
+            {
+                return Err(classified);
+            }
         }
         return Err(PlanError::AntigravityFailed(format!(
             "Antigravity CLI exited without a result (status {}). Update agy and try again.",
@@ -1015,5 +1015,44 @@ gpt-oss-120b-medium   GPT-OSS 120B (Medium)\n";
             reasoning_allowance("gemini-4-neon-high", ReasoningLevel::Automatic, &req),
             4_096
         );
+    }
+
+    #[test]
+    fn missing_result_classifies_stderr_http_status_and_plan_errors() {
+        let missing = |stderr: &str| Output {
+            status: Some(1),
+            stdout: String::new(),
+            stderr_tail: stderr.to_string(),
+            cancelled: false,
+        };
+
+        let http_503 = reply(&missing("HTTP 503 Bad Gateway"), false).unwrap_err();
+        assert!(matches!(
+            http_503.downcast_ref::<AiError>(),
+            Some(AiError::HttpStatus { code: 503, .. })
+        ));
+        assert!(
+            http_503
+                .downcast_ref::<AiError>()
+                .is_some_and(AiError::is_retryable)
+        );
+
+        let sign_in = reply(&missing("HTTP 401 Unauthorized"), false).unwrap_err();
+        assert_eq!(
+            plan_error(&sign_in),
+            Some(&PlanError::AntigravitySignInRequired)
+        );
+
+        let quota = reply(&missing("Quota exhausted (429)"), false).unwrap_err();
+        assert!(matches!(
+            plan_error(&quota),
+            Some(PlanError::AntigravityUsageLimitReached(_))
+        ));
+
+        let generic = reply(&missing("unexpected internal panic"), false).unwrap_err();
+        assert!(matches!(
+            plan_error(&generic),
+            Some(PlanError::AntigravityFailed(_))
+        ));
     }
 }

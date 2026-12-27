@@ -14,6 +14,7 @@ enum PlanCLIProcess {
         workingDirectory: URL? = nil,
         input: Data = Data(),
         timeout: Duration = .seconds(900),
+        postExitDrain: Duration = .milliseconds(500),
         programName: String,
         notInstalledError: @autoclosure () -> Error,
         failedError: (String) -> Error,
@@ -34,16 +35,16 @@ enum PlanCLIProcess {
         process.standardOutput = stdout
         process.standardError = stderr
         let collector = OutputCollector(onLine: onLine)
-        let finished = DispatchGroup()
+        let processExited = BoundedSignal()
+        let stdoutEOF = BoundedSignal()
         let stderrEOF = BoundedSignal()
-        let stdoutLeft = OnceFlag()
-        finished.enter()
+        let stopper = ProcessStopper(process)
         stdout.fileHandleForReading.readabilityHandler = { handle in
             let data = handle.availableData
             if data.isEmpty {
                 handle.readabilityHandler = nil
                 collector.finishStdout()
-                if stdoutLeft.mark() { finished.leave() }
+                stdoutEOF.signal()
             } else {
                 collector.appendStdout(data)
             }
@@ -61,8 +62,10 @@ enum PlanCLIProcess {
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
         }
-        finished.enter()
-        process.terminationHandler = { _ in finished.leave() }
+        process.terminationHandler = { _ in
+            stopper.markExited()
+            processExited.signal()
+        }
 
         let writer = stdin.fileHandleForWriting
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
@@ -71,32 +74,37 @@ enum PlanCLIProcess {
         } catch {
             stdout.fileHandleForReading.readabilityHandler = nil
             stderr.fileHandleForReading.readabilityHandler = nil
-            if stdoutLeft.mark() { finished.leave() }
-            finished.leave()
             throw failedError("\(programName) couldn't start: \(error.localizedDescription)")
         }
         DispatchQueue.global(qos: .userInitiated).async {
             try? writer.write(contentsOf: input)
             try? writer.close()
         }
-        let stopper = ProcessStopper(process)
         let timeoutTask = Task {
             try? await Task.sleep(for: timeout)
             if !Task.isCancelled { stopper.stop(reason: "timed out") }
         }
         defer { timeoutTask.cancel() }
         await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                finished.notify(queue: .global()) { continuation.resume() }
-            }
+            await processExited.wait()
         } onCancel: {
             stopper.stop(reason: "cancelled")
         }
+        timeoutTask.cancel()
         if !Task.isCancelled && stopper.reason == nil {
-            await stderrEOF.wait(timeout: .milliseconds(500))
+            let drainMs = Self.drainMilliseconds(from: postExitDrain)
+            await withTaskCancellationHandler {
+                async let drainStdout: Void = stdoutEOF.wait(timeoutMilliseconds: drainMs)
+                async let drainStderr: Void = stderrEOF.wait(timeoutMilliseconds: drainMs)
+                _ = await (drainStdout, drainStderr)
+            } onCancel: {
+                stdoutEOF.signal()
+                stderrEOF.signal()
+            }
         }
         stdout.fileHandleForReading.readabilityHandler = nil
         stderr.fileHandleForReading.readabilityHandler = nil
+        collector.finishStdout()
         if Task.isCancelled { throw CancellationError() }
         if stopper.reason == "timed out" {
             let seconds = timeout.components.seconds
@@ -105,6 +113,14 @@ enum PlanCLIProcess {
             throw failedError("\(programName) didn't finish within \(limit).")
         }
         return Output(status: process.terminationStatus, stdout: collector.stdout, stderrTail: collector.stderrTail)
+    }
+
+    private static func drainMilliseconds(from duration: Duration) -> Int {
+        let (seconds, attoseconds) = duration.components
+        let millis = seconds.multipliedReportingOverflow(by: 1_000)
+        if millis.overflow { return Int.max }
+        let total = millis.partialValue + attoseconds / 1_000_000_000_000_000
+        return Int(max(0, min(Int64(Int.max), total)))
     }
 
     static func withPrivateDirectory<T>(
@@ -202,6 +218,7 @@ enum PlanCLIProcess {
         private let process: Process
         private let lock = NSLock()
         private var stopReason: String?
+        private var exited = false
 
         init(_ process: Process) {
             self.process = process
@@ -209,9 +226,13 @@ enum PlanCLIProcess {
 
         var reason: String? { lock.withLock { stopReason } }
 
+        func markExited() {
+            lock.withLock { exited = true }
+        }
+
         func stop(reason: String) {
             let first: Bool = lock.withLock {
-                guard stopReason == nil else { return false }
+                guard stopReason == nil, !exited else { return false }
                 stopReason = reason
                 return true
             }
@@ -224,39 +245,31 @@ enum PlanCLIProcess {
         }
     }
 
-    private final class OnceFlag: @unchecked Sendable {
-        private let lock = NSLock()
-        private var marked = false
-
-        func mark() -> Bool {
-            lock.withLock {
-                guard !marked else { return false }
-                marked = true
-                return true
-            }
-        }
-    }
-
     private final class BoundedSignal: @unchecked Sendable {
         private let lock = NSLock()
         private var signaled = false
+        private var resumed = false
         private var continuation: CheckedContinuation<Void, Never>?
 
         func signal() {
             let pending: CheckedContinuation<Void, Never>? = lock.withLock {
                 guard !signaled else { return nil }
                 signaled = true
-                let cont = continuation
+                guard !resumed, let cont = continuation else { return nil }
+                resumed = true
                 continuation = nil
                 return cont
             }
             pending?.resume()
         }
 
-        func wait(timeout: DispatchTimeInterval) async {
+        func wait(timeoutMilliseconds: Int? = nil) async {
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 let ready: Bool = lock.withLock {
-                    if signaled { return true }
+                    if signaled {
+                        resumed = true
+                        return true
+                    }
                     continuation = cont
                     return false
                 }
@@ -264,9 +277,12 @@ enum PlanCLIProcess {
                     cont.resume()
                     return
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                guard let timeoutMilliseconds else { return }
+                let delay = DispatchTimeInterval.milliseconds(max(0, timeoutMilliseconds))
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) {
                     let pending: CheckedContinuation<Void, Never>? = self.lock.withLock {
-                        guard let stored = self.continuation else { return nil }
+                        guard !self.resumed, let stored = self.continuation else { return nil }
+                        self.resumed = true
                         self.continuation = nil
                         return stored
                     }

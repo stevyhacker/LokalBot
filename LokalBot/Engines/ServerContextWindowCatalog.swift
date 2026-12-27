@@ -17,7 +17,7 @@ actor ServerContextWindowCatalog {
     private let defaults: UserDefaults
     private let now: @Sendable () -> Date
     private var fetched: [String: (tokens: Int, at: Date)] = [:]
-    private var attempted: [String: Date] = [:]
+    private var failedAt: [String: Date] = [:]
     private var contextLookups: [String: Task<Int?, Never>] = [:]
 
     init(fetch: Fetch? = nil, defaults: UserDefaults? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -33,7 +33,6 @@ actor ServerContextWindowCatalog {
               let origin = InferenceEndpointPolicy.origin(for: baseURL) else { return nil }
         let isLoopback = InferenceEndpointPolicy.isLoopback(baseURL)
         let ttl = isLoopback ? Self.loopbackRefreshInterval : Self.refreshInterval
-        let retryInterval = isLoopback ? Self.loopbackRefreshInterval : Self.retryInterval
         let key = "\(origin)\(baseURL.path)|\(model.lowercased())"
         let current = now()
         if let cached = fetched[key], current.timeIntervalSince(cached.at) < ttl {
@@ -49,13 +48,14 @@ actor ServerContextWindowCatalog {
         if let existing = contextLookups[key] {
             return await existing.value
         }
-        if let last = attempted[key], current.timeIntervalSince(last) < retryInterval {
+        if let lastFailure = failedAt[key], current.timeIntervalSince(lastFailure) < Self.retryInterval {
             return fetched[key]?.tokens ?? (isLoopback ? nil : stored()[key])
         }
-        attempted[key] = current
+        let keyValue = apiKey()
         let lookup = Task<Int?, Never> {
             defer { contextLookups[key] = nil }
-            if let tokens = await lookUp(model: model, baseURL: baseURL, apiKey: apiKey()) {
+            if let tokens = await lookUp(model: model, baseURL: baseURL, apiKey: keyValue) {
+                failedAt[key] = nil
                 fetched[key] = (tokens, current)
                 if !isLoopback {
                     var stored = stored()
@@ -67,6 +67,7 @@ actor ServerContextWindowCatalog {
                 }
                 return tokens
             }
+            failedAt[key] = current
             return fetched[key]?.tokens ?? (isLoopback ? nil : stored()[key])
         }
         contextLookups[key] = lookup

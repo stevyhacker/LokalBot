@@ -1,23 +1,28 @@
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::{DateTime, NaiveDateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDateTime, Utc};
+use parking_lot::Mutex;
 use serde_json::Value;
 
 use crate::error::AiError;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const RECV_RESPONSE_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_CACHED_AGENTS: usize = 32;
 
-fn build_agent(loopback: bool) -> ureq::Agent {
+fn build_agent(loopback: bool, timeout: Option<Duration>) -> ureq::Agent {
+    let connect_timeout = timeout.map_or(CONNECT_TIMEOUT, |t| t.min(CONNECT_TIMEOUT));
     let mut builder = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .user_agent(concat!("LokalBot/", env!("CARGO_PKG_VERSION")))
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_recv_response(Some(RECV_RESPONSE_TIMEOUT));
+        .timeout_connect(Some(connect_timeout));
+    if let Some(timeout) = timeout {
+        builder = builder.timeout_global(Some(timeout));
+    }
     if loopback {
         builder = builder.proxy(None);
     }
@@ -28,9 +33,9 @@ fn pooled_agent(base_url: &str) -> &'static ureq::Agent {
     static LOOPBACK_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     static REMOTE_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     if lokalbot_core::access::is_loopback_url(base_url) {
-        LOOPBACK_AGENT.get_or_init(|| build_agent(true))
+        LOOPBACK_AGENT.get_or_init(|| build_agent(true, None))
     } else {
-        REMOTE_AGENT.get_or_init(|| build_agent(false))
+        REMOTE_AGENT.get_or_init(|| build_agent(false, None))
     }
 }
 
@@ -71,8 +76,20 @@ pub(crate) fn client(base_url: &str, timeout: Duration) -> Client {
     }
 }
 
-pub(crate) fn agent(base_url: &str, _timeout: Duration) -> ureq::Agent {
-    pooled_agent(base_url).clone()
+pub(crate) fn agent(base_url: &str, timeout: Duration) -> ureq::Agent {
+    static TIMED_AGENTS: LazyLock<Mutex<HashMap<(bool, Duration), ureq::Agent>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let loopback = lokalbot_core::access::is_loopback_url(base_url);
+    let key = (loopback, timeout);
+    let mut cache = TIMED_AGENTS.lock();
+    if let Some(existing) = cache.get(&key) {
+        return existing.clone();
+    }
+    let built = build_agent(loopback, Some(timeout));
+    if cache.len() < MAX_CACHED_AGENTS {
+        cache.insert(key, built.clone());
+    }
+    built
 }
 
 fn with_timeout<B>(
@@ -182,20 +199,58 @@ fn finish(
     })
 }
 
-fn parse_http_date(value: &str) -> Option<DateTime<Utc>> {
-    if let Ok(dt) = DateTime::parse_from_rfc2822(value) {
-        return Some(dt.with_timezone(&Utc));
+fn expand_rfc850_date(normalized: &str, now: DateTime<Utc>) -> Option<String> {
+    let (weekday, rest) = normalized.split_once(", ")?;
+    let mut rest_parts = rest.split(' ');
+    let date_part = rest_parts.next()?;
+    let time_part = rest_parts.next()?;
+    if rest_parts.next()? != "GMT" || rest_parts.next().is_some() {
+        return None;
     }
-    for format in [
-        "%a, %d %b %Y %H:%M:%S GMT",
-        "%A, %d-%b-%y %H:%M:%S GMT",
-        "%a %b %e %H:%M:%S %Y",
-    ] {
-        if let Ok(naive) = NaiveDateTime::parse_from_str(value, format) {
+    let mut date_parts = date_part.split('-');
+    let day = date_parts.next()?;
+    let month = date_parts.next()?;
+    let yy = date_parts.next()?;
+    if date_parts.next().is_some()
+        || day.len() != 2
+        || month.len() != 3
+        || yy.len() != 2
+        || !yy.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let two_digit_year: i32 = yy.parse().ok()?;
+    let now_year = now.year();
+    let mut year = (now_year / 100) * 100 + two_digit_year;
+    if year - now_year > 50 {
+        year -= 100;
+    } else if now_year - year >= 50 {
+        year += 100;
+    }
+    Some(format!(
+        "{weekday}, {day}-{month}-{year:04} {time_part} GMT"
+    ))
+}
+
+fn parse_http_date(value: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let normalized = value
+        .split([' ', '\t'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some(expanded) = expand_rfc850_date(&normalized, now) {
+        return NaiveDateTime::parse_from_str(&expanded, "%A, %d-%b-%Y %H:%M:%S GMT")
+            .ok()
+            .map(|naive| naive.and_utc());
+    }
+    for format in ["%a, %d %b %Y %H:%M:%S GMT", "%a %b %e %H:%M:%S %Y"] {
+        if let Ok(naive) = NaiveDateTime::parse_from_str(&normalized, format) {
             return Some(naive.and_utc());
         }
     }
-    None
+    DateTime::parse_from_rfc2822(value)
+        .ok()
+        .map(|dt| dt.with_timezone(&Utc))
 }
 
 fn retry_after(value: &str) -> Option<Duration> {
@@ -213,7 +268,7 @@ fn retry_after_at(value: &str, now: DateTime<Utc>) -> Option<Duration> {
         }
         return Duration::try_from_secs_f64(seconds.max(0.0)).ok();
     }
-    let target = parse_http_date(trimmed)?;
+    let target = parse_http_date(trimmed, now)?;
     let delta = target.signed_duration_since(now);
     if delta <= chrono::TimeDelta::zero() {
         Some(Duration::ZERO)
@@ -833,5 +888,136 @@ mod tests {
             "{err}"
         );
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn agent_enforces_timeout_and_reuses_pooled_connections() {
+        let slow_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let slow_port = slow_listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((_stream, _)) = slow_listener.accept() {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        let slow_url = format!("http://127.0.0.1:{slow_port}/slow");
+        let started = std::time::Instant::now();
+        let short_agent = agent(&slow_url, Duration::from_millis(150));
+        let err = get(&short_agent, &slow_url, None).err().unwrap();
+        assert!(
+            matches!(
+                err.downcast_ref::<AiError>(),
+                Some(AiError::ServerUnreachable(_))
+            ),
+            "{err}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_server = accepts.clone();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let requests_server = requests.clone();
+
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                accepts_server.fetch_add(1, Ordering::SeqCst);
+                let requests_server = requests_server.clone();
+                std::thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut out = stream;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let mut length = 0usize;
+                        loop {
+                            let mut header = String::new();
+                            if reader.read_line(&mut header).unwrap_or(0) == 0 {
+                                return;
+                            }
+                            let trimmed = header.trim_end();
+                            if trimmed.is_empty() {
+                                break;
+                            }
+                            if let Some((k, v)) = trimmed.split_once(':')
+                                && k.eq_ignore_ascii_case("content-length")
+                            {
+                                length = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                        let mut body = vec![0u8; length];
+                        if reader.read_exact(&mut body).is_err() {
+                            break;
+                        }
+                        let count = requests_server.fetch_add(1, Ordering::SeqCst) + 1;
+                        let payload = format!(r#"{{"n":{count}}}"#);
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{payload}",
+                            payload.len()
+                        );
+                        if out.write_all(response.as_bytes()).is_err() || out.flush().is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
+        let a1 = agent(&url, Duration::from_secs(5));
+        let a2 = agent(&url, Duration::from_secs(5));
+        assert_eq!(
+            post_json(&a1, &url, None, &serde_json::json!({"a": 1}))
+                .unwrap()
+                .status,
+            200
+        );
+        assert_eq!(
+            post_json(&a2, &url, None, &serde_json::json!({"a": 2}))
+                .unwrap()
+                .status,
+            200
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 2);
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn rfc850_two_digit_year_uses_relative_fifty_year_pivot() {
+        let now_2026 = Utc.with_ymd_and_hms(2026, 10, 21, 7, 27, 45).unwrap();
+        let jan_2070 = Utc.with_ymd_and_hms(2070, 1, 1, 0, 0, 0).unwrap();
+        let jan_1977 = Utc.with_ymd_and_hms(1977, 1, 1, 0, 0, 0).unwrap();
+        let nov_1994 = Utc.with_ymd_and_hms(1994, 11, 6, 8, 49, 37).unwrap();
+
+        assert_eq!(
+            parse_http_date("Wednesday, 01-Jan-70 00:00:00 GMT", now_2026),
+            Some(jan_2070)
+        );
+        assert_eq!(
+            retry_after_at("Wednesday, 01-Jan-70 00:00:00 GMT", now_2026),
+            Some((jan_2070 - now_2026).to_std().unwrap())
+        );
+        assert_eq!(
+            parse_http_date("Saturday, 01-Jan-77 00:00:00 GMT", now_2026),
+            Some(jan_1977)
+        );
+        assert_eq!(
+            retry_after_at("Saturday, 01-Jan-77 00:00:00 GMT", now_2026),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            parse_http_date("Sunday, 06-Nov-94 08:49:37 GMT", now_2026),
+            Some(nov_1994)
+        );
+
+        let now_2090 = Utc.with_ymd_and_hms(2090, 6, 1, 0, 0, 0).unwrap();
+        let jan_2105 = Utc.with_ymd_and_hms(2105, 1, 1, 0, 0, 0).unwrap();
+        assert_eq!(
+            parse_http_date("Thursday, 01-Jan-05 00:00:00 GMT", now_2090),
+            Some(jan_2105)
+        );
     }
 }

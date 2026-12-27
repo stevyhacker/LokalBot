@@ -234,4 +234,29 @@ final class ServerContextWindowCatalogTests: XCTestCase {
             .contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
         XCTAssertNil(relaunched)
     }
+
+    func testLoopbackFailuresWaitTenMinutesBeforeRetrying() async {
+        let base = URL(string: "http://127.0.0.1:8081/v1")!
+        let server = Server([:])
+        let clock = Clock()
+        let lookups = catalog(server, clock: clock)
+
+        let first = await lookups.contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
+        XCTAssertNil(first)
+        let afterFirst = await server.recorded().count
+
+        await server.setReplies([
+            "http://127.0.0.1:8081/v1/models": (200, json(["data": [["id": "qwen"]]])),
+            "http://127.0.0.1:8081/props": (200, json(["default_generation_settings": ["n_ctx": 12_288]])),
+        ])
+        clock.now += ServerContextWindowCatalog.loopbackRefreshInterval + 1
+        let stillCoolingDown = await lookups.contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
+        XCTAssertNil(stillCoolingDown)
+        let countDuringCooldown = await server.recorded().count
+        XCTAssertEqual(countDuringCooldown, afterFirst)
+
+        clock.now += ServerContextWindowCatalog.retryInterval
+        let recovered = await lookups.contextTokens(model: "qwen", baseURL: base, approvedOrigins: [], apiKey: { nil })
+        XCTAssertEqual(recovered, 12_288)
+    }
 }

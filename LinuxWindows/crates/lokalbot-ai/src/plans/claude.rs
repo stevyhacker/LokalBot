@@ -775,7 +775,11 @@ pub(crate) fn traits(model: &str) -> (ReasoningSupport, bool) {
     traits_for(model, entry.as_ref())
 }
 
-fn effort(model: &str, level: ReasoningLevel, reasoning: TaskReasoning) -> Option<ReasoningLevel> {
+pub(crate) fn effort(
+    model: &str,
+    level: ReasoningLevel,
+    reasoning: TaskReasoning,
+) -> Option<ReasoningLevel> {
     let (support, thinks_by_default) = traits(model);
     if let Some(level) = support.request_level(level, reasoning) {
         return Some(level);
@@ -975,10 +979,15 @@ pub(crate) fn failure(message: &str, api_status: Option<u64>) -> anyhow::Error {
     {
         return PlanError::ClaudeUsageLimitReached(message.chars().take(300).collect()).into();
     }
-    if let Some(status) = api_status.filter(|s| *s >= 500 || *s == 408) {
+    if let Some(status) = api_status.filter(|s| (400..=599).contains(s)) {
+        let detail = if message.is_empty() {
+            "the request failed".to_string()
+        } else {
+            message.chars().take(600).collect()
+        };
         return AiError::HttpStatus {
             code: status as u16,
-            detail: message.chars().take(600).collect(),
+            detail,
             retry_after: None,
         }
         .into();

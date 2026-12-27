@@ -276,7 +276,8 @@ struct AntigravityPlanEngine: TextEngine {
         let lowered = message.lowercased()
         if lowered.contains("authentication") || lowered.contains("please sign in")
             || lowered.contains("not signed in") || lowered.contains("unauthenticated")
-            || lowered.contains("login") || PlanCLIProcess.containsHTTPStatus(lowered, code: 401) {
+            || lowered.contains("login") || lowered.contains("log in")
+            || PlanCLIProcess.containsHTTPStatus(lowered, code: 401) {
             return AntigravityPlanError.signInRequired
         }
         if lowered.contains("quota") || lowered.contains("usage limit") || lowered.contains("rate limit")
@@ -302,13 +303,10 @@ struct AntigravityPlanEngine: TextEngine {
         guard let result else {
             let stderr = AntigravityCLI.stripANSI(output.stderrTail).trimmingCharacters(in: .whitespacesAndNewlines)
             lokalbotLog("antigravity plan run failed status=\(output.status) stderrBytes=\(stderr.utf8.count)")
-            let lowered = stderr.lowercased()
-            if lowered.contains("authentication") || lowered.contains("please sign in")
-                || lowered.contains("not signed in") || lowered.contains("log in") {
-                throw AntigravityPlanError.signInRequired
-            }
-            if lowered.contains("quota") || lowered.contains("rate limit") || lowered.contains("usage limit") {
-                throw AntigravityPlanError.usageLimitReached(String(stderr.prefix(300)))
+            if !stderr.isEmpty {
+                let classified = failure(message: stderr)
+                if classified is AntigravityPlanError { throw classified }
+                if let engineError = classified as? TextEngineError, engineError.isRetryable { throw engineError }
             }
             throw AntigravityPlanError.failed(
                 "Antigravity CLI exited without a result (status \(output.status)). Update agy and try again.")

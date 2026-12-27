@@ -323,4 +323,33 @@ final class AntigravityPlanEngineTests: XCTestCase {
             }
         }
     }
+
+    func testMissingResultRoutesStderrThroughSharedClassifier() {
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "HTTP 503 Bad Gateway"),
+            wantsStructured: false)) { error in
+            guard case TextEngineError.httpStatus(503, _, _) = error else {
+                return XCTFail("expected retryable HTTP 503, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "HTTP 401 Unauthorized"),
+            wantsStructured: false)) { error in
+            XCTAssertEqual(error as? AntigravityPlanError, .signInRequired)
+        }
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "Quota exhausted (429)"),
+            wantsStructured: false)) { error in
+            guard case AntigravityPlanError.usageLimitReached = error else {
+                return XCTFail("expected usageLimitReached, got \(error)")
+            }
+        }
+        XCTAssertThrowsError(try AntigravityPlanEngine.reply(
+            from: .init(status: 1, stdout: Data(), stderrTail: "unexpected internal panic"),
+            wantsStructured: false)) { error in
+            guard case AntigravityPlanError.failed = error else {
+                return XCTFail("expected generic AntigravityPlanError.failed, got \(error)")
+            }
+        }
+    }
 }

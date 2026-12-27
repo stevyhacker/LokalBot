@@ -168,7 +168,7 @@ enum TextEngineError: LocalizedError, Sendable {
         if let value = retryAfterHeader?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
             if let seconds = Double(value) {
                 if seconds.isFinite { return max(0, seconds) }
-            } else if let date = parseHTTPDate(value) {
+            } else if let date = parseHTTPDate(value, now: now) {
                 return max(0, date.timeIntervalSince(now))
             }
         }
@@ -181,25 +181,57 @@ enum TextEngineError: LocalizedError, Sendable {
         return nil
     }
 
-    private static func parseHTTPDate(_ value: String) -> Date? {
+    static func parseHTTPDate(_ value: String, now: Date = Date()) -> Date? {
         let normalized = value
             .split(whereSeparator: { $0 == " " || $0 == "\t" })
             .joined(separator: " ")
-        let formats = [
+        var calendar = Calendar(identifier: .gregorian)
+        guard let gmt = TimeZone(secondsFromGMT: 0) else { return nil }
+        calendar.timeZone = gmt
+        if let expanded = expandRFC850Date(normalized, now: now, calendar: calendar) {
+            return parseDate(expanded, format: "EEEE, dd-MMM-yyyy HH:mm:ss 'GMT'", calendar: calendar)
+        }
+        for format in [
             "EEE, dd MMM yyyy HH:mm:ss 'GMT'",
-            "EEEE, dd-MMM-yy HH:mm:ss 'GMT'",
             "EEE MMM d HH:mm:ss yyyy",
-        ]
-        for format in formats {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = format
-            if let date = formatter.date(from: normalized) {
+        ] {
+            if let date = parseDate(normalized, format: format, calendar: calendar) {
                 return date
             }
         }
         return nil
+    }
+
+    private static func parseDate(_ text: String, format: String, calendar: Calendar) -> Date? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = format
+        return formatter.date(from: text)
+    }
+
+    private static func expandRFC850Date(_ normalized: String, now: Date, calendar: Calendar) -> String? {
+        guard let comma = normalized.range(of: ", ") else { return nil }
+        let weekday = String(normalized[..<comma.lowerBound])
+        let restParts = normalized[comma.upperBound...].split(separator: " ")
+        guard restParts.count == 3, restParts[2] == "GMT" else { return nil }
+        let dateParts = restParts[0].split(separator: "-", omittingEmptySubsequences: false)
+        guard dateParts.count == 3,
+              dateParts[0].count == 2,
+              dateParts[1].count == 3,
+              dateParts[2].count == 2,
+              dateParts[2].allSatisfy({ $0.isASCII && $0.isNumber }),
+              let twoDigitYear = Int(dateParts[2]) else { return nil }
+        let nowYear = calendar.component(.year, from: now)
+        var year = (nowYear / 100) * 100 + twoDigitYear
+        if year - nowYear > 50 {
+            year -= 100
+        } else if nowYear - year >= 50 {
+            year += 100
+        }
+        let yearText = String(format: "%04d", year)
+        return "\(weekday), \(dateParts[0])-\(dateParts[1])-\(yearText) \(restParts[1]) GMT"
     }
 
     private static func serverErrorDetail(_ data: Data) -> String {
@@ -501,7 +533,7 @@ struct OllamaEngine: TextEngine {
             guard let status = httpResponse?.statusCode, (200...299).contains(status) else {
                 throw TextEngineError.fromHTTPResponse(httpResponse, data: data)
             }
-            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let message = json["message"] as? [String: Any],
                   let content = message["content"] as? String else {
                 throw TextEngineError.badResponse("unexpected /api/chat payload")
@@ -981,7 +1013,21 @@ struct OpenAICompatibleEngine: TextEngine {
             }
         }
         if !terminal, content.isEmpty, let data = nonStreaming.data(using: .utf8), !data.isEmpty {
-            let parsed = try Self.parseChatCompletion(data, allowTruncation: false)
+            let parsed = try Self.parseChatCompletion(data, allowTruncation: true)
+            if parsed.truncated {
+                let visible = Self.visibleText(ofTruncatedReply: strippingReasoning(parsed.content))
+                if visible.isEmpty, canRetryWithoutReasoning(options) {
+                    lokalbotLog("reasoning used the whole streamed output; retrying without it model=\(model)")
+                    return try await generateStreaming(system: system, prompt: prompt, context: context,
+                                                       options: Self.withoutReasoning(options),
+                                                       onPartial: onPartial)
+                }
+                if options.keepsTruncatedReply, !visible.isEmpty {
+                    await onPartial(visible)
+                    return visible
+                }
+                throw TextEngineError.outputTruncated
+            }
             content = parsed.content
             terminal = true
         }
@@ -1396,7 +1442,7 @@ struct OpenAICompatibleEngine: TextEngine {
         guard let status = httpResponse?.statusCode, (200...299).contains(status) else {
             throw TextEngineError.fromHTTPResponse(httpResponse, data: data)
         }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = json["choices"] as? [[String: Any]],
               let text = choices.first?["text"] as? String else {
             throw TextEngineError.badResponse("unexpected /completions payload")

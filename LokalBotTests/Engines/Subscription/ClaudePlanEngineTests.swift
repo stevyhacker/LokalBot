@@ -227,6 +227,13 @@ final class ClaudePlanEngineTests: XCTestCase {
         let overloaded = ClaudePlanEngine.failure(message: "API Error: 529 Overloaded", apiStatus: 529)
         XCTAssertEqual((overloaded as? TextEngineError)?.isRetryable, true)
 
+        let forbidden = ClaudePlanEngine.failure(message: "API Error: 403 Forbidden", apiStatus: 403)
+        guard case TextEngineError.httpStatus(403, let forbiddenDetail, nil) = forbidden else {
+            return XCTFail("expected HTTP 403, got \(forbidden)")
+        }
+        XCTAssertTrue(forbiddenDetail.contains("403 Forbidden"))
+        XCTAssertEqual((forbidden as? TextEngineError)?.isRetryable, false)
+
         let other = ClaudePlanEngine.failure(message: "Something odd", apiStatus: nil)
         XCTAssertEqual((other as? TextEngineError)?.isRetryable, false)
     }
@@ -546,6 +553,37 @@ final class ClaudePlanEngineTests: XCTestCase {
             failedError: ClaudePlanError.failed)
         XCTAssertEqual(stderrOutput.status, 1)
         XCTAssertEqual(stderrOutput.stderrTail, "boom-stderr")
+    }
+
+    func testPlanCLIProcessCompletesWhenGrandchildHoldsPipesAndDisarmsTimeoutOnExit() async throws {
+        let started = ProcessInfo.processInfo.systemUptime
+        let leaked = try await PlanCLIProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "echo ready; echo err >&2; (sleep 3) &"],
+            environment: [:],
+            timeout: .seconds(5),
+            programName: "Test CLI",
+            notInstalledError: ClaudePlanError.notInstalled,
+            failedError: ClaudePlanError.failed)
+        XCTAssertEqual(leaked.status, 0)
+        XCTAssertEqual(String(decoding: leaked.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), "ready")
+        XCTAssertTrue(leaked.stderrTail.contains("err"))
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 2.5)
+
+        let drained = try await PlanCLIProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "echo done; (sleep 3 >&2) &"],
+            environment: [:],
+            timeout: .seconds(1),
+            postExitDrain: .milliseconds(1_500),
+            programName: "Test CLI",
+            notInstalledError: ClaudePlanError.notInstalled,
+            failedError: ClaudePlanError.failed)
+        XCTAssertEqual(drained.status, 0)
+        XCTAssertEqual(String(decoding: drained.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines), "done")
+
+        XCTAssertNil(PlanCLIProcess.matchedHTTPStatus("错误：503", codes: [503]))
+        XCTAssertEqual(PlanCLIProcess.matchedHTTPStatus("错误：http 503", codes: [503]), 503)
     }
 
     final class LineLog: @unchecked Sendable {
