@@ -22,4 +22,9 @@ What stands out on the two Intel laptops:
 
 In the JSON, `avg_ts` and `stddev_ts` agree with `samples_ts` in every row, and the reports use those. `stddev_ns` is `llama-bench`'s own field, copied as it was printed; in about a quarter of the 90 rows it does not match the standard deviation of `samples_ns` (24 rows differ by more than 2%, 26 by more than 0.1%), so compute timing spread from the samples.
 
-The [Windows 11 benchmark with a GeForce RTX 4090 (CUDA) and 128 GiB RAM](2026-12-27-windows-rtx-4090-128gb/REPORT.md) uses `llama.cpp` build `b13604`, so its results are separate from the `b12774` table above.
+## CUDA reports on b13604
+
+Both reports use the pinned GGUFs with a newer build than the table above. Each runs the two models in both orders.
+
+- [Windows 11 desktop with a GeForce RTX 4090 and 128 GiB RAM](2026-12-27-windows-rtx-4090-128gb/REPORT.md)
+- [Linux on Google Colab with a Tesla T4](2026-12-27-linux-colab-t4/REPORT.md) (hosted reference only)
