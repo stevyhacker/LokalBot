@@ -35,6 +35,7 @@ const LOOPBACK_VARIABLE: &str = "LOKALBOT_COMPANION_LOOPBACK";
 
 pub(super) enum HostMessage {
     Apply(Sharing),
+    ApplyQueued { sharing: Sharing, generation: u64 },
     Command(CompanionCommand),
     EvidenceChanged(Vec<NaiveDate>),
     LibraryChanged,
@@ -161,11 +162,73 @@ impl RecordSink for SyncServer {
     }
 }
 
+pub(super) struct ActiveAskControl {
+    responder: Arc<AskResponder>,
+    server: RwLock<Option<Arc<SyncServer>>>,
+    current: Mutex<Option<Sharing>>,
+    generation: AtomicU64,
+}
+
+impl ActiveAskControl {
+    fn new(responder: Arc<AskResponder>) -> Self {
+        Self {
+            responder,
+            server: RwLock::new(None),
+            current: Mutex::new(None),
+            generation: AtomicU64::new(0),
+        }
+    }
+
+    pub(super) fn apply_now(&self, new: Sharing) -> u64 {
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.update_policy(new);
+        generation
+    }
+
+    fn update_policy(&self, new: Sharing) {
+        let mut current = self.current.lock();
+        let narrowed = current
+            .is_some_and(|old| should_cancel_active_questions(old, new) || old.port != new.port);
+        if narrowed {
+            self.cancel_and_clear_answers();
+        }
+        *current = new.enabled.then_some(new);
+    }
+
+    fn cancel_and_clear_answers(&self) {
+        self.responder.cancel_all();
+        if let Some(server) = self.server.read().as_ref() {
+            server.clear_answers();
+        }
+    }
+
+    pub(super) fn clear_now(&self) {
+        let mut current = self.current.lock();
+        self.cancel_and_clear_answers();
+        *current = None;
+    }
+
+    fn set_running(&self, server: Arc<SyncServer>, sharing: Sharing) {
+        *self.server.write() = Some(server);
+        *self.current.lock() = Some(sharing);
+    }
+
+    fn clear_running(&self) {
+        self.clear_now();
+        *self.server.write() = None;
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+}
+
 struct Bridge {
     library: Library,
     environment: Arc<dyn Environment>,
     host: Sender<HostMessage>,
-    responder: AskResponder,
+    responder: Arc<AskResponder>,
+    control: Arc<ActiveAskControl>,
     publisher: RwLock<Option<Arc<Publisher>>>,
     approval: Mutex<Option<(u64, Sender<bool>)>>,
     next_approval: AtomicU64,
@@ -243,8 +306,12 @@ impl ServerDelegate for Delegate {
 
     fn accepts_questions(&self) -> bool {
         self.bridge.upgrade().is_some_and(|bridge| {
+            if bridge.publisher.read().is_none() {
+                return false;
+            }
             let sharing = Sharing::new(&bridge.environment.settings());
-            bridge.publisher.read().is_some() && sharing.enabled && sharing.answers_questions
+            bridge.control.update_policy(sharing);
+            sharing.enabled && sharing.answers_questions
         })
     }
 
@@ -350,11 +417,14 @@ impl Host {
         emit: Box<dyn Fn(CompanionSnapshot) + Send>,
     ) -> Self {
         let advertiser = environment.advertiser();
+        let responder = Arc::new(AskResponder::new(library.clone(), engine));
+        let control = Arc::new(ActiveAskControl::new(responder.clone()));
         let bridge = Arc::new(Bridge {
             library: library.clone(),
             environment: environment.clone(),
             host: sender,
-            responder: AskResponder::new(library.clone(), engine),
+            responder,
+            control,
             publisher: RwLock::new(None),
             approval: Mutex::new(None),
             next_approval: AtomicU64::new(1),
@@ -375,6 +445,10 @@ impl Host {
         }
     }
 
+    pub(super) fn control(&self) -> Arc<ActiveAskControl> {
+        self.bridge.control.clone()
+    }
+
     pub fn run(mut self, messages: Receiver<HostMessage>) {
         loop {
             match messages.recv_timeout(TICK) {
@@ -389,6 +463,14 @@ impl Host {
     fn handle(&mut self, message: HostMessage) {
         match message {
             HostMessage::Apply(sharing) => self.apply(sharing),
+            HostMessage::ApplyQueued {
+                sharing,
+                generation,
+            } => {
+                if generation == self.bridge.control.generation() {
+                    self.apply(sharing);
+                }
+            }
             HostMessage::Command(command) => self.command(command),
             HostMessage::EvidenceChanged(days) => {
                 if let Some(running) = &self.running {
@@ -431,10 +513,7 @@ impl Host {
             self.start(sharing);
             return;
         }
-        if should_cancel_active_questions(running.sharing, sharing) {
-            self.bridge.responder.cancel_all();
-            running.server.clear_answers();
-        }
+        self.bridge.control.update_policy(sharing);
         running.publisher.update(Context {
             sharing,
             mac_name: self.environment.computer_name(),
@@ -447,7 +526,7 @@ impl Host {
     pub fn stop(&mut self) {
         self.advertiser.stop();
         self.announced = None;
-        self.bridge.responder.cancel_all();
+        self.bridge.control.clear_running();
         self.bridge.refuse_approval();
         *self.bridge.publisher.write() = None;
         let was_running = self.running.take();
@@ -475,6 +554,10 @@ impl Host {
                 running.publisher.reconcile_all();
                 self.reconciled_day = Some(today());
                 self.last_refresh = Utc::now();
+                let env_sharing = Sharing::new(&self.environment.settings());
+                self.bridge
+                    .control
+                    .set_running(running.server.clone(), env_sharing);
                 *self.bridge.publisher.write() = Some(running.publisher.clone());
                 self.running = Some(running);
                 self.update_announcement();

@@ -463,6 +463,47 @@ final class CompanionAskResponderTests: XCTestCase {
         XCTAssertNil(result.citations.first?.meetingId)
         XCTAssertEqual(result.citations.first?.label, "Meeting")
     }
+
+    func testCancelledOlderTaskDoesNotUnregisterReplacementWithSameRequestID() async throws {
+        var settings = AppSettings()
+        settings.companionSharingEnabled = true
+        let firstStarted = XCTestExpectation(description: "first task started")
+        let secondStarted = XCTestExpectation(description: "second task started")
+        var engineCalls = 0
+        let responder = CompanionAskResponder(dependencies: .init(
+            settings: { settings },
+            makeEngine: {
+                engineCalls += 1
+                let current = engineCalls
+                if current == 1 {
+                    firstStarted.fulfill()
+                } else {
+                    secondStarted.fulfill()
+                }
+                try await Task.sleep(for: .seconds(30))
+                return CompanionScriptedEngine([])
+            },
+            tools: { CompanionFakeRunner(evidence: ChatEvidence()) },
+            meetings: { [] }))
+        let request = try CompanionJSON.encode(CompanionAskRequest(
+            requestId: "r-same",
+            conversationId: "c-same",
+            question: "Still running?"))
+
+        let firstOutput = CompanionCollectingOutput()
+        responder.answer(request, output: firstOutput)
+        await fulfillment(of: [firstStarted], timeout: 2)
+
+        let secondOutput = CompanionCollectingOutput()
+        responder.answer(request, output: secondOutput)
+        await fulfillment(of: [firstOutput.finished, secondStarted], timeout: 2)
+        XCTAssertEqual(firstOutput.failure, "Your Mac stopped answering this question.")
+        XCTAssertNil(secondOutput.failure)
+
+        responder.cancelAll()
+        await fulfillment(of: [secondOutput.finished], timeout: 2)
+        XCTAssertEqual(secondOutput.failure, "Your Mac stopped answering this question.")
+    }
 }
 
 private final class CompanionScriptedEngine: TextEngine {

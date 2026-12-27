@@ -87,8 +87,13 @@ final class CompanionAskResponder {
         var now: () -> Date = Date.init
     }
 
+    private struct ActiveTask {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
     private let dependencies: Dependencies
-    private var tasks: [String: Task<Void, Never>] = [:]
+    private var tasks: [String: ActiveTask] = [:]
 
     init(dependencies: Dependencies) {
         self.dependencies = dependencies
@@ -156,9 +161,14 @@ final class CompanionAskResponder {
         let presentation = InferencePresentation(settings: settings)
         let engineLabel = settings.thinkModelDisplayName
         let dependencies = dependencies
-        tasks[request.requestId]?.cancel()
-        tasks[request.requestId] = Task { [weak self] in
-            defer { self?.tasks[request.requestId] = nil }
+        let tokenID = UUID()
+        tasks[request.requestId]?.task.cancel()
+        let task = Task { [weak self] in
+            defer {
+                if self?.tasks[request.requestId]?.id == tokenID {
+                    self?.tasks.removeValue(forKey: request.requestId)
+                }
+            }
             do {
                 let engine = try await dependencies.makeEngine()
                 try Task.checkCancellation()
@@ -194,10 +204,11 @@ final class CompanionAskResponder {
                 output.failed(ChatViewModel.friendlyFailureMessage(for: error))
             }
         }
+        tasks[request.requestId] = ActiveTask(id: tokenID, task: task)
     }
 
     func cancelAll() {
-        for task in tasks.values { task.cancel() }
+        for entry in tasks.values { entry.task.cancel() }
         tasks = [:]
     }
 }

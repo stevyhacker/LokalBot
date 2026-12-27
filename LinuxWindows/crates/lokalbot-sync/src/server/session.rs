@@ -606,7 +606,9 @@ impl Worker<'_> {
             &request_id,
             self.tuning.answer_retention,
         );
-        answer.attach(&self.channel, &self.events);
+        if !answer.attach(&self.channel, &self.events) {
+            return;
+        }
         if new {
             let sink = AskSink::new(answer, Arc::clone(answers));
             self.inner.delegate.ask(request.to_string(), Arc::new(sink));

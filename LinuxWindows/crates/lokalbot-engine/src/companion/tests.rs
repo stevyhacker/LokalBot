@@ -1909,20 +1909,6 @@ fn revoking_ask_or_narrowing_sharing_clears_cached_answers_on_host() {
         "{refused:?}"
     );
     assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 1);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        phone.sync(vec![address(port)]).unwrap();
-        if phone
-            .manifest()
-            .unwrap()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .is_some_and(|manifest| manifest["askEnabled"] == false)
-        {
-            break;
-        }
-        assert!(Instant::now() < deadline, "host never applied ask_off");
-        std::thread::sleep(Duration::from_millis(20));
-    }
 
     harness
         .environment
@@ -1939,21 +1925,26 @@ fn revoking_ask_or_narrowing_sharing_clears_cached_answers_on_host() {
     let mut narrowed = sharing();
     narrowed.history = HistoryWindow::Days30;
     harness.apply(narrowed);
-    let deadline = Instant::now() + Duration::from_secs(5);
     *harness.engine.reply.lock() = "Narrowed answer.".into();
-    let third: Value = loop {
-        let answer: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
-        if answer["answer"] == "Narrowed answer." {
-            break answer;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "host never cleared cached answer"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let third: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
     assert_eq!(third["answer"], "Narrowed answer.");
-    assert!(harness.engine.calls.load(Ordering::SeqCst) >= 3);
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 3);
+
+    {
+        let mut settings = harness.environment.settings.lock();
+        settings.companion_share_meetings = false;
+        settings.companion_share_timeline = true;
+        settings.companion_share_window_titles = true;
+    }
+    let mut no_meetings = narrowed;
+    no_meetings.data_classes.meetings = false;
+    no_meetings.data_classes.timeline = true;
+    no_meetings.data_classes.window_titles = true;
+    harness.apply(no_meetings);
+    *harness.engine.reply.lock() = "Timeline-only answer.".into();
+    let fourth: Value = serde_json::from_str(&ask_once().unwrap()).unwrap();
+    assert_eq!(fourth["answer"], "Timeline-only answer.");
+    assert_eq!(harness.engine.calls.load(Ordering::SeqCst), 4);
     harness.finish();
 }
 
@@ -2442,6 +2433,7 @@ struct Harness {
     environment: Arc<TestEnvironment>,
     engine: Arc<FakeEngine>,
     host: Sender<HostMessage>,
+    control: Arc<host::ActiveAskControl>,
     snapshots: Receiver<CompanionSnapshot>,
     latest: CompanionSnapshot,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -2465,12 +2457,14 @@ impl Harness {
                 let _ = snapshots_in.send(snapshot);
             }),
         );
+        let control = running.control();
         let thread = std::thread::spawn(move || running.run(messages));
         Self {
             fixture,
             environment,
             engine,
             host,
+            control,
             snapshots,
             latest: CompanionSnapshot::default(),
             thread: Some(thread),
@@ -2480,7 +2474,13 @@ impl Harness {
     }
 
     fn apply(&self, chosen: Sharing) {
-        self.host.send(HostMessage::Apply(chosen)).unwrap();
+        let generation = self.control.apply_now(chosen);
+        self.host
+            .send(HostMessage::ApplyQueued {
+                sharing: chosen,
+                generation,
+            })
+            .unwrap();
     }
 
     fn send(&self, command: CompanionCommand) {
