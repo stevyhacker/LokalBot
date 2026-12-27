@@ -34,7 +34,7 @@ The first process for each model took substantially longer than the second. Qwen
 
 ## Reproduction
 
-Check sizes and SHA-256 before extracting both release archives into the same working directory. Use the extracted `llama-bench` binary with its CUDA libraries on `LD_LIBRARY_PATH`. Save the two models as `qwen.gguf` and `gemma.gguf`.
+Check sizes and SHA-256 before extracting both release archives into a fresh directory. Save the two models as `qwen.gguf` and `gemma.gguf` at the root of that directory.
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
@@ -43,13 +43,28 @@ Check sizes and SHA-256 before extracting both release archives into the same wo
 | [llama-b13604-bin-ubuntu-cuda-12.8-x64.tar.gz](https://github.com/ggml-org/llama.cpp/releases/download/b13604/llama-b13604-bin-ubuntu-cuda-12.8-x64.tar.gz) | 253991135 | `b77186bc392700b68f9311bb98b4b8ae6fdd4d204137d0604b86e8c51fd3b33f` |
 | [cudart-llama-b13604-bin-ubuntu-cuda-12.8-x64.tar.gz](https://github.com/ggml-org/llama.cpp/releases/download/b13604/cudart-llama-b13604-bin-ubuntu-cuda-12.8-x64.tar.gz) | 594379775 | `94bf11288e492c9150e781fda0fdda5f7f2ce565dd8fb1d6da6c86c8244ecee5` |
 
-Run the following for each model, changing the output prefix for each process. Sample GPU memory and temperature concurrently with `nvidia-smi --query-gpu=memory.used,temperature.gpu --format=csv,noheader,nounits --loop-ms=100`.
+Run this in the extraction directory. Python locates the extracted executable and shared libraries without relying on an existing installation. For the separate memory and temperature trace, sample concurrently with `nvidia-smi --query-gpu=memory.used,temperature.gpu --format=csv,noheader,nounits --loop-ms=100`.
 
 ```sh
-llama-bench -m qwen.gguf -ngl 99 -p 512,4096 -n 128 -r 5 -o json > qwenA.json
-llama-bench -m gemma.gguf -ngl 99 -p 512,4096 -n 128 -r 5 -o json > gemmaA.json
-llama-bench -m gemma.gguf -ngl 99 -p 512,4096 -n 128 -r 5 -o json > gemmaB.json
-llama-bench -m qwen.gguf -ngl 99 -p 512,4096 -n 128 -r 5 -o json > qwenB.json
+python3 - <<'PY'
+import json, os, subprocess
+from pathlib import Path
+
+root = Path.cwd()
+bench, = (p for p in root.rglob("llama-bench") if p.is_file())
+libs = sorted({str(p.parent) for p in root.rglob("*.so*") if p.is_file()})
+env = os.environ.copy()
+env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, [*libs, env.get("LD_LIBRARY_PATH")]))
+for name in ("qwenA", "gemmaA", "gemmaB", "qwenB"):
+    model = root / (name[:-1] + ".gguf")
+    result = subprocess.check_output(
+        [str(bench), "-m", str(model), "-ngl", "99", "-p", "512,4096", "-n", "128",
+         "-r", "5", "-o", "json"], env=env
+    )
+    if len(json.loads(result)) != 3:
+        raise ValueError(f"Unexpected benchmark output for {name}")
+    (root / (name + ".json")).write_bytes(result)
+PY
 ```
 
 <details>
