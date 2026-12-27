@@ -996,9 +996,16 @@ fn request_with_budget(
         request = request.reasoning(TaskReasoning::Off);
     }
     let mut thinking = think.reasoning_allowance(&request);
-    if input + tokens + thinking > context_tokens {
+    if input.saturating_add(tokens).saturating_add(thinking) > context_tokens {
         request = request.reasoning(TaskReasoning::Off);
         thinking = think.reasoning_allowance(&request);
+    }
+    if input.saturating_add(tokens).saturating_add(thinking) > context_tokens {
+        return Err(AiError::BadResponse(
+            "Notes request cannot fit the model's input allowance. Source-linked progress was saved."
+                .into(),
+        )
+        .into());
     }
     let reserved = u64::from(tokens) + u64::from(thinking);
     budget.reserve(
@@ -1042,7 +1049,7 @@ fn request_with_budget(
         content_chars: completion.text.len(),
     });
     if think.falls_back(&request, &completion) {
-        let retry_request = single_attempt.reasoning(TaskReasoning::Off);
+        let retry_request = single_attempt.clone().reasoning(TaskReasoning::Off);
         let retry_thinking = think.reasoning_allowance(&retry_request);
         let retry_reserved = u64::from(tokens) + u64::from(retry_thinking);
         if input.saturating_add(tokens).saturating_add(retry_thinking) <= context_tokens
@@ -1115,35 +1122,44 @@ fn request_with_budget(
     if !completion.truncated {
         return Ok((completion.text, false));
     }
-    if !stage.contains("repair")
-        && !truncation_retry
-        && let Some(expanded) = expanded_tokens(tokens, input, context_tokens)
-        && expanded > tokens
-    {
-        match request_with_budget(
-            think,
-            budget,
-            None,
-            system,
-            prompt,
-            context,
-            schema,
-            expanded,
-            &format!("expanded-{stage}"),
+    if !stage.contains("repair") && !truncation_retry {
+        let probe = single_attempt.reasoning(TaskReasoning::Off);
+        let expanded_thinking = think.reasoning_allowance(&probe);
+        if let Some(expanded) = expanded_tokens(
+            tokens,
+            input.saturating_add(expanded_thinking),
             context_tokens,
-            true,
-            TaskReasoning::Off,
-            local_prefix,
-        ) {
-            Ok((text, true))
-                if record_count(&completion.text) >= record_count(&text)
-                    && !completion.text.is_empty() =>
-            {
-                return Ok((completion.text, true));
+        ) && expanded > tokens
+            && input
+                .saturating_add(expanded)
+                .saturating_add(think.reasoning_allowance(&probe.max_tokens(expanded)))
+                <= context_tokens
+        {
+            match request_with_budget(
+                think,
+                budget,
+                None,
+                system,
+                prompt,
+                context,
+                schema,
+                expanded,
+                &format!("expanded-{stage}"),
+                context_tokens,
+                true,
+                TaskReasoning::Off,
+                local_prefix,
+            ) {
+                Ok((text, true))
+                    if record_count(&completion.text) >= record_count(&text)
+                        && !completion.text.is_empty() =>
+                {
+                    return Ok((completion.text, true));
+                }
+                Ok(result) => return Ok(result),
+                Err(err) if crate::error::is_cancelled(&err) => return Err(err),
+                Err(_) => return Ok((completion.text, true)),
             }
-            Ok(result) => return Ok(result),
-            Err(err) if crate::error::is_cancelled(&err) => return Err(err),
-            Err(_) => return Ok((completion.text, true)),
         }
     }
     Ok((completion.text, true))
